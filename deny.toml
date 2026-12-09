@@ -20,3 +20,10 @@ allow = [
     "LGPL-3.0",
     "MPL-2.0",
 ]
+
+[advisories]
+ignore = [
+    # 2026-12-09: chrono 0.4.45 is unmaintained with no safe upgrade.
+    # Removal tracked by roadmap migrate-off-chrono; drop this entry when it lands.
+    { id = "RUSTSEC-2026-0543", reason = "2026-12-09: chrono unmaintained, no safe upgrade; migration tracked by rdm roadmap migrate-off-chrono" },
+]
