@@ -7,34 +7,6 @@ recorded in [Decisions](#decisions). Where a decision differs from what the
 spike recommended, the design sections follow the decision; the spike findings
 are left as written, as evidence.
 
-## Context and motivation
-
-A colleague built a DAG view for the web UI. It needs four things rdm cannot
-give an outsider today:
-
-1. **New frontmatter fields** on existing documents (a task that `blocks`
-   other tasks).
-2. **A new page** of its own, and **content inside existing pages** (a
-   "blocks / blocked by" panel on the task page).
-3. **The whole link graph**, not one item's backlinks.
-4. **Distribution through their company's systems**, not a pull request to
-   this repository.
-
-Each one fails for a structural reason, not a missing feature:
-
-| Need | What stops it today |
-|---|---|
-| New fields | `Phase`, `Task` and `Roadmap` (`rdm-core/src/model.rs`) are closed structs. An unknown key is dropped the next time rdm rewrites the file. |
-| New page, content in pages | Routes are a fixed list in `rdm-server/src/router.rs`; templates are askama, compiled in; JS and CSS are `include_str!`. `[server] quick_filters` is the only config-driven UI point. |
-| The link graph | `rdm-core/src/link.rs` hard-codes the item kinds (`ItemRef` is an alias of `model::ReviewTarget`) and `ops::links::backlinks` answers for one target per call. |
-| Outside distribution | Principle §1: all business logic lives in `rdm-core`. There is no seam to put outside code behind. |
-
-The operator's direction is to turn this around: a small **kernel** that does
-git-backed document management and hyperlinking, and everything else as
-**extensions**, including what is first-party today. The DAG view is the proof
-case. It must be buildable entirely outside this repository, and the kernel must
-not grow a graph command to make it possible.
-
 ## Goals and non-goals
 
 **Goals**
@@ -180,7 +152,7 @@ frontmatter must look like, and which fields are references.
 
 ### Field contributions
 
-This is the piece the hypothesis did not have, and the DAG case needs it first.
+This is the piece the hypothesis did not have, and the DAG extension (migration step 6) needs it first.
 
 ```json
 { "kind": "task", "field": "acme_blocks",
@@ -520,7 +492,7 @@ independently revertible. The operator has committed to the whole sequence
    adapter; the first-party pages become a web extension. The TUI becomes a
    registry client.
 
-Steps 1 to 6 deliver the DAG case. Steps 7 and 8 are the larger restructuring.
+Steps 1 to 6 deliver the DAG extension. Steps 7 and 8 are the larger restructuring.
 Every step leaves a working system.
 
 ## Risks
@@ -643,7 +615,7 @@ at 5000 nodes (290 ms against 23 ms). **Recommendation:** the kernel exposes
 the edge table as one filterable bulk read. Traversal, ordering and cycle
 detection stay in the extension; the spike's are about 40 lines.
 
-#### 2. "An extension declares a kind" misses the motivating case
+#### 2. "An extension declares a kind" misses the DAG extension
 
 The DAG extension declares no kind. It needs a field on `task`. Field
 contributions had to be added to the model, with collision checks, a prefix
