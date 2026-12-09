@@ -68,41 +68,7 @@ git config core.hooksPath .githooks   # point git at the shared hooks
 mise install                          # provision hk + shellcheck + shfmt + cargo tools
 ```
 
-`.githooks/pre-commit` is a thin shim that delegates to [`hk`](https://hk.jdx.dev/) (`exec hk run pre-commit`); the gate itself is declared in `hk.pkl`. It runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run` and `cargo test --doc --workspace` (both test steps with git's hook-exported `GIT_DIR`/`GIT_INDEX_FILE`/… unset, so no test can act on this repository), plus `shellcheck` and `shfmt` over staged shell scripts (`.shellcheckrc` and `.editorconfig` are the shared config). It is check-only — it never rewrites files. `post-commit` / `post-merge` (the rdm `Done:`-convention hooks below) are left untouched.
-
-### Post-merge & post-commit: `Done:` convention
-
-Install the hooks in your plan repo with:
-
-```bash
-rdm hook install          # writes shims to .git/hooks/post-merge and .git/hooks/post-commit
-rdm hook install --force  # overwrite existing hooks
-rdm hook uninstall        # remove hooks (only if installed by rdm)
-```
-
-When a PR merges, `rdm hook post-merge` parses the commit message for lines matching:
-
-```
-Done: <roadmap>/<phase>
-Done: task/<slug>
-```
-
-`rdm hook post-commit` does the same but only on the default branch (configured via `default_branch` in `rdm.toml`, defaults to `main`). This covers fast-forward merges (`git merge --ff-only`) which don't trigger `post-merge` hooks.
-
-For phase directives, it calls `rdm phase update <phase> --status done --commit <sha> --no-edit --roadmap <roadmap>`. For task directives, it calls `rdm task update <slug> --status done --commit <sha> --no-edit`. Both are idempotent — running the hook multiple times or re-marking a done item with a new commit SHA is safe (the SHA updates, the completed date is preserved). Note: `task` is a reserved prefix and cannot be used as a roadmap slug.
-
-Project resolution follows the standard chain: `--project` flag > `RDM_PROJECT` env var > `default_project` in `rdm.toml`.
-
-**Reliability guarantees:** `rdm hook post-merge`/`post-commit` can never block the invoking `git commit`/`git merge` indefinitely. Execution is bounded by a `hook_timeout_secs` deadline (repo `rdm.toml` or global config, same precedence as `default_branch`; defaults to 30s, and `0` is treated as unset rather than "unbounded") — a hook that hits the deadline logs a `timeout` event and still exits 0. Independently, every git subprocess rdm spawns is hardened to be non-interactive (forced non-interactive editor and disabled credential/host-key prompts, regardless of the invoking user's git config), and a hook invocation that detects it was itself spawned as a git subprocess by rdm (e.g. a real `git commit` made by `rdm resolve` re-triggering this same repo's installed hooks) short-circuits immediately instead of re-running the `Done:`-directive pipeline.
-
-**Example commit message:**
-
-```
-feat(core): implement search indexing
-
-Done: search-feature/phase-2-indexing
-Done: task/fix-search-edge-case
-```
+`.githooks/pre-commit` is a thin shim that delegates to [`hk`](https://hk.jdx.dev/) (`exec hk run pre-commit`); the gate itself is declared in `hk.pkl`. It runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo nextest run` and `cargo test --doc --workspace` (both test steps with git's hook-exported `GIT_DIR`/`GIT_INDEX_FILE`/… unset, so no test can act on this repository), plus `shellcheck` and `shfmt` over staged shell scripts (`.shellcheckrc` and `.editorconfig` are the shared config). It is check-only — it never rewrites files.
 
 ## CI Expectations
 
