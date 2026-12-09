@@ -46,7 +46,7 @@ fn rdm_global(plan: &Plan, cwd: &Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn session_start_bootstraps_and_done_line_completes_the_phase() {
+fn session_start_bootstraps_and_manual_land_completes_the_phase() {
     let plan = Plan::empty();
     let tmp = plan.dir.path();
 

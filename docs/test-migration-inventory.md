@@ -1321,7 +1321,7 @@ reason). Totals: **P 50, D 9, R 20** (rows counted as grouped below).
 
 | § | Disposition |
 |---|---|
-| steps 1–7 | P `claude_code_web::session_start_bootstraps_and_done_line_completes_the_phase` |
+| steps 1–7 | P `claude_code_web::session_start_bootstraps_and_manual_land_completes_the_phase` |
 | step 8 | D `cli_review::pending_scopes_to_current_branch_and_fails_open`, plus `worktree_review::roadmap_worktrees_scope_pending_and_restamp` |
 
 **verify-rdm-plan-fixture.sh** (P 0 / D 2 / R 3) — it tested shell test support only.
