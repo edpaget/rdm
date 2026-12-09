@@ -967,14 +967,7 @@ mod tests {
         SelectedPreset, available_presets, builtin_preset, default_profile, select_preset,
     };
 
-    const ALL_STEPS: [DispatchStep; 6] = [
-        DispatchStep::Plan,
-        DispatchStep::Implement,
-        DispatchStep::ReviewFind,
-        DispatchStep::ReviewVerify,
-        DispatchStep::ReviewConsolidate,
-        DispatchStep::Mechanical,
-    ];
+    const ALL_STEPS: [DispatchStep; DispatchStep::ALL.len()] = DispatchStep::ALL;
     const ALL_TIERS: [ModelTier; 4] = [
         ModelTier::Small,
         ModelTier::Medium,
@@ -1655,7 +1648,11 @@ mod tests {
         for step in ALL_STEPS {
             for hint in HINTS {
                 for host in Host::ALL {
-                    if step == DispatchStep::Implement && host == Host::Claude {
+                    // `implement-rework` inherits the `implement` override.
+                    if step.escalation_base().unwrap_or(step) == DispatchStep::Implement
+                        && host == Host::Claude
+                    {
+                        assert_eq!(resolved(&policy, step, hint, host).0, "x", "{step}");
                         continue;
                     }
                     assert_eq!(
@@ -1736,7 +1733,9 @@ mod tests {
         let policy = ModelPolicy::for_preset(&cfg, Some("fable")).unwrap();
         for step in ALL_STEPS {
             for hint in HINTS {
-                let want_claude = if JUDGMENT_STEPS.contains(&step) {
+                // An escalating step inherits its base step's role override.
+                let role = step.escalation_base().unwrap_or(step);
+                let want_claude = if JUDGMENT_STEPS.contains(&role) {
                     let effort = base.resolve(step, hint, Host::Claude).effort;
                     o("fable", effort)
                 } else {
@@ -1762,7 +1761,12 @@ mod tests {
         let base = ModelPolicy::from_config(&cfg);
         let policy = ModelPolicy::for_preset(&cfg, Some("fable-build")).unwrap();
         for hint in HINTS {
-            for step in [DispatchStep::Plan, DispatchStep::Implement] {
+            for step in [
+                DispatchStep::Plan,
+                DispatchStep::Implement,
+                DispatchStep::PlanRevise,
+                DispatchStep::ImplementRework,
+            ] {
                 assert_eq!(
                     resolved(&policy, step, hint, Host::Claude).0,
                     "fable",
@@ -2420,6 +2424,20 @@ mod tests {
             (implement.model.as_str(), implement.effort),
             ("impl-model", Effort::Low)
         );
+    }
+
+    #[test]
+    fn builtin_fable_build_puts_escalating_steps_on_fable_at_rung_zero() {
+        let policy = ModelPolicy::for_preset(&Config::default(), Some("fable-build")).unwrap();
+        for (step, _) in ESCALATING {
+            for hint in HINTS {
+                let zero = policy
+                    .resolve_escalated(step, hint, Host::Claude, Escalation::default())
+                    .unwrap();
+                assert_eq!(zero.escalations, 0, "{step} {hint:?}");
+                assert_eq!(zero.profile.model, "fable", "{step} {hint:?}");
+            }
+        }
     }
 
     #[test]
