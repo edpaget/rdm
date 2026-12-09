@@ -884,18 +884,32 @@ Still loads.
 
     #[test]
     fn a_run_with_awkward_strings_reads_back_as_written() {
-        use crate::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
+        use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 
         let started = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
-        let unit = |name: &str, outcome: &str| RunUnit {
+        let round = |s: &str, provider: Option<&str>| RunRound {
+            step: s.to_string(),
+            model: s.to_string(),
+            effort: Effort::High,
+            round: 1,
+            provider: provider.map(str::to_string),
+        };
+        let unit = |name: &str, outcome: &str, rounds: Vec<RunRound>| RunUnit {
             unit: name.to_string(),
             attempt: 1,
             started,
             ended: Some(started),
             outcome: Some(outcome.to_string()),
-            rounds: vec![],
+            rounds,
         };
         for s in awkward_strings() {
+            // The first unit's rounds put the string in `step`, `model` and
+            // `provider`, one round without a provider; the last unit's
+            // round, with the string as its provider, ends the frontmatter.
+            let units = vec![
+                unit(&s, &s, vec![round(&s, Some(&s)), round(&s, None)]),
+                unit("phase-2-last", "reviewed", vec![round(&s, Some(&s))]),
+            ];
             for target in [RunTarget::Roadmap(s.clone()), RunTarget::Task(s.clone())] {
                 let doc = Document {
                     frontmatter: Run {
@@ -909,7 +923,7 @@ Still loads.
                         started,
                         ended: Some(started),
                         stop_reason: Some(s.clone()),
-                        units: vec![unit(&s, &s), unit("phase-2-last", "reviewed")],
+                        units: units.clone(),
                     },
                     body: String::new(),
                 };
@@ -1187,11 +1201,19 @@ Still loads.
 
     #[test]
     fn a_run_is_read_back_whole_and_written_the_same_twice() {
-        use crate::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
+        use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 
         let started = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
         for s in strings_for_every_position() {
-            // The last unit's `outcome` is the last value.
+            let round = |provider: Option<String>| RunRound {
+                step: s.clone(),
+                model: s.clone(),
+                effort: Effort::Xhigh,
+                round: 2,
+                provider,
+            };
+            // The last unit's last round has a provider, so its `provider`
+            // is the last value; the round before it has none.
             let run = Run {
                 id: s.clone(),
                 project: "rdm".to_string(),
@@ -1209,8 +1231,16 @@ Still loads.
                     started,
                     ended: Some(started),
                     outcome: Some(s.clone()),
-                    rounds: vec![],
+                    rounds: vec![round(None), round(Some(s.clone()))],
                 }],
+            };
+            // A unit with no rounds: its `outcome` is the last value.
+            let without_rounds = Run {
+                units: vec![RunUnit {
+                    rounds: vec![],
+                    ..run.units[0].clone()
+                }],
+                ..run.clone()
             };
             // Nothing follows `stop_reason` but an empty list.
             let without_units = Run {
@@ -1219,6 +1249,7 @@ Still loads.
                 ..run.clone()
             };
             assert_stable(run, "", &format!("run {s:?}"));
+            assert_stable(without_rounds, "", &format!("run without rounds {s:?}"));
             assert_stable(without_units, "", &format!("run without units {s:?}"));
         }
     }
