@@ -210,7 +210,7 @@ rdm task create unicode-tokenizer --project fbm --title "Tokenizer breaks on CJK
 After the implementation lands, mark the item done explicitly and record the commit that shipped it:
 
 ```bash
-rdm phase update indexing --roadmap search-feature --project fbm --status done --commit <sha>
+rdm phase update phase-1-indexing --roadmap search-feature --project fbm --status done --commit <sha> --no-edit
 rdm task update fix-edge-case --project fbm --status done --commit <sha>   # for a task
 rdm commit -m "chore(plan): mark indexing done"
 ```
