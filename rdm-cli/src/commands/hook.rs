@@ -18,10 +18,13 @@ pub fn run(command: HookCommand) -> Result<()> {
                 if !hook_path.exists() {
                     continue;
                 }
-                let contents = std::fs::read_to_string(&hook_path)
+                // Read raw bytes: a foreign hook need not be UTF-8, and a
+                // non-UTF-8 hook cannot be an rdm shim, so it takes the
+                // same skip-and-continue path as any other foreign hook.
+                let bytes = std::fs::read(&hook_path)
                     .with_context(|| format!("failed to read {name} hook"))?;
                 let marker = format!("rdm hook {name}");
-                if !contents.contains(&marker) {
+                if !String::from_utf8_lossy(&bytes).contains(&marker) {
                     eprintln!(
                         "{name} hook at {} was not installed by rdm; left untouched",
                         hook_path.display()

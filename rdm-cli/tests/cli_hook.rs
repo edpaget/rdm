@@ -196,3 +196,28 @@ fn hook_uninstall_removes_rdm_shim_and_leaves_foreign_hook() {
         foreign
     );
 }
+
+#[test]
+fn hook_uninstall_skips_non_utf8_foreign_hook_and_removes_rdm_shim() {
+    let project_dir = TempDir::new().unwrap();
+    init_project_repo(&project_dir);
+
+    // A non-UTF-8 foreign post-merge (checked first) next to an rdm
+    // post-commit shim.
+    let hooks_dir = project_dir.path().join(".git/hooks");
+    fs::create_dir_all(&hooks_dir).unwrap();
+    let foreign: &[u8] = b"#!/bin/sh\necho \xff\xfe custom\n";
+    fs::write(hooks_dir.join("post-merge"), foreign).unwrap();
+    write_legacy_shim(&hooks_dir, "post-commit");
+
+    rdm()
+        .args(["hook", "uninstall"])
+        .current_dir(project_dir.path())
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Removed post-commit hook"))
+        .stderr(predicate::str::contains("left untouched"));
+
+    assert!(!hooks_dir.join("post-commit").exists());
+    assert_eq!(fs::read(hooks_dir.join("post-merge")).unwrap(), foreign);
+}
