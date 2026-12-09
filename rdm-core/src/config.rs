@@ -254,6 +254,33 @@ pub struct StepTiersConfig {
     /// Model tier for mechanical (non-LLM-judgment) steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanical: Option<ModelTier>,
+    /// Model tier for plan-revise rounds; unset falls back to `plan`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "plan-revise"
+    )]
+    pub plan_revise: Option<ModelTier>,
+    /// Model tier for implement-rework rounds; unset falls back to
+    /// `implement`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "implement-rework"
+    )]
+    pub implement_rework: Option<ModelTier>,
+}
+
+/// The `[models.escalation]` table: how far the escalating steps
+/// (`plan-revise`, `implement-rework`) may climb.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct EscalationConfig {
+    /// The highest effort an escalated profile may reach (default
+    /// [`crate::model_policy::DEFAULT_ESCALATION_CAP`], `xhigh`). Clamped per
+    /// host at resolve time to the host's highest accepted effort, so `max`
+    /// is a `claude`-only opt-in and is `xhigh` on `codex`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap: Option<Effort>,
 }
 
 /// Configuration for the `[models]` table: model-tier sizing policy.
@@ -272,6 +299,13 @@ pub struct ModelsConfig {
     /// per-step override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_floor: Option<ModelTier>,
+    /// Minimum tier the `plan` and `plan-revise` steps may run on (default
+    /// [`crate::model_policy::DEFAULT_PLAN_FLOOR`], `medium`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_floor: Option<ModelTier>,
+    /// The escalation ladder's settings (`[models.escalation]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escalation: Option<EscalationConfig>,
     /// The preset selected when neither `--preset` / `--no-preset` nor a
     /// non-blank `RDM_MODEL_PRESET` says otherwise (`[models] preset`; see
     /// [`crate::model_policy::select_preset`]).
@@ -380,6 +414,21 @@ pub struct StepProfilesConfig {
     /// Override for mechanical (non-judgment) steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mechanical: Option<ProfileConfig>,
+    /// Override for plan-revise rounds, layered over the `plan` override.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "plan-revise"
+    )]
+    pub plan_revise: Option<ProfileConfig>,
+    /// Override for implement-rework rounds, layered over the `implement`
+    /// override.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "implement-rework"
+    )]
+    pub implement_rework: Option<ProfileConfig>,
 }
 
 impl StepProfilesConfig {
@@ -393,6 +442,8 @@ impl StepProfilesConfig {
             DispatchStep::ReviewVerify => self.review_verify.as_ref(),
             DispatchStep::ReviewConsolidate => self.review_consolidate.as_ref(),
             DispatchStep::Mechanical => self.mechanical.as_ref(),
+            DispatchStep::PlanRevise => self.plan_revise.as_ref(),
+            DispatchStep::ImplementRework => self.implement_rework.as_ref(),
         }
     }
 }
@@ -1699,6 +1750,8 @@ mechanical = "small"
                 medium: Some("sonnet".to_string()),
                 large: Some("opus".to_string()),
                 review_floor: Some(ModelTier::Medium),
+                plan_floor: None,
+                escalation: None,
                 preset: Some("fable-build".to_string()),
                 steps: Some(StepTiersConfig {
                     plan: Some(ModelTier::Medium),
@@ -1707,6 +1760,8 @@ mechanical = "small"
                     review_verify: Some(ModelTier::Large),
                     review_consolidate: Some(ModelTier::Large),
                     mechanical: Some(ModelTier::Small),
+                    plan_revise: None,
+                    implement_rework: None,
                 }),
                 profiles: None,
                 presets: BTreeMap::new(),
@@ -1743,6 +1798,8 @@ mechanical = "small"
             medium: Some("sonnet".to_string()),
             large: Some("opus".to_string()),
             review_floor: Some(ModelTier::Medium),
+            plan_floor: None,
+            escalation: None,
             preset: None,
             steps: None,
             profiles: None,
@@ -1763,6 +1820,8 @@ mechanical = "small"
             medium: None,
             large: None,
             review_floor: None,
+            plan_floor: None,
+            escalation: None,
             preset: None,
             steps: None,
             profiles: None,
@@ -1773,6 +1832,8 @@ mechanical = "small"
             medium: Some("sonnet".to_string()),
             large: Some("opus".to_string()),
             review_floor: Some(ModelTier::Large),
+            plan_floor: None,
+            escalation: None,
             preset: None,
             steps: None,
             profiles: None,
@@ -2200,6 +2261,96 @@ effort = "xhigh"
                 }
                 other => panic!("expected InvalidConfigValue, got {other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn models_plan_floor_and_escalation_cap_parse() {
+        let toml_str = "[models]\nplan_floor = \"small\"\n[models.escalation]\ncap = \"high\"\n";
+        let config = Config::from_toml(toml_str).unwrap();
+        let models = config.models.as_ref().unwrap();
+        assert_eq!(models.plan_floor, Some(ModelTier::Small));
+        assert_eq!(
+            models.escalation,
+            Some(EscalationConfig {
+                cap: Some(Effort::High)
+            })
+        );
+        let out = config.to_toml().unwrap();
+        assert!(out.contains("plan_floor"), "{out}");
+        assert_eq!(Config::from_toml(&out).unwrap(), config);
+        // `max` parses: the cap is clamped per host at resolve time.
+        let max = Config::from_toml("[models.escalation]\ncap = \"max\"\n").unwrap();
+        assert_eq!(
+            max.models.unwrap().escalation.unwrap().cap,
+            Some(Effort::Max)
+        );
+    }
+
+    #[test]
+    fn escalation_cap_invalid_effort_rejected() {
+        let err = Config::from_toml("[models.escalation]\ncap = \"ultra\"\n").unwrap_err();
+        assert!(
+            matches!(err, Error::ConfigParse(_)),
+            "expected ConfigParse, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn plan_floor_invalid_tier_rejected() {
+        let err = Config::from_toml("[models]\nplan_floor = \"tiny\"\n").unwrap_err();
+        assert!(
+            matches!(err, Error::ConfigParse(_)),
+            "expected ConfigParse, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn new_step_keys_parse_in_steps_and_presets() {
+        let toml_str = "[models.steps]\nplan-revise = \"large\"\nimplement-rework = \"frontier\"\n\
+                        [models.presets.p.claude.steps.implement-rework]\neffort = \"high\"\n\
+                        [models.presets.p.claude.steps.plan-revise]\nmodel = \"gw/plan\"\n";
+        let config = Config::from_toml(toml_str).unwrap();
+        let models = config.models.as_ref().unwrap();
+        let steps = models.steps.as_ref().unwrap();
+        assert_eq!(steps.plan_revise, Some(ModelTier::Large));
+        assert_eq!(steps.implement_rework, Some(ModelTier::Frontier));
+        let preset_steps = models.presets["p"]
+            .for_host(Host::Claude)
+            .unwrap()
+            .steps
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            preset_steps
+                .for_step(DispatchStep::ImplementRework)
+                .unwrap()
+                .effort,
+            Some(Effort::High)
+        );
+        assert_eq!(
+            preset_steps
+                .for_step(DispatchStep::PlanRevise)
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("gw/plan")
+        );
+        let out = config.to_toml().unwrap();
+        assert!(out.contains("implement-rework"), "{out}");
+        assert!(!out.contains("implement_rework"), "{out}");
+        assert_eq!(Config::from_toml(&out).unwrap(), config);
+    }
+
+    #[test]
+    fn preset_codex_implement_rework_max_effort_rejected() {
+        let toml_str = "[models.presets.n.codex.steps.implement-rework]\neffort = \"max\"\n";
+        match Config::from_toml(toml_str).unwrap_err() {
+            Error::InvalidConfigValue { key, value, .. } => {
+                assert_eq!(key, "models.presets.n.codex.steps.implement-rework.effort");
+                assert_eq!(value, "max");
+            }
+            other => panic!("expected InvalidConfigValue, got {other:?}"),
         }
     }
 

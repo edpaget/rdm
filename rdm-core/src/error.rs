@@ -717,6 +717,13 @@ pub enum Error {
         /// [`crate::model_policy::available_presets`]).
         available: Vec<String>,
     },
+    /// A non-zero escalation count was given for a dispatch step that does
+    /// not escalate (only `plan-revise` and `implement-rework` do; see
+    /// [`crate::model_policy::ModelPolicy::resolve_escalated`]).
+    StepDoesNotEscalate {
+        /// The dispatch step that was given the escalation.
+        step: String,
+    },
     /// A key was used with a project scope (`[projects.<name>]`,
     /// `rdm config ... --project`) but is not one of
     /// [`crate::config::PROJECT_SCOPABLE_KEYS`].
@@ -1665,6 +1672,10 @@ impl std::fmt::Display for Error {
                 }
                 write!(f, " — available presets: {}", available.join(", "))
             }
+            Error::StepDoesNotEscalate { step } => write!(
+                f,
+                "step '{step}' does not escalate — only plan-revise and implement-rework take an escalation count"
+            ),
             Error::KeyNotProjectScopable { key } => write!(
                 f,
                 "'{key}' cannot be set per project — project-scopable keys: {}",

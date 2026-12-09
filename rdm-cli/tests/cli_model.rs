@@ -50,6 +50,99 @@ fn resolve_json_exposes_default_step_tier_and_model() {
             })
         );
     }
+    // The escalating steps also report their escalation count, even at 0.
+    for step in ["plan-revise", "implement-rework"] {
+        assert_eq!(
+            resolve_json(&dir, &[step]),
+            serde_json::json!({
+                "step": step, "host": "claude", "preset": null, "tier": "medium", "model": "opus",
+                "effort": "medium", "escalations": 0
+            })
+        );
+    }
+}
+
+#[test]
+fn resolve_json_implement_rework_reports_escalations() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        resolve_json(
+            &dir,
+            &["implement-rework", "--tier", "medium", "--blocking-finding"]
+        ),
+        serde_json::json!({
+            "step": "implement-rework", "host": "claude", "preset": null, "tier": "medium",
+            "model": "opus", "effort": "high", "escalations": 1
+        })
+    );
+    assert_eq!(
+        resolve_json(
+            &dir,
+            &[
+                "implement-rework",
+                "--tier",
+                "medium",
+                "--prior-escalations",
+                "2",
+                "--verify-failed",
+            ]
+        ),
+        serde_json::json!({
+            "step": "implement-rework", "host": "claude", "preset": null, "tier": "large",
+            "model": "opus", "effort": "xhigh", "escalations": 3
+        })
+    );
+    // Text output stays the bare model id.
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "plan-revise", "--blocking-finding"])
+        .assert()
+        .success()
+        .stdout("opus\n");
+}
+
+#[test]
+fn resolve_escalation_flags_rejected_on_non_escalating_step() {
+    let dir = TempDir::new().unwrap();
+    for flags in [
+        &["--blocking-finding"][..],
+        &["--verify-failed"][..],
+        &["--prior-escalations", "1"][..],
+    ] {
+        rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(["model", "resolve", "plan"])
+            .args(flags)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "step 'plan' does not escalate — only plan-revise and implement-rework take an escalation count",
+            ));
+    }
+}
+
+#[test]
+fn resolve_plan_honors_configured_plan_floor() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["plan", "--tier", "small"]),
+        serde_json::json!({
+            "step": "plan", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "effort": "medium"
+        })
+    );
+    std::fs::write(
+        dir.path().join("rdm.toml"),
+        "[models]\nplan_floor = \"small\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["plan", "--tier", "small"]),
+        serde_json::json!({
+            "step": "plan", "host": "claude", "preset": null, "tier": "small", "model": "opus", "effort": "low"
+        })
+    );
 }
 
 #[test]
@@ -269,6 +362,10 @@ fn show_human_lists_bindings_floor_and_steps() {
                 .and(predicate::str::contains("large: opus @ high"))
                 .and(predicate::str::contains("frontier: opus @ xhigh"))
                 .and(predicate::str::contains("review_floor: medium"))
+                .and(predicate::str::contains("plan_floor: medium"))
+                .and(predicate::str::contains("escalation_cap: xhigh"))
+                .and(predicate::str::contains("plan-revise: opus @ medium"))
+                .and(predicate::str::contains("implement-rework: opus @ medium"))
                 .and(predicate::str::contains("plan: opus @ medium"))
                 .and(predicate::str::contains("review-verify: opus @ high"))
                 .and(predicate::str::contains("mechanical: opus @ low"))
@@ -294,6 +391,8 @@ fn show_json_is_structured() {
     assert_eq!(value["large"], "opus");
     assert_eq!(value["frontier"], "opus");
     assert_eq!(value["review_floor"], "medium");
+    assert_eq!(value["plan_floor"], "medium");
+    assert_eq!(value["escalation_cap"], "xhigh");
     assert_eq!(
         value["profiles"],
         serde_json::json!({
@@ -304,7 +403,18 @@ fn show_json_is_structured() {
         })
     );
     let steps = value["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 6);
+    assert_eq!(steps.len(), 8);
+    for step in ["plan-revise", "implement-rework"] {
+        let s = steps.iter().find(|s| s["step"] == step).unwrap();
+        assert_eq!(
+            (&s["tier"], &s["model"], &s["effort"]),
+            (
+                &serde_json::json!("medium"),
+                &serde_json::json!("opus"),
+                &serde_json::json!("medium")
+            )
+        );
+    }
     let review_verify = steps.iter().find(|s| s["step"] == "review-verify").unwrap();
     assert_eq!(review_verify["model"], "opus");
     assert_eq!(review_verify["tier"], "large");
@@ -356,6 +466,8 @@ fn resolve_json_covers_every_step_and_tier() {
             "review-verify",
             "review-consolidate",
             "mechanical",
+            "plan-revise",
+            "implement-rework",
         ] {
             for tier in [
                 None,

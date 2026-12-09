@@ -483,8 +483,11 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("cannot set both '{field}' and 'clear_{field}'")),
                 instance: None,
             },
-            // An unknown preset is a caller-supplied name naming no preset.
-            Error::KeyNotProjectScopable { .. } | Error::UnknownModelPreset { .. } => ProblemDetail {
+            // An unknown preset is a caller-supplied name naming no preset; an
+            // escalation on a non-escalating step is a malformed resolve request.
+            Error::KeyNotProjectScopable { .. }
+            | Error::UnknownModelPreset { .. }
+            | Error::StepDoesNotEscalate { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -695,6 +698,18 @@ mod tests {
         let detail = pd.detail.unwrap();
         assert!(detail.contains("nope"), "{detail}");
         assert!(detail.contains("fable, fable-build"), "{detail}");
+    }
+
+    #[test]
+    fn from_step_does_not_escalate_is_bad_request() {
+        let err = Error::StepDoesNotEscalate {
+            step: "plan".to_string(),
+        };
+        let pd = ProblemDetail::from(&err);
+        assert_eq!(pd.status, 400);
+        assert_eq!(pd.title, "Bad Request");
+        let detail = pd.detail.unwrap();
+        assert!(detail.contains("'plan' does not escalate"), "{detail}");
     }
 
     #[test]

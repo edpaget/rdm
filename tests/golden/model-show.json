@@ -10,6 +10,8 @@
   "large": "opus",
   "frontier": "opus",
   "review_floor": "medium",
+  "plan_floor": "medium",
+  "escalation_cap": "xhigh",
   "profiles": {
     "small": {
       "model": "opus",
@@ -64,6 +66,18 @@
       "tier": "large",
       "model": "opus",
       "effort": "high"
+    },
+    {
+      "step": "plan-revise",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium"
+    },
+    {
+      "step": "implement-rework",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium"
     }
   ]
 }

@@ -539,9 +539,11 @@ pub(crate) enum BacklogCommand {
 #[derive(Subcommand)]
 pub(crate) enum ModelCommand {
     /// Resolve a dispatch step (plus optional tier hint) to a concrete model id
-    /// (text) or a `{step, host, preset, tier, model, effort}` profile (`--format json`).
+    /// (text) or a `{step, host, preset, tier, model, effort}` profile (`--format json`;
+    /// the escalating steps add `escalations`).
     Resolve {
-        /// Dispatch step: plan, implement, review-find, review-verify, review-consolidate, or mechanical.
+        /// Dispatch step: plan, implement, review-find, review-verify, review-consolidate, mechanical,
+        /// or the escalating plan-revise / implement-rework.
         step: String,
         /// Caller tier hint (small, medium, large, frontier) overriding the step's configured/default tier.
         #[arg(long)]
@@ -555,8 +557,18 @@ pub(crate) enum ModelCommand {
         /// Resolve with no preset, ignoring RDM_MODEL_PRESET and the `[models] preset` key.
         #[arg(long, conflicts_with = "preset")]
         no_preset: bool,
+        /// Escalating rounds before this one (plan-revise / implement-rework only).
+        #[arg(long, default_value_t = 0)]
+        prior_escalations: u32,
+        /// This round follows a surviving blocking review finding (escalates one rung).
+        #[arg(long)]
+        blocking_finding: bool,
+        /// This round follows a failed verification gate (escalates one rung; with
+        /// --blocking-finding the round still counts once).
+        #[arg(long)]
+        verify_failed: bool,
     },
-    /// Show the resolved model policy for a host: active preset, selectable presets, tier profiles, review floor, and each step's no-hint profile.
+    /// Show the resolved model policy for a host: active preset, selectable presets, tier profiles, review and plan floors, escalation cap, and each step's no-hint profile.
     Show {
         /// Host whose profile table to show: claude (default) or codex.
         #[arg(long)]

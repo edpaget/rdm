@@ -3,8 +3,8 @@ use anyhow::{Result, bail};
 use rdm_core::config::Config;
 use rdm_core::model::ModelTier;
 use rdm_core::model_policy::{
-    DispatchStep, Host, ModelPolicy, PresetRequest, Profile, SelectedPreset, available_presets,
-    select_preset,
+    DispatchStep, Escalation, Host, ModelPolicy, PresetRequest, Profile, SelectedPreset,
+    available_presets, select_preset,
 };
 use serde::Serialize;
 
@@ -12,15 +12,18 @@ use crate::{ModelCommand, OutputFormat};
 
 /// Every dispatch step, in canonical display order for `rdm model show`.
 ///
-/// `ReviewConsolidate` is appended last so the earlier steps keep their
+/// `ReviewConsolidate`, then the escalating `PlanRevise` and
+/// `ImplementRework`, are appended last so the earlier steps keep their
 /// indices.
-const ALL_STEPS: [DispatchStep; 6] = [
+const ALL_STEPS: [DispatchStep; 8] = [
     DispatchStep::Plan,
     DispatchStep::Implement,
     DispatchStep::ReviewFind,
     DispatchStep::ReviewVerify,
     DispatchStep::Mechanical,
     DispatchStep::ReviewConsolidate,
+    DispatchStep::PlanRevise,
+    DispatchStep::ImplementRework,
 ];
 
 /// Runs the `rdm model` command family: resolving a dispatch step to a
@@ -34,7 +37,8 @@ const ALL_STEPS: [DispatchStep; 6] = [
 ///
 /// Returns an error if the selected preset is unknown (core's message, naming
 /// the source and the available presets), if `step`, `--tier`, or `--host`
-/// fail to parse, or if `--format table` is requested for `model show`
+/// fail to parse, if an escalation signal is given for a step that does not
+/// escalate (core's `StepDoesNotEscalate`), or if `--format table` is requested for `model show`
 /// (unsupported), or if the resolved policy cannot be serialized as JSON.
 pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) -> Result<()> {
     let (preset, no_preset) = match &command {
@@ -54,8 +58,28 @@ pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) ->
     let policy = ModelPolicy::for_preset(repo_config, selected.as_ref().map(|s| s.name.as_str()))?;
     match command {
         ModelCommand::Resolve {
-            step, tier, host, ..
-        } => run_resolve(&policy, selected.as_ref(), step, tier, host, format),
+            step,
+            tier,
+            host,
+            prior_escalations,
+            blocking_finding,
+            verify_failed,
+            ..
+        } => run_resolve(
+            &policy,
+            selected.as_ref(),
+            ResolveArgs {
+                step,
+                tier,
+                host,
+                escalation: Escalation {
+                    prior: prior_escalations,
+                    blocking_finding,
+                    verify_failed,
+                },
+            },
+            format,
+        ),
         ModelCommand::Show { host, .. } => run_show(
             &policy,
             selected.as_ref(),
@@ -75,33 +99,42 @@ fn parse_host(host: Option<String>) -> Result<Host> {
     })
 }
 
+/// The raw `rdm model resolve` arguments.
+struct ResolveArgs {
+    step: String,
+    tier: Option<String>,
+    host: Option<String>,
+    escalation: Escalation,
+}
+
 /// Note: `step` is parsed before `tier`, and `tier` before `host`, so if several are invalid the earliest error is the one surfaced.
 fn run_resolve(
     policy: &ModelPolicy,
     selected: Option<&SelectedPreset>,
-    step: String,
-    tier: Option<String>,
-    host: Option<String>,
+    args: ResolveArgs,
     format: OutputFormat,
 ) -> Result<()> {
-    let step: DispatchStep = step.parse()?; // ParseError -> anyhow, verbatim, no .context
-    let hint: Option<ModelTier> = match tier {
+    let step: DispatchStep = args.step.parse()?; // ParseError -> anyhow, verbatim, no .context
+    let hint: Option<ModelTier> = match args.tier {
         Some(t) => Some(t.parse::<ModelTier>()?),
         None => None,
     };
-    let host = parse_host(host)?;
-    let tier = policy.resolve_tier(step, hint);
-    // `resolve`, not `profile`: a preset's role overrides apply per step.
-    let profile = policy.resolve(step, hint, host);
+    let host = parse_host(args.host)?;
+    // `resolve_escalated` goes through `resolve`, not `profile`, so a
+    // preset's role overrides apply per step; a non-zero count on a step
+    // that does not escalate is core's `StepDoesNotEscalate`, verbatim.
+    let resolved = policy.resolve_escalated(step, hint, host, args.escalation)?;
+    let profile = &resolved.profile;
     match format {
         OutputFormat::Json => {
             let view = ResolvedModelView {
                 step: step.to_string(),
                 host: host.to_string(),
                 preset: selected.map(|s| s.name.clone()),
-                tier: tier.to_string(),
+                tier: resolved.tier.to_string(),
                 model: profile.model.clone(),
                 effort: profile.effort.to_string(),
+                escalations: step.escalation_base().map(|_| resolved.escalations),
             };
             println!("{}", serde_json::to_string_pretty(&view)?);
         }
@@ -123,6 +156,10 @@ struct ResolvedModelView {
     tier: String,
     model: String,
     effort: String,
+    /// The escalation count; present (including 0) only for the escalating
+    /// steps, so the other steps' JSON is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    escalations: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +174,9 @@ struct ModelPolicyView {
     large: String,
     frontier: String,
     review_floor: String,
+    plan_floor: String,
+    /// The configured escalation cap, before any per-host clamp.
+    escalation_cap: String,
     profiles: ProfilesView,
     steps: Vec<StepView>,
 }
@@ -176,6 +216,8 @@ fn build_view(
         large: profile(ModelTier::Large).model,
         frontier: profile(ModelTier::Frontier).model,
         review_floor: policy.review_floor().to_string(),
+        plan_floor: policy.plan_floor().to_string(),
+        escalation_cap: policy.escalation_cap().to_string(),
         profiles: ProfilesView {
             small: profile(ModelTier::Small),
             medium: profile(ModelTier::Medium),
@@ -225,6 +267,8 @@ fn run_show(
                 println!("{name}: {} @ {}", profile.model, profile.effort);
             }
             println!("review_floor: {}", view.review_floor);
+            println!("plan_floor: {}", view.plan_floor);
+            println!("escalation_cap: {}", view.escalation_cap);
             println!();
             for s in &view.steps {
                 println!("{}: {} @ {}", s.step, s.model, s.effort);
@@ -243,7 +287,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_view_reflects_default_bindings_and_all_six_steps() {
+    fn build_view_reflects_default_bindings_and_all_eight_steps() {
         let policy = ModelPolicy::from_config(&Config::default());
         let view = build_view(
             &policy,
@@ -260,7 +304,9 @@ mod tests {
         assert_eq!(view.frontier, "opus");
         assert_eq!(view.profiles.frontier.effort.to_string(), "xhigh");
         assert_eq!(view.review_floor, "medium");
-        assert_eq!(view.steps.len(), 6);
+        assert_eq!(view.plan_floor, "medium");
+        assert_eq!(view.escalation_cap, "xhigh");
+        assert_eq!(view.steps.len(), 8);
         assert_eq!(view.steps[0].step, "plan");
         assert_eq!(view.steps[0].effort, "medium");
         assert_eq!(view.steps[1].step, "implement");
@@ -276,6 +322,12 @@ mod tests {
         assert_eq!(view.steps[5].step, "review-consolidate");
         assert_eq!(view.steps[5].model, "opus");
         assert_eq!(view.steps[5].effort, "high");
+        assert_eq!(view.steps[6].step, "plan-revise");
+        assert_eq!(view.steps[6].model, "opus");
+        assert_eq!(view.steps[6].effort, "medium");
+        assert_eq!(view.steps[7].step, "implement-rework");
+        assert_eq!(view.steps[7].model, "opus");
+        assert_eq!(view.steps[7].effort, "medium");
     }
 
     #[test]

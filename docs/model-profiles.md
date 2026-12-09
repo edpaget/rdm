@@ -73,8 +73,11 @@ Plain-text `resolve` output stays a bare model id, so
 [models]
 small = "opus"                 # legacy form: claude model only, default effort
 review_floor = "medium"
+plan_floor = "medium"          # floor for plan and plan-revise (default medium)
 [models.steps]
 implement = "large"
+[models.escalation]
+cap = "xhigh"                  # highest effort an escalated round reaches (default xhigh)
 [models.profiles.claude.large]
 effort = "xhigh"
 [models.profiles.codex.frontier]
@@ -97,19 +100,105 @@ no legacy key for `frontier`.
 
 1. The caller's `--tier` hint, else the `[models.steps]` override, else the
    step's default (`plan`/`implement`/`review-find` medium, `review-verify`
-   and `review-consolidate` large, `mechanical` small).
-2. Clamp up to the step's floor: `plan` to **medium** (built in, not
-   configurable — the planner is never sized below medium);
+   and `review-consolidate` large, `mechanical` small). `plan-revise` and
+   `implement-rework` fall back to their base step's `[models.steps]`
+   override (`plan` / `implement`) and default.
+2. Clamp up to the step's floor: `plan` and `plan-revise` to `plan_floor`
+   (default **medium**, so planning below medium is an explicit opt-in:
+   `[models] plan_floor = "small"`);
    `review-find`/`review-verify`/`review-consolidate` to `review_floor`
    (default medium);
-   `implement` follows the item tier and `mechanical` is unfloored.
+   `implement` and `implement-rework` follow the item tier and `mechanical`
+   is unfloored.
 3. Map the tier to the host's profile.
+
+An invalid `plan_floor` (not a tier name) fails when `rdm.toml` loads.
+
+## Escalating steps (plan-revise, implement-rework)
+
+Two steps resolve a profile for a **retry round** rather than a first pass:
+
+| Step | Base step | Used for |
+|---|---|---|
+| `plan-revise` | `plan` | a plan-revise round after a plan review |
+| `implement-rework` | `implement` | a code-rework round after a code review or a failed verification gate |
+
+With no escalation (rung 0) each resolves to its base step's profile at the
+item tier: the base step's preset role override applies, then the escalating
+step's own preset override (`steps.plan-revise` / `steps.implement-rework`)
+is layered on top, field by field. Tier choice uses the `--tier` hint, else
+`[models.steps] plan-revise|implement-rework`, else the base step's
+`[models.steps]` key, else the base step's default, then the base step's
+floor.
+
+### The escalation count
+
+The ladder is a pure function of the **escalation count**: the number of
+rounds so far, including this one, that carried an external escalating
+signal. A signal is a surviving blocking finding from the plan or code
+review, or a failed verification gate — never a model's self-assessment.
+The caller passes the earlier rounds' count and this round's signals; core
+adds them:
+
+- `--prior-escalations <n>`: escalating rounds before this one (default 0).
+- `--blocking-finding`: this round follows a surviving blocking review
+  finding.
+- `--verify-failed`: this round follows a failed verification gate.
+
+`count = prior + 1` if either signal is set, else `prior`. Both signals in
+one round count once. A round with no signal therefore resolves to the same
+profile as the round before it, and a round with one climbs one rung past
+it.
+
+Passing any of the three to a step that does not escalate fails with
+`step '<step>' does not escalate — only plan-revise and implement-rework take
+an escalation count` (`Error::StepDoesNotEscalate`).
+
+### The ladder
+
+Each rung of the count:
+
+1. If the effort is below the cap, raise it to the host's next accepted
+   effort (`low < medium < high < xhigh < max`).
+2. Otherwise, if a higher tier exists, move to it: take that tier's rung-0
+   model, with effort the higher of that tier's effort and the effort reached
+   so far — a tier climb never lowers effort — bounded by the cap.
+3. Otherwise (frontier, at the cap) the ladder is exhausted: further rungs
+   resolve to the same profile, never past it.
+
+An escalated profile never exceeds the cap, even when a configured base
+effort did.
+
+**The cap** is `[models.escalation] cap`, default `xhigh`, so nothing
+escalates to `max` unless configured. It is clamped per host to the host's
+highest accepted effort: `cap = "max"` reaches `max` on `claude` and stays
+`xhigh` on `codex`. An unknown effort fails when `rdm.toml` loads.
+
+Worked example, `implement-rework --tier medium` on the default `claude`
+table:
+
+| Count | Tier | Profile |
+|---|---|---|
+| 0 | medium | opus @ medium |
+| 1 | medium | opus @ high |
+| 2 | medium | opus @ xhigh |
+| 3 | large | opus @ xhigh |
+| 4+ | frontier | opus @ xhigh (exhausted) |
+
+```bash
+rdm model resolve implement-rework --tier medium --blocking-finding --format json
+# {"step":"implement-rework","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"high","escalations":1}
+```
+
+`--format json` carries `escalations` (the count, `0` included) for the two
+escalating steps only; the other steps' JSON is unchanged. `tier` is the
+tier the ladder ended on. The text form stays a bare model id.
 
 ## Presets
 
 A **preset** is a named, sparse overlay on the profile table. It changes what
 a tier or a role *runs on*, never which tier is picked: tier resolution above
-(hint, `[models.steps]`, defaults, `PLAN_FLOOR`, `review_floor`) is untouched.
+(hint, `[models.steps]`, defaults, `plan_floor`, `review_floor`) is untouched.
 
 With no preset the policy is exactly the one described above. How a run picks
 a preset is under [Selecting a preset](#selecting-a-preset).
@@ -129,7 +218,8 @@ Per host, a preset holds `tiers.<tier>` overrides (applied to every step that
 resolves to that tier) and `steps.<step>` overrides (applied to that role at
 whatever tier it resolves to; step keys use the kebab-case names `plan`,
 `implement`, `review-find`, `review-verify`, `review-consolidate`,
-`mechanical`). Each field of the resolved profile layers independently:
+`mechanical`, `plan-revise`, `implement-rework`; the last two are layered
+over their base step's override). Each field of the resolved profile layers independently:
 
 - **model**: preset `steps.<step>.model` → preset `tiers.<tier>.model` →
   the configured-or-default profile model.
@@ -150,6 +240,8 @@ Core ships two presets for the `claude` host; the `codex` host has none.
 | `fable-build` | `plan`, `implement` | the three review roles, `mechanical` |
 
 Neither sets an effort, so each role keeps the effort of its resolved tier.
+Neither sets `plan-revise` or `implement-rework`: those inherit `fable` through
+their base steps' (`plan` / `implement`) role overrides.
 
 A `[models.presets.<name>]` table whose name is a built-in's **replaces** that
 built-in entirely; the two are not merged. Asking for a name that is neither
@@ -202,6 +294,10 @@ What the output shows:
   list does not depend on the selection.
 - `rdm model show` text output starts with `preset: <name> (from
   flag|env|config)` (or `preset: none`) and `presets: fable, fable-build, …`.
+- `rdm model show` lists `plan_floor: <tier>` and `escalation_cap: <effort>`
+  after `review_floor:` (JSON: `plan_floor`, `escalation_cap`, the configured
+  cap before the per-host clamp), and its per-step lines and `steps` entries
+  include `plan-revise` and `implement-rework` at rung 0.
 - In `model show`, the per-step lines and `steps` entries include the
   preset's role overrides. The tier lines (`small:` … `frontier:`, and the
   JSON `profiles` / `small` … `frontier` fields) show the tier layer only:
