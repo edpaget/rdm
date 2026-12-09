@@ -16,7 +16,6 @@
 ;;   gr   refresh (re-fetch from rdm)
 ;;   q    quit the window
 ;;   y    copy the identifier of the item at point
-;;   gd   copy the item's `Done:' commit line
 ;;   x    the `rdm-dispatch' transient (status, tags, body, reviews, create,
 ;;        commit)
 ;;   K    describe the review comment at point
@@ -38,9 +37,6 @@
 ;; state `ZZ' submits the buffer and `ZQ' aborts it, as in evil-collection's
 ;; `git-commit' bindings.
 ;;
-;; In a commit message buffer (`rdm-git-commit-mode', rdm-git.el), `gd'
-;; in normal state inserts a `Done:' trailer, like vanilla `C-c C-x d'.
-;;
 ;; Later phases add their evil bindings here.
 
 ;;; Code:
@@ -48,7 +44,6 @@
 (require 'rdm-view)
 (require 'rdm-transient)
 (require 'rdm-compose)
-(require 'rdm-git)
 (require 'rdm-review)
 
 (declare-function evil-set-initial-state "ext:evil-core" (mode state))
@@ -62,7 +57,6 @@
     (kbd "gr") #'revert-buffer
     (kbd "q") #'quit-window
     (kbd "y") #'rdm-view-copy-identifier
-    (kbd "gd") #'rdm-view-copy-done-line
     (kbd "x") #'rdm-dispatch
     (kbd "K") #'rdm-review-comment-at-point
     (kbd "]c") #'rdm-review-next-comment
@@ -75,9 +69,7 @@
   (evil-set-initial-state 'rdm-compose-mode 'insert)
   (evil-define-key* 'normal rdm-compose-mode-map
     (kbd "ZZ") #'rdm-compose-submit
-    (kbd "ZQ") #'rdm-compose-abort)
-  (evil-define-key* 'normal rdm-git-commit-mode-map
-    (kbd rdm-git-commit-evil-key) #'rdm-insert-done-line))
+    (kbd "ZQ") #'rdm-compose-abort))
 
 (with-eval-after-load 'evil
   (rdm-evil-setup))

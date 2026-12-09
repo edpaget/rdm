@@ -261,11 +261,6 @@ a prefix argument always picks."
   (interactive (list (rdm-pick--read-item "Copy identifier of: ")))
   (rdm-copy-identifier item))
 
-(defun rdm-item-copy-done-line (item)
-  "Copy ITEM's `Done:' commit line (an embark target)."
-  (interactive (list (rdm-pick--read-item "Copy Done: line of: ")))
-  (rdm-copy-done-line item))
-
 (defun rdm-item-dispatch (item)
   "Open the `rdm-dispatch' transient on ITEM (an embark target)."
   (interactive (list (rdm-pick--read-item "rdm-dispatch on: ")))
@@ -279,7 +274,6 @@ through `rdm-item-from'."
   "RET" #'rdm-item-open
   "o" #'rdm-item-open-other-window
   "w" #'rdm-item-copy-identifier
-  "d" #'rdm-item-copy-done-line
   "x" #'rdm-item-dispatch)
 
 (with-eval-after-load 'embark

@@ -516,5 +516,21 @@ repo renders the task and its status in the segment, from one
                        1))
             (should-not (seq-find (lambda (a) (member "show" a)) argvs))))))))
 
+;;;; Real magit
+
+(ert-deftest rdm-modeline/subscribes-to-real-magit ()
+  "With real magit loaded, the mode subscribes to `magit-post-refresh-hook'."
+  :tags '(magit)
+  (rdm-test-with-soft-dep 'magit
+    (require 'magit)
+    (let ((was-on rdm-modeline-mode))
+      (unwind-protect
+          (progn
+            (rdm-modeline-mode 1)
+            (should (memq #'rdm-modeline-refresh magit-post-refresh-hook))
+            (rdm-modeline-mode -1)
+            (should-not (memq #'rdm-modeline-refresh magit-post-refresh-hook)))
+        (rdm-modeline-mode (if was-on 1 -1))))))
+
 (provide 'rdm-modeline-test)
 ;;; rdm-modeline-test.el ends here

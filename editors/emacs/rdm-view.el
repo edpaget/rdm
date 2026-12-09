@@ -101,14 +101,6 @@ back to its `:identifier'; one with neither is a `user-error'."
      (kind (user-error "rdm: Cannot show a %s" kind)))
    (when at (list :at at))))
 
-(defun rdm-item-done-line-args (item)
-  "The `done-line' `rdm-argv' arguments for ITEM."
-  (pcase (plist-get item :kind)
-    ('phase (list :roadmap (plist-get item :roadmap)
-                  :phase (plist-get item :stem)))
-    ('task (list :task (plist-get item :slug)))
-    (kind (user-error "rdm: a %s has no Done: line" kind))))
-
 ;;;; Buffer state
 
 (defvar-local rdm-view--item nil
@@ -146,7 +138,6 @@ body, but must not change the body region's text.")
   "RET" #'rdm-view-open-at-point
   "o" #'rdm-view-open-at-point-other-window
   "w" #'rdm-view-copy-identifier
-  "d" #'rdm-view-copy-done-line
   "@" #'rdm-view-at)
 
 (define-derived-mode rdm-view-mode special-mode "rdm"
@@ -347,28 +338,10 @@ Returns the buffer."
     (message "Copied %s" id)
     id))
 
-(defun rdm-item-done-line (item)
-  "The `Done:' commit line rdm reports for ITEM (its done-line `line')."
-  (plist-get (apply #'rdm-call-sync 'done-line (rdm-item-done-line-args item))
-             :line))
-
-(defun rdm-copy-done-line (thing)
-  "Copy the `Done:' commit line for the rdm item THING; return it."
-  (let* ((item (rdm-item--require thing))
-         (line (rdm-item-done-line item)))
-    (kill-new line)
-    (message "Copied %s" line)
-    line))
-
 (defun rdm-view-copy-identifier ()
   "Copy the identifier of the item at point."
   (interactive)
   (rdm-copy-identifier (rdm-view-item-at-point)))
-
-(defun rdm-view-copy-done-line ()
-  "Copy the `Done:' commit line of the item at point."
-  (interactive)
-  (rdm-copy-done-line (rdm-view-item-at-point)))
 
 (provide 'rdm-view)
 ;;; rdm-view.el ends here

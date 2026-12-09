@@ -35,6 +35,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **The agent guide emitted by `rdm agent-config` and the Codex `rdm-land` skill no longer tell agents to write a `Done:` line or rely on the post-merge hook.** The `Done:` commit trailer is being retired. After landing work by hand, mark the item done explicitly: `rdm phase update <stem-or-number> --status done --commit <sha> --roadmap <slug>` for a phase, or `rdm task update <slug> --status done --commit <sha>` for a task. The autonomous lane's `rdm-land` already does this. The Codex `rdm-land` skill no longer calls `rdm hook done-line`; it verifies the landed commit is on the default branch and then runs the same `update --status done --commit` step.
 
+### Removed
+
+- **The Emacs package no longer inserts or copies `Done:` lines.** The `Done:` commit trailer is being retired. `rdm-insert-done-line`, the magit commit-buffer offer (`rdm-git-commit-mode`, `rdm-git-commit-setup` on `git-commit-setup-hook`, `C-c C-x d` / evil `gd`), `rdm-view-copy-done-line` (`d`, evil `gd`), the embark action `rdm-item-copy-done-line` (`d`) and `rdm-copy-done-line` are removed, and `rdm-git.el` is gone. Remove `rdm-git` from any `require` list and any `SPC r d` binding. To mark an item done after landing by hand, use `rdm-dispatch`'s status suffixes, or `rdm phase update`/`rdm task update --status done --commit <sha>`.
+
 ## [0.24.1] - 2026-11-12
 
 ### Changed

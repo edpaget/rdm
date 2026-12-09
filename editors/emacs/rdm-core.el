@@ -274,7 +274,6 @@ process and signals an error.  Errors are re-signalled."
     (task-list        :argv ("task" "list")      :kind read)
     (task-show        :argv ("task" "show")      :kind read)
     (search           :argv ("search")           :kind read)
-    (tree             :argv ("tree")             :kind read)
     (next             :argv ("next")             :kind read)
     (roadmap-create   :argv ("roadmap" "create") :kind create)
     (roadmap-update   :argv ("roadmap" "update") :kind write)
@@ -288,8 +287,7 @@ process and signals an error.  Errors are re-signalled."
     (review-update    :argv ("review" "update")  :kind read)
     (review-start     :argv ("review" "start")   :kind read)
     (review-comment   :argv ("review" "comment") :kind write)
-    (review-submit    :argv ("review" "submit")  :kind write)
-    (done-line        :argv ("hook" "done-line") :kind read :project nil))
+    (review-submit    :argv ("review" "submit")  :kind write))
   "The rdm actions: symbol, then the subcommand words, `:kind' and `:project'.
 `:kind' is `read' (JSON output, `--format json'), `write' (`--no-edit',
 text output) or `create' (`--no-edit' and `--format json': the created

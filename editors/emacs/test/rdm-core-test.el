@@ -307,12 +307,6 @@ creates are parsed as JSON."
                     "--format" "json"))))
   (should (equal (rdm-argv 'worktree-current :project "p")
                  '(("worktree" "current" "--project" "p" "--format" "json"))))
-  ;; `hook done-line' prints JSON and rejects --project.
-  (should (equal (rdm-argv 'done-line :task "t" :project "p")
-                 '(("hook" "done-line" "--task=t" "--format" "json"))))
-  (should (equal (rdm-argv 'done-line :roadmap "r" :phase "phase-1-x")
-                 '(("hook" "done-line" "--roadmap=r" "--phase=phase-1-x"
-                    "--format" "json"))))
   ;; Reviews: reads take --format json; `review update' returns the
   ;; updated review as JSON too.
   (should (equal (rdm-argv 'review-list :on "task/t" :project "p")

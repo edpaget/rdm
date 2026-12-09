@@ -108,14 +108,6 @@
          ("empty" (list :result "nothing" :roadmap "empty"))
          (_ (list :result "phase" :roadmap "r1" :number 2 :stem "phase-2-two"
                   :status "in-progress"))))
-      (`("hook" "done-line" . ,_)
-       (if-let* ((task (rdm-ui-test--flag argv "task")))
-           (list :line (format "Done: task/%s" task) :kind "task" :task task)
-         (list :line (format "Done: %s/%s" (rdm-ui-test--flag argv "roadmap")
-                             (rdm-ui-test--flag argv "phase"))
-               :kind "phase"
-               :roadmap (rdm-ui-test--flag argv "roadmap")
-               :phase (rdm-ui-test--flag argv "phase"))))
       (_ (error "Unexpected argv %S" argv)))))
 
 (defmacro rdm-ui-test--mocked (&rest body)
@@ -462,20 +454,16 @@ RET on a phase row resolve that same context rather than the global one."
         (should (equal calls (list (rdm-ui-test--show "task" "show" "t1"
                                                       "--at=HEAD~1"))))))))
 
-(ert-deftest rdm-view/copy-identifier-and-done-line ()
-  "Copying the identifier needs no rdm call; the Done: line uses `hook done-line'."
+(ert-deftest rdm-view/copy-identifier ()
+  "Copying the identifier needs no rdm call."
   (rdm-ui-test--mocked
     (with-current-buffer (rdm-open-item '(:kind roadmap :roadmap "r1"))
+      (setq calls nil)
       (should (equal (rdm-view-copy-identifier) "r1"))
-      (should-error (rdm-view-copy-done-line) :type 'user-error)
       (goto-char (point-min))
       (search-forward "phase-2-two")
       (should (equal (rdm-view-copy-identifier) "r1/phase-2-two"))
-      (setq calls nil)
-      (should (equal (rdm-view-copy-done-line) "Done: r1/phase-2-two"))
-      (should (equal calls '(("hook" "done-line" "--roadmap=r1"
-                              "--phase=phase-2-two" "--format" "json"))))
-      (should (equal (current-kill 0) "Done: r1/phase-2-two")))))
+      (should-not calls))))
 
 (ert-deftest rdm-view/vanilla-keys ()
   "Without evil, `g', `q' and `RET' resolve to refresh, quit and open."
@@ -522,11 +510,10 @@ characters."
 ;;;; Embark
 
 (ert-deftest rdm-embark/map-binds-actions ()
-  "The embark map binds open, open other window, copy identifier, copy Done:."
+  "The embark map binds open, open other window, copy identifier."
   (should (eq (keymap-lookup rdm-item-embark-map "RET") #'rdm-item-open))
   (should (eq (keymap-lookup rdm-item-embark-map "o") #'rdm-item-open-other-window))
-  (should (eq (keymap-lookup rdm-item-embark-map "w") #'rdm-item-copy-identifier))
-  (should (eq (keymap-lookup rdm-item-embark-map "d") #'rdm-item-copy-done-line)))
+  (should (eq (keymap-lookup rdm-item-embark-map "w") #'rdm-item-copy-identifier)))
 
 (ert-deftest rdm-embark/action-recovers-item ()
   "An action handed a property-less candidate through the minibuffer
@@ -636,7 +623,6 @@ shows its error with `message' instead of dropping it."
       (should (eq (key-binding (kbd "q")) #'quit-window))
       (should (eq (key-binding (kbd "RET")) #'rdm-view-open-at-point))
       (should (eq (key-binding (kbd "y")) #'rdm-view-copy-identifier))
-      (should (eq (key-binding (kbd "gd")) #'rdm-view-copy-done-line))
       (should (eq (key-binding (kbd "j")) #'evil-next-line))
       (evil-local-mode -1))))
 
@@ -732,15 +718,6 @@ is the hit's ref."
                              :ref "sample-roadmap/phase-2-seed-two"
                              :review-ref "phase/sample-roadmap/phase-2-seed-two")))
       (should (string-match-p "Second phase: in progress\\." (buffer-string))))))
-
-(ert-deftest rdm-view/real-done-line ()
-  "The real `hook done-line' supplies task and phase Done: lines."
-  (rdm-ui-test--with-real
-    (should (equal (rdm-copy-done-line '(:kind task :slug "fixture-task-open"))
-                   "Done: task/fixture-task-open"))
-    (should (equal (rdm-copy-done-line '(:kind phase :roadmap "sample-roadmap"
-                                               :stem "phase-2-seed-two"))
-                   "Done: sample-roadmap/phase-2-seed-two"))))
 
 (provide 'rdm-ui-test)
 ;;; rdm-ui-test.el ends here

@@ -47,7 +47,7 @@ alone. Nothing requires or autoloads `rdm-dev.el`.
 
 ```elisp
 (add-to-list 'load-path "~/Projects/rdm/editors/emacs")
-(dolist (feature '(rdm rdm-pick rdm-transient rdm-worktree rdm-git
+(dolist (feature '(rdm rdm-pick rdm-transient rdm-worktree
                    rdm-modeline rdm-review))
   (require feature))
 ```
@@ -136,7 +136,6 @@ conventions.
 | normal | `gr` | `revert-buffer` | refresh from rdm |
 | normal | `q` | `quit-window` | quit |
 | normal | `y` | `rdm-view-copy-identifier` | copy the item's identifier: the `ref` rdm reports for it (`<roadmap>`, `<roadmap>/<stem>`, `task/<slug>`), which also names its detail buffer |
-| normal | `gd` | `rdm-view-copy-done-line` | copy the item's `Done:` commit line |
 | normal | `x` | `rdm-dispatch` | the dispatch transient |
 | normal | `K` | `rdm-review-comment-at-point` | describe the review comment at point |
 | normal | `]c` | `rdm-review-next-comment` | next review comment |
@@ -153,12 +152,6 @@ conventions.
 | normal | `ZZ` | `rdm-compose-submit` | submit |
 | normal | `ZQ` | `rdm-compose-abort` | abort |
 
-**`rdm-git-commit-mode`** (magit commit buffers):
-
-| State | Key | Command | Action |
-|---|---|---|---|
-| normal | `gd` | `rdm-insert-done-line` | insert a `Done:` trailer |
-
 ### Vanilla bindings
 
 **`rdm-view-mode`** (a `special-mode` buffer):
@@ -168,7 +161,6 @@ conventions.
 | `RET` | `rdm-view-open-at-point` |
 | `o` | `rdm-view-open-at-point-other-window` |
 | `w` | `rdm-view-copy-identifier` |
-| `d` | `rdm-view-copy-done-line` |
 | `@` | `rdm-view-at` (show the body at a revision) |
 | `g` | `revert-buffer` |
 | `q` | `quit-window` |
@@ -182,11 +174,8 @@ conventions.
 
 **`rdm-compose-mode`**: `C-c C-c` submits, `C-c C-k` aborts.
 
-**`rdm-git-commit-mode`**: `C-c C-x d` inserts a `Done:` trailer.
-
 **Embark** (`rdm-item-embark-map`, for any picked item): `RET` open, `o` open
-in another window, `w` copy identifier, `d` copy `Done:` line, `x`
-`rdm-dispatch`.
+in another window, `w` copy identifier, `x` `rdm-dispatch`.
 
 **`rdm-dispatch`** transient: one suffix per status `rdm describe` declares for
 the item's kind (a status rdm declares a note flag for, such as a phase's
@@ -237,8 +226,6 @@ These are the commands to call with `M-x` or bind globally. Each is autoloaded.
 | `rdm-worktree-list` | pick one of the code repo's rdm worktrees and open it |
 | `rdm-worktree-add` | create (or reuse) the worktree for an item and open it |
 | `rdm-worktree-remove` / `rdm-worktree-prune` | remove one worktree, or every done one |
-| `rdm-insert-done-line` | insert a `Done:` trailer into a commit message |
-| `rdm-git-commit-setup` | offer the trailer in a commit buffer (on `git-commit-setup-hook` automatically) |
 | `rdm-modeline-mode` | show the current worktree's item and status in the mode line |
 | `rdm-modeline-segment` / `rdm-modeline-nano-segment` | the mode-line segment, for your own mode line or nano-modeline |
 | `rdm-context-reset` | forget cached contexts and `rdm describe` values |
@@ -266,7 +253,6 @@ For a general.el/evil leader setup (edmacs binds exactly this):
 | `SPC r q` | `rdm-review-requests` |
 | `SPC r w` | `rdm-worktree-list` |
 | `SPC r W` | `rdm-worktree-add` |
-| `SPC r d` | `rdm-insert-done-line` |
 | `SPC r c` | `rdm-plan-commit` |
 | `SPC r ?` | `rdm-doctor` |
 
@@ -278,7 +264,7 @@ For a general.el/evil leader setup (edmacs binds exactly this):
 | consult | live `rdm-search` (one `rdm search` per input) |
 | embark | actions on picked items (`rdm-item-embark-map`) |
 | marginalia | nothing extra is needed: pickers annotate status and tags through the completion table, with or without it |
-| magit | the `Done:` offer in commit buffers and mode-line refresh on `magit-post-refresh-hook` |
+| magit | mode-line refresh on `magit-post-refresh-hook` |
 | markdown-mode | Markdown fontification of bodies and a Markdown compose buffer |
 | nano-modeline | `rdm-modeline-nano-segment` serves as a segment |
 
