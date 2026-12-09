@@ -30,7 +30,7 @@ use crate::seeded_plan::{PROJECT, SeededPlan};
 use crate::workflow_support::Failure;
 
 /// Every captured golden, by file stem, in capture order.
-pub const NAMES: [&str; 32] = [
+pub const NAMES: [&str; 31] = [
     "plan-create",
     "info",
     "roadmap-list",
@@ -56,7 +56,6 @@ pub const NAMES: [&str; 32] = [
     "worktree-list",
     "worktree-current",
     "worktree-remove",
-    "hook-done-line",
     "roadmap-create",
     "phase-create",
     "task-create",
@@ -334,19 +333,6 @@ pub fn capture() -> Result<Capture, Failure> {
                 p,
             ],
         )?,
-    );
-    raw.insert(
-        "hook-done-line".to_owned(),
-        fixture.ok(&[
-            "hook",
-            "done-line",
-            "--roadmap",
-            "sample-roadmap",
-            "--phase",
-            "phase-1-seed-one",
-            "--format",
-            "json",
-        ])?,
     );
     let creates: [(&str, Vec<&str>); 3] = [
         (

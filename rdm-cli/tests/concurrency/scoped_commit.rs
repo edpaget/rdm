@@ -1,7 +1,7 @@
 //! Session-scoped `rdm commit`, `status` and `discard` across real processes:
 //! two sessions' commits carry exactly their own paths (with explicit ids and
-//! from two bare shells), a rung-2 changeset carries across processes, the
-//! `Done:` hook commits only its own changeset, a legacy repo gains no
+//! from two bare shells), a rung-2 changeset carries across processes, a
+//! legacy repo gains no
 //! rdm-authored dirt, a scoped discard spares another session's work, and
 //! reads stay shared. Ported from the retired `scripts/verify-scoped-commit.sh`;
 //! the case map — including the sections owned by `cli_commit.rs`,
@@ -129,35 +129,6 @@ fn a_bare_shells_changeset_carries_across_processes() {
     assert!(
         plan.commit_files("HEAD")
             .contains("projects/demo/tasks/carried.md")
-    );
-}
-
-/// Section C: the `Done:` hook commits only its own changeset — another
-/// session's uncommitted file stays out of the hook commit, on disk, and in
-/// its own journal.
-#[test]
-fn done_hook_commits_only_its_own_changeset() {
-    let plan = Plan::demo(&real_bin());
-    plan.ok(Some("sess-hook-a"), &create_task("hook-task"));
-    plan.ok(Some("sess-hook-a"), &["commit", "-m", "add hook-task"]);
-    plan.ok(Some("sess-hook-b"), &create_task("bystander"));
-    let bystander = "projects/demo/tasks/bystander.md";
-    plan.git_commit_empty("chore: land hook-task\n\nDone: task/hook-task");
-    let before = plan.head();
-    let mut hook = plan.cmd(Some("sess-hook-a"), &["hook", "post-commit"]);
-    hook.current_dir(&plan.root);
-    let out = plan.output(hook);
-    assert!(out.success(), "{}", out.describe());
-    assert_ne!(plan.head(), before, "the hook made no commit");
-    assert_eq!(plan.task("demo", "hook-task")["status"], "done");
-    assert!(
-        !plan.commit_files("HEAD").contains(bystander),
-        "the hook swept another session's file"
-    );
-    assert!(plan.path(bystander).exists(), "the hook deleted B's file");
-    assert!(
-        plan.journal("sess-hook-b").contains_key(bystander),
-        "B's journal lost its file"
     );
 }
 

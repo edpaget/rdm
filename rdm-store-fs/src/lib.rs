@@ -48,10 +48,9 @@ use rdm_core::store::{
 
 /// How long a flush waits for the advisory lock before proceeding unlocked.
 ///
-/// Sized like the scoped-commit lock and for the same reason: the `Done:` hook
-/// path reaches this code under `hook_timeout_secs` (default 30s), and a lock
-/// must never be what makes it miss its deadline. The lock is an optimization
-/// — the content check is the correctness mechanism — so giving up is safe.
+/// Sized like the scoped-commit lock and for the same reason: the lock is an
+/// optimization — the content check is the correctness mechanism — so a
+/// short bounded wait is safe and no committer ever blocks on it.
 const FLUSH_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// How stale a flush lock must be before another process takes it over.

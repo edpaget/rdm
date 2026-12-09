@@ -1,6 +1,6 @@
 //! End-to-end CLI loops driven through the real `rdm` binary, each in its own
 //! sandboxed temp tree: the editor/plugin argv and JSON contract
-//! ([`plugin_loop`]), the Claude Code web bootstrap and `Done:` loop
+//! ([`plugin_loop`]), the Claude Code web bootstrap and land loop
 //! ([`claude_code_web`]), backlog grooming ([`backlog_groom`]), the document
 //! review revision loop ([`review_revision`]) and the one-worktree-per-roadmap
 //! review scoping ([`worktree_review`]).

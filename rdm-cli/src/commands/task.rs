@@ -150,10 +150,9 @@ pub fn run(
             // `--body` sets it, `--clear-body` clears it, otherwise it is left
             // untouched. Unlike `create`, this never reads stdin or opens the
             // editor, so a tags-only/status-only update can't hang on an open
-            // pipe or clobber the body from stray stdin bytes. This is
-            // load-bearing for the `Done:` hook: the installed post-merge/
-            // post-commit hooks run `task update --status done --no-edit` as git
-            // subprocesses with inherited pipes — exactly what would hang before.
+            // pipe or clobber the body from stray stdin bytes. A status-only
+            // `task update --status done --no-edit` run as a subprocess with an
+            // inherited pipe therefore can't hang.
             let body = BodyUpdate::from_args(body, clear_body)?;
             let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag)?;
             let reason_update = ReasonUpdate::from_args(reason, clear_reason)?;

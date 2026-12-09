@@ -17,7 +17,7 @@
 //!   wait or branch; every argument is single-quoted by [`sh_quote`].
 //! - Readers go through the product (`rdm session journal`, `task show`) or
 //!   git. Raw reads remain only where the file is the evidence: lease files,
-//!   a journal's line count, the hook log.
+//!   a journal's line count.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -539,11 +539,6 @@ impl Plan {
             .flatten()
             .filter_map(|t| t.as_str().map(str::to_owned))
             .collect()
-    }
-
-    /// `git commit --allow-empty` carrying `message` (for `Done:` lines).
-    pub fn git_commit_empty(&self, message: &str) {
-        self.git(&["commit", "--allow-empty", "--quiet", "-m", message]);
     }
 }
 

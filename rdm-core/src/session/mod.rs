@@ -215,8 +215,7 @@ pub struct ResolvedSession {
     pub rung: Rung,
     /// Wall time spent resolving, in microseconds.
     ///
-    /// Surfaced so the cost on the bounded `hook_timeout_secs` path is
-    /// measurable rather than asserted.
+    /// Surfaced so the resolution cost is measurable rather than asserted.
     pub resolve_micros: u128,
     /// Whether this invocation reached rung 2 by *creating* a lease rather
     /// than inheriting one.
@@ -372,10 +371,6 @@ pub(crate) fn hex16(parts: &[&str]) -> String {
 /// directory, a blank `RDM_SESSION`) falls through to the next rung, and rung 4
 /// always produces an id. The guarantee is therefore structural, not
 /// disciplinary — there is no `Result` in the signature to ignore.
-///
-/// Nothing here special-cases `RDM_GIT_SUBPROCESS` or any other short-circuit
-/// flag: a git hook resolves through the same chain whether or not it was
-/// spawned by rdm.
 pub fn resolve_session(
     paths: &SessionPaths,
     procs: &dyn ProcessTable,
@@ -850,22 +845,6 @@ mod tests {
             Rung::Process,
             "blank falls through, never errors"
         );
-    }
-
-    #[test]
-    fn resolves_with_rdm_git_subprocess_set() {
-        // Phase 3 requires resolution not to assume the git-subprocess
-        // short-circuit fired. Nothing special-cases the variable.
-        let dir = TempDir::new().unwrap();
-        let p = paths(&dir);
-        let with_flag = resolve_session(
-            &p,
-            &MapProcessTable::empty(10),
-            &MapEnv::new().with("RDM_GIT_SUBPROCESS", "1"),
-        );
-        let without = resolve_session(&p, &MapProcessTable::empty(10), &MapEnv::new());
-        assert_eq!(with_flag.id, without.id);
-        assert_eq!(with_flag.rung, Rung::Process);
     }
 
     #[test]

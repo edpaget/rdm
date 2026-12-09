@@ -12,8 +12,6 @@
 use std::path::Path;
 use std::process::Output;
 
-use crate::RDM_GIT_SUBPROCESS_ENV;
-
 /// Spawns `git` with `args`, optionally in `cwd`, returning the raw output.
 ///
 /// The ambient `GIT_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE` environment
@@ -52,12 +50,6 @@ use crate::RDM_GIT_SUBPROCESS_ENV;
 /// - `GIT_ASKPASS=true` — belt-and-suspenders: if some code path still invokes
 ///   an askpass helper, it returns empty input immediately rather than
 ///   blocking. `PATH` is left untouched so `true` resolves normally.
-///
-/// It is also tagged with [`RDM_GIT_SUBPROCESS_ENV`] `=1` so that anything
-/// downstream — notably git's own hook runner, should this subprocess be a
-/// real `git commit`/`git merge` against a repo with rdm's hooks installed —
-/// can tell it was spawned by rdm itself rather than by a human or agent. See
-/// the constant's doc comment for the full re-entrancy rationale.
 pub(crate) fn git_command(cwd: Option<&Path>, args: &[&str]) -> std::io::Result<Output> {
     let mut cmd = std::process::Command::new("git");
     cmd.args(args)
@@ -69,8 +61,7 @@ pub(crate) fn git_command(cwd: Option<&Path>, args: &[&str]) -> std::io::Result<
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "true")
-        .env(RDM_GIT_SUBPROCESS_ENV, "1");
+        .env("GIT_ASKPASS", "true");
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
@@ -135,12 +126,6 @@ mod tests {
         assert_eq!(
             env.get("GIT_SEQUENCE_EDITOR").map(String::as_str),
             Some("true")
-        );
-        // Same invocation also proves the re-entrancy marker (AC4) is tagged
-        // on every spawned child.
-        assert_eq!(
-            env.get(RDM_GIT_SUBPROCESS_ENV).map(String::as_str),
-            Some("1")
         );
     }
 

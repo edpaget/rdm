@@ -31,10 +31,6 @@ const ALLOWED: &[(&str, &str)] = &[
         "write_output writes an arbitrary --out consumer directory, not the plan repo",
     ),
     (
-        "rdm-cli/src/commands/hook.rs",
-        "installs git hook shims into .git/hooks/, untracked git-internal plumbing",
-    ),
-    (
         "rdm-core/src/session/journal.rs",
         "truncate writes changeset-journal bookkeeping under $RDM_ROOT/.git/rdm/, deliberately untracked — it records what the Store should commit, so routing it through the Store would be circular",
     ),

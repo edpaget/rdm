@@ -1,9 +1,9 @@
 //! Session identity across real, separate processes: rung-2 lease sharing
 //! within a long-lived parent and distinctness between parents, rung 1 and
 //! rung 3 precedence, stale-lease rejection, invisibility of session state to
-//! `rdm status` and a whole-tree commit, the resolution cost, the `Done:` hook
-//! path, a harness id beating an inherited ancestor lease (§ J), and the
-//! per-call wrapper topology (§ K). Ported from the retired
+//! `rdm status` and a whole-tree commit, the resolution cost, a harness id
+//! beating an inherited ancestor lease (§ J), and the per-call wrapper
+//! topology (§ K). Ported from the retired
 //! `scripts/verify-session-identity.sh`; the case map is
 //! `docs/test-migration-inventory.md` § 9.
 
@@ -285,10 +285,10 @@ fn whole_tree_commit_never_sweeps_session_state() {
     assert_eq!(plan.porcelain(), "", "git status is dirty after the commit");
 }
 
-/// Section H: 20 fresh `session id` resolutions each stay far inside the
-/// 30 s default hook deadline (bound: 250 ms).
+/// Section H: 20 fresh `session id` resolutions each stay bounded
+/// (bound: 250 ms).
 #[test]
-fn resolution_cost_stays_far_under_the_hook_deadline() {
+fn resolution_cost_stays_bounded() {
     let plan = Plan::demo(&real_bin());
     let micros: Vec<u64> = (0..20)
         .map(|_| {
@@ -302,52 +302,6 @@ fn resolution_cost_stays_far_under_the_hook_deadline() {
     assert!(
         max < 250_000,
         "resolution cost {max} µs exceeds the 250000 µs bound"
-    );
-}
-
-/// Section H2: a real `Done:` commit, then `rdm hook post-commit` from inside
-/// the repo, applies the directive and logs a `batch-commit` naming its
-/// changeset and at least one landed path.
-#[test]
-fn hook_post_commit_resolves_identity_and_lands_its_batch() {
-    let plan = Plan::demo(&real_bin());
-    plan.ok(
-        Some("seed"),
-        &[
-            "task",
-            "create",
-            "hooked",
-            "--title",
-            "Hooked",
-            "--body",
-            "Body.",
-            "--no-edit",
-            "--project",
-            "demo",
-        ],
-    );
-    plan.ok(Some("seed"), &["commit", "-m", "add hooked"]);
-    plan.git_commit_empty("chore: land\n\nDone: task/hooked");
-    let mut hook = plan.cmd(None, &["hook", "post-commit"]);
-    hook.current_dir(&plan.root);
-    let out = plan.output(hook);
-    assert!(out.success(), "{}", out.describe());
-    assert_eq!(plan.task("demo", "hooked")["status"], "done");
-    let log = std::fs::read_to_string(plan.root.join(".git/rdm-hook.log")).unwrap_or_default();
-    let line = log
-        .lines()
-        .find(|l| l.contains("post-commit batch-commit"))
-        .unwrap_or_else(|| panic!("the hook logged no batch-commit event: {log}"));
-    let field = |key: &str| {
-        line.split_whitespace()
-            .find_map(|w| w.strip_prefix(key))
-            .unwrap_or_default()
-            .to_owned()
-    };
-    assert!(!field("changeset=").is_empty(), "no changeset in {line}");
-    assert!(
-        field("paths=").parse::<u32>().is_ok_and(|n| n >= 1),
-        "the batch landed no path: {line}"
     );
 }
 

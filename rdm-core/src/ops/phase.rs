@@ -282,8 +282,7 @@ pub fn update_phase(
 ///
 /// This is the entry point every surface that can receive a *user-supplied*
 /// status uses. [`update_phase`] itself stays unchecked on purpose: the
-/// restamp path, the exit-0-contracted `Done:` hook path, and core's own
-/// consolidate/merge writes all write statuses that can never be `reviewed`,
+/// restamp path and core's own consolidate/merge writes all write statuses that can never be `reviewed`,
 /// and must never acquire a gate failure mode. Keeping that ungated set from
 /// silently growing is a convention held by code review, not an automated
 /// check.

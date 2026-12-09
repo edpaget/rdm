@@ -1075,7 +1075,7 @@ fn task_update_with_body_flag() {
 fn task_update_tags_ignores_stdin() {
     // Regression: a tags-only update must not consult stdin at all. Before the
     // fix, `update` unconditionally read stdin when `--body` was absent, so a
-    // never-closing pipe (e.g. from a git-subprocess hook) would hang, and a
+    // never-closing pipe (e.g. an inherited one in a subprocess) would hang, and a
     // pipe that did carry bytes would silently clobber the body. Feeding stdin
     // here must leave the existing body untouched.
     let dir = TempDir::new().unwrap();
@@ -1129,8 +1129,8 @@ fn task_update_tags_ignores_stdin() {
 
 #[test]
 fn task_update_status_ignores_stdin() {
-    // Regression: a status-only update (the exact shape the `Done:` hook runs
-    // as a git subprocess) must not read stdin.
+    // Regression: a status-only update run as a subprocess with an inherited
+    // pipe must not read stdin.
     let dir = TempDir::new().unwrap();
     init_with_project(&dir);
 

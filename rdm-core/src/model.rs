@@ -807,7 +807,7 @@ impl FromStr for PlanStatus {
 ///
 /// Deserialization routes through [`crate::link::parse`], so a plan's
 /// `implements`/`supersedes` frontmatter shares exactly one grammar with
-/// `Done:` lines, `rdm review --on`, and `rdm:` body links. A bare
+/// `rdm review --on` and `rdm:` body links. A bare
 /// `phase/auth/phase-1-design` (no `rdm:` prefix) is also accepted, for
 /// hand-edited files; serialization always emits the `rdm:` form.
 pub(crate) mod plan_ref {
@@ -1296,8 +1296,8 @@ impl ReviewTarget {
     /// Renders a roadmap, phase, or task target in the item-reference
     /// grammar: a bare `<roadmap>`, `<roadmap>/<stem>`, or `task/<slug>`.
     ///
-    /// This is the grammar `rdm worktree` and `rdm hook done-line` accept
-    /// and the `ref` field of item JSON, as distinct from [`Self::label`]'s
+    /// This is the grammar `rdm worktree` accepts and the `ref` field of
+    /// item JSON, as distinct from [`Self::label`]'s
     /// kind-prefixed review grammar. Plans and changes are not items and
     /// return `None`.
     ///

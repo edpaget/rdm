@@ -56,7 +56,7 @@ mod report;
 
 pub use commit::{ChangesetScope, CommitReport, CommitScope};
 /// HEAD/commit info, re-exported from [`rdm_git`] as the return type of
-/// [`GitRepo::head_commit_info`] / [`GitRepo::commit_messages_since`].
+/// [`GitRepo::head_commit_info`].
 pub use rdm_git::HeadCommitInfo;
 pub use repo::GitRepo;
 pub use report::{MergeState, StatusView};
@@ -648,9 +648,8 @@ impl GitStore {
     /// whatever any session left dirty, so it is reserved for the two places
     /// that legitimately want that: seeding a fixture, and the user's own
     /// `--all` opt-in on `rdm commit`. Everything else — the CLI's default
-    /// `rdm commit`, the `Done:` hook, `rdm init
-    /// --remote`, `rdm bootstrap --init` — goes through
-    /// [`commit_changeset`](Self::commit_changeset).
+    /// `rdm commit`, `rdm init --remote`, `rdm bootstrap --init` — goes
+    /// through [`commit_changeset`](Self::commit_changeset).
     ///
     /// No-op if the working tree already matches HEAD.
     ///
@@ -2882,91 +2881,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_messages_since_returns_multiple_commits() {
-        let dir = TempDir::new().unwrap();
-        let mut store = GitStore::init(dir.path()).unwrap();
-
-        // Create initial commit
-        store
-            .write(&RelPath::new("init.md").unwrap(), "init".to_string())
-            .unwrap();
-        store.commit().unwrap();
-        store.commit_whole_tree("seed: add init.md").unwrap();
-
-        // Tag the initial commit as our anchor
-        git_cmd()
-            .args(["tag", "anchor"])
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-
-        // Create three more commits
-        store
-            .write(&RelPath::new("a.md").unwrap(), "a".to_string())
-            .unwrap();
-        store.commit().unwrap();
-        store.commit_whole_tree("add a.md").unwrap();
-        store
-            .write(&RelPath::new("b.md").unwrap(), "b".to_string())
-            .unwrap();
-        store.commit().unwrap();
-        store.commit_whole_tree("add b.md").unwrap();
-        store
-            .write(&RelPath::new("c.md").unwrap(), "c".to_string())
-            .unwrap();
-        store.commit().unwrap();
-        store.commit_whole_tree("add c.md").unwrap();
-
-        let commits = store.git().commit_messages_since(Some("anchor")).unwrap();
-        assert_eq!(
-            commits.len(),
-            3,
-            "expected 3 commits, got {}",
-            commits.len()
-        );
-
-        // Commits should be newest-first
-        assert!(commits[0].message.contains("c.md"));
-        assert!(commits[1].message.contains("b.md"));
-        assert!(commits[2].message.contains("a.md"));
-
-        // Each should have a valid SHA
-        for c in &commits {
-            assert_eq!(c.sha.len(), 40, "expected 40-char SHA, got {}", c.sha);
-        }
-    }
-
-    #[test]
-    fn commit_messages_since_empty_range() {
-        let dir = TempDir::new().unwrap();
-        let mut store = GitStore::init(dir.path()).unwrap();
-        store
-            .write(&RelPath::new("init.md").unwrap(), "init".to_string())
-            .unwrap();
-        store.commit().unwrap();
-
-        // HEAD..HEAD should be empty
-        let commits = store.git().commit_messages_since(Some("HEAD")).unwrap();
-        assert!(commits.is_empty());
-    }
-
-    #[test]
-    fn commit_messages_since_invalid_ref_returns_empty() {
-        let dir = TempDir::new().unwrap();
-        let mut store = GitStore::init(dir.path()).unwrap();
-        store
-            .write(&RelPath::new("init.md").unwrap(), "init".to_string())
-            .unwrap();
-        store.commit().unwrap();
-
-        let commits = store
-            .git()
-            .commit_messages_since(Some("nonexistent-ref-abc123"))
-            .unwrap();
-        assert!(commits.is_empty());
-    }
-
-    #[test]
     fn list_unmerged_empty_when_clean() {
         let dir = TempDir::new().unwrap();
         let mut store = GitStore::init(dir.path()).unwrap();
@@ -4893,8 +4807,8 @@ with its new content identity: {after:?}"
 
         // A fresh foreign lock: not stale, so it is never stolen. The commit
         // must give up waiting and proceed — the compare-and-swap, not the
-        // lock, is what makes it correct, and the `Done:` hook path must never
-        // be blocked by a lock it cannot take.
+        // lock, is what makes it correct, and no committer may be blocked by
+        // a lock it cannot take.
         let lock = dir.path().join(".git").join("rdm").join("commit.lock");
         std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
         std::fs::write(&lock, b"held by a live process").unwrap();

@@ -7,8 +7,6 @@ use rdm_store_fs::FsStore;
 
 mod cli;
 mod commands;
-#[cfg(feature = "git")]
-mod hook_log;
 mod paths;
 // Only `commands::review` reads the source repo, and that module is itself
 // `git`-gated: without the feature there is no repository to discover.
@@ -309,9 +307,7 @@ fn run() -> Result<()> {
 
         #[cfg(feature = "git")]
         Command::Hook { command } => {
-            // Pass the raw flag, not the resolved `format`: `RDM_FORMAT` and
-            // `default_format` must never turn `done-line`'s trailer into JSON.
-            commands::hook::run(command, &root, cli.format)?;
+            commands::hook::run(command)?;
         }
 
         #[cfg(feature = "git")]

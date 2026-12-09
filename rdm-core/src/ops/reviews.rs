@@ -1111,8 +1111,7 @@ pub fn remove_comment(
 /// - A [`PlanStatus::Superseded`] plan is **never downgraded** — reviewing a
 ///   stale plan and approving it leaves it superseded.
 /// - The derived write is **non-fatal**: a plan that no longer exists is
-///   skipped silently rather than failing the submit, the same tolerance the
-///   `Done:` hook applies. The review is the durable record of the feedback;
+///   skipped silently rather than failing the submit. The review is the durable record of the feedback;
 ///   a submit must never fail because a derived write could not land.
 ///
 /// The derivation is idempotent — re-deriving the same status rewrites the

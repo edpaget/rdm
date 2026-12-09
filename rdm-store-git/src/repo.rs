@@ -6,9 +6,8 @@
 //! git operation to it.
 //!
 //! The repo-agnostic path-taking helpers these methods delegate to
-//! (`head_commit_info_at`, `commit_messages_since_at`, `current_branch_at`, the
-//! discovery helpers, and the `run_git`/`run_git_at` spawners) live in the
-//! [`rdm_git`] crate.
+//! (`head_commit_info_at`, `current_branch_at`, the discovery helpers, and
+//! the `run_git`/`run_git_at` spawners) live in the [`rdm_git`] crate.
 
 use std::path::{Path, PathBuf};
 

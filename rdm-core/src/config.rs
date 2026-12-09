@@ -19,7 +19,6 @@ pub const KNOWN_KEYS: &[&str] = &[
     "remote.default",
     "root",
     "default_branch",
-    "hook_timeout_secs",
     "server.quick_filters",
     "max_refutations",
     "dispatch.verify",
@@ -484,16 +483,10 @@ pub struct GlobalConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteConfig>,
 
-    /// The default branch name for post-commit hook filtering (e.g. `"main"`).
+    /// The default branch name (e.g. `"main"`): the base for review and
+    /// land, and what `rdm info` reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
-
-    /// Wall-clock deadline (in seconds) for `rdm hook post-merge` /
-    /// `rdm hook post-commit` execution. Defaults to a conservative built-in
-    /// constant when unset. See [`Config::hook_timeout_secs`] for the
-    /// repo-level counterpart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_timeout_secs: Option<u64>,
 
     /// Model-tier sizing policy (`[models]` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -558,25 +551,14 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<RemoteConfig>,
 
-    /// The default branch name for post-commit hook filtering (e.g. `"main"`).
+    /// The default branch name (e.g. `"main"`): the base for review and
+    /// land, and what `rdm info` reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_branch: Option<String>,
 
     /// HTTP server configuration (`[server]` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ServerConfig>,
-
-    /// Wall-clock deadline (in seconds) for `rdm hook post-merge` /
-    /// `rdm hook post-commit` execution on this repo.
-    ///
-    /// Bounds how long the hook may run before it gives up, logs a
-    /// `"timeout"` event, and exits successfully rather than risking an
-    /// indefinite hang that blocks the invoking `git commit`/`git merge`.
-    /// Falls back to a conservative built-in default when unset (and when a
-    /// value of `0` is configured, since an unbounded timeout would defeat
-    /// the purpose of this guard).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hook_timeout_secs: Option<u64>,
 
     /// Model-tier sizing policy (`[models]` table).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -588,8 +570,8 @@ pub struct Config {
     ///
     /// Unset means the engine's built-in default (`DEFAULT_MAX_REFUTATIONS`)
     /// applies. `0` is a legal, meaningful value — "grade nothing" — and is
-    /// NOT treated as unset, unlike [`Config::hook_timeout_secs`]. See
-    /// [`resolve_max_refutations`] for the env and per-project overrides.
+    /// NOT treated as unset. See [`resolve_max_refutations`] for the env and
+    /// per-project overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_refutations: Option<u64>,
 
@@ -676,7 +658,6 @@ impl Config {
                 .clone()
                 .or_else(|| global.default_branch.clone()),
             server: self.server.clone(),
-            hook_timeout_secs: self.hook_timeout_secs.or(global.hook_timeout_secs),
             models: self.models.clone().or_else(|| global.models.clone()),
             // A repo `Some(0)` wins: `0` is a deliberate value, not "unset".
             max_refutations: self.max_refutations.or(global.max_refutations),
@@ -1080,9 +1061,8 @@ pub fn parse_max_refutations(key: &str, value: &str) -> Result<u64> {
 /// under [`parse_max_refutations`], the same grammar the engine's
 /// `resolveRefutationBudget` accepts.
 ///
-/// Deliberate divergence from `hook_timeout_secs`: that key treats `0` as
-/// unset. Here `0` is a meaningful value ("grade nothing, pass every unit
-/// through un-refuted") and resolves to `0` from any layer.
+/// `0` is a meaningful value ("grade nothing, pass every unit through
+/// un-refuted"), not unset, and resolves to `0` from any layer.
 ///
 /// `repo` must be the repo config as read from `rdm.toml`, not one already
 /// merged with `global`. `env` is injected so the rule stays a pure function;
@@ -1471,6 +1451,37 @@ plan_review = "not even a boolean"
     }
 
     #[test]
+    fn config_files_tolerate_the_retired_hook_timeout_secs_key() {
+        // `hook_timeout_secs` bounded the retired `rdm hook post-merge` /
+        // `post-commit` runs. Plan repos and global configs that still set
+        // it must parse with every other key intact.
+        let global = GlobalConfig::from_toml("root = \"/some/path\"\nhook_timeout_secs = 45\n")
+            .expect("a global config that sets hook_timeout_secs parses");
+        assert_eq!(global.root, Some(PathBuf::from("/some/path")));
+
+        let repo = Config::from_toml(
+            r#"
+default_branch = "trunk"
+hook_timeout_secs = 45
+max_refutations = 3
+"#,
+        )
+        .expect("a repo config that sets hook_timeout_secs parses");
+        assert_eq!(repo.default_branch.as_deref(), Some("trunk"));
+        assert_eq!(repo.max_refutations, Some(3));
+
+        // The retired key is dropped when the typed config is written back.
+        let rewritten = repo.to_toml().unwrap();
+        assert!(!rewritten.contains("hook_timeout_secs"), "{rewritten}");
+        let rewritten_global = global.to_toml().unwrap();
+        assert!(
+            !rewritten_global.contains("hook_timeout_secs"),
+            "{rewritten_global}"
+        );
+        assert!(!KNOWN_KEYS.contains(&"hook_timeout_secs"));
+    }
+
+    #[test]
     fn global_config_round_trip() {
         let config = GlobalConfig {
             root: Some(PathBuf::from("/plans")),
@@ -1631,52 +1642,6 @@ plan_review = "not even a boolean"
         let parsed = Config::from_toml(&toml_str).unwrap();
         assert_eq!(parsed, config);
         assert_eq!(parsed.default_branch, Some("develop".to_string()));
-    }
-
-    // --- hook_timeout_secs tests ---
-
-    #[test]
-    fn config_with_hook_timeout_round_trip() {
-        let config = Config {
-            hook_timeout_secs: Some(45),
-            ..Default::default()
-        };
-        let toml_str = config.to_toml().unwrap();
-        let parsed = Config::from_toml(&toml_str).unwrap();
-        assert_eq!(parsed, config);
-        assert_eq!(parsed.hook_timeout_secs, Some(45));
-    }
-
-    #[test]
-    fn with_global_defaults_includes_hook_timeout() {
-        let repo_config = Config::default();
-        let global = GlobalConfig {
-            hook_timeout_secs: Some(60),
-            ..Default::default()
-        };
-        let merged = repo_config.with_global_defaults(&global);
-        assert_eq!(merged.hook_timeout_secs, Some(60));
-    }
-
-    #[test]
-    fn with_global_defaults_repo_hook_timeout_wins() {
-        let repo_config = Config {
-            hook_timeout_secs: Some(10),
-            ..Default::default()
-        };
-        let global = GlobalConfig {
-            hook_timeout_secs: Some(60),
-            ..Default::default()
-        };
-        let merged = repo_config.with_global_defaults(&global);
-        assert_eq!(merged.hook_timeout_secs, Some(10));
-    }
-
-    #[test]
-    fn parse_global_config_with_hook_timeout() {
-        let toml_str = "hook_timeout_secs = 20";
-        let config = GlobalConfig::from_toml(toml_str).unwrap();
-        assert_eq!(config.hook_timeout_secs, Some(20));
     }
 
     // --- ConfigSource display tests ---
@@ -2072,8 +2037,7 @@ mechanical = "small"
     }
 
     #[test]
-    fn max_refutations_zero_is_not_unset_unlike_hook_timeout_secs() {
-        // hook_timeout_secs reads 0 as "unset"; max_refutations must not.
+    fn max_refutations_zero_is_not_unset() {
         let repo_zero = Config {
             max_refutations: Some(0),
             ..Default::default()

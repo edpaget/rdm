@@ -309,7 +309,6 @@ pub fn get_config_field(config: &rdm_core::config::Config, key: &str) -> Option<
         "default_project" => config.default_project.clone(),
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
-        "hook_timeout_secs" => config.hook_timeout_secs.map(|n| n.to_string()),
         "default_branch" | "dispatch.verify" | "gates.reviewed" | "max_refutations" => {
             config.scopable_value(key)
         }
@@ -334,7 +333,6 @@ pub fn get_global_config_field(config: &GlobalConfig, key: &str) -> Option<Strin
         "default_format" => config.default_format.clone(),
         "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
         "default_branch" => config.default_branch.clone(),
-        "hook_timeout_secs" => config.hook_timeout_secs.map(|n| n.to_string()),
         "max_refutations" => config.max_refutations.map(|n| n.to_string()),
         _ => None,
     }
@@ -360,9 +358,6 @@ pub fn set_config_field(
             config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
         }
         "default_branch" => config.default_branch = Some(value.to_string()),
-        "hook_timeout_secs" => {
-            config.hook_timeout_secs = Some(parse_u64(key, value)?);
-        }
         "max_refutations" => {
             config.max_refutations = Some(rdm_core::config::parse_max_refutations(key, value)?);
         }
@@ -466,9 +461,6 @@ pub fn set_global_config_field(config: &mut GlobalConfig, key: &str, value: &str
             config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
         }
         "default_branch" => config.default_branch = Some(value.to_string()),
-        "hook_timeout_secs" => {
-            config.hook_timeout_secs = Some(parse_u64(key, value)?);
-        }
         "max_refutations" => {
             config.max_refutations = Some(rdm_core::config::parse_max_refutations(key, value)?);
         }
@@ -486,7 +478,7 @@ pub fn set_global_config_field(config: &mut GlobalConfig, key: &str, value: &str
 /// Config keys rdm once read and no longer does. A config file that still
 /// sets one loads, because unknown keys are ignored; `config get`/`config
 /// set` name it as retired rather than as a typo.
-const RETIRED_KEYS: &[&str] = &["plan_review"];
+const RETIRED_KEYS: &[&str] = &["plan_review", "hook_timeout_secs"];
 
 /// Validates that a key is in `KNOWN_KEYS`.
 ///
@@ -527,11 +519,6 @@ fn parse_bool(s: &str) -> Result<bool> {
         "false" => Ok(false),
         _ => bail!("invalid boolean value: {s} — use 'true' or 'false'"),
     }
-}
-
-fn parse_u64(key: &str, s: &str) -> Result<u64> {
-    s.parse::<u64>()
-        .map_err(|_| anyhow::anyhow!("invalid value for {key}: {s} — use a non-negative integer"))
 }
 
 /// Expands `~` and resolves `.`/`..` in a path.

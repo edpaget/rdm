@@ -89,7 +89,8 @@ impl std::error::Error for WorktreeError {}
 /// A convenience `Result` alias for worktree operations.
 pub type Result<T> = std::result::Result<T, WorktreeError>;
 
-/// A plan-item reference, the same syntax used by `Done:` commit directives.
+/// A plan-item reference, in the item-reference grammar
+/// (`ReviewTarget::item_ref`).
 ///
 /// - `<roadmap>/<phase-stem-or-number>` → [`ItemRef::Phase`]
 /// - `task/<slug>` → [`ItemRef::Task`] (`task` is a reserved roadmap prefix)

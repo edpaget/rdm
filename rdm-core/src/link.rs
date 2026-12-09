@@ -7,9 +7,8 @@
 //!
 //! Item-reference syntax is shared with
 //! [`ReviewTarget`](crate::model::ReviewTarget) — the same vocabulary used
-//! by `Done:` lines and `rdm review --on` — via its `FromStr`/`Display`
-//! impls, so links, `Done:` directives, and review targets never drift into
-//! three separate parsers.
+//! by `rdm worktree` and `rdm review --on` — via its `FromStr`/`Display`
+//! impls, so links and review targets never drift into separate parsers.
 
 use std::ops::Range;
 use std::str::FromStr;
@@ -716,15 +715,12 @@ pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnost
 
 /// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
 ///
-/// `task` is the `Done:`-line/`rdm hook done-line` prefix
-/// ([`crate::hook::format_done_directive`]); `plan` is the implementation-plan
+/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
+/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
 /// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
 /// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
 /// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
-/// (see [`parse`]). All four are enforced here as the natural
-/// single home for a future consolidation of
-/// `hook::format_done_directive`'s separate ad hoc `task` check onto this
-/// list — not attempted in this phase.
+/// (see [`parse`]). All four are enforced here.
 pub(crate) const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
 
 /// Whether `slug` is reserved and therefore invalid as a roadmap slug.

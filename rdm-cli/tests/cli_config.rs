@@ -64,7 +64,8 @@ fn config_list_shows_defaults() {
         .stdout(predicate::str::contains("root"))
         .stdout(predicate::str::contains("default_branch"))
         .stdout(predicate::str::contains("max_refutations"))
-        .stdout(predicate::str::contains("plan_review").not());
+        .stdout(predicate::str::contains("plan_review").not())
+        .stdout(predicate::str::contains("hook_timeout_secs").not());
 }
 
 #[test]
@@ -418,130 +419,47 @@ fn config_repo_default_branch_overrides_global() {
         .stdout(predicate::str::contains("repo config"));
 }
 
-// -- hook_timeout_secs config round-trips --
+// -- retired hook_timeout_secs key --
 
 #[test]
-fn config_set_and_get_hook_timeout_secs() {
-    let (config_dir, _root_dir) = setup_repo();
+fn plan_repo_with_hook_timeout_secs_loads_and_key_is_retired() {
+    let (config_dir, root_dir) = setup_repo();
 
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "set", "hook_timeout_secs", "45"])
-        .assert()
+    // Both the plan repo's rdm.toml and the global config still set the
+    // retired key, as one written for an older rdm would.
+    for path in [
+        root_dir.path().join("rdm.toml"),
+        config_dir.path().join("rdm").join("config.toml"),
+    ] {
+        let mut contents = std::fs::read_to_string(&path).unwrap();
+        if !contents.ends_with('\n') {
+            contents.push('\n');
+        }
+        contents.push_str("hook_timeout_secs = 1\n");
+        std::fs::write(&path, contents).unwrap();
+    }
+
+    let run = |args: &[&str]| {
+        let mut cmd = rdm();
+        cmd.env("XDG_CONFIG_HOME", config_dir.path())
+            .env_remove("RDM_ROOT")
+            .env_remove("RDM_PROJECT")
+            .env_remove("RDM_FORMAT")
+            .args(args);
+        cmd.assert()
+    };
+
+    run(&["roadmap", "list", "--project", "test"]).success();
+    run(&["config", "list"])
         .success()
-        .stdout(predicate::str::contains("repo config"));
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "get", "hook_timeout_secs"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("45"))
-        .stdout(predicate::str::contains("repo config"));
-
-    // list shows the key with its value, not "(not set)".
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("hook_timeout_secs"))
-        .stdout(predicate::str::contains("45"));
-}
-
-#[test]
-fn config_set_and_get_global_hook_timeout_secs() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "set", "hook_timeout_secs", "60", "--global"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("global config"));
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "get", "hook_timeout_secs"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("60"))
-        .stdout(predicate::str::contains("global config"));
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "list"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("hook_timeout_secs"))
-        .stdout(predicate::str::contains("60"));
-}
-
-#[test]
-fn config_repo_hook_timeout_overrides_global() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "set", "hook_timeout_secs", "60", "--global"])
-        .assert()
-        .success();
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "set", "hook_timeout_secs", "10"])
-        .assert()
-        .success();
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "get", "hook_timeout_secs"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("10"))
-        .stdout(predicate::str::contains("repo config"));
-}
-
-#[test]
-fn config_set_hook_timeout_rejects_non_integer() {
-    let (config_dir, _root_dir) = setup_repo();
-
-    rdm()
-        .env("XDG_CONFIG_HOME", config_dir.path())
-        .env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .args(["config", "set", "hook_timeout_secs", "soon"])
-        .assert()
+        .stdout(predicate::str::contains("default_branch"))
+        .stdout(predicate::str::contains("hook_timeout_secs").not());
+    run(&["config", "get", "hook_timeout_secs"])
         .failure()
-        .stderr(predicate::str::contains("non-negative integer"));
+        .stderr(predicate::str::contains("is retired"));
+    run(&["config", "set", "hook_timeout_secs", "45"])
+        .failure()
+        .stderr(predicate::str::contains("is retired"));
 }
 
 // -- max_refutations config round-trips --
@@ -748,7 +666,7 @@ fn config_list_reports_a_malformed_max_refutations_env_in_its_row() {
         )
         // The rest of the list still prints.
         .stdout(predicate::str::contains("default_project"))
-        .stdout(predicate::str::contains("hook_timeout_secs"));
+        .stdout(predicate::str::contains("default_branch"));
 }
 
 #[test]

@@ -16,10 +16,7 @@
 //!
 //! Every child `git` process spawned here is hardened to be strictly
 //! non-interactive (see `process::git_command`'s doc comment for the full
-//! rationale and the exact environment variables involved) and is tagged with
-//! [`RDM_GIT_SUBPROCESS_ENV`] so that anything downstream — notably git's own
-//! hook runner — can tell it was spawned by rdm itself rather than by a
-//! human or agent.
+//! rationale and the exact environment variables involved).
 
 #![warn(missing_docs)]
 
@@ -39,35 +36,10 @@ mod process;
 pub mod source;
 pub mod worktree;
 
-/// Environment variable set to `"1"` on every git subprocess spawned by
-/// [`run_git`]/[`run_git_at`] (via `process::git_command`).
-///
-/// Because [`std::process::Command`] inherits the parent's environment by
-/// default, this value propagates transitively through any chain of child
-/// processes: e.g. `rdm resolve` spawning `git commit --no-edit` (tagged),
-/// which git's own hook runner then invokes `.git/hooks/post-commit` from
-/// (still tagged, since the hook shim is a plain child process), which in
-/// turn may invoke `rdm hook post-commit` (still tagged).
-///
-/// `run_post_commit_hook`/`run_post_merge_hook` in `rdm-cli` check for this
-/// variable at entry and short-circuit immediately when it is present — a
-/// git subprocess spawned *by rdm itself* is never the kind of
-/// human/agent-authored `Done:`-bearing commit those hooks exist to react
-/// to, and re-running the full directive pipeline in that situation would be
-/// unbounded, untested re-entrancy for no benefit. See the rustdoc on
-/// `GitRepo::create_git_commit` in `rdm-store-git` for why *ordinary*
-/// plan-repo mutations can never reach this path in the first place.
-///
-/// The name is deliberately namespaced (`RDM_GIT_SUBPROCESS`, not something
-/// generic like `SUBPROCESS`) to make an ambient collision with an
-/// unrelated environment variable implausible; treat it as reserved.
-pub const RDM_GIT_SUBPROCESS_ENV: &str = "RDM_GIT_SUBPROCESS";
-
 /// Information about a single commit (its SHA and raw message).
 ///
-/// Returned by [`head_commit_info_at`] and [`commit_messages_since_at`], and
-/// re-exported from `rdm-store-git` as the return type of the corresponding
-/// `GitRepo` methods.
+/// Returned by [`head_commit_info_at`], and re-exported from `rdm-store-git`
+/// as the return type of the corresponding `GitRepo` method.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadCommitInfo {
     /// The full commit SHA.
@@ -162,48 +134,6 @@ pub fn head_commit_info_at(path: &Path) -> Result<Option<HeadCommitInfo>> {
     let sha = commit.id().to_string();
     let message = commit.message_raw_sloppy().to_string();
     Ok(Some(HeadCommitInfo { sha, message }))
-}
-
-/// Return commit messages from the repository at `path` in the range
-/// `since_ref..HEAD`.
-///
-/// When `since_ref` is `None`, uses `HEAD@{1}` (the reflog anchor from
-/// before the most recent merge). Commits are returned newest-first.
-///
-/// Returns an empty `Vec` if the anchor ref does not exist (e.g. shallow
-/// clone or missing reflog entry) rather than failing.
-///
-/// # Errors
-///
-/// Returns [`Error::Git`] if `path` is not inside a git repository or git is
-/// not installed.
-pub fn commit_messages_since_at(
-    path: &Path,
-    since_ref: Option<&str>,
-) -> Result<Vec<HeadCommitInfo>> {
-    let anchor = since_ref.unwrap_or("HEAD@{1}");
-    let output = run_git_at(
-        path,
-        &["log", "--format=%H%n%B%n<END>", "HEAD", "--not", anchor],
-    )?;
-    if !output.status.success() {
-        return Ok(Vec::new());
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut commits = Vec::new();
-    for block in stdout.split("<END>") {
-        let block = block.trim();
-        if block.is_empty() {
-            continue;
-        }
-        if let Some((sha, message)) = block.split_once('\n') {
-            commits.push(HeadCommitInfo {
-                sha: sha.trim().to_string(),
-                message: message.trim().to_string(),
-            });
-        }
-    }
-    Ok(commits)
 }
 
 /// Returns the current branch name for the repository containing `path`,
@@ -605,29 +535,6 @@ mod tests {
         let info = head_commit_info_at(dir.path()).unwrap().unwrap();
         assert!(!info.sha.is_empty());
         assert!(!info.message.is_empty());
-    }
-
-    #[test]
-    fn commit_messages_since_at_returns_commits() {
-        let dir = init_repo();
-        commit_file(dir.path(), "init.md", "init");
-        git(dir.path(), &["tag", "anchor"]);
-        commit_file(dir.path(), "a.md", "a");
-        commit_file(dir.path(), "b.md", "b");
-
-        let commits = commit_messages_since_at(dir.path(), Some("anchor")).unwrap();
-        assert_eq!(commits.len(), 2);
-        assert!(commits[0].message.contains("b.md"));
-        assert!(commits[1].message.contains("a.md"));
-    }
-
-    #[test]
-    fn commit_messages_since_at_empty_range() {
-        let dir = init_repo();
-        commit_file(dir.path(), "init.md", "init");
-
-        let commits = commit_messages_since_at(dir.path(), Some("HEAD")).unwrap();
-        assert!(commits.is_empty());
     }
 
     #[test]

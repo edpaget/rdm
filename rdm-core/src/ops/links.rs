@@ -201,8 +201,8 @@ pub fn build_web_url(
 /// `web_url` is built from `project.source` (see
 /// [`crate::model::Source`]) — deliberately distinct from, and never
 /// reading, [`crate::config::Config`]'s unrelated plan-repo-wide
-/// `default_branch` field (that one scopes post-commit `Done:`-hook branch
-/// filtering, one value per plan repo; this one is per-project, for
+/// `default_branch` field (that one is the review/land base, one value per
+/// plan repo; this one is per-project, for
 /// `rdm:src/` resolution). When `project.source` is `None`, `web_url` is
 /// `None` unconditionally. When it is `Some`, a URL is always built: using
 /// the resolved `rev` above when `Some`, else `project.source`'s own

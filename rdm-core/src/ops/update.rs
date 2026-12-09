@@ -394,8 +394,8 @@ pub enum GateOverrideUpdate {
     /// Drop the override on any status change **away from** `reviewed`, and
     /// preserve it otherwise.
     ///
-    /// This is what the ungated primitives pass, so the restamp, `Done:`-hook
-    /// and merge paths clear it too: an override authorizes exactly the
+    /// This is what the ungated primitives pass, so the restamp and merge
+    /// paths clear it too: an override authorizes exactly the
     /// `reviewed` write it was made for, and can never be reused to authorize
     /// a later one.
     ClearOnLeavingReviewed,

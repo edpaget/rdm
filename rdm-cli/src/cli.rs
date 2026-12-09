@@ -277,7 +277,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RemoteCommand,
     },
-    /// Manage the post-merge and post-commit git hooks.
+    /// Remove the post-merge/post-commit git hook shims an older rdm release installed.
     #[cfg(feature = "git")]
     Hook {
         #[command(subcommand)]
@@ -1430,42 +1430,9 @@ pub(crate) enum BootstrapSubcommand {
 #[cfg(feature = "git")]
 #[derive(Subcommand)]
 pub(crate) enum HookCommand {
-    /// Install the post-merge and post-commit git hooks in the current
-    /// directory's git repo.
-    Install {
-        /// Overwrite existing hooks.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Remove the rdm git hooks (post-merge and post-commit).
+    /// Remove the post-merge and post-commit hook shims an older rdm wrote;
+    /// hooks rdm did not write are left untouched.
     Uninstall,
-    /// Run post-merge logic: parse Done: directives and mark phases/tasks done.
-    PostMerge {
-        /// Scan commits since this ref (tag, SHA, branch) instead of the
-        /// default reflog anchor `HEAD@{1}`.
-        #[arg(long)]
-        since: Option<String>,
-    },
-    /// Run post-commit logic: on the default branch, parse Done: directives
-    /// from HEAD and mark phases/tasks done.
-    PostCommit,
-    /// Print the land-time `Done:` commit trailer for a phase or a task.
-    ///
-    /// This is the single source of the trailer format — reviewers and the
-    /// landing step amend its output onto the branch commit instead of
-    /// hand-typing the format string.
-    #[command(name = "done-line")]
-    DoneLine {
-        /// Roadmap slug (used with `--phase`).
-        #[arg(long)]
-        roadmap: Option<String>,
-        /// Phase stem or number (requires `--roadmap`).
-        #[arg(long, requires = "roadmap", conflicts_with = "task")]
-        phase: Option<String>,
-        /// Task slug. Mutually exclusive with `--roadmap`/`--phase`.
-        #[arg(long, conflicts_with_all = ["roadmap", "phase"])]
-        task: Option<String>,
-    },
 }
 
 #[derive(clap::Args, Debug, Clone, Default)]

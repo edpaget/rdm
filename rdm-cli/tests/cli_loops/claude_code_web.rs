@@ -1,9 +1,10 @@
 //! The Claude Code web sandbox loop, end to end: the shipped
 //! `templates/claude-code-web/.claude/hooks/SessionStart.sh` bootstraps a
 //! plan repo from a bare `file://` remote into a sandboxed `HOME`/XDG, the
-//! bootstrapped clone serves reads through the global config, a source
-//! commit carrying a `Done:` line flips the phase through `rdm hook
-//! post-commit`, and the update pushes back to the remote.
+//! bootstrapped clone serves reads through the global config, the documented
+//! manual-land step (`rdm phase update --status done --commit <sha>` plus
+//! `rdm commit`) marks the phase done against a source commit, and the
+//! update pushes back to the remote.
 //!
 //! No network: the only `curl` on `PATH` is a stub that fails loudly, and the
 //! hook finds `rdm` (a symlink to the binary under test) first, so its
@@ -165,7 +166,7 @@ fn session_start_bootstraps_and_done_line_completes_the_phase() {
     };
     assert_eq!(phase(&plan)["status"], "not-started");
 
-    // A source commit carrying a Done: line, applied by the post-commit hook.
+    // A source commit, then the manual-land step marking the phase done.
     let source = tmp.join("source");
     std::fs::create_dir_all(&source).expect("create source repo");
     plan.git(&source, &["init", "--quiet", "-b", "main"]);
@@ -177,25 +178,37 @@ fn session_start_bootstraps_and_done_line_completes_the_phase() {
     plan.git(&source, &["add", "feature.txt"]);
     plan.git(
         &source,
-        &[
-            "commit",
-            "--quiet",
-            "-m",
-            &format!("feat: implement ping\n\nDone: {ROADMAP}/{PHASE}"),
-        ],
+        &["commit", "--quiet", "-m", "feat: implement ping"],
     );
     let sha = plan.git(&source, &["rev-parse", "HEAD"]);
-    let hooked = plan
-        .sandbox
-        .rdm()
-        .arg("--root")
-        .arg(&clone)
-        .args(["hook", "post-commit"])
-        .env("RDM_SESSION", "cli-loop")
-        .current_dir(&source)
-        .output()
-        .expect("run hook post-commit");
-    assert!(hooked.status.success(), "{}", stderr(&hooked));
+    let land = |args: &[&str]| {
+        let out = plan
+            .sandbox
+            .rdm()
+            .arg("--root")
+            .arg(&clone)
+            .args(args)
+            .env("RDM_SESSION", "cli-loop")
+            .current_dir(&source)
+            .output()
+            .expect("run rdm");
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+    };
+    land(&[
+        "phase",
+        "update",
+        PHASE,
+        "--roadmap",
+        ROADMAP,
+        "--project",
+        PROJECT,
+        "--status",
+        "done",
+        "--commit",
+        &sha,
+        "--no-edit",
+    ]);
+    land(&["commit", "-m", "chore(plan): land ping"]);
     let done = phase(&plan);
     assert_eq!(done["status"], "done", "{done}");
     assert_eq!(done["commit"], sha.as_str(), "{done}");

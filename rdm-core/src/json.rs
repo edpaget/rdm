@@ -30,8 +30,8 @@ pub struct RoadmapJson {
     pub project: String,
     /// Roadmap slug identifier.
     pub slug: String,
-    /// The item reference (`<roadmap>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`<roadmap>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`roadmap/<roadmap>`) — the form
@@ -111,8 +111,8 @@ pub struct PhaseJson {
     pub revision: Option<String>,
     /// Parent roadmap slug.
     pub roadmap: String,
-    /// The item reference (`<roadmap>/<stem>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`<roadmap>/<stem>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`phase/<roadmap>/<stem>`) — the form
@@ -153,8 +153,8 @@ pub struct TaskJson {
     pub kind: ItemKind,
     /// Task slug.
     pub slug: String,
-    /// The item reference (`task/<slug>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`task/<slug>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`task/<slug>`) — the form
@@ -367,8 +367,8 @@ pub fn plan_change_review_to_json(
 pub struct RoadmapSummaryJson {
     /// Roadmap slug.
     pub slug: String,
-    /// The item reference (`<roadmap>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`<roadmap>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`roadmap/<roadmap>`) — the form
@@ -397,8 +397,8 @@ pub struct PhaseSummaryJson {
     pub number: u32,
     /// File-stem (e.g. `phase-1-design`).
     pub stem: String,
-    /// The item reference (`<roadmap>/<stem>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`<roadmap>/<stem>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`phase/<roadmap>/<stem>`) — the form
@@ -424,8 +424,8 @@ pub struct PhaseSummaryJson {
 pub struct TaskSummaryJson {
     /// Task slug.
     pub slug: String,
-    /// The item reference (`task/<slug>`) — the grammar `rdm worktree` and
-    /// `rdm hook done-line` accept.
+    /// The item reference (`task/<slug>`) — the grammar `rdm worktree`
+    /// accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference (`task/<slug>`) — the form
@@ -483,7 +483,7 @@ pub struct InfoJson {
     /// selected here" by the key's absence.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// The default branch that would govern hook/land-time behavior.
+    /// The default branch that would govern review- and land-time behavior.
     pub default_branch: String,
     /// The default output format that would govern an unqualified command.
     pub default_format: String,
@@ -2187,8 +2187,7 @@ pub struct ItemRefJson {
     #[serde(flatten)]
     pub target: ReviewTarget,
     /// The item reference (`<roadmap>`, `<roadmap>/<stem>`, or
-    /// `task/<slug>`) — the grammar `rdm worktree` and `rdm hook done-line`
-    /// accept.
+    /// `task/<slug>`) — the grammar `rdm worktree` accepts.
     #[serde(rename = "ref")]
     pub item_ref: String,
     /// The review-target reference — the form `rdm review --on` accepts.

@@ -2,7 +2,7 @@
 //! boundaries, across real processes: two processes interleaved mid-flush at
 //! `RDM_HARNESS_FLUSH_BARRIER` (the loser is refused, with or without a
 //! session id), a session's own sequential writes, the commit-time overwrite
-//! refusal, the hook path staying exit-0, and the delayed delete of a path
+//! refusal, and the delayed delete of a path
 //! another session recreated. An in-process test with two `Store` handles
 //! cannot stand in for these: the staging overlay does not span invocations.
 //! Ported from the retired `scripts/verify-lost-update.sh`; the case map is
@@ -314,27 +314,6 @@ fn commit_refuses_a_path_another_session_overwrote() {
     let control = seed(&real_bin());
     control.ok(Some("cs-a"), &tag_update("alpha,owned-by-a"));
     control.ok(Some("cs-a"), &["commit", "-m", "A's message"]);
-}
-
-/// Section 5: a flush refused on the `Done:` hook path is logged, and the hook
-/// still exits 0.
-#[test]
-fn hook_logs_a_refused_flush_and_exits_zero() {
-    let plan = seed(&real_bin());
-    plan.git_commit_empty("work\n\nDone: task/fix-bug");
-    let mut hook = plan.cmd(Some("hook-a"), &["hook", "post-commit"]);
-    hook.current_dir(&plan.root);
-    let parked = must(plan.park(FLUSH_BARRIER, "hook", hook));
-    plan.ok(Some("other"), &tag_update("alpha,from-other"));
-    let hook = must(parked.release_and_finish());
-    assert!(
-        hook.success(),
-        "the hook failed the git commit: {}",
-        hook.describe()
-    );
-    let log = std::fs::read_to_string(plan.root.join(".git/rdm-hook.log"))
-        .expect("the hook wrote no log");
-    assert!(log.contains("error"), "the rejection was not logged: {log}");
 }
 
 /// Section 6: a delayed commit whose changeset deletes a path another

@@ -13,8 +13,6 @@ use crate::seeded_plan::{PROJECT, SeededPlan};
 const PROJECT_SCOPED: bool = true;
 /// A row acts on the whole plan repo and rejects `--project`.
 const REPO_WIDE: bool = false;
-/// A row takes no `--project` at all, so none is appended.
-const UNSCOPED: bool = false;
 
 /// Stands in for the seeded review's id in a [`COVERED`] row; replaced at
 /// run time by the id [`seed_review`] returns.
@@ -62,23 +60,6 @@ const COVERED: &[(&str, &[&str], bool)] = &[
             "--no-edit",
         ],
         PROJECT_SCOPED,
-    ),
-    (
-        "hook done-line (phase)",
-        &[
-            "hook",
-            "done-line",
-            "--roadmap",
-            "sample-roadmap",
-            "--phase",
-            "phase-1-seed-one",
-        ],
-        UNSCOPED,
-    ),
-    (
-        "hook done-line (task)",
-        &["hook", "done-line", "--task", "fixture-task-open"],
-        UNSCOPED,
     ),
     ("review list", &["review", "list"], PROJECT_SCOPED),
     (

@@ -33,8 +33,6 @@ pub mod error;
 /// The YAML frontmatter reader and writer every document read and write
 /// goes through.
 mod frontmatter;
-/// Git hook helpers for parsing `Done:` directives from commit messages.
-pub mod hook;
 /// Document I/O primitives for plan repo data.
 pub mod io;
 /// Serializable JSON output types for CLI and API consumers.

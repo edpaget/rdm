@@ -143,9 +143,9 @@ pub struct CommitReport {
 /// How long a scoped commit will wait for the advisory lock before giving up
 /// and proceeding unlocked.
 ///
-/// Deliberately far below the default 30s `hook_timeout_secs`: the `Done:`
-/// hook path reaches this code, and a lock must never be what makes it miss
-/// its deadline.
+/// Deliberately short: the lock is an optimization — the compare-and-swap
+/// is the correctness mechanism — so a short bounded wait is safe and no
+/// committer ever blocks on it.
 #[cfg(not(test))]
 const COMMIT_LOCK_WAIT: Duration = Duration::from_secs(5);
 
@@ -332,25 +332,6 @@ impl GitRepo {
         rdm_git::head_commit_info_at(&self.root)
     }
 
-    /// Returns commit info for all commits in a range.
-    ///
-    /// When `since_ref` is `None`, uses `HEAD@{1}` (the reflog entry before the
-    /// current HEAD) as the exclusion anchor — this covers the commits introduced
-    /// by the most recent merge or pull.
-    ///
-    /// When `since_ref` is `Some(ref_str)`, uses that ref as the exclusion
-    /// anchor — useful for backfilling or scanning a specific range.
-    ///
-    /// Returns commits newest-first. Returns an empty vec if the range is empty
-    /// or the anchor ref is invalid.
-    ///
-    /// # Errors
-    ///
-    /// Returns `Error::Git` if the git command cannot be executed.
-    pub fn commit_messages_since(&self, since_ref: Option<&str>) -> Result<Vec<HeadCommitInfo>> {
-        rdm_git::commit_messages_since_at(&self.root, since_ref)
-    }
-
     /// Returns the name of the remote's default branch.
     ///
     /// Tries `git symbolic-ref refs/remotes/origin/HEAD`, strips the prefix,
@@ -459,16 +440,9 @@ impl GitRepo {
     /// directly and writes the commit via gix's low-level `commit_as` (a
     /// gitoxide object-database write plus a `gix_ref` transaction) rather
     /// than shelling out to the `git` CLI — it bypasses the git porcelain
-    /// entirely, including the porcelain's hook-invocation step. Concretely:
-    /// an ordinary `rdm phase update`/`rdm task update` auto-commit on the
-    /// plan repo can *never* re-trigger that same plan repo's own
-    /// `post-commit` hook, even when `rdm hook install` has been run against
-    /// it (a documented, supported configuration). This was investigated and
-    /// ruled out as the mechanism behind an observed post-commit hang — see
-    /// `run_post_commit_hook`'s doc comment in `rdm-cli` for the actual
-    /// re-entrancy path (a *real* subprocess `git commit`/`git merge`,
-    /// e.g. via [`GitRepo::git_resolve_conflict`]) and the guard that handles
-    /// it.
+    /// entirely, including the porcelain's hook-invocation step, so no
+    /// `post-commit` hook installed in the plan repo ever runs on an rdm
+    /// commit.
     ///
     /// # Scope
     ///
