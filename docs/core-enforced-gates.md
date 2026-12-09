@@ -463,13 +463,12 @@ untouched.
 
 ### The ungated allowlist
 
-Seven production call sites stay on the unchecked primitives, deliberately.
+Five production call sites stay on the unchecked primitives, deliberately.
 None can ever write `reviewed`:
 
 | Site | Status written | Why |
 |---|---|---|
 | `rdm-cli/src/commands/review.rs` ×2 | `NeedsReview` | the `rdm review restamp` path; gating it would be inert and would put the `cli_loops::worktree_review` test at risk |
-| `rdm-cli/src/commands/mod.rs` ×2 | `Done` | the `Done:` post-merge/post-commit hook path, contractually exit-0 and bounded — it must never acquire a failure mode |
 | `rdm-core/src/ops/task.rs` ×3 | `Done` / `WontFix` / `None` | `consolidate_task_into_roadmap` and `merge_tasks`, core-internal |
 
 This boundary was previously held by `scripts/verify-reviewed-gate.sh`, a
@@ -489,18 +488,16 @@ than inside a behavioral phase. The allowlist holds the boundary until then.
 
 ## Non-goals
 
-- **`--status done` is not gated.** `done` is written by the `Done:` hook on
-  the merge path, where a refusal would violate the hook's exit-0 contract, and
-  by the time an item lands its `reviewed` transition has already been gated.
+- **`--status done` is not gated.** `done` is written after a land — by
+  `rdm-land` or an operator's explicit `--status done --commit <sha>` — by
+  which time the item's `reviewed` transition has already been gated.
 - **The primitives themselves are not gated.** They are deliberately
   unchecked; the allowlist harness, not a runtime check, is what bounds their
   callers. `rdm-core/tests/gate.rs`'s
   `gated_entry_refuses_where_ungated_primitive_writes` asserts the split is
   intentional and visible rather than an oversight.
-- **The gate never writes a `Done:` trailer.** The gate checks records and
-  nothing else. `rdm-land` no longer writes a `Done:` trailer either — it
-  marks a landed item `done` directly, with a recorded commit, after the
-  fast-forward.
+- **The gate checks records and nothing else.** `rdm-land` marks a landed
+  item `done` directly, with a recorded commit, after the fast-forward.
 
 ## Coverage
 

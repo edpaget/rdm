@@ -7,6 +7,8 @@ depends on, where it goes, whether CI requires it, and — only where the covere
 product behaviour has already been retired — why it can be dropped. Later
 phases update the Destination and CI columns as they land.
 
+The `Done:`-hook rows' destinations (`cli_hook::done_line_*`, the `hook post-commit` cases) were deleted when the `Done:` convention was retired (roadmap `retire-done-lines`).
+
 Destinations: phase 2 — Rust-driven workflow execution tests and review
 coverage; phase 3 — remaining Claude workflow coverage; phase 4 — measurement,
 corpus and Codex coexistence tooling; phase 5 — distribution and CLI shell
@@ -736,7 +738,7 @@ so phase 2's throw-if-called placeholder suffices.
 | backlog | `rdm-cli/tests/workflow_passes/backlog.rs` | `-E 'binary(workflow_passes) and test(/^backlog::/)'` | 19 |
 | document | `rdm-cli/tests/workflow_passes/document.rs` | `-E 'binary(workflow_passes) and test(/^document::/)'` | 12 |
 | estimate | `rdm-cli/tests/workflow_passes/estimate.rs` | `-E 'binary(workflow_passes) and test(/^estimate::/)'` | 16 |
-| autopilot's CLI round trips | `rdm-cli/tests/cli_phase.rs`, `rdm-cli/tests/cli_hook.rs` | `-E 'test(=reviewed_and_blocked_reason_read_back_as_json) \| test(=done_line_amended_onto_branch_tip_completes_after_ff_merge)'` | 2 |
+| autopilot's CLI round trips | `rdm-cli/tests/cli_phase.rs` | `-E 'test(=reviewed_and_blocked_reason_read_back_as_json)'` | 1 |
 
 Each module's rustdoc names the file it executes: the canonical
 `.claude/workflows/lib/*.mjs` module, or the `.claude/workflows/rdm-wf-*.js`

@@ -136,9 +136,11 @@ verify = "npm test"            # per-project override of dispatch.verify
 | `max_refutations` | non-negative integer | *(none — the engine's `DEFAULT_MAX_REFUTATIONS`, 5)* | Per-run refutation budget for the review engines: at most this many consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass through un-refuted. Settable in repo, global and per-project config. See [`max_refutations` precedence](#max_refutations-precedence) |
 | `projects.<name>` | table | *(none)* | Per-project overrides of the project-scopable keys (`dispatch.verify`, `gates.reviewed`, `default_branch`, `max_refutations`), in the same shape as the top-level fields (e.g. `[projects.web.dispatch] verify = "..."`). Repo-only. Set with `rdm config set <key> <value> --project <name>` |
 
+`hook_timeout_secs` is retired: a config that still sets it loads, the value has no effect, and `rdm config get/set hook_timeout_secs` report the key as retired.
+
 A project-scopable key resolves for a project in this order: its environment override (for `gates.reviewed`, `RDM_REVIEWED_GATE` first, the variable the gate itself honors; then `RDM_<KEY>`, e.g. `RDM_DISPATCH_VERIFY`; a boolean key's override must be the literal `true` or `false`, or resolution fails naming the variable), then `[projects.<name>]`, then the plan-repo-wide value, then the global config (only for `default_branch` and `max_refutations`, which are not repo-only), then the default. `RDM_MAX_REFUTATIONS` uses the `max_refutations` grammar below, and a blank value counts as unset. `rdm config get <key> --project <name>` and `rdm config list --project <name>` report the resolved value and its source; `--project` on `config` is always explicit and is never taken from `RDM_PROJECT` or `default_project`.
 
-`default_branch` is resolved this way for the command's project by every consumer, with `RDM_DEFAULT_BRANCH` overriding it: the `Done:` post-commit hook's branch filter (its project comes from `RDM_PROJECT`, then `default_project`; with neither, the plan-repo-wide value applies), the `phase update`/`task update` needs-review "nothing to review" warning, `--source` and `rdm review source` binding, the `change/` review merge-base (beneath the project frontmatter's `source.default_branch`, which still wins where it is set), and `rdm info`.
+`default_branch` is resolved this way for the command's project by every consumer, with `RDM_DEFAULT_BRANCH` overriding it: the `phase update`/`task update` needs-review "nothing to review" warning, `--source` and `rdm review source` binding, the `change/` review merge-base (beneath the project frontmatter's `source.default_branch`, which still wins where it is set), and `rdm info`.
 
 ### `max_refutations` precedence
 
@@ -163,7 +165,7 @@ the engine applies layer 7. The
 review engine never reads config itself.
 
 `0` is legal and distinct from unset: it means "grade nothing, pass every unit through un-refuted".
-This deliberately differs from `hook_timeout_secs`, where `0` is read as unset. A value must be a
+A value must be a
 non-negative integer (surrounding whitespace and a leading `+` are tolerated); `rdm config set`,
 `rdm config get`, `RDM_MAX_REFUTATIONS` and the engine all apply this one grammar. `rdm config set
 max_refutations` refuses anything else without writing; `rdm config get max_refutations` fails with
@@ -266,7 +268,7 @@ preserving the accuracy of their combined positional value.
 | `title` | yes | string | Human-readable title |
 | `status` | yes | string | `not-started` \| `in-progress` \| `needs-review` \| `reviewed` \| `done` \| `blocked` \| `wont-fix` |
 | `completed` | no | date | Completion date (YYYY-MM-DD). Set automatically when status becomes `done` or `wont-fix` |
-| `commit` | no | string | Git commit SHA. Recorded by the post-merge hook or `--commit` flag |
+| `commit` | no | string | Git commit SHA. Recorded by the `--commit` flag on `phase update` (as `rdm-land` does after a land) |
 | `gate_override` | no | object | An operator's recorded bypass of the `reviewed` transition gate. See below |
 
 ### The `gate_override` block
@@ -380,8 +382,8 @@ Extract the token verifier behind a trait, then swap the backing store.
 | `created` | yes | date | *(today)* | Creation date (YYYY-MM-DD). Set automatically |
 | `updated` | yes | date | *(today)* | Last-modified date (YYYY-MM-DD). Set automatically |
 
-`implements` and `supersedes` use the same `rdm:` item-reference grammar as `Done:`
-lines, `rdm review --on`, and `rdm:` body links. A bare `phase/auth/phase-1-design`
+`implements` and `supersedes` use the same `rdm:` item-reference grammar as `rdm review --on`
+and `rdm:` body links. A bare `phase/auth/phase-1-design`
 (no `rdm:` prefix) is accepted when parsing a hand-edited file; rdm always writes the
 `rdm:` form back. Neither reference is validated at parse time — a plan whose
 implemented phase or task was renamed or deleted still loads, so renames never corrupt

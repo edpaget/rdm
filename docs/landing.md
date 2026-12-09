@@ -79,8 +79,7 @@ stays linear. If a fast-forward is not possible, that is a signal to abort — n
 fall back to a merge commit and never force.
 
 After the fast-forward, `rdm-land` marks the landed item(s) `done` itself —
-`rdm phase update`/`task update --status done --commit <sha>` — rather than
-writing or amending a `Done:` trailer for a hook to read. For a **roadmap-
+`rdm phase update`/`task update --status done --commit <sha>`. For a **roadmap-
 scoped** land — bare `<roadmap>` or `<roadmap>/<phase>` — every `reviewed`
 phase in the target set is recorded with the **same** commit: the landed
 tip, not each phase's own last commit. This is not just a simplification:
@@ -97,6 +96,12 @@ a wrong, unlanded, or nonexistent commit, is used for every phase instead.
 Only a `task/<slug>` land needs none of this: a task's branch is not shared,
 so the landed tip *is* that task's own last commit, since the fast-forward
 advances by exactly its un-landed work.
+
+**Landing by hand.** A land done without `rdm-land` marks the item done the
+same way, explicitly: `rdm phase update <phase> --roadmap <roadmap> --status
+done --commit <sha>` (or `rdm task update <slug> --status done --commit
+<sha>`), followed by `rdm commit`. Nothing marks an item done from a commit
+message.
 
 ## Safety posture — explicit, opt-in only
 

@@ -17,8 +17,7 @@ comments) can carry `rdm:` links, written as ordinary Markdown links:
 | `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-core/src/link.rs@a1b2c3d#L42-L58` |
 | `rdm:src@<sha>` | a whole commit in the project's source repo | `rdm:src@a1b2c3d` |
 
-The item forms share their identifiers with `Done:` lines and
-`rdm review --on`.
+The item forms share their identifiers with `rdm review --on`.
 
 ### The `src` ladder
 
@@ -285,7 +284,7 @@ namespace, `rdm:commit/<sha>`. The `src` rung was chosen:
    slug (`RESERVED_ROADMAP_SLUGS` in `rdm-core/src/link.rs`: `task`, `plan`,
    `src`, `change`). A `commit` namespace would need `commit` reserved too,
    retroactively invalidating any existing roadmap named `commit` along with
-   its `rdm:roadmap/commit` links and `Done: commit/...` lines. The `src`
+   its `rdm:roadmap/commit` links. The `src`
    rung adds nothing to the list.
 2. **One ladder, one namespace.** `rdm:src@<sha>` → `rdm:src/<path>@<sha>` →
    `rdm:src/<path>@<sha>#L<n>-L<m>` is a single coarse-to-fine ladder over

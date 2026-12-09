@@ -19,10 +19,10 @@ plan repo had always been there.
    - writes `root` (and optionally `default_project`) into the global rdm
      config so later calls don't need `$RDM_ROOT` in the shell env.
 4. Claude Code tools run normally for the rest of the session; `rdm` commands
-   operate on the cloned plan repo. When the session ends, any `Done:` lines
-   in your source-repo commits are picked up by the plan repo's local
-   post-merge hook the next time you pull locally (see CLAUDE.md's Done
-   convention).
+   operate on the cloned plan repo. After the source change lands, mark the
+   item done — from the session or locally —
+   with `rdm phase update <phase> --status done --commit <sha> --roadmap
+   <roadmap>`, then `rdm commit`, then push the plan repo.
 
 ## Required env vars
 
@@ -135,8 +135,8 @@ install-then-bootstrap sequence during container creation and start.
 
 ### Automated test
 
-Run the nextest case to confirm the template, bootstrap, and source-repo
-`Done:` → plan-repo phase update all work together. Uses temp dirs and bare
+Run the nextest case to confirm the template, bootstrap, and the manual-land
+plan-repo phase update all work together. Uses temp dirs and bare
 clones in place of GitHub, so it needs no network and no credentials:
 
 ```bash
@@ -147,11 +147,11 @@ cargo nextest run -p rdm-cli --test cli_loops -E 'test(/^claude_code_web::/)'
 The test seeds a throwaway plan repo with a `verify-demo/phase-1-ping`
 phase, runs the SessionStart template against a fake sandbox `$HOME` (with
 `rdm` already on `PATH` and a `curl` stub that fails loudly), makes
-a source-repo commit with the right `Done:` footer, and confirms the plan
-repo phase flips to `done` with the source commit SHA recorded, then pushes
-the update back to the bare remote. Any
-regression in bootstrap, the SessionStart template, or `rdm hook post-commit`
-will fail it.
+a source-repo commit, runs the manual-land step against it (`rdm phase update
+--status done --commit <sha>` plus `rdm commit`), confirms the plan repo
+phase is `done` with that source commit SHA recorded, then pushes the update
+back to the bare remote. Any regression in bootstrap, the SessionStart
+template, or the manual-land update path will fail it.
 
 It does **not** exercise `install.sh` (that requires network; it's covered
 by the `install-test.yml` CI workflow) and does **not** open a real PR. For
@@ -178,11 +178,14 @@ through the whole pipeline including `gh pr create` and an actual merge:
    - `RDM_PLAN_REPO_TOKEN=<fine-grained PAT scoped to rdm-verify-plan>`
    - `RDM_DEFAULT_PROJECT=verify`
 6. In the session, run `rdm phase show phase-1-ping --roadmap verify-demo`.
-7. Make a trivial code change, commit with `Done: verify-demo/phase-1-ping`
-   in the commit body, push.
+7. Make a trivial code change, commit it, push.
 8. `gh pr create` and merge the PR.
-9. On your laptop, pull the plan repo and confirm
-   `rdm phase show phase-1-ping --roadmap verify-demo` reports the phase
-   `done` with the merge commit SHA.
-10. Tear down: `gh repo delete --yes <owner>/rdm-verify-src`,
+9. In the session, run
+   `rdm phase update phase-1-ping --status done --commit <merge-sha> --roadmap verify-demo`,
+   then `rdm commit -m "chore(plan): mark phase-1-ping done"`, and push the
+   plan repo.
+10. On your laptop, pull the plan repo and confirm
+    `rdm phase show phase-1-ping --roadmap verify-demo` reports the phase
+    `done` with the merge commit SHA.
+11. Tear down: `gh repo delete --yes <owner>/rdm-verify-src`,
     `gh repo delete --yes <owner>/rdm-verify-plan`.

@@ -16,8 +16,7 @@ the since-deleted `scripts/verify-session-identity.sh` § I gated that
 it inverted the boundary: `GitRepo::create_git_commit` now takes an explicit
 commit scope, `commit_now` is gone in favor of `GitStore::commit_changeset` /
 `commit_whole_tree`, `git_status` is now the three-bucket `git_status_report`,
-and all four committers — `rdm commit`, `apply_done_directives` (the `Done:`
-hooks), `bootstrap`, and `init` — build their tree
+and all three committers — `rdm commit`, `bootstrap`, and `init` — build their tree
 from a changeset. The coupling *is* present, and `commit.rs` still resolves no
 session identity of its own — that harness's § I, which
 statically gated that, was itself retired by the operator amendment to the
@@ -631,9 +630,8 @@ restricted to `[A-Za-z0-9._-]`, capped at 64 bytes, and rejected when nothing
 usable survives or the result is only dots. A blank or all-punctuation
 `RDM_SESSION` falls through to the next rung rather than erroring.
 
-Nothing special-cases `RDM_GIT_SUBPROCESS`. The decision record requires
-resolution not to assume that short-circuit fired, so a git hook resolves
-through the same chain whether or not rdm spawned it.
+rdm sets no marker on the git processes it spawns, and a git hook resolves
+identity through the same chain as any other process.
 
 ### `RDM_HARNESS_FLUSH_BARRIER`
 
@@ -787,14 +785,9 @@ phase 11 *did* add to the lease-creation path is a single `read_dir` plus at
 most `MAX_GC_ENTRIES` small file reads, and it runs only on a rung-2 bootstrap,
 not on adoption.
 
-`session_identity::resolution_cost_stays_far_under_the_hook_deadline` prints
-the observed maximum and asserts it under 250 000 µs — a bound, not an exact
-figure, and it holds under the normal parallel `cargo nextest run`. That is
-three orders of magnitude under the 30 s default `hook_timeout_secs`, so
-identity resolution cannot put the unattended hook path near its deadline.
-`session_identity::hook_post_commit_resolves_identity_and_lands_its_batch` runs
-a real `Done:`-bearing `rdm hook post-commit` end to end and asserts it exits
-0, applies its directive, and journals its own writes.
+`session_identity::resolution_cost_stays_bounded` prints the observed maximum
+and asserts it under 250 ms (250 000 µs) — a bound, not an exact figure, and it
+holds under the normal parallel `cargo nextest run`.
 
 ## CLI surface
 
@@ -964,12 +957,12 @@ applies to what a *write* action lands or destroys, never to what you can see.
   barrier release, wait and teardown in Rust:
   `session_identity` (rung-2 lease sharing and distinctness, rung 1/3
   precedence, stale-lease rejection, invisibility to `rdm status` and a
-  whole-tree commit, resolution cost, the `Done:` hook path, the
+  whole-tree commit, resolution cost, the
   harness-id-beats-inherited-lease rule, and the per-call wrapper topology:
   fragmentation, the named cause and remedy, the bounded and swept lease set,
   no merging between drivers, and the `RDM_HARNESS_SESSION_ID` remedy);
   `scoped_commit` (disjoint exact commits with explicit ids and from bare
-  shells, rung-2 continuity, the `Done:` hook's scoping, a legacy repo, scoped
+  shells, rung-2 continuity, a legacy repo, scoped
   discard, shared reads); `journal_race` and `lost_update` (the barrier
   interleavings); and `mutants`, one negative control per planted regression —
   silencing `continuity_advisory`, removing the create-path sweep, skipping the

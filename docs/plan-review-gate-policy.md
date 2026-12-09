@@ -106,7 +106,4 @@ the contingent half of the question is answered rather than deferred:
 - `rdm-core/src/ops/next.rs` — `NextPhase.status` and the actionability
   predicate in `next_actionable` must decide whether a `planned` phase is the
   next actionable one.
-- `rdm-core/src/hook.rs` plus `rdm hook post-merge` / `post-commit` — the
-  `Done:` directive's terminal write, and whether `planned` is a legal
-  predecessor of `done`.
 - `rdm-tui` — status rendering and the status filters.

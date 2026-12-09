@@ -109,7 +109,7 @@ So a normally installed `rdm` needs no configuration — the flag and env var ar
 
 ### Emacs
 
-`editors/emacs/` ships an Emacs package (Emacs 31.1+) that drives the `rdm` CLI from Emacs. You can pick and view roadmaps, phases and tasks, change status, tags and bodies, author and resolve reviews, manage worktrees, insert `Done:` trailers, and commit the plan repo. Install it with straight from this repo. See [docs/emacs.md](docs/emacs.md) for the recipe, the environment contract, `rdm-doctor` and the keymaps.
+`editors/emacs/` ships an Emacs package (Emacs 31.1+) that drives the `rdm` CLI from Emacs. You can pick and view roadmaps, phases and tasks, change status, tags and bodies, author and resolve reviews, manage worktrees, and commit the plan repo. Install it with straight from this repo. See [docs/emacs.md](docs/emacs.md) for the recipe, the environment contract, `rdm-doctor` and the keymaps.
 
 ### Codex: manual, review-gated lane
 
@@ -207,21 +207,17 @@ rdm task create unicode-tokenizer --project fbm --title "Tokenizer breaks on CJK
 
 ### Done
 
-When you commit the implementation, include a `Done:` line in the commit message:
-
-```
-feat(search): build inverted index for full-text search
-
-Done: search-feature/indexing
-```
-
-Install the git hooks in your plan repo and they will automatically mark the phase done and record the commit SHA:
+After the implementation lands, mark the item done explicitly and record the commit that shipped it:
 
 ```bash
-rdm hook install
+rdm phase update indexing --roadmap search-feature --project fbm --status done --commit <sha>
+rdm task update fix-edge-case --project fbm --status done --commit <sha>   # for a task
+rdm commit -m "chore(plan): mark indexing done"
 ```
 
-The hooks parse `Done:` directives for both phases (`Done: <roadmap>/<phase>`) and tasks (`Done: task/<slug>`). This creates a traceable link from every completed item back to the commit that shipped it.
+The recorded SHA is the traceable link from the item back to the commit that shipped it. In the autonomous lane, `rdm-land` does this itself after it lands a reviewed item.
+
+If an older rdm release installed post-merge/post-commit hook shims in a repository, run `rdm hook uninstall` there to remove them — it is the only remaining `rdm hook` command.
 
 
 ## Worktrees

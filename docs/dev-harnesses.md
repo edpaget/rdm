@@ -16,7 +16,7 @@ These harnesses were ported to Rust by the `rust-test-suite-consolidation` roadm
 |---|---|
 | `verify-workflow-review.sh`, `verify-workflow-review-outcome.sh` | `cargo nextest run -p rdm-cli --test workflow_review` (Node binding: `rdm-devtools/src/workflow.rs`) |
 | `verify-workflow-backlog.sh`, `verify-workflow-document.sh`, `verify-workflow-estimate.sh` | `cargo nextest run -p rdm-cli --test workflow_passes` |
-| `verify-skill-autopilot.sh` | `cli_phase::reviewed_and_blocked_reason_read_back_as_json`, `cli_hook::done_line_amended_onto_branch_tip_completes_after_ff_merge` |
+| `verify-skill-autopilot.sh` | `cli_phase::reviewed_and_blocked_reason_read_back_as_json` (its land-time `cli_hook` case was removed with the `Done:` convention) |
 | `verify-token-report.sh`, `verify-refuter-agreement.sh` | `cargo nextest run -p rdm-devtools` (`rdm-measure`) |
 | `verify-agent-config-distribution.sh`, `verify-plugin-distribution.sh`, `verify-plugin-install.sh` | `cargo nextest run -p rdm-cli --test distribution` |
 | `verify-plugin-loop.sh`, `verify-claude-code-web-loop.sh`, `verify-backlog-groom-loop.sh`, `verify-review-revision-loop.sh`, `verify-worktree-review-loop.sh` | `cargo nextest run -p rdm-cli --test cli_loops` |

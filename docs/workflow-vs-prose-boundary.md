@@ -216,7 +216,9 @@ required review coverage in `rdm-cli/tests/workflow_review/coverage.rs`, persist
 anchor accounting in `rdm-cli/tests/workflow_review/driver.rs` and
 `rdm-cli/tests/workflow_review/persist.rs`, the verification gate in `rdm-cli/tests/cli_verify.rs`,
 and the no-completion-trailer-before-land rule in
-`rdm-cli/tests/cli_hook.rs::done_line_amended_onto_branch_tip_completes_after_ff_merge`. The
+`rdm-cli/tests/cli_hook.rs::done_line_amended_onto_branch_tip_completes_after_ff_merge` (that
+test, and the rule it held, were later removed when the `Done:` convention was retired —
+`rdm-land` now marks landed items done directly). The
 grep-only half was dropped deliberately; that class is owned by
 `task/retire-static-grep-harnesses`, which this phase does not close.
 
@@ -259,8 +261,10 @@ surviving loop policies" — the loop-policy prose greps and the Skill-entry con
 were removed by phase 6 and by `task/retire-static-grep-harnesses` (2026-09-23)
 respectively. `rust-test-suite-consolidation` phase 3 then deleted the harness: its
 advance/park section is `rdm-cli/tests/cli_phase.rs::reviewed_and_blocked_reason_read_back_as_json`,
-its land-time section is
-`rdm-cli/tests/cli_hook.rs::done_line_amended_onto_branch_tip_completes_after_ff_merge`, and
+its land-time section was
+`rdm-cli/tests/cli_hook.rs::done_line_amended_onto_branch_tip_completes_after_ff_merge` (removed
+with the `Done:` convention's retirement, since `rdm-land` now marks landed items done
+directly), and
 its sibling gate became a duplicate once the estimate tests ran directly under
 `cargo nextest run`.)
 

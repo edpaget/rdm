@@ -51,9 +51,9 @@ The mechanics that twin made explicit still hold for this prose driver:
   advances status, `rdm next` keeps returning the same phase; a `planOnlySeen`
   Set stops the run when a vetted phase comes back, rather than re-vetting it
   forever.
-- **The `Done:` line stays with `rdm-review` / landing.** The loop's advance
-  step writes only `--status reviewed`; it never emits a `Done:` line, lands, or
-  touches `main` — that is left to `rdm-review` and `rdm-land`.
+- **Marking done stays with landing.** The loop's advance step writes only
+  `--status reviewed`; it never marks an item done, lands, or touches `main` —
+  `rdm-land` does that.
 
 ## The per-phase unit: the prose orchestrator
 
@@ -253,7 +253,7 @@ per phase is the structured outcome the subagent returns, one of three:
 
 | Outcome | Phase state | Autopilot action |
 |---------|-------------|------------------|
-| `reviewed` | `reviewed`, `Done:` line on the branch | advance |
+| `reviewed` | `reviewed` (`writesCompletion: true`; `rdm-land` marks it `done` after landing) | advance |
 | `rework` | back to `in-progress` (fixable defect) | re-dispatch (new subagent) within the rework-retry budget; on exhaustion park `blocked` with a `[code]` reason and stop the run — see "Budgets and stop conditions" |
 | `escalated` | already `blocked` (`[plan]`/`[code]`) | stop the run — see "Budgets and stop conditions" |
 
@@ -421,10 +421,10 @@ when an item was *left* in `needs-review` — have been retired as redundant;
 (`rdm-cli/tests/cli_loops/worktree_review.rs`) drives
 `rdm review pending` off directly-set rdm state (status/tags), never off a
 specific driver, showing the scoping the retired hook depended on is
-agnostic to whatever set that state, workflow or skill. The autopilot lane never emits a `Done:` line — the orchestrator's
+agnostic to whatever set that state, workflow or skill. The autopilot lane never marks an item done — the orchestrator's
 review is an inline pipeline (not the `rdm-review` skill), and autopilot's
-advance step writes only `--status reviewed`. The `Done:` line is supplied later
-by `rdm-review` or at landing.
+advance step writes only `--status reviewed`. `rdm-land` marks it `done` after
+landing.
 
 The [Codex phase-one manual lane](codex-support.md) is an explicit exception:
 it stops at `needs-review` for independent review handoff and has no stop-hook

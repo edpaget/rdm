@@ -110,6 +110,8 @@ At some point in the ancestry chain, traversal must stop — we cannot walk all 
 
 ### Git Hooks and Session Identity
 
+> **Note:** the `Done:` commit-line convention and rdm's post-merge/post-commit hooks have since been retired (roadmap `retire-done-lines`). Items are now marked done with `rdm phase update`/`rdm task update --status done --commit <sha>`, which `rdm-land` runs after a land, and `rdm hook uninstall` is the only remaining hook command. This record is kept as written.
+
 When a git hook (such as `post-merge` or `post-commit`) is spawned as a subprocess of an rdm operation (e.g., an agent's own `git merge --ff-only` — the `rdm-land` fast-forward — fires `post-merge`, which runs `rdm hook post-merge` under that agent's lease; `rdm commit` itself never fires a hook), the hook inherits the session identity from its parent rdm process and joins the same session's changeset. This is correct behavior — the hook's work is part of the same logical transaction.
 
 When a git hook is spawned outside of any rdm-initiated git operation (e.g., a user runs `git merge` manually), the hook has no inherited session identity and resolves to rung 4 (per-process changeset). In this case, the hook's mutations are isolated to that process and are not combined with other sessions' work.

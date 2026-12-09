@@ -2303,8 +2303,8 @@ summary, reason, reviewBudget, reviewCoverage, findings }` (or the
 `gate: true` persists the mapped rdm status via a mechanical Bash agent, for
 headless/ad hoc callers of the workflow only. The interactive `rdm-review`
 skill invokes shape (c) with `gate: false` and performs its own gate step
-(including the `Done:` completion trailer), so the two review surfaces never
-double-write rdm state.
+(writing the mapped status), so the two review surfaces never double-write rdm
+state.
 
 **Survival rule (`survives`).** A finding survives iff it was **not** refuted
 (`verdict.refuted !== true`) **and** its own `confidence >= CONFIDENCE_FLOOR`
@@ -2764,7 +2764,7 @@ every review skill.
 `codeReviewRounds`, and `DEFAULT_MAX_CODE_REWORK`, so every surface shares one
 classifier. It returns exactly one of the canonical `OUTCOMES`:
 
-| outcome | when | phase status | task status | writes the completion trailer |
+| outcome | when | phase status | task status | `writesCompletion` (marked done at land) |
 | --- | --- | --- | --- | --- |
 | `reviewed` | clean, or clean after small fixes | `reviewed` | `reviewed` | yes |
 | `rework` | a fixable defect or an unmet AC | `in-progress` | `in-progress` | no |
@@ -2779,16 +2779,13 @@ AFTER the plan-gate check — so it can only ever yield `rework`, never
 entirely: an AC-table `FAIL` forces `rework` even when zero findings survived.
 
 `statusFor(outcome, kind)` and `writesCompletion(outcome)` expose that table and
-throw on an unknown outcome or item kind rather than returning `undefined`. The
-land-time completion trailer is expressed here **only** as the boolean
-`writesCompletion` — never as the literal string — because the stamped block is
-copied into workflow scripts, where the since-deleted `verify-workflow-review.sh`
-hygiene grep forbade that literal (the Rust
-`engine::driver_deterministic_and_emits_no_done_trailer` now checks the driver's
-returned commands carry no such directive). The trailer's format string lives in `rdm-core`
-(`rdm_core::hook::format_done_directive`, surfaced as `rdm hook done-line`), and
-is written only by non-stamped code: the interactive skill's gate step and
-`rdm-land`'s land-time synthesis.
+throw on an unknown outcome or item kind rather than returning `undefined`.
+`writesCompletion(outcome)` says whether a landed item is owed its `done` mark:
+`rdm-land` reads `writesCompletion: true` and, after a clean fast-forward, runs
+`phase update`/`task update --status done --commit <landed-tip>`. No completion
+trailer exists any more — nothing writes or amends a commit-message directive
+(the Rust `engine::driver_deterministic_and_emits_no_done_trailer` checks the
+driver's returned commands carry no `Done:` directive).
 
 ### Two projections, two `--check`-gated generators
 
@@ -2803,8 +2800,11 @@ is written only by non-stamped code: the interactive skill's gate step and
   `<!-- rdm:review-spec:begin/end -->` markers. It is mode-dispatched
   (`--mode code|plan`), and `--mode plan` renders the SAME regions into
   `skill-plan-review-cli.md` — one source, one emitter, two skills. The
-  gate region sits outside the stamped block precisely because it is the one
-  place the completion-trailer literal may appear.
+  gate region sits outside the stamped block because it is skill-only prose —
+  the Act step, the verdict-to-status mapping and the gate's status write — that
+  no workflow script runs. It was originally also the one place the
+  completion-trailer literal could appear; that literal is gone since the
+  `Done:` convention's retirement.
 
 Which mode a prose line belongs to is declared by an optional **per-line mode
 tag**, written immediately after the `//|` prefix: an untagged line is shared
@@ -2936,7 +2936,7 @@ two harnesses that used to gate the `rdm-do --auto` → engine wiring
 | `phase`   | string                                    | echoed from the dispatch args                  |
 | `outcome` | `reviewed` \| `rework` \| `escalated`     | the phase verdict (see the decision tree below)|
 | `status`  | string                                    | `statusFor(outcome, kind)` — the rdm status to persist |
-| `writesCompletion` | boolean                          | `writesCompletion(outcome)` — is this branch owed its land-time trailer? |
+| `writesCompletion` | boolean                          | `writesCompletion(outcome)` — does `rdm-land` mark this item done after landing? |
 | `summary` | string                                    | deterministic one-liner from outcome + top finding |
 | `reason`  | string                                    | gate-tagged park note (`[plan]`/`[code]`); empty on `reviewed` |
 | `reviewBudget` | object \| `null`                     | `buildReviewBudget(...)` — the refutation bound: last round's `max`/`produced`/`graded`/`passedThroughBudget`, plus `rounds`, `planRounds`, `everHit`, the last `hit` object, the plan gate's own `plan` budget, and the last round's `consolidated`/`collapsed`/`clustering` with `everFailedOpen`. `null` when no review reported one. |
@@ -2950,7 +2950,7 @@ two harnesses that used to gate the `rdm-do --auto` → engine wiring
 | `task`    | string                                    | echoed from the dispatch args                  |
 | `outcome` | `reviewed` \| `rework` \| `escalated`     | the task verdict (same decision tree)          |
 | `status`  | string                                    | `statusFor(outcome, kind)` — the rdm status to persist |
-| `writesCompletion` | boolean                          | `writesCompletion(outcome)` — is this branch owed its land-time trailer? |
+| `writesCompletion` | boolean                          | `writesCompletion(outcome)` — does `rdm-land` mark this item done after landing? |
 | `summary` | string                                    | deterministic one-liner from outcome + top finding |
 | `reason`  | string                                    | gate-tagged park note (`[plan]`/`[code]`); empty on `reviewed` |
 | `reviewBudget` | object \| `null`                     | `buildReviewBudget(...)` — the refutation bound: last round's `max`/`produced`/`graded`/`passedThroughBudget`, plus `rounds`, `planRounds`, `everHit`, the last `hit` object, the plan gate's own `plan` budget, and the last round's `consolidated`/`collapsed`/`clustering` with `everFailedOpen`. `null` when no review reported one. |
@@ -2963,11 +2963,9 @@ The task-mode shape is unchanged by the phase-6 migration: the prose orchestrato
 from the canonical `statusFor` / `writesCompletion` in `lib/review.mjs`, so
 consumers (autopilot's advance/park, `rdm-do --auto`, `rdm-land`) read the policy
 off the OUTCOME instead of restating the mapping. `writesCompletion` is a
-**boolean, never the trailer literal** — the stamped block may not contain that
-string. `rdm-land` reads
-`writesCompletion: true` and synthesizes the real trailer at land time via
-`rdm hook done-line`, amending it **before** the rebase, so an autonomously
-produced branch never needs a manual rebase to gain it.
+boolean. `rdm-land` reads `writesCompletion: true` and marks the item `done`
+with `--commit <landed-tip>` after the fast-forward; no commit message is
+amended and no trailer is written.
 
 **`reviewBudget` makes a bounded review legible.** When ANY round hit the
 refutation budget, `budgetSummaryClause` appends a short
@@ -3023,8 +3021,8 @@ classify a code finding's *nature* (the `FINDING` schema carries severity but no
 fixable/decision flag), a code defect surviving the one rework resolves to
 `rework`, and genuine decisions surface earlier at the plan gate as `escalated`;
 that is why the code stage yields only `reviewed`/`rework`. `rdm-wf-dispatch-phase` never
-emits a `Done:` line — it emits `writesCompletion` and landing is a separate,
-later step.
+marks the item done — it emits `writesCompletion`, and `rdm-land` marks it done
+after landing, a separate later step.
 
 **Rework notes carry the AC table too.** `runCodeGate`'s rework call is
 `d.implement({ findings, acTable })` — never a bare findings array. Because

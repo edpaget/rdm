@@ -155,8 +155,6 @@ per dispatched agent, so keep additions here short and put the detail in `docs/`
 
 Decision rule for which surface to reach for:
 
-The autonomous lane's completion trailer is written at **land time**: a dispatch emits `writesCompletion: true` on a `reviewed` OUTCOME and never writes the directive itself (the prose `rdm-autopilot` loop that dispatches a phase carries the same OUTCOME through, unread for this field); `rdm-land` reads `writesCompletion: true` and, after landing, marks the item `done` directly — via `phase update`/`task update ... --status done --commit <sha>` using the OUTCOME's identifiers — no rebase-time write and no trailer are involved any more.
-
 The per-phase driver is **prose** — `.claude/skills/rdm-dispatch-phase/SKILL.md` is the orchestrator, `rdm-do` is a shim onto it, and `rdm-autopilot` step 4 enters it with `Skill`. See [`docs/autonomous-loop.md`](docs/autonomous-loop.md) § "The per-phase unit: the prose orchestrator" for the full sequence, delegation boundary, and gate policy.
 
 - Reach for a **workflow** when the unit is fan-out-shaped, mechanism rather than policy, headless (no *mid-run* gate), deterministic, and hermetically gatable: the review pipeline (`rdm-wf-review-refute-fix`, `rdm-wf-plan-review`), the `rdm-wf-estimate` fan-out, and the batched passes (`rdm-wf-backlog` takes `{ project?, olderThan?, tag? }`; `rdm-wf-document`). Entry points: the `Workflow` tool, `rdm-do --auto <roadmap> <phase>`, or the thin skill shims.

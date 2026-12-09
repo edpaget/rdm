@@ -5,6 +5,8 @@ the deletes carve-out — see § Selected mechanism, "Commit-time delete guard")
 **Date**: 2026-08-08
 **Outcome**: the window remained open. A mechanism was selected and implemented.
 
+> **Note:** the `Done:` commit-line convention and rdm's post-merge/post-commit hooks have since been retired (roadmap `retire-done-lines`). Items are now marked done with `rdm phase update`/`rdm task update --status done --commit <sha>`, which `rdm-land` runs after a land, and `rdm hook uninstall` is the only remaining hook command. This record is kept as written.
+
 ## Question
 
 Phases 4 and 5 built session identity, a per-session changeset journal, and a
