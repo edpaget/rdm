@@ -46,7 +46,7 @@ fn resolve_json_exposes_default_step_tier_and_model() {
         assert_eq!(
             resolve_json(&dir, &[step]),
             serde_json::json!({
-                "step": step, "host": "claude", "preset": null, "tier": tier, "model": model, "effort": effort
+                "step": step, "host": "claude", "preset": null, "tier": tier, "model": model, "provider": model, "effort": effort
             })
         );
     }
@@ -55,7 +55,7 @@ fn resolve_json_exposes_default_step_tier_and_model() {
         assert_eq!(
             resolve_json(&dir, &[step]),
             serde_json::json!({
-                "step": step, "host": "claude", "preset": null, "tier": "medium", "model": "opus",
+                "step": step, "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus",
                 "effort": "medium", "escalations": 0
             })
         );
@@ -72,7 +72,7 @@ fn resolve_json_implement_rework_reports_escalations() {
         ),
         serde_json::json!({
             "step": "implement-rework", "host": "claude", "preset": null, "tier": "medium",
-            "model": "opus", "effort": "high", "escalations": 1
+            "model": "opus", "provider": "opus", "effort": "high", "escalations": 1
         })
     );
     assert_eq!(
@@ -89,7 +89,7 @@ fn resolve_json_implement_rework_reports_escalations() {
         ),
         serde_json::json!({
             "step": "implement-rework", "host": "claude", "preset": null, "tier": "large",
-            "model": "opus", "effort": "xhigh", "escalations": 3
+            "model": "opus", "provider": "opus", "effort": "xhigh", "escalations": 3
         })
     );
     // Text output stays the bare model id.
@@ -129,7 +129,7 @@ fn resolve_plan_honors_configured_plan_floor() {
     assert_eq!(
         resolve_json(&dir, &["plan", "--tier", "small"]),
         serde_json::json!({
-            "step": "plan", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "effort": "medium"
+            "step": "plan", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium"
         })
     );
     std::fs::write(
@@ -140,7 +140,7 @@ fn resolve_plan_honors_configured_plan_floor() {
     assert_eq!(
         resolve_json(&dir, &["plan", "--tier", "small"]),
         serde_json::json!({
-            "step": "plan", "host": "claude", "preset": null, "tier": "small", "model": "opus", "effort": "low"
+            "step": "plan", "host": "claude", "preset": null, "tier": "small", "model": "opus", "provider": "opus", "effort": "low"
         })
     );
 }
@@ -151,14 +151,14 @@ fn resolve_json_reports_effective_review_floor() {
     assert_eq!(
         resolve_json(&dir, &["review-find", "--tier", "small"]),
         serde_json::json!({
-            "step": "review-find", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "effort": "medium"
+            "step": "review-find", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium"
         })
     );
     write_review_floor_override(&dir);
     assert_eq!(
         resolve_json(&dir, &["review-find", "--tier", "small"]),
         serde_json::json!({
-            "step": "review-find", "host": "claude", "preset": null, "tier": "large", "model": "opus", "effort": "high"
+            "step": "review-find", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "high"
         })
     );
 }
@@ -174,20 +174,20 @@ fn resolve_json_honors_configured_step_and_model_with_hint_precedence() {
     assert_eq!(
         resolve_json(&dir, &["implement"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "large", "model": "custom-large", "effort": "high"
+            "step": "implement", "host": "claude", "preset": null, "tier": "large", "model": "custom-large", "provider": "custom-large", "effort": "high"
         })
     );
     assert_eq!(
         resolve_json(&dir, &["implement", "--tier", "small"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "small", "model": "custom-small", "effort": "low"
+            "step": "implement", "host": "claude", "preset": null, "tier": "small", "model": "custom-small", "provider": "custom-small", "effort": "low"
         })
     );
     // Legacy keys never touch the codex host.
     assert_eq!(
         resolve_json(&dir, &["implement", "--tier", "small", "--host", "codex"]),
         serde_json::json!({
-            "step": "implement", "host": "codex", "preset": null, "tier": "small", "model": "gpt-6-sol", "effort": "medium"
+            "step": "implement", "host": "codex", "preset": null, "tier": "small", "model": "gpt-6-sol", "provider": "gpt-6-sol", "effort": "medium"
         })
     );
     rdm()
@@ -369,7 +369,8 @@ fn show_human_lists_bindings_floor_and_steps() {
                 .and(predicate::str::contains("plan: opus @ medium"))
                 .and(predicate::str::contains("review-verify: opus @ high"))
                 .and(predicate::str::contains("mechanical: opus @ low"))
-                .and(predicate::str::contains("review-consolidate: opus @ high")),
+                .and(predicate::str::contains("review-consolidate: opus @ high"))
+                .and(predicate::str::contains("review-find-cross: unset")),
         );
 }
 
@@ -403,7 +404,17 @@ fn show_json_is_structured() {
         })
     );
     let steps = value["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 8);
+    assert_eq!(steps.len(), 9);
+    for s in steps.iter().filter(|s| s["step"] != "review-find-cross") {
+        assert_eq!(s["provider"], s["model"], "{s}");
+    }
+    assert_eq!(
+        steps[8],
+        serde_json::json!({
+            "step": "review-find-cross", "tier": "medium", "model": null, "effort": null,
+            "provider": null
+        })
+    );
     for step in ["plan-revise", "implement-rework"] {
         let s = steps.iter().find(|s| s["step"] == step).unwrap();
         assert_eq!(
@@ -484,6 +495,8 @@ fn resolve_json_covers_every_step_and_tier() {
                 assert_eq!(v["step"], step);
                 assert_eq!(v["host"], host);
                 assert!(v["model"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+                // No `[models.providers]` map: the provider is the model id.
+                assert_eq!(v["provider"], v["model"], "{v}");
                 assert!(v["tier"].is_string(), "{v}");
                 let effort = v["effort"].as_str().expect("effort present");
                 assert!(
@@ -504,7 +517,7 @@ fn resolve_json_frontier_hint_resolves_frontier_profile() {
     assert_eq!(
         resolve_json(&dir, &["implement", "--tier", "frontier"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "frontier", "model": "opus", "effort": "xhigh"
+            "step": "implement", "host": "claude", "preset": null, "tier": "frontier", "model": "opus", "provider": "opus", "effort": "xhigh"
         })
     );
     assert_eq!(
@@ -513,7 +526,7 @@ fn resolve_json_frontier_hint_resolves_frontier_profile() {
             &["implement", "--tier", "frontier", "--host", "codex"]
         ),
         serde_json::json!({
-            "step": "implement", "host": "codex", "preset": null, "tier": "frontier", "model": "gpt-6-astra", "effort": "xhigh"
+            "step": "implement", "host": "codex", "preset": null, "tier": "frontier", "model": "gpt-6-astra", "provider": "gpt-6-astra", "effort": "xhigh"
         })
     );
 }
@@ -627,15 +640,114 @@ fn resolve_honors_configured_profile() {
     assert_eq!(
         resolve_json(&dir, &["implement", "--host", "codex"]),
         serde_json::json!({
-            "step": "implement", "host": "codex", "preset": null, "tier": "medium", "model": "gpt-6-astra", "effort": "low"
+            "step": "implement", "host": "codex", "preset": null, "tier": "medium", "model": "gpt-6-astra", "provider": "gpt-6-astra", "effort": "low"
         })
     );
     assert_eq!(
         resolve_json(&dir, &["review-verify"]),
         serde_json::json!({
-            "step": "review-verify", "host": "claude", "preset": null, "tier": "large", "model": "opus", "effort": "max"
+            "step": "review-verify", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "max"
         })
     );
+}
+
+#[test]
+fn resolve_review_find_cross_unset_by_default() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["review-find-cross"]),
+        serde_json::json!({
+            "step": "review-find-cross", "host": "claude", "preset": null, "tier": "medium",
+            "model": null, "effort": null, "provider": null
+        })
+    );
+    // Text output: nothing on stdout, a note on stderr, exit 0.
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "review-find-cross"])
+        .assert()
+        .success()
+        .stdout("")
+        .stderr(predicate::str::contains("[models.cross_find]"));
+}
+
+#[test]
+fn resolve_review_find_cross_uses_cross_find_table() {
+    let dir = TempDir::new().unwrap();
+    write_config(
+        &dir,
+        "[models.cross_find]\nmodel = \"openai/gpt-x\"\neffort = \"high\"\n\
+         [models.steps]\nreview-find = \"large\"\n\
+         [models.providers]\n\"openai/\" = \"openai\"\n",
+    );
+    assert_eq!(
+        resolve_json(&dir, &["review-find-cross"]),
+        serde_json::json!({
+            "step": "review-find-cross", "host": "claude", "preset": null, "tier": "large",
+            "model": "openai/gpt-x", "effort": "high", "provider": "openai"
+        })
+    );
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "review-find-cross"])
+        .assert()
+        .success()
+        .stdout("openai/gpt-x\n");
+}
+
+#[test]
+fn resolve_json_reports_provider_from_prefix_map() {
+    let dir = TempDir::new().unwrap();
+    write_config(&dir, "[models.providers]\n\"op\" = \"anthropic\"\n");
+    let v = resolve_json(&dir, &["implement"]);
+    assert_eq!(v["model"], "opus");
+    assert_eq!(v["provider"], "anthropic");
+    // An unmapped id reports the full model id.
+    let v = resolve_json(&dir, &["implement", "--host", "codex"]);
+    assert_eq!(v["model"], "gpt-6-sol");
+    assert_eq!(v["provider"], "gpt-6-sol");
+}
+
+#[test]
+fn resolve_review_verify_item_tier_clamps_to_implementer() {
+    let dir = TempDir::new().unwrap();
+    let v = resolve_json(&dir, &["review-verify", "--item-tier", "frontier"]);
+    assert_eq!(
+        (&v["tier"], &v["effort"]),
+        (&"frontier".into(), &"xhigh".into())
+    );
+    write_config(
+        &dir,
+        "[models]\nreview_floor = \"small\"\n[models.steps]\nreview-verify = \"small\"\n",
+    );
+    assert_eq!(resolve_json(&dir, &["review-verify"])["tier"], "small");
+    assert_eq!(
+        resolve_json(&dir, &["review-verify", "--item-tier", "large"])["tier"],
+        "large"
+    );
+}
+
+#[test]
+fn resolve_item_tier_rejected_on_other_steps() {
+    let dir = TempDir::new().unwrap();
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "implement", "--item-tier", "large"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--item-tier applies only to review-verify, not 'implement'",
+        ));
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", "review-verify", "--item-tier", "huge"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("huge"));
 }
 
 #[test]

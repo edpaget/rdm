@@ -19,12 +19,19 @@
 //! that tier to the host's configured-or-default profile. No built-in default
 //! ever resolves to [`ModelTier::Frontier`](crate::model::ModelTier::Frontier).
 //!
-//! Two steps, [`DispatchStep::PlanRevise`] and
-//! [`DispatchStep::ImplementRework`], **escalate**:
-//! [`ModelPolicy::resolve_escalated`](crate::model_policy::ModelPolicy::resolve_escalated)
-//! climbs their base step's profile by an escalation count (see
-//! [`Escalation`](crate::model_policy::Escalation)) — effort first, then tier
-//! once effort reaches the `[models.escalation] cap`.
+//! [`ModelPolicy::resolve_request`](crate::model_policy::ModelPolicy::resolve_request)
+//! is the one entry point for a full request
+//! ([`ResolveRequest`](crate::model_policy::ResolveRequest)); its result
+//! carries the profile's [`provider`](crate::model_policy::ModelPolicy::provider)
+//! label (`[models.providers]`). Two steps, [`DispatchStep::PlanRevise`] and
+//! [`DispatchStep::ImplementRework`], **escalate**: the request's escalation
+//! count (see [`Escalation`](crate::model_policy::Escalation)) climbs their
+//! base step's profile — effort first, then tier once effort reaches the
+//! `[models.escalation] cap`. The refuter ([`DispatchStep::ReviewVerify`])
+//! takes an **item tier** that clamps its tier up to at least the
+//! implementer's for that item. The cross-provider finder
+//! ([`DispatchStep::ReviewFindCross`]) is unset unless a model is configured
+//! for it (`[models.cross_find]` or a preset role override).
 //!
 //! A policy may also be built for a named **preset**
 //! ([`ModelPolicy::for_preset`](crate::model_policy::ModelPolicy::for_preset)):
@@ -39,6 +46,7 @@
 //! one run: the `--preset` / `--no-preset` flag, else `RDM_MODEL_PRESET`, else
 //! the `[models] preset` key, else none.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -194,18 +202,24 @@ pub enum DispatchStep {
     Mechanical,
     /// A plan-revise round after a plan review: the [`DispatchStep::Plan`]
     /// profile climbed by the escalation ladder
-    /// ([`ModelPolicy::resolve_escalated`]).
+    /// ([`ModelPolicy::resolve_request`]).
     PlanRevise,
     /// A code-rework round after a code review or a failed verification gate:
     /// the [`DispatchStep::Implement`] profile climbed by the escalation
-    /// ladder ([`ModelPolicy::resolve_escalated`]).
+    /// ladder ([`ModelPolicy::resolve_request`]).
     ImplementRework,
+    /// A cross-provider review finder, run in addition to the
+    /// [`DispatchStep::ReviewFind`] finders. Its tier is always
+    /// `review-find`'s resolved tier; it is **unset** (resolves to `None`)
+    /// unless `[models.cross_find]` or a preset `steps.review-find-cross`
+    /// override names a model.
+    ReviewFindCross,
 }
 
 impl DispatchStep {
     /// Every dispatch step: the pipeline steps in order, then the two
-    /// escalating steps.
-    pub const ALL: [DispatchStep; 8] = [
+    /// escalating steps, then the cross-provider finder.
+    pub const ALL: [DispatchStep; 9] = [
         DispatchStep::Plan,
         DispatchStep::Implement,
         DispatchStep::ReviewFind,
@@ -214,6 +228,7 @@ impl DispatchStep {
         DispatchStep::Mechanical,
         DispatchStep::PlanRevise,
         DispatchStep::ImplementRework,
+        DispatchStep::ReviewFindCross,
     ];
 
     /// Returns the step whose profile this step escalates from, or `None` if
@@ -231,7 +246,8 @@ impl DispatchStep {
             | DispatchStep::ReviewFind
             | DispatchStep::ReviewVerify
             | DispatchStep::ReviewConsolidate
-            | DispatchStep::Mechanical => None,
+            | DispatchStep::Mechanical
+            | DispatchStep::ReviewFindCross => None,
         }
     }
 
@@ -248,6 +264,7 @@ impl DispatchStep {
             DispatchStep::Mechanical => ModelTier::Small,
             DispatchStep::PlanRevise => ModelTier::Medium,
             DispatchStep::ImplementRework => ModelTier::Medium,
+            DispatchStep::ReviewFindCross => ModelTier::Medium,
         }
     }
 
@@ -255,15 +272,16 @@ impl DispatchStep {
     /// if any.
     ///
     /// `Plan` and `PlanRevise` are floored at the configured `plan_floor`
-    /// (default [`DEFAULT_PLAN_FLOOR`]); `ReviewFind`, `ReviewVerify` and
-    /// `ReviewConsolidate` at the configured `review_floor`; `Implement` and
-    /// `ImplementRework` follow the item tier and `Mechanical` is exempt so
-    /// rote work can still run cheap.
+    /// (default [`DEFAULT_PLAN_FLOOR`]); `ReviewFind`, `ReviewFindCross`,
+    /// `ReviewVerify` and `ReviewConsolidate` at the configured
+    /// `review_floor`; `Implement` and `ImplementRework` follow the item tier
+    /// and `Mechanical` is exempt so rote work can still run cheap.
     #[must_use]
     pub fn floor(&self, review_floor: ModelTier, plan_floor: ModelTier) -> Option<ModelTier> {
         match self {
             DispatchStep::Plan | DispatchStep::PlanRevise => Some(plan_floor),
             DispatchStep::ReviewFind
+            | DispatchStep::ReviewFindCross
             | DispatchStep::ReviewVerify
             | DispatchStep::ReviewConsolidate => Some(review_floor),
             DispatchStep::Implement | DispatchStep::ImplementRework | DispatchStep::Mechanical => {
@@ -284,6 +302,7 @@ impl fmt::Display for DispatchStep {
             DispatchStep::Mechanical => write!(f, "mechanical"),
             DispatchStep::PlanRevise => write!(f, "plan-revise"),
             DispatchStep::ImplementRework => write!(f, "implement-rework"),
+            DispatchStep::ReviewFindCross => write!(f, "review-find-cross"),
         }
     }
 }
@@ -297,7 +316,7 @@ impl FromStr for DispatchStep {
     ///
     /// Returns [`ParseError`] if `s` is not one of `plan`, `implement`,
     /// `review-find`, `review-verify`, `review-consolidate`, `mechanical`,
-    /// `plan-revise`, or `implement-rework`.
+    /// `plan-revise`, `implement-rework`, or `review-find-cross`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "plan" => Ok(DispatchStep::Plan),
@@ -308,11 +327,12 @@ impl FromStr for DispatchStep {
             "mechanical" => Ok(DispatchStep::Mechanical),
             "plan-revise" => Ok(DispatchStep::PlanRevise),
             "implement-rework" => Ok(DispatchStep::ImplementRework),
+            "review-find-cross" => Ok(DispatchStep::ReviewFindCross),
             other => Err(ParseError::new(
                 "dispatch step",
                 other,
                 "plan, implement, review-find, review-verify, review-consolidate, mechanical, \
-                 plan-revise, or implement-rework",
+                 plan-revise, implement-rework, or review-find-cross",
             )),
         }
     }
@@ -332,6 +352,8 @@ const FABLE_MODEL: &str = "fable";
 /// Neither touches the `codex` host. Neither sets `plan-revise` or
 /// `implement-rework` either: those steps inherit their base step's role
 /// override (`plan` / `implement`), so both run on Fable under either preset.
+/// Neither sets `review-find-cross`, which does not inherit `review-find`'s
+/// override, so neither preset turns the cross-provider finder on.
 pub const BUILTIN_PRESETS: [&str; 2] = ["fable", "fable-build"];
 
 /// Returns the built-in preset named `name`, or `None` if core ships no
@@ -357,6 +379,7 @@ pub fn builtin_preset(name: &str) -> Option<PresetConfig> {
             mechanical: None,
             plan_revise: None,
             implement_rework: None,
+            review_find_cross: None,
         },
         "fable-build" => StepProfilesConfig {
             plan: fable(),
@@ -531,11 +554,17 @@ pub fn select_preset(
 /// use rdm_core::model_policy::{DispatchStep, Host, ModelPolicy};
 ///
 /// let policy = ModelPolicy::from_config(&Config::default());
-/// let p = policy.resolve(DispatchStep::Implement, Some(ModelTier::Small), Host::Claude);
+/// let p = policy
+///     .resolve(DispatchStep::Implement, Some(ModelTier::Small), Host::Claude)
+///     .unwrap();
 /// assert_eq!((p.model.as_str(), p.effort), ("opus", Effort::Low));
 /// // The plan step is floored up to at least the medium tier.
-/// let p = policy.resolve(DispatchStep::Plan, Some(ModelTier::Small), Host::Codex);
+/// let p = policy
+///     .resolve(DispatchStep::Plan, Some(ModelTier::Small), Host::Codex)
+///     .unwrap();
 /// assert_eq!((p.model.as_str(), p.effort), ("gpt-6-sol", Effort::High));
+/// // The cross-provider finder is unset until a model is configured for it.
+/// assert!(policy.resolve(DispatchStep::ReviewFindCross, None, Host::Claude).is_none());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelPolicy {
@@ -549,12 +578,62 @@ pub struct ModelPolicy {
     ///
     /// An escalating step's entry is its base step's entry with the preset's
     /// own role override for the escalating step layered on top: its rung-0
-    /// profile.
-    resolved: [[[Profile; 4]; 8]; 2],
+    /// profile. Every entry is `Some` except
+    /// [`DispatchStep::ReviewFindCross`]'s when no model is configured for
+    /// it.
+    resolved: [[[Option<Profile>; 4]; 9]; 2],
     review_floor: ModelTier,
     plan_floor: ModelTier,
     escalation_cap: Effort,
     steps: StepTiersConfig,
+    /// `[models.providers]`: model-id prefix → provider label.
+    providers: BTreeMap<String, String>,
+}
+
+/// One full resolve request for [`ModelPolicy::resolve_request`].
+///
+/// Build it with [`ResolveRequest::new`] and set the optional fields:
+///
+/// ```
+/// use rdm_core::model::ModelTier;
+/// use rdm_core::model_policy::{DispatchStep, Host, ResolveRequest};
+///
+/// let req = ResolveRequest {
+///     item_tier: Some(ModelTier::Frontier),
+///     ..ResolveRequest::new(DispatchStep::ReviewVerify, Host::Claude)
+/// };
+/// assert_eq!(req.hint, None);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResolveRequest {
+    /// The dispatch step to resolve.
+    pub step: DispatchStep,
+    /// The caller's tier hint (`--tier`), outranking `[models.steps]`.
+    pub hint: Option<ModelTier>,
+    /// The host whose profile table to resolve against.
+    pub host: Host,
+    /// The escalation inputs; a non-zero count is accepted only for the
+    /// escalating steps.
+    pub escalation: Escalation,
+    /// The item's tier (`--item-tier`); accepted only for
+    /// [`DispatchStep::ReviewVerify`], whose tier it clamps up to at least
+    /// the implementer's tier for that item.
+    pub item_tier: Option<ModelTier>,
+}
+
+impl ResolveRequest {
+    /// Returns a request for `step` on `host` with no hint, no escalation
+    /// and no item tier.
+    #[must_use]
+    pub fn new(step: DispatchStep, host: Host) -> Self {
+        ResolveRequest {
+            step,
+            hint: None,
+            host,
+            escalation: Escalation::default(),
+            item_tier: None,
+        }
+    }
 }
 
 /// The inputs to the escalation count for one round of an escalating step
@@ -585,17 +664,20 @@ impl Escalation {
     }
 }
 
-/// A step's profile after the escalation ladder, with the tier it ended on
-/// (see [`ModelPolicy::resolve_escalated`]).
+/// A step's fully resolved profile, with the tier it ended on and its
+/// provider label (see [`ModelPolicy::resolve_request`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ResolvedProfile {
     /// The tier the profile was taken from (the climbed tier, if the ladder
-    /// moved past the step's resolved tier).
+    /// moved past the step's resolved tier; the clamped tier, if the refuter
+    /// clamp raised it).
     pub tier: ModelTier,
-    /// The escalated profile.
+    /// The resolved (and, for an escalating step, escalated) profile.
     pub profile: Profile,
     /// The escalation count the profile was resolved for.
     pub escalations: u32,
+    /// The profile model's provider label ([`ModelPolicy::provider`]).
+    pub provider: String,
 }
 
 fn host_index(host: Host) -> usize {
@@ -624,6 +706,7 @@ fn step_index(step: DispatchStep) -> usize {
         DispatchStep::Mechanical => 5,
         DispatchStep::PlanRevise => 6,
         DispatchStep::ImplementRework => 7,
+        DispatchStep::ReviewFindCross => 8,
     }
 }
 
@@ -683,7 +766,7 @@ impl ModelPolicy {
     /// use rdm_core::model_policy::{DispatchStep, Host, ModelPolicy};
     ///
     /// let policy = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
-    /// let p = policy.resolve(DispatchStep::Implement, None, Host::Claude);
+    /// let p = policy.resolve(DispatchStep::Implement, None, Host::Claude).unwrap();
     /// assert_eq!(p.model, "fable");
     /// ```
     pub fn for_preset(config: &Config, preset: Option<&str>) -> crate::error::Result<Self> {
@@ -742,17 +825,26 @@ impl ModelPolicy {
         };
         let profiles = Host::ALL
             .map(|host| ALL_TIERS.map(|tier| layer(&build(host, tier), tier_override(host, tier))));
+        let cross_find = models.and_then(|m| m.cross_find.as_ref());
         let resolved = Host::ALL.map(|host| {
             DispatchStep::ALL.map(|step| {
                 ALL_TIERS.map(|tier| {
                     let tier_profile = &profiles[host_index(host)][tier_index(tier)];
-                    match step.escalation_base() {
+                    if step == DispatchStep::ReviewFindCross {
+                        // On only when a model is configured for it; never
+                        // inherits review-find's preset role override.
+                        let own = role_override(host, step);
+                        let configured = cross_find.and_then(|c| c.model.as_ref()).is_some()
+                            || own.and_then(|o| o.model.as_ref()).is_some();
+                        return configured.then(|| layer(&layer(tier_profile, cross_find), own));
+                    }
+                    Some(match step.escalation_base() {
                         Some(base) => layer(
                             &layer(tier_profile, role_override(host, base)),
                             role_override(host, step),
                         ),
                         None => layer(tier_profile, role_override(host, step)),
-                    }
+                    })
                 })
             })
         });
@@ -767,6 +859,7 @@ impl ModelPolicy {
             .and_then(|e| e.cap)
             .unwrap_or(DEFAULT_ESCALATION_CAP);
         let steps = models.and_then(|m| m.steps.clone()).unwrap_or_default();
+        let providers = models.map(|m| m.providers.clone()).unwrap_or_default();
         ModelPolicy {
             profiles,
             resolved,
@@ -774,7 +867,33 @@ impl ModelPolicy {
             plan_floor,
             escalation_cap,
             steps,
+            providers,
         }
+    }
+
+    /// Returns the provider label for `model`: the `[models.providers]` label
+    /// of the **longest** configured prefix `model` starts with, else `model`
+    /// itself. With no map configured (the default), every model is its own
+    /// provider.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::config::Config;
+    /// use rdm_core::model_policy::ModelPolicy;
+    ///
+    /// let config = Config::from_toml("[models.providers]\n\"openai/\" = \"openai\"\n").unwrap();
+    /// let policy = ModelPolicy::from_config(&config);
+    /// assert_eq!(policy.provider("openai/gpt-x"), "openai");
+    /// assert_eq!(policy.provider("opus"), "opus");
+    /// ```
+    #[must_use]
+    pub fn provider(&self, model: &str) -> String {
+        self.providers
+            .iter()
+            .filter(|(prefix, _)| model.starts_with(prefix.as_str()))
+            .max_by_key(|(prefix, _)| prefix.len())
+            .map_or_else(|| model.to_string(), |(_, label)| label.clone())
     }
 
     /// Returns the tier-layer profile for `host` at `tier`: the configured
@@ -832,6 +951,8 @@ impl ModelPolicy {
             DispatchStep::Mechanical => self.steps.mechanical,
             DispatchStep::PlanRevise => self.steps.plan_revise.or(self.steps.plan),
             DispatchStep::ImplementRework => self.steps.implement_rework.or(self.steps.implement),
+            // Its tier is defined as review-find's resolved tier.
+            DispatchStep::ReviewFindCross => self.steps.review_find,
         }
     }
 
@@ -864,92 +985,139 @@ impl ModelPolicy {
     /// For `plan-revise` / `implement-rework` this is the rung-0 profile (no
     /// escalation): the base step's profile with the preset's own role
     /// override for the escalating step layered on top.
+    ///
+    /// Returns `None` only for [`DispatchStep::ReviewFindCross`] when no
+    /// model is configured for it; every other step always resolves.
     #[must_use]
-    pub fn resolve(&self, step: DispatchStep, hint: Option<ModelTier>, host: Host) -> &Profile {
+    pub fn resolve(
+        &self,
+        step: DispatchStep,
+        hint: Option<ModelTier>,
+        host: Host,
+    ) -> Option<&Profile> {
         let tier = self.resolve_tier(step, hint);
-        &self.resolved[host_index(host)][step_index(step)][tier_index(tier)]
+        self.resolved[host_index(host)][step_index(step)][tier_index(tier)].as_ref()
     }
 
-    /// Resolves `step` (plus an optional caller `hint`) for `host`, climbed
-    /// by the escalation ladder for `escalation`'s count
-    /// ([`Escalation::count`]).
+    /// Resolves one full request: `step` (plus its optional caller `hint`)
+    /// for `host`, with the refuter clamp and the escalation ladder applied,
+    /// and the result's [`provider`](ModelPolicy::provider) label filled in.
     ///
-    /// A count of zero returns [`ModelPolicy::resolve`]'s profile at
-    /// [`ModelPolicy::resolve_tier`]'s tier. Each rung of the count then
-    /// raises the effort to the host's next accepted level while it is below
-    /// the cap ([`ModelPolicy::escalation_cap_for`]); a rung at the cap moves
-    /// to the next tier instead, taking that tier's model and the higher of
-    /// that tier's effort and the effort reached so far (a tier climb never
-    /// lowers effort). At frontier with effort at the cap the ladder is
-    /// exhausted: further rungs return the same profile. An escalated
-    /// profile's effort never exceeds the cap.
+    /// - **Refuter clamp.** For [`DispatchStep::ReviewVerify`] with an
+    ///   `item_tier` `T`, the tier is
+    ///   `max(resolve_tier(review-verify, hint), resolve_tier(implement, T))`,
+    ///   so the refuter's tier is never below the implementer's for that
+    ///   item. The profile is the one at the clamped tier, with the preset's
+    ///   `review-verify` role override layered on afterwards: the clamp acts
+    ///   on tiers only.
+    /// - **Escalation.** A count of zero ([`Escalation::count`]) returns
+    ///   [`ModelPolicy::resolve`]'s profile at [`ModelPolicy::resolve_tier`]'s
+    ///   tier. Each rung of the count then raises the effort to the host's
+    ///   next accepted level while it is below the cap
+    ///   ([`ModelPolicy::escalation_cap_for`]); a rung at the cap moves to the
+    ///   next tier instead, taking that tier's model and the higher of that
+    ///   tier's effort and the effort reached so far (a tier climb never
+    ///   lowers effort). At frontier with effort at the cap the ladder is
+    ///   exhausted: further rungs return the same profile. An escalated
+    ///   profile's effort never exceeds the cap.
+    ///
+    /// Returns `Ok(None)` only for an unset [`DispatchStep::ReviewFindCross`]
+    /// (see [`ModelPolicy::resolve`]).
     ///
     /// # Errors
     ///
-    /// Returns [`Error::StepDoesNotEscalate`] if the count is non-zero and
-    /// `step` is not an escalating step ([`DispatchStep::escalation_base`]).
+    /// Returns [`Error::StepDoesNotEscalate`] if the escalation count is
+    /// non-zero and `step` is not an escalating step
+    /// ([`DispatchStep::escalation_base`]), and
+    /// [`Error::ItemTierNotApplicable`] if `item_tier` is set and `step` is
+    /// not [`DispatchStep::ReviewVerify`].
     ///
     /// # Examples
     ///
     /// ```
     /// use rdm_core::config::Config;
     /// use rdm_core::model::{Effort, ModelTier};
-    /// use rdm_core::model_policy::{DispatchStep, Escalation, Host, ModelPolicy};
+    /// use rdm_core::model_policy::{DispatchStep, Escalation, Host, ModelPolicy, ResolveRequest};
     ///
     /// let policy = ModelPolicy::from_config(&Config::default());
-    /// let round = Escalation { prior: 0, blocking_finding: true, verify_failed: false };
-    /// let r = policy
-    ///     .resolve_escalated(DispatchStep::ImplementRework, Some(ModelTier::Medium), Host::Claude, round)
-    ///     .unwrap();
+    /// let rework = ResolveRequest {
+    ///     hint: Some(ModelTier::Medium),
+    ///     escalation: Escalation { prior: 0, blocking_finding: true, verify_failed: false },
+    ///     ..ResolveRequest::new(DispatchStep::ImplementRework, Host::Claude)
+    /// };
+    /// let r = policy.resolve_request(&rework).unwrap().unwrap();
     /// assert_eq!((r.profile.model.as_str(), r.profile.effort), ("opus", Effort::High));
-    /// assert_eq!((r.tier, r.escalations), (ModelTier::Medium, 1));
+    /// assert_eq!((r.tier, r.escalations, r.provider.as_str()), (ModelTier::Medium, 1, "opus"));
+    ///
+    /// // A frontier item gets a frontier refuter.
+    /// let refuter = ResolveRequest {
+    ///     item_tier: Some(ModelTier::Frontier),
+    ///     ..ResolveRequest::new(DispatchStep::ReviewVerify, Host::Claude)
+    /// };
+    /// let r = policy.resolve_request(&refuter).unwrap().unwrap();
+    /// assert_eq!((r.tier, r.profile.effort), (ModelTier::Frontier, Effort::Xhigh));
     /// ```
-    pub fn resolve_escalated(
+    pub fn resolve_request(
         &self,
-        step: DispatchStep,
-        hint: Option<ModelTier>,
-        host: Host,
-        escalation: Escalation,
-    ) -> crate::error::Result<ResolvedProfile> {
+        request: &ResolveRequest,
+    ) -> crate::error::Result<Option<ResolvedProfile>> {
+        let ResolveRequest {
+            step,
+            hint,
+            host,
+            escalation,
+            item_tier,
+        } = *request;
         let count = escalation.count();
         if count > 0 && step.escalation_base().is_none() {
             return Err(Error::StepDoesNotEscalate {
                 step: step.to_string(),
             });
         }
-        let rung0 =
-            |tier: ModelTier| &self.resolved[host_index(host)][step_index(step)][tier_index(tier)];
-        let mut tier = self.resolve_tier(step, hint);
-        let mut profile = rung0(tier).clone();
-        if count == 0 {
-            return Ok(ResolvedProfile {
-                tier,
-                profile,
-                escalations: 0,
+        if item_tier.is_some() && step != DispatchStep::ReviewVerify {
+            return Err(Error::ItemTierNotApplicable {
+                step: step.to_string(),
             });
         }
-        let cap = self.escalation_cap_for(host);
-        for _ in 0..count {
-            if let Some(effort) = next_effort(host, profile.effort).filter(|_| profile.effort < cap)
-            {
-                profile.effort = effort;
-            } else if let Some(next) = next_tier(tier) {
-                tier = next;
-                let climbed = rung0(next);
-                profile = Profile {
-                    model: climbed.model.clone(),
-                    effort: climbed.effort.max(profile.effort).min(cap),
-                };
-            } else {
-                break;
-            }
+        let rung0 = |tier: ModelTier| {
+            self.resolved[host_index(host)][step_index(step)][tier_index(tier)].as_ref()
+        };
+        let mut tier = self.resolve_tier(step, hint);
+        if let Some(item) = item_tier {
+            tier = tier.max(self.resolve_tier(DispatchStep::Implement, Some(item)));
         }
-        profile.effort = profile.effort.min(cap);
-        Ok(ResolvedProfile {
+        let Some(start) = rung0(tier) else {
+            return Ok(None);
+        };
+        let mut profile = start.clone();
+        if count > 0 {
+            let cap = self.escalation_cap_for(host);
+            for _ in 0..count {
+                if let Some(effort) =
+                    next_effort(host, profile.effort).filter(|_| profile.effort < cap)
+                {
+                    profile.effort = effort;
+                } else if let Some((next, climbed)) =
+                    next_tier(tier).and_then(|next| rung0(next).map(|p| (next, p)))
+                {
+                    tier = next;
+                    profile = Profile {
+                        model: climbed.model.clone(),
+                        effort: climbed.effort.max(profile.effort).min(cap),
+                    };
+                } else {
+                    break;
+                }
+            }
+            profile.effort = profile.effort.min(cap);
+        }
+        let provider = self.provider(&profile.model);
+        Ok(Some(ResolvedProfile {
             tier,
             profile,
             escalations: count,
-        })
+            provider,
+        }))
     }
 }
 
@@ -963,11 +1131,23 @@ mod tests {
     use crate::model::{Effort, ModelTier};
     use crate::model_policy::{
         BUILTIN_PRESETS, DEFAULT_ESCALATION_CAP, DEFAULT_PLAN_FLOOR, DispatchStep, Escalation,
-        Host, MODEL_PRESET_ENV, ModelPolicy, PresetRequest, PresetSource, Profile, ResolvedProfile,
-        SelectedPreset, available_presets, builtin_preset, default_profile, select_preset,
+        Host, MODEL_PRESET_ENV, ModelPolicy, PresetRequest, PresetSource, Profile, ResolveRequest,
+        ResolvedProfile, SelectedPreset, available_presets, builtin_preset, default_profile,
+        select_preset,
     };
 
-    const ALL_STEPS: [DispatchStep; DispatchStep::ALL.len()] = DispatchStep::ALL;
+    /// Every step that always resolves: [`DispatchStep::ALL`] minus the
+    /// cross-provider finder, which is unset unless configured.
+    const TABLE_STEPS: [DispatchStep; 8] = [
+        DispatchStep::Plan,
+        DispatchStep::Implement,
+        DispatchStep::ReviewFind,
+        DispatchStep::ReviewVerify,
+        DispatchStep::ReviewConsolidate,
+        DispatchStep::Mechanical,
+        DispatchStep::PlanRevise,
+        DispatchStep::ImplementRework,
+    ];
     const ALL_TIERS: [ModelTier; 4] = [
         ModelTier::Small,
         ModelTier::Medium,
@@ -990,7 +1170,7 @@ mod tests {
         hint: Option<ModelTier>,
         host: Host,
     ) -> (String, Effort) {
-        let p = policy.resolve(step, hint, host);
+        let p = policy.resolve(step, hint, host).unwrap();
         (p.model.clone(), p.effort)
     }
 
@@ -1125,13 +1305,13 @@ mod tests {
             Some(ModelTier::Medium),
             Some(ModelTier::Large),
         ];
-        for step in ALL_STEPS {
+        for step in TABLE_STEPS {
             for hint in hints {
                 let tier = policy.resolve_tier(step, hint);
                 assert_ne!(tier, ModelTier::Frontier, "{step} with hint {hint:?}");
                 for host in [Host::Claude, Host::Codex] {
                     assert_ne!(
-                        policy.resolve(step, hint, host),
+                        policy.resolve(step, hint, host).unwrap(),
                         policy.profile(host, ModelTier::Frontier),
                         "{step} {hint:?} on {host} resolved to the frontier profile"
                     );
@@ -1143,7 +1323,7 @@ mod tests {
     #[test]
     fn explicit_frontier_hint_resolves_frontier_profile() {
         let policy = default_policy();
-        for step in ALL_STEPS {
+        for step in TABLE_STEPS {
             assert_eq!(
                 policy.resolve_tier(step, Some(ModelTier::Frontier)),
                 ModelTier::Frontier
@@ -1171,9 +1351,9 @@ mod tests {
                     "{host} {tier} defaults to excluded model {model}"
                 );
             }
-            for step in ALL_STEPS {
+            for step in TABLE_STEPS {
                 for hint in [None, Some(ModelTier::Small)] {
-                    let model = &policy.resolve(step, hint, host).model;
+                    let model = &policy.resolve(step, hint, host).unwrap().model;
                     assert!(!excluded.contains(&model.as_str()));
                 }
             }
@@ -1460,6 +1640,7 @@ mod tests {
             (DispatchStep::Mechanical, "mechanical"),
             (DispatchStep::PlanRevise, "plan-revise"),
             (DispatchStep::ImplementRework, "implement-rework"),
+            (DispatchStep::ReviewFindCross, "review-find-cross"),
         ];
         assert_eq!(variants.len(), DispatchStep::ALL.len());
         for (variant, expected) in variants {
@@ -1537,12 +1718,12 @@ mod tests {
     fn no_preset_resolves_as_before_the_phase() {
         for cfg in [Config::default(), models(nontrivial_models())] {
             let policy = ModelPolicy::for_preset(&cfg, None).unwrap();
-            for step in ALL_STEPS {
+            for step in TABLE_STEPS {
                 for hint in HINTS {
                     for host in Host::ALL {
                         // The pre-phase definition of `resolve`.
                         assert_eq!(
-                            policy.resolve(step, hint, host),
+                            policy.resolve(step, hint, host).unwrap(),
                             policy.profile(host, policy.resolve_tier(step, hint)),
                             "{step} {hint:?} {host}"
                         );
@@ -1588,7 +1769,7 @@ mod tests {
         );
         let policy = ModelPolicy::for_preset(&cfg, Some("p")).unwrap();
         let mut hit_large = 0;
-        for step in ALL_STEPS {
+        for step in TABLE_STEPS {
             for hint in HINTS {
                 for host in Host::ALL {
                     let tier = base.resolve_tier(step, hint);
@@ -1645,7 +1826,7 @@ mod tests {
             ),
             o("x", Effort::Xhigh)
         );
-        for step in ALL_STEPS {
+        for step in TABLE_STEPS {
             for hint in HINTS {
                 for host in Host::ALL {
                     // `implement-rework` inherits the `implement` override.
@@ -1731,12 +1912,12 @@ mod tests {
         let cfg = Config::default();
         let base = ModelPolicy::from_config(&cfg);
         let policy = ModelPolicy::for_preset(&cfg, Some("fable")).unwrap();
-        for step in ALL_STEPS {
+        for step in TABLE_STEPS {
             for hint in HINTS {
                 // An escalating step inherits its base step's role override.
                 let role = step.escalation_base().unwrap_or(step);
                 let want_claude = if JUDGMENT_STEPS.contains(&role) {
-                    let effort = base.resolve(step, hint, Host::Claude).effort;
+                    let effort = base.resolve(step, hint, Host::Claude).unwrap().effort;
                     o("fable", effort)
                 } else {
                     resolved(&base, step, hint, Host::Claude)
@@ -1785,7 +1966,7 @@ mod tests {
                     "{step} {hint:?}"
                 );
             }
-            for step in ALL_STEPS {
+            for step in TABLE_STEPS {
                 assert_eq!(
                     resolved(&policy, step, hint, Host::Codex),
                     resolved(&base, step, hint, Host::Codex)
@@ -2066,12 +2247,22 @@ mod tests {
         host: Host,
         e: Escalation,
     ) -> ResolvedProfile {
-        policy.resolve_escalated(step, hint, host, e).unwrap()
+        policy
+            .resolve_request(&ResolveRequest {
+                hint,
+                escalation: e,
+                ..ResolveRequest::new(step, host)
+            })
+            .unwrap()
+            .unwrap()
     }
 
     /// The base step's profile with its effort raised one host-valid rung.
     fn one_rung_up(policy: &ModelPolicy, base: DispatchStep, host: Host) -> Profile {
-        let mut p = policy.resolve(base, Some(ModelTier::Medium), host).clone();
+        let mut p = policy
+            .resolve(base, Some(ModelTier::Medium), host)
+            .unwrap()
+            .clone();
         let i = host
             .valid_efforts()
             .iter()
@@ -2189,7 +2380,9 @@ mod tests {
     fn implement_rework_at_frontier_is_exhausted_at_cap() {
         let policy = default_policy();
         for host in Host::ALL {
-            let frontier = policy.resolve(DispatchStep::Implement, Some(ModelTier::Frontier), host);
+            let frontier = policy
+                .resolve(DispatchStep::Implement, Some(ModelTier::Frontier), host)
+                .unwrap();
             for n in 0..=10 {
                 let r = escalated(
                     &policy,
@@ -2282,7 +2475,7 @@ mod tests {
             );
             for host in Host::ALL {
                 assert_eq!(
-                    policy.resolve(step, Some(ModelTier::Small), host),
+                    policy.resolve(step, Some(ModelTier::Small), host).unwrap(),
                     policy.profile(host, ModelTier::Small),
                     "{step} {host}"
                 );
@@ -2305,7 +2498,7 @@ mod tests {
             for host in Host::ALL {
                 for hint in HINTS {
                     let r = escalated(&policy, step, hint, host, Escalation::default());
-                    assert_eq!(&r.profile, policy.resolve(base, hint, host));
+                    assert_eq!(Some(&r.profile), policy.resolve(base, hint, host));
                     assert_eq!(r.tier, policy.resolve_tier(base, hint));
                     assert_eq!(r.escalations, 0);
                 }
@@ -2374,8 +2567,13 @@ mod tests {
     #[test]
     fn escalation_on_non_escalating_step_is_an_error() {
         let policy = default_policy();
+        // `DispatchStep::ALL` includes the cross-provider finder, which does
+        // not escalate either (and resolves to `None` when unset).
         for step in DispatchStep::ALL {
-            let result = policy.resolve_escalated(step, None, Host::Claude, esc(0, true, false));
+            let result = policy.resolve_request(&ResolveRequest {
+                escalation: esc(0, true, false),
+                ..ResolveRequest::new(step, Host::Claude)
+            });
             if step.escalation_base().is_some() {
                 assert!(result.is_ok(), "{step}");
             } else {
@@ -2384,9 +2582,12 @@ mod tests {
                     other => panic!("{step}: expected StepDoesNotEscalate, got {other:?}"),
                 }
                 let zero = policy
-                    .resolve_escalated(step, None, Host::Claude, Escalation::default())
+                    .resolve_request(&ResolveRequest::new(step, Host::Claude))
                     .unwrap();
-                assert_eq!(&zero.profile, policy.resolve(step, None, Host::Claude));
+                assert_eq!(
+                    zero.map(|z| z.profile).as_ref(),
+                    policy.resolve(step, None, Host::Claude)
+                );
             }
         }
     }
@@ -2396,7 +2597,7 @@ mod tests {
         let fable = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
         for (step, _) in ESCALATING {
             assert_eq!(
-                fable.resolve(step, None, Host::Claude).model,
+                fable.resolve(step, None, Host::Claude).unwrap().model,
                 "fable",
                 "{step}"
             );
@@ -2414,12 +2615,16 @@ mod tests {
             }),
         );
         let policy = ModelPolicy::for_preset(&cfg, Some("p")).unwrap();
-        let rework = policy.resolve(DispatchStep::ImplementRework, None, Host::Claude);
+        let rework = policy
+            .resolve(DispatchStep::ImplementRework, None, Host::Claude)
+            .unwrap();
         assert_eq!(
             (rework.model.as_str(), rework.effort),
             ("impl-model", Effort::High)
         );
-        let implement = policy.resolve(DispatchStep::Implement, None, Host::Claude);
+        let implement = policy
+            .resolve(DispatchStep::Implement, None, Host::Claude)
+            .unwrap();
         assert_eq!(
             (implement.model.as_str(), implement.effort),
             ("impl-model", Effort::Low)
@@ -2431,9 +2636,7 @@ mod tests {
         let policy = ModelPolicy::for_preset(&Config::default(), Some("fable-build")).unwrap();
         for (step, _) in ESCALATING {
             for hint in HINTS {
-                let zero = policy
-                    .resolve_escalated(step, hint, Host::Claude, Escalation::default())
-                    .unwrap();
+                let zero = escalated(&policy, step, hint, Host::Claude, Escalation::default());
                 assert_eq!(zero.escalations, 0, "{step} {hint:?}");
                 assert_eq!(zero.profile.model, "fable", "{step} {hint:?}");
             }
@@ -2499,5 +2702,322 @@ mod tests {
         assert_eq!(max.escalation_cap(), Effort::Max);
         assert_eq!(max.escalation_cap_for(Host::Claude), Effort::Max);
         assert_eq!(max.escalation_cap_for(Host::Codex), Effort::Xhigh);
+    }
+
+    // --- cross-provider finder, provider labels, refuter clamp ---
+
+    fn request(
+        policy: &ModelPolicy,
+        step: DispatchStep,
+        hint: Option<ModelTier>,
+        host: Host,
+        item_tier: Option<ModelTier>,
+    ) -> crate::error::Result<Option<ResolvedProfile>> {
+        policy.resolve_request(&ResolveRequest {
+            hint,
+            item_tier,
+            ..ResolveRequest::new(step, host)
+        })
+    }
+
+    fn refuter(policy: &ModelPolicy, host: Host, item: ModelTier) -> ResolvedProfile {
+        request(policy, DispatchStep::ReviewVerify, None, host, Some(item))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn review_find_cross_is_unset_without_a_configured_model() {
+        let cfg = Config::default();
+        for policy in [
+            ModelPolicy::from_config(&cfg),
+            ModelPolicy::for_preset(&cfg, Some("fable")).unwrap(),
+            ModelPolicy::for_preset(&cfg, Some("fable-build")).unwrap(),
+        ] {
+            for host in Host::ALL {
+                for hint in HINTS {
+                    let step = DispatchStep::ReviewFindCross;
+                    assert_eq!(policy.resolve(step, hint, host), None, "{host} {hint:?}");
+                    assert_eq!(
+                        request(&policy, step, hint, host, None).unwrap(),
+                        None,
+                        "{host} {hint:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn review_find_cross_uses_cross_find_table_at_review_find_tier() {
+        let policy = ModelPolicy::from_config(&toml(
+            "[models.cross_find]\nmodel = \"openai/gpt-x\"\neffort = \"high\"\n\
+             [models.steps]\nreview-find = \"large\"\n",
+        ));
+        for host in Host::ALL {
+            let r = request(&policy, DispatchStep::ReviewFindCross, None, host, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(r.tier, ModelTier::Large, "{host}");
+            assert_eq!(
+                (r.profile.model.as_str(), r.profile.effort),
+                ("openai/gpt-x", Effort::High),
+                "{host}"
+            );
+        }
+        for hint in HINTS {
+            assert_eq!(
+                policy.resolve_tier(DispatchStep::ReviewFindCross, hint),
+                policy.resolve_tier(DispatchStep::ReviewFind, hint),
+                "{hint:?}"
+            );
+        }
+        // With no effort, the effort is the tier profile's.
+        let no_effort = ModelPolicy::from_config(&toml(
+            "[models.cross_find]\nmodel = \"openai/gpt-x\"\n\
+             [models.steps]\nreview-find = \"large\"\n",
+        ));
+        for host in Host::ALL {
+            let p = no_effort
+                .resolve(DispatchStep::ReviewFindCross, None, host)
+                .unwrap();
+            assert_eq!(p.model, "openai/gpt-x");
+            assert_eq!(p.effort, no_effort.profile(host, ModelTier::Large).effort);
+        }
+        // Default config: the cross step's tier follows review-find's,
+        // floored by the review floor.
+        let policy = default_policy();
+        for hint in HINTS {
+            assert_eq!(
+                policy.resolve_tier(DispatchStep::ReviewFindCross, hint),
+                policy.resolve_tier(DispatchStep::ReviewFind, hint),
+                "{hint:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn review_find_cross_preset_override_supplies_model_and_beats_table() {
+        let preset_only = with_preset(
+            ModelsConfig::default(),
+            "p",
+            claude_preset(PresetHostConfig {
+                tiers: None,
+                steps: Some(StepProfilesConfig {
+                    review_find_cross: pc(Some("gw/cross"), None),
+                    ..Default::default()
+                }),
+            }),
+        );
+        let policy = ModelPolicy::for_preset(&preset_only, Some("p")).unwrap();
+        let p = policy
+            .resolve(DispatchStep::ReviewFindCross, None, Host::Claude)
+            .unwrap();
+        assert_eq!(
+            (p.model.as_str(), p.effort),
+            (
+                "gw/cross",
+                policy.profile(Host::Claude, ModelTier::Medium).effort
+            )
+        );
+        // The claude-only override leaves codex unset.
+        assert_eq!(
+            policy.resolve(DispatchStep::ReviewFindCross, None, Host::Codex),
+            None
+        );
+
+        // With both, the preset's fields win field by field.
+        let mut both = ModelsConfig {
+            cross_find: pc(Some("table-model"), Some(Effort::High)),
+            ..Default::default()
+        };
+        both.presets.insert(
+            "p".to_string(),
+            claude_preset(PresetHostConfig {
+                tiers: None,
+                steps: Some(StepProfilesConfig {
+                    review_find_cross: pc(Some("preset-model"), None),
+                    ..Default::default()
+                }),
+            }),
+        );
+        both.presets.insert(
+            "e".to_string(),
+            claude_preset(PresetHostConfig {
+                tiers: None,
+                steps: Some(StepProfilesConfig {
+                    review_find_cross: pc(None, Some(Effort::Low)),
+                    ..Default::default()
+                }),
+            }),
+        );
+        let cfg = models(both);
+        let policy = ModelPolicy::for_preset(&cfg, Some("p")).unwrap();
+        let p = policy
+            .resolve(DispatchStep::ReviewFindCross, None, Host::Claude)
+            .unwrap();
+        assert_eq!((p.model.as_str(), p.effort), ("preset-model", Effort::High));
+        let policy = ModelPolicy::for_preset(&cfg, Some("e")).unwrap();
+        let p = policy
+            .resolve(DispatchStep::ReviewFindCross, None, Host::Claude)
+            .unwrap();
+        assert_eq!((p.model.as_str(), p.effort), ("table-model", Effort::Low));
+
+        // An effort-only preset override with no model leaves it unset.
+        let effort_only = with_preset(
+            ModelsConfig::default(),
+            "p",
+            claude_preset(PresetHostConfig {
+                tiers: None,
+                steps: Some(StepProfilesConfig {
+                    review_find_cross: pc(None, Some(Effort::High)),
+                    ..Default::default()
+                }),
+            }),
+        );
+        let policy = ModelPolicy::for_preset(&effort_only, Some("p")).unwrap();
+        for host in Host::ALL {
+            assert_eq!(
+                policy.resolve(DispatchStep::ReviewFindCross, None, host),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn provider_longest_prefix_wins_and_unmapped_is_full_id() {
+        let policy = ModelPolicy::from_config(&toml(
+            "[models.providers]\n\"openai/\" = \"openai\"\n\"openai/o\" = \"openai-o\"\n\
+             \"claude-\" = \"anthropic\"\n",
+        ));
+        assert_eq!(policy.provider("openai/gpt-x"), "openai");
+        assert_eq!(policy.provider("openai/o3"), "openai-o");
+        assert_eq!(policy.provider("claude-opus"), "anthropic");
+        assert_eq!(policy.provider("opus"), "opus");
+        assert_eq!(default_policy().provider("opus"), "opus");
+        assert_eq!(default_policy().provider("openai/gpt-x"), "openai/gpt-x");
+    }
+
+    #[test]
+    fn resolve_request_carries_provider() {
+        let policy = ModelPolicy::from_config(&toml(
+            "[models.providers]\n\"op\" = \"anthropic\"\n\"gpt-6-a\" = \"openai\"\n",
+        ));
+        for step in TABLE_STEPS {
+            for host in Host::ALL {
+                for hint in HINTS {
+                    let r = request(&policy, step, hint, host, None).unwrap().unwrap();
+                    assert_eq!(r.provider, policy.provider(&r.profile.model), "{step}");
+                }
+            }
+        }
+        let r = request(&policy, DispatchStep::Implement, None, Host::Claude, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.provider, "anthropic");
+        let r = request(
+            &default_policy(),
+            DispatchStep::Plan,
+            None,
+            Host::Codex,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(r.provider, r.profile.model);
+    }
+
+    #[test]
+    fn refuter_clamp_never_below_implementer_tier() {
+        for cfg in [
+            Config::default(),
+            toml("[models.steps]\nreview-verify = \"small\"\n"),
+            toml("[models]\nreview_floor = \"small\"\n[models.steps]\nreview-verify = \"small\"\n"),
+        ] {
+            let policy = ModelPolicy::from_config(&cfg);
+            for item in ALL_TIERS {
+                let implementer = policy.resolve_tier(DispatchStep::Implement, Some(item));
+                for host in Host::ALL {
+                    let r = refuter(&policy, host, item);
+                    assert!(r.tier >= implementer, "{item} {host}: {r:?}");
+                    assert_eq!(
+                        Some(&r.profile),
+                        policy.resolve(DispatchStep::ReviewVerify, Some(r.tier), host),
+                        "{item} {host}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn refuter_clamp_raises_a_small_pin_to_the_item_tier() {
+        let policy = ModelPolicy::from_config(&toml(
+            "[models]\nreview_floor = \"small\"\n[models.steps]\nreview-verify = \"small\"\n",
+        ));
+        // The pin takes effect without an item tier.
+        let unclamped = request(
+            &policy,
+            DispatchStep::ReviewVerify,
+            None,
+            Host::Claude,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(unclamped.tier, ModelTier::Small);
+        for (item, want) in [
+            (ModelTier::Small, ModelTier::Small),
+            (ModelTier::Large, ModelTier::Large),
+            (ModelTier::Frontier, ModelTier::Frontier),
+        ] {
+            assert_eq!(refuter(&policy, Host::Claude, item).tier, want, "{item}");
+        }
+        let frontier = refuter(&policy, Host::Claude, ModelTier::Frontier);
+        assert_eq!(
+            (frontier.profile.model.as_str(), frontier.profile.effort),
+            ("opus", Effort::Xhigh)
+        );
+        // A configured refuter tier above the item's is kept.
+        let default = default_policy();
+        assert_eq!(
+            refuter(&default, Host::Claude, ModelTier::Small).tier,
+            ModelTier::Large
+        );
+    }
+
+    #[test]
+    fn refuter_clamp_applies_preset_role_override_after_the_clamp() {
+        let policy = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
+        let r = refuter(&policy, Host::Claude, ModelTier::Frontier);
+        assert_eq!(r.tier, ModelTier::Frontier);
+        assert_eq!(
+            (r.profile.model.as_str(), r.profile.effort),
+            ("fable", Effort::Xhigh)
+        );
+        assert_eq!(r.provider, "fable");
+    }
+
+    #[test]
+    fn item_tier_on_a_non_refuter_step_is_an_error() {
+        let policy = default_policy();
+        for step in DispatchStep::ALL {
+            let result = request(&policy, step, None, Host::Claude, Some(ModelTier::Large));
+            if step == DispatchStep::ReviewVerify {
+                assert!(matches!(result, Ok(Some(_))), "{result:?}");
+                continue;
+            }
+            match result {
+                Err(Error::ItemTierNotApplicable { step: s }) => assert_eq!(s, step.to_string()),
+                other => panic!("{step}: expected ItemTierNotApplicable, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            Error::ItemTierNotApplicable {
+                step: "implement".to_string()
+            }
+            .to_string(),
+            "--item-tier applies only to review-verify, not 'implement'"
+        );
     }
 }

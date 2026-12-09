@@ -539,15 +539,21 @@ pub(crate) enum BacklogCommand {
 #[derive(Subcommand)]
 pub(crate) enum ModelCommand {
     /// Resolve a dispatch step (plus optional tier hint) to a concrete model id
-    /// (text) or a `{step, host, preset, tier, model, effort}` profile (`--format json`;
-    /// the escalating steps add `escalations`).
+    /// (text) or a `{step, host, preset, tier, model, effort, provider}` profile
+    /// (`--format json`; the escalating steps add `escalations`). An unset
+    /// review-find-cross prints nothing (text) or null model/effort/provider (JSON).
     Resolve {
         /// Dispatch step: plan, implement, review-find, review-verify, review-consolidate, mechanical,
-        /// or the escalating plan-revise / implement-rework.
+        /// the escalating plan-revise / implement-rework, or review-find-cross (the
+        /// cross-provider finder; unset unless `[models.cross_find]` or a preset names a model).
         step: String,
         /// Caller tier hint (small, medium, large, frontier) overriding the step's configured/default tier.
         #[arg(long)]
         tier: Option<String>,
+        /// The item's tier; review-verify only: raises the refuter to at least the
+        /// implementer's tier for that item.
+        #[arg(long)]
+        item_tier: Option<String>,
         /// Host whose profile table to resolve against: claude (default) or codex.
         #[arg(long)]
         host: Option<String>,

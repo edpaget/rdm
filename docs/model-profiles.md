@@ -59,7 +59,7 @@ than falling back to defaults.
 
 ```bash
 rdm model resolve plan --tier small --format json
-# {"step":"plan","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"medium"}
+# {"step":"plan","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"medium","provider":"opus"}
 rdm model resolve review-verify --host codex     # gpt-6-astra
 rdm model show --host codex
 ```
@@ -83,6 +83,12 @@ effort = "xhigh"
 [models.profiles.codex.frontier]
 model = "gpt-6-astra"
 effort = "xhigh"
+[models.cross_find]            # turns on the review-find-cross step
+model = "openai/gpt-x"
+effort = "high"                # optional; must be valid on every host
+[models.providers]             # model-id prefix -> provider label
+"openai/" = "openai"
+"claude-" = "anthropic"
 ```
 
 Per host and tier:
@@ -102,17 +108,109 @@ no legacy key for `frontier`.
    step's default (`plan`/`implement`/`review-find` medium, `review-verify`
    and `review-consolidate` large, `mechanical` small). `plan-revise` and
    `implement-rework` fall back to their base step's `[models.steps]`
-   override (`plan` / `implement`) and default.
+   override (`plan` / `implement`) and default. `review-find-cross` has no
+   `[models.steps]` key of its own: its tier is `review-find`'s, always.
 2. Clamp up to the step's floor: `plan` and `plan-revise` to `plan_floor`
    (default **medium**, so planning below medium is an explicit opt-in:
    `[models] plan_floor = "small"`);
-   `review-find`/`review-verify`/`review-consolidate` to `review_floor`
-   (default medium);
+   `review-find`/`review-find-cross`/`review-verify`/`review-consolidate` to
+   `review_floor` (default medium);
    `implement` and `implement-rework` follow the item tier and `mechanical`
    is unfloored.
 3. Map the tier to the host's profile.
 
 An invalid `plan_floor` (not a tier name) fails when `rdm.toml` loads.
+
+## Cross-provider finder (`review-find-cross`)
+
+`review-find-cross` sizes a review finder that runs **in addition to** the
+`review-find` finders, on a different provider's model. A tier alone would
+resolve to the same model as `review-find`, so the step is on **only when a
+model is configured for it**:
+
+- `[models.cross_find] model` (host-agnostic: it applies on every host), or
+- a preset role override `[models.presets.<name>.<host>.steps.review-find-cross]`
+  with a `model`.
+
+`[models.steps]` cannot turn it on, and it does **not** inherit
+`review-find`'s preset role override, so the built-in `fable` preset leaves
+it off.
+
+When on:
+
+- **tier**: `review-find`'s resolved tier (hint, else `[models.steps]
+  review-find`, else medium), floored by `review_floor`.
+- **model**: the preset override's `model`, else `[models.cross_find] model`.
+- **effort**: the preset override's `effort`, else `[models.cross_find]
+  effort`, else that tier's profile effort.
+
+When unset, `rdm model resolve review-find-cross --format json` reports the
+tier it would run at with `"model": null, "effort": null, "provider": null`;
+the text form prints nothing on stdout (so `model=$(rdm model resolve
+review-find-cross)` is empty), a one-line note on stderr, and exits 0.
+`rdm model show` lists it as `review-find-cross: unset` (JSON: nulls).
+
+A `[models.cross_find] effort` must be accepted by **every** host, since the
+table applies on all of them: `max` fails at load with `invalid value 'max'
+for 'models.cross_find.effort'`. A per-host `max` is still available through
+a preset's `claude.steps.review-find-cross`.
+
+```bash
+rdm model resolve review-find-cross --format json
+# {"step":"review-find-cross","host":"claude","preset":null,"tier":"medium","model":null,"effort":null,"provider":null}
+```
+
+## Provider labels
+
+Every resolved profile carries a `provider` label, in `rdm model resolve
+--format json` and in each `rdm model show` `steps` entry. It comes from
+`[models.providers]`, a map from model-id prefix to label:
+
+```toml
+[models.providers]
+"openai/" = "openai"
+"openai/o" = "openai-reasoning"
+"claude-" = "anthropic"
+```
+
+The label of the **longest** prefix the model id starts with wins, so
+nested prefixes are deterministic. An unmapped id reports `provider` equal to
+the full model id; with no map (the default), every model is its own
+provider (`"provider": "opus"`). Keys containing `/` must be quoted in TOML.
+An empty label fails at load. Labels are for routing and recording only:
+rdm attaches no behavior to them.
+
+## Refuter clamp
+
+A refuter weaker than the generator it checks degrades it (arXiv
+2607.21656), so `rdm model resolve review-verify` takes `--item-tier <T>`:
+the tier of the item under review. It is distinct from `--tier`, which is a
+hint that outranks `[models.steps]`; `--item-tier` never replaces the
+configured refuter tier, it only raises it:
+
+```
+tier = max(resolve_tier(review-verify, hint), resolve_tier(implement, T))
+```
+
+The refuter's resolved tier is therefore never below the implementer's for
+that item. The shipped defaults pass for every item tier — a frontier item
+gets a frontier refuter — and a `[models.steps] review-verify = "small"` pin
+(with `review_floor = "small"`) still yields a `large` refuter for a `large`
+item. Without `--item-tier`, `review-verify` resolves exactly as before.
+
+```bash
+rdm model resolve review-verify --item-tier frontier --format json
+# {"step":"review-verify","host":"claude","preset":null,"tier":"frontier","model":"opus","effort":"xhigh","provider":"opus"}
+```
+
+The clamp acts on **tiers only**. A preset role override that pins
+`review-verify`'s or `implement`'s model or effort is applied after the
+clamp and sits outside it: the profile is the clamped tier's profile with the
+`review-verify` override layered on, so an override can still put the
+refuter on a different model or effort than the implementer's.
+
+`--item-tier` on any other step fails with `--item-tier applies only to
+review-verify, not '<step>'` (`Error::ItemTierNotApplicable`).
 
 ## Escalating steps (plan-revise, implement-rework)
 
@@ -187,7 +285,7 @@ table:
 
 ```bash
 rdm model resolve implement-rework --tier medium --blocking-finding --format json
-# {"step":"implement-rework","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"high","escalations":1}
+# {"step":"implement-rework","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"high","provider":"opus","escalations":1}
 ```
 
 `--format json` carries `escalations` (the count, `0` included) for the two
@@ -218,8 +316,11 @@ Per host, a preset holds `tiers.<tier>` overrides (applied to every step that
 resolves to that tier) and `steps.<step>` overrides (applied to that role at
 whatever tier it resolves to; step keys use the kebab-case names `plan`,
 `implement`, `review-find`, `review-verify`, `review-consolidate`,
-`mechanical`, `plan-revise`, `implement-rework`; the last two are layered
-over their base step's override). Each field of the resolved profile layers independently:
+`mechanical`, `plan-revise`, `implement-rework`, `review-find-cross`;
+`plan-revise` and `implement-rework` are layered over their base step's
+override, while `review-find-cross` is layered over `[models.cross_find]` and
+does not inherit `review-find`'s — see
+[Cross-provider finder](#cross-provider-finder-review-find-cross)). Each field of the resolved profile layers independently:
 
 - **model**: preset `steps.<step>.model` → preset `tiers.<tier>.model` →
   the configured-or-default profile model.

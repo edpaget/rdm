@@ -3,8 +3,8 @@ use anyhow::{Result, bail};
 use rdm_core::config::Config;
 use rdm_core::model::ModelTier;
 use rdm_core::model_policy::{
-    DispatchStep, Escalation, Host, ModelPolicy, PresetRequest, Profile, SelectedPreset,
-    available_presets, select_preset,
+    DispatchStep, Escalation, Host, ModelPolicy, PresetRequest, Profile, ResolveRequest,
+    SelectedPreset, available_presets, select_preset,
 };
 use serde::Serialize;
 
@@ -13,9 +13,9 @@ use crate::{ModelCommand, OutputFormat};
 /// Every dispatch step, in canonical display order for `rdm model show`.
 ///
 /// `ReviewConsolidate`, then the escalating `PlanRevise` and
-/// `ImplementRework`, are appended last so the earlier steps keep their
-/// indices.
-const ALL_STEPS: [DispatchStep; 8] = [
+/// `ImplementRework`, then the cross-provider `ReviewFindCross`, are appended
+/// last so the earlier steps keep their indices.
+const ALL_STEPS: [DispatchStep; 9] = [
     DispatchStep::Plan,
     DispatchStep::Implement,
     DispatchStep::ReviewFind,
@@ -24,6 +24,7 @@ const ALL_STEPS: [DispatchStep; 8] = [
     DispatchStep::ReviewConsolidate,
     DispatchStep::PlanRevise,
     DispatchStep::ImplementRework,
+    DispatchStep::ReviewFindCross,
 ];
 
 /// Runs the `rdm model` command family: resolving a dispatch step to a
@@ -36,9 +37,11 @@ const ALL_STEPS: [DispatchStep; 8] = [
 /// # Errors
 ///
 /// Returns an error if the selected preset is unknown (core's message, naming
-/// the source and the available presets), if `step`, `--tier`, or `--host`
-/// fail to parse, if an escalation signal is given for a step that does not
-/// escalate (core's `StepDoesNotEscalate`), or if `--format table` is requested for `model show`
+/// the source and the available presets), if `step`, `--tier`, `--item-tier`,
+/// or `--host` fail to parse, if an escalation signal is given for a step that
+/// does not escalate (core's `StepDoesNotEscalate`), if `--item-tier` is given
+/// for a step other than review-verify (core's `ItemTierNotApplicable`), or if
+/// `--format table` is requested for `model show`
 /// (unsupported), or if the resolved policy cannot be serialized as JSON.
 pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) -> Result<()> {
     let (preset, no_preset) = match &command {
@@ -60,6 +63,7 @@ pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) ->
         ModelCommand::Resolve {
             step,
             tier,
+            item_tier,
             host,
             prior_escalations,
             blocking_finding,
@@ -71,6 +75,7 @@ pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) ->
             ResolveArgs {
                 step,
                 tier,
+                item_tier,
                 host,
                 escalation: Escalation {
                     prior: prior_escalations,
@@ -103,11 +108,23 @@ fn parse_host(host: Option<String>) -> Result<Host> {
 struct ResolveArgs {
     step: String,
     tier: Option<String>,
+    item_tier: Option<String>,
     host: Option<String>,
     escalation: Escalation,
 }
 
-/// Note: `step` is parsed before `tier`, and `tier` before `host`, so if several are invalid the earliest error is the one surfaced.
+/// Parses an optional tier argument; a bad value surfaces the core
+/// `ParseError` verbatim.
+fn parse_tier(tier: Option<String>) -> Result<Option<ModelTier>> {
+    Ok(match tier {
+        Some(t) => Some(t.parse::<ModelTier>()?),
+        None => None,
+    })
+}
+
+/// Note: `step` is parsed before `tier`, `tier` before `item_tier`, and
+/// `item_tier` before `host`, so if several are invalid the earliest error is
+/// the one surfaced.
 fn run_resolve(
     policy: &ModelPolicy,
     selected: Option<&SelectedPreset>,
@@ -115,34 +132,50 @@ fn run_resolve(
     format: OutputFormat,
 ) -> Result<()> {
     let step: DispatchStep = args.step.parse()?; // ParseError -> anyhow, verbatim, no .context
-    let hint: Option<ModelTier> = match args.tier {
-        Some(t) => Some(t.parse::<ModelTier>()?),
-        None => None,
-    };
+    let hint = parse_tier(args.tier)?;
+    let item_tier = parse_tier(args.item_tier)?;
     let host = parse_host(args.host)?;
-    // `resolve_escalated` goes through `resolve`, not `profile`, so a
-    // preset's role overrides apply per step; a non-zero count on a step
-    // that does not escalate is core's `StepDoesNotEscalate`, verbatim.
-    let resolved = policy.resolve_escalated(step, hint, host, args.escalation)?;
-    let profile = &resolved.profile;
+    // `resolve_request` goes through the fully layered table, not `profile`,
+    // so a preset's role overrides apply per step; the policy checks (an
+    // escalation on a step that does not escalate, an item tier on a step
+    // other than review-verify) are core's errors, verbatim.
+    let resolved = policy.resolve_request(&ResolveRequest {
+        step,
+        hint,
+        host,
+        escalation: args.escalation,
+        item_tier,
+    })?;
     match format {
         OutputFormat::Json => {
             let view = ResolvedModelView {
                 step: step.to_string(),
                 host: host.to_string(),
                 preset: selected.map(|s| s.name.clone()),
-                tier: resolved.tier.to_string(),
-                model: profile.model.clone(),
-                effort: profile.effort.to_string(),
-                escalations: step.escalation_base().map(|_| resolved.escalations),
+                // An unset step still reports the tier it would run at.
+                tier: resolved.as_ref().map_or_else(
+                    || policy.resolve_tier(step, hint).to_string(),
+                    |r| r.tier.to_string(),
+                ),
+                model: resolved.as_ref().map(|r| r.profile.model.clone()),
+                effort: resolved.as_ref().map(|r| r.profile.effort.to_string()),
+                provider: resolved.as_ref().map(|r| r.provider.clone()),
+                escalations: step
+                    .escalation_base()
+                    .and(resolved.as_ref().map(|r| r.escalations)),
             };
             println!("{}", serde_json::to_string_pretty(&view)?);
         }
         // Preserve the existing bare-model-id output for all non-JSON formats:
-        // skills read it verbatim via `model=$(rdm model resolve …)`.
-        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Table => {
-            println!("{}", profile.model);
-        }
+        // skills read it verbatim via `model=$(rdm model resolve …)`. An
+        // unset step prints nothing on stdout, so that capture is empty.
+        OutputFormat::Human | OutputFormat::Markdown | OutputFormat::Table => match &resolved {
+            Some(r) => println!("{}", r.profile.model),
+            None => eprintln!(
+                "note: {step} is unset — configure a model in [models.cross_find] \
+                 or a preset's steps.{step} to turn it on"
+            ),
+        },
     }
     Ok(())
 }
@@ -154,8 +187,13 @@ struct ResolvedModelView {
     /// The active preset's name; always serialized, `null` when none.
     preset: Option<String>,
     tier: String,
-    model: String,
-    effort: String,
+    /// `null` only for an unset review-find-cross.
+    model: Option<String>,
+    /// `null` only for an unset review-find-cross.
+    effort: Option<String>,
+    /// The model's provider label (`[models.providers]`, else the model id);
+    /// `null` only for an unset review-find-cross.
+    provider: Option<String>,
     /// The escalation count; present (including 0) only for the escalating
     /// steps, so the other steps' JSON is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -193,8 +231,13 @@ struct ProfilesView {
 struct StepView {
     step: String,
     tier: String,
-    model: String,
-    effort: String,
+    /// `null` only for an unset review-find-cross.
+    model: Option<String>,
+    /// `null` only for an unset review-find-cross.
+    effort: Option<String>,
+    /// The model's provider label; `null` only for an unset
+    /// review-find-cross.
+    provider: Option<String>,
 }
 
 /// Tier lines show the tier layer only ([`ModelPolicy::profile`]); the
@@ -232,8 +275,9 @@ fn build_view(
                 StepView {
                     step: s.to_string(),
                     tier: tier.to_string(),
-                    model: p.model.clone(),
-                    effort: p.effort.to_string(),
+                    model: p.map(|p| p.model.clone()),
+                    effort: p.map(|p| p.effort.to_string()),
+                    provider: p.map(|p| policy.provider(&p.model)),
                 }
             })
             .collect(),
@@ -271,7 +315,10 @@ fn run_show(
             println!("escalation_cap: {}", view.escalation_cap);
             println!();
             for s in &view.steps {
-                println!("{}: {} @ {}", s.step, s.model, s.effort);
+                match (&s.model, &s.effort) {
+                    (Some(model), Some(effort)) => println!("{}: {model} @ {effort}", s.step),
+                    _ => println!("{}: unset", s.step),
+                }
             }
         }
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&view)?),
@@ -287,7 +334,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn build_view_reflects_default_bindings_and_all_eight_steps() {
+    fn build_view_reflects_default_bindings_and_all_nine_steps() {
         let policy = ModelPolicy::from_config(&Config::default());
         let view = build_view(
             &policy,
@@ -306,28 +353,36 @@ mod tests {
         assert_eq!(view.review_floor, "medium");
         assert_eq!(view.plan_floor, "medium");
         assert_eq!(view.escalation_cap, "xhigh");
-        assert_eq!(view.steps.len(), 8);
+        assert_eq!(view.steps.len(), 9);
         assert_eq!(view.steps[0].step, "plan");
-        assert_eq!(view.steps[0].effort, "medium");
+        assert_eq!(view.steps[0].effort.as_deref(), Some("medium"));
         assert_eq!(view.steps[1].step, "implement");
         assert_eq!(view.steps[2].step, "review-find");
-        assert_eq!(view.steps[2].model, "opus");
-        assert_eq!(view.steps[2].effort, "medium");
+        assert_eq!(view.steps[2].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[2].effort.as_deref(), Some("medium"));
         assert_eq!(view.steps[3].step, "review-verify");
-        assert_eq!(view.steps[3].model, "opus");
-        assert_eq!(view.steps[3].effort, "high");
+        assert_eq!(view.steps[3].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[3].effort.as_deref(), Some("high"));
         assert_eq!(view.steps[4].step, "mechanical");
-        assert_eq!(view.steps[4].model, "opus");
-        assert_eq!(view.steps[4].effort, "low");
+        assert_eq!(view.steps[4].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[4].effort.as_deref(), Some("low"));
         assert_eq!(view.steps[5].step, "review-consolidate");
-        assert_eq!(view.steps[5].model, "opus");
-        assert_eq!(view.steps[5].effort, "high");
+        assert_eq!(view.steps[5].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[5].effort.as_deref(), Some("high"));
         assert_eq!(view.steps[6].step, "plan-revise");
-        assert_eq!(view.steps[6].model, "opus");
-        assert_eq!(view.steps[6].effort, "medium");
+        assert_eq!(view.steps[6].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[6].effort.as_deref(), Some("medium"));
         assert_eq!(view.steps[7].step, "implement-rework");
-        assert_eq!(view.steps[7].model, "opus");
-        assert_eq!(view.steps[7].effort, "medium");
+        assert_eq!(view.steps[7].model.as_deref(), Some("opus"));
+        assert_eq!(view.steps[7].effort.as_deref(), Some("medium"));
+        assert_eq!(view.steps[8].step, "review-find-cross");
+        assert_eq!(view.steps[8].tier, "medium");
+        assert_eq!(view.steps[8].model, None);
+        assert_eq!(view.steps[8].effort, None);
+        assert_eq!(view.steps[8].provider, None);
+        for s in &view.steps[..8] {
+            assert_eq!(s.provider.as_deref(), Some("opus"), "{}", s.step);
+        }
     }
 
     #[test]
@@ -337,8 +392,8 @@ mod tests {
         assert_eq!(view.host, "codex");
         assert_eq!(view.small, "gpt-6-sol");
         assert_eq!(view.large, "gpt-6-astra");
-        assert_eq!(view.steps[3].model, "gpt-6-astra");
-        assert_eq!(view.steps[3].effort, "medium");
+        assert_eq!(view.steps[3].model.as_deref(), Some("gpt-6-astra"));
+        assert_eq!(view.steps[3].effort.as_deref(), Some("medium"));
     }
 
     #[test]
@@ -357,8 +412,8 @@ mod tests {
         );
         assert_eq!(view.preset.as_deref(), Some("fable-build"));
         assert_eq!(view.medium, "opus");
-        assert_eq!(view.steps[0].model, "fable"); // plan
-        assert_eq!(view.steps[1].model, "fable"); // implement
-        assert_eq!(view.steps[3].model, "opus"); // review-verify
+        assert_eq!(view.steps[0].model.as_deref(), Some("fable")); // plan
+        assert_eq!(view.steps[1].model.as_deref(), Some("fable")); // implement
+        assert_eq!(view.steps[3].model.as_deref(), Some("opus")); // review-verify
     }
 }

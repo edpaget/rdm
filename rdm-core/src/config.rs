@@ -335,6 +335,24 @@ pub struct ModelsConfig {
     /// ([`crate::model_policy::BUILTIN_PRESETS`]) replaces it entirely.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub presets: BTreeMap<String, PresetConfig>,
+    /// The cross-provider finder's model and optional effort
+    /// (`[models.cross_find]`), host-agnostic.
+    ///
+    /// Setting `model` turns on the `review-find-cross` dispatch step (see
+    /// [`crate::model_policy::DispatchStep::ReviewFindCross`]); it runs at
+    /// `review-find`'s resolved tier. An `effort` here must be accepted by
+    /// every host, since the table applies on all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cross_find: Option<ProfileConfig>,
+    /// Model-id prefix → provider label (`[models.providers]`).
+    ///
+    /// A resolved profile's provider is the label of the longest prefix its
+    /// model id starts with, else the full model id (see
+    /// [`crate::model_policy::ModelPolicy::provider`]). Labels must be
+    /// non-empty. Keys containing `/` are quoted in TOML
+    /// (`"openai/" = "openai"`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<String, String>,
 }
 
 /// One named model preset (`[models.presets.<name>]`), keyed by host.
@@ -429,6 +447,15 @@ pub struct StepProfilesConfig {
         rename = "implement-rework"
     )]
     pub implement_rework: Option<ProfileConfig>,
+    /// Override for the cross-provider finder, layered over
+    /// `[models.cross_find]`. Its `model` alone turns the step on; it does
+    /// not inherit the `review-find` override.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "review-find-cross"
+    )]
+    pub review_find_cross: Option<ProfileConfig>,
 }
 
 impl StepProfilesConfig {
@@ -444,6 +471,7 @@ impl StepProfilesConfig {
             DispatchStep::Mechanical => self.mechanical.as_ref(),
             DispatchStep::PlanRevise => self.plan_revise.as_ref(),
             DispatchStep::ImplementRework => self.implement_rework.as_ref(),
+            DispatchStep::ReviewFindCross => self.review_find_cross.as_ref(),
         }
     }
 }
@@ -1194,11 +1222,26 @@ const VALIDATED_TIERS: [ModelTier; 4] = [
 ];
 
 /// Validates that every configured profile and preset effort is accepted by
-/// its host.
+/// its host, that a `[models.cross_find]` effort is accepted by every host,
+/// and that no `[models.providers]` label is empty.
 fn validate_models(models: &Option<ModelsConfig>) -> Result<()> {
     let Some(models) = models.as_ref() else {
         return Ok(());
     };
+    for host in Host::ALL {
+        check_effort(host, models.cross_find.as_ref(), || {
+            "models.cross_find.effort".to_string()
+        })?;
+    }
+    for (prefix, label) in &models.providers {
+        if label.is_empty() {
+            return Err(Error::InvalidConfigValue {
+                key: format!("models.providers.\"{prefix}\""),
+                value: label.clone(),
+                valid: "a non-empty provider label".to_string(),
+            });
+        }
+    }
     if let Some(profiles) = models.profiles.as_ref() {
         for host in Host::ALL {
             let Some(host_profiles) = profiles.for_host(host) else {
@@ -1765,6 +1808,8 @@ mechanical = "small"
                 }),
                 profiles: None,
                 presets: BTreeMap::new(),
+                cross_find: None,
+                providers: BTreeMap::new(),
             }),
             ..Default::default()
         };
@@ -1804,6 +1849,8 @@ mechanical = "small"
             steps: None,
             profiles: None,
             presets: BTreeMap::new(),
+            cross_find: None,
+            providers: BTreeMap::new(),
         };
         let global = GlobalConfig {
             models: Some(global_models.clone()),
@@ -1826,6 +1873,8 @@ mechanical = "small"
             steps: None,
             profiles: None,
             presets: BTreeMap::new(),
+            cross_find: None,
+            providers: BTreeMap::new(),
         };
         let global_models = ModelsConfig {
             small: Some("haiku".to_string()),
@@ -1838,6 +1887,8 @@ mechanical = "small"
             steps: None,
             profiles: None,
             presets: BTreeMap::new(),
+            cross_find: None,
+            providers: BTreeMap::new(),
         };
         let repo_config = Config {
             models: Some(repo_models.clone()),
@@ -2294,6 +2345,89 @@ effort = "xhigh"
             matches!(err, Error::ConfigParse(_)),
             "expected ConfigParse, got {err:?}"
         );
+    }
+
+    #[test]
+    fn parse_cross_find_and_providers_tables() {
+        let toml_str = "[models.cross_find]\nmodel = \"openai/gpt-x\"\neffort = \"high\"\n\
+                        [models.providers]\n\"openai/\" = \"openai\"\n\"claude-\" = \"anthropic\"\n\
+                        [models.presets.p.claude.steps.review-find-cross]\nmodel = \"gw/cross\"\n";
+        let config = Config::from_toml(toml_str).unwrap();
+        let models = config.models.as_ref().unwrap();
+        assert_eq!(
+            models.cross_find,
+            Some(ProfileConfig {
+                model: Some("openai/gpt-x".to_string()),
+                effort: Some(Effort::High),
+            })
+        );
+        assert_eq!(models.providers["openai/"], "openai");
+        assert_eq!(models.providers["claude-"], "anthropic");
+        assert_eq!(models.providers.len(), 2);
+        let preset_steps = models.presets["p"]
+            .for_host(Host::Claude)
+            .unwrap()
+            .steps
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            preset_steps
+                .for_step(DispatchStep::ReviewFindCross)
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("gw/cross")
+        );
+        let out = config.to_toml().unwrap();
+        assert_eq!(Config::from_toml(&out).unwrap(), config);
+        // An absent providers map is not serialized.
+        let bare = Config::from_toml("[models]\nreview_floor = \"large\"\n").unwrap();
+        assert!(bare.models.as_ref().unwrap().providers.is_empty());
+        assert!(!bare.to_toml().unwrap().contains("providers"));
+    }
+
+    #[test]
+    fn validate_rejects_cross_find_max_effort() {
+        let toml_str = "[models.cross_find]\nmodel = \"openai/gpt-x\"\neffort = \"max\"\n";
+        for err in [
+            Config::from_toml(toml_str).unwrap_err(),
+            GlobalConfig::from_toml(toml_str).unwrap_err(),
+        ] {
+            match err {
+                Error::InvalidConfigValue { key, value, valid } => {
+                    assert_eq!(key, "models.cross_find.effort");
+                    assert_eq!(value, "max");
+                    assert_eq!(valid, "low, medium, high, xhigh");
+                }
+                other => panic!("expected InvalidConfigValue, got {other:?}"),
+            }
+        }
+        // An effort every host accepts parses.
+        assert!(Config::from_toml("[models.cross_find]\neffort = \"xhigh\"\n").is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_empty_provider_label() {
+        let toml_str = "[models.providers]\n\"openai/\" = \"\"\n";
+        match Config::from_toml(toml_str).unwrap_err() {
+            Error::InvalidConfigValue { key, value, .. } => {
+                assert_eq!(key, "models.providers.\"openai/\"");
+                assert_eq!(value, "");
+            }
+            other => panic!("expected InvalidConfigValue, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn validate_rejects_preset_review_find_cross_bad_effort() {
+        let toml_str = "[models.presets.n.codex.steps.review-find-cross]\neffort = \"max\"\n";
+        match Config::from_toml(toml_str).unwrap_err() {
+            Error::InvalidConfigValue { key, value, .. } => {
+                assert_eq!(key, "models.presets.n.codex.steps.review-find-cross.effort");
+                assert_eq!(value, "max");
+            }
+            other => panic!("expected InvalidConfigValue, got {other:?}"),
+        }
     }
 
     #[test]

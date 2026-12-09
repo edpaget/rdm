@@ -721,9 +721,16 @@ pub enum Error {
     },
     /// A non-zero escalation count was given for a dispatch step that does
     /// not escalate (only `plan-revise` and `implement-rework` do; see
-    /// [`crate::model_policy::ModelPolicy::resolve_escalated`]).
+    /// [`crate::model_policy::ModelPolicy::resolve_request`]).
     StepDoesNotEscalate {
         /// The dispatch step that was given the escalation.
+        step: String,
+    },
+    /// An item tier (the refuter clamp's input, `--item-tier`) was given for
+    /// a dispatch step other than `review-verify` (see
+    /// [`crate::model_policy::ModelPolicy::resolve_request`]).
+    ItemTierNotApplicable {
+        /// The dispatch step that was given the item tier.
         step: String,
     },
     /// A key was used with a project scope (`[projects.<name>]`,
@@ -1684,6 +1691,9 @@ impl std::fmt::Display for Error {
                 f,
                 "step '{step}' does not escalate — only plan-revise and implement-rework take an escalation count"
             ),
+            Error::ItemTierNotApplicable { step } => {
+                write!(f, "--item-tier applies only to review-verify, not '{step}'")
+            }
             Error::KeyNotProjectScopable { key } => write!(
                 f,
                 "'{key}' cannot be set per project — project-scopable keys: {}",

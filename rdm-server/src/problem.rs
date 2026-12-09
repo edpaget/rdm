@@ -485,10 +485,12 @@ impl From<&Error> for ProblemDetail {
                 instance: None,
             },
             // An unknown preset is a caller-supplied name naming no preset; an
-            // escalation on a non-escalating step is a malformed resolve request.
+            // escalation on a non-escalating step, or an item tier on a step
+            // other than review-verify, is a malformed resolve request.
             Error::KeyNotProjectScopable { .. }
             | Error::UnknownModelPreset { .. }
-            | Error::StepDoesNotEscalate { .. } => ProblemDetail {
+            | Error::StepDoesNotEscalate { .. }
+            | Error::ItemTierNotApplicable { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -711,6 +713,20 @@ mod tests {
         assert_eq!(pd.title, "Bad Request");
         let detail = pd.detail.unwrap();
         assert!(detail.contains("'plan' does not escalate"), "{detail}");
+    }
+
+    #[test]
+    fn item_tier_not_applicable_maps_to_400() {
+        let err = Error::ItemTierNotApplicable {
+            step: "implement".to_string(),
+        };
+        let pd = ProblemDetail::from(&err);
+        assert_eq!(pd.status, 400);
+        assert_eq!(pd.title, "Bad Request");
+        assert_eq!(
+            pd.detail.as_deref(),
+            Some("--item-tier applies only to review-verify, not 'implement'")
+        );
     }
 
     #[test]

@@ -35,49 +35,64 @@
       "step": "plan",
       "tier": "medium",
       "model": "opus",
-      "effort": "medium"
+      "effort": "medium",
+      "provider": "opus"
     },
     {
       "step": "implement",
       "tier": "medium",
       "model": "opus",
-      "effort": "medium"
+      "effort": "medium",
+      "provider": "opus"
     },
     {
       "step": "review-find",
       "tier": "medium",
       "model": "opus",
-      "effort": "medium"
+      "effort": "medium",
+      "provider": "opus"
     },
     {
       "step": "review-verify",
       "tier": "large",
       "model": "opus",
-      "effort": "high"
+      "effort": "high",
+      "provider": "opus"
     },
     {
       "step": "mechanical",
       "tier": "small",
       "model": "opus",
-      "effort": "low"
+      "effort": "low",
+      "provider": "opus"
     },
     {
       "step": "review-consolidate",
       "tier": "large",
       "model": "opus",
-      "effort": "high"
+      "effort": "high",
+      "provider": "opus"
     },
     {
       "step": "plan-revise",
       "tier": "medium",
       "model": "opus",
-      "effort": "medium"
+      "effort": "medium",
+      "provider": "opus"
     },
     {
       "step": "implement-rework",
       "tier": "medium",
       "model": "opus",
-      "effort": "medium"
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "review-find-cross",
+      "tier": "medium",
+      "model": null,
+      "effort": null,
+      "provider": null
     }
   ]
 }
