@@ -746,6 +746,7 @@ mod tests {
                         started: run_time("2026-09-24T15:31:00.000Z"),
                         ended: Some(run_time("2026-09-24T15:58:10.250Z")),
                         outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
                     },
                     RunUnit {
                         unit: "phase-2-two".to_string(),
@@ -753,6 +754,7 @@ mod tests {
                         started: run_time("2026-09-24T15:59:00.000Z"),
                         ended: None,
                         outcome: None,
+                        rounds: vec![],
                     },
                 ],
             },
@@ -1768,6 +1770,7 @@ units: []
                         started: run_time("2026-09-24T15:31:00Z"),
                         ended: Some(run_time("2026-09-24T15:58:10.250Z")),
                         outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
                     },
                     RunUnit {
                         unit: "phase-2-two".to_string(),
@@ -1775,6 +1778,7 @@ units: []
                         started: run_time("2026-09-24T15:59:00Z"),
                         ended: None,
                         outcome: Some("blocked: needs a decision".to_string()),
+                        rounds: vec![],
                     },
                 ],
             },

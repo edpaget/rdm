@@ -1162,6 +1162,37 @@ pub(crate) enum RunCommand {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Record the profile a round of the run's open unit ran on.
+    ///
+    /// Round 0 is the unit's initial resolution of a step; higher rounds are
+    /// its revise/rework rounds. The entry is plain data — rdm does not
+    /// compare rounds.
+    Round {
+        /// Run id.
+        id: String,
+        /// The dispatch step the round resolved, as `rdm model resolve`
+        /// accepts it (e.g. implement, implement-rework).
+        #[arg(long)]
+        step: String,
+        /// The model id rdm requested for the round (as `rdm model resolve`
+        /// reported it — never the transcript's model).
+        #[arg(long)]
+        model: String,
+        /// The reasoning effort the round requested (low, medium, high,
+        /// xhigh, max).
+        #[arg(long)]
+        effort: String,
+        /// The round number: 0 for the initial resolution, higher for
+        /// revise/rework rounds.
+        #[arg(long)]
+        round: u32,
+        /// The provider the round was routed to, when known.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Project the run belongs to.
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Close an open run with a stop reason.
     Close {
         /// Run id.

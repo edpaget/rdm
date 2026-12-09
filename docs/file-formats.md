@@ -586,11 +586,12 @@ link").
 ## Run Files
 
 Located at `projects/<project>/runs/<id>.md`. Created by `rdm run record`, and
-updated by `rdm run unit-start`, `rdm run unit-end` and `rdm run close`. A run
-records **what ran, where, when**: which lane driver drove which roadmap or
-task, in which Claude Code session, and — per dispatched unit — over which time
-window with what outcome. Everything lives in the frontmatter; the body is
-always empty.
+updated by `rdm run unit-start`, `rdm run round`, `rdm run unit-end` and
+`rdm run close`. A run records **what ran, where, when**: which lane driver
+drove which roadmap or task, in which Claude Code session, and — per dispatched
+unit — over which time window with what outcome, and optionally the profile
+each of the unit's rounds ran on. Everything lives in the frontmatter; the body
+is always empty.
 
 ```yaml
 ---
@@ -615,6 +616,16 @@ units:
   started: 2026-09-24T15:59:02Z
   ended: 2026-09-24T16:20:44Z
   outcome: reviewed
+  rounds:
+  - step: implement
+    model: opus
+    effort: medium
+    round: 0
+  - step: implement-rework
+    model: fable
+    effort: high
+    round: 1
+    provider: anthropic
 ---
 ```
 
@@ -630,7 +641,7 @@ units:
 | `started` | yes | datetime | When the run was recorded (RFC 3339, sub-second precision kept) |
 | `ended` | no | datetime | When the run was closed or abandoned |
 | `stop_reason` | no | string | Why the run stopped, set by `rdm run close --stop-reason` |
-| `units` | yes | list | Unit entries in start order: `unit` (phase stem, or the task slug on a task run), `attempt`, `started`, and once ended `ended` and a free-form non-empty `outcome` |
+| `units` | yes | list | Unit entries in start order: `unit` (phase stem, or the task slug on a task run), `attempt`, `started`, and once ended `ended` and a free-form non-empty `outcome`; optionally `rounds`, the unit's [round entries](#round-entries) in the order recorded |
 
 ### Status and completeness
 
@@ -654,6 +665,34 @@ resolved stem; on a task run it must be the run's task slug. A unit's `attempt`
 is one more than the number of entries this run already has for that unit, so a
 rework re-dispatch appends a second entry (`attempt: 2`) rather than changing
 the first.
+
+### Round entries
+
+A unit's `rounds` list records the profile each of its rounds ran on. Each entry:
+
+| Field | Required | Type | Description |
+|-------|----------|------|-------------|
+| `step` | yes | string | The dispatch step the round resolved, as `rdm model resolve` accepts it (e.g. `implement`, `implement-rework`) |
+| `model` | yes | string | The model id rdm **requested** for the round, as core resolved it — never the transcript's `message.model`, which is whatever the gateway answered with |
+| `effort` | yes | string | The reasoning effort the round requested: `low`, `medium`, `high`, `xhigh` or `max` |
+| `round` | yes | integer | `0` for the unit's initial resolution of a step; higher for its revise/rework rounds |
+| `provider` | no | string | The provider the round was routed to; absent until the lane records one |
+
+Record an entry on the run's open unit with:
+
+```bash
+rdm run round <id> --step <step> --model <id> --effort <effort> --round <n> [--provider <label>] [--project <p>]
+```
+
+It is refused, leaving the file unchanged, when the run is closed or abandoned,
+when the run has no open unit (start one with `rdm run unit-start`), when
+`--model` is empty, or when `--step` or `--effort` is not one rdm knows. An
+empty `--provider` is treated as absent. rdm attaches no meaning to an entry: it
+does not check that round numbers increase or compare one round with another, so
+comparing rounds is the reader's job. A unit with no entries omits the `rounds`
+key, so a run recorded before round entries existed loads unchanged. `rdm run
+show` lists each unit's entries beneath it; in `--format json` every unit
+carries a `rounds` array, empty when it has none.
 
 ### Session capture
 

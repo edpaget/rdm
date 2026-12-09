@@ -893,6 +893,7 @@ Still loads.
             started,
             ended: Some(started),
             outcome: Some(outcome.to_string()),
+            rounds: vec![],
         };
         for s in awkward_strings() {
             for target in [RunTarget::Roadmap(s.clone()), RunTarget::Task(s.clone())] {
@@ -1208,6 +1209,7 @@ Still loads.
                     started,
                     ended: Some(started),
                     outcome: Some(s.clone()),
+                    rounds: vec![],
                 }],
             };
             // Nothing follows `stop_reason` but an empty list.

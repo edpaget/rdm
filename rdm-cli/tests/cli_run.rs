@@ -619,8 +619,23 @@ fn every_run_mutation_is_staged_and_listed_by_status() {
     assert_eq!(repo.status_lines(), vec![format!("added: {path}")]);
     repo.ok(&["commit", "-m", "record run"]);
 
-    let steps: [&[&str]; 3] = [
+    let steps: [&[&str]; 4] = [
         &["run", "unit-start", &id, "--unit", "1", "--project", "test"],
+        &[
+            "run",
+            "round",
+            &id,
+            "--step",
+            "implement",
+            "--model",
+            "opus",
+            "--effort",
+            "medium",
+            "--round",
+            "0",
+            "--project",
+            "test",
+        ],
         &[
             "run",
             "unit-end",
@@ -649,4 +664,178 @@ fn every_run_mutation_is_staged_and_listed_by_status() {
         );
         repo.ok(&["commit", "-m", "run step"]);
     }
+}
+
+/// The `rdm run round` arguments for one entry, without `--project`.
+fn round_args<'a>(
+    id: &'a str,
+    step: &'a str,
+    model: &'a str,
+    effort: &'a str,
+    round: &'a str,
+) -> Vec<&'a str> {
+    vec![
+        "run", "round", id, "--step", step, "--model", model, "--effort", effort, "--round", round,
+    ]
+}
+
+#[test]
+fn round_entries_list_step_model_effort_and_round_in_json() {
+    let repo = Repo::new();
+    let id = repo.record(Session::Unset, &["--roadmap", "alpha"]);
+    repo.ok(&["run", "unit-start", &id, "--unit", "1", "--project", "test"]);
+
+    let recorded = repo.human(&round_args(&id, "implement", "opus", "medium", "0"));
+    assert!(
+        recorded.contains("Recorded implement round 0 (opus @ medium) on phase-1-one (attempt 1)"),
+        "{recorded}"
+    );
+    let mut rework = round_args(&id, "implement-rework", "fable", "high", "1");
+    rework.extend(["--provider", "anthropic"]);
+    repo.human(&rework);
+
+    let run = repo.show(&id);
+    assert_eq!(
+        run["units"][0]["rounds"],
+        serde_json::json!([
+            {"step": "implement", "model": "opus", "effort": "medium", "round": 0},
+            {
+                "step": "implement-rework",
+                "model": "fable",
+                "effort": "high",
+                "round": 1,
+                "provider": "anthropic"
+            },
+        ])
+    );
+
+    let show = repo.human(&["run", "show", &id]);
+    assert!(show.contains("round 0 implement: opus @ medium"), "{show}");
+    assert!(
+        show.contains("round 1 implement-rework: fable @ high (provider: anthropic)"),
+        "{show}"
+    );
+}
+
+#[test]
+fn recording_a_round_without_an_open_unit_fails() {
+    let repo = Repo::new();
+    let id = repo.record(Session::Unset, &["--roadmap", "alpha"]);
+    let mut args = round_args(&id, "implement", "opus", "medium", "0");
+    args.extend(["--project", "test"]);
+
+    let out = repo.run_with(Session::Unset, &args);
+    assert!(!out.status.success(), "a fresh run has no open unit");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("rdm run unit-start"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    repo.ok(&["run", "unit-start", &id, "--unit", "1", "--project", "test"]);
+    repo.ok(&[
+        "run",
+        "unit-end",
+        &id,
+        "--outcome",
+        "reviewed",
+        "--project",
+        "test",
+    ]);
+    let out = repo.run_with(Session::Unset, &args);
+    assert!(!out.status.success(), "the only unit has ended");
+
+    repo.ok(&["run", "unit-start", &id, "--unit", "2", "--project", "test"]);
+    repo.ok(&[
+        "run",
+        "close",
+        &id,
+        "--stop-reason",
+        "done",
+        "--project",
+        "test",
+    ]);
+    let out = repo.run_with(Session::Unset, &args);
+    assert!(!out.status.success(), "a closed run refuses round entries");
+    assert!(
+        repo.show(&id)["units"][1]["rounds"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_run_recorded_before_round_entries_still_loads_and_shows() {
+    let repo = Repo::new();
+    let id = "2026-09-24-1530-a1b2";
+    let runs = repo.dir.path().join("projects/test/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(
+        runs.join(format!("{id}.md")),
+        "---\n\
+         id: 2026-09-24-1530-a1b2\n\
+         project: test\n\
+         driver: autopilot\n\
+         roadmap: alpha\n\
+         session_uuid: 0f3c9a1e-1111-4222-8333-444455556666\n\
+         status: closed\n\
+         started: 2026-09-24T15:30:12.345Z\n\
+         ended: 2026-09-24T16:40:00.001Z\n\
+         stop_reason: all phases reviewed\n\
+         units:\n\
+         - unit: phase-1-one\n  \
+           attempt: 1\n  \
+           started: 2026-09-24T15:31:00Z\n  \
+           ended: 2026-09-24T15:58:10Z\n  \
+           outcome: rework\n\
+         - unit: phase-1-one\n  \
+           attempt: 2\n  \
+           started: 2026-09-24T15:59:02Z\n  \
+           ended: 2026-09-24T16:20:44Z\n  \
+           outcome: reviewed\n\
+         ---\n",
+    )
+    .unwrap();
+
+    let run = repo.show(id);
+    let units = run["units"].as_array().unwrap();
+    assert_eq!(units.len(), 2);
+    for unit in units {
+        assert_eq!(unit["rounds"], serde_json::json!([]));
+    }
+    assert_eq!(units[1]["outcome"], "reviewed");
+
+    let show = repo.human(&["run", "show", id]);
+    assert!(show.contains("phase-1-one (attempt 1)"), "{show}");
+    assert!(show.contains("phase-1-one (attempt 2)"), "{show}");
+
+    let list = repo.json(&["run", "list"]);
+    assert!(
+        list.as_array().unwrap().iter().any(|r| r["id"] == id),
+        "{list}"
+    );
+}
+
+#[test]
+fn round_rejects_an_unknown_step_an_unknown_effort_and_an_empty_model() {
+    let repo = Repo::new();
+    let id = repo.record(Session::Unset, &["--roadmap", "alpha"]);
+    repo.ok(&["run", "unit-start", &id, "--unit", "1", "--project", "test"]);
+    let before = repo.show(&id);
+
+    for (step, model, effort) in [
+        ("implment", "opus", "medium"),
+        ("implement", "opus", "extreme"),
+        ("implement", "  ", "medium"),
+    ] {
+        let mut args = round_args(&id, step, model, effort, "0");
+        args.extend(["--project", "test"]);
+        let out = repo.run_with(Session::Unset, &args);
+        assert!(
+            !out.status.success(),
+            "{step}/{model}/{effort} should be refused"
+        );
+    }
+    assert_eq!(repo.show(&id), before, "the run file is unchanged");
 }

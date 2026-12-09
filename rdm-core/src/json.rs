@@ -830,6 +830,25 @@ pub struct RunUnitJson {
     pub outcome: Option<String>,
     /// Whether the unit has ended ([`crate::model::RunUnit::is_complete`]).
     pub complete: bool,
+    /// The unit's round entries, in the order recorded. Always present —
+    /// an empty array for a unit with none.
+    pub rounds: Vec<RunRoundJson>,
+}
+
+/// One round entry of a run unit, in JSON: the profile the round ran on.
+#[derive(Debug, Clone, Serialize)]
+pub struct RunRoundJson {
+    /// The dispatch step the round resolved (e.g. `implement`).
+    pub step: String,
+    /// The model id rdm requested for the round.
+    pub model: String,
+    /// The reasoning effort the round requested.
+    pub effort: crate::model::Effort,
+    /// The round number: 0 for the unit's initial resolution of a step.
+    pub round: u32,
+    /// The provider the round was routed to; absent when not recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 /// A run record, in JSON: every frontmatter field plus derived
@@ -897,6 +916,17 @@ pub fn run_to_json(doc: &Document<Run>) -> RunJson {
                 ended: u.ended,
                 outcome: u.outcome.clone(),
                 complete: u.is_complete(),
+                rounds: u
+                    .rounds
+                    .iter()
+                    .map(|r| RunRoundJson {
+                        step: r.step.clone(),
+                        model: r.model.clone(),
+                        effort: r.effort,
+                        round: r.round,
+                        provider: r.provider.clone(),
+                    })
+                    .collect(),
             })
             .collect(),
     }
@@ -3569,7 +3599,7 @@ mod tests {
 
     #[test]
     fn run_to_json_carries_target_keys_and_derived_completeness() {
-        use crate::model::{RunTarget, RunUnit};
+        use crate::model::{Effort, RunRound, RunTarget, RunUnit};
         let at = |s: &str| {
             chrono::DateTime::parse_from_rfc3339(s)
                 .unwrap()
@@ -3594,6 +3624,7 @@ mod tests {
                         started: at("2026-09-24T15:31:00Z"),
                         ended: Some(at("2026-09-24T15:40:00Z")),
                         outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
                     },
                     RunUnit {
                         unit: "phase-2-two".to_string(),
@@ -3601,12 +3632,36 @@ mod tests {
                         started: at("2026-09-24T15:41:00Z"),
                         ended: None,
                         outcome: None,
+                        rounds: vec![
+                            RunRound {
+                                step: "implement".to_string(),
+                                model: "opus".to_string(),
+                                effort: Effort::Medium,
+                                round: 0,
+                                provider: None,
+                            },
+                            RunRound {
+                                step: "implement-rework".to_string(),
+                                model: "fable".to_string(),
+                                effort: Effort::High,
+                                round: 1,
+                                provider: Some("anthropic".to_string()),
+                            },
+                        ],
                     },
                 ],
             },
             body: String::new(),
         };
         let v = serde_json::to_value(run_to_json(&doc)).unwrap();
+        assert_eq!(v["units"][0]["rounds"], serde_json::json!([]));
+        assert_eq!(
+            v["units"][1]["rounds"],
+            serde_json::json!([
+                {"step": "implement", "model": "opus", "effort": "medium", "round": 0},
+                {"step": "implement-rework", "model": "fable", "effort": "high", "round": 1, "provider": "anthropic"},
+            ])
+        );
         assert_eq!(v["roadmap"], "alpha");
         assert!(v.get("task").is_none());
         assert!(v.get("session_uuid").is_none());

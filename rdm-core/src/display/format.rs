@@ -9,7 +9,7 @@ use crate::anchor::{Resolution, ResolvedComment};
 use crate::ast;
 use crate::display::truncate_snippet;
 use crate::document::Document;
-use crate::model::{Anchor, Phase, Plan, Review, Roadmap, Run, RunUnit, Task};
+use crate::model::{Anchor, Phase, Plan, Review, Roadmap, Run, RunRound, RunUnit, Task};
 use crate::search::SearchResult;
 
 /// A roadmap document paired with its phases (stem + phase document).
@@ -893,7 +893,20 @@ fn run_unit_line(u: &RunUnit) -> String {
     }
 }
 
-/// Builds a run detail document: header fields, then one line per unit.
+/// One round entry as a single line:
+/// `round <n> <step>: <model> @ <effort>`, suffixed with
+/// ` (provider: <p>)` when the entry names a provider.
+fn run_round_line(r: &RunRound) -> String {
+    let mut line = format!("round {} {}: {} @ {}", r.round, r.step, r.model, r.effort);
+    if let Some(provider) = &r.provider {
+        line.push_str(&format!(" (provider: {provider})"));
+    }
+    line
+}
+
+/// Builds a run detail document: header fields, then one line per unit,
+/// each followed by its round entries (indented in the terminal; in
+/// Markdown, follow-on bullets prefixed with the unit's label).
 fn build_run_detail(doc: &Document<Run>, flavor: RenderFlavor) -> ast::Document {
     let fm = &doc.frontmatter;
     let mut d = ast::Document::new();
@@ -924,6 +937,11 @@ fn build_run_detail(doc: &Document<Run>, flavor: RenderFlavor) -> ast::Document 
         fields.push(("Stop reason", reason.clone()));
     }
     let units: Vec<String> = fm.units.iter().map(run_unit_line).collect();
+    let rounds: Vec<Vec<String>> = fm
+        .units
+        .iter()
+        .map(|u| u.rounds.iter().map(run_round_line).collect())
+        .collect();
     match flavor {
         RenderFlavor::Markdown => {
             d.heading(2, &format!("Run {}", fm.id));
@@ -941,9 +959,17 @@ fn build_run_detail(doc: &Document<Run>, flavor: RenderFlavor) -> ast::Document 
             if units.is_empty() {
                 d.paragraph("No units.");
             } else {
-                d.push(ast::Block::UnorderedList {
-                    items: units.iter().map(|u| vec![ast::Inline::text(u)]).collect(),
-                });
+                let mut items = Vec::new();
+                for ((line, unit), unit_rounds) in units.iter().zip(&fm.units).zip(&rounds) {
+                    items.push(vec![ast::Inline::text(line)]);
+                    for round in unit_rounds {
+                        items.push(vec![ast::Inline::text(&format!(
+                            "{} (attempt {}) {round}",
+                            unit.unit, unit.attempt
+                        ))]);
+                    }
+                }
+                d.push(ast::Block::UnorderedList { items });
             }
         }
         RenderFlavor::Terminal => {
@@ -955,8 +981,11 @@ fn build_run_detail(doc: &Document<Run>, flavor: RenderFlavor) -> ast::Document 
                 out.push_str("Units: none\n");
             } else {
                 out.push_str("Units:\n");
-                for u in &units {
+                for (u, unit_rounds) in units.iter().zip(&rounds) {
                     out.push_str(&format!("  {u}\n"));
+                    for round in unit_rounds {
+                        out.push_str(&format!("    {round}\n"));
+                    }
                 }
             }
             d.raw(&out);
@@ -3424,6 +3453,7 @@ mod tests {
                         started: at("2026-09-24T15:31:00Z"),
                         ended: Some(at("2026-09-24T15:40:00Z")),
                         outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
                     },
                     RunUnit {
                         unit: "phase-1-one".to_string(),
@@ -3431,6 +3461,7 @@ mod tests {
                         started: at("2026-09-24T15:41:00Z"),
                         ended: None,
                         outcome: None,
+                        rounds: vec![],
                     },
                 ],
             },
@@ -3461,6 +3492,70 @@ mod tests {
         );
         let closed = format_run_detail(&sample_run_doc(crate::model::RunStatus::Closed));
         assert!(closed.contains("Status: closed\n"), "{closed}");
+    }
+
+    #[test]
+    fn run_detail_renders_round_entries_beneath_their_unit_in_both_flavors() {
+        use crate::model::{Effort, RunRound, RunStatus};
+        let plain = sample_run_doc(RunStatus::Open);
+        let plain_terminal = format_run_detail(&plain);
+        let plain_md = format_run_detail_md(&plain);
+        assert_eq!(
+            plain_terminal,
+            "Run: 2026-09-24-1530-a1b2\n\
+             Driver: autopilot\n\
+             Target: roadmap/alpha\n\
+             Session: none (cannot be joined to spend)\n\
+             Status: open — incomplete (never closed)\n\
+             Started: 2026-09-24T15:30:12.345Z\n\
+             Units:\n  \
+             phase-1-one (attempt 1): 2026-09-24T15:31:00.000Z → 2026-09-24T15:40:00.000Z — reviewed\n  \
+             phase-1-one (attempt 2): 2026-09-24T15:41:00.000Z → — incomplete\n"
+        );
+        assert!(
+            plain_md.ends_with(
+                "### Units\n\n\
+                 - phase-1-one (attempt 1): 2026-09-24T15:31:00.000Z → 2026-09-24T15:40:00.000Z — reviewed\n\
+                 - phase-1-one (attempt 2): 2026-09-24T15:41:00.000Z → — incomplete\n"
+            ),
+            "{plain_md}"
+        );
+
+        let mut doc = plain;
+        doc.frontmatter.units[1].rounds = vec![
+            RunRound {
+                step: "implement".to_string(),
+                model: "opus".to_string(),
+                effort: Effort::Medium,
+                round: 0,
+                provider: None,
+            },
+            RunRound {
+                step: "implement-rework".to_string(),
+                model: "fable".to_string(),
+                effort: Effort::High,
+                round: 1,
+                provider: Some("anthropic".to_string()),
+            },
+        ];
+        let terminal = format_run_detail(&doc);
+        assert!(
+            terminal.ends_with(
+                "  phase-1-one (attempt 2): 2026-09-24T15:41:00.000Z → — incomplete\n    \
+                 round 0 implement: opus @ medium\n    \
+                 round 1 implement-rework: fable @ high (provider: anthropic)\n"
+            ),
+            "{terminal}"
+        );
+        let md = format_run_detail_md(&doc);
+        assert!(
+            md.ends_with(
+                "- phase-1-one (attempt 2): 2026-09-24T15:41:00.000Z → — incomplete\n\
+                 - phase-1-one (attempt 2) round 0 implement: opus @ medium\n\
+                 - phase-1-one (attempt 2) round 1 implement-rework: fable @ high (provider: anthropic)\n"
+            ),
+            "{md}"
+        );
     }
 
     #[test]

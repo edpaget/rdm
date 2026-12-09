@@ -389,6 +389,8 @@ pub enum Error {
     },
     /// A unit's outcome was empty.
     RunOutcomeEmpty,
+    /// A round entry's model was empty or whitespace-only.
+    RunRoundModelEmpty,
     /// A run's stop reason was empty or whitespace-only.
     RunStopReasonEmpty,
     /// The operation requires the review to be a draft (comment structure
@@ -1277,7 +1279,7 @@ impl std::fmt::Display for Error {
             Error::RunNoOpenUnit(run_id) => {
                 write!(
                     f,
-                    "run '{run_id}' has no open unit to end — start one with `rdm run unit-start {run_id} --unit <stem-or-number>`"
+                    "run '{run_id}' has no open unit — start one with `rdm run unit-start {run_id} --unit <stem-or-number>`"
                 )
             }
             Error::RunUnitMismatch {
@@ -1294,6 +1296,12 @@ impl std::fmt::Display for Error {
                 write!(
                     f,
                     "a unit outcome cannot be empty — pass a non-empty `--outcome` (e.g. reviewed, rework, escalated)"
+                )
+            }
+            Error::RunRoundModelEmpty => {
+                write!(
+                    f,
+                    "a round entry's model cannot be empty — pass the model id rdm requested with `--model`"
                 )
             }
             Error::RunStopReasonEmpty => {

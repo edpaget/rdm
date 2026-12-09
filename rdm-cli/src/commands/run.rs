@@ -11,8 +11,9 @@ use rdm_core::config::Config;
 use rdm_core::display;
 use rdm_core::document::Document;
 use rdm_core::json;
-use rdm_core::model::{Run, RunTarget};
-use rdm_core::ops::runs::{self, CreateRun, RunFilter};
+use rdm_core::model::{Effort, Run, RunTarget};
+use rdm_core::model_policy::DispatchStep;
+use rdm_core::ops::runs::{self, CreateRun, RecordRound, RunFilter};
 
 use super::{CLAUDE_SESSION_ENV, commit_mutation, maybe_print_uncommitted_hint};
 use crate::paths;
@@ -46,7 +47,8 @@ fn print_run_json(doc: &Document<Run>) -> Result<()> {
 ///
 /// Returns an error when the project cannot be resolved, the core operation
 /// refuses (unknown run or target, a terminal run, an overlapping or missing
-/// unit, an empty outcome), or output serialization fails.
+/// unit, an empty outcome or round model), a round's `--step` or `--effort`
+/// does not parse, or output serialization fails.
 pub fn run(
     command: RunCommand,
     store: &mut AppStore,
@@ -136,6 +138,49 @@ pub fn run(
                     println!(
                         "Ended {} (attempt {}): {outcome}",
                         ended.unit, ended.attempt
+                    );
+                }
+            }
+        }
+        RunCommand::Round {
+            id,
+            step,
+            model,
+            effort,
+            round,
+            provider,
+            project,
+        } => {
+            let project = paths::resolve_project(project, repo_config)?;
+            let step: DispatchStep = step.parse()?;
+            let effort: Effort = effort.parse()?;
+            let doc = commit_mutation(store, "failed to record run round", |s| {
+                runs::record_round(
+                    s,
+                    RecordRound {
+                        project: &project,
+                        run_id: &id,
+                        step,
+                        model: &model,
+                        effort,
+                        round,
+                        provider: provider.as_deref(),
+                    },
+                )
+            })?;
+            match format {
+                OutputFormat::Json => print_run_json(&doc)?,
+                _ => {
+                    // The round was recorded on the run's single open unit.
+                    let open = doc
+                        .frontmatter
+                        .units
+                        .iter()
+                        .find(|u| !u.is_complete())
+                        .context("open unit missing from the run")?;
+                    println!(
+                        "Recorded {step} round {round} ({model} @ {effort}) on {} (attempt {}) in run {id}",
+                        open.unit, open.attempt
                     );
                 }
             }

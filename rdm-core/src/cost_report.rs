@@ -689,6 +689,7 @@ impl Join<'_> {
 ///         started: t("2026-01-01T10:01:00Z"),
 ///         ended: Some(t("2026-01-01T10:03:00Z")),
 ///         outcome: Some("reviewed".into()),
+///         rounds: vec![],
 ///     }],
 /// };
 /// let report = cost_report("auth", &[run], &src);
@@ -1057,6 +1058,7 @@ mod tests {
             started,
             ended,
             outcome: ended.map(|_| "reviewed".to_owned()),
+            rounds: vec![],
         }
     }
 

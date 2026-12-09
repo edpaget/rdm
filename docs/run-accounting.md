@@ -135,7 +135,9 @@ other runs and unreadable sidecars.
 `rdm cost` answers "what did this session spend"; a **run record** answers "what ran in it, and
 when". `rdm run record` mints a `projects/<project>/runs/<id>.md` file naming the driver, the
 roadmap or task, and the raw `CLAUDE_CODE_SESSION_ID`; `rdm run unit-start` / `rdm run unit-end`
-bracket each dispatched unit with timestamps and an outcome; `rdm run close` ends the run. The
+bracket each dispatched unit with timestamps and an outcome; `rdm run round` records the profile
+(step, requested model, effort, round, optional provider) each round of the open unit ran on — see
+[`file-formats.md` § Round entries](file-formats.md#round-entries); `rdm run close` ends the run. The
 format, lifecycle and session-capture rule are in
 [`file-formats.md` § Run Files](file-formats.md#run-files).
 

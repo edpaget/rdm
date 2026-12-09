@@ -86,6 +86,7 @@ impl From<&Error> for ProblemDetail {
             }
             Error::RunUnitMismatch { .. }
             | Error::RunOutcomeEmpty
+            | Error::RunRoundModelEmpty
             | Error::RunStopReasonEmpty => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Unprocessable Content".to_string(),
@@ -721,6 +722,7 @@ mod tests {
                 expected: "fix-bug".to_string(),
             },
             Error::RunOutcomeEmpty,
+            Error::RunRoundModelEmpty,
             Error::RunStopReasonEmpty,
         ] {
             let pd = ProblemDetail::from(&err);

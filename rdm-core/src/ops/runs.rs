@@ -4,6 +4,9 @@
 //! A [`Run`] records **what ran, where, when** — the lane driver, the
 //! roadmap or task it drove, the Claude Code session it ran in, and one
 //! [`RunUnit`] entry per dispatched unit with its time window and outcome.
+//! While a unit is open, [`record_round`] appends [`RunRound`] entries to it
+//! naming the profile (step, model, effort, round, provider) each of its
+//! rounds ran on.
 //! Every operation here is commit-free and takes the clock as a parameter:
 //! core never reads the clock or the environment for run data, so the
 //! caller (the CLI) supplies `now` and the session uuid.
@@ -12,7 +15,8 @@ use chrono::{DateTime, Utc};
 
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
+use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
+use crate::model_policy::DispatchStep;
 use crate::store::{DirEntryKind, Store};
 
 /// Request describing a new run to record.
@@ -307,6 +311,7 @@ pub fn start_unit(
         started: now,
         ended: None,
         outcome: None,
+        rounds: Vec::new(),
     });
     crate::io::write_run(store, project, run_id, &doc)?;
     Ok(doc)
@@ -343,6 +348,122 @@ pub fn end_unit(
         .ok_or_else(|| Error::RunNoOpenUnit(run_id.to_string()))?;
     open.ended = Some(now);
     open.outcome = Some(outcome.to_string());
+    crate::io::write_run(store, project, run_id, &doc)?;
+    Ok(doc)
+}
+
+/// Request describing one round entry to record on a run's open unit.
+#[derive(Debug, Clone)]
+pub struct RecordRound<'a> {
+    /// Project the run belongs to.
+    pub project: &'a str,
+    /// The run to record on.
+    pub run_id: &'a str,
+    /// The dispatch step the round resolved; stored in its `Display` form.
+    pub step: DispatchStep,
+    /// The model id rdm requested for the round (never the transcript's
+    /// `message.model`). Must be non-empty; stored verbatim.
+    pub model: &'a str,
+    /// The reasoning effort the round requested.
+    pub effort: Effort,
+    /// The round number: 0 for the unit's initial resolution of a step,
+    /// higher for revise/rework rounds. Not checked for order or
+    /// uniqueness.
+    pub round: u32,
+    /// The provider the round was routed to, when known. An empty or
+    /// whitespace-only string is treated as absent.
+    pub provider: Option<&'a str>,
+}
+
+/// Appends a round entry to the run's single open unit.
+///
+/// The entry is plain data: core checks its shape but attaches no meaning
+/// to it, so it never compares an entry with the unit's earlier rounds.
+///
+/// # Errors
+///
+/// Returns [`Error::RunNotFound`] if the run doesn't exist,
+/// [`Error::RunNotOpen`] if it is closed or abandoned,
+/// [`Error::RunRoundModelEmpty`] if `model` is empty or whitespace,
+/// [`Error::RunNoOpenUnit`] if no unit entry is open, or [`Error::Io`] /
+/// [`Error::FrontmatterParse`] on read or write failure.
+///
+/// # Examples
+///
+/// ```
+/// use chrono::Utc;
+/// use rdm_core::model::{Effort, RunDriver, RunTarget};
+/// use rdm_core::model_policy::DispatchStep;
+/// use rdm_core::ops::runs::{CreateRun, RecordRound, create_run, record_round, start_unit};
+/// use rdm_core::store::MemoryStore;
+///
+/// let mut store = MemoryStore::new();
+/// rdm_core::ops::init::init(&mut store).unwrap();
+/// rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+/// rdm_core::ops::task::create_task(
+///     &mut store,
+///     rdm_core::ops::CreateTask { project: "demo", slug: "fix-bug", title: "Fix", ..Default::default() },
+/// )
+/// .unwrap();
+/// let run = create_run(
+///     &mut store,
+///     CreateRun {
+///         project: "demo",
+///         driver: RunDriver::DispatchPhase,
+///         target: RunTarget::Task("fix-bug".into()),
+///         session_uuid: None,
+///         args: None,
+///         now: Utc::now(),
+///     },
+/// )
+/// .unwrap();
+/// let id = run.frontmatter.id;
+/// start_unit(&mut store, "demo", &id, "fix-bug", Utc::now()).unwrap();
+///
+/// let doc = record_round(
+///     &mut store,
+///     RecordRound {
+///         project: "demo",
+///         run_id: &id,
+///         step: DispatchStep::Implement,
+///         model: "opus",
+///         effort: Effort::Medium,
+///         round: 0,
+///         provider: None,
+///     },
+/// )
+/// .unwrap();
+/// assert_eq!(doc.frontmatter.units[0].rounds[0].step, "implement");
+/// ```
+pub fn record_round(store: &mut impl Store, req: RecordRound<'_>) -> Result<Document<Run>> {
+    let RecordRound {
+        project,
+        run_id,
+        step,
+        model,
+        effort,
+        round,
+        provider,
+    } = req;
+    let mut doc = load_open_run(store, project, run_id)?;
+    if model.trim().is_empty() {
+        return Err(Error::RunRoundModelEmpty);
+    }
+    let open = doc
+        .frontmatter
+        .units
+        .iter_mut()
+        .find(|u| !u.is_complete())
+        .ok_or_else(|| Error::RunNoOpenUnit(run_id.to_string()))?;
+    open.rounds.push(RunRound {
+        step: step.to_string(),
+        model: model.to_string(),
+        effort,
+        round,
+        provider: provider
+            .filter(|p| !p.trim().is_empty())
+            .map(str::to_string),
+    });
     crate::io::write_run(store, project, run_id, &doc)?;
     Ok(doc)
 }
@@ -890,5 +1011,151 @@ mod tests {
         assert_eq!(doc.frontmatter.status, RunStatus::Abandoned);
         assert!(!doc.frontmatter.units[0].is_complete());
         assert_eq!(doc.frontmatter.units[0].outcome, None);
+    }
+
+    // -- round entries --
+
+    fn round_req<'a>(
+        id: &'a str,
+        step: DispatchStep,
+        model: &'a str,
+        round: u32,
+        provider: Option<&'a str>,
+    ) -> RecordRound<'a> {
+        RecordRound {
+            project: "test",
+            run_id: id,
+            step,
+            model,
+            effort: Effort::Medium,
+            round,
+            provider,
+        }
+    }
+
+    #[test]
+    fn record_round_appends_entries_to_the_open_unit_in_order() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        end_unit(&mut store, "test", &id, "rework", t(32, 0)).unwrap();
+        start_unit(&mut store, "test", &id, "1", t(33, 0)).unwrap();
+        record_round(
+            &mut store,
+            round_req(&id, DispatchStep::Implement, "opus", 0, None),
+        )
+        .unwrap();
+        record_round(
+            &mut store,
+            round_req(
+                &id,
+                DispatchStep::ImplementRework,
+                "fable",
+                1,
+                Some("anthropic"),
+            ),
+        )
+        .unwrap();
+        let doc = get_run(&store, "test", &id).unwrap();
+        let units = &doc.frontmatter.units;
+        assert!(units[0].rounds.is_empty(), "the closed unit is untouched");
+        assert_eq!(
+            units[1].rounds,
+            vec![
+                RunRound {
+                    step: "implement".to_string(),
+                    model: "opus".to_string(),
+                    effort: Effort::Medium,
+                    round: 0,
+                    provider: None,
+                },
+                RunRound {
+                    step: "implement-rework".to_string(),
+                    model: "fable".to_string(),
+                    effort: Effort::Medium,
+                    round: 1,
+                    provider: Some("anthropic".to_string()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn record_round_refuses_a_run_with_no_open_unit() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        assert!(matches!(
+            record_round(
+                &mut store,
+                round_req(&id, DispatchStep::Implement, "opus", 0, None)
+            ),
+            Err(Error::RunNoOpenUnit(_))
+        ));
+        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        end_unit(&mut store, "test", &id, "reviewed", t(32, 0)).unwrap();
+        assert!(matches!(
+            record_round(
+                &mut store,
+                round_req(&id, DispatchStep::Implement, "opus", 0, None)
+            ),
+            Err(Error::RunNoOpenUnit(_))
+        ));
+    }
+
+    #[test]
+    fn record_round_refuses_a_closed_run() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        close_run(&mut store, "test", &id, RunEnd::Closed, "done", t(40, 0)).unwrap();
+        assert!(matches!(
+            record_round(
+                &mut store,
+                round_req(&id, DispatchStep::Implement, "opus", 0, None)
+            ),
+            Err(Error::RunNotOpen {
+                status: RunStatus::Closed,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn record_round_refuses_an_empty_model() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        for model in ["", "   "] {
+            assert!(matches!(
+                record_round(
+                    &mut store,
+                    round_req(&id, DispatchStep::Implement, model, 0, None)
+                ),
+                Err(Error::RunRoundModelEmpty)
+            ));
+        }
+        let doc = get_run(&store, "test", &id).unwrap();
+        assert!(doc.frontmatter.units[0].rounds.is_empty());
+    }
+
+    #[test]
+    fn record_round_treats_an_empty_provider_as_absent() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        for provider in ["", "  "] {
+            record_round(
+                &mut store,
+                round_req(&id, DispatchStep::Implement, "opus", 0, Some(provider)),
+            )
+            .unwrap();
+        }
+        let doc = get_run(&store, "test", &id).unwrap();
+        assert!(
+            doc.frontmatter.units[0]
+                .rounds
+                .iter()
+                .all(|r| r.provider.is_none())
+        );
     }
 }

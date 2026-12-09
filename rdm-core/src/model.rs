@@ -2340,7 +2340,9 @@ impl fmt::Display for RunTarget {
 ///
 /// A rework re-dispatch of the same unit is a *new* entry with the next
 /// `attempt` ordinal, never a mutation of the earlier one. An entry with no
-/// `ended` timestamp is incomplete (see [`RunUnit::is_complete`]).
+/// `ended` timestamp is incomplete (see [`RunUnit::is_complete`]). While
+/// open, a unit can collect [`RunRound`] entries recording the profile each
+/// of its rounds ran on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunUnit {
     /// Phase stem, or the task slug for a task run.
@@ -2356,6 +2358,39 @@ pub struct RunUnit {
     /// `rework`, `escalated`); absent until `unit-end`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
+    /// The profile each round of this unit ran on, in the order recorded.
+    /// Omitted from the file when empty, so a unit with no round entries —
+    /// including one recorded before round entries existed — serializes as
+    /// it always has.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rounds: Vec<RunRound>,
+}
+
+/// The profile one round of a [`RunUnit`] ran on: which dispatch step, on
+/// which model and effort, in which round.
+///
+/// Plain data: core validates the shape when an entry is recorded but
+/// attaches no meaning to the values — it never checks round ordering or
+/// compares rounds, so comparing them is the reader's job.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRound {
+    /// The dispatch step the round resolved, in the vocabulary
+    /// `rdm model resolve` accepts (e.g. `implement`, `implement-rework`).
+    /// Stored as a string so a later change to the step vocabulary never
+    /// stops an existing run file from loading.
+    pub step: String,
+    /// The model id rdm **requested** for the round, as core resolved it —
+    /// never the transcript's `message.model`, which is whatever the
+    /// gateway answered with.
+    pub model: String,
+    /// The reasoning effort the round requested.
+    pub effort: Effort,
+    /// The round number: 0 is the unit's initial resolution of a step,
+    /// higher numbers are its revise/rework rounds.
+    pub round: u32,
+    /// The provider the round was routed to, when the lane recorded one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 impl RunUnit {
@@ -2373,7 +2408,8 @@ impl RunUnit {
 ///
 /// A run records **what ran, where, when**: which driver drove which
 /// roadmap or task, in which Claude Code session, and — per dispatched unit
-/// — over which time window with what outcome. It carries no prose: the
+/// — over which time window with what outcome, plus optional round entries
+/// ([`RunRound`]) naming the profile each of the unit's rounds ran on. It carries no prose: the
 /// body is always empty. Timestamps keep sub-second precision, because
 /// spend is attributed to units by time window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -4170,9 +4206,69 @@ title: Fantasy Baseball Manager
             started: run.started,
             ended: None,
             outcome: None,
+            rounds: vec![],
         };
         assert!(!unit.is_complete());
         unit.ended = Some(run.started);
         assert!(unit.is_complete());
+    }
+
+    #[test]
+    fn run_unit_without_rounds_key_deserializes_with_no_rounds() {
+        let yaml = "unit: phase-1-design\nattempt: 1\nstarted: 2026-09-24T15:31:00Z\nended: 2026-09-24T15:40:00Z\noutcome: reviewed\n";
+        let unit: RunUnit = crate::frontmatter::from_str(yaml).unwrap();
+        assert!(unit.rounds.is_empty());
+        assert_eq!(unit.outcome.as_deref(), Some("reviewed"));
+    }
+
+    #[test]
+    fn run_unit_with_no_rounds_omits_the_key_when_serialized() {
+        let yaml = "unit: phase-1-design\nattempt: 1\nstarted: 2026-09-24T15:31:00Z\n";
+        let unit: RunUnit = crate::frontmatter::from_str(yaml).unwrap();
+        let out = crate::frontmatter::to_string(&unit).unwrap();
+        let value: serde_json::Value = crate::frontmatter::from_str(&out).unwrap();
+        assert!(value.get("rounds").is_none(), "{out}");
+        let back: RunUnit = crate::frontmatter::from_str(&out).unwrap();
+        assert_eq!(back, unit);
+    }
+
+    #[test]
+    fn run_round_round_trips_with_and_without_provider() {
+        let started = DateTime::parse_from_rfc3339("2026-09-24T15:31:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let unit = RunUnit {
+            unit: "phase-1-design".to_string(),
+            attempt: 1,
+            started,
+            ended: None,
+            outcome: None,
+            rounds: vec![
+                RunRound {
+                    step: "implement".to_string(),
+                    model: "opus".to_string(),
+                    effort: Effort::Medium,
+                    round: 0,
+                    provider: None,
+                },
+                RunRound {
+                    step: "implement-rework".to_string(),
+                    model: "fable".to_string(),
+                    effort: Effort::High,
+                    round: 1,
+                    provider: Some("anthropic".to_string()),
+                },
+            ],
+        };
+        let out = crate::frontmatter::to_string(&unit).unwrap();
+        let back: RunUnit = crate::frontmatter::from_str(&out).unwrap();
+        assert_eq!(back, unit);
+        let value: serde_json::Value = crate::frontmatter::from_str(&out).unwrap();
+        let rounds = value.get("rounds").and_then(|r| r.as_array()).unwrap();
+        assert!(rounds[0].get("provider").is_none(), "{out}");
+        assert_eq!(
+            rounds[1].get("provider").and_then(|p| p.as_str()),
+            Some("anthropic")
+        );
     }
 }
