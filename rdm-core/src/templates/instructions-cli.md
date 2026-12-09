@@ -185,7 +185,7 @@ To intentionally empty an existing body on `phase update`, `task update`, or `ro
 
 ## Linking
 
-Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[the auth roadmap](rdm:roadmap/auth)`. There are four item-link forms, using the same identifiers as `Done:` lines and `review --on` (a review target additionally accepts `change/<head-sha>`, but a change is a source-repo diff, not a plan-repo document, so it is not a linkable item form — link the commit with `rdm:src@<sha>`, or code at it with `rdm:src/<path>@<sha>`, instead):
+Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[the auth roadmap](rdm:roadmap/auth)`. There are four item-link forms, using the same identifiers as `review --on` (a review target additionally accepts `change/<head-sha>`, but a change is a source-repo diff, not a plan-repo document, so it is not a linkable item form — link the commit with `rdm:src@<sha>`, or code at it with `rdm:src/<path>@<sha>`, instead):
 
 - `rdm:roadmap/<slug>`
 - `rdm:phase/<roadmap-slug>/<stem-or-number>`
@@ -256,17 +256,16 @@ Run `rdm roadmap list {proj_flag}` to see all roadmaps and their progress. Check
 1. Read the phase: `rdm phase show <stem-or-number> --roadmap <slug> {proj_flag}`
 2. Plan your approach and get approval before starting
 3. Implement the work described in the phase
-4. Include a `Done:` line in the git commit message — the post-merge hook will mark the phase done and record the commit SHA.
-   **Use the exact roadmap slug and phase stem from the rdm commands above — do NOT invent or paraphrase them:**
-   ```
-   Done: <roadmap-slug>/<phase-stem>
-   ```
+4. Once the work has landed on the default branch, mark the phase done, recording the landed commit:
+   `rdm phase update <stem-or-number> --status done --commit <sha> --no-edit --roadmap <slug> {proj_flag}`
+   **Use the exact roadmap slug and phase stem from the rdm commands above — do NOT invent or paraphrase them.**
 5. Check the next phase: `rdm phase list --roadmap <slug> {proj_flag}`
 
 ### Completing a task
 
 1. Implement the work described in the task
-2. Include a `Done: task/<slug>` line in the git commit message — the post-merge hook will mark the task done and record the commit SHA.
+2. Once the work has landed on the default branch, mark the task done, recording the landed commit:
+   `rdm task update <slug> --status done --commit <sha> --no-edit {proj_flag}`
    **Use the exact task slug from the rdm commands above — do NOT invent or paraphrase it.**
 
 ### Discovering bugs or side-work
@@ -312,7 +311,7 @@ below is the intended review lifecycle, offered as guidance.
 - `in-progress` → `needs-review` — implementation finalized, awaiting review
 - `needs-review` → `reviewed` — review passed, awaiting merge to main
 - `needs-review` → `in-progress` — review found changes to make
-- `reviewed` → `done` — merged to main (the `Done:` merge hook flips this)
+- `reviewed` → `done` — merged to main (landing marks it done)
 - `in-progress` → `done` — work is complete
 - `in-progress` → `blocked` — waiting on an external dependency
 - `blocked` → `in-progress` — blocker resolved
@@ -326,7 +325,7 @@ below is the intended review lifecycle, offered as guidance.
 - `in-progress` → `needs-review` — implementation finalized, awaiting review
 - `needs-review` → `reviewed` — review passed, awaiting merge to main
 - `needs-review` → `in-progress` — review found changes to make
-- `reviewed` → `done` — merged to main (the `Done:` merge hook flips this)
+- `reviewed` → `done` — merged to main (landing marks it done)
 - `in-progress` → `done` — work is complete
 - `in-progress` → `blocked` — waiting on an external dependency
 - `blocked` → `in-progress` — blocker resolved

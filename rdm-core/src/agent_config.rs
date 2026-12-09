@@ -211,7 +211,7 @@ pub fn generate_agent_config(opts: &AgentConfigOptions) -> String {
 
     match opts.platform {
         Platform::Codex => format!(
-            "{instructions}\n\n## Codex manual lane\n\n{CODEX_SUPPORT_NOTE}\n\nImplementation stops at `needs-review`. Do not use the generic direct-to-done shortcut above: independent review must pass before `reviewed`, and landing requires explicit authorization. Use `Done:` only for independently reviewed work being landed.\n"
+            "{instructions}\n\n## Codex manual lane\n\n{CODEX_SUPPORT_NOTE}\n\nImplementation stops at `needs-review`. Do not use the generic direct-to-done shortcut above: independent review must pass before `reviewed`, and landing requires explicit authorization.\n"
         ),
         Platform::Cursor => {
             format!(
@@ -3852,17 +3852,6 @@ mod tests {
         // The shim still documents both run modes and the unattended guidance.
         assert!(do_skill.contains("--auto"));
         assert!(do_skill.contains("--permission-mode auto"));
-    }
-
-    #[test]
-    fn planning_workflow_includes_done_convention() {
-        let content = generate_agent_config(&AgentConfigOptions {
-            platform: Platform::AgentsMd,
-            project: None,
-            principles_file: None,
-        });
-        assert!(content.contains("Done:"));
-        assert!(content.contains("<roadmap-slug>/<phase-stem>"));
     }
 
     /// The shipped review skill carries the generated review specification:
