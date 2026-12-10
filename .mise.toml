@@ -6,7 +6,7 @@ rust = "1.94"
 "cargo:cargo-dist" = "latest"
 hk = "1.45"
 pkl = "latest"
-shellcheck = "latest"
+shellcheck = "0.11.0"
 shfmt = "latest"
 # Node executes production JS for Rust-owned Codex tests and the workflow
 # component tests (rdm_devtools::workflow, driven by `cargo nextest run`).
