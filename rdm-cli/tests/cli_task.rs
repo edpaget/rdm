@@ -2664,3 +2664,68 @@ fn task_json_carries_ref_and_review_ref() {
     assert_eq!(created["ref"], "task/fresh");
     assert_eq!(created["review_ref"], "task/fresh");
 }
+
+#[test]
+fn task_history_json_lists_each_status_in_order() {
+    let dir = TempDir::new().unwrap();
+    let ok = |args: &[&str]| {
+        rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(args)
+            .assert()
+            .success();
+    };
+    ok(&["init"]);
+    ok(&["project", "create", "fbm"]);
+    ok(&[
+        "task",
+        "create",
+        "fix",
+        "--title",
+        "Fix",
+        "--no-edit",
+        "--project",
+        "fbm",
+    ]);
+    ok(&["commit", "-m", "seed"]);
+    for status in ["in-progress", "done"] {
+        ok(&[
+            "task",
+            "update",
+            "fix",
+            "--status",
+            status,
+            "--no-edit",
+            "--project",
+            "fbm",
+        ]);
+        ok(&["commit", "-m", &format!("to {status}")]);
+    }
+
+    let out = rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "task",
+            "history",
+            "fix",
+            "--project",
+            "fbm",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let entries: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let statuses: Vec<&str> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["frontmatter"]["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(statuses, ["open", "in-progress", "done"]);
+}

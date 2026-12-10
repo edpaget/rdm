@@ -58,6 +58,32 @@ pub fn run(
                 _ => println!("Created task '{slug}' in project '{project}'"),
             }
         }
+        TaskCommand::History { slug, project } => {
+            let project = paths::resolve_project(project, repo_config)?;
+            let history = rdm_core::ops::history::task_history(store, &project, &slug)
+                .with_context(|| format!("failed to read the history of task '{slug}'"))?;
+            match format {
+                OutputFormat::Json => {
+                    let entries: Vec<_> = history
+                        .iter()
+                        .map(rdm_core::json::history_entry_to_json)
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&entries)
+                            .context("failed to serialize task history")?
+                    );
+                }
+                _ => {
+                    for entry in &history {
+                        let fields = entry
+                            .document()
+                            .map(|d| (d.frontmatter.status.to_string(), "-".to_string()));
+                        println!("{}", commands::history_line(entry, fields));
+                    }
+                }
+            }
+        }
         TaskCommand::Show {
             slug,
             project,

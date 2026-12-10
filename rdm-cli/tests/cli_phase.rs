@@ -2800,3 +2800,94 @@ fn phase_json_carries_ref_and_review_ref() {
     assert_eq!(created["ref"], format!("idle/{created_stem}"));
     assert_eq!(created["review_ref"], format!("phase/idle/{created_stem}"));
 }
+
+/// Runs `rdm --root <dir> <args>` and asserts success.
+fn rdm_ok(dir: &TempDir, args: &[&str]) {
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(args)
+        .assert()
+        .success();
+}
+
+#[test]
+fn phase_history_json_lists_each_status_in_order() {
+    let dir = TempDir::new().unwrap();
+    init_with_roadmap(&dir);
+    create_phase(&dir, "core", "Core");
+    rdm_ok(&dir, &["commit", "-m", "seed"]);
+    for status in ["in-progress", "needs-review", "in-progress", "done"] {
+        rdm_ok(
+            &dir,
+            &[
+                "phase",
+                "update",
+                "1",
+                "--status",
+                status,
+                "--no-edit",
+                "--roadmap",
+                "two-way",
+                "--project",
+                "fbm",
+            ],
+        );
+        rdm_ok(&dir, &["commit", "-m", &format!("to {status}")]);
+    }
+
+    let out = rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "phase",
+            "history",
+            "1",
+            "--roadmap",
+            "two-way",
+            "--project",
+            "fbm",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let entries: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let statuses: Vec<&str> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["frontmatter"]["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            "not-started",
+            "in-progress",
+            "needs-review",
+            "in-progress",
+            "done"
+        ]
+    );
+    assert_eq!(entries[1]["summary"], "to in-progress");
+    assert_eq!(entries[1]["state"], "parsed");
+
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "phase",
+            "history",
+            "phase-1-core",
+            "--roadmap",
+            "two-way",
+            "--project",
+            "fbm",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("needs-review").and(predicate::str::contains("to done")));
+}

@@ -263,6 +263,44 @@ pub fn run(
             }
             maybe_print_uncommitted_hint(store);
         }
+        PhaseCommand::History {
+            stem,
+            roadmap,
+            project,
+        } => {
+            let project = paths::resolve_project(project, repo_config)?;
+            let stem = rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem)
+                .context("failed to resolve phase")?;
+            let history =
+                rdm_core::ops::history::phase_history(store, &project, &roadmap, &stem)
+                    .with_context(|| format!("failed to read the history of phase '{stem}'"))?;
+            match format {
+                OutputFormat::Json => {
+                    let entries: Vec<_> = history
+                        .iter()
+                        .map(rdm_core::json::history_entry_to_json)
+                        .collect();
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&entries)
+                            .context("failed to serialize phase history")?
+                    );
+                }
+                _ => {
+                    for entry in &history {
+                        let fields = entry.document().map(|d| {
+                            (
+                                d.frontmatter.status.to_string(),
+                                d.frontmatter
+                                    .difficulty
+                                    .map_or_else(|| "-".to_string(), |x| x.to_string()),
+                            )
+                        });
+                        println!("{}", super::history_line(entry, fields));
+                    }
+                }
+            }
+        }
         PhaseCommand::Show {
             stem,
             roadmap,

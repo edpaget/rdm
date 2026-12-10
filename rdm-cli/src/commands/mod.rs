@@ -846,3 +846,23 @@ mod resolve_start_commit_explicit_source_tests {
         );
     }
 }
+
+/// One human-readable line of `phase history` / `task history`: short sha,
+/// commit date, status, difficulty and the commit summary. `fields` is the
+/// `(status, difficulty)` of a parsed revision; an unparseable or removing
+/// revision says so instead.
+pub(crate) fn history_line<T>(
+    entry: &rdm_core::ops::history::HistoryEntry<T>,
+    fields: Option<(String, String)>,
+) -> String {
+    use rdm_core::ops::history::HistoryEntry;
+    let rev = entry.revision();
+    let short: String = rev.sha.chars().take(8).collect();
+    let date = rev.committed_at.format("%Y-%m-%d %H:%M");
+    let middle = match (entry, fields) {
+        (HistoryEntry::Removed { .. }, _) => "(removed)".to_string(),
+        (HistoryEntry::Unparseable { .. }, _) | (_, None) => "(unparseable)".to_string(),
+        (_, Some((status, difficulty))) => format!("{status:<13} {difficulty:<9}"),
+    };
+    format!("{short}  {date}  {middle}  {}", rev.summary)
+}

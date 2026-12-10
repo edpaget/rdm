@@ -3858,3 +3858,75 @@ mod tests {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// History (`rdm phase history` / `rdm task history`)
+// ---------------------------------------------------------------------------
+
+/// Whether a history entry's stored text parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HistoryEntryState {
+    /// The revision parsed; `frontmatter` and `body` are present.
+    Parsed,
+    /// The revision did not parse; `error` says why.
+    Unparseable,
+    /// The revision deleted (or moved away) the document.
+    Removed,
+}
+
+/// One revision of a phase's or task's history.
+#[derive(Debug, Clone, Serialize)]
+pub struct HistoryEntryJson<T> {
+    /// The revision id (a commit SHA).
+    pub sha: String,
+    /// When the revision was committed.
+    pub committed_at: DateTime<Utc>,
+    /// The revision's one-line summary.
+    pub summary: String,
+    /// Whether the stored text parsed.
+    pub state: HistoryEntryState,
+    /// The frontmatter at that revision, when it parsed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frontmatter: Option<T>,
+    /// The body at that revision, when it parsed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Why the revision did not parse, when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Renders one [`crate::ops::history::HistoryEntry`] for JSON output; the
+/// core error becomes its display text only here, at the output boundary.
+#[must_use]
+pub fn history_entry_to_json<T: Clone>(
+    entry: &crate::ops::history::HistoryEntry<T>,
+) -> HistoryEntryJson<T> {
+    use crate::ops::history::HistoryEntry;
+    let rev = entry.revision();
+    let (state, frontmatter, body, error) = match entry {
+        HistoryEntry::Parsed { document, .. } => (
+            HistoryEntryState::Parsed,
+            Some(document.frontmatter.clone()),
+            Some(document.body.clone()),
+            None,
+        ),
+        HistoryEntry::Unparseable { error, .. } => (
+            HistoryEntryState::Unparseable,
+            None,
+            None,
+            Some(error.to_string()),
+        ),
+        HistoryEntry::Removed { .. } => (HistoryEntryState::Removed, None, None, None),
+    };
+    HistoryEntryJson {
+        sha: rev.sha.clone(),
+        committed_at: rev.committed_at,
+        summary: rev.summary.clone(),
+        state,
+        frontmatter,
+        body,
+        error,
+    }
+}

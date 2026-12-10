@@ -913,6 +913,19 @@ pub(crate) enum PhaseCommand {
         #[arg(long, conflicts_with = "no_body")]
         numbered: bool,
     },
+    /// List every committed revision of a phase, oldest first, with its
+    /// status and difficulty at that revision (`--format json`: the full
+    /// frontmatter and body of each).
+    History {
+        /// Phase stem or number (e.g. phase-1-core or 1).
+        stem: String,
+        /// Roadmap the phase belongs to.
+        #[arg(long)]
+        roadmap: String,
+        /// Project the roadmap belongs to.
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Update a phase's status, title, and/or body.
     Update {
         /// Phase stem or number (e.g. phase-1-core or 1).
@@ -1311,6 +1324,16 @@ pub(crate) enum TaskCommand {
         /// to. Composes with `--at`; refused with `--format json`/`table`.
         #[arg(long, conflicts_with = "no_body")]
         numbered: bool,
+    },
+    /// List every committed revision of a task, oldest first, with its
+    /// status at that revision (`--format json`: the full frontmatter and
+    /// body of each).
+    History {
+        /// Task slug.
+        slug: String,
+        /// Project the task belongs to.
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Update a task.
     Update {
