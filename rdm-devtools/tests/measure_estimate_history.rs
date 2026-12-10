@@ -363,10 +363,11 @@ fn the_frozen_corpus_loads_validates_and_covers_every_era() {
             "no corpus item in era {era}"
         );
     }
-    let mut ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
-    let n = ids.len();
-    ids.dedup();
-    assert_eq!(ids.len(), n, "ids are unique and sorted");
+    let ids: Vec<&str> = items.iter().map(|i| i.id.as_str()).collect();
+    // Strictly increasing: sorted, and therefore unique.
+    if let Some(w) = ids.windows(2).find(|w| w[0] >= w[1]) {
+        panic!("ids are not unique and sorted: {:?} then {:?}", w[0], w[1]);
+    }
 }
 
 fn two_item_corpus(dir: &Path) -> PathBuf {
