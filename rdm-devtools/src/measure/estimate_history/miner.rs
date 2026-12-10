@@ -110,6 +110,9 @@ pub fn era_of(at: DateTime<Utc>) -> &'static str {
     }
 }
 
+/// A roadmap's phases, by stem.
+type PhaseList = Vec<(String, Document<rdm_core::model::Phase>)>;
+
 /// Mining options.
 pub struct MineOptions<'a> {
     /// The project to mine.
@@ -289,7 +292,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         .map(|(_, d)| d.frontmatter)
         .collect();
 
-    let mut roadmaps: Vec<(String, Vec<(String, Document<rdm_core::model::Phase>)>)> = Vec::new();
+    let mut roadmaps: Vec<(String, PhaseList)> = Vec::new();
     for r in
         ops::roadmap::list_roadmaps(store, project, None, None).map_err(e("listing roadmaps"))?
     {

@@ -100,8 +100,7 @@ fn envelope_answer(body: &Value) -> Option<Value> {
                 && b.get("name").and_then(Value::as_str) == Some("StructuredOutput")
         })
         .filter_map(|b| b.get("input"))
-        .filter(|i| i.get("difficulty").is_some())
-        .last()
+        .rfind(|i| i.get("difficulty").is_some())
         .cloned();
     structured.or_else(|| {
         let result = body.get("result")?.as_str()?;

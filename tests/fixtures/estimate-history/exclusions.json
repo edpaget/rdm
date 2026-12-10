@@ -1,0 +1,8 @@
+[
+  {
+    "from": "2026-09-22T00:00:00-05:00",
+    "to": "2026-09-23T09:00:42-05:00",
+    "reason": "The code-mode changelog reviewer graded each commit of a multi-commit review range instead of the range's net entry, so a correction committed later in the same range still gated (observed forcing a park and a blocking review on 2026-09-22; fixed by source commit 48363929). The rule existed from source commit c330a8e0 (2026-07-20); only the window where it was observed gating is excluded.",
+    "citation": "rdm:task/changelog-reviewer-grades-the-range"
+  }
+]

@@ -1,0 +1,639 @@
+{
+  "instrument": "rdm-measure estimate-eval score",
+  "nRatings": 143,
+  "unmatchedRatings": [],
+  "eras": [
+    {
+      "era": "pre-tier",
+      "nRated": 19,
+      "nUngraded": 0,
+      "rhoBurden": 0.0,
+      "nTokens": 0,
+      "rhoTokens": null,
+      "nReference": 0,
+      "referenceRhoBurden": null,
+      "p75Burden": 0,
+      "underrated": [],
+      "overrated": [
+        {
+          "id": "phase/agent-worktree-runs/phase-1-worktree-lifecycle",
+          "title": "rdm worktree lifecycle (project-repo create/list/remove)",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/agent-worktree-runs/phase-4-pi-auto-review-extension",
+          "title": "Pi auto-review TypeScript extension + agent-config wiring",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/decouple-and-decompose/phase-2-decouple-git-from-core",
+          "title": "Move git-porcelain errors and VCS verbs out of core",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/decouple-and-decompose/phase-3-pull-index-regen-into-core",
+          "title": "Make INDEX regeneration a core post-condition",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/decouple-and-decompose/phase-4-core-request-types-for-clear-flags",
+          "title": "Core BodyUpdate/TagsUpdate/PriorityUpdate request types",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/rdm-tui/phase-3-phase-detail",
+          "title": "Phase and task detail screens with markdown rendering",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ]
+    },
+    {
+      "era": "tier",
+      "nRated": 93,
+      "nUngraded": 0,
+      "rhoBurden": 0.1395,
+      "nTokens": 0,
+      "rhoTokens": null,
+      "nReference": 62,
+      "referenceRhoBurden": 0.1283,
+      "p75Burden": 0,
+      "underrated": [
+        {
+          "id": "phase/plan-review-engine-hardening/phase-10-fix-stale-plan-review-model-omission-comment",
+          "title": "Update lib/review.mjs's stale 'plan-review passes no findModel' comment",
+          "rating": "easy",
+          "recordedDifficulty": "easy",
+          "burden": 2,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 1,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/review-state-surface-consistency/phase-6-roadmap-status-ignores-review-states",
+          "title": "Roadmap status computation ignores needs-review/reviewed phases",
+          "rating": "easy",
+          "recordedDifficulty": "easy",
+          "burden": 1,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 1,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ],
+      "overrated": [
+        {
+          "id": "phase/agent-orchestrated-dispatch/phase-18-change-review-anchor-and-gate-edge-cases",
+          "title": "Change-review anchoring, drift counting and gate error contracts have unhandled edge cases",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/agent-orchestrated-dispatch/phase-20-close-source-read-and-persist-defects",
+          "title": "Close the confirmed change-review source-read and persist-ladder defects",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/autonomous-roadmap-execution/phase-6-autonomous-roadmap-loop",
+          "title": "Autonomous roadmap loop (autopilot)",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/backlog-grooming/phase-3-merge-and-retire",
+          "title": "Merge duplicate tasks and retire outdated ones with provenance",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/bound-review-fan-out/phase-5-collapse-always-on-finders",
+          "title": "Collapse the always-on plan finders into one agent; record why code mode cannot follow",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/codex-agent-support/phase-1-codex-platform-prose-lane",
+          "title": "Codex platform, portable skills, and repository bootstrap",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/codex-agent-support/phase-2-codex-orchestration-spike",
+          "title": "Spike: Codex execution against the canonical orchestration architecture",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/core-api-ergonomics/phase-2-consolidate-phase-estimate-core-entry",
+          "title": "Consolidate phase create/update + estimate into a single core entry point",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/dispatch-dev-discipline/phase-2-reviewed-requires-clean-worktree",
+          "title": "Reviewed requires a clean worktree: commit what the review produced",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/fix-worktree-review-firing/phase-6-dispatch-and-triggers",
+          "title": "Dispatch + triggers for the one-worktree model",
+          "rating": "hard",
+          "recordedDifficulty": null,
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 0,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 0,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        }
+      ]
+    },
+    {
+      "era": "effort",
+      "nRated": 31,
+      "nUngraded": 0,
+      "rhoBurden": 0.0692,
+      "nTokens": 8,
+      "rhoTokens": 0.866,
+      "nReference": 24,
+      "referenceRhoBurden": -0.3416,
+      "p75Burden": 0,
+      "underrated": [
+        {
+          "id": "phase/retire-done-lines/phase-2-remove-emacs-done-line",
+          "title": "Remove the Emacs done-line commands and commit-buffer offer",
+          "rating": "easy",
+          "recordedDifficulty": "easy",
+          "burden": 1,
+          "outcome": {
+            "planReviewRounds": 2,
+            "planChangesRequested": 1,
+            "supersededPlans": 0,
+            "codeReviewRounds": 1,
+            "codeChangesRequested": 0,
+            "blockingFindings": 1,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": 67561
+          }
+        }
+      ],
+      "overrated": [
+        {
+          "id": "phase/code-as-linkable-target/phase-3-total-anchor-links",
+          "title": "Stored comments keep their degradation reason and intended path",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 2,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/code-as-linkable-target/phase-4-reverse-lookup-from-code",
+          "title": "Reverse lookup: what annotates this code location",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 2,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/consolidate-review-findings/phase-3-semantic-consolidator-agent",
+          "title": "Add the semantic consolidator agent to buildReviewPipeline",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 3,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/emacs-integration/phase-1-core-resolver-runner",
+          "title": "Pure core: context resolver, argv builder, async JSON runner",
+          "rating": "hard",
+          "recordedDifficulty": "moderate",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 3,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/emacs-integration/phase-7-review-display-resolution",
+          "title": "Review display: overlays, the requests queue, resolution, and the revision handoff",
+          "rating": "hard",
+          "recordedDifficulty": "moderate",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 3,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/emacs-workaround-removal/phase-4-search-list-tree",
+          "title": "Search, tree and list: multi-type search, structured hits with status, status filters and roadmap progress",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 1,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/line-range-review-anchors/phase-2-line-range-anchor",
+          "title": "Line-range anchors for document reviews",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 2,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/model-effort-profiles/phase-6-thread-effort-through-the-lane",
+          "title": "Thread the resolved effort to every lane agent",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 1,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": null,
+            "verifyFailures": null,
+            "tokens": null
+          }
+        },
+        {
+          "id": "phase/scbench-maintainability-benchmark/phase-8-clean-interrupt-teardown",
+          "title": "Stop a run cleanly on interrupt",
+          "rating": "hard",
+          "recordedDifficulty": "hard",
+          "burden": 0,
+          "outcome": {
+            "planReviewRounds": 1,
+            "planChangesRequested": 0,
+            "supersededPlans": 0,
+            "codeReviewRounds": 2,
+            "codeChangesRequested": 0,
+            "blockingFindings": 0,
+            "reviewBounces": 0,
+            "parks": 0,
+            "escalations": 0,
+            "dispatchAttempts": 1,
+            "verifyFailures": null,
+            "tokens": 255644
+          }
+        }
+      ]
+    }
+  ]
+}
