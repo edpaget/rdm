@@ -137,11 +137,25 @@ pub struct SystemProcessTable {
     self_pid: u32,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only count of [`SystemProcessTable::snapshot`] calls made on this thread.
+    static SNAPSHOTS_ON_THIS_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Returns how many OS process-table snapshots this thread has taken (test-only).
+#[cfg(test)]
+pub(crate) fn snapshots_on_this_thread() -> usize {
+    SNAPSHOTS_ON_THIS_THREAD.with(std::cell::Cell::get)
+}
+
 impl SystemProcessTable {
     /// Takes a one-shot snapshot of the OS process table.
     ///
     /// Never fails: an unreadable or unavailable source yields an empty table.
     pub fn snapshot() -> Self {
+        #[cfg(test)]
+        SNAPSHOTS_ON_THIS_THREAD.with(|n| n.set(n.get() + 1));
         Self {
             procs: snapshot_procs(),
             self_pid: std::process::id(),

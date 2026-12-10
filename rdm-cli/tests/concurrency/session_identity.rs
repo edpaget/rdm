@@ -1,9 +1,9 @@
 //! Session identity across real, separate processes: rung-2 lease sharing
 //! within a long-lived parent and distinctness between parents, rung 1 and
 //! rung 3 precedence, stale-lease rejection, invisibility of session state to
-//! `rdm status` and a whole-tree commit, the resolution cost, a harness id
-//! beating an inherited ancestor lease (§ J), and the per-call wrapper
-//! topology (§ K). Ported from the retired
+//! `rdm status` and a whole-tree commit, a harness id beating an inherited
+//! ancestor lease (§ J), and the per-call wrapper topology (§ K). Ported from
+//! the retired
 //! `scripts/verify-session-identity.sh`; the case map is
 //! `docs/test-migration-inventory.md` § 9.
 
@@ -283,26 +283,6 @@ fn whole_tree_commit_never_sweeps_session_state() {
         "a whole-tree commit swept session state: {swept:?}"
     );
     assert_eq!(plan.porcelain(), "", "git status is dirty after the commit");
-}
-
-/// Section H: 20 fresh `session id` resolutions each stay bounded
-/// (bound: 250 ms).
-#[test]
-fn resolution_cost_stays_bounded() {
-    let plan = Plan::demo(&real_bin());
-    let micros: Vec<u64> = (0..20)
-        .map(|_| {
-            let out = plan.run_bare(SESSION_ID);
-            assert!(out.success(), "{}", out.describe());
-            must(SessionOut::parse(&out.stdout)).resolve_micros
-        })
-        .collect();
-    let max = micros.iter().copied().max().unwrap();
-    eprintln!("max resolve_micros over 20 fresh invocations: {max} µs");
-    assert!(
-        max < 250_000,
-        "resolution cost {max} µs exceeds the 250000 µs bound"
-    );
 }
 
 /// Section J: children of an already-leased ancestor, each with its own

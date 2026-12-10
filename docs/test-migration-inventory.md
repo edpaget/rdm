@@ -335,7 +335,7 @@ Dependencies ("common") for every row: rdm bin, git, POSIX sh, no network.
 | D | Lease for a live pid with a stale start time is not adopted | `lease.rs`, `process.rs` | common, sh wrapper | **phase 6 (done)** — § 9 | required (nextest) | — |
 | E / F | Journal holds exactly the session's paths; concurrent sessions' journals are disjoint | `session/journal.rs`, rdm-store-git wiring | common | **phase 6 (done)** — § 9 | required (nextest) | — |
 | G | Session state stays out of `rdm status` and a whole-tree commit; decoy self-test | journal.rs, `commands/status.rs`, `rdm-store-git/src/commit.rs` | common | **phase 6 (done)** — § 9 | required (nextest) | — |
-| H / H2 | Max resolve cost over 20 runs stays under 250 ms; real `hook post-commit` finishes within `hook_timeout_secs` | `session/mod.rs`, rdm-core hook | common | **phase 6 (done)** — § 9 | required (nextest) | — |
+| H / H2 | H's 250 ms timing bound was retired (non-deterministic); the rdm-core unit test `session::tests::system_resolutions_take_no_fresh_snapshot` now pins that resolution takes no snapshot beyond the memoized one; real `hook post-commit` finishes within `hook_timeout_secs` | `session/mod.rs`, rdm-core hook | common | **phase 6 (done)** — § 9 | required (nextest) | — |
 | J (+self-test) | A harness-published id beats an inherited ancestor lease; a mutant restores the merge bug | `session/mod.rs`, `lease.rs` | common, **mutant build** (~15s) | **phase 6 (done)** — § 9 | required (nextest) | — |
 | K0–K5 | Per-call `sh -c` wrappers under a long-lived driver: fragmentation happens; `rdm commit` exits 0 and names the cause and remedy; dead leases are swept and bounded; two drivers never merge; `RDM_HARNESS_SESSION_ID` yields one changeset | `lease.rs` create-path sweep, `commands/commit.rs` advisory | common, background drivers | **phase 6 (done)** — § 9 | required (nextest) | — |
 | K self-tests 1–2 | Mutants with the advisory silenced or the sweep removed fail K2 and K3 | same | **mutant builds** | **phase 6 (done)** — § 9 | required (nextest) | — |
@@ -1419,7 +1419,7 @@ loop, which keeps running the two remaining scripts, so `ci.yml` and
 |---|---|---|
 | `support` | `Plan` (repo + `Sandbox` + binary), `Proc` (guarded child), `Parked`, `ShellDriver`/`Driver`, readers | — |
 | `mutant` | working-tree mirror, anchored edits, locked isolated builds | — |
-| `session_identity` | rung 1–3, leases, § G/H/H2, § J, § K; scenario functions shared with `mutants` | 13 |
+| `session_identity` | rung 1–3, leases, § G/H/H2, § J, § K; scenario functions shared with `mutants` | 12 |
 | `journal_race` | the fan-out and the four journal interleavings; scenario functions | 6 |
 | `lost_update` | the flush and commit content checks; scenario functions | 7 |
 | `scoped_commit` | session-scoped commit/status/discard | 7 |
@@ -1596,7 +1596,7 @@ That is 33 default-run tests and 10 negative controls, 43 in all.
 | F | D `cli_session::concurrent_journals_never_contain_each_others_paths`; rung-2 identity scoping itself is A/B |
 | G | P `session_identity::whole_tree_commit_never_sweeps_session_state` |
 | G self-test (decoy `.jsonl`) | R: a vacuity self-test of a shell `grep`; Rust asserts over a parsed tree listing |
-| H | P `session_identity::resolution_cost_stays_far_under_the_hook_deadline` (the 250 000 µs bound holds under the normal parallel run) |
+| H | R: wall-clock bound removed (host-load dependent); reuse of the memoized snapshot pinned by rdm-core `session::tests::system_resolutions_take_no_fresh_snapshot` (snapshot count, not time) |
 | H2 | P `session_identity::hook_post_commit_resolves_identity_and_lands_its_batch` |
 | J (a–d) | P `session_identity::harness_id_beats_an_inherited_ancestor_lease` |
 | J self-test | P `mutants::session_harness_check_removed_merges_children_onto_the_ancestor_lease` |

@@ -785,9 +785,11 @@ phase 11 *did* add to the lease-creation path is a single `read_dir` plus at
 most `MAX_GC_ENTRIES` small file reads, and it runs only on a rung-2 bootstrap,
 not on adoption.
 
-`session_identity::resolution_cost_stays_bounded` prints the observed maximum
-and asserts it under 250 ms (250 000 µs) — a bound, not an exact figure, and it
-holds under the normal parallel `cargo nextest run`.
+`resolve_micros` is reported, not gated: its dominant term (the `ps` spawn or
+the `/proc` scan) measures host load, not rdm. What is pinned instead is that
+resolution reuses the once-per-process memoized snapshot:
+`session::tests::system_resolutions_take_no_fresh_snapshot` counts snapshots
+through a test-only counter, not time.
 
 ## CLI surface
 

@@ -237,8 +237,6 @@ pub struct SessionOut {
     pub id: String,
     /// The rung that produced it.
     pub rung: u64,
-    /// The measured resolution cost.
-    pub resolve_micros: u64,
     /// Whether this invocation created a lease.
     pub lease_bootstrapped: bool,
 }
@@ -257,7 +255,6 @@ impl SessionOut {
                 .ok_or_else(|| Failure::Infra(format!("no id in {line}")))?
                 .to_owned(),
             rung: v["rung"].as_u64().unwrap_or(0),
-            resolve_micros: v["resolve_micros"].as_u64().unwrap_or(u64::MAX),
             lease_bootstrapped: v["lease_bootstrapped"].as_bool().unwrap_or(false),
         })
     }

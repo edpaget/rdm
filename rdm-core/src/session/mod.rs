@@ -896,6 +896,17 @@ mod tests {
     }
 
     #[test]
+    fn system_resolutions_take_no_fresh_snapshot() {
+        let dir = TempDir::new().unwrap();
+        let p = paths(&dir);
+        let _ = system_process_table(); // warm-up: the one memoized snapshot
+        let before = super::process::snapshots_on_this_thread();
+        resolve_system_session(&p);
+        resolve_system_session(&p);
+        assert_eq!(super::process::snapshots_on_this_thread(), before);
+    }
+
+    #[test]
     fn resolve_system_session_never_errors_and_reports_a_cost() {
         let dir = TempDir::new().unwrap();
         let p = paths(&dir);
