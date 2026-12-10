@@ -161,6 +161,9 @@ pub fn planted_reply(findings: &Value, verdicts: &Value, call: &AgentCall) -> Re
         // i.e. the pre-consolidation behaviour, so every existing scenario
         // keeps its survivors.
         Label::Consolidate { .. } => Reply::Null,
+        // An unscripted cross-provider finder behaves like a gateway that
+        // rejected its model id: `agent()` resolves `null`.
+        Label::CrossFind { .. } => Reply::Null,
         Label::Other => Reply::Throw(format!("unexpected agent label: {}", call.label)),
     }
 }
@@ -174,7 +177,12 @@ pub enum Label {
         /// Whether this is the `:retry` attempt.
         retry: bool,
     },
-    /// `refute:<mode>:<id…>`.
+    /// `find-cross:<mode>:<dim>` — the additive cross-provider finder.
+    CrossFind {
+        /// The dimension key.
+        dim: String,
+    },
+    /// `refute:<mode>:<id…>` (a cross finding's id is prefixed `cross:`).
     Refute {
         /// The finding id (may contain `:`).
         id: String,
@@ -199,6 +207,9 @@ pub fn parse_label(label: &str) -> Label {
         ["find", _mode, dim, "retry"] => Label::Find {
             dim: (*dim).to_owned(),
             retry: true,
+        },
+        ["find-cross", _mode, dim] => Label::CrossFind {
+            dim: (*dim).to_owned(),
         },
         ["refute", _mode, rest @ ..] if !rest.is_empty() => Label::Refute { id: rest.join(":") },
         ["consolidate", _mode] => Label::Consolidate { retry: false },

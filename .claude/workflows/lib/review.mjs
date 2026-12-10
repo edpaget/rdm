@@ -1006,6 +1006,13 @@ function findPrompt(mode, dim, context) {
 //|   blip leaves approval pending until a complete retry supplies the evidence. If
 //|   **every** dimension fails, the review throws rather than reporting a clean
 //|   result.
+//| - With `crossFindModel` set, one **extra cross-provider finder** per selected
+//|   dimension runs on that model (and `crossFindEffort`). Its findings are
+//|   consolidated, refuted and filtered like any other finding. The pipeline does
+//|   not retry it; one that returns nothing is recorded under
+//|   `coverage.cross.failed` and named in the summary, but it neither blocks
+//|   automatic approval nor counts toward the every-dimension throw. Its AC rows
+//|   are never used.
 //|code| - A dimension that did not run produces **no AC table**, which is not the
 //|code|   same as a table with no FAIL/PARTIAL rows. The absent case is recorded and
 //|code|   named in the summary, and it does **not** count as an AC gap.
@@ -1991,7 +1998,7 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
   const last = merged[merged.length - 1];
   const incompletes = merged.filter((c) => c.complete !== true);
   const reported = incompletes.length ? incompletes[incompletes.length - 1] : last;
-  return {
+  const out = {
     total: reported.total,
     selected: Array.isArray(reported.selected) ? reported.selected : [],
     ran: Array.isArray(reported.ran) ? reported.ran : [],
@@ -2006,6 +2013,15 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
     incomplete: incompletes.length ? reported : null,
     last: last,
   };
+  // The cross-provider finder pass, only when some round ran one: the last
+  // round whose cross entry has a failure, else the last round that has one —
+  // the same "report the gap, not a later healthy round" rule as above.
+  const crossRounds = merged.filter((c) => c.cross && typeof c.cross === 'object');
+  if (crossRounds.length) {
+    const crossFailed = crossRounds.filter((c) => Array.isArray(c.cross.failed) && c.cross.failed.length > 0);
+    out.cross = (crossFailed.length ? crossFailed[crossFailed.length - 1] : crossRounds[crossRounds.length - 1]).cross;
+  }
+  return out;
 }
 
 // coverageSummaryClause(reviewCoverage) — the visible marker that makes a review
@@ -2031,11 +2047,17 @@ function buildReviewCoverage(coverageRounds, planCoverage) {
 // table is never healthy however many of the selected dimensions ran — and a
 // caller who narrowed the reviewer set away from `ac` would otherwise get a park
 // whose summary said nothing about why.
+//
+// A FAILED CROSS-PROVIDER FINDER is named too, even when same-provider coverage
+// is complete: the cross pass never gates approval, so this clause is the only
+// place its loss shows.
 function coverageSummaryClause(reviewCoverage) {
   const c = reviewCoverage;
   if (!c) return '';
+  const crossFailed = c.cross && Array.isArray(c.cross.failed) ? c.cross.failed : [];
+  const crossClause = crossFailed.length ? ' [cross finder failed: ' + crossFailed.join(',') + ']' : '';
   const acAbsent = c.acTableAbsent === true;
-  if (c.complete === true && !acAbsent) return '';
+  if (c.complete === true && !acAbsent) return crossClause;
   const ran = Array.isArray(c.ran) ? c.ran : [];
   const failed = Array.isArray(c.failed) ? c.failed : [];
   const total = c.total != null ? c.total : ran.length + failed.length;
@@ -2047,7 +2069,8 @@ function coverageSummaryClause(reviewCoverage) {
     ' dimensions ran' +
     (failed.length ? '; failed: ' + failed.join(',') : '') +
     (acAbsent ? '; NO AC TABLE' : '') +
-    ']'
+    ']' +
+    crossClause
   );
 }
 
@@ -3557,7 +3580,9 @@ function classifyOutcome(input) {
 //      and buildReviewCoverage / coverageSummaryClause for its projections).
 //
 // The first three keys' meanings are unchanged; `coverage` is purely additive,
-// so every pre-existing consumer keeps working untouched.
+// so every pre-existing consumer keeps working untouched. `coverage.cross`
+// (`{ model, selected, ran, failed }`) is present only when the cross pass ran;
+// the same-provider coverage fields never count it.
 //
 // COMPOSITION NOTE: stage 1 is a `parallel()` fan-out of per-dimension thunks,
 // NOT a single-stage `pipeline()`. The budget must rank a unit's WHOLE candidate
@@ -3579,7 +3604,12 @@ function classifyOutcome(input) {
 // per-step model/effort pairs — `findModel`/`findEffort`,
 // `consolidateModel`/`consolidateEffort` and `verifyModel`/`verifyEffort` — are
 // the `rdm model resolve review-find|review-consolidate|review-verify` profiles,
-// each validated before any agent is dispatched.
+// each validated before any agent is dispatched. `crossFindModel`/
+// `crossFindEffort` (the `review-find-cross` profile) enable the ADDITIVE
+// cross-provider finder pass: one extra `find-cross:<mode>:<dim>` finder per
+// selected dimension in the same stage-1 fan-out, never retried by the
+// pipeline, whose findings (marked `crossFind: true`) join the one candidate
+// list; a non-blank model enables it, an effort alone does not.
 //
 // `deps` lets the verify harness inject fakes; in the Workflow runtime it is
 // omitted and the ambient `agent` / `pipeline` / `parallel` / `log` globals are
@@ -3631,6 +3661,13 @@ function buildReviewPipeline(mode, deps) {
     const findEffortOpt = effortOption(resolveEffort(ctx.findEffort, 'findEffort'));
     const verifyEffortOpt = effortOption(resolveEffort(ctx.verifyEffort, 'verifyEffort'));
     const consolidateEffortOpt = effortOption(resolveEffort(ctx.consolidateEffort, 'consolidateEffort'));
+    // The optional ADDITIVE cross-provider finder pass (the `rdm model resolve
+    // review-find-cross` profile). Enabled only by a non-blank model: an effort
+    // with no model enables nothing, but it is validated like the other three so
+    // a bad value is still refused before any agent is dispatched.
+    const crossFindModel =
+      typeof ctx.crossFindModel === 'string' && ctx.crossFindModel.trim() !== '' ? ctx.crossFindModel.trim() : null;
+    const crossFindEffortOpt = effortOption(resolveEffort(ctx.crossFindEffort, 'crossFindEffort'));
     // Per-run refutation budget. Resolved HERE, before any agent is dispatched,
     // so an invalid value throws instead of burning tokens. `0` is legal and is
     // NOT conflated with unset — see resolveRefutationBudget.
@@ -3653,11 +3690,17 @@ function buildReviewPipeline(mode, deps) {
     // alongside the wall-clock and randomness globals. Each thunk writes only
     // its own `attempts[di]`, so the arrays derived from it are total-ordered.
     const attempts = dims.map((d) => ({ dimension: d.key, ran: false, retried: false, error: null }));
+    // The cross pass's own participation record, index-keyed for the same
+    // reason. Kept APART from `attempts`, which alone feeds the same-provider
+    // coverage counts, the every-dimension throw and reviewEvidenceComplete.
+    const crossAttempts = crossFindModel ? dims.map((d) => ({ dimension: d.key, ran: false, error: null })) : [];
     // Stage 1 (the BARRIER): every selected dimension's finder runs in parallel
     // and ALL of them settle before a single refuter is dispatched. See the
     // composition note above for why this is `parallel()` rather than a
-    // single-stage `pipeline()`.
-    const perDimension = await _parallel(
+    // single-stage `pipeline()`. The cross thunks (if any) are appended to the
+    // SAME fan-out, after the same-provider ones, so one barrier covers both;
+    // with no cross model the list is exactly the same-provider thunks.
+    const sameThunks =
       dims.map((dim, di) => async () => {
         const rec = attempts[di];
         const isAcDimension = mode === 'code' && dim.key === 'ac';
@@ -3745,8 +3788,46 @@ function buildReviewPipeline(mode, deps) {
           acTable = found.ac;
         }
         return found;
-      })
-    );
+      });
+    // One cross finder per selected dimension, on `crossFindModel`. ADDITIVE, so
+    // it never throws into the barrier and is NOT retried by the pipeline: the
+    // runtime already retries a rejected id before agent() resolves null, and a
+    // lane-level retry would only double the cost of a misconfigured id. A null,
+    // a throw or invalid output is recorded on `crossAttempts[di]` and the thunk
+    // returns null. Only its `findings` are used — in code mode the `ac` cross
+    // finder's AC rows are ignored, because the AC table bypasses the refuter
+    // and a cross-provider finding must never bypass it.
+    const crossThunks = crossFindModel
+      ? dims.map((dim, di) => async () => {
+          const rec = crossAttempts[di];
+          let found;
+          try {
+            found = await _agent(findPrompt(mode, dim, ctx), {
+              label: 'find-cross:' + mode + ':' + dim.key,
+              phase: 'Find',
+              schema: mode === 'code' && dim.key === 'ac' ? AC_REVIEW_SCHEMA : FINDINGS_SCHEMA,
+              model: crossFindModel,
+              ...crossFindEffortOpt,
+            });
+          } catch (e) {
+            rec.error = 'threw';
+            return null;
+          }
+          if (found === null || found === undefined) {
+            rec.error = 'null';
+            return null;
+          }
+          if (!Array.isArray(found.findings)) {
+            rec.error = 'invalid structured output';
+            return null;
+          }
+          rec.ran = true;
+          return found;
+        })
+      : [];
+    const settled = await _parallel(sameThunks.concat(crossThunks));
+    const perDimension = settled.slice(0, dims.length);
+    const perCross = settled.slice(dims.length);
 
     // Loud failure on a wholesale review failure. One dimension dropping to null
     // is recorded in `coverage.failed` for the automatic completeness gate; EVERY
@@ -3811,6 +3892,16 @@ function buildReviewPipeline(mode, deps) {
     // Present ONLY on a follow-up round, so every other round's coverage object
     // is what it was. `reviewEvidenceComplete` reads it.
     if (followUp) coverage.followUp = true;
+    // Present ONLY when the cross pass was enabled, so a cross-less round's
+    // coverage object is unchanged. Its failures are reported, never gated on.
+    if (crossFindModel) {
+      coverage.cross = {
+        model: crossFindModel,
+        selected: dims.map((d) => d.key),
+        ran: crossAttempts.filter((a) => a.ran).map((a) => a.dimension),
+        failed: crossAttempts.filter((a) => !a.ran).map((a) => a.dimension),
+      };
+    }
 
     // Flatten per-dimension → ONE unit-wide candidate list. A finder whose whole
     // dimension errored is dropped to null by the runtime's parallel (a thrown
@@ -3834,6 +3925,26 @@ function buildReviewPipeline(mode, deps) {
           order: candidates.length,
           raw: f,
           finding: { ...f, concern: f.concern || dim.key },
+        });
+      }
+    }
+    // The cross pass's findings join the SAME list after the same-provider ones,
+    // and so take the one consolidate → budget → refute → filter path. The
+    // `crossFind` marker makes their origin visible on survivors; `raw` stays
+    // untouched for the refuter prompt.
+    for (let di = 0; di < perCross.length; di++) {
+      const dim = dims[di];
+      const found = perCross[di];
+      const list = (found && found.findings) || [];
+      for (let fi = 0; fi < list.length; fi++) {
+        const f = list[fi];
+        if (!f) continue;
+        candidates.push({
+          dim: dim,
+          idx: fi,
+          order: candidates.length,
+          raw: f,
+          finding: { ...f, concern: f.concern || dim.key, crossFind: true },
         });
       }
     }
@@ -3911,8 +4022,9 @@ function buildReviewPipeline(mode, deps) {
       toGrade.map((c) => () =>
         _agent(refutePrompt(mode, c.dim, c.raw, ctx), {
           // Unique per finding even if a finder emits an empty/duplicate id,
-          // so a colliding label can never misattribute a verdict.
-          label: 'refute:' + mode + ':' + (c.raw.id || c.dim.key + ':' + c.idx),
+          // so a colliding label can never misattribute a verdict. A cross
+          // finding gains a `cross:` segment: it may reuse a same-provider id.
+          label: 'refute:' + mode + ':' + (c.finding.crossFind ? 'cross:' : '') + (c.raw.id || c.dim.key + ':' + c.idx),
           phase: 'Refute',
           schema: VERDICT_SCHEMA,
           model: verifyModel,

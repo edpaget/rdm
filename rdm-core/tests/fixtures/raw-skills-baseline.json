@@ -7,8 +7,8 @@
   "cli-bare/rdm-document/SKILL.md": "fa8b561b0747cedd0ab3da8dfed4bbc90688d2127368ed457a263b59f5d6ca80",
   "cli-bare/rdm-estimate/SKILL.md": "c6286604f97ba797a2e00462a42b3f2cd8b200f62c8052b230743f1f652fa91b",
   "cli-bare/rdm-land/SKILL.md": "83ca7f633b56ad8a73c22e745a7d3497a31bb7831f2fb731cd0c0f50808bf40a",
-  "cli-bare/rdm-plan-review/SKILL.md": "455786f7fa09c2114d704ba4d14f85f49d49ea50c33c44ed53cd7f440e62a434",
-  "cli-bare/rdm-review/SKILL.md": "c0e419c0c93a2af81452523955967c6d3bcca83ad487dc5d710a8d91803b3ab8",
+  "cli-bare/rdm-plan-review/SKILL.md": "77134d723bf41c9efeca7828d7eedc150abd977ab917e754a6a4b05cd087b951",
+  "cli-bare/rdm-review/SKILL.md": "eb677e88d29d72f5adf7ec22061f7691f585300532bc985ba0f1411588d4c77f",
   "cli-bare/rdm-revise/SKILL.md": "7d9951493d9893f64b0657de7ea1fe3a9e07ee082008401d661e2361aaede25f",
   "cli-bare/rdm-roadmap/SKILL.md": "462c2cd6e825f26c86bd05219c8e970605e1504917a4ac69259c4b28d0318c59",
   "cli-full/CLAUDE.md": "0c7cbb43e59f9bb0db1f3ddbd26649101c386d57888c9e82665a09b2275af44e",
@@ -19,13 +19,13 @@
   "cli-full/rdm-document/SKILL.md": "230329cba80aa81baa6efdb47cd14393683db55be82ddb39c338db2dc7077e2d",
   "cli-full/rdm-estimate/SKILL.md": "74ffbd5888e9c6b29f2a5a9921e0971d0c0102142f84a35817d3cf5a38eadc85",
   "cli-full/rdm-land/SKILL.md": "8352e0080a190cae5fb870dcfd018b96e51024875b2dfd553d71cd36978ebc0f",
-  "cli-full/rdm-plan-review/SKILL.md": "5cc64bdf68da7d6e3d080974cf0a10667b1e64460a005b6f85b79e4395a789d8",
-  "cli-full/rdm-review/SKILL.md": "91ebfac4cd79de3d46da4166bd4b10f4a8ef2970f0c960904bf52cb64255b12c",
+  "cli-full/rdm-plan-review/SKILL.md": "192f04d378c1fdf4d56f51197311a92119db368245d6303bc4feeb021e9e766c",
+  "cli-full/rdm-review/SKILL.md": "8001c822f0d52aa1b3dbcff70d6e5b4e0c1cba50d12e86e6f4cffbceb87e1a25",
   "cli-full/rdm-revise/SKILL.md": "ce274900615cbea27a6d7d82e2ef5d1f84349a18658ed8fef6e310e51d985986",
   "cli-full/rdm-roadmap/SKILL.md": "6fa80bfa512e2c76875b10797706286de1a5e5bec4289d4ff97196856630ded4",
   "workflows/rdm-wf-backlog.js": "05412efb9f87f8662af9adb34271ef3d174f8fca05a0ff144b860c661e2dd951",
   "workflows/rdm-wf-document.js": "a5d79fb138946397b3f4394532023ae5f9576e7da5ff1383febab54b879d8796",
   "workflows/rdm-wf-estimate.js": "39417cb0430b5f162a78ec23319a140bf12c637d3f755e40211ef999aa743dbf",
-  "workflows/rdm-wf-plan-review.js": "176efa6db752bb909c2138f8dd025cb6731c2887744681fd1e43e8b92cd7c6fb",
-  "workflows/rdm-wf-review-refute-fix.js": "bdd9cf7348c0f100dbc3c65d9496fd0b594a2bf9b5d487619af531bbbaba4128"
+  "workflows/rdm-wf-plan-review.js": "294628c33b6dfb541a2e6c8de166462cb65dfc58a5a073d7f871d35c3f549acc",
+  "workflows/rdm-wf-review-refute-fix.js": "107045dbc53f628fd9251e62bc59843bd78a0fe7d3125ef62f67a40734b24365"
 }

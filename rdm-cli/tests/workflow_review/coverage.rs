@@ -36,7 +36,9 @@ fn scripted(attempts: Vec<(&str, Vec<Option<Value>>)>) -> Agent {
         },
         Label::Refute { .. } => Reply::Value(json!({ "refuted": false, "confidence": 95 })),
         Label::Consolidate { .. } => Reply::Null,
-        Label::Other => Reply::Throw(format!("unexpected label: {}", call.label)),
+        Label::CrossFind { .. } | Label::Other => {
+            Reply::Throw(format!("unexpected label: {}", call.label))
+        }
     })
 }
 
@@ -644,7 +646,9 @@ fn follow_up_blocker_gates_only_inside_the_delta() {
                     Reply::Value(json!({ "refuted": false, "confidence": 90, "inScope": in_scope }))
                 }
                 Label::Consolidate { .. } => Reply::Null,
-                Label::Other => Reply::Throw(format!("unexpected label: {}", call.label)),
+                Label::CrossFind { .. } | Label::Other => {
+                    Reply::Throw(format!("unexpected label: {}", call.label))
+                }
             });
             let out = js.review_ok("code", &agent, follow_up_ctx(json!({})))?;
             check_eq!(

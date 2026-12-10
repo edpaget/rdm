@@ -433,6 +433,13 @@ you can explain a result.
   blip leaves approval pending until a complete retry supplies the evidence. If
   **every** dimension fails, the review throws rather than reporting a clean
   result.
+- With `crossFindModel` set, one **extra cross-provider finder** per selected
+  dimension runs on that model (and `crossFindEffort`). Its findings are
+  consolidated, refuted and filtered like any other finding. The pipeline does
+  not retry it; one that returns nothing is recorded under
+  `coverage.cross.failed` and named in the summary, but it neither blocks
+  automatic approval nor counts toward the every-dimension throw. Its AC rows
+  are never used.
 - A dimension that did not run produces **no AC table**, which is not the
   same as a table with no FAIL/PARTIAL rows. The absent case is recorded and
   named in the summary, and it does **not** count as an AC gap.

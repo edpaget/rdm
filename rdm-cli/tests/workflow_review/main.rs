@@ -26,6 +26,7 @@ mod plan_fixture;
 mod budget;
 mod consolidate;
 mod coverage;
+mod cross_find;
 mod driver;
 mod effort;
 mod engine;

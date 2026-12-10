@@ -87,7 +87,9 @@ fn fleet(
                 Reply::Throw("consolidator crashed".into())
             }
         },
-        Label::Other => Reply::Throw(format!("unexpected label: {}", call.label)),
+        Label::CrossFind { .. } | Label::Other => {
+            Reply::Throw(format!("unexpected label: {}", call.label))
+        }
     })
 }
 
@@ -1119,7 +1121,9 @@ fn engine_fleet(consolidator: Option<Value>) -> Agent {
         }
         Label::Refute { .. } => Reply::Value(json!({ "refuted": false, "confidence": 90 })),
         Label::Consolidate { .. } => consolidator.clone().map_or(Reply::Null, Reply::Value),
-        Label::Other => Reply::Throw(format!("unexpected label: {}", call.label)),
+        Label::CrossFind { .. } | Label::Other => {
+            Reply::Throw(format!("unexpected label: {}", call.label))
+        }
     })
 }
 

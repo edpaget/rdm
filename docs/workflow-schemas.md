@@ -2287,6 +2287,17 @@ review can still yield `reviewed`; that is tolerable only because the clause is
 in the human-visible text, which is why it is a `summary` append rather than a
 machine-readable key alone.
 
+When the cross-provider finder pass ran (see § `buildReviewPipeline` →
+"Cross-provider finder pass"), the round's `coverage` also carries **`cross`**:
+`{ model, selected, ran, failed }`, in selection order. It is absent otherwise,
+so a cross-less round's coverage object is unchanged, and none of the
+same-provider fields count it. `buildReviewCoverage` adds a top-level `cross` only
+when some merged round carries one — the last round whose cross entry has a
+failure, else the last round that has one — and `coverageSummaryClause` appends
+` [cross finder failed: a,b]` whenever `cross.failed` is non-empty, even when
+same-provider coverage is complete (the cross pass never gates, so this clause is
+the only place its loss shows). With no failure it adds nothing.
+
 The standalone `rdm-wf-review-refute-fix.js` consumer has three invocation shapes: (a)
 `mode: 'plan'`, and (b) `mode: 'code'` with no `roadmap`+`phase` or `task`
 identifier, both keep returning the legacy survivors-only `{ mode, survivors }`
@@ -2394,6 +2405,38 @@ structurally cannot do. `parallel()`'s thrown-thunk → null degradation is
 identical to `pipeline()`'s thrown-stage → null, so the per-dimension crash
 behavior is unchanged, and it makes no assumption about a minimum `pipeline()`
 stage count.
+
+### Cross-provider finder pass
+
+`context.crossFindModel` / `context.crossFindEffort` (the `rdm model resolve
+review-find-cross` profile) enable an ADDITIVE second finder pass. A non-blank
+model enables it; an effort alone does not, but is validated before any agent
+runs like the other pairs. When enabled, one extra finder per selected dimension
+(a follow-up's fleet included) is appended to the SAME stage-1 `parallel()`
+fan-out, so the one barrier covers both passes:
+
+- **Label** `find-cross:<mode>:<dim>`, phase `Find`, the dimension's schema
+  (`AC_REVIEW_SCHEMA` for code-mode `ac`), `model: crossFindModel` and the
+  effort. The distinct prefix leaves every `find:` label filter untouched.
+- **No pipeline retry.** The runtime already retries a rejected id before
+  `agent()` resolves `null`, so a lane-level retry would only double the cost of
+  a misconfigured id. A `null`, a throw or invalid output never reaches the
+  barrier: the thunk records it and returns `null`.
+- **Shared path.** Its findings are flattened into the one candidate list after
+  the same-provider ones, marked `crossFind: true`, and take the unchanged
+  consolidate → budget → refute → filter path, so none bypasses the refuter. A
+  cross finding's refuter label gains a `cross:` segment
+  (`refute:<mode>:cross:<id>`) because it may reuse a same-provider finding's id.
+- **AC rows ignored.** The cross `ac` finder's table is discarded: the AC table
+  bypasses the refuter, and a cross-provider finding must never bypass it.
+  `acTable` stays the same-provider capture.
+- **Never gates.** The every-dimension-failed throw and every same-provider
+  `coverage` field read the same-provider finders only, so a failed cross pass
+  neither blocks automatic approval nor triggers the throw; it is recorded in
+  `coverage.cross` (see § `OUTCOME` (review pipeline)).
+
+The standalone `rdm-wf-review-refute-fix` engine forwards `crossFindModel` /
+`crossFindEffort` from its args; the plan-review driver does not.
 
 ### Consolidation
 

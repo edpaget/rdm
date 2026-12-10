@@ -177,7 +177,9 @@ fn persist_args(pin: &Pin) -> Value {
 /// A fleet whose `ac` finder reports one PASS row, whose other finders each
 /// plant the next of `findings` (spread across [`DIMS`]), whose refuters
 /// never refute, and whose consolidator resolves `null` (so the pipeline
-/// fails open to singletons, the pre-consolidation behaviour).
+/// fails open to singletons, the pre-consolidation behaviour). A
+/// cross-provider finder (`find-cross:`) resolves `null`, as one whose model id
+/// the gateway rejected does.
 fn fleet(findings: Vec<Value>) -> Agent {
     fleet_with_ac(
         json!([{ "criterion": "AC1: it works", "status": "PASS", "evidence": "the tests cover it" }]),
@@ -200,7 +202,7 @@ fn fleet_with_ac(ac: Value, findings: Vec<Value>) -> Agent {
         if label.starts_with("refute:") {
             return Reply::Value(json!({ "refuted": false, "confidence": 95 }));
         }
-        if label.starts_with("consolidate:") {
+        if label.starts_with("consolidate:") || label.starts_with("find-cross:") {
             return Reply::Null;
         }
         Reply::Value(json!({ "findings": [] }))
@@ -586,6 +588,48 @@ fn find_and_verify_effort_reach_every_finder_and_refuter() {
                 c.opts
             );
         }
+        Ok(())
+    });
+}
+
+#[test]
+fn standalone_summary_names_failed_cross_finder() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let (r, agent) = drive(
+            lib,
+            phase_args(
+                &fx,
+                "phase-1-clean",
+                json!({ "gate": false, "crossFindModel": "gw/other-1" }),
+            ),
+            vec![],
+        )?;
+        let selected = r["reviewCoverage"]["selected"].clone();
+        check!(
+            selected.as_array().is_some_and(|a| !a.is_empty()),
+            "the review selected dimensions: {r}"
+        );
+        check_eq!(
+            agent.calls_with("find-cross:").len(),
+            selected.as_array().map_or(0, Vec::len),
+            "one cross finder per selected dimension"
+        );
+        check_eq!(
+            r["reviewCoverage"]["cross"]["failed"].clone(),
+            selected,
+            "every null cross finder is a failed cross entry"
+        );
+        let summary = r["summary"].as_str().unwrap_or_default();
+        check!(
+            summary.contains("[cross finder failed: "),
+            "the summary names the failed cross pass: {summary}"
+        );
+        check_eq!(
+            r["outcome"],
+            json!("reviewed"),
+            "a failed cross pass does not hold the review"
+        );
         Ok(())
     });
 }

@@ -482,6 +482,13 @@ one of these, and they are told apart by markers alone:
   blip leaves approval pending until a complete retry supplies the evidence. If
   **every** dimension fails, the review throws rather than reporting a clean
   result.
+- With `crossFindModel` set, one **extra cross-provider finder** per selected
+  dimension runs on that model (and `crossFindEffort`). Its findings are
+  consolidated, refuted and filtered like any other finding. The pipeline does
+  not retry it; one that returns nothing is recorded under
+  `coverage.cross.failed` and named in the summary, but it neither blocks
+  automatic approval nor counts toward the every-dimension throw. Its AC rows
+  are never used.
 - A finding passed through un-refuted carries `unrefuted: true` and faces the
   **same confidence floor** as everything else: the refuter is skipped, the
   floor is not.
