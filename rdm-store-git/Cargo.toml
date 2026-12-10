@@ -11,7 +11,7 @@ chrono = { workspace = true }
 rdm-core = { path = "../rdm-core" }
 rdm-git = { path = "../rdm-git" }
 rdm-store-fs = { path = "../rdm-store-fs" }
-gix = { version = "0.87", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }
+gix = { version = "0.91", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }
 static_assertions = "1.1"
 
 [dev-dependencies]
