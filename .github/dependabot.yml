@@ -6,6 +6,13 @@ updates:
     schedule:
       interval: weekly
     target-branch: main
+    # headers-accept 0.3.0 (latest release) requires mediatype ^0.21 and does not
+    # re-export it, so rdm-server must stay on the same mediatype as headers-accept.
+    # Lift this pin when headers-accept ships a release on mediatype >= 0.22:
+    # rdm task `lift-mediatype-pin`.
+    ignore:
+      - dependency-name: "mediatype"
+        versions: [">= 0.22"]
     groups:
       minor-and-patch:
         update-types:
