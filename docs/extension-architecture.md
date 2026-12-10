@@ -535,9 +535,8 @@ Every step leaves a working system.
 
 ## Decisions
 
-Made by the operator on 2026-12-09, except decision 13, which was adopted
-on 2026-12-10 as the approved phase-1 plan's proposal and awaits the
-operator's confirmation. **Bold** marks a choice that differs from the
+Made by the operator on 2026-12-09, except decision 13, which the
+operator confirmed on 2026-12-10. **Bold** marks a choice that differs from the
 spike's recommendation.
 
 | # | Question | Decision | Consequence |
@@ -554,7 +553,7 @@ spike's recommendation.
 | 10 | Where does generated CLI human output come from? | Both. | Generic table or markdown from the output schema; an extension-supplied rendering wins when present; JSON straight from the output. |
 | 11 | Names | `extension`, `operation`, `event`, `slot`, `kind`; `rdm ext`; `rdm-kernel`; `rdm-ext-<name>`. | "Plugin" and "hook" are not used. |
 | 12 | How far to go | The whole sequence, steps 1 to 8. | Steps 7 and 8 are planned now, not deferred. |
-| 13 | Do unknown frontmatter keys keep their position? | No: they move after the keys a kind declares, keeping their relative order. Adopted as the approved phase-1 plan's proposal, pending the operator's confirmation. | rdm already rewrites declared keys in its own order, so an absolute position has no fixed neighbour. The first write moves them once; later writes leave them alone. Keeping positions instead would change only the writer's append loop. |
+| 13 | Do unknown frontmatter keys keep their position? | No: they move after the keys a kind declares, keeping their relative order. Confirmed by the operator on 2026-12-10: key order carries no meaning, and anything that depends on it deserves to break. | rdm already rewrites declared keys in its own order, so an absolute position has no fixed neighbour. The first write moves them once; later writes leave them alone. Keeping positions instead would change only the writer's append loop. |
 
 ### Still open
 
