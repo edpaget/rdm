@@ -1755,8 +1755,8 @@ pub(crate) enum ReviewCommand {
         intended_path: Option<String>,
         /// On a `change/` review: the plan-repo document this comment is
         /// about (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`,
-        /// `plan/<slug>` or `roadmap/<slug>`), for a finding about the item
-        /// document or its plan rather than a source file.
+        /// `plan/<slug>` or `roadmap/<slug>`), for a finding about a plan-repo
+        /// document rather than a source file.
         #[arg(
             long,
             value_name = "REF",

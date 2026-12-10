@@ -37,7 +37,7 @@ a text-quote `anchor` mapping, an anchorless `anchor_state` (plus
 On a `change/` review, `document` records the plan-repo document a comment is
 about — `phase/<roadmap>/<stem-or-number>`, `task/<slug>`, `plan/<slug>` or
 `roadmap/<slug>`, the grammar of `rdm review comment --document` — for a
-finding about the item document or its plan rather than a source file. The
+finding about a plan-repo document rather than a source file. The
 comment is stored whole-document; the response carries its `document` as
 `rdm:<kind>/<id>` and gives it a `plan-item` `target` linking that document.
 Every review response also carries the review-level `anchors_degraded` count.

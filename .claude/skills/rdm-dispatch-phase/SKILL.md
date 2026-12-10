@@ -735,9 +735,10 @@ in `intended_path`); the body header keeps the requested anchor; and it is count
 `anchorsDegraded=` line. There is nothing for you to re-run by hand for that case. If `review start`
 itself is refused, **park** — never invent a different target. A nonzero exit anywhere else is a park.
 
-A finding whose path is the item's own ref or the plan's ref is recorded as a **document comment**
-(`review comment --document <ref>`): it is about that plan-repo document, not about a source file. It
-is not counted in `anchorsDegraded=`. A `rework` with no
+A finding whose path is a plan-repo document's ref (the item, its plan, the roadmap, a sibling phase,
+another task) is recorded as a **document comment** (`review comment --document <ref>`): it is about that
+plan-repo document, not about a source file. A ref naming no document is stored whole-document instead.
+It is not counted in `anchorsDegraded=`. A `rework` with no
 surviving finding carries **one** comment naming what gated — the unmet acceptance criterion, or the
 evidence gap — so a `request-changes` review always has something to resolve.
 
@@ -843,7 +844,7 @@ Per comment, run this numbered checklist:
      the answer to `task/plan-dispatch-plan-change-rework-routing`.)
    - **PLAN-DOCUMENT comment** — its `target.level` is `plan-item`:
      - on a `change/` review, it is about the document `target.link` names (the comment's
-       `document`: the item, or its plan). Edit that document's body in the plan repo through the
+       `document`: the item, its plan, or any other plan-repo document). Edit that document's body in the plan repo through the
        CLI, `rdm commit` that edit on its own, and resolve the comment `addressed` with that
        plan-repo SHA as `--applied-commit`. It does not move the source head.
      - on a review whose own target is a plan-repo document: run the `rdm-revise` loop, which edits

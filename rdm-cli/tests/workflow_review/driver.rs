@@ -1317,7 +1317,7 @@ fn all_anchors_degraded_sets_all() {
     });
 }
 
-// --- Findings about the item document or its plan --------------------------------
+// --- Findings about plan-repo documents -------------------------------------------
 
 /// A persisted comment about a plan-repo document: it stores `document`,
 /// targets it at the `plan-item` level, and is not a lost anchor.
@@ -1443,29 +1443,188 @@ fn item_document_finding_matches_a_phase_given_by_number() {
 }
 
 #[test]
-fn a_path_naming_another_phase_is_still_a_lost_anchor() {
+fn findings_about_other_plan_documents_persist_as_document_comments() {
     run_real(|lib| {
         let fx = fixture()?;
+        let mut js = Js::open(lib)?;
         let (r, _) = drive(
             lib,
             persist_args(&fx.roadmap_pin),
-            vec![finding(
-                "about-another-phase",
-                "concern",
-                json!({ "concern": "tests", "location": "the acceptance criteria",
-                        "path": format!("phase/{ROADMAP}/phase-1-clean"), "quote": "AC1: it works" }),
-            )],
+            vec![
+                finding(
+                    "about-the-roadmap",
+                    "concern",
+                    json!({ "concern": "tests", "location": "the roadmap summary",
+                            "path": format!("roadmap/{ROADMAP}") }),
+                ),
+                finding(
+                    "about-a-sibling-phase",
+                    "concern",
+                    json!({ "concern": "tests", "location": "the acceptance criteria",
+                            "path": format!("rdm:phase/{ROADMAP}/phase-1-clean:4"),
+                            "quote": "AC1: it works" }),
+                ),
+                finding(
+                    "about-another-task",
+                    "concern",
+                    json!({ "concern": "tests", "location": format!("task/{TASK}") }),
+                ),
+            ],
         )?;
         let (review, out) = land(&fx, &r)?;
-        let c = comment_with(&review, "about-another-phase")?;
+        check_eq!(comments(&review).len(), 3, "three comments: {review}");
+        assert_document_comment(
+            &mut js,
+            &review,
+            "about-the-roadmap",
+            &format!("rdm:roadmap/{ROADMAP}"),
+        )?;
+        assert_document_comment(
+            &mut js,
+            &review,
+            "about-a-sibling-phase",
+            &format!("rdm:phase/{ROADMAP}/phase-1-clean"),
+        )?;
+        assert_document_comment(
+            &mut js,
+            &review,
+            "about-another-task",
+            &format!("rdm:task/{TASK}"),
+        )?;
+        check!(
+            has_line(&out, "anchorsDegraded=none"),
+            "no document finding is a degraded anchor: {out}"
+        );
+        check_eq!(
+            r["persistDegraded"],
+            json!({ "requested": 0, "degraded": 0, "all": false }),
+            "left out of the requested and degraded counts"
+        );
+        assert_degraded_count(&review, 0)?;
+        assert_closes(&fx, &review)
+    });
+}
+
+#[test]
+fn a_bare_phase_stem_resolves_against_the_reviewed_roadmap() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let mut js = Js::open(lib)?;
+        let (r, _) = drive(
+            lib,
+            persist_args(&fx.roadmap_pin),
+            vec![
+                finding(
+                    "by-bare-stem",
+                    "concern",
+                    json!({ "concern": "tests", "location": "the acceptance criteria",
+                            "path": "phase-1-clean" }),
+                ),
+                finding(
+                    "by-bare-number",
+                    "concern",
+                    json!({ "concern": "tests", "location": "the acceptance criteria",
+                            "path": "1" }),
+                ),
+            ],
+        )?;
+        let (review, _) = land(&fx, &r)?;
+        let sibling = format!("rdm:phase/{ROADMAP}/phase-1-clean");
+        assert_document_comment(&mut js, &review, "by-bare-stem", &sibling)?;
+        assert_document_comment(&mut js, &review, "by-bare-number", &sibling)?;
+
+        // A task review has no home roadmap: the bare stem is not routed.
+        let (r, _) = drive(
+            lib,
+            args(
+                &fx.task_pin,
+                json!({ "task": TASK, "gate": false, "persist": true,
+                        "implements": format!("plan/{PLAN}") }),
+            ),
+            vec![finding(
+                "bare-stem-on-a-task",
+                "concern",
+                json!({ "concern": "tests", "location": "the acceptance criteria",
+                        "path": "phase-1-clean", "quote": "AC1: it works" }),
+            )],
+        )?;
+        let (review, _) = land(&fx, &r)?;
+        let c = comment_with(&review, "bare-stem-on-a-task")?;
         check!(c.get("document").is_none(), "not a document comment: {c}");
         check_eq!(
             c["anchor_state"],
             json!("path-missing"),
-            "neither a file at the reviewed head nor one of the item's documents"
+            "no home roadmap and no file: a lost anchor"
         );
-        assert_persisted(&review, &out, "all")?;
-        assert_degraded_count(&review, 1)
+        Ok(())
+    });
+}
+
+#[test]
+fn a_ref_to_a_missing_document_falls_back_to_whole_document() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let mut js = Js::open(lib)?;
+        let missing = [
+            ("no-such-task", "task/no-such-task".to_owned()),
+            ("no-such-stem", format!("phase/{ROADMAP}/phase-9-ghost")),
+            ("no-such-number", format!("phase/{ROADMAP}/9")),
+            ("no-such-plan", "plan/no-such-plan".to_owned()),
+        ];
+        let mut findings: Vec<Value> = missing
+            .iter()
+            .map(|(id, path)| {
+                finding(
+                    id,
+                    "concern",
+                    json!({ "concern": "tests", "location": "the acceptance criteria",
+                            "path": path }),
+                )
+            })
+            .collect();
+        findings.push(finding(
+            "the-real-roadmap",
+            "suggestion",
+            json!({ "concern": "tests", "location": "the roadmap summary",
+                    "path": format!("roadmap/{ROADMAP}"), "confidence": 85 }),
+        ));
+        let (r, _) = drive(lib, persist_args(&fx.roadmap_pin), findings)?;
+        // `land` runs the ladder under a strict shell and asserts exit 0.
+        let (review, out) = land(&fx, &r)?;
+        check_eq!(
+            review["state"],
+            json!("submitted"),
+            "the review is submitted: {review}"
+        );
+        check!(
+            has_line(&out, "anchorsDegraded=none"),
+            "the fallback is not a degraded anchor: {out}"
+        );
+        for (id, _) in &missing {
+            let c = comment_with(&review, id)?;
+            check!(c.get("document").is_none(), "no document is stored: {c}");
+            check_eq!(
+                c["anchor_state"],
+                json!("whole-document"),
+                "stored whole-document: {c}"
+            );
+            check!(no_anchor(&c), "no anchor: {c}");
+        }
+        let cs = comments(&review);
+        check_eq!(cs.len(), 5, "every finding is stored: {review}");
+        check!(
+            cs.last()
+                .and_then(|c| c["body"].as_str())
+                .is_some_and(|b| b.contains("the-real-roadmap")),
+            "the valid ref is persisted after the refused ones: {review}"
+        );
+        assert_document_comment(
+            &mut js,
+            &review,
+            "the-real-roadmap",
+            &format!("rdm:roadmap/{ROADMAP}"),
+        )?;
+        assert_degraded_count(&review, 0)
     });
 }
 

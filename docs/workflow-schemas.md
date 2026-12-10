@@ -1264,7 +1264,7 @@ One issue raised by a finder agent. Finders return `{ findings: FINDING[] }`.
 | `concern`       | string (required)                        | the dimension key (`ac`, `correctness`, …)        |
 | `category`      | string                                   | **optional**; security-style slug (injection / authorization / memory / crypto / exposure) |
 | `location`      | string                                   | `file:line`, section heading, or phase stem — free-text, may carry extra human-readable detail |
-| `path`          | string                                   | **optional, code mode**; a STRUCTURED repo-relative source path the `quote` was taken from, distinct from `location`. Required alongside `quote` by prompt convention (not schema-enforced), and the prompt asks for a BARE path with no `:line` suffix — but `persistAnchorFor` tolerates one anyway, stripping it via `stripPathLineSuffix` before validating (see below); a finding that carries `quote` with no usable `path` still falls back to the `location`-parsing heuristic (see `pathFromLocation`). For a finding about the item document or the implementation plan itself, `path` is that document's ref as the review target names it (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`, or `plan/<slug>`) and `quote` is omitted — see "Findings about the item document or its plan" under § "Persisting a review" |
+| `path`          | string                                   | **optional, code mode**; a STRUCTURED repo-relative source path the `quote` was taken from, distinct from `location`. Required alongside `quote` by prompt convention (not schema-enforced), and the prompt asks for a BARE path with no `:line` suffix — but `persistAnchorFor` tolerates one anyway, stripping it via `stripPathLineSuffix` before validating (see below); a finding that carries `quote` with no usable `path` still falls back to the `location`-parsing heuristic (see `pathFromLocation`). For a finding about any plan-repo document — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — `path` is that document's ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>`, or `plan/<slug>`) and `quote` is omitted — see "Findings about plan-repo documents" under § "Persisting a review" |
 | `quote`         | string                                   | **optional**; a VERBATIM excerpt of the reviewed text this finding is about — what makes a code-mode persisted comment anchorable. Plan-mode finders are told not to report it |
 | `start_line` / `end_line` | integer ≥ 1                    | **optional, plan mode**; the first and last line of the span the finding is about, copied from the line numbers printed beside the document under review (`show --numbered`, `cat -n` for a free-form plan). A missing `end_line` means one line; `end_line < start_line` means no span (`findingLineSpan`) |
 | `severity`      | `blocking` \| `concern` \| `suggestion`  | required; drives ranking and the overall verdict  |
@@ -1355,9 +1355,9 @@ shared FINDINGS-schema prompt lines, and its `findings` array is narrative-only.
 Structurally `quote` is still accepted there, because
 `AC_REVIEW_SCHEMA.properties.findings` aliases the same sub-schema. The one
 thing it does say about `path` is the sentence every code-mode finder carries
-(`DOCUMENT_FINDING_PATH`): a finding about the item document or the
-implementation plan itself sets `path` to that document's ref and omits
-`quote`. The `ac` reviewer is where most such findings come from. See
+(`DOCUMENT_FINDING_PATH`): a finding about any plan-repo document — the item
+document, the implementation plan, the parent roadmap, a sibling phase, another
+task — sets `path` to that document's ref and omits `quote`. The `ac` reviewer is where most such findings come from. See
 § "Persisted review comment body" and § "Persisting a review" below.
 
 **Security severity maps onto the existing three-value ladder.** The `security`
@@ -1482,9 +1482,8 @@ Rules:
   - `degraded` — the finding carried a `quote` but the writer dropped the
     requested anchor at BUILD time (`persistAnchorFor`'s `reason` —
     `path-missing` or `outside-hunk`)
-  - `document` — change target, the finding's path names one of the
-    consumer's plan-repo documents (`opts.documents`) and `--document <ref>`
-    is emitted; the comment is about that document and requests no source
+  - `document` — change target, the finding's path names a plan-repo
+    document (`persistDocumentFor`) and `--document <ref>` is emitted; the comment is about that document and requests no source
     anchor
 
   Computed by `persistAnchorState(finding, target, opts)`, which re-derives the
@@ -1596,38 +1595,56 @@ still branches on nothing:
 | `opts` field | effect |
 | --- | --- |
 | `pathAnchors` | for each survivor, resolve a repo-relative `--path`: try the finder's own structured `finding.path` first (validated through `isRepoRelativePath`), and fall back to the pure `pathFromLocation(finding.location)` heuristic only when `finding.path` is absent or invalid — then emit `--path "$RDM_PERSIST_PATH"` alongside `--quote`. Suppressed outright when `source.noCode` is set (no hunks exist, so every such comment would fail), and REFUSED with a throw on a non-change target. Against a change target `--quote` is emitted ONLY when a `--path` accompanies it — see the unanchorable-quote rule below. |
-| `documents` | an array of plan-repo document refs a finding's path may name (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, `roadmap/<slug>`). A survivor whose path names one is written as `review comment --document <entry>` instead of a source anchor — see "Findings about the item document or its plan" below. REFUSED with a throw on a non-change target, and for an entry that is not a non-empty string containing `/` or that starts with `change/`. |
+| `documents` | an array of plan-repo document refs (`phase/<roadmap>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`, `roadmap/<slug>`) — routing CONTEXT, not a gate. A survivor whose path names one is written as `review comment --document <entry>` with the consumer's own spelling, and the first `phase/` entry is the home roadmap a bare phase stem or number resolves against — see "Findings about plan-repo documents" below. REFUSED with a throw on a non-change target, and for an entry that is not a non-empty string containing `/` or that starts with `change/`. |
 | `follows` | the id of the change review this one **follows**. The `review start` line becomes `review start --on 'change/<head>' --follows '<id>'` with **no `--base`**: the real binary refuses the pair and stamps the base from the followed review's head. `--implements` is still emitted when `opts.implements` is set; core refuses one that names a different plan than the followed review's, and inherits that plan when it is omitted. `opts.source` is then the follow-up's own range (the followed head to the new head), so the ladder's `cd` + `review source` lines stop an empty or moved delta before `review start`. REFUSED with a throw on a non-change target and for a value that is not a non-empty string. Absent, the emitted bytes are unchanged. |
 
-**Findings about the item document or its plan.** Code reviewers, mostly `ac`,
-raise findings about the phase or task document itself — a criterion's wording,
-a missing acceptance section, a stale sentence — and about the implementation
-plan. The finder gives that document's ref as the finding's `path`. A `change/`
-review anchors only into source files, so the ref can never be a `--path`; it
-used to be refused as "does not exist at `<sha>`", stored whole-document as
-`path-missing` and counted as a lost anchor.
+**Findings about plan-repo documents.** Code reviewers, mostly `ac`, raise
+findings about plan-repo documents rather than source: the phase or task
+document itself (a criterion's wording, a missing acceptance section, a stale
+sentence), the implementation plan, the parent roadmap, a sibling phase,
+another task. The finder gives that document's ref as the finding's `path`. A
+`change/` review anchors only into source files, so the ref can never be a
+`--path`; it used to be refused as "does not exist at `<sha>`", stored
+whole-document as `path-missing` and counted as a lost anchor.
 
-It is now treated as something the finder said on purpose. The consumer passes
-the refs it already holds as `opts.documents` (`rdm-wf-review-refute-fix.js`
-passes the reviewed item's ref, plus the `implements` plan ref when it has
-one). `persistDocumentFor(finding, opts)` returns the matching entry, or
-`null`:
+It is now treated as something the finder said on purpose.
+`persistDocumentFor(finding, opts)` returns the document ref, or `null`:
 
 - the candidate is `finding.path` when it is a non-blank string, otherwise
   `finding.location`; it is trimmed, a leading `rdm:` is dropped, and a trailing
   `:<line>` / `:<a>-<b>` is dropped;
-- it matches an entry when the two are equal, or when both are
-  `phase/<same roadmap>/<x>` and one names the phase by number `N` while the
-  other's stem starts with `phase-N-` (the dispatch passes either spelling).
+- routing is by SHAPE (`persistPlanDocumentRef`): `roadmap/<seg>`,
+  `task/<seg>`, `plan/<seg>` and `phase/<seg>/<seg>`, where a segment is
+  `[A-Za-z0-9][A-Za-z0-9_-]*` — no `.`, `/`, whitespace or shell
+  metacharacter, so `..`, `plan/foo.md` or `task/$(x)` never route. The ref is
+  REBUILT from those captures; the finder's raw text never reaches the command
+  line;
+- a bare `phase-<n>-<slug>` stem or a bare phase number resolves to
+  `phase/<home>/<it>`, where `<home>` is the roadmap of the first `phase/`
+  entry of `opts.documents` — the reviewed phase. On a task review there is no
+  home roadmap, and a bare stem is not routed;
+- `opts.documents` is context, not a gate. The consumer passes the refs it
+  already holds (`rdm-wf-review-refute-fix.js` passes the reviewed item's ref,
+  plus the `implements` plan ref when it has one). When the candidate (or its
+  bare-stem expansion) equals an entry, or both are `phase/<same roadmap>/<x>`
+  and one names the phase by number `N` while the other's stem starts with
+  `phase-N-`, that ENTRY is returned, so the consumer's own spelling is used.
 
 `persistAnchorFor` asks it first on a change target, and a match wins whether
 or not the finding carries a quote and whether or not the reviewed range is
-empty: the decision is `{ document: <entry>, quote: false, reason: null, … }`
-(`document` is `null` in every other decision). The writer then emits one line,
-`review comment "$RDM_REVIEW_ID" --document '<entry>' --body …`. The value is
-the consumer's own ref, never the finder's text. Core stores which document the
-comment is about and gives it a `plan-item` target linking that document (see
-[`change-reviews.md`](change-reviews.md)).
+empty: the decision is `{ document: <ref>, quote: false, reason: null, … }`
+(`document` is `null` in every other decision). The writer then emits
+`review comment "$RDM_REVIEW_ID" --document '<ref>' --body …`. Core stores
+which document the comment is about and gives it a `plan-item` target linking
+that document (see [`change-reviews.md`](change-reviews.md)).
+
+Core is the authority on whether the document exists. When it refuses the
+`--document` line (no such roadmap, phase, task or plan, or a ref it rejects),
+it has written nothing, and the ladder's fallback stores the same body as an
+ordinary `--anchor-state whole-document` comment, prints a note to stderr and
+carries on; the ladder still exits 0. A refusal that is not about the document
+(the review's state, IO) fails the fallback too and exits 1. The fallback is
+not tallied in `anchorsDegraded=`: the finding never requested an anchor.
 
 Such a finding requests no anchor: `persistRequestsAnchor(finding, target,
 opts)` is false for it, so it is in neither the `requested` nor the `degraded`
@@ -1636,9 +1653,9 @@ build-time drop, and is not a lost anchor. A run whose only
 finding is a document finding prints `anchorsDegraded=none`. A quote the finding carries is not stored: a document
 comment is whole-document, like every other fallback.
 
-A path that names neither one of the consumer's documents nor a usable file at
-the reviewed head — another phase of the roadmap, a typo — is unchanged: it is
-`path-missing`: a lost anchor, stored whole-document and triaged like any other.
+A path of no plan-ref shape that names no usable file at the reviewed head is
+unchanged: it is `path-missing`, a lost anchor, stored whole-document and
+triaged like any other.
 
 The ladder now needs a binary that knows `review comment --document`, the same
 class of dependency as `--on-anchor-failure` and `--anchor-state`; the plugin

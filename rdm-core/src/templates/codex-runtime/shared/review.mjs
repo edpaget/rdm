@@ -810,7 +810,7 @@ function reviewSourceCommand(item, pin, rdmBin, projFlag, opts) {
 //|code|   concern: <ac|correctness|tests|architecture|api-docs|changelog|security>
 //|plan|   concern: <scope|specification|acceptance-criteria|intent-alignment|code-change|confirmation|architectural-fit>
 //|code|   location: <path>:<line>
-//|code|   path: <repo-relative source path with NO line suffix, e.g. path/to/file.ext, never path/to/file.ext:line — required whenever quote is given; for a finding about the item document or the implementation plan itself, that document's ref as the review target names it (or plan/<slug>), with quote omitted>
+//|code|   path: <repo-relative source path with NO line suffix, e.g. path/to/file.ext, never path/to/file.ext:line — required whenever quote is given; for a finding about any plan-repo document (the item document, the implementation plan, the parent roadmap, a sibling phase, another task), that document's ref — roadmap/<slug>, phase/<roadmap>/<stem-or-number>, task/<slug> or plan/<slug> — with quote omitted>
 //|plan|   location: <section/heading or phase stem>
 //|code|   quote: <verbatim excerpt of the reviewed text this finding is about; omit for a whole-document finding>
 //|plan|   start_line / end_line: <the span this finding is about, copied from the line numbers printed beside the document under review (never counted, never from another document); omit both for a whole-document finding>
@@ -822,13 +822,14 @@ function reviewSourceCommand(item, pin, rdmBin, projFlag, opts) {
 //| ```
 // DOCUMENT_FINDING_PATH — the one sentence both code-mode finder prompts carry
 // about a finding that is not about source at all. A code reviewer (mostly
-// `ac`) raises findings about the phase or task document itself — a criterion's
-// wording, a stale sentence — or about the implementation plan. Naming that
-// document's ref as `path` is what lets the persist writer record the finding
-// as a comment about the document (see `persistDocumentFor`) instead of a
-// source anchor that was lost.
+// `ac`) raises findings about plan-repo documents — the phase or task document
+// itself (a criterion's wording, a stale sentence), the implementation plan,
+// the parent roadmap, a sibling phase, another task. Naming that document's
+// ref as `path` is what lets the persist writer record the finding as a
+// comment about the document (see `persistDocumentFor`) instead of a source
+// anchor that was lost.
 const DOCUMENT_FINDING_PATH =
-  'A finding about the item document or the implementation plan itself — its wording, its acceptance criteria, a stale or missing section — rather than about a source file sets `path` to that document\'s ref exactly as the review target names it (or `plan/<slug>` for the plan) and omits `quote`.';
+  'A finding about a plan-repo document rather than a source file — the item document, the implementation plan, the parent roadmap, a sibling phase, another task — its wording, its acceptance criteria, a stale or missing section, sets `path` to that document\'s ref (`roadmap/<slug>`, `phase/<roadmap>/<stem-or-number>`, `task/<slug>` or `plan/<slug>`) and omits `quote`.';
 
 function findPrompt(mode, dim, context) {
   const target = reviewTargetBlock(mode, context);
@@ -2613,43 +2614,83 @@ function persistPhaseRefMatches(a, b) {
   return numbered(pa[2], pb[2]) || numbered(pb[2], pa[2]);
 }
 
+// PERSIST_REF_SEG — one slug segment of a plan-repo ref the persist writer
+// will put on a command line: letters, digits, `_` and `-`, starting with a
+// letter or digit. No `.`, `/`, whitespace or shell metacharacter can appear,
+// so `..`, `plan/foo.md`, `task/a b` and `task/$(x)` never parse as a ref.
+const PERSIST_REF_SEG = '[A-Za-z0-9][A-Za-z0-9_-]*';
+
+// persistPlanDocumentRef(candidate, documents) — the plan-repo document ref
+// `candidate` (already trimmed, `rdm:`- and line-suffix-stripped) has the
+// SHAPE of, rebuilt from the regex captures, or null:
+//   - `roadmap/<seg>`, `task/<seg>`, `plan/<seg>` -> itself;
+//   - `phase/<seg>/<seg>` -> itself;
+//   - a bare `phase-<n>-<seg>` stem or a bare phase number -> `phase/<home>/<it>`,
+//     where `<home>` is the roadmap of the first `phase/<r>/<x>` entry of
+//     `documents` (the reviewed phase). With no such entry (a task review)
+//     a bare stem or number is not routed.
+// Whether the document EXISTS is core's call, not this function's: the writer
+// falls back to a whole-document comment when core refuses the ref. Pure and
+// total: never throws.
+function persistPlanDocumentRef(candidate, documents) {
+  if (typeof candidate !== 'string') return null;
+  const SEG = PERSIST_REF_SEG;
+  let m = new RegExp('^(roadmap|task|plan)/(' + SEG + ')$').exec(candidate);
+  if (m) return m[1] + '/' + m[2];
+  m = new RegExp('^phase/(' + SEG + ')/(' + SEG + ')$').exec(candidate);
+  if (m) return 'phase/' + m[1] + '/' + m[2];
+  m = new RegExp('^(phase-\\d+-' + SEG + '|\\d+)$').exec(candidate);
+  if (m) {
+    const list = Array.isArray(documents) ? documents : [];
+    for (let i = 0; i < list.length; i++) {
+      const home = typeof list[i] === 'string' ? new RegExp('^phase/(' + SEG + ')/' + SEG + '$').exec(list[i]) : null;
+      if (home) return 'phase/' + home[1] + '/' + m[1];
+    }
+  }
+  return null;
+}
+
 // persistDocumentFor(finding, opts) — the plan-repo document a code-mode
-// finding is ABOUT, or null: the `opts.documents` entry its path names.
+// finding is ABOUT, or null.
 //
-// A code reviewer raises findings about the item document itself (a
-// criterion's wording, a stale sentence) and about the implementation plan,
-// and gives that document's ref as the finding's path. That is something the
+// A code reviewer raises findings about plan-repo documents — the item
+// document itself (a criterion's wording, a stale sentence), the
+// implementation plan, the parent roadmap, a sibling phase, another task — and
+// gives that document's ref as the finding's path. That is something the
 // finder said on purpose, not an anchor that failed: a `change/` review anchors
-// only into source files, so the ref can never be a `--path`. The consumer
-// passes the refs it already holds (`opts.documents`: the reviewed item's ref
-// and the plan the change implements); a finding that names one is persisted
-// as a comment ABOUT that document (`review comment --document`).
+// only into source files, so the ref can never be a `--path`. A finding whose
+// path has the SHAPE of a plan-repo ref is persisted as a comment ABOUT that
+// document (`review comment --document`).
 //
 // The candidate is `finding.path` when it is a non-blank string, otherwise
 // `finding.location`: trimmed, a leading `rdm:` dropped, a trailing `:<line>` /
-// `:<a>-<b>` dropped (`stripPathLineSuffix`). It matches an entry when the two
-// are equal, or when both name the same phase by number and by stem
-// (`persistPhaseRefMatches`). The matching ENTRY is returned — the consumer's
-// own ref, never the finder's text — so it is what reaches the command line.
+// `:<a>-<b>` dropped (`stripPathLineSuffix`). `opts.documents` (the reviewed
+// item's ref and the plan the change implements) is CONTEXT, not a gate: when
+// the candidate equals an entry, or names the same phase by number and by stem
+// (`persistPhaseRefMatches`, also tried on a bare stem or number expanded
+// against the home roadmap), that ENTRY is returned, so the consumer's own
+// spelling reaches the command line. Otherwise `persistPlanDocumentRef`
+// recognises the ref by shape and rebuilds it from charset-restricted
+// captures — never the finder's raw text.
 //
-// A path that names neither a document entry nor a usable file is untouched by
-// this: it stays a lost anchor (`path-missing`, systemic), as before.
-//
-// Default-off (no `opts.documents`, no match). Pure and total: never throws.
+// A path of no plan-ref shape is untouched by this: it stays a source anchor
+// (or a lost `path-missing` one), as before. Pure and total: never throws; a
+// non-list `documents`, or a non-string entry, is treated as no context.
 function persistDocumentFor(finding, opts) {
   const documents = opts && Array.isArray(opts.documents) ? opts.documents : [];
-  if (documents.length === 0) return null;
   const f = finding || {};
   const raw = typeof f.path === 'string' && f.path.trim() !== '' ? f.path : f.location;
   if (typeof raw !== 'string') return null;
   const candidate = stripPathLineSuffix(raw.trim().replace(/^rdm:/, ''));
   if (candidate === '') return null;
+  const shaped = persistPlanDocumentRef(candidate, documents);
   for (let i = 0; i < documents.length; i++) {
     const entry = documents[i];
     if (typeof entry !== 'string') continue;
     if (entry === candidate || persistPhaseRefMatches(entry, candidate)) return entry;
+    if (shaped !== null && (entry === shaped || persistPhaseRefMatches(entry, shaped))) return entry;
   }
-  return null;
+  return shaped;
 }
 
 // persistAnchorFor(finding, target, opts) — the SINGLE decision of how one
@@ -2702,10 +2743,10 @@ function persistDocumentFor(finding, opts) {
 // `--line` there), so every change-target decision is exactly what it was
 // before spans existed. `line` is null in every other result.
 //
-// DOCUMENT FINDINGS. On a change target a finding whose path names one of
-// `opts.documents` (`persistDocumentFor`) is asked about FIRST and wins over
+// DOCUMENT FINDINGS. On a change target a finding whose path names a
+// plan-repo document (`persistDocumentFor`) is asked about FIRST and wins over
 // everything else — whether or not it carries a quote, and whether or not the
-// reviewed range is empty. The result then has `document: <entry>` and requests
+// reviewed range is empty. The result then has `document: <ref>` and requests
 // no anchor at all (`quote: false`, `reason: null`): it is a comment about that
 // plan-repo document, not a source anchor, so it is never a build-time drop.
 // `document` is null in every other result.
@@ -2833,7 +2874,7 @@ function persistDegradationClause(result, target, opts) {
 // counterpart to `persistDegradationClause`'s prose: `{ requested, degraded,
 // all }`, where `requested` is how many survivors asked for an anchor
 // (`persistRequestsAnchor` — a `--quote`, or a line span on a plan-repo
-// document target; a finding about one of `opts.documents` asks for none and
+// document target; a finding about a plan-repo document asks for none and
 // is in neither count), `degraded` is how many of those were dropped at build time (the
 // same `persistPreDegradedAnchors` count the clause composes), and `all` is
 // true ONLY when at least one anchor was requested AND every single one
@@ -2983,11 +3024,14 @@ function persistReviewCommands(result, target, cfg, opts) {
     throw new Error('review: opts.follows must be a review id — a non-empty string (got ' + JSON.stringify(o.follows) + ')');
   }
   const follows = typeof o.follows === 'string' ? o.follows.trim() : null;
-  // `opts.documents` — the plan-repo document refs a finding's path may name
-  // (see persistDocumentFor). Each is the CONSUMER's own, already-well-formed
-  // ref and is emitted verbatim (shell-quoted) as a `--document` value, so a
-  // malformed one is refused here rather than at run time: `--document` takes a
-  // roadmap, phase, task or plan, never a `change/` ref.
+  // `opts.documents` — CONTEXT for routing a finding about a plan-repo
+  // document, not the gate on it (see persistDocumentFor): an entry a finding
+  // names supplies the consumer's own spelling, and the first phase entry is
+  // the home roadmap a bare stem or number resolves against. Each is the
+  // CONSUMER's own, already-well-formed ref and may be emitted verbatim
+  // (shell-quoted) as a `--document` value, so a malformed one is refused here
+  // rather than at run time: `--document` takes a roadmap, phase, task or
+  // plan, never a `change/` ref.
   if (o.documents !== undefined && o.documents !== null) {
     const documents = Array.isArray(o.documents) ? o.documents : [null];
     for (let i = 0; i < documents.length; i++) {
@@ -3112,12 +3156,27 @@ function persistReviewCommands(result, target, cfg, opts) {
     let cmd = persistCapture('RDM_PERSIST_BODY', formatCommentBody(f, persistAnchorState(f, target, o))) + '\n';
     if (anchor.document !== null) {
       // DOCUMENT COMMENT (change target only — see persistDocumentFor). The
-      // finding is about a plan-repo document the consumer named, so core
-      // stores which one and gives the comment a `plan-item` target linking
-      // it. It is whole-document on purpose: no anchor is requested, nothing
-      // is tallied, and it is not a lost anchor. The `--document` value is
-      // the consumer's own entry, never the finder's text.
-      cmd += IND + bin + ' review comment "$RDM_REVIEW_ID" --document ' + shellQuote(anchor.document) + ' --body "$RDM_PERSIST_BODY" --no-edit' + proj + ' < /dev/null || exit 1';
+      // finding is about a plan-repo document, so core stores which one and
+      // gives the comment a `plan-item` target linking it. It is
+      // whole-document on purpose: no anchor is requested, nothing is
+      // tallied, and it is not a lost anchor. The `--document` value is a
+      // consumer entry or a ref rebuilt from charset-restricted captures,
+      // never the finder's raw text.
+      //
+      // Core is the authority on whether that document EXISTS. It refuses a
+      // ref naming no document (or a malformed one) before writing anything,
+      // so the same body is then stored as an ordinary whole-document comment
+      // and the ladder carries on: a mistyped ref degrades instead of aborting
+      // the persist. A refusal that is not about the document (draft state,
+      // IO) fails the second command too and still exits 1. The fallback is
+      // not tallied in RDM_PERSIST_RUNTIME_DEGRADED: the finding never
+      // requested an anchor.
+      const docRef = shellQuote(anchor.document);
+      cmd +=
+        IND + bin + ' review comment "$RDM_REVIEW_ID" --document ' + docRef + ' --body "$RDM_PERSIST_BODY" --no-edit' + proj + ' < /dev/null || {\n' +
+        IND + IND + 'echo "review persist: no plan document "' + docRef + '" (core refused --document); stored the finding whole-document" >&2\n' +
+        IND + IND + bin + ' review comment "$RDM_REVIEW_ID" --anchor-state whole-document --body "$RDM_PERSIST_BODY" --no-edit' + proj + ' < /dev/null || exit 1\n' +
+        IND + '}';
     } else if (anchor.line !== null) {
       // LINE-ANCHORED COMMENT (plan-repo document target only — see
       // persistAnchorFor). The `--line` value is built from the normalized
@@ -3245,7 +3304,7 @@ function persistHasQuote(finding) {
 // so none of them can disagree. On a plan-repo document target a valid line
 // span (`findingLineSpan`) or a quote requests one; on a change target only a
 // quote does, because core refuses `--line` there and the writer ignores the
-// span. A finding about one of `opts.documents` (`persistDocumentFor`, change
+// span. A finding about a plan-repo document (`persistDocumentFor`, change
 // target only) requests NO anchor, quote or not: it is a comment about a
 // plan-repo document, so it is in neither the `requested` nor the `degraded`
 // count and is never a lost anchor. Pure and total.

@@ -1655,7 +1655,7 @@ fn persist_document_for_matches_the_consumers_refs() {
         let mut js = Js::open(lib)?;
         let opts = document_opts();
         let numbered = json!({ "documents": ["phase/rm/2"] });
-        let cases: Vec<(Value, Value, Value, &str)> = vec![
+        let mut cases: Vec<(Value, Value, Value, &str)> = vec![
             (
                 json!({ "path": PHASE_DOC }),
                 opts.clone(),
@@ -1695,32 +1695,80 @@ fn persist_document_for_matches_the_consumers_refs() {
             (
                 json!({ "path": "phase/rm/phase-20-later" }),
                 numbered.clone(),
-                Value::Null,
-                "phase-20- is not phase 2",
+                json!("phase/rm/phase-20-later"),
+                "phase-20- is not phase 2: routed by shape, not the entry",
             ),
             (
                 json!({ "path": "phase/rm/22" }),
                 opts.clone(),
-                Value::Null,
-                "another number",
+                json!("phase/rm/22"),
+                "another number is routed by shape",
             ),
             (
                 json!({ "path": "phase/rm/phase-1-clean" }),
                 opts.clone(),
-                Value::Null,
+                json!("phase/rm/phase-1-clean"),
                 "another phase of the same roadmap",
             ),
             (
                 json!({ "path": "phase/other/phase-2-dirty" }),
                 opts.clone(),
-                Value::Null,
+                json!("phase/other/phase-2-dirty"),
                 "the same stem in another roadmap",
             ),
             (
                 json!({ "path": "phase/other/2" }),
                 opts.clone(),
-                Value::Null,
+                json!("phase/other/2"),
                 "the same number in another roadmap",
+            ),
+            (
+                json!({ "path": "roadmap/rm" }),
+                opts.clone(),
+                json!("roadmap/rm"),
+                "the parent roadmap",
+            ),
+            (
+                json!({ "path": "rdm:task/t:4" }),
+                opts.clone(),
+                json!("task/t"),
+                "another task, rdm: and line suffix dropped",
+            ),
+            (
+                json!({ "path": "phase-1-clean" }),
+                opts.clone(),
+                json!("phase/rm/phase-1-clean"),
+                "a bare stem resolves against the reviewed phase's roadmap",
+            ),
+            (
+                json!({ "path": "1" }),
+                opts.clone(),
+                json!("phase/rm/1"),
+                "a bare number resolves against the reviewed phase's roadmap",
+            ),
+            (
+                json!({ "path": "phase-2-dirty" }),
+                opts.clone(),
+                json!(PHASE_DOC),
+                "a bare stem of the reviewed phase returns the entry",
+            ),
+            (
+                json!({ "path": "2" }),
+                opts.clone(),
+                json!(PHASE_DOC),
+                "a bare number of the reviewed phase returns the entry",
+            ),
+            (
+                json!({ "path": "phase-1-clean" }),
+                json!({ "documents": [PLAN_DOC] }),
+                Value::Null,
+                "a bare stem with no phase entry has no home roadmap",
+            ),
+            (
+                json!({ "path": "phase-1-clean" }),
+                json!({}),
+                Value::Null,
+                "a bare stem with no documents has no home roadmap",
             ),
             (
                 json!({ "path": PLAN_DOC }),
@@ -1737,7 +1785,7 @@ fn persist_document_for_matches_the_consumers_refs() {
             (
                 json!({ "path": "plan/another-plan" }),
                 opts.clone(),
-                Value::Null,
+                json!("plan/another-plan"),
                 "another plan",
             ),
             (
@@ -1779,23 +1827,43 @@ fn persist_document_for_matches_the_consumers_refs() {
             (
                 json!({ "path": PHASE_DOC }),
                 json!({ "pathAnchors": true }),
-                Value::Null,
-                "no documents option",
+                json!(PHASE_DOC),
+                "no documents option: routed by shape",
             ),
             (
                 json!({ "path": PHASE_DOC }),
                 json!({ "documents": "phase/rm/phase-2-dirty" }),
-                Value::Null,
+                json!(PHASE_DOC),
                 "documents that is not a list",
             ),
             (
                 json!({ "path": PHASE_DOC }),
                 json!({ "documents": [42, null] }),
-                Value::Null,
+                json!(PHASE_DOC),
                 "non-string entries",
             ),
             (Value::Null, opts.clone(), Value::Null, "no finding at all"),
         ];
+        for hostile in [
+            "task/a/b",
+            "roadmap/",
+            "phase/rm",
+            "task/../x",
+            "task/a b",
+            "task/$(touch x)",
+            "plan/foo.md",
+            "task/a;rm",
+            "src/lib.rs",
+            "notes/x",
+            "-1",
+        ] {
+            cases.push((
+                json!({ "path": hostile }),
+                opts.clone(),
+                Value::Null,
+                "a path of no plan-ref shape",
+            ));
+        }
         for (finding, opts, want, why) in cases {
             check_eq!(
                 js.call("persistDocumentFor", vec![finding.clone(), opts])?,
@@ -1805,7 +1873,7 @@ fn persist_document_for_matches_the_consumers_refs() {
         }
         check_eq!(
             js.call("persistDocumentFor", vec![json!({ "path": PHASE_DOC })])?,
-            Value::Null,
+            json!(PHASE_DOC),
             "no opts at all"
         );
         Ok(())
@@ -1864,14 +1932,14 @@ fn a_document_finding_is_not_a_requested_anchor() {
                 "a document finding requests no source anchor"
             );
         }
-        // Without the option the same finding is an ordinary anchor request.
+        // Without the option the same finding is still about a document.
         check_eq!(
             js.call(
                 "persistRequestsAnchor",
                 vec![about_doc.clone(), target.clone()]
             )?,
-            json!(true),
-            "default-off"
+            json!(false),
+            "routing is by shape, not by the documents option"
         );
         check_eq!(
             js.call(
@@ -1926,45 +1994,6 @@ fn a_document_finding_is_not_a_requested_anchor() {
             js.call("persistDegradedSummary", vec![mixed, target, opts])?,
             json!({ "requested": 1, "degraded": 1, "all": true }),
             "only the real anchor request is counted"
-        );
-        Ok(())
-    });
-}
-
-#[test]
-fn a_document_finding_emits_one_document_comment_naming_the_consumers_ref() {
-    run_real(|lib| {
-        let mut js = Js::open(lib)?;
-        let cfg = json!({ "rdmBin": "/fake/bin/rdm", "project": "demo" });
-        // The finder spells the ref its own way; the ladder passes the
-        // consumer's entry.
-        let survivors = json!([{ "id": "d1", "concern": "ac", "severity": "blocking", "confidence": 90,
-                                 "what_fails": "x", "path": "rdm:phase/rm/2:14", "quote": "- AC1: it works" }]);
-        let cmds = js.call(
-            "persistReviewCommands",
-            vec![
-                json!({ "mode": "code", "outcome": "rework", "survivors": survivors }),
-                json!("change/abc123"),
-                cfg,
-                document_opts(),
-            ],
-        )?;
-        let lines: Vec<String> = cmds
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .flat_map(|c| c.lines().map(str::to_owned).collect::<Vec<_>>())
-            .collect();
-        let comment_lines: Vec<&String> = lines
-            .iter()
-            .filter(|l| l.contains(" review comment "))
-            .collect();
-        check_eq!(comment_lines.len(), 1, "one comment command: {lines:?}");
-        check_eq!(
-            comment_lines[0].trim(),
-            "/fake/bin/rdm review comment \"$RDM_REVIEW_ID\" --document 'phase/rm/phase-2-dirty' --body \"$RDM_PERSIST_BODY\" --no-edit --project demo < /dev/null || exit 1",
-            "the document comment line"
         );
         Ok(())
     });
