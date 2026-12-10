@@ -54,7 +54,7 @@ use std::ops::Range;
 
 use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle};
+use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle, Tag};
 use serde_saphyr::{
     DuplicateKeyPolicy, Localizer, Location, MergeKeyPolicy, MessageFormatter,
     NonFiniteFloatPolicy, Options, SerializerOptions, SnippetMode, Span, UserMessageFormatter,
@@ -532,6 +532,20 @@ pub(crate) struct ReferenceScalar {
     pub(crate) shared: Option<Sharing>,
 }
 
+/// Whether the reader reads a scalar `value`, written in `style` with
+/// `tag`, as null: tagged `!!null`, or untagged, plain, and empty, `~`,
+/// `null`, `Null` or `NULL`. Quoted, or tagged anything else, it reads as
+/// what it says.
+fn reads_as_null(value: &str, style: ScalarStyle, tag: Option<&Tag>) -> bool {
+    match tag {
+        Some(tag) => tag.is_yaml_core_schema_tag("null"),
+        None => {
+            matches!(style, ScalarStyle::Plain)
+                && matches!(value, "" | "~" | "null" | "Null" | "NULL")
+        }
+    }
+}
+
 /// A collection open while [`reference_scalars`] walks the text.
 struct OpenCollection {
     /// The anchor it defines, or `0`.
@@ -555,7 +569,8 @@ struct TopCollection {
 /// between a document's `---` delimiters: the value of a key whose value is
 /// a scalar or an alias, and each scalar or alias item directly in a key
 /// whose value is a list, block or flow. A collection nested in such a list
-/// is passed over.
+/// is passed over, and so is a scalar the reader reads as null (see
+/// [`reads_as_null`]): it names nothing.
 ///
 /// Each place is a byte range of `text` as it was given, so the scalar can
 /// be respelled in the file without touching a byte around it. A scalar
@@ -609,7 +624,7 @@ pub(crate) fn reference_scalars(
                 });
             }
             Event::Scalar(..) | Event::Alias(_) if depth == 0 => return Ok(Vec::new()),
-            Event::Scalar(value, style, anchor, _) => {
+            Event::Scalar(value, style, anchor, tag) => {
                 let value = value.to_string();
                 if anchor != 0 {
                     anchors.insert(anchor, vec![value.clone()]);
@@ -635,7 +650,8 @@ pub(crate) fn reference_scalars(
                     },
                     _ => continue,
                 };
-                if !fields.contains(&field.as_str()) {
+                if !fields.contains(&field.as_str()) || reads_as_null(&value, style, tag.as_deref())
+                {
                     continue;
                 }
                 let Some(at) = place else {
@@ -1532,6 +1548,34 @@ mod tests {
                     Some(Sharing::Alias)
                 ),
                 plain("dependencies", "gamma"),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_passes_over_a_scalar_that_reads_as_null() {
+        let yaml = "phases: null\ndependencies: ~\nimplements:\nsupersedes: Null\nx: NULL\n\
+                    y: !!null z\nlist:\n- ~\n- 'null'\n- \"~\"\n- !!str null\n- a\n";
+        let fields = [
+            "phases",
+            "dependencies",
+            "implements",
+            "supersedes",
+            "x",
+            "y",
+            "list",
+        ];
+        let quoted = |value: &str, source: &str, style| -> Found {
+            ("list".into(), value.into(), source.into(), style, None)
+        };
+        assert_eq!(
+            references(yaml, &fields),
+            vec![
+                // Quoted or tagged as a string, it reads as the string.
+                quoted("null", "'null'", ReferenceStyle::SingleQuoted),
+                quoted("~", "\"~\"", ReferenceStyle::DoubleQuoted),
+                plain("list", "null"),
+                plain("list", "a"),
             ]
         );
     }

@@ -13,7 +13,8 @@
 //! a block scalar keeps its indicator and indentation. The new spelling is
 //! the one rdm writes those fields in, so an entry no link can spell, and
 //! an entry already written as an `rdm:` link, are left alone — which is
-//! also why a second run finds nothing to do.
+//! also why a second run finds nothing to do. Only an entry the parsed
+//! document holds is respelled: a field written as null names nothing.
 //!
 //! A bare entry whose value is read in more than one place is left as
 //! written and reported instead ([`LinkMigration::skipped`]): one that
@@ -307,14 +308,22 @@ fn respelled(path: &RelPath, kind: MigratedKind, content: &str) -> Result<Respel
     let (replacements, skipped) = match kind {
         MigratedKind::Roadmap => {
             let doc: Document<Roadmap> = crate::io::parse_stored(path, content)?;
-            let roadmap = doc.frontmatter.roadmap;
+            let roadmap = doc.frontmatter;
+            let dependencies = roadmap.dependencies.as_deref().unwrap_or_default();
+            // Both fields are lists: only an entry the roadmap holds is
+            // respelled, never a scalar written as the field's whole value.
             replacements(path, content, &["phases", "dependencies"], |found| {
                 let value = &found.value;
-                Some(if found.field == "phases" {
-                    crate::model::phase_entry_on_disk(&roadmap, value)
+                if found.field == "phases" {
+                    roadmap
+                        .phases
+                        .contains(value)
+                        .then(|| crate::model::phase_entry_on_disk(&roadmap.roadmap, value))
                 } else {
-                    crate::model::dependency_entry_on_disk(value)
-                })
+                    dependencies
+                        .contains(value)
+                        .then(|| crate::model::dependency_entry_on_disk(value))
+                }
             })?
         }
         MigratedKind::Plan => {
@@ -867,6 +876,246 @@ dependencies:
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_multi_line_block_entry_is_left_as_written_and_reported() {
+        let roadmap = "---
+project: p
+roadmap: alpha
+title: A
+phases:
+- |
+  phase-1-a
+  more
+- >
+  phase-2-b
+  more
+- rdm:phase/alpha/phase-3-c
+dependencies:
+- rdm:roadmap/beta
+---
+";
+        let plan = BARE_PLAN_MIGRATED.replace(
+            "implements: rdm:phase/alpha/phase-1-a\n",
+            "implements: >-\n  phase/alpha/\n  phase-1-a\n",
+        );
+        let mut store = MemoryStore::with_contents(vec![(ROADMAP, roadmap), (PLAN, plan.as_str())]);
+        let left = vec![
+            (
+                ROADMAP,
+                "phases",
+                "phase-1-a\nmore\n",
+                SkipReason::MultiLineBlock,
+            ),
+            (
+                ROADMAP,
+                "phases",
+                "phase-2-b more\n",
+                SkipReason::MultiLineBlock,
+            ),
+            (
+                PLAN,
+                "implements",
+                "phase/alpha/ phase-1-a",
+                SkipReason::MultiLineBlock,
+            ),
+        ];
+        for _ in 0..2 {
+            let migration = migrate_links(&mut store).unwrap();
+            assert!(migration.is_empty());
+            assert_eq!(skipped(&migration), left);
+            assert!(nothing_staged(&mut store));
+            assert_eq!(read(&store, ROADMAP), roadmap);
+            assert_eq!(read(&store, PLAN), plan);
+        }
+    }
+
+    #[test]
+    fn block_spelled_respells_only_a_one_line_block_it_can_keep_the_layout_of() {
+        // (source, old value, new value, expected)
+        let cases = [
+            // One line, then its line breaks: the line is respelled and the
+            // breaks kept.
+            (
+                "phase-1-a\n\n",
+                "phase-1-a\n",
+                "rdm:phase/alpha/phase-1-a\n",
+                Some("rdm:phase/alpha/phase-1-a\n\n"),
+            ),
+            // More than one line.
+            (
+                "phase-1-a\nmore\n",
+                "phase-1-a\nmore\n",
+                "rdm:phase/alpha/phase-1-a\nmore\n",
+                None,
+            ),
+            // A new value without the line breaks the old one ends in.
+            (
+                "phase-1-a\n",
+                "phase-1-a\n",
+                "rdm:phase/alpha/phase-1-a",
+                None,
+            ),
+            // A new line starting with whitespace would read as
+            // indentation.
+            (
+                "phase-1-a\n",
+                "phase-1-a\n",
+                " rdm:phase/alpha/phase-1-a\n",
+                None,
+            ),
+            // A new line ending in whitespace.
+            (
+                "phase-1-a\n",
+                "phase-1-a\n",
+                "rdm:phase/alpha/phase-1-a \n",
+                None,
+            ),
+        ];
+        for (source, old, new, expected) in cases {
+            assert_eq!(
+                block_spelled(source, old, new).as_deref(),
+                expected,
+                "{source:?} {old:?} -> {new:?}"
+            );
+        }
+    }
+
+    /// Each way a plain YAML scalar is written to read as null.
+    const NULLS: [&str; 5] = ["null", "~", "Null", "NULL", ""];
+
+    /// The frontmatter line of top-level `field` with the plain value
+    /// `value`; `field:` alone when it is empty.
+    fn field_line(field: &str, value: &str) -> String {
+        if value.is_empty() {
+            format!("{field}:\n")
+        } else {
+            format!("{field}: {value}\n")
+        }
+    }
+
+    /// Migrates a store holding only `content` at `path`, and checks the
+    /// migration left it byte for byte, reported nothing and staged nothing.
+    fn assert_left_alone(path: &str, content: &str) {
+        let mut store = MemoryStore::with_contents(vec![(path, content)]);
+        let migration = migrate_links(&mut store).unwrap();
+        assert!(migration.is_empty(), "{content}");
+        assert_eq!(migration.documents, Vec::new(), "{content}");
+        assert_eq!(migration.skipped, Vec::new(), "{content}");
+        assert!(nothing_staged(&mut store), "{content}");
+        assert_eq!(read(&store, path), content);
+    }
+
+    #[test]
+    fn a_null_roadmap_dependencies_is_left_as_written_and_not_reported() {
+        for null in NULLS {
+            let roadmap = format!(
+                "---\nproject: p\nroadmap: alpha\ntitle: A\nphases:\n- rdm:phase/alpha/phase-1-a\n{}---\n",
+                field_line("dependencies", null)
+            );
+            assert_left_alone(ROADMAP, &roadmap);
+            let read_back = Document::<Roadmap>::parse(&roadmap)
+                .unwrap_or_else(|err| panic!("{err}\n{roadmap}"));
+            assert_eq!(read_back.frontmatter.dependencies, None);
+        }
+    }
+
+    #[test]
+    fn a_null_roadmap_phases_fails_the_migration_as_any_unreadable_roadmap_does() {
+        // `phases` is required to be a list, so the roadmap never loaded:
+        // the migration names it and leaves it, like any document that
+        // does not parse.
+        for null in NULLS {
+            let roadmap = format!(
+                "---\nproject: p\nroadmap: alpha\ntitle: A\n{}dependencies:\n- rdm:roadmap/beta\n---\n",
+                field_line("phases", null)
+            );
+            assert!(Document::<Roadmap>::parse(&roadmap).is_err(), "{roadmap}");
+            let mut store = MemoryStore::with_contents(vec![(ROADMAP, roadmap.as_str())]);
+            let err = migrate_links(&mut store).unwrap_err();
+            assert!(matches!(err, Error::FrontmatterParse(_)), "{err:?}");
+            assert!(err.to_string().contains(ROADMAP), "{err}");
+            assert!(nothing_staged(&mut store));
+            assert_eq!(read(&store, ROADMAP), roadmap);
+        }
+    }
+
+    #[test]
+    fn a_roadmap_dependencies_aliasing_a_null_is_left_and_not_reported() {
+        // The alias reads as `~`, but the roadmap holds no such dependency:
+        // the field is null, not a list.
+        let roadmap = "---\nproject: p\nroadmap: alpha\ntitle: A\nx_none: &n ~\nphases:\n- rdm:phase/alpha/phase-1-a\ndependencies: *n\n---\n";
+        assert_left_alone(ROADMAP, roadmap);
+        let read_back = Document::<Roadmap>::parse(roadmap).unwrap();
+        assert_eq!(read_back.frontmatter.dependencies, None);
+    }
+
+    #[test]
+    fn a_null_roadmap_reference_field_stays_null_when_the_other_is_respelled() {
+        for null in NULLS {
+            let roadmap = format!(
+                "---\nproject: p\nroadmap: alpha\ntitle: A\nphases:\n- phase-1-a\n{}---\n",
+                field_line("dependencies", null)
+            );
+            let (store, migration) = migrated(vec![(ROADMAP, &roadmap)]);
+            let respelled = read(&store, ROADMAP);
+            assert_eq!(
+                respelled,
+                roadmap.replace("- phase-1-a", "- rdm:phase/alpha/phase-1-a")
+            );
+            assert_eq!(migration.documents[0].fields, vec!["phases"]);
+            assert_eq!(migration.skipped, Vec::new());
+            Document::<Roadmap>::parse(&respelled)
+                .unwrap_or_else(|err| panic!("{err}\n{respelled}"));
+        }
+    }
+
+    #[test]
+    fn a_null_plan_supersedes_or_review_implements_is_left_as_written() {
+        for null in NULLS {
+            let plan = BARE_PLAN_MIGRATED.replace(
+                "supersedes: 'rdm:plan/p0'\n",
+                &field_line("supersedes", null),
+            );
+            assert_left_alone(PLAN, &plan);
+            assert_eq!(
+                Document::<Plan>::parse(&plan)
+                    .unwrap()
+                    .frontmatter
+                    .supersedes,
+                None
+            );
+            let review =
+                BARE_REVIEW.replace("implements: plan/p1\n", &field_line("implements", null));
+            assert_left_alone(REVIEW, &review);
+            assert_eq!(
+                Document::<Review>::parse(&review)
+                    .unwrap()
+                    .frontmatter
+                    .implements,
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn a_null_plan_implements_fails_the_migration_as_any_unreadable_plan_does() {
+        // A plan must implement something, so it never loaded: the
+        // migration names it and leaves it.
+        for null in NULLS {
+            let plan = BARE_PLAN_MIGRATED.replace(
+                "implements: rdm:phase/alpha/phase-1-a\n",
+                &field_line("implements", null),
+            );
+            assert!(Document::<Plan>::parse(&plan).is_err(), "{plan}");
+            let mut store = MemoryStore::with_contents(vec![(PLAN, plan.as_str())]);
+            let err = migrate_links(&mut store).unwrap_err();
+            assert!(matches!(err, Error::FrontmatterParse(_)), "{err:?}");
+            assert!(err.to_string().contains(PLAN), "{err}");
+            assert!(nothing_staged(&mut store));
+            assert_eq!(read(&store, PLAN), plan);
+        }
     }
 
     #[test]

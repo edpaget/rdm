@@ -513,19 +513,26 @@ fn migrate_links_dry_run_reports_and_stages_nothing() {
 #[test]
 fn migrate_links_reports_the_references_it_leaves_as_written() {
     let repo = Repo::bare();
-    // Respelling gamma's anchored `phases` would change `x_mirror` through
-    // the alias, so it is left, in every run, and reported.
+    // Respelling gamma's anchored `phases` would change `x_mirror` and
+    // `dependencies` through the aliases, so both are left, in every run,
+    // and reported; so is old's entry written as a multi-line block scalar.
     let gamma = GAMMA_ROADMAP.replace(
         "phases:\n- phase-1-g\n",
-        "phases: &ps\n- phase-1-g\nx_mirror: *ps\n",
+        "phases: &ps\n- phase-1-g\nx_mirror: *ps\ndependencies: *ps\n",
     );
     repo.write(GAMMA, &gamma);
-    repo.git_commit_all("anchored gamma");
+    let multi_line = "- |\n  phase-2-two\n  lines\n";
+    let archived =
+        ARCHIVED_ROADMAP.replace("- phase-1-done\n", &format!("- phase-1-done\n{multi_line}"));
+    repo.write(ARCHIVED, &archived);
+    repo.git_commit_all("anchored gamma, multi-line old");
     let floor = links_floor();
     let left = |verb: &str| {
         format!(
-            "{verb} 1 bare reference(s) as written:\n  \
-             {GAMMA} phases: \"phase-1-g\" (anchored — edit by hand)\n"
+            "{verb} 3 bare reference(s) as written:\n  \
+             {GAMMA} phases: \"phase-1-g\" (anchored — edit by hand)\n  \
+             {GAMMA} dependencies: \"phase-1-g\" (aliased — edit by hand)\n  \
+             {ARCHIVED} phases: \"phase-2-two\\nlines\\n\" (multi-line block scalar — edit by hand)\n"
         )
     };
     let rewritten = format!(
@@ -548,15 +555,35 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
             .unwrap();
     assert_eq!(
         report["skipped"],
-        json!([{
-            "path": GAMMA,
-            "project": "other",
-            "kind": "roadmap",
-            "id": "gamma",
-            "field": "phases",
-            "value": "phase-1-g",
-            "reason": "anchored",
-        }])
+        json!([
+            {
+                "path": GAMMA,
+                "project": "other",
+                "kind": "roadmap",
+                "id": "gamma",
+                "field": "phases",
+                "value": "phase-1-g",
+                "reason": "anchored",
+            },
+            {
+                "path": GAMMA,
+                "project": "other",
+                "kind": "roadmap",
+                "id": "gamma",
+                "field": "dependencies",
+                "value": "phase-1-g",
+                "reason": "alias",
+            },
+            {
+                "path": ARCHIVED,
+                "project": "test",
+                "kind": "roadmap",
+                "id": "old",
+                "field": "phases",
+                "value": "phase-2-two\nlines\n",
+                "reason": "multi-line-block",
+            },
+        ])
     );
 
     assert_eq!(
@@ -568,6 +595,11 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
         )
     );
     assert_eq!(repo.read(GAMMA), gamma);
+    assert!(
+        repo.read(ARCHIVED).contains(multi_line),
+        "{}",
+        repo.read(ARCHIVED)
+    );
     repo.ok(&["commit", "-m", "migrate"]);
 
     let report: Value =
@@ -575,6 +607,55 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
     assert_eq!(report["documents"], json!([]));
     assert_eq!(report["skipped"][0]["value"], "phase-1-g");
     assert_eq!(repo.staged(), Vec::<String>::new());
+}
+
+#[test]
+fn migrate_links_leaves_null_reference_fields_as_written() {
+    let repo = Repo::new();
+    let nulls = [("n1", "null"), ("n2", "~"), ("n3", "Null"), ("n4", "")];
+    for (slug, null) in nulls {
+        let dependencies = if null.is_empty() {
+            "dependencies:\n".to_string()
+        } else {
+            format!("dependencies: {null}\n")
+        };
+        repo.write(
+            &format!("projects/test/roadmaps/{slug}/roadmap.md"),
+            &format!(
+                "---\nproject: test\nroadmap: {slug}\ntitle: {slug}\nphases: []\n{dependencies}---\n\nNull.\n"
+            ),
+        );
+    }
+    repo.write(
+        PLAN,
+        &BARE_PLAN.replace(
+            "implements: phase/gamma/phase-1-g\n",
+            "implements: rdm:phase/gamma/phase-1-g\nsupersedes: ~\n",
+        ),
+    );
+    repo.write(
+        REVIEW,
+        &BARE_REVIEW.replace("implements: plan/p1\n", "implements:\n"),
+    );
+    repo.git_commit_all("null references");
+    let before = repo.snapshot();
+
+    for args in [
+        &["migrate", "links", "--dry-run"][..],
+        &["migrate", "links"][..],
+    ] {
+        assert_eq!(repo.ok(args), "No bare references to migrate.\n");
+    }
+    let report: Value =
+        serde_json::from_str(&repo.ok(&["migrate", "links", "--format", "json"])).unwrap();
+    assert_eq!(report["documents"], json!([]));
+    assert_eq!(report["skipped"], json!([]));
+
+    assert_eq!(repo.snapshot(), before);
+    assert_eq!(repo.staged(), Vec::<String>::new());
+    for (slug, _) in nulls {
+        repo.ok(&["roadmap", "show", slug, "--project", "test"]);
+    }
 }
 
 #[test]
