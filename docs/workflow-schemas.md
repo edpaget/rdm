@@ -1605,8 +1605,7 @@ a missing acceptance section, a stale sentence — and about the implementation
 plan. The finder gives that document's ref as the finding's `path`. A `change/`
 review anchors only into source files, so the ref can never be a `--path`; it
 used to be refused as "does not exist at `<sha>`", stored whole-document as
-`path-missing`, counted as a lost anchor, and — `path-missing` being systemic —
-it raised `anchorsParkRequired=yes`.
+`path-missing` and counted as a lost anchor.
 
 It is now treated as something the finder said on purpose. The consumer passes
 the refs it already holds as `opts.documents` (`rdm-wf-review-refute-fix.js`
@@ -1633,14 +1632,13 @@ comment is about and gives it a `plan-item` target linking that document (see
 Such a finding requests no anchor: `persistRequestsAnchor(finding, target,
 opts)` is false for it, so it is in neither the `requested` nor the `degraded`
 count of `persistDegradedSummary` / `persistDegradationClause`, is not a
-build-time drop, and cannot seed `RDM_PERSIST_PARK_REQUIRED`. A run whose only
-finding is a document finding prints `anchorsDegraded=none` and
-`anchorsParkRequired=no`. A quote the finding carries is not stored: a document
+build-time drop, and is not a lost anchor. A run whose only
+finding is a document finding prints `anchorsDegraded=none`. A quote the finding carries is not stored: a document
 comment is whole-document, like every other fallback.
 
 A path that names neither one of the consumer's documents nor a usable file at
 the reviewed head — another phase of the roadmap, a typo — is unchanged: it is
-`path-missing`, systemic, and parks.
+`path-missing`: a lost anchor, stored whole-document and triaged like any other.
 
 The ladder now needs a binary that knows `review comment --document`, the same
 class of dependency as `--on-anchor-failure` and `--anchor-state`; the plugin
@@ -1707,10 +1705,9 @@ value is built from the normalized safe integers, so no finder text reaches the
 command line, and rdm captures the snippet from the document at the review's
 `created_commit`. A span past the end of the body is refused as
 `line-out-of-range`, which core stores whole-document and reports on the one
-JSON line; the ladder tallies and park-classifies it with the SAME emitter
+JSON line; the ladder tallies it with the SAME emitter
 (`persistFallbackComment`) the path-anchored line uses, so it counts in
-`anchorsDegraded=` and, because `line-out-of-range` is not benign, sets
-`anchorsParkRequired=yes`.
+`anchorsDegraded=` like any other lost anchor and never parks.
 
 For a change-target, path-anchored comment (`anchor.path !== null` —
 `persistAnchorFor` already validated the path at build time), the ladder emits
@@ -1847,87 +1844,42 @@ unchanged, is not counted (its stored state is `whole-document`), and still has
 to be resolved like any other comment before `--state addressed`.
 `parseCommentHeader` reads it as unheadered.
 
-**The anchor-degraded park signal (AC1), keyed on CAUSE, not on the raw
-`anchorsDegraded` tally (phase-46: anchor-degraded-park-by-cause).** A
-degraded anchor is not, by itself, a park signal: a "you missed an edit
-here" finding necessarily quotes a line the diff did not change, and a "you
-missed editing this file entirely" finding names a real, in-range file the
-diff never modifies at all — both are `Error::QuoteOutsideChangedHunks`
-(`anchor_state: outside-hunk`), `rdm review comment --path` correctly refuses
-either anchor, and the ladder's fall-back mode stores it whole-document with
-the file it meant in `intended_path`, nothing lost — `anchorsDegraded=all` or `partial` in
-that case describes a LOSSLESS fallback, not a problem. `anchorsDegraded`
-could not previously distinguish those benign cases from a systemic one (a
-path that does not exist at the reviewed head at all, a quote absent from
-the document entirely, or an ambiguous quote), so the dispatch skill's park
-rule used to fire on both alike.
+**Lost anchors are informational.** `anchorsDegraded=<all|partial|none>`
+counts every lost anchor, build-time and run-time alike, and is informational
+only. The ladder emits no park signal, and the review-refute-fix gate ladder
+does not refuse `reviewed` on lost anchors: whatever a comment's
+`anchor_state` (`quote-not-found`, `ambiguous`, `occurrence-out-of-range`,
+`path-missing`, `path-not-a-file`, `path-not-linkable`, `outside-hunk`,
+`start-fallback`, `line-out-of-range`, or a value this build does not know),
+and whatever the finding's severity, the comment is stored whole-document and
+the review is submitted. The record is the comment's stored `anchor_state` (and
+`intended_path`, when the file it meant is known) and `rdm review show`'s
+`anchors_degraded`; the dispatch's step-13 triage handles each such comment — a
+SOURCE comment when it has an `intended_path`, otherwise under the
+degraded-anchor rule, whose reply names the `anchor_state`. Whether a finding
+gates is decided by the outcome (`hasBlocking` and the AC table, which never
+look at anchors), so a `blocking` finding with a lost anchor still yields
+`rework` and verdict `request-changes`. The ladder prints exactly two result
+lines: `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`.
 
-A second, narrower line — `anchorsParkRequired=<yes|no>` — is what a caller
-should actually key a park decision on. It follows ONE rule: **the ladder
-prints `anchorsParkRequired=yes` if and only if at least one requested
-anchor was lost for a reason not in `ANCHOR_REASONS_BENIGN`** (today
-`['outside-hunk']`). Build-time drops and run-time refusals are classified by
-the same set, and severity is not consulted. A finding about one of the
-consumer's plan-repo documents (`opts.documents`) requested no anchor, so it is
-never part of this decision.
-
-- Reasons that park: `path-missing` (a path absent at the reviewed head, or
-  no derivable path at build time), `path-not-a-file`, `path-not-linkable`,
-  `quote-not-found`, `ambiguous`, `occurrence-out-of-range`,
-  `head-not-in-source`, `start-fallback`, `line-out-of-range`, and any value
-  this build does not know.
-- Reasons that never park: `outside-hunk`, at any severity — a run-time
-  refusal of a quote on an untouched line or in an untouched file, or the
-  build-time empty-range drop (`noCode`).
-
-Why: an `outside-hunk` finding loses nothing — it lands whole-document with
-its `intended_path` and a file-level `target` — and whether it gates is
-decided by the outcome (`hasBlocking` and the AC table, which never look at
-anchors), not by its anchor. A `blocking` outside-hunk finding therefore still
-yields `rework` and verdict `request-changes`. A run-time refusal is
-classified by the `anchor_state` VALUE core reported for it in
-`--on-anchor-failure whole-document`'s JSON line. `ANCHOR_REASONS_BENIGN` and
-the pure helper `isAnchorReasonBenign(reason)` are the single definition of
-this check.
-
-The classification is by enum value, never by the refusal's prose. A refusal
-message can echo the finder's own caller-controlled `--quote` or `--path`
-(`QuoteNotFound` prints the quote), so matching message text needed carefully
-anchored patterns to stay unspoofable. The JSON line never carries that text —
-the refusal goes to stderr — and every caller-supplied string in it is
-JSON-escaped, so no quote or path can forge the `"anchor_state"` key the
-ladder reads.
-
-A survivor refused only because its quote sits on an untouched line in an
-otherwise-touched file, OR because it names a real, in-range file the diff
-never modifies at all, still contributes to
-`anchorsDegraded` (the volume stays visible) but NOT to
-`anchorsParkRequired`. Both are the SAME error variant
-(`Error::QuoteOutsideChangedHunks`, just its two different `nearest` arms —
-raised by `derive_file_quote` in `rdm-core/src/change.rs`, called from
-`derive_change_anchor`), and both are equally legitimate findings: "you
-missed an edit here" and "you missed editing this file entirely" are the
-same class of comment, and neither loses anything by landing
-whole-document.
+**`head-not-in-source` is a persist failure.** It means the source repository
+does not contain the reviewed head — an infrastructure fault, not bookkeeping.
+When core reports it for any comment, the ladder echoes a message naming it to
+stderr and exits non-zero, before `review submit` and `rdm commit`: the draft is
+never submitted or committed (the started draft and that comment stay staged in
+the session's changeset; the ladder never runs `rdm discard`), and the caller
+treats it like any other persist failure.
 
 Mechanically: a per-finding `mktemp` scratch file
 (`RDM_PERSIST_COMMENT_JSON`, same hygiene as `RDM_PERSIST_START_JSON` —
 created with `mktemp`, `|| exit 1`, removed after use, including on the
-failure path) captures the path-anchored `review comment` line's JSON line;
-`sed` reads its `anchor_state` into `RDM_PERSIST_ANCHOR_REASON`. When that is
-non-empty the comment is counted into `RDM_PERSIST_RUNTIME_DEGRADED` and then
-bumps the running `RDM_PERSIST_PARK_REQUIRED` counter through `case
-"$RDM_PERSIST_ANCHOR_REASON" in outside-hunk) : ;; *)
-RDM_PERSIST_PARK_REQUIRED=... ;; esac`, whose pattern is `ANCHOR_REASONS_BENIGN` joined with `|` — the exact
-same array `isAnchorReasonBenign` tests, so the JS helper and the emitted shell
-cannot silently diverge. `RDM_PERSIST_PARK_REQUIRED` is seeded, before the
-survivor loop runs, from whether any build-time drop carries a non-benign
-reason. Once the loop
-finishes, the ladder buckets the counter into
-`RDM_PERSIST_ANCHORS_PARK_REQUIRED=yes` (`-gt 0`) or `=no`, and prints it as
-the trailing `anchorsParkRequired=<yes|no>` line — immediately after the
-existing `anchorsDegraded=<all|partial|none>` line, which keeps printing
-exactly as before.
+failure path) captures the anchored `review comment` line's JSON line; `sed`
+reads its `anchor_state` into `RDM_PERSIST_ANCHOR_REASON`. When that is
+non-empty the comment is counted into `RDM_PERSIST_RUNTIME_DEGRADED`, and the
+`head-not-in-source` check runs. The reason is read by enum value, never from
+the refusal's prose: the refusal text (which can echo the finder's quote) goes
+to stderr, and every caller-supplied string in the JSON line is JSON-escaped,
+so no quote or path can forge the `"anchor_state"` key the ladder reads.
 
 A build-time drop and a whole-document-by-design finding are recorded
 directly: `review comment --anchor-state <reason> [--intended-path <path>]`
@@ -1941,64 +1893,12 @@ core's to name.
 `rdm-wf-review-refute-fix.js`'s standalone code-review path (the driver
 region, not the stamped block) ALSO attaches `persistDegradedSummary`'s
 `{ requested, degraded, all }` object as `result.persistDegraded`, alongside
-`persistCommands` / `persistScript` — but this is a BUILD-TIME PREVIEW ONLY,
-computed before the ladder has run, and it can under-report a run whose
-anchors degraded (or whose park requirement) is decided at run time. **A
-caller MUST key its park decision off the ladder's own printed
-`anchorsParkRequired=` line — never off `anchorsDegraded` alone, and never
-off `result.persistDegraded`.**
-
-Neither the build-time preview nor either of the ladder's own printed lines
-touches `classifyOutcome`/`outcome` — the same recorded design decision
-applies. **The caller is responsible for acting on the printed line.**
-`.claude/skills/rdm-dispatch-phase/SKILL.md` (and the shipped
-`rdm-core/src/templates/skill-dispatch-phase-cli.md`) run the persist ladder,
-capture its output, and PARK `blocked` when its last line reads
-`anchorsParkRequired=yes`, even though the ladder itself exited 0 — a review
-whose anchors were lost for a systemic cause should not be reported as
-ordinary successful persistence. `anchorsParkRequired=no` is not a park, regardless of what
-`anchorsDegraded` reads; it proceeds normally, with the degradation already
-visible as the review's `anchors_degraded` count (see above) and each comment's
-stored `anchor_state`.
-
-**The engine's own headless `gate: true` path reads the same signal, through
-an environment variable.** `persistCommands`/`persistScript` and
-`gateCommands`/`gateScript` are two SEPARATE shell sessions the orchestrator
-pastes in turn, so the gate script — built before the persist ladder has ever
-run — cannot see a JS-side value for the run-time result. Instead, when both
-`persist` and `gate` are requested together and the outcome maps to
-`reviewed`, the emitted `gateScript` opens with a guard reading the
-`RDM_PERSIST_ANCHORS_PARK_REQUIRED` environment variable (defaulting to `no`
-when unset): when it reads `yes`, the gate script refuses to write `reviewed`
-and exits nonzero with an actionable message instead, rather than writing the
-status. A caller running both ladders is responsible for threading the value
-through — setting `RDM_PERSIST_ANCHORS_PARK_REQUIRED` from the persist
-ladder's own printed `anchorsParkRequired=<value>` line before running the
-gate script. No shipped consumer currently passes `gate: true` (both
-`rdm-dispatch-phase` and `rdm-review` always pass `gate: false` and own their
-own status write), so this is a completeness fix for the documented
-capability rather than a change in any current caller's behavior. (The
-variable was previously named `RDM_PERSIST_ANCHORS_DEGRADED` and keyed on
-`= "all"`; phase-46 renamed and rekeyed it to match the new cause-based
-signal.)
-
-**The gate lines themselves are single-sourced** (arch-1): the guard shell
-lines above are `persistDegradationGateLines()`, a function in
-`lib/review.mjs`'s stamped block — not hand-written in any driver region. It returns the exact
-`if [ "${RDM_PERSIST_ANCHORS_PARK_REQUIRED:-no}" = "yes" ]; then … fi` text as
-a single string; a caller building a status-write ladder (today, only
-`rdm-wf-review-refute-fix.js`'s `gateCommands` builder) pushes it verbatim.
-Because it lives in the stamped block, `scripts/gen-workflow-review.sh`
-copies it into every consumer along with the rest of the review pipeline, so
-the RULE — not just its effect — has exactly one definition, rather than a
-hand-copied `if`/`echo`/`exit` block per consumer. The dispatch-phase skill
-(`.claude/skills/rdm-dispatch-phase/SKILL.md` and the shipped
-`rdm-core/src/templates/skill-dispatch-phase-cli.md`) is prose, not code, so
-it cannot call the function directly; its two copies instead carry the
-IDENTICAL paragraph describing the rule, kept in sync by hand rather than by
-a generator (dispatch-phase is not a `scripts/gen-skill-review.sh` consumer —
-that script only renders `skill-review-cli.md` and `skill-plan-review-cli.md`
-from `lib/review.mjs`'s `//|` spec prose).
+`persistCommands` / `persistScript` — a BUILD-TIME PREVIEW ONLY, computed
+before the ladder has run, which can under-report a run whose anchors degraded
+at run time. Neither it nor the ladder's printed `anchorsDegraded=` line is a
+park signal, and neither touches `classifyOutcome`/`outcome`. The engine's
+headless `gate: true` ladder is `cd`, the `needs-review` write, the final
+status write, then the read-back — no anchor guard.
 
 **Verdict mapping** (`PERSIST_VERDICT` / `persistVerdictFor`, which THROWS on an
 unrecognized outcome rather than defaulting to `comment`):
@@ -2038,9 +1938,9 @@ incomplete-evidence escalation (`failure` suppresses the ladder).
 returns the ordered command list as DATA; the engines hand it back on their
 result (`persistCommands`, plus a newline-joined `persistScript`) and the
 ORCHESTRATOR pastes it into one Bash session and reports the exit status. The
-ladder prints `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`, then
-`anchorsParkRequired=<yes|no>` on success — see "The all-anchors-degraded
-signal" and "The anchor-degraded park signal" above.
+ladder prints `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>` on
+success — see "Lost anchors are informational" above — and exits non-zero on
+`head-not-in-source`.
 
 There is consequently **no persist acknowledgement**, and the machinery that
 existed to read one is gone: `PERSIST_ACK_SCHEMA`,

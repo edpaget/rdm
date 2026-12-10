@@ -1435,10 +1435,6 @@ fn refused_line_anchor_lands_whole_document_and_is_counted() {
             stdout.lines().any(|l| l == "anchorsDegraded=all"),
             "the lost anchor is counted: {stdout}"
         );
-        check!(
-            stdout.lines().any(|l| l == "anchorsParkRequired=yes"),
-            "and line-out-of-range is not benign: {stdout}"
-        );
         let id = review_id(&out).ok_or_else(|| Failure::Check(format!("no reviewId: {stdout}")))?;
         let review = repo.review(PROJECT, &id)?;
         let cs = comments(&review);
@@ -1464,6 +1460,11 @@ fn refused_line_anchor_lands_whole_document_and_is_counted() {
             finding["anchor_state"],
             json!("line-out-of-range"),
             "with core's reason"
+        );
+        check_eq!(
+            review["state"],
+            json!("submitted"),
+            "a lost line anchor never stops the review being submitted"
         );
         check!(
             !cs.iter().any(|c| c["body"]
@@ -1964,10 +1965,6 @@ fn a_document_finding_emits_one_document_comment_naming_the_consumers_ref() {
             comment_lines[0].trim(),
             "/fake/bin/rdm review comment \"$RDM_REVIEW_ID\" --document 'phase/rm/phase-2-dirty' --body \"$RDM_PERSIST_BODY\" --no-edit --project demo < /dev/null || exit 1",
             "the document comment line"
-        );
-        check!(
-            lines.iter().any(|l| l == "RDM_PERSIST_PARK_REQUIRED=0"),
-            "a document finding never seeds a park: {lines:?}"
         );
         Ok(())
     });

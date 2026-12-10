@@ -727,44 +727,27 @@ one Bash call, and report the exit status:
 <paste result.persistScript verbatim>
 ```
 
-It prints `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`, then `anchorsParkRequired=<yes|no>`
-on success — append the id to `reviewIds`. A path-anchored comment (one carrying both `--path` and
-`--quote`) that the real binary refuses at run time is handled **mechanically, by the ladder itself**:
-it lands whole-document with its reason recorded in the comment's stored `anchor_state` (and the file it
-meant in `intended_path`); the body header keeps the requested anchor; and it is counted into the printed
+It prints `reviewId=<id>`, then `anchorsDegraded=<all|partial|none>`, on success — append the id to
+`reviewIds`. A path-anchored comment (one carrying both `--path` and `--quote`) that the real binary
+refuses at run time is handled **mechanically, by the ladder itself**, with no exception: it lands
+whole-document with its reason recorded in the comment's stored `anchor_state` (and the file it meant
+in `intended_path`); the body header keeps the requested anchor; and it is counted into the printed
 `anchorsDegraded=` line. There is nothing for you to re-run by hand for that case. If `review start`
 itself is refused, **park** — never invent a different target. A nonzero exit anywhere else is a park.
 
 A finding whose path is the item's own ref or the plan's ref is recorded as a **document comment**
 (`review comment --document <ref>`): it is about that plan-repo document, not about a source file. It
-is not counted in `anchorsDegraded=` and never raises `anchorsParkRequired=yes`. A `rework` with no
+is not counted in `anchorsDegraded=`. A `rework` with no
 surviving finding carries **one** comment naming what gated — the unmet acceptance criterion, or the
 evidence gap — so a `request-changes` review always has something to resolve.
 
-**Check the ladder's own printed `anchorsParkRequired=<yes|no>` line before treating the run as
-ordinary persistence** — not `anchorsDegraded`, and not `result.persistDegraded` (a build-time-only
-preview that can under-report a run whose anchors degraded at run time). When `anchorsParkRequired=yes`
-— an anchor was lost for a systemic cause (any reason other than `outside-hunk`), whatever the
-finding's severity — **park** `blocked` with `[code] a comment anchor was lost for a systemic cause;
-see \`anchors_degraded\` in \`review show\` and each comment's \`anchor_state\``, even though the
-ladder itself exited 0. The number of lost anchors is a fact about the review, not a comment on it:
-`review show` reports it as `anchors_degraded`, so the review never reads as clean persistence merely
-because `outcome`/`classifyOutcome` stay independent of anchor plumbing (see
-`docs/workflow-schemas.md` § "Persisting a review"), and there is nothing extra to resolve before the
-review can close. Checking `anchorsParkRequired` is a **separate step you take yourself** after
-running the ladder — the write it gates has already happened by the time you read it.
-
-**Benign vs. systemic, for a run-time refusal of a `--path`+`--quote` line:** a quote sitting on a
-line the diff did not touch, or naming a real, in-range file the diff never modifies at all, is
-BENIGN — "you missed an edit here" (or "you missed editing this file entirely") is as legitimate a
-finding as one about a touched line, and the ladder's whole-document fallback loses nothing. A path
-that does not exist at the reviewed head at all, a quote that does not exist anywhere in the document,
-or an ambiguous quote (occurs more than once) is SYSTEMIC — the finder was probably not looking at the
-right code. `anchorsDegraded` stays purely informational — the total whole-document-fallback volume,
-worth noting in a reply, but never a park signal by itself, including at `partial`. A finding refused
-only as `outside-hunk`, at any severity, reads `anchorsParkRequired=no`. It lands whole-document with
-its `intended_path` and a file-level `target`, gates like any other finding (a `blocking` one still
-yields `rework`), and goes to ordinary triage as a SOURCE comment (step 13).
+**A lost anchor never parks**, whatever its `anchor_state` or the finding's severity.
+`anchorsDegraded=` is informational — the number of lost anchors is a fact about the review, which
+`review show` also reports as `anchors_degraded`. Each such comment goes to step-13 triage: a SOURCE
+comment when it has an `intended_path`, otherwise under the degraded-anchor rule. `hasBlocking` alone
+decides whether it gates, so a `blocking` finding with a lost anchor still yields `rework`. The one
+exception is `head-not-in-source` — the source repository does not hold the reviewed head — which makes
+the ladder exit non-zero before `review submit`; handle it as any other non-zero persist exit.
 
 `gate: false` keeps the status write here, in step 15, where the refusal can be surfaced.
 
@@ -794,8 +777,8 @@ Read the returned object and obey it:
   incomplete'` — is a **park**. **You
   MUST NOT** write `reviewed` on it.
 - The outcome is classified **before** the persist ladder is even built, and nothing recomposes it
-  afterwards. An anchor that would not land is not a verdict: the ladder stores it whole-document, and
-  only `anchorsParkRequired=yes` parks (see the persist block above).
+  afterwards. An anchor that would not land is not a verdict: the ladder stores it whole-document,
+  and it is triaged in step 13, never parked (see the persist block above).
 
 ### 13. Triage — ONE procedure, whatever the review's origin
 
@@ -883,7 +866,9 @@ Per comment, run this numbered checklist:
      whole-document feedback and its reply MUST state that the anchor did not resolve; read the
      reviewed-side body with `--at <created_commit>` before deciding. A comment authored
      deliberately with **no** `--quote` carries no anchor at all: that is a valid whole-document
-     comment, **not** degradation, and MUST NOT be reported as anchor loss.
+     comment, **not** degradation, and MUST NOT be reported as anchor loss. A whole-document comment
+     whose stored `anchor_state` records a lost anchor (and that has no `intended_path`) is handled
+     here too: its reply MUST name that `anchor_state`.
 3. **Resolve**, with a reply on **both** branches:
    ```bash
    <rdmBin> review update <id> --comment <n> --status addressed --applied-commit <sha> --reply "…"<proj-flag>
@@ -1040,7 +1025,7 @@ unit.
 
 Every return passes through here. That covers step 15's reviewed return (already ended there), the
 `--plan-only` return (step 8), and every park: plan approval or revise exhausted, verification
-unresolved or unresolvable, code-review escalation or `anchorsParkRequired=yes`, rework exhausted,
+unresolved or unresolvable, code-review escalation, rework exhausted,
 gate refusal, and a changed checkout identity. It also covers a `rework` return. If the unit entry is
 not yet ended, end it now with the OUTCOME's `outcome` field:
 

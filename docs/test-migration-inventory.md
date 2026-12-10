@@ -796,7 +796,7 @@ registered by `rdm worktree add`, and a pinned commit on each.
 | L1059 | `driver::mixed_anchor_run_reports_partial` | |
 | L1156 | `driver::whole_document_by_design_never_degrades` | its absence-of-clause check on the persisted body is the negative control for L435's clause |
 | L1204 | `driver::all_anchors_degraded_sets_all` | |
-| L1263 | `driver::gate_refuses_reviewed_when_park_required`, `driver::park_guard_is_what_refuses` | yes/no/unset executed; guard-strip control kept. Retired: the `gateScript` contains-variable and contains-guard checks (NR); the stdout "no `status: reviewed`" check is subsumed by the status read-back |
+| L1263 | `driver::gate_refuses_reviewed_when_park_required`, `driver::park_guard_is_what_refuses` | Both since retired with the guard itself (anchor-loss-never-parks phase 1: a lost anchor no longer parks or refuses `reviewed`); `driver::approve_with_lost_anchors_gates_to_reviewed` replaces them. Earlier: yes/no/unset executed; guard-strip control kept; the `gateScript` contains-variable and contains-guard checks retired (NR); the stdout "no `status: reviewed`" check subsumed by the status read-back |
 | L1318 | `driver::refused_review_start_fails_persist_plain_shell` | stub-rdm fault injection kept |
 | L1340 | `driver::no_ac_reviewer_escalates` | |
 | L1362 | `driver::unresolvable_source_escalates_without_dispatch` | five broken pins, zero agent calls |
@@ -902,7 +902,7 @@ scripted draft verbatim, quotes and `$` included).
 
 ### Negative controls and provenance kept
 
-- Review driver: the L1263 guard-strip mutant, the L1787 redirect-strip mutant
+- Review driver: the L1263 guard-strip mutant (since retired with the guard), the L1787 redirect-strip mutant
   (now killed by the `Session` deadline), the L411 and L1318 fault injections,
   the L876 and L1417 spoofed quotes, the L1156 no-degradation negative, the
   L1708 no-fallback arm.

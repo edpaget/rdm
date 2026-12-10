@@ -809,7 +809,7 @@ fn path_with_line_suffix_lands_anchor() {
     });
 }
 
-// --- Run-time refusals: retried whole-document, classified by cause -------------
+// --- Run-time refusals: stored whole-document with core's reason ---------------
 
 /// One finding over a custom range, persisted by the executed ladder; returns
 /// `(review, stdout, result)`.
@@ -859,6 +859,38 @@ fn assert_whole_doc_degraded(
     Ok(())
 }
 
+/// A lost anchor never stops the ladder: the review is submitted and the
+/// ladder prints exactly its two result lines, `reviewId=` then
+/// `anchorsDegraded=<degraded>`.
+fn assert_persisted(review: &Value, out: &str, degraded: &str) -> Outcome {
+    check_eq!(
+        review["state"],
+        json!("submitted"),
+        "a lost anchor never stops the review being submitted"
+    );
+    check_eq!(
+        result_lines(out),
+        vec![
+            format!("reviewId={}", review["id"].as_str().unwrap_or_default()),
+            format!("anchorsDegraded={degraded}"),
+        ],
+        "the ladder's result lines"
+    );
+    Ok(())
+}
+
+/// The ladder's `key=value` result lines, in order: every stdout line whose
+/// text before the first `=` is a bare ASCII identifier.
+fn result_lines(out: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| {
+            l.split_once('=')
+                .is_some_and(|(k, _)| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric()))
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
 /// A build-time drop: no usable path, so the writer records `path-missing`
 /// itself, with no intended path, and the header says `degraded`.
 fn assert_build_time_degraded(js: &mut Js, review: &Value, id: &str) -> Outcome {
@@ -882,7 +914,7 @@ fn assert_build_time_degraded(js: &mut Js, review: &Value, id: &str) -> Outcome 
 }
 
 #[test]
-fn runtime_refusal_outside_hunk_blocking_reworks_without_park() {
+fn runtime_refusal_outside_hunk_blocking_reworks() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
@@ -914,10 +946,6 @@ fn runtime_refusal_outside_hunk_blocking_reworks_without_park() {
         );
         let (review, out) = land(&fx, &r)?;
         check!(has_line(&out, "anchorsDegraded=all"), "all: {out}");
-        check!(
-            has_line(&out, "anchorsParkRequired=no"),
-            "an outside-hunk refusal never parks, even for a blocking finding: {out}"
-        );
         check_eq!(comments(&review).len(), 1, "the finding alone");
         assert_whole_doc_degraded(
             &mut js,
@@ -970,7 +998,7 @@ fn runtime_refusal_outside_hunk_blocking_reworks_without_park() {
 }
 
 #[test]
-fn runtime_refusal_systemic_parks_at_every_severity() {
+fn runtime_refusal_persists_at_every_severity() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
@@ -990,10 +1018,7 @@ fn runtime_refusal_systemic_parks_at_every_severity() {
                     json!({ "location": "see the gate step", "path": absent, "quote": "second line" }),
                 ),
             )?;
-            check!(
-                has_line(&out, "anchorsParkRequired=yes"),
-                "a {severity} path-missing refusal parks: {out}"
-            );
+            assert_persisted(&review, &out, "all")?;
             assert_whole_doc_degraded(&mut js, &review, &id, "path-missing", &absent)?;
             assert_degraded_count(&review, 1)?;
             assert_closes(&fx, &review)?;
@@ -1012,10 +1037,7 @@ fn runtime_refusal_systemic_parks_at_every_severity() {
                     json!({ "location": "see the gate step", "path": dup, "quote": "dup" }),
                 ),
             )?;
-            check!(
-                has_line(&out, "anchorsParkRequired=yes"),
-                "a {severity} ambiguous refusal parks: {out}"
-            );
+            assert_persisted(&review, &out, "all")?;
             assert_whole_doc_degraded(&mut js, &review, &id, "ambiguous", &dup)?;
             assert_degraded_count(&review, 1)?;
         }
@@ -1024,7 +1046,7 @@ fn runtime_refusal_systemic_parks_at_every_severity() {
 }
 
 #[test]
-fn runtime_refusal_outside_hunk_suggestion_no_park() {
+fn runtime_refusal_outside_hunk_suggestion_persists() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
@@ -1040,10 +1062,6 @@ fn runtime_refusal_outside_hunk_suggestion_no_park() {
             ),
         )?;
         check!(has_line(&out, "anchorsDegraded=all"), "all: {out}");
-        check!(
-            has_line(&out, "anchorsParkRequired=no"),
-            "a non-blocking finding on an untouched line is not a park signal: {out}"
-        );
         assert_whole_doc_degraded(
             &mut js,
             &review,
@@ -1056,7 +1074,7 @@ fn runtime_refusal_outside_hunk_suggestion_no_park() {
 }
 
 #[test]
-fn runtime_refusal_quote_not_found_parks() {
+fn runtime_refusal_quote_not_found_persists() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
@@ -1072,14 +1090,7 @@ fn runtime_refusal_quote_not_found_parks() {
                         "path": "missing-quote.txt", "quote": "this text appears nowhere in the file" }),
             ),
         )?;
-        check!(
-            has_line(&out, "anchorsParkRequired=yes"),
-            "a systemic refusal parks regardless of severity: {out}"
-        );
-        check!(
-            has_line(&out, "anchorsDegraded=all"),
-            "the fall-back-stored refusal is counted as degraded: {out}"
-        );
+        assert_persisted(&review, &out, "all")?;
         assert_whole_doc_degraded(
             &mut js,
             &review,
@@ -1089,33 +1100,6 @@ fn runtime_refusal_quote_not_found_parks() {
         )?;
         assert_degraded_count(&review, 1)?;
         assert_closes(&fx, &review)
-    });
-}
-
-#[test]
-fn runtime_refusal_spoofed_does_not_touch_parks() {
-    run_real(|lib| {
-        let fx = fixture()?;
-        // The quote itself contains the benign cause's wording and does not
-        // exist in the file: the classifier must key on rdm's own message.
-        let (_, out, _) = refused(
-            lib,
-            &fx,
-            &[("spoofed-quote.txt", "keepme\nchangeme\n")],
-            &[("spoofed-quote.txt", "keepme\nchanged\n")],
-            finding(
-                "quote-spoofs-the-old-marker",
-                "concern",
-                json!({ "concern": "tests", "confidence": 70, "location": "see the gate step",
-                        "path": "spoofed-quote.txt",
-                        "quote": "this code does not touch the validation path at all" }),
-            ),
-        )?;
-        check!(
-            has_line(&out, "anchorsParkRequired=yes"),
-            "a QuoteNotFound echoing benign-looking text still parks: {out}"
-        );
-        Ok(())
     });
 }
 
@@ -1136,10 +1120,6 @@ fn runtime_refusal_unmodified_file_benign() {
             ),
         )?;
         check!(has_line(&out, "anchorsDegraded=all"), "all: {out}");
-        check!(
-            has_line(&out, "anchorsParkRequired=no"),
-            "a real, in-range, untouched file is benign: {out}"
-        );
         assert_whole_doc_degraded(
             &mut js,
             &review,
@@ -1152,7 +1132,7 @@ fn runtime_refusal_unmodified_file_benign() {
 }
 
 #[test]
-fn runtime_refusal_path_absent_at_head_parks() {
+fn runtime_refusal_path_absent_at_head_persists() {
     run_real(|lib| {
         let fx = fixture()?;
         let mut js = Js::open(lib)?;
@@ -1168,10 +1148,7 @@ fn runtime_refusal_path_absent_at_head_parks() {
                         "path": "this-path-was-never-committed.txt", "quote": "second line" }),
             ),
         )?;
-        check!(
-            has_line(&out, "anchorsParkRequired=yes"),
-            "a path absent at head is systemic: {out}"
-        );
+        assert_persisted(&review, &out, "all")?;
         assert_whole_doc_degraded(
             &mut js,
             &review,
@@ -1211,14 +1188,8 @@ fn mixed_anchor_run_reports_partial() {
             ],
         )?;
         let (review, out) = land(&fx, &r)?;
-        check!(
-            has_line(&out, "anchorsDegraded=partial"),
-            "one landed, one refused: {out}"
-        );
-        check!(
-            has_line(&out, "anchorsParkRequired=no"),
-            "the benign untouched-file cause is not a park signal: {out}"
-        );
+        // One landed, one refused: the exact result lines.
+        assert_persisted(&review, &out, "partial")?;
         check_eq!(comments(&review).len(), 2, "the two findings");
         let landed = comment_with(&review, "lands-fine")?;
         check_eq!(
@@ -1337,10 +1308,6 @@ fn all_anchors_degraded_sets_all() {
             "every requested anchor degrading sets all"
         );
         check!(has_line(&out, "anchorsDegraded=all"), "all: {out}");
-        check!(
-            has_line(&out, "anchorsParkRequired=yes"),
-            "a build-time degradation is systemic: {out}"
-        );
         check_eq!(comments(&review).len(), 2, "both findings");
         for id in ["first-degraded", "second-degraded"] {
             assert_build_time_degraded(&mut js, &review, id)?;
@@ -1417,10 +1384,6 @@ fn document_run(
     check!(
         has_line(&out, "anchorsDegraded=none"),
         "a document finding is not a degraded anchor: {out}"
-    );
-    check!(
-        has_line(&out, "anchorsParkRequired=no"),
-        "and never parks: {out}"
     );
     check_eq!(
         r["persistDegraded"],
@@ -1501,10 +1464,7 @@ fn a_path_naming_another_phase_is_still_a_lost_anchor() {
             json!("path-missing"),
             "neither a file at the reviewed head nor one of the item's documents"
         );
-        check!(
-            has_line(&out, "anchorsParkRequired=yes"),
-            "which stays systemic: {out}"
-        );
+        assert_persisted(&review, &out, "all")?;
         assert_degraded_count(&review, 1)
     });
 }
@@ -1608,10 +1568,6 @@ fn assert_empty_range_drop(
         has_line(out, "anchorsDegraded=all"),
         "anchorsDegraded counts the drop: {out}"
     );
-    check!(
-        has_line(out, "anchorsParkRequired=no"),
-        "the empty-range outside-hunk drop is benign and never parks: {out}"
-    );
     Ok(c)
 }
 
@@ -1654,67 +1610,135 @@ fn empty_range_drop_omits_an_unlinkable_intended_path() {
     });
 }
 
-// --- The park-required guard ------------------------------------------------------
+// --- Lost anchors never park ------------------------------------------------------
 
-/// A clean task review with `persist` and `gate`, so the gate ladder carries
-/// the park-required guard; returns the gate script.
-fn guarded(lib: &Lib, fx: &Fx) -> Result<String, Failure> {
-    let (r, _) = drive(
-        lib,
-        args(&fx.task_pin, json!({ "task": TASK, "persist": true })),
-        vec![],
-    )?;
-    check_eq!(r["outcome"], json!("reviewed"), "clean");
-    check!(
-        r["persistCommands"].is_array(),
-        "persist:true builds a persist ladder: {r}"
+/// A stand-in for the binary that passes every command through to the real
+/// one except `review comment … --on-anchor-failure whole-document`. That one
+/// it stores through the real binary as a whole-document comment carrying
+/// `RDM_STUB_STORED` as its `anchor_state` (and the requested `--path` as its
+/// intended path), then prints the one JSON line core prints, reporting
+/// `RDM_STUB_REPORTED`. This reaches the reasons the ladder's own flags cannot
+/// provoke from the real binary.
+fn anchor_stub(fx: &Fx) -> Result<PathBuf, Failure> {
+    let stub = fx.repo.dir.path().join("lost-anchor-rdm");
+    let text = format!(
+        r#"#!/bin/sh
+real='{real}'
+if [ "$1" != review ] || [ "$2" != comment ]; then exec "$real" "$@"; fi
+prev=; fallback=; path=; body=; proj=
+for a in "$@"; do
+  case "$prev" in
+    --path) path=$a ;;
+    --body) body=$a ;;
+    --project) proj=$a ;;
+    --on-anchor-failure) fallback=$a ;;
+  esac
+  prev=$a
+done
+[ "$fallback" = whole-document ] || exec "$real" "$@"
+"$real" review comment "$3" --anchor-state "$RDM_STUB_STORED" --intended-path "$path" --body "$body" --no-edit --project "$proj" > /dev/null < /dev/null || exit 1
+printf '{{"anchor_state":"%s"}}\n' "$RDM_STUB_REPORTED"
+"#,
+        real = rdm_bin()
     );
-    Ok(r["gateScript"].as_str().unwrap_or_default().to_owned())
+    std::fs::write(&stub, text).map_err(infra)?;
+    make_executable(&stub)?;
+    Ok(stub)
 }
 
-fn gate_in_task(
-    fx: &Fx,
-    script: &str,
-    park: Option<&str>,
-) -> Result<std::process::Output, Failure> {
-    let mut run = plain().cwd(Path::new(&fx.task_pin.source));
-    if let Some(v) = park {
-        run = run.env("RDM_PERSIST_ANCHORS_PARK_REQUIRED", v);
-    }
-    fx.repo.run(&run, script)
+/// A persist ladder over a fresh range whose one finding (`id`) carries a
+/// quote that would land, with the binary swapped for [`anchor_stub`].
+fn stubbed_ladder(lib: &Lib, fx: &Fx, id: &str) -> Result<(String, Value), Failure> {
+    let file = format!("{id}.txt");
+    let pin = range(
+        &fx.roadmap_wt(),
+        &[(file.as_str(), "keepme\nchangeme\n")],
+        &[(file.as_str(), "keepme\nchanged\n")],
+    );
+    let (r, _) = drive(
+        lib,
+        persist_args(&pin),
+        vec![finding(
+            id,
+            "blocking",
+            json!({ "location": "see the gate step", "path": file, "quote": "changed" }),
+        )],
+    )?;
+    let script = r["persistScript"].as_str().unwrap_or_default().to_owned();
+    let stub = anchor_stub(fx)?;
+    let stubbed = script.replace(rdm_bin(), &stub.to_string_lossy());
+    check!(
+        stubbed != script,
+        "the stub replaced the binary in the ladder"
+    );
+    Ok((stubbed, r))
 }
 
 #[test]
-fn gate_refuses_reviewed_when_park_required() {
+fn every_lost_anchor_reason_persists_and_submits() {
     run_real(|lib| {
         let fx = fixture()?;
-        let script = guarded(lib, &fx)?;
-        let refused = gate_in_task(&fx, &script, Some("yes"))?;
-        check!(
-            !refused.status.success(),
-            "the gate exits non-zero when a park is required"
-        );
-        check!(
-            String::from_utf8_lossy(&refused.stderr)
-                .contains("RDM_PERSIST_ANCHORS_PARK_REQUIRED=yes"),
-            "the refusal names its cause on stderr: {}",
-            String::from_utf8_lossy(&refused.stderr)
-        );
-        check!(
-            task_status(&fx)? != json!("reviewed"),
-            "the item does not reach reviewed on a park-required run"
-        );
-        for v in [Some("no"), None] {
-            let ok = gate_in_task(&fx, &script, v)?;
-            check!(
-                ok.status.success(),
-                "park-required={v:?} is not refused: {}",
-                String::from_utf8_lossy(&ok.stderr)
-            );
+        let mut js = Js::open(lib)?;
+        // The reasons the real binary produces from the ladder's own flags.
+        let real: [(&str, &str, &str, &str); 4] = [
+            (
+                "quote-not-found",
+                "lost-quote.txt",
+                "lost-quote.txt",
+                "nowhere in the file",
+            ),
+            ("ambiguous", "lost-dup.txt", "lost-dup.txt", "dup"),
+            (
+                "path-missing",
+                "lost-real.txt",
+                "lost-never-committed.txt",
+                "keepme",
+            ),
+            ("path-not-a-file", "lost.d/inner.txt", "lost.d", "keepme"),
+        ];
+        for (reason, touched, path, quote) in real {
+            let id = format!("lost-{reason}");
+            if let Some(dir) = Path::new(touched).parent() {
+                std::fs::create_dir_all(fx.roadmap_wt().join(dir)).map_err(infra)?;
+            }
+            let (review, out, _) = refused(
+                lib,
+                &fx,
+                &[(touched, "keepme\ndup\ndup\nchangeme\n")],
+                &[(touched, "keepme\ndup\ndup\nchanged\n")],
+                finding(
+                    &id,
+                    "blocking",
+                    json!({ "location": "see the gate step", "path": path, "quote": quote }),
+                ),
+            )?;
+            assert_persisted(&review, &out, "all")?;
+            assert_whole_doc_degraded(&mut js, &review, &id, reason, path)?;
+        }
+        // The reasons only a stand-in can report; an unrecognised one is
+        // stored as a known value, since core cannot store it.
+        let stubbed: [(&str, &str); 4] = [
+            ("occurrence-out-of-range", "occurrence-out-of-range"),
+            ("path-not-linkable", "path-not-linkable"),
+            ("start-fallback", "start-fallback"),
+            ("a-reason-from-a-newer-rdm", "quote-not-found"),
+        ];
+        for (reported, stored) in stubbed {
+            let id = format!("stub-{reported}");
+            let (script, _) = stubbed_ladder(lib, &fx, &id)?;
+            let run = strict()
+                .env("RDM_STUB_REPORTED", reported)
+                .env("RDM_STUB_STORED", stored);
+            let out = fx.repo.run_ok(&run, &script)?;
+            let rid = review_id(&out)
+                .ok_or_else(|| Failure::Check(format!("{reported}: no reviewId: {out}")))?;
+            let review = fx.repo.review(PROJECT, &rid)?;
+            assert_persisted(&review, &out, "all")?;
+            let c = comment_with(&review, &id)?;
             check_eq!(
-                task_status(&fx)?,
-                json!("reviewed"),
-                "the write reaches reviewed for park-required={v:?}"
+                c["anchor_state"],
+                json!(stored),
+                "{reported}: the comment carries its anchor state"
             );
         }
         Ok(())
@@ -1722,28 +1746,80 @@ fn gate_refuses_reviewed_when_park_required() {
 }
 
 #[test]
-fn park_guard_is_what_refuses() {
+fn head_not_in_source_fails_the_persist() {
     run_real(|lib| {
         let fx = fixture()?;
-        let script = guarded(lib, &fx)?;
-        let mut js = Js::open(lib)?;
-        let guard = js.call("persistDegradationGateLines", vec![])?;
-        let guard = format!("{}\n", guard.as_str().unwrap_or_default());
+        let (script, r) = stubbed_ladder(lib, &fx, "head-gone")?;
+        let run = plain()
+            .env("RDM_STUB_REPORTED", "head-not-in-source")
+            .env("RDM_STUB_STORED", "head-not-in-source");
+        let out = fx.repo.run(&run, &script)?;
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
         check!(
-            script.matches(&guard).count() == 1,
-            "the emitted gate carries the guard exactly once, so stripping it is a real mutation"
+            !out.status.success(),
+            "head-not-in-source fails the ladder in a plain shell: {stdout}{stderr}"
         );
-        let stripped = script.replacen(&guard, "", 1);
-        let out = gate_in_task(&fx, &stripped, Some("yes"))?;
         check!(
-            out.status.success(),
-            "with the guard stripped the same park-required run succeeds: {}",
-            String::from_utf8_lossy(&out.stderr)
+            stderr.contains("head-not-in-source"),
+            "the failure names its cause on stderr: {stderr}"
         );
+        check!(
+            !stdout.lines().any(|l| l.starts_with("reviewId=")),
+            "no review id is reported: {stdout}"
+        );
+        let head = r["source"]["head"].as_str().unwrap_or_default();
+        for review in fx.repo.reviews_on(PROJECT, &format!("change/{head}"))? {
+            check!(
+                review["state"] != json!("submitted"),
+                "the review is never submitted: {review}"
+            );
+        }
+        Ok(())
+    });
+}
+
+#[test]
+fn approve_with_lost_anchors_gates_to_reviewed() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let pin = range(
+            &fx.roadmap_wt(),
+            &[("approve-lost.txt", "keepme\nchangeme\n")],
+            &[("approve-lost.txt", "keepme\nchanged\n")],
+        );
+        let (r, _) = drive(
+            lib,
+            merge(&[persist_args(&pin), json!({ "gate": true })]),
+            vec![finding(
+                "lost-suggestion",
+                "suggestion",
+                json!({ "location": "see the gate step", "path": "approve-lost.txt",
+                        "quote": "this text appears nowhere in the file" }),
+            )],
+        )?;
         check_eq!(
-            task_status(&fx)?,
+            r["outcome"],
             json!("reviewed"),
-            "so the guard, not something else, is what refuses"
+            "a lone suggestion approves"
+        );
+        let (review, out) = land(&fx, &r)?;
+        assert_persisted(&review, &out, "all")?;
+        check_eq!(review["verdict"], json!("approve"), "persisted as approve");
+        check_eq!(
+            comment_with(&review, "lost-suggestion")?["anchor_state"],
+            json!("quote-not-found"),
+            "the lost anchor is recorded"
+        );
+        // The old orchestrator contract threaded the persist ladder's park
+        // signal into the gate ladder; nothing in it refuses `reviewed` now.
+        let run = strict().env("RDM_PERSIST_ANCHORS_PARK_REQUIRED", "yes");
+        fx.repo
+            .run_ok(&run, r["gateScript"].as_str().unwrap_or_default())?;
+        check_eq!(
+            phase_status(&fx, "phase-2-dirty")?,
+            json!("reviewed"),
+            "an approve with lost anchors writes reviewed"
         );
         Ok(())
     });
@@ -2374,31 +2450,9 @@ fn follow_up_with_a_blocker_in_the_delta_reworks_and_still_follows() {
 // --- Review-core helpers the driver's decisions rest on ---------------------------
 
 #[test]
-fn anchor_reason_classification_is_by_enum_value() {
+fn persist_degraded_reasons_are_anchor_state_values() {
     run_real(|lib| {
         let mut js = Js::open(lib)?;
-        // Each reason is core's own spelling, never a hand-copied string.
-        check_eq!(
-            js.call(
-                "isAnchorReasonBenign",
-                vec![json!(AnchorState::OutsideHunk.as_str())]
-            )?,
-            json!(true),
-            "a quote on an untouched line or file is benign"
-        );
-        for systemic in [
-            json!(AnchorState::QuoteNotFound.as_str()),
-            json!(AnchorState::PathMissing.as_str()),
-            json!("a-reason-from-a-newer-rdm"),
-            json!(""),
-            Host::undefined(),
-        ] {
-            check_eq!(
-                js.call("isAnchorReasonBenign", vec![systemic.clone()])?,
-                json!(false),
-                "{systemic} is systemic"
-            );
-        }
         // Every build-time reason the writer records is a value core accepts.
         let reasons = js.get("PERSIST_DEGRADED_REASONS")?;
         for r in reasons.as_array().cloned().unwrap_or_default() {

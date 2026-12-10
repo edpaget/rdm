@@ -2197,28 +2197,6 @@ function isChangeTarget(ref) {
 // in the one JSON line that command prints. This writer never re-derives it.
 const PERSIST_DEGRADED_REASONS = ['path-missing', 'outside-hunk', 'start-fallback'];
 
-// ANCHOR_REASONS_BENIGN / isAnchorReasonBenign(reason) — phase-46
-// (anchor-degraded-park-by-cause), now keyed by ENUM VALUE. A run-time refusal
-// is classified by the `anchor_state` core reported for it, read out of
-// `--on-anchor-failure whole-document`'s JSON line — never by matching the
-// refusal's prose, which can echo the finder's own quote or path back.
-//
-// Only `outside-hunk` is benign: the quote exists, in a real file at the
-// reviewed head, but on a line (or in a file) the change does not touch — the
-// finding is still recorded against the file it meant (`intended_path`).
-// EVERY other reason is systemic, INCLUDING a value this build does not know
-// (a newer rdm's reason must never be waved through as benign).
-//
-// Benign means it never parks, at any severity, build-time or run-time.
-//
-// The same array is joined with `|` into the `case` pattern
-// `persistReviewCommands` emits below, so this function and the emitted shell
-// cannot silently diverge.
-const ANCHOR_REASONS_BENIGN = ['outside-hunk'];
-function isAnchorReasonBenign(reason) {
-  return typeof reason === 'string' && ANCHOR_REASONS_BENIGN.indexOf(reason) !== -1;
-}
-
 // The persist ACK round-trip is GONE, and with it PERSIST_ACK_SCHEMA,
 // buildPersistReviewPrompts, persistAccounting, classifyPersistOutcome and
 // degradationSummaryClause. Every one existed to read an agent's self-report
@@ -2857,17 +2835,17 @@ function persistFallbackComment(bin, anchorFlags, proj) {
     // `anchorsDegraded=` line reports the REAL result, not just the
     // build-time one.
     'RDM_PERSIST_RUNTIME_DEGRADED=$((RDM_PERSIST_RUNTIME_DEGRADED + 1))\n' +
-    // A lost anchor parks only when core's reported reason is NOT in
-    // ANCHOR_REASONS_BENIGN — the same array isAnchorReasonBenign tests,
-    // joined into this `case` pattern, so the two cannot diverge. An
-    // unknown reason falls to `*` and parks. Severity is not consulted:
-    // a lost anchor never decides whether a finding gates (the outcome
-    // does, from hasBlocking), so a `blocking` outside-hunk finding
-    // lands whole-document and still drives rework. `line-out-of-range`
-    // is deliberately NOT benign: the span named no line of the document.
-    'case "$RDM_PERSIST_ANCHOR_REASON" in ' +
-    ANCHOR_REASONS_BENIGN.join('|') +
-    ') : ;; *) RDM_PERSIST_PARK_REQUIRED=$((RDM_PERSIST_PARK_REQUIRED + 1)) ;; esac\n' +
+    // A lost anchor never parks, whatever its reason or the finding's
+    // severity: core has stored it whole-document with its `anchor_state`,
+    // the tally above reports it informationally, and whether the finding
+    // gates stays hasBlocking's decision. The one exception is
+    // `head-not-in-source`: the source repository does not hold the
+    // reviewed head, an infrastructure fault rather than bookkeeping, so
+    // the ladder fails here — before `review submit` and `rdm commit`.
+    'if [ "$RDM_PERSIST_ANCHOR_REASON" = "head-not-in-source" ]; then\n' +
+    'echo "review persist: the source repository does not contain the reviewed head (anchor_state head-not-in-source); failing the persist" >&2\n' +
+    'exit 1\n' +
+    'fi\n' +
     'fi'
   );
 }
@@ -3054,17 +3032,6 @@ function persistReviewCommands(result, target, cfg, opts) {
   // anchor is lost — a build-time-valid `--path`/`--quote` pair the real
   // binary refuses once the ladder actually runs (ac-1/correctness-1/arch-1).
   cmds.push('RDM_PERSIST_RUNTIME_DEGRADED=0');
-  // RDM_PERSIST_PARK_REQUIRED — phase-46 (anchor-degraded-park-by-cause): the
-  // running park-cause counter, distinct from RDM_PERSIST_RUNTIME_DEGRADED
-  // above (which counts every run-time-degraded anchor, benign or not).
-  // Seeded from the BUILD-TIME drops, classified by the SAME
-  // ANCHOR_REASONS_BENIGN set the run-time refusals below are: a build-time
-  // drop for a systemic reason (no derivable path, a start fallback) seeds a
-  // park, while the empty-reviewed-range `outside-hunk` drop does not — that
-  // finding lands whole-document with its intended path and loses nothing.
-  cmds.push(
-    'RDM_PERSIST_PARK_REQUIRED=' + (persistPreDegradedAnchors(result, target, o).some((d) => !isAnchorReasonBenign(d.reason)) ? '1' : '0')
-  );
   for (let i = 0; i < survivors.length; i++) {
     const f = survivors[i] || {};
     // ONE decision, shared with the pre-degradation report and the comment
@@ -3083,7 +3050,7 @@ function persistReviewCommands(result, target, cfg, opts) {
       // finding is about a plan-repo document the consumer named, so core
       // stores which one and gives the comment a `plan-item` target linking
       // it. It is whole-document on purpose: no anchor is requested, nothing
-      // is tallied, and it can never seed a park. The `--document` value is
+      // is tallied, and it is not a lost anchor. The `--document` value is
       // the consumer's own entry, never the finder's text.
       cmd += IND + bin + ' review comment "$RDM_REVIEW_ID" --document ' + shellQuote(anchor.document) + ' --body "$RDM_PERSIST_BODY" --no-edit' + proj + ' < /dev/null || exit 1';
     } else if (anchor.line !== null) {
@@ -3093,7 +3060,7 @@ function persistReviewCommands(result, target, cfg, opts) {
       // finder text reaches the command line. Core captures the snippet
       // itself; a span past the end of the body is refused at RUN TIME, and
       // `--on-anchor-failure whole-document` stores it whole-document with
-      // core's reason (`line-out-of-range`) — tallied and park-classified by
+      // core's reason (`line-out-of-range`) — tallied (informationally) by
       // the SAME emitter the path-anchored branch uses.
       cmd += persistFallbackComment(bin, '--line ' + anchor.line.start + '-' + anchor.line.end, proj);
     } else if (anchor.quote) {
@@ -3185,29 +3152,16 @@ function persistReviewCommands(result, target, cfg, opts) {
       'RDM_PERSIST_ANCHORS_DEGRADED=none\n' +
       'fi'
   );
-  // RDM_PERSIST_ANCHORS_PARK_REQUIRED — phase-46 (anchor-degraded-park-by-cause):
-  // buckets the running RDM_PERSIST_PARK_REQUIRED counter (seeded from the
-  // systemic build-time drops above, then incremented per systemic run-time
-  // refusal — see the per-survivor loop) into a plain yes/no, distinct from
-  // (and no longer implied by) RDM_PERSIST_ANCHORS_DEGRADED above, which
-  // stays purely informational — the total whole-document-fallback volume,
-  // including every benign untouched-line refusal, never a park signal by
-  // itself. Read by persistDegradationGateLines() below and printed as the
-  // trailing `anchorsParkRequired=` line for the caller — see
-  // docs/workflow-schemas.md § "The anchor-degraded park signal (AC1)".
-  cmds.push('if [ "$RDM_PERSIST_PARK_REQUIRED" -gt 0 ]; then\n' + 'RDM_PERSIST_ANCHORS_PARK_REQUIRED=yes\n' + 'else\n' + 'RDM_PERSIST_ANCHORS_PARK_REQUIRED=no\n' + 'fi');
   cmds.push(IND + bin + ' review submit "$RDM_REVIEW_ID" --verdict ' + verdict + ' --no-edit' + proj + ' < /dev/null || exit 1');
   // Session-scoped by the changeset model, so a concurrent dispatch's staged
   // work is never swept in. NEVER `--all`, and never `rdm discard`.
   cmds.push(IND + bin + ' commit -m ' + shellQuote('chore(plan): record ' + mode + ' review of ' + target) + ' < /dev/null || exit 1');
   cmds.push('printf \'reviewId=%s\\n\' "$RDM_REVIEW_ID"');
-  // AC4's caller-visible signal, printed once the computation above has
-  // already run — see the block that sets RDM_PERSIST_ANCHORS_DEGRADED.
+  // The caller-visible lost-anchor count, printed once the computation above
+  // has already run — see the block that sets RDM_PERSIST_ANCHORS_DEGRADED.
+  // Informational only: a lost anchor never parks and never gates; the
+  // comment's stored `anchor_state` is the record dispatch triage reads.
   cmds.push('printf \'anchorsDegraded=%s\\n\' "$RDM_PERSIST_ANCHORS_DEGRADED"');
-  // AC1's caller-visible park signal, printed once the block above has set
-  // RDM_PERSIST_ANCHORS_PARK_REQUIRED — the ONLY line a caller should key a
-  // park decision off of (phase-46: anchor-degraded-park-by-cause).
-  cmds.push('printf \'anchorsParkRequired=%s\\n\' "$RDM_PERSIST_ANCHORS_PARK_REQUIRED"');
   return cmds;
 }
 
@@ -3229,7 +3183,7 @@ function persistHasQuote(finding) {
 // span. A finding about one of `opts.documents` (`persistDocumentFor`, change
 // target only) requests NO anchor, quote or not: it is a comment about a
 // plan-repo document, so it is in neither the `requested` nor the `degraded`
-// count and can never seed a park. Pure and total.
+// count and is never a lost anchor. Pure and total.
 function persistRequestsAnchor(finding, target, opts) {
   if (!isChangeTarget(target)) return findingLineSpan(finding) !== null || persistHasQuote(finding);
   if (persistDocumentFor(finding, opts) !== null) return false;
@@ -3292,32 +3246,6 @@ function persistGateFinding(result) {
     confidence: 100,
     what_fails: persistHeaderValue(what),
   };
-}
-
-// persistDegradationGateLines() — arch-1, keyed as of phase-46
-// (anchor-degraded-park-by-cause): the SINGLE definition of the "a park is
-// required => refuse to write `reviewed`" gate policy, as ready-to-append
-// shell lines keyed off `RDM_PERSIST_ANCHORS_PARK_REQUIRED` (the persist
-// ladder's own printed run-time result — see `persistReviewCommands`'
-// trailing `anchorsParkRequired=` line). The cause is always systemic: an
-// anchor lost, at build time or run time, for a reason not in
-// ANCHOR_REASONS_BENIGN, whatever the finding's severity — never merely "every anchor degraded",
-// which `RDM_PERSIST_ANCHORS_DEGRADED` still tracks but which no longer by
-// itself implies a park. A caller building a status-write ladder appends
-// this immediately before the write it wants to guard, and only when it is
-// also building a persist ladder for the SAME review (no persist ladder in
-// play means nothing ever sets the variable, and the `:-no` default keeps
-// an unrelated caller unaffected). Kept in the stamped block — not the
-// driver region — so every gate-building consumer references ONE emitted
-// artifact instead of hand-copying the policy; today that is
-// `rdm-wf-review-refute-fix.js`'s `gateCommands` builder.
-function persistDegradationGateLines() {
-  return [
-    'if [ "${RDM_PERSIST_ANCHORS_PARK_REQUIRED:-no}" = "yes" ]; then',
-    '  echo "review-refute-fix: refusing to write reviewed - an anchor was lost for a systemic cause (RDM_PERSIST_ANCHORS_PARK_REQUIRED=yes); park blocked and see anchors_degraded in review show and the stored anchor_state on each comment instead" >&2',
-    '  exit 1',
-    'fi',
-  ].join('\n');
 }
 
 // --- Plan-standalone consolidation helper ------------------------------------
@@ -4411,8 +4339,7 @@ let persistCommands = null
 // TIME (a quote outside a hunk the change touches, a path outside the
 // reviewed range) — core stores such a refusal whole-document and the
 // emitted ladder tallies it, so the REAL result is the ladder's own trailing
-// `anchorsDegraded=` line, and the park decision is its
-// `anchorsParkRequired=` line — never this field (arch-1/correctness-1).
+// `anchorsDegraded=` line. Neither is a park signal: a lost anchor never parks.
 let persistDegraded = null
 if (persist && source && !failure) {
   if (persist.on && persist.on !== 'change/' + source.head) throw new Error('source-bound persistence cannot target a different artifact')
@@ -4444,22 +4371,6 @@ if (rawArgs.gate && source && !failure) {
   // read-back has to show is `result.status`.
   const update = (s) => '  ' + bin + target + ' --status ' + s + binding + ' --no-edit' + proj + ' || exit 1'
   gateCommands = ['cd ' + shellQuote(source.path) + ' || exit 1', update('needs-review')]
-  // arch-1: the all-anchors-degraded gate policy is single-sourced as
-  // `persistDegradationGateLines()`, in the stamped block above (see its own
-  // comment) — not hand-copied here. This script and the persist ladder run
-  // as TWO SEPARATE shell sessions (the orchestrator pastes each in turn), so
-  // the persist ladder's run-time result cannot be a JS-side value here — it
-  // reads it the same way the orchestrator does, off the persist ladder's own
-  // trailing `anchorsParkRequired=<yes|no>` line, threaded in as the
-  // RDM_PERSIST_ANCHORS_PARK_REQUIRED environment variable. A caller running both
-  // ladders sets it from the persist run's own output before running this
-  // one; an unset value defaults to `no` (ordinary persistence), so a
-  // caller that never persisted first (or ran an older orchestrator) is
-  // unaffected. `classifyOutcome`/`outcome` stay untouched — this refuses the
-  // WRITE, not the verdict.
-  if (status === 'reviewed' && persistCommands) {
-    gateCommands.push(persistDegradationGateLines())
-  }
   if (status !== 'needs-review') gateCommands.push(update(status))
   gateCommands.push(
     '  ' + (isTask ? bin + ' task show ' + shellQuote(taskSlug) : bin + ' phase show ' + shellQuote(phaseArg) + ' --roadmap ' + shellQuote(roadmap)) + ' --format json' + proj + ' || exit 1'
@@ -4482,22 +4393,22 @@ if (persistCommands) {
   // The persist ladder, as ONE shell script. Run it in a single session — later
   // lines read variables the earlier ones set — and report its exit status. It
   // prints `reviewId=<id>` and then `anchorsDegraded=<all|partial|none>` on
-  // success, then `anchorsParkRequired=<yes|no>`. A refused path anchor is
-  // stored whole-document by core itself (`--on-anchor-failure
-  // whole-document`); only `anchorsParkRequired=yes` parks. The ladder writes
-  // no note comment about lost anchors: `rdm review show` reports their number
-  // as the review's `anchors_degraded`. A finding about the item document or
-  // the plan lands as a document comment and is in neither count, and a
-  // `rework` with no surviving finding carries one comment naming what gated.
+  // success, and nothing else. A refused anchor is stored whole-document by
+  // core itself (`--on-anchor-failure whole-document`) with its `anchor_state`,
+  // and never parks; `anchorsDegraded=` is informational. The one exception is
+  // `head-not-in-source` — the source repository does not hold the reviewed
+  // head — which fails the ladder (non-zero exit) before `review submit`. The
+  // ladder writes no note comment about lost anchors: `rdm review show`
+  // reports their number as the review's `anchors_degraded`. A finding about
+  // the item document or the plan lands as a document comment and is in
+  // neither count, and a `rework` with no surviving finding carries one
+  // comment naming what gated.
   result.persistCommands = persistCommands
   result.persistScript = persistCommands.join('\n')
   // `persistDegraded` is an informational BUILD-TIME preview of how many
-  // requested anchors degraded; it is never a park signal. The ONLY line a
-  // caller keys a park off is the ladder's own trailing
-  // `anchorsParkRequired=<yes|no>`, which is `yes` only when an anchor was
-  // lost for a systemic cause (see docs/workflow-schemas.md § "The
-  // anchor-degraded park signal"). `outcome` above stays independent of
-  // anchor plumbing.
+  // requested anchors degraded; it is never a park signal, and neither is the
+  // ladder's own `anchorsDegraded=` line. `outcome` above stays independent of
+  // anchor plumbing: `hasBlocking` alone decides whether a finding gates.
   result.persistDegraded = persistDegraded
 }
 if (gateCommands) {
