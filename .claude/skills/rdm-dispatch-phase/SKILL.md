@@ -46,13 +46,16 @@ spike".
 | --- | --- | --- |
 | Planner | dispatched `Agent` subagent | isolates planning context; makes no Workflow call |
 | Implementer | dispatched `Agent` subagent | isolates implementation context; makes no Workflow call |
+| Plan reviser | dispatched `Agent` subagent | runs `rdm-revise` on the resolved `plan-revise` profile; makes no Workflow call |
+| Rework implementer | dispatched `Agent` subagent | fixes triaged comments on the resolved `implement-rework` profile; makes no Workflow call |
 | Plan review | **this session**, `Workflow` | needs the `Workflow` tool |
 | Code review | **this session**, `Workflow` | needs the `Workflow` tool |
 | Verification, triage, every status write, every gate read | **this session**, `Bash` | judgment, and the tool is already here |
 
-**You MUST NOT** collapse the planner or the implementer into your own context ("inline-collapse"):
-a planner that also reviews its own plan, or an implementer that also decides whether its diff is
-acceptable, provides no independent check at all. **You MUST NOT** delegate a Workflow call, a gate
+**You MUST NOT** collapse the planner, the implementer, the plan reviser or the rework implementer
+into your own context ("inline-collapse"): a planner that also reviews its own plan, an implementer
+that also decides whether its diff is acceptable, or a reviser running on this session's model
+instead of its resolved profile, provides no independent check and no escalation at all. **You MUST NOT** delegate a Workflow call, a gate
 read, or a status write to a subagent.
 
 `Agent` dispatch is **fire-and-forget**: the call returns a background-launch acknowledgement and
@@ -128,11 +131,15 @@ no trailer is written by anyone in this flow.
 ## Run state
 
 Keep these for the whole run: `identity` (the pinned checkout: `repository`, `path`, `branch`,
-`base`, `head`), `profiles` (`plan`, `implement`, `reviewFind`, `reviewVerify`, `reviewConsolidate`, each a
-`{model, effort}` pair resolved once in step 4 and never re-resolved mid-run), `planId` plus any
+`base`, `head`), `profiles` (`plan`, `implement`, `reviewFind`, `reviewVerify`, `reviewConsolidate`,
+`reviewFindCross` — possibly unset — each a `{model, effort, provider, agent}` record resolved in
+step 4; the escalating `plan-revise` and `implement-rework` profiles are instead resolved afresh
+before each round, in steps 7 and 13), `planId` plus any
 superseded predecessors, `reviewIds` (**additive** — a rework pass keeps resolving comments on the
 ids it already has and appends any new one; it never starts a fresh review to redo a pass),
-`planReviseCount` / `codeReworkCount`, `verification` (`{ command, exitCode, tail }` from step
+`planReviseCount` / `codeReworkCount`, `planReviseEscalations` / `codeReworkEscalations` (each
+starts at 0 and holds the `escalations` value of the last `plan-revise` / `implement-rework`
+resolve; like the two round counts, a resumed pass starts both at 0 again), `verification` (`{ command, exitCode, tail }` from step
 11), `runId` (the run record this unit writes into: the `--run` value, or the id step 1 recorded), and
 `ownsRun` (`true` only when this unit recorded the run itself, i.e. no `--run` was given).
 
@@ -281,41 +288,60 @@ comes from. Do not issue a second one.
 <rdmBin> model resolve implement<preset-flag> --format json
 ```
 
-Each prints `{"step", "host", "tier", "model", "effort"}`. Record the two results as
-`profiles.plan` / `profiles.implement` — each a `{model, effort}` pair, read from the one JSON call
-(never a second text call).
+Each prints `{"step", "host", "preset", "tier", "model", "effort", "provider", "agent"}`. Record
+the two results as `profiles.plan` / `profiles.implement` — each a `{model, effort, provider,
+agent}` record, read from the one JSON call (never a second text call). `provider` may be null.
 
-**How a profile reaches the planner and the implementer.** The `Agent` tool's `model` parameter
-carries the model, but it has no effort parameter; a custom agent definition's `effort:` frontmatter
-does (`docs/workflow-schemas.md` § "Planner/implementer effort route spike"). rdm ships one
-role-agnostic definition per effort level — `rdm-effort-low`, `rdm-effort-medium`,
-`rdm-effort-high`, `rdm-effort-xhigh`, `rdm-effort-max` — each a general-purpose agent with the
-full toolset and no model of its own (`rdm agent-config claude --skills` writes them to
-`.claude/agents/`; the `rdm` plugin carries them in its `agents/` directory). So the planner and
-the implementer are dispatched with `subagent_type: rdm-effort-<profile effort>` **and**
-`model: <profile model>`; the per-call model wins over the definition. **Fallback:** if that
-`Agent` call fails with "Agent type … not found" (for example, a session that started before the
-agent definitions were installed — Claude Code only watches agent directories that existed at
-session start), re-dispatch that one role as `general-purpose` with the model only, and **name the
-effort gap in the run report** — never silently.
+**The dispatch rule** — how a resolved profile reaches an `Agent`-dispatched role: the planner (step
+5), the plan reviser (step 7), the implementer (step 10) and the rework implementer (step 13). The
+`Agent` tool's `model` parameter carries only an alias model (`opus`, `sonnet`, `haiku`, `fable`)
+and has no effort parameter; a custom agent definition's `model:` and `effort:` frontmatter carry
+any id and any effort (`docs/workflow-schemas.md` § "Planner/implementer effort route spike";
+`docs/model-profiles.md` § "Agent definitions for non-alias models"). The profile's `agent` field
+names the definition to dispatch through, and the rule branches on it:
+
+- **`agent` starts with `rdm-m-`** — a generated definition for a non-alias model id (a full or
+  gateway id), carrying that id and the effort. Dispatch with `subagent_type: <agent>` verbatim and
+  **no** per-call `model`: a per-call alias would override the definition's `model:`.
+- **Otherwise** — the model is an alias and `agent` names the static effort definition for its
+  effort. rdm ships one role-agnostic definition per effort level — `rdm-effort-low`,
+  `rdm-effort-medium`, `rdm-effort-high`, `rdm-effort-xhigh`, `rdm-effort-max` — each a
+  general-purpose agent with the full toolset and no model of its own (`rdm agent-config claude
+  --skills` writes them to `.claude/agents/`; the `rdm` plugin carries them in its `agents/`
+  directory). Dispatch with `subagent_type: rdm-effort-<profile.effort>` **and** `model:
+  <profile.model>`; the per-call model wins over the definition.
+- **`agent` absent** — an escalation, never a guess.
+
+**Missing definition.** If a dispatch on a generated `rdm-m-*` name fails with "Agent type … not
+found", **escalate**: park `blocked` with a `[plan]` or `[code]` reason (by the stage the run is in)
+of `agent definition <name> not found — re-run rdm agent-config claude --skills --out . (plugin
+installs: --agents --out .) after changing [models], then restart the session`. **Never**
+re-dispatch it on an alias or as `general-purpose`: that would silently run a different model.
+Only a missing **static** effort definition has a fallback: if a dispatch on it fails with "Agent
+type … not found" (for example, a session that started before the agent definitions were installed
+— Claude Code only watches agent directories that existed at session start), re-dispatch that one
+role as `general-purpose` with the model only, and **name the effort gap in the run report** — never
+silently. That fallback still runs the resolved model.
 
 Then read what this session — and only this session — can supply. **The plan-review engine reads
 nothing:** every reviewer fetches the document it needs from the command its prompt names. What is
-left to gather is the three judgment-site profiles, which are yours to resolve, and the wont-fix
+left to gather is the four judgment-site profiles, which are yours to resolve, and the wont-fix
 corpus, which no document records.
 
 ```bash
 <rdmBin> roadmap show <slug><proj-flag> --format json    # for STEP 5's planner — SKIP in task mode
 <rdmBin> model resolve review-find<preset-flag> --format json
-<rdmBin> model resolve review-verify<preset-flag> --format json
+<rdmBin> model resolve review-verify --item-tier <T><preset-flag> --format json   # T empty/missing, or task mode: no --item-tier
 <rdmBin> model resolve review-consolidate<preset-flag> --format json
+<rdmBin> model resolve review-find-cross<preset-flag> --format json
 <rdmBin> config get max_refutations --raw<proj-flag>     # SKIP when --max-refutations was given
 <rdmBin> task list --tag plan-review --status wont-fix<proj-flag> --format json   # record each result's `title`
 ```
 
-Record the three results as `profiles.reviewFind` / `profiles.reviewVerify` /
-`profiles.reviewConsolidate` (each `{model, effort}`)
-and the wont-fix titles as `wontFixedTitles`:
+Record the four results as `profiles.reviewFind` / `profiles.reviewVerify` /
+`profiles.reviewConsolidate` / `profiles.reviewFindCross` (each `{model, effort, provider}`) — an
+unset `review-find-cross` reports `"model": null`, which means the cross-provider finder pass is off
+— and the wont-fix titles as `wontFixedTitles`:
 
 - `maxRefutations` — the `--max-refutations` flag when given. Otherwise the trimmed output of
   `config get max_refutations --raw<proj-flag>`, which already applies `RDM_MAX_REFUTATIONS`, then
@@ -326,8 +352,10 @@ and the wont-fix titles as `wontFixedTitles`:
   and 12) entirely, never forward a default the engine applies itself. Pass a value through as-is;
   the engine validates it and throws before any agent runs on a malformed one.
 
-- The three `model resolve` calls take **no `--tier`** — review-lane roles, not dispatch models — but do
-  carry `<preset-flag>`. There
+- The four review `model resolve` calls take **no `--tier`** — review-lane roles, not dispatch
+  models — but do carry `<preset-flag>`. The one exception is `review-verify`, which takes
+  `--item-tier <T>` when `T` is non-empty: it raises the refuter to at least the implementer's tier
+  for this item. In task mode, or with no recorded tier, pass no `--item-tier`. There
   is no mechanical model left to resolve and no bootstrap agent to pre-empt: each model and effort is
   independently optional, and an omitted one makes that judgment agent inherit the session's model
   or effort.
@@ -338,8 +366,9 @@ and the wont-fix titles as `wontFixedTitles`:
   `--limit 20` and its JSON carries no `body` field.
 
 **Self-check before proceeding:** state the pinned `path`, `branch`, `head`, the two resolved
-`profiles.plan` / `profiles.implement` and the three resolved `profiles.reviewFind` /
-`profiles.reviewVerify` / `profiles.reviewConsolidate` (model and effort each) and the resolved
+`profiles.plan` / `profiles.implement` (model, effort and `agent` each), the three resolved
+`profiles.reviewFind` / `profiles.reviewVerify` / `profiles.reviewConsolidate` (model and effort
+each), `profiles.reviewFindCross` (model and effort, or "unset") and the resolved
 `maxRefutations` (or "unset") and the selected preset (the `--models` value, or `none — env/config`),
 and confirm you captured the item's `body`, the roadmap `body` (phase mode) and the wont-fix titles.
 If the worktree or identity command failed, or a `model resolve` failed on an unknown preset,
@@ -356,15 +385,28 @@ consolidator and refuter agents only, with nothing reachable to re-read what you
   `consolidateEffort` — each independently optional; an
   omitted model makes that agent inherit the session model, an omitted effort its effort. One
   resolved value plus one omitted one is perfectly legal.
+- `crossFindModel` / `crossFindEffort` — independently optional too; omitted means no
+  cross-provider finder pass, and nothing else changes.
 - `wontFixedTexts` — omitting it suppresses nothing, and there is no wont-fix search on this path,
   so an already-dismissed finding can resurface and force a revise round. Pass `[]` only when the
   corpus really is empty.
 
+**Record round 0.** When `runId` is known, record each resolved role's starting profile on the run,
+one call per step — `plan`, `implement`, `review-find`, `review-verify`, `review-consolidate`, and
+`review-find-cross` only when its `model` is non-null:
+
+```bash
+<rdmBin> run round <runId> --step <step> --model <model> --effort <effort> --round 0 --provider <provider><proj-flag>   # OMIT --provider when it is null
+```
+
+These are staged and land in the next commit this procedure makes: step 9's start-commit record on
+a fresh pass, otherwise a later one, or step 16's closing commit. They are best-effort, under step 1's "Run accounting is best-effort" rule.
+
 ### 5. Dispatch the planner subagent
 
 **Declare** that you are dispatching the planner on `profiles.plan`, then dispatch **one** `Agent`
-subagent with `subagent_type: rdm-effort-<profiles.plan.effort>` and `model: <profiles.plan.model>`
-(see step 4 for the not-found fallback) and:
+subagent on `profiles.plan` by the dispatch rule (step 4), which sets its `subagent_type` and
+whether a per-call `model` is passed, and:
 
 - the item body (`phase show`/`task show`) and the parent roadmap's `## Intent` section verbatim;
 - the pinned `identity.path` as its working directory;
@@ -458,7 +500,10 @@ make this call yourself.** It is the one step a subagent physically cannot perfo
   `consolidateEffort` — the three judgment-site profiles'
   `model` and `effort`, each independently optional. An omitted model makes that agent inherit the
   session model, an omitted effort its effort. An effort the engine does not accept is refused
-  before any agent runs.
+  before any agent runs. `verifyModel` / `verifyEffort` carry the `review-verify` profile step 4
+  resolved with `--item-tier`.
+- **No `crossFindModel` / `crossFindEffort` key** here: the plan-review driver does not forward
+  them, so the cross-provider finder runs only in step 12's code review.
 - `wontFixedTexts` — the wont-fix titles from step 4. An empty array is a legal, meaningful value
   (nothing to suppress) and is **not** the same as omitting the key. Omit it only if the `task
   list` call itself failed.
@@ -512,11 +557,36 @@ While waiting, print the commands a human uses to satisfy this wait (and under `
 
 (`<created_commit>` is the review's, from `review show <id> --format json`.)
 
-**`changes-requested` → revise:** if `planReviseCount < --max-plan-revise`, increment it and run the
-`rdm-revise` loop (`Skill({ skill: 'rdm-revise' })`) against the plan review — a plan review's
-comments are plan-**document** comments, which is exactly what that skill is for — then re-read this
-same `plan show`. On exhaustion park `blocked` with `[plan] plan-revise budget exhausted; open
-review(s): <ids>; plan: plan/<plan-slug>`.
+**`changes-requested` → revise:** a plan review's comments are plan-**document** comments, which is
+exactly what the `rdm-revise` skill is for, and each revise round runs it in a dispatched plan
+reviser on its own resolved profile. If `planReviseCount < --max-plan-revise`, increment it, then:
+
+1. Resolve the round's profile:
+   ```bash
+   <rdmBin> model resolve plan-revise --tier <T> --prior-escalations <planReviseEscalations> --blocking-finding<preset-flag> --format json   # T empty/missing, or task mode: no --tier
+   ```
+   `--tier` follows step 4's rule for `T`. `--blocking-finding` is always passed here:
+   `changes-requested` means a review requested changes, which is the signal, whoever wrote it.
+   Set `planReviseEscalations` to the result's `escalations`.
+2. Record the round (best-effort, as in step 1):
+   `<rdmBin> run round <runId> --step plan-revise --model <model> --effort <effort> --round <planReviseCount> --provider <provider><proj-flag>`,
+   omitting `--provider` when it is null.
+3. Read the open request-changes review ids on the plan:
+   ```bash
+   <rdmBin> review list --on plan/<plan-slug> --state submitted --verdict request-changes<proj-flag> --format json
+   ```
+4. **Declare** it, then dispatch **one** plan-reviser `Agent` subagent on that profile by the
+   dispatch rule (step 4), with `identity.path` as its working directory. Its brief: run the
+   `rdm-revise` skill (`Skill({ skill: 'rdm-revise' })`) once per review id, passing the id as its
+   argument; use `<rdmBin>` for every rdm command and `<proj-flag>` on each; edit only plan-repo
+   documents, through the CLI; return each review's final state and the plan-repo commit SHAs.
+5. **Self-check:** each named review now reads `addressed`. **You MUST NOT** run `rdm-revise` in
+   this session — that is inline-collapse, and it runs the round on this session's model instead of
+   the resolved one.
+6. Re-read this same `plan show`.
+
+On exhaustion park `blocked` with `[plan] plan-revise budget exhausted; open review(s): <ids>; plan:
+plan/<plan-slug>`.
 
 ### 8. `--plan-only` ends here
 
@@ -555,9 +625,8 @@ write (already recorded, or a resumed pass with prior commits), `identity.base` 
 
 ### 10. Dispatch the implementer subagent
 
-**Declare** it, then dispatch **one** `Agent` subagent with
-`subagent_type: rdm-effort-<profiles.implement.effort>` and `model: <profiles.implement.model>` (see
-step 4 for the not-found fallback), the approved plan body verbatim, the item body, and
+**Declare** it, then dispatch **one** `Agent` subagent on `profiles.implement` by the dispatch
+rule (step 4), with the approved plan body verbatim, the item body, and
 `identity.path` as its working directory. Require it to commit in that worktree and return the
 commit SHA. Follow the `--permission-mode auto` rules below. **You MUST NOT** implement inline.
 
@@ -630,6 +699,8 @@ via the Workflow tool, passing `args` as a JSON object (never a stringified valu
   verifyEffort: '<profiles.reviewVerify.effort>',
   consolidateModel: '<profiles.reviewConsolidate.model>',
   consolidateEffort: '<profiles.reviewConsolidate.effort>',
+  crossFindModel: '<profiles.reviewFindCross.model>',   // OMIT both cross keys when review-find-cross resolved model null
+  crossFindEffort: '<profiles.reviewFindCross.effort>',
   maxRefutations: <maxRefutations>,               // OMIT the key when step 4 resolved nothing
   rdmBin: '<rdmBin>', project: '<project>',
 }
@@ -645,6 +716,8 @@ consolidator (`consolidate:<mode>`, plus one `:retry`) only on a unit with two o
   `profiles.reviewConsolidate` from step 4, mirroring step 6's plan-review call.
   Each is independently optional; an omitted model makes that judgment agent inherit the session
   model, an omitted effort its effort.
+- `crossFindModel` / `crossFindEffort` — `profiles.reviewFindCross`, enabling the cross-provider
+  finder pass. It is enabled only by a non-null resolved model, is additive, and never gates.
 
 `persist: true` therefore does **not** write a review. It returns the ladder as `persistCommands` /
 `persistScript`: ready-to-run Bash that records the review on `change/<head>`. **You run it**, in
@@ -750,6 +823,26 @@ containing `@` or `#` is refused — the `rdm:src/<path>@<rev>#L<n>` grammar res
 An approving plan review's open comments are **not** on this work list and are never routed through
 `rdm-revise` here: the implementer already had them (step 10), and step 15 resolves them.
 
+**A code-rework round.** One triage pass that dispatches at least one implementer (for a SOURCE or a
+gate comment) is one code-rework round. Before that pass's **first** implementer dispatch:
+
+1. If `codeReworkCount < --max-code-rework`, increment it; otherwise the pass may not dispatch —
+   park on the exhaustion reason at the end of this step.
+2. Resolve the round's profile:
+   ```bash
+   <rdmBin> model resolve implement-rework --tier <T> --prior-escalations <codeReworkEscalations> [--blocking-finding] [--verify-failed]<preset-flag> --format json   # T empty/missing, or task mode: no --tier
+   ```
+   Pass `--blocking-finding` when the review being triaged has verdict `request-changes` (the
+   engine's `rework` with a surviving blocking finding, or a human's request-changes), and
+   `--verify-failed` when step 11's recorded `verification.exitCode` for the head that review graded
+   is nonzero. A pass with neither signal still resolves; with no signal it stays on the previous
+   rung, so there is no special case.
+3. Set `codeReworkEscalations` to the result's `escalations`, and record the round (best-effort):
+   `<rdmBin> run round <runId> --step implement-rework --model <model> --effort <effort> --round <codeReworkCount> --provider <provider><proj-flag>`,
+   omitting `--provider` when it is null.
+4. Every implementer in that pass is a rework implementer, dispatched on this profile by the
+   dispatch rule (step 4).
+
 Per comment, run this numbered checklist:
 
 1. **Declare** the decision, the route, and the reply text you intend to record.
@@ -758,9 +851,8 @@ Per comment, run this numbered checklist:
      `target.level` is `range` or `file`, **or** it has an `intended_path`. A comment whose
      `target.level` is `plan-item` never matches: it is a plan-document comment (below), on a
      `change/` review as much as on any other.
-     Dispatch an implementer `Agent` subagent with `subagent_type:
-     rdm-effort-<profiles.implement.effort>` and `model: <profiles.implement.model>` in
-     `identity.path` with the comment body, the file (`anchor.path`, else `intended_path`) and the
+     Dispatch a rework implementer `Agent` subagent on this round's `implement-rework` profile by
+     the dispatch rule (step 4), in `identity.path`, with the comment body, the file (`anchor.path`, else `intended_path`) and the
      target link (`target.link`, which for a range equals `source_link`); for an anchorless comment,
      also pass its `anchor_state` and say "the evidence sits outside the diff; the defect may be in
      the changed code or in this file". Require a commit and its SHA. **You MUST NOT route a source comment to
@@ -774,7 +866,7 @@ Per comment, run this numbered checklist:
      - on a review whose own target is a plan-repo document: run the `rdm-revise` loop, which edits
        the document body in the plan repo.
    - **Gate comment** — the one comment of a `rework` that had no surviving finding (its header's
-     `finding-id` is `review-gate`). Handle it like a whole-change source comment: give the
+     `finding-id` is `review-gate`). Handle it like a whole-change source comment: give the rework
      implementer the criterion it names and require a commit, or resolve it `wont-fix` with a reason.
    - **`wont-fix`**: a reasoned `--reply` is mandatory, not optional.
    - **Ungraded finding** — the comment's header carries `unrefutedReason: budget`, meaning it was
@@ -827,7 +919,8 @@ own targets comes back empty. A non-empty result is a **refusal to proceed** to 
 not a warning. Another item's pending review in the project-wide `review requests` queue is **not**
 a reason to block this write.
 
-Bounded by `--max-code-rework`; on exhaustion park `blocked` with `[code] rework budget exhausted;
+Bounded by `--max-code-rework`, counted per code-rework round as above; on exhaustion park
+`blocked` with `[code] rework budget exhausted;
 unresolved comments on review <id>` so the review id is in the reason.
 
 ### 14. Re-review at the post-triage HEAD — the engine decides

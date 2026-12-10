@@ -5128,7 +5128,11 @@ mod tests {
         // leaving the tag for `rdm-plan-review` to clear and
         // `skill-dispatch-phase-cli.md`'s paragraph saying the plan-review
         // call does not clear it each named `rdm-plan-review` once.
-        let expected = 58;
+        // 58 -> 61: `provider-routing-and-rework-escalation` phase 7 moved
+        // plan revision into a dispatched plan-reviser agent, naming
+        // `rdm-revise` three more times (its delegation-table row, and step
+        // 7's plan-reviser brief and in-session prohibition).
+        let expected = 61;
         assert_eq!(
             renamed_total, expected,
             "expected {expected} skill-name occurrences per surface"

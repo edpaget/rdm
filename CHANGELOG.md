@@ -42,6 +42,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - **The agent guide emitted by `rdm agent-config` and the Codex `rdm-land` skill no longer tell agents to write a `Done:` line or rely on the post-merge hook.** The `Done:` commit trailer is being retired. After landing work by hand, mark the item done explicitly: `rdm phase update <stem-or-number> --status done --commit <sha> --roadmap <slug>` for a phase, or `rdm task update <slug> --status done --commit <sha>` for a task. The autonomous lane's `rdm-land` already does this. The Codex `rdm-land` skill no longer calls `rdm hook done-line`; it verifies the landed commit is on the default branch and then runs the same `update --status done --commit` step.
+- **The dispatch lane routes every role per round on `rdm model resolve`.** `rdm-dispatch-phase` now:
+  - resolves `plan-revise` before each plan-revise round and `implement-rework` before each code-rework round, passing the escalation count and that round's blocking-finding / verify-failed signals, so a retry round after a blocking finding or failed verify gate runs on a stronger profile;
+  - runs each plan-revise round's `rdm-revise` in a dispatched plan-reviser agent rather than in the main session;
+  - records every role's initial profile as round 0 and each later round on the run (`rdm run round`, with `provider`);
+  - resolves the refuter with `--item-tier`;
+  - passes a configured `review-find-cross` to the code-review engine;
+  - dispatches planner, implementer, plan-reviser and rework implementer through the `agent` definition `rdm model resolve` reports. A gateway id goes through its generated `rdm-m-*` definition with no per-call model, and a missing definition escalates instead of falling back to an alias.
+
+  Re-run `rdm agent-config claude --skills` (or reinstall the plugin) to pick up the skill. See `docs/autonomous-loop.md`.
 
 ### Removed
 

@@ -71,24 +71,39 @@ same-named Skill route inside a subagent returns only a shim carrying an unsatis
 Workflow-reachability spike"). The orchestrator makes two Workflow calls, so it can only run in a
 session that already holds the tool.
 
-**What is delegated, and what is not.** Only the **planner** and the **implementer** are
-dispatched to `Agent` subagents — neither makes a Workflow call, and isolating their contexts is
-the whole remaining reason to delegate. Everything else stays in the loaded session: both
-Workflow calls, verification, triage, every gate read and every status write. Collapsing the
-planner or implementer inline ("inline-collapse") destroys the independent check the lane is
-built on; delegating a Workflow call or a status write is simply impossible or unsafe.
+**What is delegated, and what is not.** Only the **planner**, the **implementer**, the **plan
+reviser** and the **rework implementer** are dispatched to `Agent` subagents — none makes a
+Workflow call, and isolating their contexts (and running each on its own resolved profile) is the
+whole remaining reason to delegate. Everything else stays in the loaded session: both Workflow
+calls, verification, triage, every gate read and every status write. Collapsing any of those four
+roles inline ("inline-collapse") destroys the independent check the lane is built on and runs the
+role on the session's model instead of its resolved one; delegating a Workflow call or a status
+write is simply impossible or unsafe.
 
-**Model sizing.** The worktree/identity step of the sequence below resolves `models.plan` /
-`models.implement` from the item's `model` tier (`<rdmBin> model resolve plan --tier <T>` /
-`implement --tier <T>`, no `--tier` when the item carries none or is a task) and threads both into
-the planner and implementer `Agent` dispatches — the two most expensive judgment sites the sizing
-policy (`docs/refuter-model-tiering.md`, `review_floor`, the `rdm-autopilot` estimate pre-pass) exists
-to size. The plan-review Workflow call (`rdm-wf-plan-review`) resolves its own
-`mechanical`/`review-find`/`review-verify` models internally via its own bootstrap and is
-unaffected by this step. The code-review Workflow call (`rdm-wf-review-refute-fix`) does not
-self-resolve and is not yet tier-threaded by this step either — it still inherits whatever model
-is driving the session; that gap is tracked separately by `task/thread-code-review-judgment-models`,
-out of scope here.
+**Per-round routing.** The lane reads `rdm model resolve` for every role, at every round:
+
+- The lane resolves `plan` and `implement` at the worktree/identity step, from the item's `model`
+  tier (`--tier <T>`, none when the item carries no tier or is a task), and **records the step-4
+  `plan` and `implement` resolutions on the run as round 0** (`rdm run round … --round 0`). The
+  review roles (`review-find`, `review-verify`, `review-consolidate`, and `review-find-cross` when
+  set) are recorded as round 0 too. Each round's `provider` comes from `model resolve`'s
+  `provider` field.
+- **The lane resolves `plan-revise` before each plan-revise round and `implement-rework` before
+  each code-rework round**, passing `--prior-escalations` (the previous round's `escalations`) and
+  that round's signals (`--blocking-finding`, `--verify-failed`), and records each as the next
+  round. A retry round after a blocking finding or a failed verify gate therefore runs on a
+  stronger profile.
+- **Each plan-revise round runs `rdm-revise` in a dispatched plan-reviser `Agent`** on the resolved
+  `plan-revise` profile, not in the main session.
+- `review-verify` is resolved with `--item-tier`, so the refuter is at least the implementer's tier
+  for the item. `review-find-cross`, when set, is passed to the code-review engine as
+  `crossFindModel`/`crossFindEffort`; the plan-review driver does not forward it.
+- **The dispatch rule.** An `Agent`-dispatched role goes out through the `agent` definition
+  `rdm model resolve` reports. A generated `rdm-m-*` definition (a non-alias or gateway model id)
+  is passed as `subagent_type` with no per-call model. An alias model goes out as the static effort
+  definition (the `rdm:`-scoped name in plugin installs) plus the per-call alias. A missing
+  generated definition escalates instead of falling back to an alias. See
+  [`docs/model-profiles.md`](model-profiles.md) § "Agent definitions for non-alias models".
 
 **The sequence.**
 
@@ -96,16 +111,18 @@ out of scope here.
 Skill(rdm-dispatch-phase)
   1  resume check: the item's review set (see below), never the global queue
   2  worktree add (idempotent) → review source --on <item>   ← identity pinned ONCE
-  3  resolve models.plan / models.implement from the item's tier
+  3  resolve + record round 0 for every role (plan/implement from the item's tier)
   4  phase/task update --status in-progress                  (skipped under --plan-only)
   5  Agent: planner → plan create --implements [--supersedes] + '## Verification command'
   6  Workflow: rdm-wf-plan-review  persist → plan/<slug>      (local copy only; see below)
-  7  poll plan show --format json → approved | changes-requested | draft | superseded
+  7  poll plan show --format json → approved | changes-requested | draft | superseded;
+     changes-requested → resolve plan-revise → Agent: plan-reviser runs rdm-revise
   8  Agent: implementer in the pinned worktree → commit      (brief carries the approving plan
                                                               review's open comments)
   9  verify run (exit 2 → the plan-recorded command, run in the pinned checkout)
  10  Workflow: rdm-wf-review-refute-fix persist → change/<head>, gate:false
  11  triage every comment: addressed(--applied-commit) | wont-fix, each with a reply
+     (resolve implement-rework per code-rework round; Agent: rework implementer)
  12  re-review by rule: the engine, given the prior review, returns none | follow-up | full
  13  resolve the approving plan review's open comments and close it (plan repo only), then
      phase/task update --status reviewed, source-bound, through the core gate
