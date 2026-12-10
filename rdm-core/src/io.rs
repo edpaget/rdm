@@ -394,9 +394,10 @@ pub fn load_plan_at(
 /// # Errors
 ///
 /// Returns [`Error::Io`] if writing fails,
-/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized, or
-/// [`Error::ConfigParse`] / [`Error::InvalidConfigValue`] if `rdm.toml`
-/// cannot be read for its `min_rdm_version`.
+/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized,
+/// [`Error::LinksFloorConfigParse`] if `rdm.toml` is not valid TOML, so its
+/// `min_rdm_version` cannot be raised, or [`Error::InvalidConfigValue`] if
+/// its `min_rdm_version` is malformed. Nothing is staged on either refusal.
 pub fn write_roadmap(
     store: &mut impl Store,
     project: &str,
@@ -416,9 +417,9 @@ pub fn write_roadmap(
 ///
 /// # Errors
 ///
-/// Returns [`Error::ConfigParse`] if `rdm.toml` is not valid TOML,
-/// [`Error::InvalidConfigValue`] if its `min_rdm_version` is malformed, or
-/// [`Error::Io`] if reading or writing it fails.
+/// Returns [`Error::LinksFloorConfigParse`] if `rdm.toml` is not valid
+/// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
+/// malformed, or [`Error::Io`] if reading or writing it fails.
 pub(crate) fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
     let path = crate::paths::config_path();
     if !store.exists(&path) {
@@ -426,7 +427,15 @@ pub(crate) fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()>
     }
     let current = store.read(&path)?;
     let floor = crate::config::links_min_rdm_version();
-    if let Some(raised) = crate::config::raise_min_rdm_version(&current, &floor)? {
+    let raised =
+        crate::config::raise_min_rdm_version(&current, &floor).map_err(|err| match err {
+            Error::ConfigParse(source) => Error::LinksFloorConfigParse {
+                path: path.as_str().to_string(),
+                source,
+            },
+            other => other,
+        })?;
+    if let Some(raised) = raised {
         store.write(&path, raised)?;
     }
     Ok(())
@@ -676,6 +685,36 @@ mod tests {
             .unwrap();
         write_roadmap(&mut store, "test", "alpha", &linked_roadmap()).unwrap();
         assert_eq!(rdm_toml(&store), higher);
+    }
+
+    #[test]
+    fn writing_a_roadmap_into_a_repo_with_unparseable_rdm_toml_is_refused_and_stages_nothing() {
+        let mut store = setup_store();
+        let broken = "default_project = \"test\"\ninvalid = [\n".to_string();
+        store
+            .write(&crate::paths::config_path(), broken.clone())
+            .unwrap();
+        store.commit().unwrap();
+        let head = store.head_sha().unwrap();
+
+        let err = write_roadmap(&mut store, "test", "alpha", &linked_roadmap()).unwrap_err();
+        let Error::LinksFloorConfigParse { ref path, .. } = err else {
+            panic!("expected LinksFloorConfigParse, got {err:?}");
+        };
+        assert_eq!(path, "rdm.toml");
+        let message = err.to_string();
+        for needle in ["rdm.toml", "min_rdm_version", "fix the TOML syntax"] {
+            assert!(message.contains(needle), "{needle} missing from: {message}");
+        }
+
+        assert!(!store.exists(&crate::paths::roadmap_path("test", "alpha")));
+        assert_eq!(rdm_toml(&store), broken);
+        store.commit().unwrap();
+        assert_eq!(
+            store.head_sha().unwrap(),
+            head,
+            "the refusal staged a change"
+        );
     }
 
     #[test]

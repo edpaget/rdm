@@ -133,6 +133,11 @@ pub struct CreatePhase<'a> {
 /// [`Error::DuplicateSlug`] if a phase with the same stem already exists,
 /// [`Error::Io`] if file creation fails, or
 /// [`Error::FrontmatterParse`] if frontmatter serialization fails.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Document<Phase>> {
     let CreatePhase {
         project,
@@ -847,6 +852,11 @@ pub fn set_phase_blocked_reason(
 /// [`Error::Io`] if the file cannot be deleted or the roadmap cannot be
 /// updated, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
 /// if the roadmap file has invalid frontmatter.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn remove_phase(
     store: &mut impl Store,
     project: &str,

@@ -263,12 +263,13 @@ fn run_matrix(repo: &Repo) -> Vec<String> {
         .collect()
 }
 
-fn alpha_phases(repo: &Repo) -> Vec<String> {
+/// `roadmap`'s phases as `phase list` reports them: number, stem, title.
+fn phases_of(repo: &Repo, roadmap: &str) -> Vec<(u64, String, String)> {
     let json: Value = serde_json::from_str(&repo.ok(&[
         "phase",
         "list",
         "--roadmap",
-        "alpha",
+        roadmap,
         "--format",
         "json",
         "--project",
@@ -278,7 +279,31 @@ fn alpha_phases(repo: &Repo) -> Vec<String> {
     json.as_array()
         .unwrap()
         .iter()
-        .map(|p| p["stem"].as_str().unwrap().to_string())
+        .map(|p| {
+            (
+                p["number"].as_u64().unwrap(),
+                p["stem"].as_str().unwrap().to_string(),
+                p["title"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+fn alpha_phases(repo: &Repo) -> Vec<String> {
+    phases_of(repo, "alpha")
+        .into_iter()
+        .map(|(_, stem, _)| stem)
+        .collect()
+}
+
+/// The `phases` entries of a roadmap file, in frontmatter order.
+fn frontmatter_phases(content: &str) -> Vec<String> {
+    content
+        .lines()
+        .skip_while(|line| *line != "phases:")
+        .skip(1)
+        .take_while(|line| line.starts_with("- "))
+        .map(|line| line["- ".len()..].to_string())
         .collect()
 }
 
@@ -327,12 +352,6 @@ fn every_read_is_the_same_for_link_bare_and_mixed_spellings() {
     );
     assert_eq!(run_matrix(&bare), expected, "bare spelling");
     assert_eq!(run_matrix(&mixed), expected, "mixed spelling");
-    for repo in [&bare, &mixed] {
-        assert_eq!(
-            alpha_phases(repo),
-            ["phase-1-first", "phase-2-second", "phase-3-third"]
-        );
-    }
 }
 
 #[test]
@@ -430,4 +449,132 @@ fn removal_undepend_and_split_work_on_a_bare_spelled_roadmap() {
         "{gamma}"
     );
     assert!(gamma.contains("- rdm:roadmap/alpha\n"), "{gamma}");
+}
+
+#[test]
+fn split_of_a_mixed_spelled_roadmap_keeps_frontmatter_phase_order() {
+    let repo = Repo::seeded();
+    // Links at positions 1 and 3, a bare stem at 2.
+    respell(&repo, &[1, 3], true);
+    repo.git_commit_all("mixed spelling");
+
+    repo.ok(&[
+        "roadmap",
+        "split",
+        "alpha",
+        "--phases",
+        "phase-3-third",
+        "phase-1-first",
+        "--into",
+        "gamma",
+        "--title",
+        "Gamma",
+        "--project",
+        "test",
+    ]);
+
+    // The extracted phases follow alpha's `phases` order, not the order
+    // they were named in, and are renumbered from 1.
+    assert_eq!(
+        frontmatter_phases(&repo.read("projects/test/roadmaps/gamma/roadmap.md")),
+        [
+            "rdm:phase/gamma/phase-1-first",
+            "rdm:phase/gamma/phase-2-third"
+        ]
+    );
+    assert_eq!(
+        phases_of(&repo, "gamma"),
+        [
+            (1, "phase-1-first".to_string(), "first".to_string()),
+            (2, "phase-2-third".to_string(), "third".to_string()),
+        ]
+    );
+    // The bare middle entry stays behind, renumbered and re-spelled.
+    assert_eq!(
+        frontmatter_phases(&repo.read(ALPHA)),
+        ["rdm:phase/alpha/phase-1-second"]
+    );
+    assert_eq!(
+        phases_of(&repo, "alpha"),
+        [(1, "phase-1-second".to_string(), "second".to_string())]
+    );
+}
+
+#[test]
+fn a_roadmap_write_into_a_repo_with_unparseable_rdm_toml_is_refused_and_writes_nothing() {
+    let repo = Repo::seeded();
+    let broken = format!("{}invalid = [\n", repo.read("rdm.toml"));
+    repo.write("rdm.toml", &broken);
+    repo.git_commit_all("break rdm.toml");
+    let alpha_before = repo.read(ALPHA);
+
+    let refusals: [&[&str]; 2] = [
+        &[
+            "roadmap",
+            "create",
+            "delta",
+            "--title",
+            "Delta",
+            "--body",
+            "Road.",
+            "--no-edit",
+            "--project",
+            "test",
+        ],
+        &[
+            "phase",
+            "create",
+            "fourth",
+            "--title",
+            "fourth",
+            "--number",
+            "4",
+            "--body",
+            "Phase.",
+            "--no-edit",
+            "--roadmap",
+            "alpha",
+            "--project",
+            "test",
+        ],
+    ];
+    for args in refusals {
+        let out = repo.cmd().args(args).output().unwrap();
+        assert!(!out.status.success(), "rdm {args:?} succeeded");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        for needle in [
+            "refused to write the roadmap",
+            "min_rdm_version",
+            "rdm.toml",
+            "rdm: links",
+            "fix the TOML syntax in rdm.toml",
+        ] {
+            assert!(stderr.contains(needle), "{needle} missing from: {stderr}");
+        }
+    }
+
+    assert!(!repo.path("projects/test/roadmaps/delta").exists());
+    assert!(
+        !repo
+            .path("projects/test/roadmaps/alpha/phase-4-fourth.md")
+            .exists()
+    );
+    assert_eq!(repo.read(ALPHA), alpha_before);
+    assert_eq!(repo.read("rdm.toml"), broken);
+    assert_eq!(repo.staged(), Vec::<String>::new());
+
+    // A write that touches no roadmap works as before.
+    repo.ok(&[
+        "task",
+        "create",
+        "unaffected",
+        "--title",
+        "Unaffected",
+        "--body",
+        "Task.",
+        "--no-edit",
+        "--project",
+        "test",
+    ]);
+    assert!(repo.path("projects/test/tasks/unaffected.md").exists());
 }

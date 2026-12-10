@@ -517,6 +517,7 @@ impl From<&Error> for ProblemDetail {
             | Error::FrontmatterParse(_)
             | Error::FrontmatterMissing
             | Error::ConfigParse(_)
+            | Error::LinksFloorConfigParse { .. }
             | Error::ConfigNotFound
             | Error::ConfigSerialize(_)
             | Error::InvalidPath(_)

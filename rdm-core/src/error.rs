@@ -706,6 +706,17 @@ pub enum Error {
         /// A description of the valid values.
         valid: String,
     },
+    /// A roadmap write was refused because the plan repo's `rdm.toml` is
+    /// not valid TOML. rdm writes a roadmap's `phases` and `dependencies` as
+    /// `rdm:` links, which need `min_rdm_version` raised in `rdm.toml` so an
+    /// older rdm refuses the repo instead of misreading them; with the file
+    /// unparseable that floor cannot be raised, so nothing is written.
+    LinksFloorConfigParse {
+        /// The config file's path, relative to the plan repo root.
+        path: String,
+        /// Why the file failed to parse.
+        source: toml::de::Error,
+    },
     /// The plan repo's `rdm.toml` declares a `min_rdm_version` newer than
     /// the running rdm, so this binary refuses to read or write it.
     RepoRequiresNewerRdm {
@@ -1676,6 +1687,12 @@ impl std::fmt::Display for Error {
                 write!(
                     f,
                     "roadmap '{slug}' has incomplete phases — pass --force to archive anyway"
+                )
+            }
+            Error::LinksFloorConfigParse { path, source } => {
+                write!(
+                    f,
+                    "refused to write the roadmap: rdm writes roadmap phases and dependencies as rdm: links, which need min_rdm_version raised in {path} at the plan repo root, but {path} is not valid TOML so rdm could not raise it; fix the TOML syntax in {path} and retry\n{source}"
                 )
             }
             Error::RepoRequiresNewerRdm { required, running } => {

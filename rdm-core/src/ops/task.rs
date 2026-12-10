@@ -446,6 +446,11 @@ fn update_task_inner(
 /// [`Error::FrontmatterParse`] if frontmatter serialization fails — among
 /// others when a task key the phase does not declare aliases an anchor on
 /// one it does. Serialization fails before anything is written.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn promote_task(
     store: &mut impl Store,
     project: &str,
@@ -559,6 +564,11 @@ pub fn promote_task(
 /// the roadmap,
 /// [`Error::Io`] if file operations fail, or
 /// [`Error::FrontmatterParse`] if frontmatter serialization fails.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn consolidate_task_into_roadmap(
     store: &mut impl Store,
     project: &str,

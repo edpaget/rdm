@@ -139,6 +139,11 @@ pub struct CreateRoadmap<'a> {
 /// [`Error::DuplicateSlug`] if the roadmap already exists,
 /// [`Error::Io`] if file creation fails, or
 /// [`Error::FrontmatterParse`] if frontmatter serialization fails.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<Document<Roadmap>> {
     let CreateRoadmap {
         project,
@@ -194,6 +199,11 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
 /// [`Error::Io`] if reading or writing fails, or
 /// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
 /// existing roadmap file has invalid frontmatter.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn update_roadmap(
     store: &mut impl Store,
     project: &str,
@@ -325,6 +335,11 @@ pub fn list_roadmaps(
 /// [`Error::CyclicDependency`] if adding the dependency would create a cycle,
 /// [`Error::Io`] if reading or writing fails, or
 /// [`Error::FrontmatterParse`] if frontmatter is invalid.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn add_dependency(
     store: &mut impl Store,
     project: &str,
@@ -383,6 +398,11 @@ pub fn add_dependency(
 /// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`Error::Io`] if reading or writing fails, or
 /// [`Error::FrontmatterParse`] if frontmatter is invalid.
+///
+/// Writing the roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn remove_dependency(
     store: &mut impl Store,
     project: &str,
@@ -435,6 +455,11 @@ pub fn dependency_graph(store: &impl Store, project: &str) -> Result<Vec<(String
 /// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
 /// [`Error::Io`] if file removal or writes fail, or
 /// frontmatter errors if any roadmap file is malformed.
+///
+/// Rewriting a dependent roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
     let roadmap_file = crate::paths::roadmap_path(project, slug);
     if !store.exists(&roadmap_file) {
@@ -472,6 +497,11 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
 /// [`Error::RoadmapHasIncompletePhases`] if any phase is not in a
 /// terminal state and `force` is false, or [`Error::Io`] on file I/O
 /// failures.
+///
+/// Rewriting a dependent roadmap also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 pub fn archive_roadmap(
     store: &mut impl Store,
     project: &str,
@@ -619,6 +649,11 @@ pub fn unarchive_roadmap(store: &mut impl Store, project: &str, slug: &str) -> R
 /// [`Error::InvalidPhaseSelection`] if any phase stem is not in the source
 /// roadmap or if all phases would be extracted (leaving the source empty),
 /// or [`Error::Io`] on file I/O failures.
+///
+/// Writing the roadmaps also returns [`Error::LinksFloorConfigParse`] if
+/// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
+/// for the link-spelled roadmap, or [`Error::InvalidConfigValue`] if its
+/// `min_rdm_version` is malformed (see [`crate::io::write_roadmap`]).
 #[allow(clippy::too_many_arguments)]
 pub fn split_roadmap(
     store: &mut impl Store,
