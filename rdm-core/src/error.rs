@@ -1441,7 +1441,7 @@ impl std::fmt::Display for Error {
                 };
                 writeln!(
                     f,
-                    "quote {quote:?} occurs {} times in {where_} — pass --occurrence <n> (1-based) to pick one:",
+                    "quote {quote:?} occurs {} times in {where_} — pass --occurrence <n> (1-based) or --near-line <line> to pick one:",
                     occurrences.len()
                 )?;
                 for occ in occurrences {

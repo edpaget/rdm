@@ -109,8 +109,12 @@ error naming the nearest one; a path the change does not touch at all gets its
 own distinct message ("`<path>` is not touched by `<base>..<head>`"), because
 a "nearest hunk" that does not exist reads nonsensically.
 
-Duplicate occurrences reuse the existing `--occurrence <n>` vocabulary, not a
-second one.
+Duplicate occurrences are picked with `--occurrence <n>` or `--near-line
+<line>` (the occurrence whose start line is nearest, the earlier one on a tie),
+the same vocabulary as document reviews. The hunk rule applies to the picked
+occurrence: when the occurrence nearest the line lies outside every touched
+hunk, the anchor is refused as `outside-hunk` even if another occurrence is
+inside one.
 
 A `--path` containing `@` or `#` is **refused**. Those are the two characters
 the `rdm:src/<path>@<rev>#L<n>` permalink grammar reserves for itself, and

@@ -1363,6 +1363,94 @@ fn review_comment_ambiguous_quote_lists_occurrences_then_occurrence_selects() {
     );
 }
 
+/// `review comment --quote <quote> <extra...>` on review `id`.
+fn comment_with(
+    plan: &TempDir,
+    id: &str,
+    quote: &str,
+    extra: &[&str],
+) -> assert_cmd::assert::Assert {
+    rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args([
+            "review",
+            "comment",
+            id,
+            "--quote",
+            quote,
+            "--body",
+            "x",
+            "--no-edit",
+            "--project",
+            "demo",
+        ])
+        .args(extra)
+        .assert()
+}
+
+#[test]
+fn review_comment_near_line_picks_the_nearest_occurrence() {
+    let plan = init_plan_repo();
+    create_task_with_body(
+        &plan,
+        "dup",
+        "First call foo() here.\n\nMiddle.\n\nMore.\n\nThen call foo() again.",
+    );
+    let id = start_review(&plan, "task/dup");
+    // The line `show --numbered` gives the second occurrence.
+    let numbered = show_numbered(&plan, &["task", "show", "dup"]);
+    let second = numbered
+        .lines()
+        .find(|l| l.contains("Then call foo()"))
+        .and_then(|l| l.split_once('\t'))
+        .and_then(|(n, _)| n.trim().parse::<u32>().ok())
+        .unwrap_or_else(|| panic!("no numbered line for the second call in: {numbered}"));
+    assert!(second > 1, "{numbered}");
+
+    comment_with(
+        &plan,
+        &id,
+        "call foo()",
+        &["--near-line", &second.to_string()],
+    )
+    .success();
+    comment_with(&plan, &id, "call foo()", &["--near-line", "1"]).success();
+    let json = show_review_json(&plan, &id);
+    let prefix = |i: usize| {
+        json["comments"][i]["anchor"]["prefix"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(
+        prefix(0).ends_with("Then "),
+        "second occurrence: {:?}",
+        prefix(0)
+    );
+    assert!(
+        prefix(1).ends_with("First "),
+        "first occurrence: {:?}",
+        prefix(1)
+    );
+}
+
+#[test]
+fn review_comment_near_line_conflicts_with_occurrence() {
+    let plan = init_plan_repo();
+    create_task_with_body(&plan, "dup", "call foo() and call foo()");
+    let id = start_review(&plan, "task/dup");
+    comment_with(
+        &plan,
+        &id,
+        "call foo()",
+        &["--near-line", "1", "--occurrence", "1"],
+    )
+    .code(2)
+    .stderr(predicate::str::contains("--near-line"))
+    .stderr(predicate::str::contains("--occurrence"));
+}
+
 #[test]
 fn review_comment_occurrence_requires_quote() {
     let plan = init_plan_repo();

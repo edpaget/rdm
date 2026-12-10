@@ -2516,6 +2516,33 @@ function pathFromLocation(location) {
   return isRepoRelativePath(s) ? s : null;
 }
 
+// persistNearLine(finding, path) — the 1-based line a code-mode finding
+// names in `path`, or null: the `--near-line` hint the path-anchored persist
+// command passes so a quote that occurs more than once in the file anchors
+// at the finding's line (core picks the occurrence starting nearest it; a
+// quote occurring once ignores it). Tries `finding.location`, then
+// `finding.path` (whose prompt asks for a bare path, but a finder sometimes
+// copies the `location` shape into it — see `stripPathLineSuffix`). A value
+// counts only when it is exactly `<file>:<line>` or `<file>:<start>-<end>`
+// (end-anchored, so prose after the suffix yields nothing) AND its file
+// half, trimmed, equals `path` — the already-validated anchor path — so a
+// line about another file never steers this anchor. The start line is
+// returned, and only as a safe integer >= 1; the caller stringifies it, so
+// only writer-built digits reach the command line.
+//
+// Pure and total: never throws, and returns null for any non-string input.
+function persistNearLine(finding, path) {
+  const f = finding && typeof finding === 'object' ? finding : {};
+  for (const raw of [f.location, f.path]) {
+    if (typeof raw !== 'string') continue;
+    const m = /^(.+):(\d+)(?:-\d+)?$/.exec(raw.trim());
+    if (m === null || m[1].trim() !== path) continue;
+    const n = Number(m[2]);
+    if (Number.isSafeInteger(n) && n >= 1) return n;
+  }
+  return null;
+}
+
 // linkableIntendedPath(p) — `p` when core will accept it as an
 // `--intended-path`, else null. `isRepoRelativePath` admits `@` and `#`
 // (e.g. `node_modules/@scope/pkg/index.js`, `docs/c#.md`), but those are the
@@ -3134,9 +3161,18 @@ function persistReviewCommands(result, target, cfg, opts) {
         // path, exit 0, and print ONE JSON line on stdout — captured in a
         // per-finding mktemp scratch file (same hygiene as
         // RDM_PERSIST_START_JSON above: `mktemp`, `|| exit 1`, removed after
-        // use, including on the failure path).
+        // use, including on the failure path). When the finding names a line
+        // of this same file, `--near-line` (writer-built digits from
+        // `persistNearLine`) lets core pick the occurrence of a repeated quote
+        // nearest it rather than refusing the quote as ambiguous; a finding
+        // with no line passes no hint.
+        const nearLine = persistNearLine(f, anchorPath);
         cmd += persistCapture('RDM_PERSIST_PATH', anchorPath) + '\n';
-        cmd += persistFallbackComment(bin, '--path "$RDM_PERSIST_PATH" --quote "$RDM_PERSIST_QUOTE"', proj);
+        cmd += persistFallbackComment(
+          bin,
+          '--path "$RDM_PERSIST_PATH" --quote "$RDM_PERSIST_QUOTE"' + (nearLine !== null ? ' --near-line ' + String(nearLine) : ''),
+          proj,
+        );
       } else {
         cmd += IND + bin + ' review comment "$RDM_REVIEW_ID" --quote "$RDM_PERSIST_QUOTE" --body "$RDM_PERSIST_BODY" --no-edit' + proj + ' < /dev/null || exit 1';
       }

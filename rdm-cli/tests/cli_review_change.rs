@@ -638,6 +638,92 @@ fn change_comment_anchor_lifecycle() {
     assert_eq!(j["comments"][0]["resolution"]["state"], "unresolved");
 }
 
+/// Runs `review comment` on a change review anchoring `quote` in `path`
+/// with `extra` flags, returning the finished assertion.
+fn change_comment(
+    plan: &Path,
+    source: &Path,
+    id: &str,
+    path: &str,
+    quote: &str,
+    extra: &[&str],
+) -> assert_cmd::assert::Assert {
+    rdm()
+        .arg("--root")
+        .arg(plan)
+        .args([
+            "review",
+            "comment",
+            id,
+            "--path",
+            path,
+            "--quote",
+            quote,
+            "--body",
+            "dup",
+            "--no-edit",
+            "--project",
+            "demo",
+        ])
+        .args(extra)
+        .current_dir(source)
+        .assert()
+}
+
+#[test]
+fn change_comment_near_line_anchors_the_nearest_occurrence() {
+    let src = init_source_repo();
+    // A new file is one whole hunk, with the same line at lines 2 and 7.
+    std::fs::write(
+        src.path().join("src/dup.rs"),
+        "fn a() {}\nlet dup = 1;\nb\nc\nd\ne\nlet dup = 1;\n",
+    )
+    .unwrap();
+    git(src.path(), &["add", "."]);
+    git(src.path(), &["commit", "-m", "add dup"]);
+    let plan = init_plan_repo(src.path());
+    create_plan(plan.path(), "design-plan", true);
+    let id = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--implements", "rdm:plan/design-plan"],
+    );
+    let (p, s) = (plan.path(), src.path());
+
+    change_comment(
+        p,
+        s,
+        &id,
+        "src/dup.rs",
+        "let dup = 1;",
+        &["--near-line", "6"],
+    )
+    .success();
+    change_comment(
+        p,
+        s,
+        &id,
+        "src/dup.rs",
+        "let dup = 1;",
+        &["--near-line", "1"],
+    )
+    .success();
+    let j = review_json(p, s, &id);
+    for (i, (occurrence, line)) in [(2, 7), (1, 2)].into_iter().enumerate() {
+        let anchor = &j["comments"][i]["anchor"];
+        assert_eq!(anchor["anchor_type"], "file-quote", "{j}");
+        assert_eq!(anchor["occurrence"], occurrence, "{j}");
+        assert_eq!(anchor["start_line"], line, "{j}");
+    }
+
+    // Without a selector the repeated quote is ambiguous, and the remedy
+    // names the new flag.
+    change_comment(p, s, &id, "src/dup.rs", "let dup = 1;", &[])
+        .failure()
+        .stderr(predicates::str::contains("--near-line"));
+}
+
 #[test]
 fn change_comment_requires_path_and_rejects_a_missing_file() {
     let src = init_source_repo();

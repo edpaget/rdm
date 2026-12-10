@@ -633,7 +633,8 @@ impl std::str::FromStr for OnAnchorFailure {
 }
 
 /// The anchor a caller asks [`add_comment_with_anchor`] to derive: the raw
-/// `--quote`/`--path`/`--occurrence`/`--line` inputs, before any derivation.
+/// `--quote`/`--path`/`--occurrence`/`--near-line`/`--line` inputs, before any
+/// derivation.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AnchorRequest<'a> {
     /// A range of 1-based body lines to anchor to (a line-range anchor).
@@ -644,8 +645,10 @@ pub struct AnchorRequest<'a> {
     /// On a `change/` review: the source-repo-relative file the quote lives
     /// in. Refused on every other review kind.
     pub path: Option<&'a str>,
-    /// Which occurrence of `quote` to anchor to (1-based).
-    pub occurrence: Option<usize>,
+    /// Which occurrence of a repeated `quote` to anchor to: by 1-based index
+    /// (`--occurrence`) or by the start line nearest a given line
+    /// (`--near-line`). `None` refuses a repeated quote as ambiguous.
+    pub selector: Option<crate::anchor::QuoteSelector>,
 }
 
 /// The outcome of [`add_comment_with_anchor`].
@@ -795,7 +798,7 @@ pub fn add_comment_with_anchor<S: SourceRepo>(
                 base.as_deref(),
                 anchor.quote,
                 anchor.path,
-                anchor.occurrence,
+                anchor.selector,
             )
         }
         other => {
@@ -818,7 +821,7 @@ pub fn add_comment_with_anchor<S: SourceRepo>(
                     (None, quote) => crate::anchor::derive_text_quote(
                         &body,
                         quote.unwrap_or_default(),
-                        anchor.occurrence,
+                        anchor.selector,
                         at.as_deref(),
                     ),
                 }
@@ -3825,7 +3828,7 @@ mod tests {
             AnchorRequest {
                 quote: Some("fn touched() {}"),
                 path: Some("src/lib.rs"),
-                occurrence: None,
+                selector: None,
                 lines: None,
             },
             OnAnchorFailure::WholeDocument,
@@ -4054,7 +4057,7 @@ mod tests {
             AnchorRequest {
                 quote,
                 path,
-                occurrence: None,
+                selector: None,
                 lines: None,
             },
             mode,
@@ -4186,7 +4189,7 @@ mod tests {
             AnchorRequest {
                 quote: Some("q"),
                 path: Some("src/lib.rs"),
-                occurrence: None,
+                selector: None,
                 lines: None,
             },
             OnAnchorFailure::WholeDocument,
@@ -4212,7 +4215,7 @@ mod tests {
             AnchorRequest {
                 quote: Some("absent"),
                 path: None,
-                occurrence: None,
+                selector: None,
                 lines: None,
             },
             OnAnchorFailure::WholeDocument,
@@ -4221,6 +4224,41 @@ mod tests {
         let c = only_comment(&added.doc);
         assert_eq!(c.anchor_state, Some(AnchorState::QuoteNotFound));
         assert_eq!(c.intended_path, None, "a plan document has no source path");
+    }
+
+    #[test]
+    fn add_comment_with_anchor_near_line_anchors_the_nearer_occurrence() {
+        let mut store = setup_store_with_items();
+        let mut task = crate::io::load_task(&store, "test", "fix-login").unwrap();
+        task.body = "dup\none\ntwo\ndup\n".to_string();
+        crate::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
+        let added = add_comment_with_anchor::<crate::source::MemorySourceRepo>(
+            &mut store,
+            None,
+            AddComment {
+                project: "test",
+                review_id: "r1",
+                body: "b",
+                ..Default::default()
+            },
+            AnchorRequest {
+                quote: Some("dup"),
+                selector: Some(crate::anchor::QuoteSelector::NearLine(3)),
+                ..Default::default()
+            },
+            OnAnchorFailure::Refuse,
+        )
+        .unwrap();
+        assert_eq!(added.refusal, None);
+        assert_eq!(
+            only_comment(&added.doc).anchor,
+            Some(Anchor::TextQuote {
+                quote: "dup".to_string(),
+                prefix: "dup\none\ntwo\n".to_string(),
+                suffix: "\n".to_string(),
+            })
+        );
     }
 
     /// A draft task review whose task body has four lines.

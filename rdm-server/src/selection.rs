@@ -31,7 +31,7 @@
 //!    mapped the selection to the wrong source position produces a slice
 //!    whose visible text does not match.
 
-use rdm_core::anchor::{derive_text_quote, resolve};
+use rdm_core::anchor::{QuoteSelector, derive_text_quote, resolve};
 use rdm_core::model::Anchor;
 
 use crate::markdown::source_runs;
@@ -85,7 +85,12 @@ pub fn anchor_from_selection(
     else {
         return SelectionOutcome::NoAnchor;
     };
-    let Ok(anchor) = derive_text_quote(body, quote, Some(occurrence + 1), None) else {
+    let Ok(anchor) = derive_text_quote(
+        body,
+        quote,
+        Some(QuoteSelector::Occurrence(occurrence + 1)),
+        None,
+    ) else {
         return SelectionOutcome::NoAnchor;
     };
     if resolve(body, &anchor) != Some(sel_start..sel_end) {

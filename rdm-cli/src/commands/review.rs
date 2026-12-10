@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rdm_core::anchor::QuoteSelector;
 use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::document::Document;
 use rdm_core::model::{PhaseStatus, Review, ReviewState, ReviewTarget, TaskStatus};
@@ -411,6 +412,7 @@ pub fn run(
             quote,
             path,
             occurrence,
+            near_line,
             line,
             doc,
             anchor_state,
@@ -467,6 +469,10 @@ pub fn run(
                 && (quote.is_some() || path.is_some());
             let source = discover_anchor_source(store, &project, needs_source)?;
             let mode = on_anchor_failure.unwrap_or_default();
+            // Clap's `conflicts_with` guarantees at most one is set.
+            let selector = occurrence
+                .map(QuoteSelector::Occurrence)
+                .or(near_line.map(QuoteSelector::NearLine));
             let added = commit_mutation(store, "failed to add comment", |s| {
                 rdm_core::ops::reviews::add_comment_with_anchor(
                     s,
@@ -484,7 +490,7 @@ pub fn run(
                     AnchorRequest {
                         quote: quote.as_deref(),
                         path: path.as_deref(),
-                        occurrence,
+                        selector,
                         lines: line,
                     },
                     mode,

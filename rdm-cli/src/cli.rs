@@ -1682,6 +1682,8 @@ pub(crate) enum ReviewCommand {
     /// as of the review's `created_commit` and a text-quote anchor
     /// (quote + ~32 chars of surrounding context) is derived automatically.
     /// Without `--quote`, the comment applies to the whole document.
+    /// A quote that occurs more than once needs `--occurrence <n>` or
+    /// `--near-line <line>` (the occurrence starting nearest that line).
     ///
     /// On a `change/` review, `--quote` additionally requires `--path`: the
     /// quote is located in that file's content at the reviewed head and
@@ -1727,6 +1729,19 @@ pub(crate) enum ReviewCommand {
         /// three times).
         #[arg(long, requires = "quote")]
         occurrence: Option<usize>,
+        /// When `--quote` occurs more than once, anchor to the occurrence
+        /// whose first line is nearest this 1-based line (the earlier one on
+        /// a tie): a line of the document as numbered by `show --numbered`
+        /// at the review's `created_commit`, or on a `change/` review a line
+        /// of `--path` at the reviewed head. A quote that occurs once anchors
+        /// as without it. Mutually exclusive with `--occurrence`.
+        #[arg(
+            long,
+            value_name = "LINE",
+            requires = "quote",
+            conflicts_with = "occurrence"
+        )]
+        near_line: Option<u32>,
         /// Anchor to a range of 1-based body lines, `N` or `N-M`, as
         /// numbered by `show --numbered` at the review's `created_commit`
         /// (not valid on a `change/` review). Mutually exclusive with

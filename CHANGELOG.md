@@ -7,6 +7,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ## [0.25.0] - 2026-12-10
+### Added
+
+- **`rdm review comment --near-line <n>` anchors a repeated quote at the occurrence nearest a line.** When `--quote` occurs more than once, `--near-line` picks the occurrence whose first line is nearest `n` (the earlier one on a tie): a line of the document as numbered by `show --numbered` at the review's `created_commit`, or on a `change/` review a line of `--path` at the reviewed head, where the touched-hunk rule then applies to the picked occurrence. A quote that occurs once anchors as without it. It is mutually exclusive with `--occurrence` (passing both is a usage error), and the ambiguous-quote error now suggests either. The review engine's persist ladder passes the finding's line from its `location` (`<path>:<line>`) on a path-anchored change comment, so a quote repeated in a file anchors at the finding's line instead of being stored whole-document as `ambiguous`. **Release note: the review engine now requires an `rdm` binary that accepts `--near-line`.** Library: `anchor::QuoteSelector` is new; `anchor::derive_text_quote`, `change::derive_file_quote` and `change::derive_change_anchor` take `Option<QuoteSelector>` in place of `Option<usize>`, and `ops::reviews::AnchorRequest::occurrence` is replaced by `selector`.
 
 ### Fixed
 

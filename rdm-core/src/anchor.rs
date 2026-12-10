@@ -296,11 +296,125 @@ pub struct QuoteOccurrence {
     pub context: String,
 }
 
+/// Which occurrence of a repeated quote a comment anchors to.
+///
+/// A quote that occurs exactly once anchors to that occurrence whatever the
+/// selector (except that [`QuoteSelector::Occurrence`] must then be `1`). The
+/// selector only matters when the quote occurs more than once: without one,
+/// the derivers fail with [`Error::QuoteAmbiguous`]. Occurrences are counted
+/// **without overlap**, via [`str::match_indices`].
+///
+/// The two variants are the CLI's `--occurrence <n>` and `--near-line <line>`
+/// flags; being one enum, they cannot both reach core.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::anchor::{derive_text_quote, QuoteSelector};
+/// use rdm_core::model::Anchor;
+///
+/// let body = "dup\nother\nother\ndup\n";
+/// // Line 3 is nearer the second `dup` (line 4) than the first (line 1).
+/// let anchor = derive_text_quote(body, "dup", Some(QuoteSelector::NearLine(3)), None).unwrap();
+/// let Anchor::TextQuote { prefix, .. } = anchor else { unreachable!() };
+/// assert_eq!(prefix, "dup\nother\nother\n");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuoteSelector {
+    /// The 1-based nth non-overlapping match (`--occurrence <n>`). Out of
+    /// range — `0`, or more than the match count — is an error.
+    Occurrence(usize),
+    /// The match whose **start line** is nearest this 1-based line
+    /// (`--near-line <line>`), the earlier match on a tie. Lines are counted
+    /// as `1 +` the newlines before the match start — the numbering
+    /// `show --numbered` uses for a document and
+    /// [`crate::change::line_range_of`] uses for a file. Never an error once
+    /// the quote matches: a line past the end picks the last match and `0`
+    /// the first.
+    NearLine(u32),
+}
+
+/// Picks one non-overlapping occurrence of `quote` in `content` by
+/// `selector`, returning its byte start and its 1-based index.
+///
+/// This is the single occurrence-selection routine both quote derivers
+/// ([`derive_text_quote`] and [`crate::change::derive_file_quote`]) share, so
+/// a document review and a change review disambiguate with one vocabulary.
+/// `commit` is used only to make errors actionable.
+///
+/// # Errors
+///
+/// [`Error::QuoteNotFound`] when `quote` is empty or absent,
+/// [`Error::QuoteAmbiguous`] when it occurs more than once and `selector` is
+/// `None`, or [`Error::QuoteOccurrenceOutOfRange`] when a
+/// [`QuoteSelector::Occurrence`] exceeds the match count (or is `0`).
+pub(crate) fn select_occurrence(
+    content: &str,
+    quote: &str,
+    selector: Option<QuoteSelector>,
+    commit: Option<&str>,
+) -> Result<(usize, usize)> {
+    let not_found = || Error::QuoteNotFound {
+        quote: quote.to_string(),
+        commit: commit.map(str::to_string),
+    };
+    if quote.is_empty() {
+        return Err(not_found());
+    }
+    let starts: Vec<usize> = content.match_indices(quote).map(|(i, _)| i).collect();
+    match (starts.as_slice(), selector) {
+        ([], _) => Err(not_found()),
+        ([only], None | Some(QuoteSelector::NearLine(_))) => Ok((*only, 1)),
+        (many, None) => Err(Error::QuoteAmbiguous {
+            quote: quote.to_string(),
+            commit: commit.map(str::to_string),
+            occurrences: many
+                .iter()
+                .enumerate()
+                .map(|(i, &s)| QuoteOccurrence {
+                    occurrence: i + 1,
+                    context: occurrence_context(content, s, quote.len()),
+                })
+                .collect(),
+        }),
+        (many, Some(QuoteSelector::Occurrence(n))) => {
+            if n == 0 || n > many.len() {
+                return Err(Error::QuoteOccurrenceOutOfRange {
+                    quote: quote.to_string(),
+                    occurrence: n,
+                    available: many.len(),
+                });
+            }
+            Ok((many[n - 1], n))
+        }
+        (many, Some(QuoteSelector::NearLine(line))) => {
+            // Walk the matches in order, counting newlines incrementally so a
+            // long file is scanned once. `min_by_key` keeps the first minimum,
+            // and the key's index breaks ties toward the earlier match anyway.
+            let mut line_at = 1u64;
+            let mut scanned = 0usize;
+            let picked = many
+                .iter()
+                .enumerate()
+                .map(|(i, &s)| {
+                    line_at += content[scanned..s].matches('\n').count() as u64;
+                    scanned = s;
+                    (line_at.abs_diff(u64::from(line)), i, s)
+                })
+                .min_by_key(|&(distance, i, _)| (distance, i))
+                .map(|(_, i, s)| (s, i + 1));
+            picked.ok_or_else(not_found)
+        }
+    }
+}
+
 /// Derives an [`Anchor::TextQuote`] for `quote` within `body`.
 ///
 /// The quote must occur in `body` exactly (byte-for-byte). When it occurs
-/// once, that occurrence is used. When it occurs multiple times, `occurrence`
-/// (1-based) selects one; omitting it fails with the full occurrence list so
+/// once, that occurrence is used. When it occurs multiple times, `selector`
+/// picks one — [`QuoteSelector::Occurrence`] by 1-based index, or
+/// [`QuoteSelector::NearLine`] by the start line nearest a given line (the
+/// earlier one on a tie); omitting it fails with the full occurrence list so
 /// the caller can disambiguate. Occurrences are counted **without overlap**
 /// (via [`str::match_indices`]): the quote `"aa"` occurs twice in `"aaaa"`,
 /// not three times. The anchor's `prefix`/`suffix` capture up to
@@ -316,13 +430,13 @@ pub struct QuoteOccurrence {
 ///
 /// Returns [`Error::QuoteNotFound`] when `quote` is empty or absent from
 /// `body`, [`Error::QuoteAmbiguous`] when `quote` occurs more than once and
-/// `occurrence` is `None`, or [`Error::QuoteOccurrenceOutOfRange`] when
-/// `occurrence` exceeds the number of matches.
+/// `selector` is `None`, or [`Error::QuoteOccurrenceOutOfRange`] when a
+/// [`QuoteSelector::Occurrence`] exceeds the number of matches.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::derive_text_quote;
+/// use rdm_core::anchor::{derive_text_quote, QuoteSelector};
 /// use rdm_core::model::Anchor;
 ///
 /// let body = "Alpha beta gamma.";
@@ -335,53 +449,21 @@ pub struct QuoteOccurrence {
 ///         suffix: " gamma.".to_string(),
 ///     }
 /// );
+///
+/// // A repeated quote needs a selector.
+/// let body = "call foo() here, then call foo() there";
+/// let anchor =
+///     derive_text_quote(body, "call foo()", Some(QuoteSelector::Occurrence(2)), None).unwrap();
+/// let Anchor::TextQuote { suffix, .. } = anchor else { unreachable!() };
+/// assert_eq!(suffix, " there");
 /// ```
 pub fn derive_text_quote(
     body: &str,
     quote: &str,
-    occurrence: Option<usize>,
+    selector: Option<QuoteSelector>,
     commit: Option<&str>,
 ) -> Result<Anchor> {
-    if quote.is_empty() {
-        return Err(Error::QuoteNotFound {
-            quote: quote.to_string(),
-            commit: commit.map(str::to_string),
-        });
-    }
-    let starts: Vec<usize> = body.match_indices(quote).map(|(i, _)| i).collect();
-    let start = match (starts.as_slice(), occurrence) {
-        ([], _) => {
-            return Err(Error::QuoteNotFound {
-                quote: quote.to_string(),
-                commit: commit.map(str::to_string),
-            });
-        }
-        ([only], None) => *only,
-        (many, None) => {
-            return Err(Error::QuoteAmbiguous {
-                quote: quote.to_string(),
-                commit: commit.map(str::to_string),
-                occurrences: many
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &s)| QuoteOccurrence {
-                        occurrence: i + 1,
-                        context: occurrence_context(body, s, quote.len()),
-                    })
-                    .collect(),
-            });
-        }
-        (many, Some(n)) => {
-            if n == 0 || n > many.len() {
-                return Err(Error::QuoteOccurrenceOutOfRange {
-                    quote: quote.to_string(),
-                    occurrence: n,
-                    available: many.len(),
-                });
-            }
-            many[n - 1]
-        }
-    };
+    let (start, _) = select_occurrence(body, quote, selector, commit)?;
     let end = start + quote.len();
     Ok(Anchor::TextQuote {
         quote: quote.to_string(),
@@ -1898,7 +1980,9 @@ mod tests {
     #[test]
     fn derive_occurrence_selects_nth_match() {
         let body = "call foo() here, then call foo() there";
-        let anchor = derive_text_quote(body, "call foo()", Some(2), None).unwrap();
+        let anchor =
+            derive_text_quote(body, "call foo()", Some(QuoteSelector::Occurrence(2)), None)
+                .unwrap();
         let Anchor::TextQuote { prefix, suffix, .. } = anchor else {
             panic!("expected TextQuote");
         };
@@ -1909,7 +1993,8 @@ mod tests {
     #[test]
     fn derive_occurrence_out_of_range_errors() {
         let body = "dup and dup";
-        let err = derive_text_quote(body, "dup", Some(3), None).unwrap_err();
+        let err =
+            derive_text_quote(body, "dup", Some(QuoteSelector::Occurrence(3)), None).unwrap_err();
         match &err {
             Error::QuoteOccurrenceOutOfRange {
                 occurrence,
@@ -1923,15 +2008,77 @@ mod tests {
         }
         assert!(err.to_string().contains("valid: 1..=2"));
         // Occurrence 0 is also out of range (1-based).
-        let err = derive_text_quote(body, "dup", Some(0), None).unwrap_err();
+        let err =
+            derive_text_quote(body, "dup", Some(QuoteSelector::Occurrence(0)), None).unwrap_err();
         assert!(matches!(err, Error::QuoteOccurrenceOutOfRange { .. }));
     }
 
     #[test]
     fn derive_occurrence_on_unique_match_allows_one() {
         let body = "only one match here";
-        let anchor = derive_text_quote(body, "one", Some(1), None).unwrap();
+        let anchor =
+            derive_text_quote(body, "one", Some(QuoteSelector::Occurrence(1)), None).unwrap();
         assert_eq!(anchor, tq("one", "only ", " match here"));
+    }
+
+    // -- near-line selection --
+
+    /// The `prefix` of the anchor `NearLine(line)` derives for `quote`.
+    fn near_prefix(body: &str, quote: &str, line: u32) -> String {
+        match derive_text_quote(body, quote, Some(QuoteSelector::NearLine(line)), None).unwrap() {
+            Anchor::TextQuote { prefix, .. } => prefix,
+            other => panic!("expected TextQuote, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn derive_near_line_picks_the_nearest_occurrence() {
+        // `Q` on lines 2 and 9.
+        let body = "a\nQ\nc\nd\ne\nf\ng\nh\nQ\nj\n";
+        assert_eq!(near_prefix(body, "Q", 8), "a\nQ\nc\nd\ne\nf\ng\nh\n");
+        assert_eq!(near_prefix(body, "Q", 3), "a\n");
+    }
+
+    #[test]
+    fn derive_near_line_tie_goes_to_the_earlier() {
+        // `Q` on lines 2 and 6; line 4 is two away from both.
+        let body = "a\nQ\nc\nd\ne\nQ\n";
+        assert_eq!(near_prefix(body, "Q", 4), "a\n");
+    }
+
+    #[test]
+    fn derive_near_line_on_a_unique_quote_is_ignored() {
+        let body = "a\nonly\nc\n";
+        assert_eq!(
+            derive_text_quote(body, "only", Some(QuoteSelector::NearLine(500)), None).unwrap(),
+            derive_text_quote(body, "only", None, None).unwrap()
+        );
+    }
+
+    #[test]
+    fn derive_near_line_past_the_end_and_zero() {
+        // `Q` on lines 1, 3 and 5.
+        let body = "Q\nb\nQ\nd\nQ\n";
+        assert_eq!(near_prefix(body, "Q", 999), "Q\nb\nQ\nd\n");
+        assert_eq!(near_prefix(body, "Q", 0), "");
+    }
+
+    #[test]
+    fn derive_near_line_absent_quote_is_not_found() {
+        let err =
+            derive_text_quote("a\nb\n", "zzz", Some(QuoteSelector::NearLine(1)), None).unwrap_err();
+        assert!(matches!(err, Error::QuoteNotFound { .. }), "got {err:?}");
+    }
+
+    #[test]
+    fn derive_near_line_uses_the_start_line_of_a_multiline_quote() {
+        // "x\ny" starts on lines 1 and 5 and ends on lines 2 and 6. Line 4 is
+        // three from the first start and one from the second, so the second
+        // wins; were end lines compared, line 4 would tie them (two from each)
+        // and the earlier would win instead.
+        let body = "x\ny\nm\nn\nx\ny\n";
+        assert_eq!(near_prefix(body, "x\ny", 4), "x\ny\nm\nn\n");
+        assert_eq!(near_prefix(body, "x\ny", 2), "");
     }
 
     // -- body_for_comment --

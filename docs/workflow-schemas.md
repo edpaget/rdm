@@ -1729,7 +1729,14 @@ JSON line; the ladder tallies it with the SAME emitter
 For a change-target, path-anchored comment (`anchor.path !== null` —
 `persistAnchorFor` already validated the path at build time), the ladder emits
 ONE command: `review comment --path … --quote … --on-anchor-failure
-whole-document`. When core refuses the anchor — `QuoteOutsideChangedHunks`,
+whole-document`. When the finding's `location` (or, failing that, its `path`)
+is exactly `<path>:<line>` or `<path>:<start>-<end>` naming the SAME file, the
+command also carries `--near-line <line>` (the start line), so core anchors a
+quote that occurs more than once in the file at the occurrence nearest the
+finding's line instead of refusing it as `QuoteAmbiguous`. The value is digits
+`persistNearLine` rebuilt from a safe integer >= 1, so no finder text reaches
+the command line; a finding with no such line passes no hint and the command
+is unchanged. When core refuses the anchor — `QuoteOutsideChangedHunks`,
 `QuoteNotFound`, `QuoteAmbiguous`, `QuoteOccurrenceOutOfRange`,
 `ChangePathNotInRevision`, `ChangePathNotAFile`, `ChangePathNotLinkable` or
 `ChangeHeadNotInSource` — core itself stores the comment whole-document, with

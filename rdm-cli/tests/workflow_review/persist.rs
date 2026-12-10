@@ -697,6 +697,66 @@ fn path_from_location_guards() {
     });
 }
 
+#[test]
+fn persist_near_line_reads_the_findings_line() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let cases = [
+            (json!({ "location": "src/a.rs:12" }), json!(12), "a line"),
+            (
+                json!({ "location": "src/a.rs:12-18" }),
+                json!(12),
+                "a range's start",
+            ),
+            (
+                json!({ "location": "  src/a.rs:12  " }),
+                json!(12),
+                "surrounding whitespace is trimmed",
+            ),
+            (
+                json!({ "location": "prose", "path": "src/a.rs:7" }),
+                json!(7),
+                "a suffixed path backs up a prose location",
+            ),
+            (
+                json!({ "location": "src/b.rs:12" }),
+                json!(null),
+                "a line of another file",
+            ),
+            (
+                json!({ "location": "src/a.rs:0" }),
+                json!(null),
+                "line zero",
+            ),
+            (
+                json!({ "location": "src/a.rs:1 (mirrored at x:9)" }),
+                json!(null),
+                "prose after the suffix",
+            ),
+            (
+                json!({ "location": 12 }),
+                json!(null),
+                "a non-string location",
+            ),
+            (json!({}), json!(null), "no location"),
+            (json!({ "location": "src/a.rs" }), json!(null), "no line"),
+            (
+                json!({ "location": "src/a.rs:99999999999999999999" }),
+                json!(null),
+                "not a safe integer",
+            ),
+        ];
+        for (finding, want, why) in cases {
+            check_eq!(
+                js.call("persistNearLine", vec![finding, json!("src/a.rs")])?,
+                want,
+                "{why}"
+            );
+        }
+        Ok(())
+    });
+}
+
 // --- The ladder against the real binary -----------------------------------------
 
 #[test]

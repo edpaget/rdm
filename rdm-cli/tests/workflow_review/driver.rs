@@ -809,6 +809,65 @@ fn path_with_line_suffix_lands_anchor() {
     });
 }
 
+#[test]
+fn a_repeated_quote_anchors_to_the_findings_line() {
+    run_real(|lib| {
+        let fx = fixture()?;
+        let pin = range(
+            &fx.roadmap_wt(),
+            &[],
+            &[("dup.txt", "same line\nother\nmiddle\nsame line\n")],
+        );
+        // Two findings quote the same twice-occurring line; each names a
+        // different line, so the pick follows the line, not a fixed index.
+        let (r, _) = drive(
+            lib,
+            persist_args(&pin),
+            vec![
+                finding(
+                    "dup-at-four",
+                    "blocking",
+                    json!({ "path": "dup.txt", "location": "dup.txt:4", "quote": "same line" }),
+                ),
+                finding(
+                    "dup-at-one",
+                    "blocking",
+                    json!({ "path": "dup.txt", "location": "dup.txt:1", "quote": "same line" }),
+                ),
+            ],
+        )?;
+        let (review, out) = land(&fx, &r)?;
+        check!(
+            has_line(&out, "anchorsDegraded=none"),
+            "nothing degraded: {out}"
+        );
+        check_eq!(
+            r["persistDegraded"],
+            json!({ "requested": 2, "degraded": 0, "all": false }),
+            "nothing degraded at build time"
+        );
+        for (needle, occurrence, line) in [("dup-at-four", 2, 4), ("dup-at-one", 1, 1)] {
+            let c = comment_with(&review, needle)?;
+            check_eq!(
+                c["anchor"]["anchor_type"],
+                json!("file-quote"),
+                "{needle} anchors to the file: {c}"
+            );
+            check_eq!(
+                c["anchor"]["occurrence"],
+                json!(occurrence),
+                "{needle}'s occurrence"
+            );
+            check_eq!(c["anchor"]["start_line"], json!(line), "{needle}'s line");
+            check!(
+                c.get("anchor_state").is_none_or(Value::is_null),
+                "{needle} records no anchor_state: {c}"
+            );
+        }
+        Ok(())
+    });
+}
+
 // --- Run-time refusals: stored whole-document with core's reason ---------------
 
 /// One finding over a custom range, persisted by the executed ladder; returns

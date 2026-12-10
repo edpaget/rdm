@@ -1,5 +1,5 @@
 {
-  "cli-bare/CLAUDE.md": "5bef19fb26d32561ca190033ff33cf0181ff4f27512353b4626f23a42a299d3a",
+  "cli-bare/CLAUDE.md": "370df7577e40e5092af2ca94daf8b0aabc042de34e1c5d70546d77a21cab4494",
   "cli-bare/rdm-autopilot/SKILL.md": "b158495e526eab5bc201adbe7e99f067e7274f4859ecc996a61087bda4fa8790",
   "cli-bare/rdm-backlog/SKILL.md": "621d7ad6f571f76918ca8f657a84df28f9ed2139667c7084fcfbb9c2bef7b27c",
   "cli-bare/rdm-dispatch-phase/SKILL.md": "ff477e133e1a640f81c7d6f47df8db70110ef69080b20de5533e635d6931c4df",
@@ -11,7 +11,7 @@
   "cli-bare/rdm-review/SKILL.md": "d86c89109d1750df17db8f96272cea6b9dbd6f4a64eab50fae010a6060aabfcb",
   "cli-bare/rdm-revise/SKILL.md": "7d9951493d9893f64b0657de7ea1fe3a9e07ee082008401d661e2361aaede25f",
   "cli-bare/rdm-roadmap/SKILL.md": "462c2cd6e825f26c86bd05219c8e970605e1504917a4ac69259c4b28d0318c59",
-  "cli-full/CLAUDE.md": "0c7cbb43e59f9bb0db1f3ddbd26649101c386d57888c9e82665a09b2275af44e",
+  "cli-full/CLAUDE.md": "67b23bccf171a4fe96b80d156e42633cf4bf3acd718331b71336d264451e951f",
   "cli-full/rdm-autopilot/SKILL.md": "e8d8e11f9851c6d14ee47e0935b71f2186e06c8338eaff8c2859287d7ec2c3ea",
   "cli-full/rdm-backlog/SKILL.md": "8209edcb924741b7f54fb63f323d247bc1a0ca86e7424a839cd404ccdc352926",
   "cli-full/rdm-dispatch-phase/SKILL.md": "58615a438a42b0fe7b6103f649ce477f03b5d536d75495d6319168b70d48b988",
@@ -26,6 +26,6 @@
   "workflows/rdm-wf-backlog.js": "05412efb9f87f8662af9adb34271ef3d174f8fca05a0ff144b860c661e2dd951",
   "workflows/rdm-wf-document.js": "a5d79fb138946397b3f4394532023ae5f9576e7da5ff1383febab54b879d8796",
   "workflows/rdm-wf-estimate.js": "39417cb0430b5f162a78ec23319a140bf12c637d3f755e40211ef999aa743dbf",
-  "workflows/rdm-wf-plan-review.js": "c5095f9b27008927f1e3353337c79350b0c0b1df3ab7e5466e5fa79faf2d0fe6",
-  "workflows/rdm-wf-review-refute-fix.js": "d71f57f020fbd596fa0cbcaa59d24e3b50c824b07f550c4a10aeeea4cf44926d"
+  "workflows/rdm-wf-plan-review.js": "4c794f84644e1054e489a978781555aff762ecff1f3dcb42c121a46995e94965",
+  "workflows/rdm-wf-review-refute-fix.js": "48314b5f18bd81801d9151b12bae6a712bca1ea0ed50646f6a478b915d773a42"
 }

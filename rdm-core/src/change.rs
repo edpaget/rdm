@@ -74,7 +74,7 @@
 
 use std::ops::Range;
 
-use crate::anchor::{QuoteOccurrence, Resolution, ResolvedComment};
+use crate::anchor::{QuoteSelector, Resolution, ResolvedComment, select_occurrence};
 use crate::error::{Error, Result};
 use crate::link::Link;
 use crate::model::{Anchor, Review, ReviewComment, ReviewTarget};
@@ -226,39 +226,22 @@ fn intersects_any(hunks: &[HunkRange], start: u32, end: u32) -> bool {
     hunks.iter().any(|h| h.start <= end && start <= h.end)
 }
 
-/// Builds the display context for one quote occurrence, mirroring
-/// [`crate::anchor::derive_text_quote`]'s ambiguity reporting so a change
-/// review never invents a second disambiguation vocabulary.
-fn occurrence_context(content: &str, start: usize, quote_len: usize) -> String {
-    let before = {
-        let s = &content[..start];
-        match s.char_indices().rev().nth(15) {
-            Some((i, _)) => &s[i..],
-            None => s,
-        }
-    };
-    let after = {
-        let s = &content[start + quote_len..];
-        match s.char_indices().nth(16) {
-            Some((i, _)) => &s[..i],
-            None => s,
-        }
-    };
-    format!(
-        "…{}[{}]{}…",
-        before.replace('\n', " "),
-        content[start..start + quote_len].replace('\n', " "),
-        after.replace('\n', " ")
-    )
-}
-
 /// Derives an [`Anchor::FileQuote`] for `quote` within `content`, requiring
 /// the quote to overlap at least one touched hunk.
 ///
 /// Occurrence and ambiguity semantics are exactly
-/// [`crate::anchor::derive_text_quote`]'s: a unique match wins, multiple
-/// matches require a 1-based `occurrence`, and occurrences are counted
-/// without overlap.
+/// [`crate::anchor::derive_text_quote`]'s — the two share one selection
+/// routine: a unique match wins, multiple matches require a `selector`
+/// ([`QuoteSelector::Occurrence`] by 1-based index, or
+/// [`QuoteSelector::NearLine`] by the start line nearest a 1-based line of
+/// `content`, the earlier on a tie), and occurrences are counted without
+/// overlap. The picked occurrence's 1-based index is what the anchor records,
+/// whichever selector picked it.
+///
+/// The hunk rule applies to the *picked* occurrence: when the occurrence a
+/// [`QuoteSelector::NearLine`] picks lies outside every hunk, the anchor is
+/// refused even if another occurrence lies inside one. The selector chooses
+/// an occurrence; it never relaxes the hunk rule.
 ///
 /// `range_label` names the reviewed `base..head` range and is used only to
 /// make the out-of-hunk error actionable.
@@ -266,59 +249,21 @@ fn occurrence_context(content: &str, start: usize, quote_len: usize) -> String {
 /// # Errors
 ///
 /// Returns [`Error::QuoteNotFound`] when `quote` is empty or absent,
-/// [`Error::QuoteAmbiguous`] when it occurs more than once and `occurrence`
-/// is `None`, [`Error::QuoteOccurrenceOutOfRange`] when `occurrence`
-/// exceeds the match count, or [`Error::QuoteOutsideChangedHunks`] when the
-/// located span overlaps no hunk (naming the nearest one, or saying the
-/// path is untouched when `hunks` is empty).
+/// [`Error::QuoteAmbiguous`] when it occurs more than once and `selector`
+/// is `None`, [`Error::QuoteOccurrenceOutOfRange`] when a
+/// [`QuoteSelector::Occurrence`] exceeds the match count, or
+/// [`Error::QuoteOutsideChangedHunks`] when the picked span overlaps no hunk
+/// (naming the nearest one, or saying the path is untouched when `hunks` is
+/// empty).
 pub fn derive_file_quote(
     content: &str,
     path: &str,
     quote: &str,
-    occurrence: Option<usize>,
+    selector: Option<QuoteSelector>,
     hunks: &[HunkRange],
     range_label: &str,
 ) -> Result<Anchor> {
-    if quote.is_empty() {
-        return Err(Error::QuoteNotFound {
-            quote: quote.to_string(),
-            commit: None,
-        });
-    }
-    let starts: Vec<usize> = content.match_indices(quote).map(|(i, _)| i).collect();
-    let (start, picked) = match (starts.as_slice(), occurrence) {
-        ([], _) => {
-            return Err(Error::QuoteNotFound {
-                quote: quote.to_string(),
-                commit: None,
-            });
-        }
-        ([only], None) => (*only, 1usize),
-        (many, None) => {
-            return Err(Error::QuoteAmbiguous {
-                quote: quote.to_string(),
-                commit: None,
-                occurrences: many
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &s)| QuoteOccurrence {
-                        occurrence: i + 1,
-                        context: occurrence_context(content, s, quote.len()),
-                    })
-                    .collect(),
-            });
-        }
-        (many, Some(n)) => {
-            if n == 0 || n > many.len() {
-                return Err(Error::QuoteOccurrenceOutOfRange {
-                    quote: quote.to_string(),
-                    occurrence: n,
-                    available: many.len(),
-                });
-            }
-            (many[n - 1], n)
-        }
-    };
+    let (start, picked) = select_occurrence(content, quote, selector, None)?;
     let (start_line, end_line) = line_range_of(content, start..start + quote.len());
     if !intersects_any(hunks, start_line, end_line) {
         return Err(Error::QuoteOutsideChangedHunks {
@@ -587,7 +532,7 @@ pub fn derive_change_anchor(
     base: Option<&str>,
     quote: Option<&str>,
     path: Option<&str>,
-    occurrence: Option<usize>,
+    selector: Option<QuoteSelector>,
 ) -> Result<Option<Anchor>> {
     ReviewTarget::validate_change_identity(head, base)?;
     let Some(quote) = quote else {
@@ -643,7 +588,7 @@ pub fn derive_change_anchor(
         }
         None => (Vec::new(), "this change".to_string()),
     };
-    derive_file_quote(&content, &path, quote, occurrence, &hunks, &range_label).map(Some)
+    derive_file_quote(&content, &path, quote, selector, &hunks, &range_label).map(Some)
 }
 
 /// The first twelve characters of a revision, for an error message.
@@ -1723,7 +1668,15 @@ mod tests {
     #[test]
     fn derive_file_quote_selects_an_occurrence() {
         let hunks = vec![HunkRange { start: 1, end: 4 }];
-        let anchor = derive_file_quote(CONTENT, "f", "beta", Some(2), &hunks, "b..h").unwrap();
+        let anchor = derive_file_quote(
+            CONTENT,
+            "f",
+            "beta",
+            Some(QuoteSelector::Occurrence(2)),
+            &hunks,
+            "b..h",
+        )
+        .unwrap();
         let Anchor::FileQuote {
             occurrence,
             start_line,
@@ -1736,9 +1689,75 @@ mod tests {
     }
 
     #[test]
+    fn derive_file_quote_near_line_selects_nearest() {
+        // `beta` sits on lines 2 and 4, both inside the hunk.
+        let hunks = vec![HunkRange { start: 1, end: 4 }];
+        for (line, want) in [
+            (4, (2, 4, 4)),
+            (5, (2, 4, 4)),
+            (1, (1, 2, 2)),
+            (3, (1, 2, 2)),
+        ] {
+            let anchor = derive_file_quote(
+                CONTENT,
+                "f",
+                "beta",
+                Some(QuoteSelector::NearLine(line)),
+                &hunks,
+                "b..h",
+            )
+            .unwrap();
+            let Anchor::FileQuote {
+                occurrence,
+                start_line,
+                end_line,
+                ..
+            } = anchor
+            else {
+                panic!("expected a file-quote anchor");
+            };
+            assert_eq!((occurrence, start_line, end_line), want, "near line {line}");
+        }
+    }
+
+    #[test]
+    fn derive_file_quote_near_line_outside_hunk_is_refused() {
+        // Only line 2's `beta` is in a hunk; the hint picks line 4's.
+        let hunks = vec![HunkRange { start: 2, end: 2 }];
+        let err = derive_file_quote(
+            CONTENT,
+            "f",
+            "beta",
+            Some(QuoteSelector::NearLine(4)),
+            &hunks,
+            "b..h",
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::QuoteOutsideChangedHunks {
+                    start_line: 4,
+                    end_line: 4,
+                    ..
+                }
+            ),
+            "got {err:?}"
+        );
+    }
+
+    #[test]
     fn derive_file_quote_rejects_an_out_of_range_occurrence() {
         let hunks = vec![HunkRange { start: 1, end: 4 }];
-        let err = derive_file_quote(CONTENT, "f", "beta", Some(9), &hunks, "b..h").unwrap_err();
+        let err = derive_file_quote(
+            CONTENT,
+            "f",
+            "beta",
+            Some(QuoteSelector::Occurrence(9)),
+            &hunks,
+            "b..h",
+        )
+        .unwrap_err();
         assert!(matches!(err, Error::QuoteOccurrenceOutOfRange { .. }));
     }
 
@@ -2685,7 +2704,7 @@ mod tests {
             Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
             Some("dup"),
             Some("src/lib.rs"),
-            Some(2),
+            Some(QuoteSelector::Occurrence(2)),
         )
         .unwrap()
         .unwrap();
