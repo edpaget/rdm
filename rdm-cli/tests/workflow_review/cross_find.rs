@@ -28,15 +28,20 @@ fn blocking(id: &str, what: &str) -> Value {
 /// How a scripted cross finder answers.
 #[derive(Clone)]
 enum Cross {
-    /// `{ findings: [] }` for every dimension.
+    /// `{ findings: [] }` for every dimension (the code-mode `ac` cross
+    /// finder adds [`ac_rows`], as `AC_REVIEW_SCHEMA` requires).
     Empty,
     /// `null` for every dimension.
     AllNull,
-    /// `null` for the named dimension, `{ findings: [] }` for the rest.
+    /// `null` for the named dimension, [`Cross::Empty`]'s reply for the rest.
     NullFor(&'static str),
     /// One blocking finding `<dim>-1` for every dimension (the `ac` cross
     /// finder also returns a FAIL row, which must never reach the AC table).
     Blocking,
+    /// `{ findings: [] }` for every dimension, except the code-mode `ac`
+    /// cross finder, which returns `{ ac: [...] }` with no `findings` — the
+    /// minimal shape `AC_REVIEW_SCHEMA` requires.
+    AcOnly,
 }
 
 /// The test fleet. Same-provider finders return `{ findings: same(dim) }`
@@ -63,10 +68,16 @@ fn fleet(
             }
         }
         Label::CrossFind { dim } => match &cross {
-            Cross::Empty => Reply::Value(json!({ "findings": [] })),
             Cross::AllNull => Reply::Null,
             Cross::NullFor(d) if *d == dim => Reply::Null,
-            Cross::NullFor(_) => Reply::Value(json!({ "findings": [] })),
+            Cross::Empty | Cross::NullFor(_) if mode == "code" && dim == "ac" => {
+                Reply::Value(json!({ "ac": ac_rows(), "findings": [] }))
+            }
+            Cross::Empty | Cross::NullFor(_) => Reply::Value(json!({ "findings": [] })),
+            Cross::AcOnly if mode == "code" && dim == "ac" => {
+                Reply::Value(json!({ "ac": ac_rows() }))
+            }
+            Cross::AcOnly => Reply::Value(json!({ "findings": [] })),
             Cross::Blocking => {
                 let f = blocking(&format!("{dim}-1"), &format!("cross view of {dim}"));
                 if mode == "code" && dim == "ac" {
@@ -396,6 +407,43 @@ fn null_cross_finder_recorded_and_named() {
                 .count(),
             1,
             "the pipeline does not retry a cross finder"
+        );
+        Ok(())
+    });
+}
+
+#[test]
+fn cross_ac_reply_without_findings_participates() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let agent = fleet("code", none, false, Cross::AcOnly, &[]);
+        let out = js.review_ok(
+            "code",
+            &agent,
+            json!({ "target": "x", "crossFindModel": "gw/other-1" }),
+        )?;
+        let coverage = out["coverage"].clone();
+        check!(
+            coverage["cross"]["ran"]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!("ac"))),
+            "the cross ac finder ran: {coverage}"
+        );
+        check!(
+            !coverage["cross"]["failed"]
+                .as_array()
+                .is_some_and(|a| a.contains(&json!("ac"))),
+            "the cross ac finder did not fail: {coverage}"
+        );
+        check_eq!(
+            js.call("coverageSummaryClause", vec![coverage.clone()])?,
+            json!(""),
+            "a healthy cross pass appends nothing"
+        );
+        check_eq!(
+            out["acTable"].clone(),
+            ac_rows(),
+            "the AC table is still the same-provider one"
         );
         Ok(())
     });

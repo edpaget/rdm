@@ -547,6 +547,40 @@ fn projection_helpers() {
     });
 }
 
+#[test]
+fn cross_projection_reports_the_failed_round_over_a_later_healthy_one() {
+    run_real(|lib| {
+        let mut js = Js::open(lib)?;
+        let round = |cross: Value| json!({ "total": 1, "selected": ["a"], "ran": ["a"], "failed": [], "retried": [], "complete": true, "acTableAbsent": false, "cross": cross });
+        let gap = round(json!({ "model": "gw/other-1", "ran": [], "failed": ["correctness"] }));
+        let healthy = round(json!({ "model": "gw/other-1", "ran": ["correctness"], "failed": [] }));
+        let p = js.call(
+            "buildReviewCoverage",
+            vec![json!([gap, healthy]), json!(null)],
+        )?;
+        check_eq!(
+            p["cross"]["failed"].clone(),
+            json!(["correctness"]),
+            "the failed cross round is reported over the later healthy one"
+        );
+        check_eq!(
+            js.call("coverageSummaryClause", vec![p])?,
+            json!(" [cross finder failed: correctness]"),
+            "the projection's summary clause names it"
+        );
+        let plain = json!({ "total": 1, "selected": ["a"], "ran": ["a"], "failed": [], "retried": [], "complete": true, "acTableAbsent": false });
+        let p = js.call(
+            "buildReviewCoverage",
+            vec![json!([plain.clone(), plain]), json!(null)],
+        )?;
+        check!(
+            p.get("cross").is_none(),
+            "rounds without a cross key project no cross field: {p}"
+        );
+        Ok(())
+    });
+}
+
 // --- A follow-up review: one dedicated reviewer, held to the delta ----------------
 
 /// The context a follow-up run carries: the followed review, its head, and

@@ -3752,12 +3752,16 @@ function buildReviewPipeline(mode, deps) {
             rec.error = 'null';
             return null;
           }
-          if (!Array.isArray(found.findings)) {
+          // Validate the shape the finder's schema requires: AC_REVIEW_SCHEMA
+          // requires only `ac` (its `findings` is optional), so a code-mode `ac`
+          // cross reply with no `findings` is healthy and contributes none.
+          const crossAc = mode === 'code' && dim.key === 'ac';
+          if (crossAc ? !Array.isArray(found.ac) : !Array.isArray(found.findings)) {
             rec.error = 'invalid structured output';
             return null;
           }
           rec.ran = true;
-          return found;
+          return crossAc && !Array.isArray(found.findings) ? { ...found, findings: [] } : found;
         })
       : [];
     const settled = await _parallel(sameThunks.concat(crossThunks));
