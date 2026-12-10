@@ -179,6 +179,11 @@ pub(crate) enum Command {
         /// Requires --out (not --user — a plugin is installed into ~/.claude, not written there).
         #[arg(long, conflicts_with = "skills")]
         plugin: bool,
+        /// Write only the model-specific agent definitions the plan repo's `[models]` policy
+        /// needs, into `<out>/.claude/agents/` (Claude only; requires --out). For a
+        /// plugin-channel install, which never runs --skills; re-run after changing `[models]`.
+        #[arg(long, conflicts_with_all = ["skills", "plugin", "user"])]
+        agents: bool,
     },
     /// Describe the rdm data model (entities and their fields).
     Describe {
@@ -539,9 +544,10 @@ pub(crate) enum BacklogCommand {
 #[derive(Subcommand)]
 pub(crate) enum ModelCommand {
     /// Resolve a dispatch step (plus optional tier hint) to a concrete model id
-    /// (text) or a `{step, host, preset, tier, model, effort, provider}` profile
-    /// (`--format json`; the escalating steps add `escalations`). An unset
-    /// review-find-cross prints nothing (text) or null model/effort/provider (JSON).
+    /// (text) or a `{step, host, preset, tier, model, effort, provider, agent}` profile
+    /// (`--format json`; the escalating steps add `escalations`; `agent`, the agent
+    /// definition to dispatch through, is claude-host only). An unset review-find-cross
+    /// prints nothing (text) or null model/effort/provider and no agent (JSON).
     Resolve {
         /// Dispatch step: plan, implement, review-find, review-verify, review-consolidate, mechanical,
         /// the escalating plan-revise / implement-rework, or review-find-cross (the

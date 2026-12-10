@@ -32,6 +32,14 @@ fn resolve_json(dir: &TempDir, args: &[&str]) -> serde_json::Value {
     serde_json::from_slice(&assert.get_output().stdout).unwrap()
 }
 
+/// The `agent` core names for a Claude dispatch on `model` at `effort`.
+fn agent(model: &str, effort: &str) -> String {
+    rdm_core::agent_config::dispatch_agent_name(&rdm_core::model_policy::Profile {
+        model: model.to_string(),
+        effort: effort.parse().unwrap(),
+    })
+}
+
 #[test]
 fn resolve_json_exposes_default_step_tier_and_model() {
     let dir = TempDir::new().unwrap();
@@ -46,7 +54,8 @@ fn resolve_json_exposes_default_step_tier_and_model() {
         assert_eq!(
             resolve_json(&dir, &[step]),
             serde_json::json!({
-                "step": step, "host": "claude", "preset": null, "tier": tier, "model": model, "provider": model, "effort": effort
+                "step": step, "host": "claude", "preset": null, "tier": tier, "model": model, "provider": model, "effort": effort,
+                "agent": format!("rdm-effort-{effort}")
             })
         );
     }
@@ -56,7 +65,7 @@ fn resolve_json_exposes_default_step_tier_and_model() {
             resolve_json(&dir, &[step]),
             serde_json::json!({
                 "step": step, "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus",
-                "effort": "medium", "escalations": 0
+                "effort": "medium", "agent": "rdm-effort-medium", "escalations": 0
             })
         );
     }
@@ -72,7 +81,7 @@ fn resolve_json_implement_rework_reports_escalations() {
         ),
         serde_json::json!({
             "step": "implement-rework", "host": "claude", "preset": null, "tier": "medium",
-            "model": "opus", "provider": "opus", "effort": "high", "escalations": 1
+            "model": "opus", "provider": "opus", "effort": "high", "agent": "rdm-effort-high", "escalations": 1
         })
     );
     assert_eq!(
@@ -89,7 +98,8 @@ fn resolve_json_implement_rework_reports_escalations() {
         ),
         serde_json::json!({
             "step": "implement-rework", "host": "claude", "preset": null, "tier": "large",
-            "model": "opus", "provider": "opus", "effort": "xhigh", "escalations": 3
+            "model": "opus", "provider": "opus", "effort": "xhigh", "agent": "rdm-effort-xhigh",
+            "escalations": 3
         })
     );
     // Text output stays the bare model id.
@@ -129,7 +139,8 @@ fn resolve_plan_honors_configured_plan_floor() {
     assert_eq!(
         resolve_json(&dir, &["plan", "--tier", "small"]),
         serde_json::json!({
-            "step": "plan", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium"
+            "step": "plan", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium",
+            "agent": "rdm-effort-medium"
         })
     );
     std::fs::write(
@@ -140,7 +151,8 @@ fn resolve_plan_honors_configured_plan_floor() {
     assert_eq!(
         resolve_json(&dir, &["plan", "--tier", "small"]),
         serde_json::json!({
-            "step": "plan", "host": "claude", "preset": null, "tier": "small", "model": "opus", "provider": "opus", "effort": "low"
+            "step": "plan", "host": "claude", "preset": null, "tier": "small", "model": "opus", "provider": "opus", "effort": "low",
+            "agent": "rdm-effort-low"
         })
     );
 }
@@ -151,14 +163,16 @@ fn resolve_json_reports_effective_review_floor() {
     assert_eq!(
         resolve_json(&dir, &["review-find", "--tier", "small"]),
         serde_json::json!({
-            "step": "review-find", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium"
+            "step": "review-find", "host": "claude", "preset": null, "tier": "medium", "model": "opus", "provider": "opus", "effort": "medium",
+            "agent": "rdm-effort-medium"
         })
     );
     write_review_floor_override(&dir);
     assert_eq!(
         resolve_json(&dir, &["review-find", "--tier", "small"]),
         serde_json::json!({
-            "step": "review-find", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "high"
+            "step": "review-find", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "high",
+            "agent": "rdm-effort-high"
         })
     );
 }
@@ -174,13 +188,15 @@ fn resolve_json_honors_configured_step_and_model_with_hint_precedence() {
     assert_eq!(
         resolve_json(&dir, &["implement"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "large", "model": "custom-large", "provider": "custom-large", "effort": "high"
+            "step": "implement", "host": "claude", "preset": null, "tier": "large", "model": "custom-large", "provider": "custom-large", "effort": "high",
+            "agent": agent("custom-large", "high")
         })
     );
     assert_eq!(
         resolve_json(&dir, &["implement", "--tier", "small"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "small", "model": "custom-small", "provider": "custom-small", "effort": "low"
+            "step": "implement", "host": "claude", "preset": null, "tier": "small", "model": "custom-small", "provider": "custom-small", "effort": "low",
+            "agent": agent("custom-small", "low")
         })
     );
     // Legacy keys never touch the codex host.
@@ -517,7 +533,8 @@ fn resolve_json_frontier_hint_resolves_frontier_profile() {
     assert_eq!(
         resolve_json(&dir, &["implement", "--tier", "frontier"]),
         serde_json::json!({
-            "step": "implement", "host": "claude", "preset": null, "tier": "frontier", "model": "opus", "provider": "opus", "effort": "xhigh"
+            "step": "implement", "host": "claude", "preset": null, "tier": "frontier", "model": "opus", "provider": "opus", "effort": "xhigh",
+            "agent": "rdm-effort-xhigh"
         })
     );
     assert_eq!(
@@ -646,7 +663,8 @@ fn resolve_honors_configured_profile() {
     assert_eq!(
         resolve_json(&dir, &["review-verify"]),
         serde_json::json!({
-            "step": "review-verify", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "max"
+            "step": "review-verify", "host": "claude", "preset": null, "tier": "large", "model": "opus", "provider": "opus", "effort": "max",
+            "agent": "rdm-effort-max"
         })
     );
 }
@@ -685,7 +703,8 @@ fn resolve_review_find_cross_uses_cross_find_table() {
         resolve_json(&dir, &["review-find-cross"]),
         serde_json::json!({
             "step": "review-find-cross", "host": "claude", "preset": null, "tier": "large",
-            "model": "openai/gpt-x", "effort": "high", "provider": "openai"
+            "model": "openai/gpt-x", "effort": "high", "provider": "openai",
+            "agent": agent("openai/gpt-x", "high")
         })
     );
     rdm()
@@ -1041,4 +1060,70 @@ fn no_preset_overrides_env_and_config() {
     )
     .failure()
     .stderr(predicate::str::contains("cannot be used with"));
+}
+
+// ---- The `agent` field: the definition a Claude dispatch goes through ----
+
+#[test]
+fn resolve_json_reports_generated_agent_for_non_alias_model() {
+    // Route 1: the tier profile carries the gateway id.
+    let by_profile = TempDir::new().unwrap();
+    write_config(
+        &by_profile,
+        "[models.profiles.claude.medium]\nmodel = \"openai/gpt-x\"\n",
+    );
+    let v = resolve_json(&by_profile, &["implement"]);
+    assert_eq!(
+        (v["model"].as_str(), v["effort"].as_str()),
+        (Some("openai/gpt-x"), Some("medium"))
+    );
+    let name = v["agent"].as_str().unwrap().to_string();
+    assert!(!name.starts_with("rdm-effort-"), "{name}");
+    assert_eq!(name, agent("openai/gpt-x", "medium"));
+
+    // Route 2: a configured preset's role override reaches the same
+    // (model, effort); the name is the same.
+    let by_preset = TempDir::new().unwrap();
+    write_config(
+        &by_preset,
+        "[models.presets.gw.claude.steps.implement]\nmodel = \"openai/gpt-x\"\n",
+    );
+    let v = resolve_json(&by_preset, &["implement", "--preset", "gw"]);
+    assert_eq!(
+        (v["model"].as_str(), v["effort"].as_str()),
+        (Some("openai/gpt-x"), Some("medium"))
+    );
+    assert_eq!(v["agent"].as_str(), Some(name.as_str()));
+
+    // Only the effort differs: a different name.
+    let other_effort = TempDir::new().unwrap();
+    write_config(
+        &other_effort,
+        "[models.profiles.claude.medium]\nmodel = \"openai/gpt-x\"\neffort = \"high\"\n",
+    );
+    let v = resolve_json(&other_effort, &["implement"]);
+    assert_eq!(v["effort"], "high");
+    let high = v["agent"].as_str().unwrap();
+    assert_ne!(high, name);
+    assert_eq!(high, agent("openai/gpt-x", "high"));
+}
+
+#[test]
+fn resolve_json_reports_effort_agent_for_alias_model() {
+    let dir = TempDir::new().unwrap();
+    assert_eq!(
+        resolve_json(&dir, &["implement"])["agent"],
+        "rdm-effort-medium"
+    );
+    assert_eq!(
+        resolve_json(&dir, &["implement", "--tier", "large"])["agent"],
+        "rdm-effort-high"
+    );
+}
+
+#[test]
+fn resolve_json_omits_agent_on_codex_host() {
+    let dir = TempDir::new().unwrap();
+    let v = resolve_json(&dir, &["implement", "--host", "codex"]);
+    assert!(v.get("agent").is_none(), "{v}");
 }

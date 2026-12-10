@@ -233,6 +233,12 @@ loads as `<plugin>:<name>`, where `name` is the frontmatter `name`), so these lo
 scoped form. `rdm-mechanical.md` is **not** shipped in the plugin; it stays a `--skills`-only
 definition.
 
+The plugin tree ships only these five static definitions. The model-specific `rdm-m-*` definitions,
+which carry a non-alias model id the `Agent` tool would refuse per call, are driven by the plan
+repo's `[models]` config, so no static tree can ship them. A plugin consumer emits them into the
+dispatching repo with `rdm agent-config claude --agents --out .`, and re-runs that after changing
+`[models]`. See `docs/model-profiles.md` § "Agent definitions for non-alias models".
+
 ### Manifest Configuration
 
 The plugin manifest (`plugin.json`) is a standard Claude Code plugin manifest with these properties:

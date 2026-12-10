@@ -207,6 +207,23 @@ pub fn load_repo_config_strict(root: &Path) -> Result<rdm_core::config::Config> 
         .map_err(|e| anyhow::anyhow!("invalid config at {}: {e}", config_path.display()))
 }
 
+/// Loads the config the `[models]` policy is read from: the repo
+/// `<root>/rdm.toml` strictly ([`load_repo_config_strict`]) with the global
+/// config, also loaded strictly ([`load_global_config_strict`]), filling the
+/// fields it leaves unset.
+///
+/// Shared by `rdm model` and `rdm agent-config claude --skills` / `--agents`,
+/// so the definitions agent-config generates are for the same policy
+/// `rdm model resolve` reports.
+///
+/// # Errors
+///
+/// Returns an error if either config file exists but cannot be read,
+/// parsed, or validated.
+pub fn load_model_config_strict(root: &Path) -> Result<rdm_core::config::Config> {
+    Ok(load_repo_config_strict(root)?.with_global_defaults(&load_global_config_strict()?))
+}
+
 /// Loads the repo config from `<root>/rdm.toml`, returning `Default` if missing.
 ///
 /// Emits a warning to stderr if the config file contains invalid TOML.

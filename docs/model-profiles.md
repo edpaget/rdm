@@ -59,7 +59,7 @@ than falling back to defaults.
 
 ```bash
 rdm model resolve plan --tier small --format json
-# {"step":"plan","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"medium","provider":"opus"}
+# {"step":"plan","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"medium","provider":"opus","agent":"rdm-effort-medium"}
 rdm model resolve review-verify --host codex     # gpt-6-astra
 rdm model show --host codex
 ```
@@ -200,7 +200,7 @@ item. Without `--item-tier`, `review-verify` resolves exactly as before.
 
 ```bash
 rdm model resolve review-verify --item-tier frontier --format json
-# {"step":"review-verify","host":"claude","preset":null,"tier":"frontier","model":"opus","effort":"xhigh","provider":"opus"}
+# {"step":"review-verify","host":"claude","preset":null,"tier":"frontier","model":"opus","effort":"xhigh","provider":"opus","agent":"rdm-effort-xhigh"}
 ```
 
 The clamp acts on **tiers only**. A preset role override that pins
@@ -285,7 +285,7 @@ table:
 
 ```bash
 rdm model resolve implement-rework --tier medium --blocking-finding --format json
-# {"step":"implement-rework","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"high","provider":"opus","escalations":1}
+# {"step":"implement-rework","host":"claude","preset":null,"tier":"medium","model":"opus","effort":"high","provider":"opus","agent":"rdm-effort-high","escalations":1}
 ```
 
 `--format json` carries `escalations` (the count, `0` included) for the two
@@ -419,3 +419,94 @@ host-unsupported effort fails naming the key, e.g.
 `invalid value 'max' for 'models.presets.<name>.codex.steps.review-find.effort'`
 or `… 'models.presets.<name>.codex.tiers.small.effort' — valid values: low,
 medium, high, xhigh`.
+
+## Agent definitions for non-alias models
+
+Claude Code's `Agent` tool takes a per-call `model`, but only one of the four
+aliases `opus`, `sonnet`, `haiku` and `fable`. It refuses anything else on
+the client side, including a full id such as `claude-opus-5-5` or a gateway id
+such as `openai/gpt-x`. A custom agent definition's `model:` and `effort:`
+frontmatter, by contrast, carry any id and any effort verbatim. So a role
+dispatched through the `Agent` tool (the planner, implementer, plan-reviser
+and rework implementer) runs on a non-alias id only through a definition that
+names that id.
+
+### The `agent` field
+
+On the `claude` host, `rdm model resolve --format json` reports `agent`, the
+definition the dispatch goes through. Core names it from the resolved model
+id and effort alone:
+
+- **Alias model**: `rdm-effort-<effort>`, the static effort definition. The
+  caller still passes the alias as the per-call `model`.
+- **Any other id**: `rdm-m-<slug>-<hash8>-<effort>`, a generated definition
+  that carries the id. The caller dispatches it by `subagent_type` with no
+  per-call `model`. `<slug>` is the id lowercased, with each run of
+  characters outside `[a-z0-9]` replaced by one `-`, trimmed and cut to 32
+  characters. `<hash8>` is the first 8 hex digits of the id's SHA-256, so two
+  ids that slug alike (`openai/gpt-5.1`, `openai/gpt-5-1`) still get
+  different names.
+
+```bash
+rdm model resolve implement --format json
+# {"step":"implement","host":"claude","preset":null,"tier":"medium","model":"openai/gpt-x","effort":"medium","provider":"openai/gpt-x","agent":"rdm-m-openai-gpt-x-61cc9c80-medium"}
+```
+
+`agent` is absent on the `codex` host and for an unset `review-find-cross`.
+The text form stays a bare model id.
+
+### The generated definitions
+
+Each generated definition has `name`, `description`, `model:` (the id, JSON
+quoted so ids containing `:` or `#` survive) and `effort:` frontmatter, and
+the same body as the `rdm-effort-*` definitions. rdm writes one per
+(non-alias model, effort) pair the `[models]` policy can resolve to on
+`claude`. That covers every step, tier hint, `--item-tier`, preset (none,
+each built-in, each configured) and escalation rung up to the cap, so every
+`agent` that `rdm model resolve` reports has a definition. A policy that uses
+only aliases, such as the default one, generates none.
+
+`[models]` is plan-repo-wide: it is the repo `rdm.toml`'s table, falling back
+to the global config's, and `--project` does not change the set. Both are
+loaded strictly, as `rdm model` loads them, so an invalid `[models]` table
+fails the emit.
+
+### Emitting them
+
+Run either command in the dispatching repo, with `RDM_ROOT` (or `--root`)
+naming the plan repo:
+
+```bash
+# Raw-skills channel: writes them into .claude/agents/ beside the static definitions.
+rdm agent-config claude --skills --out .
+# Plugin channel: writes only the generated definitions into .claude/agents/.
+rdm agent-config claude --agents --out .
+```
+
+`--agents` is for a plugin install, which never runs `--skills`. It is
+Claude-only and requires `--out`.
+
+**Re-run after any change to `[models]`**, in the repo or the global config.
+That includes profiles, the legacy tier keys, `[models.steps]`, the floors,
+the escalation cap, `[models.cross_find]`, presets and the `[models] preset`
+key. Re-running does not delete definitions for ids that are no longer
+configured. They are harmless, but to prune them, delete
+`.claude/agents/rdm-m-*.md` before re-running.
+
+**Restart caveat.** Claude Code watches only the `agents` directories that
+existed when the session started. If the definitions are the first files in a
+new `.claude/agents/` directory, they resolve only after a restart.
+
+**Plugin-channel names.** The generated definitions are project-scoped, so
+their names have no `rdm:` prefix on either channel. The static
+`rdm-effort-*` definitions shipped by the plugin load as
+`rdm:rdm-effort-<effort>`.
+
+### The alias-remapping fallback
+
+To avoid generating definitions, remap the aliases instead:
+`ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`,
+`ANTHROPIC_DEFAULT_HAIKU_MODEL` and `ANTHROPIC_DEFAULT_FABLE_MODEL` point an
+alias at another id, and `[models]` keeps naming the alias. This allows at
+most four ids per session, and it remaps the main session's model too, not
+only the dispatched roles.

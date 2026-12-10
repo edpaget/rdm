@@ -27,5 +27,6 @@ mod support;
 mod claude_skills;
 mod codex;
 mod downstream;
+mod model_agents;
 mod plugin;
 mod superseded;

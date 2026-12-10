@@ -1119,6 +1119,87 @@ impl ModelPolicy {
             provider,
         }))
     }
+
+    /// Returns every profile [`ModelPolicy::resolve_request`] can return on
+    /// `host`, deduplicated, in first-seen order.
+    ///
+    /// The set is enumerated by sending a grid of requests through
+    /// [`ModelPolicy::resolve_request`] itself, so it agrees with
+    /// `rdm model resolve` by construction. The grid covers every
+    /// [`DispatchStep::ALL`] step, with each caller hint (none or each tier);
+    /// for [`DispatchStep::ReviewVerify`], each item tier (none or each
+    /// tier); and for the escalating steps, every escalation `prior` from 0
+    /// up to `host.valid_efforts().len()` plus the number of tiers. That
+    /// bound is above the longest possible ladder — at most four effort
+    /// raises plus three tier climbs — after which the ladder is exhausted
+    /// and every further rung returns the same profile.
+    ///
+    /// An unset [`DispatchStep::ReviewFindCross`] contributes nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::config::Config;
+    /// use rdm_core::model::Effort;
+    /// use rdm_core::model_policy::{Host, ModelPolicy};
+    ///
+    /// let policy = ModelPolicy::from_config(&Config::default());
+    /// let opus: Vec<Effort> = policy
+    ///     .reachable_profiles(Host::Claude)
+    ///     .iter()
+    ///     .filter(|p| p.model == "opus")
+    ///     .map(|p| p.effort)
+    ///     .collect();
+    /// for effort in [Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh] {
+    ///     assert!(opus.contains(&effort), "{effort}");
+    /// }
+    /// // The default escalation cap is xhigh, so max is never reached.
+    /// assert!(!opus.contains(&Effort::Max));
+    /// ```
+    #[must_use]
+    pub fn reachable_profiles(&self, host: Host) -> Vec<Profile> {
+        // Above the longest ladder: every effort raise plus every tier climb.
+        let ladder_rungs = u32::try_from(host.valid_efforts().len() + ALL_TIERS.len())
+            .expect("a handful of rungs fits in u32");
+        let tiers_or_none = || std::iter::once(None).chain(ALL_TIERS.map(Some));
+        let mut out: Vec<Profile> = Vec::new();
+        for step in DispatchStep::ALL {
+            let item_tiers: Vec<Option<ModelTier>> = if step == DispatchStep::ReviewVerify {
+                tiers_or_none().collect()
+            } else {
+                vec![None]
+            };
+            let top_prior = if step.escalation_base().is_some() {
+                ladder_rungs
+            } else {
+                0
+            };
+            for hint in tiers_or_none() {
+                for &item_tier in &item_tiers {
+                    for prior in 0..=top_prior {
+                        let request = ResolveRequest {
+                            step,
+                            hint,
+                            host,
+                            escalation: Escalation {
+                                prior,
+                                ..Escalation::default()
+                            },
+                            item_tier,
+                        };
+                        // The grid builds only requests `resolve_request`
+                        // accepts; `Ok(None)` is an unset cross finder.
+                        if let Ok(Some(r)) = self.resolve_request(&request)
+                            && !out.contains(&r.profile)
+                        {
+                            out.push(r.profile);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 #[cfg(test)]
@@ -2996,6 +3077,40 @@ mod tests {
             ("fable", Effort::Xhigh)
         );
         assert_eq!(r.provider, "fable");
+    }
+
+    #[test]
+    fn reachable_profiles_climb_to_the_cap_and_stop() {
+        let opus_efforts = |policy: &ModelPolicy| -> Vec<Effort> {
+            let mut efforts: Vec<Effort> = policy
+                .reachable_profiles(Host::Claude)
+                .into_iter()
+                .filter(|p| p.model == "opus")
+                .map(|p| p.effort)
+                .collect();
+            efforts.sort();
+            efforts
+        };
+        assert_eq!(
+            opus_efforts(&default_policy()),
+            vec![Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh]
+        );
+        let max = ModelPolicy::from_config(&toml("[models.escalation]\ncap = \"max\"\n"));
+        assert_eq!(
+            opus_efforts(&max),
+            vec![
+                Effort::Low,
+                Effort::Medium,
+                Effort::High,
+                Effort::Xhigh,
+                Effort::Max
+            ]
+        );
+        // Deduplicated.
+        let all = default_policy().reachable_profiles(Host::Claude);
+        for (i, p) in all.iter().enumerate() {
+            assert!(!all[i + 1..].contains(p), "{p:?} listed twice");
+        }
     }
 
     #[test]

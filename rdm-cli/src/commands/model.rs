@@ -1,5 +1,6 @@
 //! `rdm model` — thin CLI porcelain over `rdm_core::model_policy::ModelPolicy`.
 use anyhow::{Result, bail};
+use rdm_core::agent_config::dispatch_agent_name;
 use rdm_core::config::Config;
 use rdm_core::model::ModelTier;
 use rdm_core::model_policy::{
@@ -160,6 +161,10 @@ fn run_resolve(
                 model: resolved.as_ref().map(|r| r.profile.model.clone()),
                 effort: resolved.as_ref().map(|r| r.profile.effort.to_string()),
                 provider: resolved.as_ref().map(|r| r.provider.clone()),
+                agent: resolved
+                    .as_ref()
+                    .filter(|_| host == Host::Claude)
+                    .map(|r| dispatch_agent_name(&r.profile)),
                 escalations: step
                     .escalation_base()
                     .and(resolved.as_ref().map(|r| r.escalations)),
@@ -194,6 +199,12 @@ struct ResolvedModelView {
     /// The model's provider label (`[models.providers]`, else the model id);
     /// `null` only for an unset review-find-cross.
     provider: Option<String>,
+    /// The agent definition a Claude dispatch on this profile goes through
+    /// ([`dispatch_agent_name`]): `rdm-effort-<effort>` for an alias model,
+    /// else the generated `rdm-m-*` definition. Present only on the claude
+    /// host for a resolved step, so the codex JSON is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent: Option<String>,
     /// The escalation count; present (including 0) only for the escalating
     /// steps, so the other steps' JSON is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
