@@ -2891,3 +2891,73 @@ fn phase_history_json_lists_each_status_in_order() {
         .success()
         .stdout(predicate::str::contains("needs-review").and(predicate::str::contains("to done")));
 }
+
+#[test]
+fn phase_history_resolves_a_phase_number_of_an_archived_roadmap() {
+    let dir = TempDir::new().unwrap();
+    init_with_roadmap(&dir);
+    create_phase(&dir, "core", "Core");
+    rdm_ok(&dir, &["commit", "-m", "seed"]);
+    rdm_ok(
+        &dir,
+        &[
+            "phase",
+            "update",
+            "1",
+            "--status",
+            "done",
+            "--no-edit",
+            "--roadmap",
+            "two-way",
+            "--project",
+            "fbm",
+        ],
+    );
+    rdm_ok(&dir, &["commit", "-m", "to done"]);
+    rdm_ok(&dir, &["roadmap", "archive", "two-way", "--project", "fbm"]);
+    rdm_ok(&dir, &["commit", "-m", "archive"]);
+
+    let out = rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "phase",
+            "history",
+            "1",
+            "--roadmap",
+            "two-way",
+            "--project",
+            "fbm",
+            "--format",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let entries: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let statuses: Vec<&str> = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["frontmatter"]["status"].as_str())
+        .collect();
+    assert_eq!(statuses, ["not-started", "done", "done"]);
+
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "phase",
+            "history",
+            "9",
+            "--roadmap",
+            "two-way",
+            "--project",
+            "fbm",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("phase not found: 9"));
+}
