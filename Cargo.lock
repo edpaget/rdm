@@ -2966,6 +2966,7 @@ dependencies = [
  "minijinja",
  "rdm-core",
  "rdm-store-fs",
+ "rdm-store-git",
  "rdm-transcript",
  "rustix",
  "serde",

@@ -18,6 +18,15 @@
 //!                               [--shape per-finding|batched|both] [--batch-power]
 //!                               [--min-batch-group N] [--allow-underpowered]
 //!                               [--review-lib PATH] [--host-timeout-secs N]
+//! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
+//!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
+//!                                   [--out PATH]
+//! rdm-measure estimate-eval prompts [--corpus PATH] [--split heldout|dev|all]
+//!                                   [--estimator-lib PATH] [--out PATH]
+//! rdm-measure estimate-eval rate --prompts PATH --rater-cmd CMD [--out PATH]
+//!                                [--concurrency N]
+//! rdm-measure estimate-eval score [--corpus PATH] --ratings PATH
+//!                                 [--format json|markdown] [--tail N]
 //! rdm-measure scbench run --out DIR [--manifest PATH] [--cache-dir DIR]
 //!                         [--arms NAME,...] [--problems NAME,...] [--seeds N]
 //!                         [--uv-bin PATH] [--docker-bin PATH] [--claude-bin PATH]
@@ -36,6 +45,9 @@
 //!
 //! COST WARNING: `refuter-agreement` with `--tiers` and without `--dry-run`
 //! dispatches paid agents (items x tiers x replicates) through `claude -p`.
+//!
+//! COST WARNING: `estimate-eval rate` runs the `--rater-cmd` it is given
+//! once per prompt; with a `claude -p` command that is one paid call each.
 //!
 //! COST WARNING: `scbench run` without `--dry-run` runs paid Claude Code
 //! agents in Docker (arms x seeds x problems x checkpoints). So does
@@ -63,6 +75,10 @@ use std::time::Duration;
 use clap::{Parser, Subcommand, ValueEnum};
 use rdm_devtools::measure::args::{
     self, comma_split, flag_value, int_at_least_two, parse_or_exit, positive_int,
+};
+use rdm_devtools::measure::estimate_history::{
+    self, corpus as est_corpus, miner as est_miner, prompt as est_prompt, rate as est_rate,
+    report as est_report, score as est_score,
 };
 use rdm_devtools::measure::refuter_agreement::{self, RunnerOptions, Shape, miner};
 use rdm_devtools::measure::refuter_severity::{
@@ -107,10 +123,126 @@ enum Cmd {
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and
     /// without --dry-run dispatches paid agents.
     RefuterAgreement(AgreementArgs),
+    /// Mine every finished phase and task of a plan repo (read through
+    /// rdm-core) into the estimator-history corpus: pre-dispatch body,
+    /// recorded difficulty and outcome. No model call.
+    MineEstimateCorpus(MineEstimateArgs),
+    /// Evaluate a candidate estimator prompt against the corpus:
+    /// `prompts` (no spend), `rate` (COST: runs --rater-cmd per prompt),
+    /// `score` (pure).
+    EstimateEval(EstimateEvalArgs),
     /// Drive SlopCodeBench from the pinned manifest in bench/scbench/.
     /// COST WARNING: `scbench run` without --dry-run runs paid Claude Code
     /// agents in Docker (arms x seeds x problems x checkpoints).
     Scbench(ScbenchArgs),
+}
+
+#[derive(clap::Args)]
+struct MineEstimateArgs {
+    /// The plan repo (default: $RDM_ROOT).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    root: Option<String>,
+    /// The project to mine (default: $RDM_PROJECT, else `rdm`).
+    #[arg(long, value_name = "P", value_parser = flag_value)]
+    project: Option<String>,
+    /// Join run records to Claude Code transcripts for token counts.
+    #[arg(long)]
+    with_tokens: bool,
+    /// Exclude items dispatched in FROM..TO (RFC 3339); repeatable.
+    #[arg(long, value_name = "FROM..TO", value_parser = flag_value)]
+    exclude_window: Vec<String>,
+    /// A JSON list of {from, to, reason, citation} windows to exclude
+    /// (the checked-in one is tests/fixtures/estimate-history/exclusions.json).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    exclusions: Option<String>,
+    /// Write the corpus JSONL here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct EstimateEvalArgs {
+    #[command(subcommand)]
+    command: EstimateEvalCmd,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum SplitArg {
+    Heldout,
+    Dev,
+    All,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum JsonOrMarkdown {
+    Json,
+    Markdown,
+}
+
+#[derive(Subcommand)]
+enum EstimateEvalCmd {
+    /// Build each corpus item's estimator prompt with the estimator module's
+    /// own buildEstimatorPrompt (needs Node). Spends nothing.
+    Prompts(EstPromptsArgs),
+    /// Pipe each prompt into --rater-cmd, blind (empty cwd, no RDM_ROOT /
+    /// RDM_PROJECT), and record the difficulty it answers. COST WARNING: a
+    /// `claude -p` rater command is one paid call per prompt.
+    Rate(EstRateArgs),
+    /// Score ratings against the corpus per era: Spearman rho against the
+    /// burden (and tokens), the historical reference, and the misrated tails.
+    Score(EstScoreArgs),
+}
+
+#[derive(clap::Args)]
+struct EstPromptsArgs {
+    /// Corpus JSONL (default: the checked-in frozen corpus).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    corpus: Option<String>,
+    /// Which split to emit.
+    #[arg(long, value_enum, default_value = "heldout")]
+    split: SplitArg,
+    /// The estimator module (default: <checkout>/.claude/workflows/lib/estimate.mjs).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    estimator_lib: Option<String>,
+    /// Write the prompts JSONL here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
+    /// Overall deadline for the Node host.
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    host_timeout_secs: Option<u64>,
+}
+
+#[derive(clap::Args)]
+struct EstRateArgs {
+    /// Prompts JSONL from `estimate-eval prompts`.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    prompts: String,
+    /// The rater shell command; each prompt arrives on its stdin. Required,
+    /// with no default, so nothing is ever rated by accident.
+    #[arg(long, value_name = "CMD", value_parser = flag_value)]
+    rater_cmd: String,
+    /// Write the ratings JSONL here instead of stdout.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
+    /// Parallel ratings.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "4")]
+    concurrency: u64,
+}
+
+#[derive(clap::Args)]
+struct EstScoreArgs {
+    /// Corpus JSONL (default: the checked-in frozen corpus).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    corpus: Option<String>,
+    /// Ratings JSONL from `estimate-eval rate`.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    ratings: String,
+    /// Output format.
+    #[arg(long, value_enum, default_value = "json")]
+    format: JsonOrMarkdown,
+    /// Cap on each misrated tail.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "10")]
+    tail: u64,
 }
 
 #[derive(clap::Args)]
@@ -716,6 +848,131 @@ fn agreement_cmd(a: &AgreementArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
+/// Writes `body` to `--out`, or stdout.
+fn emit(out_path: Option<&str>, body: &str) -> Result<(), String> {
+    match out_path {
+        Some(path) => {
+            fs::write(path, body).map_err(|e| format!("cannot write --out \"{path}\": {e}"))
+        }
+        None => {
+            let _ = std::io::stdout().lock().write_all(body.as_bytes());
+            Ok(())
+        }
+    }
+}
+
+fn corpus_path(arg: Option<&str>) -> PathBuf {
+    arg.map_or_else(
+        || checkout_root().join(estimate_history::DEFAULT_CORPUS),
+        PathBuf::from,
+    )
+}
+
+fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
+    let root = match &a.root {
+        Some(r) => PathBuf::from(r),
+        None => std::env::var_os("RDM_ROOT")
+            .map(PathBuf::from)
+            .ok_or("no plan repo: pass --root or set RDM_ROOT")?,
+    };
+    let project = a
+        .project
+        .clone()
+        .or_else(|| std::env::var("RDM_PROJECT").ok())
+        .unwrap_or_else(|| "rdm".to_owned());
+    let mut exclusions = match &a.exclusions {
+        Some(p) => est_miner::load_exclusions(std::path::Path::new(p))?,
+        None => Vec::new(),
+    };
+    for w in &a.exclude_window {
+        exclusions.push(est_miner::parse_window_flag(w)?);
+    }
+    let store = rdm_store_git::GitStore::new(&root)
+        .map_err(|e| format!("cannot open the plan repo {}: {e}", root.display()))?;
+    let source = if a.with_tokens {
+        Some(
+            rdm_transcript::FsTranscriptSource::from_env()
+                .map_err(|e| format!("cannot find Claude Code's data directory: {e}"))?,
+        )
+    } else {
+        None
+    };
+    let result = est_miner::mine(
+        &store,
+        &est_miner::MineOptions {
+            project,
+            exclusions,
+            tokens: source
+                .as_ref()
+                .map(|s| s as &dyn rdm_core::transcript::TranscriptSource),
+        },
+    )?;
+    emit(a.out.as_deref(), &est_corpus::to_jsonl(&result.items)?)?;
+    err(&serde_json::to_string(&result.summary()).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+fn estimate_eval_cmd(a: &EstimateEvalArgs) -> Result<(), String> {
+    match &a.command {
+        EstimateEvalCmd::Prompts(p) => {
+            let corpus = est_corpus::load_corpus(&corpus_path(p.corpus.as_deref()))?;
+            let lib = p
+                .estimator_lib
+                .as_ref()
+                .map_or_else(est_prompt::default_estimator_lib, PathBuf::from);
+            let lib_text = fs::read_to_string(&lib)
+                .map_err(|e| format!("cannot read the estimator {}: {e}", lib.display()))?;
+            let timeout = p
+                .host_timeout_secs
+                .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
+            let mut node = est_prompt::NodeEstimatorPrompt::start(&lib, timeout)?;
+            let split = match p.split {
+                SplitArg::Heldout => est_prompt::Split::Heldout,
+                SplitArg::Dev => est_prompt::Split::Dev,
+                SplitArg::All => est_prompt::Split::All,
+            };
+            let prompts = est_prompt::build_prompts(
+                &corpus,
+                split,
+                &mut node,
+                &refuter_agreement::corpus::sha256(&lib_text),
+            )?;
+            node.shutdown()?;
+            emit(p.out.as_deref(), &est_corpus::to_jsonl(&prompts)?)
+        }
+        EstimateEvalCmd::Rate(r) => {
+            let prompts = est_prompt::load_prompts(std::path::Path::new(&r.prompts))?;
+            #[allow(clippy::cast_possible_truncation)]
+            let ratings = est_rate::rate(
+                &est_rate::RateOptions {
+                    rater_cmd: r.rater_cmd.clone(),
+                    concurrency: r.concurrency as usize,
+                    timeout: est_rate::RATER_TIMEOUT,
+                },
+                &prompts,
+            )?;
+            let ungraded = ratings.iter().filter(|x| x.difficulty.is_none()).count();
+            emit(r.out.as_deref(), &est_corpus::to_jsonl(&ratings)?)?;
+            err(&format!(
+                "rated {} prompts ({ungraded} ungraded)",
+                ratings.len()
+            ));
+            Ok(())
+        }
+        EstimateEvalCmd::Score(s) => {
+            let corpus = est_corpus::load_corpus(&corpus_path(s.corpus.as_deref()))?;
+            let ratings = est_rate::load_ratings(std::path::Path::new(&s.ratings))?;
+            #[allow(clippy::cast_possible_truncation)]
+            let report = est_score::score(&corpus, &ratings, s.tail as usize);
+            let body = match s.format {
+                JsonOrMarkdown::Json => est_report::render_json(&report)?,
+                JsonOrMarkdown::Markdown => est_report::render_markdown(&report),
+            };
+            emit(None, &body)
+        }
+    }
+}
+
 fn scbench_image_cmd(a: &ScbenchImageArgs) -> Result<ExitCode, String> {
     let bench = checkout_root().join("bench/scbench");
     let (common, uv) = match &a.command {
@@ -826,6 +1083,8 @@ fn main() -> ExitCode {
         Cmd::RefuterSeverity(a) => refuter_severity_cmd(a),
         Cmd::MineRefuterCorpus(a) => mine_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterAgreement(a) => agreement_cmd(a),
+        Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
+        Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::Scbench(a) => scbench_cmd(a),
     };
     match result {

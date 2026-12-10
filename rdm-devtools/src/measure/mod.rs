@@ -10,6 +10,8 @@
 //! | `refuter-severity` | `scripts/measure-refuter-severity.mjs` | [`refuter_severity`] |
 //! | `mine-refuter-corpus` | `scripts/mine-refuter-corpus.mjs` | [`refuter_agreement::miner`] |
 //! | `refuter-agreement` | `scripts/run-refuter-agreement.mjs` + `scripts/lib/refuter-agreement.mjs` | [`refuter_agreement`] |
+//! | `mine-estimate-corpus` | — (new) | [`estimate_history::miner`] |
+//! | `estimate-eval prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
 //! | `scbench run` | — (new) | [`scbench`] |
 //! | `scbench report` | — (new) | [`scbench::report`] |
 //! | `scbench ladder` | — (new) | [`scbench::ladder`] |
@@ -27,6 +29,7 @@
 //! regression evidence.
 
 pub mod args;
+pub mod estimate_history;
 pub mod jsdate;
 pub mod jsjson;
 pub mod jsnum;

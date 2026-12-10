@@ -1,0 +1,611 @@
+//! `rdm-measure mine-estimate-corpus`: mine every finished phase and task of
+//! a project into corpus records, reading plan data only through rdm-core.
+//!
+//! The dispatch point of an item is the first revision in its history whose
+//! status leaves `not-started` (phases) or `open` (tasks). The pre-dispatch
+//! body comes from the nearest parsed revision before it; the recorded
+//! difficulty is the one the item carried at the dispatch revision (an
+//! estimate written in the same commit as the start still counts). Items
+//! that cannot be placed honestly are dropped into a counted `excluded`
+//! bucket with a reason rather than guessed.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
+use rdm_core::document::Document;
+use rdm_core::link::ItemRef;
+use rdm_core::model::{PhaseStatus, Plan, Review, Run, TaskStatus};
+use rdm_core::ops;
+use rdm_core::store::VersionedStore;
+use rdm_core::transcript::TranscriptSource;
+use serde::{Deserialize, Serialize};
+
+use super::corpus::{CorpusItem, Outcome, split_of};
+use super::outcome::{Snapshot, review_outcome, run_outcome, status_transitions};
+use super::score::burden;
+
+/// The `instrument` value of the mining summary.
+pub const INSTRUMENT: &str = "rdm-measure mine-estimate-corpus";
+
+/// End of the `pre-tier` era: the committer date of source commit 39045060
+/// ("feat: add phase difficulty & model-tier metadata"; authored
+/// 2026-06-19, committed 2026-06-22).
+pub const TIER_ERA_START: &str = "2026-06-22T20:36:22-05:00";
+
+/// End of the `tier` era: the committer date of source commit 657110cc
+/// ("feat(core): resolve model tiers to per-host model + effort profiles").
+pub const EFFORT_ERA_START: &str = "2026-09-23T23:23:28-05:00";
+
+/// The default checked-in exclusion windows, relative to the checkout.
+pub const DEFAULT_EXCLUSIONS: &str = "tests/fixtures/estimate-history/exclusions.json";
+
+/// A window of known review-pipeline bugs: items dispatched inside it are
+/// excluded, because their outcomes measure the bug, not the item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExclusionWindow {
+    /// Start (inclusive, RFC 3339).
+    pub from: DateTime<FixedOffset>,
+    /// End (exclusive, RFC 3339).
+    pub to: DateTime<FixedOffset>,
+    /// Why outcomes inside it are unreliable.
+    pub reason: String,
+    /// Where the bug is recorded (an rdm item reference).
+    pub citation: String,
+}
+
+/// Parses `--exclude-window <from>..<to>` (RFC 3339 instants).
+///
+/// # Errors
+///
+/// When the value is not two RFC 3339 instants joined by `..`, or `to` is
+/// not after `from`.
+pub fn parse_window_flag(raw: &str) -> Result<ExclusionWindow, String> {
+    let (from, to) = raw
+        .split_once("..")
+        .ok_or_else(|| format!("--exclude-window {raw:?} is not <from>..<to>"))?;
+    let parse = |s: &str| {
+        DateTime::parse_from_rfc3339(s.trim())
+            .map_err(|e| format!("--exclude-window {raw:?}: {s:?} is not RFC 3339: {e}"))
+    };
+    let (from, to) = (parse(from)?, parse(to)?);
+    if to <= from {
+        return Err(format!(
+            "--exclude-window {raw:?}: the end is not after the start"
+        ));
+    }
+    Ok(ExclusionWindow {
+        from,
+        to,
+        reason: "--exclude-window".to_owned(),
+        citation: String::new(),
+    })
+}
+
+/// Reads an exclusions JSON file (an array of [`ExclusionWindow`]).
+///
+/// # Errors
+///
+/// When the file cannot be read or parsed.
+pub fn load_exclusions(path: &std::path::Path) -> Result<Vec<ExclusionWindow>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read exclusions {}: {e}", path.display()))?;
+    serde_json::from_str(&text)
+        .map_err(|e| format!("exclusions {} is not a window list: {e}", path.display()))
+}
+
+/// The era an instant falls in.
+#[must_use]
+pub fn era_of(at: DateTime<Utc>) -> &'static str {
+    let bound = |s: &str| {
+        DateTime::parse_from_rfc3339(s)
+            .expect("era boundary constants are RFC 3339")
+            .with_timezone(&Utc)
+    };
+    if at < bound(TIER_ERA_START) {
+        "pre-tier"
+    } else if at < bound(EFFORT_ERA_START) {
+        "tier"
+    } else {
+        "effort"
+    }
+}
+
+/// Mining options.
+pub struct MineOptions<'a> {
+    /// The project to mine.
+    pub project: String,
+    /// Windows whose dispatched items are excluded.
+    pub exclusions: Vec<ExclusionWindow>,
+    /// When set, join run records to transcripts for token counts.
+    pub tokens: Option<&'a dyn TranscriptSource>,
+}
+
+/// An item left out of the corpus, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Excluded {
+    /// The item id.
+    pub id: String,
+    /// The bucket.
+    pub reason: String,
+}
+
+/// The mined corpus and what was left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MineResult {
+    /// Corpus records, by id.
+    pub items: Vec<CorpusItem>,
+    /// Excluded items, by id.
+    pub excluded: Vec<Excluded>,
+}
+
+/// The JSON summary printed after mining.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MineSummary {
+    /// Always [`INSTRUMENT`].
+    pub instrument: &'static str,
+    /// Items mined.
+    pub mined: usize,
+    /// Mined items per era.
+    pub by_era: BTreeMap<String, usize>,
+    /// Mined items per split.
+    pub by_split: BTreeMap<String, usize>,
+    /// Excluded items per reason.
+    pub excluded: BTreeMap<String, usize>,
+}
+
+impl MineResult {
+    /// The counts summary.
+    #[must_use]
+    pub fn summary(&self) -> MineSummary {
+        let mut by_era = BTreeMap::new();
+        let mut by_split = BTreeMap::new();
+        for i in &self.items {
+            *by_era.entry(i.era.clone()).or_default() += 1;
+            *by_split.entry(i.split.clone()).or_default() += 1;
+        }
+        let mut excluded = BTreeMap::new();
+        for e in &self.excluded {
+            *excluded.entry(e.reason.clone()).or_default() += 1;
+        }
+        MineSummary {
+            instrument: INSTRUMENT,
+            mined: self.items.len(),
+            by_era,
+            by_split,
+            excluded,
+        }
+    }
+}
+
+/// One item to mine: its reference, id, final status and reduced history.
+struct Candidate {
+    item: ItemRef,
+    id: String,
+    kind: &'static str,
+    title: String,
+    final_status: String,
+    snapshots: Vec<Snapshot>,
+    start_status: &'static str,
+}
+
+/// Places one candidate, or says why it cannot be placed.
+fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize), &'static str> {
+    let dispatch = c
+        .snapshots
+        .iter()
+        .position(|s| s.status.as_deref().is_some_and(|st| st != c.start_status))
+        .ok_or("never-dispatched")?;
+    let pre = c.snapshots[..dispatch]
+        .iter()
+        .rposition(|s| s.status.is_some())
+        .ok_or(if dispatch == 0 {
+            "no-pre-dispatch-revision"
+        } else {
+            "pre-dispatch-unparseable"
+        })?;
+    if c.snapshots[pre]
+        .body
+        .as_deref()
+        .is_none_or(|b| b.trim().is_empty())
+    {
+        return Err("empty-pre-dispatch-body");
+    }
+    let at = c.snapshots[dispatch].committed_at;
+    if exclusions
+        .iter()
+        .any(|w| at >= w.from.with_timezone(&Utc) && at < w.to.with_timezone(&Utc))
+    {
+        return Err("exclusion-window");
+    }
+    Ok((pre, dispatch))
+}
+
+fn build(
+    c: &Candidate,
+    pre: usize,
+    dispatch: usize,
+    plans: &[(String, Document<Plan>)],
+    reviews: &[(String, Document<Review>)],
+    runs: &[Run],
+    tokens: Option<u64>,
+) -> CorpusItem {
+    let d = &c.snapshots[dispatch];
+    let (review_bounces, parks) = status_transitions(&c.snapshots, dispatch);
+    let mut outcome = Outcome {
+        review_bounces,
+        parks,
+        tokens,
+        ..Outcome::default()
+    };
+    review_outcome(&c.item, plans, reviews, &mut outcome);
+    run_outcome(&c.item, runs, &mut outcome);
+    CorpusItem {
+        id: c.id.clone(),
+        kind: c.kind.to_owned(),
+        title: c.title.clone(),
+        dispatch_sha: d.sha.clone(),
+        dispatched_at: d.committed_at.to_rfc3339_opts(SecondsFormat::Secs, true),
+        era: era_of(d.committed_at).to_owned(),
+        split: split_of(&c.id).to_owned(),
+        pre_dispatch_body: c.snapshots[pre].body.clone().unwrap_or_default(),
+        recorded_difficulty: d.difficulty.clone(),
+        final_status: c.final_status.clone(),
+        burden: burden(&outcome),
+        outcome,
+    }
+}
+
+fn phase_view(p: &rdm_core::model::Phase) -> (String, Option<String>, String) {
+    (
+        p.status.to_string(),
+        p.difficulty.map(|d| d.to_string()),
+        p.title.clone(),
+    )
+}
+
+fn task_view(t: &rdm_core::model::Task) -> (String, Option<String>, String) {
+    (t.status.to_string(), None, t.title.clone())
+}
+
+/// Mines the corpus.
+///
+/// Every phase of every roadmap (active and archived) and every task in
+/// `done` is a candidate; `wont-fix` items are counted as excluded.
+///
+/// # Errors
+///
+/// When plan data cannot be read through rdm-core.
+pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineResult, String> {
+    let project = opts.project.as_str();
+    let e = |what: &str| {
+        let what = what.to_owned();
+        move |err: rdm_core::error::Error| format!("{what}: {err}")
+    };
+    let reviews = ops::reviews::list_reviews(store, project).map_err(e("listing reviews"))?;
+    let runs: Vec<Run> = ops::runs::list_runs(store, project)
+        .map_err(e("listing runs"))?
+        .into_iter()
+        .map(|(_, d)| d.frontmatter)
+        .collect();
+
+    let mut roadmaps: Vec<(String, Vec<(String, Document<rdm_core::model::Phase>)>)> = Vec::new();
+    for r in
+        ops::roadmap::list_roadmaps(store, project, None, None).map_err(e("listing roadmaps"))?
+    {
+        let slug = r.frontmatter.roadmap.clone();
+        let phases = ops::phase::list_phases(store, project, &slug).map_err(e("listing phases"))?;
+        roadmaps.push((slug, phases));
+    }
+    for r in ops::roadmap::list_archived_roadmaps(store, project)
+        .map_err(e("listing archived roadmaps"))?
+    {
+        let slug = r.frontmatter.roadmap.clone();
+        let phases = ops::roadmap::list_archived_phases(store, project, &slug)
+            .map_err(e("listing archived phases"))?;
+        roadmaps.push((slug, phases));
+    }
+
+    let mut result = MineResult {
+        items: Vec::new(),
+        excluded: Vec::new(),
+    };
+    let mut candidates = Vec::new();
+    let mut phase_tokens: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
+    for (slug, phases) in &roadmaps {
+        if let Some(src) = opts.tokens {
+            let report = rdm_core::cost_report::cost_report(slug, &runs, src);
+            phase_tokens.insert(
+                slug.clone(),
+                report
+                    .phases
+                    .iter()
+                    .map(|p| (p.stem.clone(), p.usage.usage.input + p.usage.usage.output))
+                    .collect(),
+            );
+        }
+        for (stem, doc) in phases {
+            let id = format!("phase/{slug}/{stem}");
+            match doc.frontmatter.status {
+                PhaseStatus::Done => {}
+                PhaseStatus::WontFix => {
+                    result.excluded.push(Excluded {
+                        id,
+                        reason: "wont-fix".to_owned(),
+                    });
+                    continue;
+                }
+                _ => continue,
+            }
+            let history = ops::history::phase_history(store, project, slug, stem)
+                .map_err(e(&format!("reading the history of {id}")))?;
+            candidates.push(Candidate {
+                item: ItemRef::Phase {
+                    roadmap: slug.clone(),
+                    stem: stem.clone(),
+                },
+                id,
+                kind: "phase",
+                title: doc.frontmatter.title.clone(),
+                final_status: doc.frontmatter.status.to_string(),
+                snapshots: history
+                    .iter()
+                    .map(|h| Snapshot::from_entry(h, phase_view))
+                    .collect(),
+                start_status: "not-started",
+            });
+        }
+    }
+    for (slug, doc) in ops::task::list_tasks(store, project).map_err(e("listing tasks"))? {
+        let id = format!("task/{slug}");
+        match doc.frontmatter.status {
+            TaskStatus::Done => {}
+            TaskStatus::WontFix => {
+                result.excluded.push(Excluded {
+                    id,
+                    reason: "wont-fix".to_owned(),
+                });
+                continue;
+            }
+            _ => continue,
+        }
+        let history = ops::history::task_history(store, project, &slug)
+            .map_err(e(&format!("reading the history of {id}")))?;
+        candidates.push(Candidate {
+            item: ItemRef::Task { slug: slug.clone() },
+            id,
+            kind: "task",
+            title: doc.frontmatter.title.clone(),
+            final_status: doc.frontmatter.status.to_string(),
+            snapshots: history
+                .iter()
+                .map(|h| Snapshot::from_entry(h, task_view))
+                .collect(),
+            start_status: "open",
+        });
+    }
+
+    for c in &candidates {
+        match place(c, &opts.exclusions) {
+            Ok((pre, dispatch)) => {
+                let plans = ops::plan::plans_implementing(store, project, &c.item)
+                    .map_err(e(&format!("listing plans for {}", c.id)))?;
+                let tokens = match &c.item {
+                    ItemRef::Phase { roadmap, stem } => {
+                        phase_tokens.get(roadmap).and_then(|m| m.get(stem)).copied()
+                    }
+                    _ => None,
+                };
+                result
+                    .items
+                    .push(build(c, pre, dispatch, &plans, &reviews, &runs, tokens));
+            }
+            Err(reason) => result.excluded.push(Excluded {
+                id: c.id.clone(),
+                reason: reason.to_owned(),
+            }),
+        }
+    }
+    result.items.sort_by(|a, b| a.id.cmp(&b.id));
+    result.excluded.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use rdm_core::model::Difficulty;
+    use rdm_core::ops::{
+        BodyUpdate, CreatePhase, CreateRoadmap, DifficultyUpdate, ModelTierUpdate, TagsUpdate,
+        TitleUpdate,
+    };
+    use rdm_core::store::{MemoryStore, Store};
+
+    fn store_at(at: DateTime<Utc>) -> MemoryStore {
+        let mut s = MemoryStore::new();
+        s.set_next_commit_time(at);
+        ops::init::init(&mut s).unwrap();
+        ops::project::create_project(&mut s, "p", "P").unwrap();
+        ops::roadmap::create_roadmap(
+            &mut s,
+            CreateRoadmap {
+                project: "p",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.commit().unwrap();
+        s
+    }
+
+    fn phase(s: &mut MemoryStore, slug: &str, body: &str) -> String {
+        let doc = ops::phase::create_phase(
+            s,
+            CreatePhase {
+                project: "p",
+                roadmap: "r",
+                slug,
+                title: slug,
+                body: Some(body),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        s.commit().unwrap();
+        doc.frontmatter.stem(slug)
+    }
+
+    fn status(s: &mut MemoryStore, stem: &str, st: PhaseStatus, body: BodyUpdate) {
+        ops::phase::update_phase(
+            s,
+            "p",
+            "r",
+            stem,
+            Some(st),
+            TagsUpdate::Keep,
+            body,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+        s.commit().unwrap();
+    }
+
+    fn opts() -> MineOptions<'static> {
+        MineOptions {
+            project: "p".to_owned(),
+            exclusions: Vec::new(),
+            tokens: None,
+        }
+    }
+
+    #[test]
+    fn eras_split_at_the_boundary_commits() {
+        let utc = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        assert_eq!(era_of(utc("2026-06-22T20:36:21-05:00")), "pre-tier");
+        assert_eq!(era_of(utc(TIER_ERA_START)), "tier");
+        assert_eq!(era_of(utc("2026-09-23T23:23:27-05:00")), "tier");
+        assert_eq!(era_of(utc(EFFORT_ERA_START)), "effort");
+    }
+
+    #[test]
+    fn a_bounced_phase_keeps_its_pre_dispatch_body_and_difficulty_at_dispatch() {
+        let mut s = store_at(Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap());
+        let stem = phase(&mut s, "core", "the original plan");
+        ops::phase::set_phase_estimate(
+            &mut s,
+            "p",
+            "r",
+            &stem,
+            DifficultyUpdate::Set(Difficulty::Easy),
+            ModelTierUpdate::Keep,
+        )
+        .unwrap();
+        s.commit().unwrap();
+        status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+        status(
+            &mut s,
+            &stem,
+            PhaseStatus::NeedsReview,
+            BodyUpdate::Set("rewritten mid-flight".to_owned()),
+        );
+        status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+        status(&mut s, &stem, PhaseStatus::Blocked, BodyUpdate::Keep);
+        status(&mut s, &stem, PhaseStatus::Done, BodyUpdate::Keep);
+
+        let r = mine(&s, &opts()).unwrap();
+        assert_eq!(r.items.len(), 1, "{:?}", r.excluded);
+        let it = &r.items[0];
+        assert_eq!(it.id, format!("phase/r/{stem}"));
+        assert_eq!(it.pre_dispatch_body.trim(), "the original plan");
+        assert_eq!(it.recorded_difficulty.as_deref(), Some("easy"));
+        assert_eq!(it.era, "effort");
+        assert_eq!(it.outcome.review_bounces, 1);
+        assert_eq!(it.outcome.parks, 1);
+        assert_eq!(it.burden, 3);
+        assert_eq!(it.outcome.verify_failures, None);
+    }
+
+    #[test]
+    fn unplaceable_and_unfinished_items_are_bucketed_or_skipped() {
+        let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
+        let mut s = store_at(at);
+        // Created and finished in one commit: no pre-dispatch revision.
+        let a = ops::phase::create_phase(
+            &mut s,
+            CreatePhase {
+                project: "p",
+                roadmap: "r",
+                slug: "born-done",
+                title: "x",
+                body: Some("b"),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .frontmatter
+        .stem("born-done");
+        ops::phase::update_phase(
+            &mut s,
+            "p",
+            "r",
+            &a,
+            Some(PhaseStatus::Done),
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+        s.commit().unwrap();
+        // Abandoned.
+        let b = phase(&mut s, "dropped", "b");
+        status(&mut s, &b, PhaseStatus::WontFix, BodyUpdate::Keep);
+        // Still open: not a candidate at all.
+        phase(&mut s, "later", "b");
+        // Dispatched inside an exclusion window.
+        let c = phase(&mut s, "windowed", "b");
+        status(&mut s, &c, PhaseStatus::Done, BodyUpdate::Keep);
+
+        let mut o = opts();
+        o.exclusions = vec![ExclusionWindow {
+            from: (at + chrono::Duration::seconds(5)).fixed_offset(),
+            to: (at + chrono::Duration::hours(1)).fixed_offset(),
+            reason: "bug".to_owned(),
+            citation: "task/bug".to_owned(),
+        }];
+        let r = mine(&s, &o).unwrap();
+        assert!(r.items.is_empty(), "{:?}", r.items);
+        let reasons: BTreeMap<_, _> = r
+            .excluded
+            .iter()
+            .map(|e| {
+                (
+                    e.id.rsplit('/').next().unwrap().to_owned(),
+                    e.reason.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(reasons[&a], "no-pre-dispatch-revision");
+        assert_eq!(reasons[&b], "wont-fix");
+        assert_eq!(reasons[&c], "exclusion-window");
+        assert_eq!(r.summary().excluded.values().sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn window_flags_parse_and_reject_garbage() {
+        let w = parse_window_flag("2026-07-01T00:00:00Z..2026-07-02T00:00:00Z").unwrap();
+        assert!(w.to > w.from);
+        assert!(parse_window_flag("2026-07-01").is_err());
+        assert!(parse_window_flag("2026-07-02T00:00:00Z..2026-07-01T00:00:00Z").is_err());
+    }
+}
