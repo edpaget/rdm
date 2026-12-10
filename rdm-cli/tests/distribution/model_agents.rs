@@ -286,3 +286,125 @@ fn agents_mode_rejects_non_claude_and_missing_out() {
     let no_out = emit.rdm(&["--root", &root, "agent-config", "claude", "--agents"]);
     assert!(!no_out.status.success(), "--agents without --out succeeded");
 }
+
+/// A `[models]` table the strict config loader rejects (a non-string model).
+const INVALID_MODELS: &str = "[models.profiles.claude.medium]\nmodel = 42\n";
+
+/// `rdm --root <root> agent-config <args…>`, whatever the status.
+fn agent_config(emit: &Emit, root: &Path, args: &[&str]) -> std::process::Output {
+    let root = root.to_string_lossy();
+    let mut full = vec!["--root", root.as_ref(), "agent-config"];
+    full.extend_from_slice(args);
+    emit.rdm(&full)
+}
+
+#[test]
+fn skills_with_invalid_models_config_fails_before_writing_anything() {
+    let emit = Emit::new();
+    let root = plan_root(&emit, INVALID_MODELS);
+    let out = emit.path("cli");
+    let run = agent_config(
+        &emit,
+        &root,
+        &["claude", "--skills", "--out", &out.to_string_lossy()],
+    );
+    assert!(
+        !run.status.success(),
+        "--skills succeeded under an invalid [models] config"
+    );
+    let written = tree(&out);
+    assert!(
+        written.is_empty(),
+        "a failed --skills wrote {:?}",
+        written.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn agents_with_invalid_models_config_fails_before_writing_anything() {
+    let emit = Emit::new();
+    let root = plan_root(&emit, INVALID_MODELS);
+    let out = emit.path("agents-only");
+    let run = agent_config(
+        &emit,
+        &root,
+        &["claude", "--agents", "--out", &out.to_string_lossy()],
+    );
+    assert!(
+        !run.status.success(),
+        "--agents succeeded under an invalid [models] config"
+    );
+    let written = tree(&out);
+    assert!(
+        written.is_empty(),
+        "a failed --agents wrote {:?}",
+        written.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn codex_skills_ignores_an_invalid_models_config() {
+    let emit = Emit::new();
+    let root = plan_root(&emit, INVALID_MODELS);
+    let out = emit.path("codex");
+    let run = agent_config(
+        &emit,
+        &root,
+        &["codex", "--skills", "--out", &out.to_string_lossy()],
+    );
+    assert!(
+        run.status.success(),
+        "codex --skills failed under an invalid [models] config: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(!tree(&out).is_empty(), "codex --skills wrote nothing");
+}
+
+#[test]
+fn claude_user_skills_ignores_an_invalid_models_config() {
+    let emit = Emit::new();
+    let root = plan_root(&emit, INVALID_MODELS);
+    let run = agent_config(&emit, &root, &["claude", "--skills", "--user"]);
+    assert!(
+        run.status.success(),
+        "claude --skills --user failed under an invalid [models] config: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let claude = emit.sandbox.home.join(".claude");
+    assert!(
+        !tree(&claude.join("skills")).is_empty(),
+        "--user wrote no skills under the sandboxed home"
+    );
+    assert!(
+        !claude.join("agents").exists(),
+        "--user emitted agent definitions"
+    );
+}
+
+#[test]
+fn agents_with_default_config_writes_nothing_and_notes_why() {
+    let emit = Emit::new();
+    let root = plan_root(&emit, "");
+    let out = emit.path("agents-only");
+    let run = agent_config(
+        &emit,
+        &root,
+        &["claude", "--agents", "--out", &out.to_string_lossy()],
+    );
+    assert!(
+        run.status.success(),
+        "--agents failed under the default config: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let written = tree(&out);
+    assert!(
+        written.is_empty(),
+        "--agents wrote {:?} for an alias-only policy",
+        written.keys().collect::<Vec<_>>()
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("no model-specific agent definitions are needed"),
+        "no empty-policy note on stderr: {stderr}"
+    );
+}
