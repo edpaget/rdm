@@ -298,7 +298,14 @@ fn every_command_refuses_a_repo_requiring_newer_rdm() {
 
     // Commands that never open a plan repo are exempt.
     fx.rdm().arg("--version").assert().success();
-    fx.rdm().arg("cost").assert().success();
+    // `cost` with no session to report fails on its own terms, past the guard.
+    fx.rdm()
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .arg("cost")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no session to report"))
+        .stderr(predicate::str::contains("999.0.0").not());
 }
 
 #[test]
