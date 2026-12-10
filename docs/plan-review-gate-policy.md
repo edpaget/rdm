@@ -106,4 +106,3 @@ the contingent half of the question is answered rather than deferred:
 - `rdm-core/src/ops/next.rs` — `NextPhase.status` and the actionability
   predicate in `next_actionable` must decide whether a `planned` phase is the
   next actionable one.
-- `rdm-tui` — status rendering and the status filters.

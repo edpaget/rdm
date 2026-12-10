@@ -32,8 +32,6 @@ are left as written, as evidence.
 - WASM extensions (deferred; nothing here blocks them).
 - Sandboxing executable extensions. An enabled executable runs with the
   user's authority. Trust is a yes/no decision, made by the user.
-- TUI contributions from executable extensions. A ratatui screen cannot be
-  shipped as an HTML fragment; see [UI composition](#ui-composition).
 - Porting the `Done:` commit-directive machinery. It is retired, and the
   `retire-done-lines` roadmap deletes the leftover code
   (`rdm-core/src/hook.rs`, `rdm hook post-merge|post-commit|done-line`, the
@@ -96,7 +94,7 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
 
 Roadmaps and phases, tasks, plans, statuses and transitions, reviews and
 anchors, gates, search, runs and cost reports, agent-config, model policy, the
-backlog signals, the TUI, the HTTP server, the HTML UI, and any graph
+backlog signals, the HTTP server, the HTML UI, and any graph
 traversal, ordering or cycle detection.
 
 `rdm-core` is about 63k lines today. A rough cut by module puts the kernel at
@@ -105,7 +103,7 @@ sizes, not from an attempted extraction.
 
 ```
             ┌──────────── adapters (generic) ────────────┐
-            │   CLI        HTTP+HTML        TUI          │
+            │   CLI        HTTP+HTML                     │
             └──────────────────┬─────────────────────────┘
                                │ operations, slots
 ┌──────────────────────────────┴──────────────────────────────┐
@@ -293,7 +291,7 @@ stdout. The pipe is bidirectional: while the host waits for the answer to
 - EOF on stdin is the shutdown signal.
 - stdout belongs to the protocol. Diagnostics go to stderr.
 - Every call has a deadline. A child that misses it is killed.
-- **"Long-running" is only true under the server and the TUI.** A CLI
+- **"Long-running" is only true under the server.** A CLI
   invocation starts the child, uses it, and ends. The spike measured 1.25 ms
   for that with a small native binary. An interpreted extension will cost more;
   that was not measured.
@@ -366,9 +364,6 @@ Points that need care:
   and every operation `POST /ops/<name>`, in both JSON and HTML. The existing
   resource routes stay as a mapping table owned by the first-party web
   extension, so current API clients do not change.
-- **The TUI** takes no contributions from executable extensions. It becomes a
-  client of the operation registry like the CLI. First-party screens stay
-  built in.
 - **Emacs** talks to the CLI's JSON and is unaffected while the CLI surface is.
 
 ## Plan-repo compatibility
@@ -489,8 +484,7 @@ independently revertible. The operator has committed to the whole sequence
    still compiled in. The generated CLI replaces the derived one family by
    family once its hints reproduce the existing surface.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
-   adapter; the first-party pages become a web extension. The TUI becomes a
-   registry client.
+   adapter; the first-party pages become a web extension.
 
 Steps 1 to 6 deliver the DAG extension. Steps 7 and 8 are the larger restructuring.
 Every step leaves a working system.

@@ -2,7 +2,7 @@
 //! override, global config, or XDG data dir) and expanding path shorthand
 //! (`~`, `.`, `..`).
 //!
-//! These helpers are shared by every interface (CLI, TUI, server) so the plan
+//! These helpers are shared by every interface (CLI, server) so the plan
 //! repo is located identically no matter how rdm is invoked. Binary crates
 //! cannot import each other, so this logic lives in the core library.
 

@@ -56,7 +56,7 @@ pub fn list_projects(store: &impl Store) -> Result<Vec<String>> {
 ///
 /// This is the `from_args`/`apply` protocol [`crate::ops::update`] uses for
 /// bodies, titles and tags, specialized for the two-field
-/// repo-plus-default-branch shape: every frontend (CLI, server, a future TUI)
+/// repo-plus-default-branch shape: every frontend (CLI, server)
 /// hands its raw flags to [`SourceUpdate::from_args`] and the merge rules —
 /// "keep the configured repo when only a branch is given", "keep the configured
 /// branch when only a repo is given", "a branch needs a repo to belong to" —
