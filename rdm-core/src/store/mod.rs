@@ -369,6 +369,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn content_digest_matches_sha256_known_answers() {
+        assert_eq!(
+            content_digest(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            content_digest("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn relpath_valid_simple() {
         let p = RelPath::new("foo/bar.md").unwrap();
         assert_eq!(p.as_str(), "foo/bar.md");
