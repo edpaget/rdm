@@ -437,8 +437,8 @@ fn replacements(
     Ok((out, skipped))
 }
 
-/// `value` written in `style`, a flow style, or double-quoted when it
-/// cannot be written plain.
+/// `value` written in `style`, a flow style, or double-quoted with YAML
+/// escapes when that style cannot hold it.
 fn spelled(value: &str, style: ReferenceStyle) -> String {
     let plain_safe = !value.is_empty()
         && !value.ends_with(':')
@@ -447,9 +447,60 @@ fn spelled(value: &str, style: ReferenceStyle) -> String {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '/' | ':' | '-'));
     match style {
         ReferenceStyle::Plain if plain_safe => value.to_string(),
-        ReferenceStyle::SingleQuoted => format!("'{}'", value.replace('\'', "''")),
-        _ => format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")),
+        ReferenceStyle::SingleQuoted if !value.chars().any(needs_escape) => {
+            format!("'{}'", value.replace('\'', "''"))
+        }
+        _ => double_quoted(value),
     }
+}
+
+/// Whether `ch` can only be written in a double-quoted scalar, escaped: a
+/// control character (line breaks and tab included), a byte-order mark, a
+/// Unicode line or paragraph separator, or a noncharacter. Matches rdm's
+/// own writer, serde-saphyr 2.2.0 (`is_controll_which_needs_escaping`).
+fn needs_escape(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{FEFF}' | '\u{2028}' | '\u{2029}' | '\u{FFFE}' | '\u{FFFF}'
+        )
+}
+
+/// `value` as a YAML double-quoted scalar, escaped as serde-saphyr 2.2.0
+/// (`src/ser/quoting.rs`, `escape_double_quoted`) escapes it.
+fn double_quoted(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\0' => out.push_str("\\0"),
+            '\u{7}' => out.push_str("\\a"),
+            '\u{8}' => out.push_str("\\b"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\u{b}' => out.push_str("\\v"),
+            '\u{c}' => out.push_str("\\f"),
+            '\r' => out.push_str("\\r"),
+            '\u{1b}' => out.push_str("\\e"),
+            '\u{FEFF}' => out.push_str("\\uFEFF"),
+            '\u{85}' => out.push_str("\\N"),
+            '\u{2028}' => out.push_str("\\L"),
+            '\u{2029}' => out.push_str("\\P"),
+            c if u32::from(c) <= 0xFF
+                && (c.is_control() || (0x7F..=0x9F).contains(&u32::from(c))) =>
+            {
+                out.push_str(&format!("\\x{:02X}", u32::from(c)));
+            }
+            c if u32::from(c) <= 0xFFFF && needs_escape(c) => {
+                out.push_str(&format!("\\u{:04X}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// The content of a block scalar written as `source` — its one line and the
@@ -1148,6 +1199,64 @@ dependencies:
                 "rdm:phase/alpha/phase-1-a",
                 "rdm:phase/alpha/phase-1-a",
             ),
+            // A character YAML cannot write raw is escaped, in double
+            // quotes whatever the original style.
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:roadmap/be\nta",
+                "\"rdm:roadmap/be\\nta\"",
+            ),
+            (
+                ReferenceStyle::SingleQuoted,
+                "rdm:roadmap/be\nta",
+                "\"rdm:roadmap/be\\nta\"",
+            ),
+            (
+                ReferenceStyle::SingleQuoted,
+                "rdm:it's\u{7}",
+                "\"rdm:it's\\a\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{7F}b",
+                "\"rdm:a\\x7Fb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{85}b",
+                "\"rdm:a\\Nb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{2028}b",
+                "\"rdm:a\\Lb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{2029}b",
+                "\"rdm:a\\Pb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{FEFF}b",
+                "\"rdm:a\\uFEFFb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{9B}b",
+                "\"rdm:a\\x9Bb\"",
+            ),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:a\u{FFFE}b",
+                "\"rdm:a\\uFFFEb\"",
+            ),
+            (ReferenceStyle::Plain, "rdm:a\tb", "\"rdm:a\\tb\""),
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:\0\u{8}\u{b}\u{c}\r\u{1b}\u{1}",
+                "\"rdm:\\0\\b\\v\\f\\r\\e\\x01\"",
+            ),
         ];
         for (style, value, expected) in cases {
             let written = spelled(value, style);
@@ -1157,6 +1266,126 @@ dependencies:
             ))
             .unwrap();
             assert_eq!(doc.frontmatter.title, value, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_double_quoted_dependency_holding_an_escaped_line_break_keeps_its_value() {
+        let original = "---\nproject: p\nroadmap: alpha\ntitle: A\nphases: []\ndependencies: [\"be\\nta\"]\n---\n\nBody.\n";
+        let expected = "---\nproject: p\nroadmap: alpha\ntitle: A\nphases: []\ndependencies: [\"rdm:roadmap/be\\nta\"]\n---\n\nBody.\n";
+        let (mut store, _) = migrated(vec![(ROADMAP, original)]);
+        let written = read(&store, ROADMAP);
+        assert_eq!(written, expected);
+        let before = Document::<Roadmap>::parse(original).unwrap();
+        let after = Document::<Roadmap>::parse(&written).unwrap();
+        assert_eq!(before.frontmatter.dependencies, Some(vec!["be\nta".into()]));
+        assert_eq!(after.frontmatter, before.frontmatter);
+        store.commit().unwrap();
+        migrate_links(&mut store).unwrap();
+        assert!(nothing_staged(&mut store));
+    }
+
+    #[test]
+    fn every_respelled_entry_reads_back_as_the_link_of_its_value() {
+        // (spelling as written in the original, the value it reads as,
+        // whether it is also written in a flow list)
+        let rows: &[(&str, &str, bool)] = &[
+            ("'a\n\n  b'", "a\nb", true),
+            ("\"a\\nb\"", "a\nb", true),
+            ("\"a\\rb\"", "a\rb", true),
+            ("a\tb", "a\tb", true),
+            ("'a\tb'", "a\tb", true),
+            ("\"a\\tb\"", "a\tb", true),
+            ("\"a\\ab\"", "a\u{7}b", true),
+            ("\"a\\x07b\"", "a\u{7}b", true),
+            ("\"a\\x7Fb\"", "a\u{7F}b", true),
+            ("\"a\\Nb\"", "a\u{85}b", true),
+            ("\"a\\Lb\"", "a\u{2028}b", true),
+            ("\"a\\Pb\"", "a\u{2029}b", true),
+            ("\"a\\uFEFFb\"", "a\u{FEFF}b", true),
+            ("a\"b", "a\"b", true),
+            ("'a\"b'", "a\"b", true),
+            ("\"a\\\"b\"", "a\"b", true),
+            ("a\\b", "a\\b", true),
+            ("'a\\b'", "a\\b", true),
+            ("\"a\\\\b\"", "a\\b", true),
+            ("a'b", "a'b", true),
+            ("'a''b'", "a'b", true),
+            ("\"a'b\"", "a'b", true),
+            ("'ab:'", "ab:", true),
+            ("\"ab:\"", "ab:", true),
+            ("' ab'", " ab", true),
+            ("\" ab\"", " ab", true),
+            ("phase-1-a", "phase-1-a", true),
+            ("'phase-1-a'", "phase-1-a", true),
+            ("\"phase-1-a\"", "phase-1-a", true),
+        ];
+        let roadmap = |phases: &str, dependencies: &str| {
+            format!(
+                "---\nproject: p\nroadmap: alpha\ntitle: A\nphases:{phases}\ndependencies:{dependencies}\n---\n\nBody.\n"
+            )
+        };
+        for &(spelling, value, flow) in rows {
+            // (original file, field, link the entry should read as)
+            let mut cases = vec![
+                (
+                    roadmap(&format!("\n- {spelling}"), " []"),
+                    "phases",
+                    format!("rdm:phase/alpha/{value}"),
+                ),
+                (
+                    roadmap(" []", &format!("\n- {spelling}")),
+                    "dependencies",
+                    format!("rdm:roadmap/{value}"),
+                ),
+            ];
+            if flow {
+                cases.push((
+                    roadmap(" []", &format!(" [{spelling}]")),
+                    "dependencies",
+                    format!("rdm:roadmap/{value}"),
+                ));
+            }
+            for (original, field, link) in cases {
+                let before = Document::<Roadmap>::parse(&original)
+                    .unwrap_or_else(|err| panic!("{original:?}: {err}"));
+                let read_as = match field {
+                    "phases" => before.frontmatter.phases.clone(),
+                    _ => before.frontmatter.dependencies.clone().unwrap(),
+                };
+                assert_eq!(read_as, vec![value.to_string()], "{original:?}");
+
+                let (mut store, migration) = migrated(vec![(ROADMAP, &original)]);
+                let written = read(&store, ROADMAP);
+                let after = Document::<Roadmap>::parse(&written)
+                    .unwrap_or_else(|err| panic!("{written:?}: {err}"));
+                assert_eq!(after.frontmatter, before.frontmatter, "{written:?}");
+                assert_eq!(migration.skipped, Vec::new(), "{original:?}");
+
+                let (yaml, _) = crate::markdown::split_frontmatter(&written).unwrap();
+                let found = crate::frontmatter::reference_scalars(yaml, &[field]).unwrap();
+                assert_eq!(found.len(), 1, "{written:?}");
+                assert_eq!(found[0].value, link, "{written:?}");
+
+                let first = |spelling: &str| spelling.as_bytes()[0];
+                let kept = match first(spelling) {
+                    b'"' => true,
+                    b'\'' => !value.chars().any(needs_escape),
+                    _ => false,
+                };
+                let respelled_first = yaml.as_bytes()[found[0].at.start];
+                if kept {
+                    assert_eq!(respelled_first, first(spelling), "{written:?}");
+                } else if spelling == "phase-1-a" {
+                    assert_eq!(respelled_first, b'r', "{written:?}");
+                } else {
+                    assert_eq!(respelled_first, b'"', "{written:?}");
+                }
+
+                store.commit().unwrap();
+                migrate_links(&mut store).unwrap();
+                assert!(nothing_staged(&mut store), "{written:?}");
+            }
         }
     }
 
