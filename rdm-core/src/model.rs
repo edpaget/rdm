@@ -1025,6 +1025,24 @@ fn entry_to_disk(entry: String, link: String, read_back: impl Fn(String) -> Stri
     }
 }
 
+/// The on-disk spelling of in-memory `phases` entry `entry` of roadmap
+/// `roadmap`: an `rdm:phase/<roadmap>/<stem>` link when one spells it,
+/// otherwise `entry` unchanged.
+pub(crate) fn phase_entry_on_disk(roadmap: &str, entry: &str) -> String {
+    let link = format!("rdm:phase/{roadmap}/{entry}");
+    entry_to_disk(entry.to_string(), link, |l| {
+        phase_entry_from_disk(roadmap, l)
+    })
+}
+
+/// The on-disk spelling of in-memory `dependencies` entry `entry`: an
+/// `rdm:roadmap/<slug>` link when one spells it, otherwise `entry`
+/// unchanged.
+pub(crate) fn dependency_entry_on_disk(entry: &str) -> String {
+    let link = format!("rdm:roadmap/{entry}");
+    entry_to_disk(entry.to_string(), link, dependency_entry_from_disk)
+}
+
 impl From<RoadmapRepr> for Roadmap {
     fn from(repr: RoadmapRepr) -> Self {
         let roadmap = repr.roadmap;
@@ -1054,17 +1072,11 @@ impl From<Roadmap> for RoadmapRepr {
         let phases = doc
             .phases
             .into_iter()
-            .map(|entry| {
-                let link = format!("rdm:phase/{roadmap}/{entry}");
-                entry_to_disk(entry, link, |l| phase_entry_from_disk(&roadmap, l))
-            })
+            .map(|entry| phase_entry_on_disk(&roadmap, &entry))
             .collect();
         let dependencies = doc.dependencies.map(|deps| {
-            deps.into_iter()
-                .map(|entry| {
-                    let link = format!("rdm:roadmap/{entry}");
-                    entry_to_disk(entry, link, dependency_entry_from_disk)
-                })
+            deps.iter()
+                .map(|entry| dependency_entry_on_disk(entry))
                 .collect()
         });
         RoadmapRepr {

@@ -246,6 +246,7 @@ fn refusal_table(other_dir: &Path) -> Vec<(&'static str, Vec<String>)> {
         ("model", p(&["model", "resolve", "plan"])),
         ("backlog", p(&["backlog", "report", "--project", "p"])),
         ("tag", p(&["tag", "list", "--project", "p"])),
+        ("migrate", p(&["migrate", "links"])),
         ("link", p(&["link", "check", "--project", "p"])),
         ("backlinks", p(&["backlinks", "task/t", "--project", "p"])),
         (

@@ -12,7 +12,7 @@ use crate::store::{RelPath, Store, VersionedStore};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
 /// failure names the document it came from.
-fn parse_stored<T>(path: &RelPath, content: &str) -> Result<Document<T>>
+pub(crate) fn parse_stored<T>(path: &RelPath, content: &str) -> Result<Document<T>>
 where
     T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
@@ -421,24 +421,36 @@ pub fn write_roadmap(
 /// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
 /// malformed, or [`Error::Io`] if reading or writing it fails.
 pub(crate) fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
+    if let Some(raised) = links_floor_raise(store)? {
+        store.write(&crate::paths::config_path(), raised)?;
+    }
+    Ok(())
+}
+
+/// The text `rdm.toml` takes once its `min_rdm_version` is raised to the
+/// first release that reads link-spelled references, or `None` when the
+/// store has no `rdm.toml` or its value is that high already. Nothing is
+/// written.
+///
+/// # Errors
+///
+/// Returns [`Error::LinksFloorConfigParse`] if `rdm.toml` is not valid
+/// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
+/// malformed, or [`Error::Io`] if reading it fails.
+pub(crate) fn links_floor_raise(store: &impl Store) -> Result<Option<String>> {
     let path = crate::paths::config_path();
     if !store.exists(&path) {
-        return Ok(());
+        return Ok(None);
     }
     let current = store.read(&path)?;
     let floor = crate::config::links_min_rdm_version();
-    let raised =
-        crate::config::raise_min_rdm_version(&current, &floor).map_err(|err| match err {
-            Error::ConfigParse(source) => Error::LinksFloorConfigParse {
-                path: path.as_str().to_string(),
-                source,
-            },
-            other => other,
-        })?;
-    if let Some(raised) = raised {
-        store.write(&path, raised)?;
-    }
-    Ok(())
+    crate::config::raise_min_rdm_version(&current, &floor).map_err(|err| match err {
+        Error::ConfigParse(source) => Error::LinksFloorConfigParse {
+            path: path.as_str().to_string(),
+            source,
+        },
+        other => other,
+    })
 }
 
 /// Writes a phase document to the store.

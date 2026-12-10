@@ -486,6 +486,150 @@ fn outdented(entry: &str, indent: usize) -> String {
     text
 }
 
+/// How a [`ReferenceScalar`] is written in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReferenceStyle {
+    /// Bare, with no quotes.
+    Plain,
+    /// In single quotes.
+    SingleQuoted,
+    /// In double quotes.
+    DoubleQuoted,
+    /// A literal (`|`) or folded (`>`) block scalar.
+    Block,
+}
+
+/// One scalar of a top-level reference field, as [`reference_scalars`]
+/// finds it in the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReferenceScalar {
+    /// The top-level key the scalar is the value of, or an item of.
+    pub(crate) field: String,
+    /// The scalar's value, as the reader reads it.
+    pub(crate) value: String,
+    /// Where the scalar is written in the text given, quotes included.
+    pub(crate) at: Range<usize>,
+    /// How it is written.
+    pub(crate) style: ReferenceStyle,
+    /// Whether it defines an anchor or carries a tag.
+    pub(crate) decorated: bool,
+}
+
+/// Finds the scalars of the top-level keys in `fields` of `text`, the YAML
+/// between a document's `---` delimiters: the value of a key whose value is
+/// a scalar, and each scalar item directly in a key whose value is a list,
+/// block or flow. A collection nested in such a list, and an alias in it,
+/// are passed over.
+///
+/// Each place is a byte range of `text` as it was given, so the scalar can
+/// be respelled in the file without touching a byte around it.
+///
+/// # Errors
+///
+/// Returns a [`FrontmatterError`] if `text` is not YAML.
+pub(crate) fn reference_scalars(
+    text: &str,
+    fields: &[&str],
+) -> Result<Vec<ReferenceScalar>, FrontmatterError> {
+    let text = adjusted(text);
+    let adjusted = text.as_str();
+    let mut open: Vec<StructureStyle> = Vec::new();
+    // The key of the top-level entry whose value comes next, once read.
+    let mut key: Option<String> = None;
+    // Whether the collection open directly in the top-level mapping is a
+    // key, and, when it is a list in `fields`, that field.
+    let mut collection: Option<(bool, Option<String>)> = None;
+    let mut found = Vec::new();
+
+    for event in Parser::new_from_str(adjusted) {
+        let (event, span) = event.map_err(|err| {
+            let at = err.marker().byte_offset();
+            FrontmatterError::new(
+                err.to_string(),
+                at.map(|at| position_at(text.original, text.original_offset(at))),
+            )
+        })?;
+        let depth = open.len();
+        match event {
+            Event::MappingStart(style, ..) | Event::SequenceStart(style, ..) if depth == 0 => {
+                if !matches!(event, Event::MappingStart(..)) {
+                    return Ok(Vec::new());
+                }
+                open.push(style);
+            }
+            Event::Scalar(..) | Event::Alias(_) if depth == 0 => return Ok(Vec::new()),
+            Event::Scalar(value, style, anchor, tag) if depth == 1 || depth == 2 => {
+                let field = if depth == 1 {
+                    match key.take() {
+                        None => {
+                            key = Some(value.to_string());
+                            continue;
+                        }
+                        Some(field) => field,
+                    }
+                } else {
+                    match &collection {
+                        Some((false, Some(field))) => field.clone(),
+                        _ => continue,
+                    }
+                };
+                if !fields.contains(&field.as_str()) {
+                    continue;
+                }
+                let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset())
+                else {
+                    continue;
+                };
+                let at = text.original_offset(start)..text.original_offset(end);
+                let source = &text.original[at.clone()];
+                let style = match style {
+                    ScalarStyle::Literal | ScalarStyle::Folded => ReferenceStyle::Block,
+                    _ if source.starts_with('\'') => ReferenceStyle::SingleQuoted,
+                    _ if source.starts_with('"') => ReferenceStyle::DoubleQuoted,
+                    _ => ReferenceStyle::Plain,
+                };
+                found.push(ReferenceScalar {
+                    field,
+                    value: value.to_string(),
+                    at,
+                    style,
+                    decorated: anchor != 0 || tag.is_some(),
+                });
+            }
+            Event::Alias(_) if depth == 1 => {
+                // An aliased key reads as no field; an aliased value ends
+                // the entry.
+                key = match key {
+                    None => Some(String::new()),
+                    Some(_) => None,
+                };
+            }
+            Event::MappingStart(style, ..) | Event::SequenceStart(style, ..) => {
+                if depth == 1 {
+                    let is_key = key.is_none();
+                    let list_field = match (&event, key.take()) {
+                        (Event::SequenceStart(..), Some(field)) => Some(field),
+                        _ => None,
+                    };
+                    collection = Some((is_key, list_field));
+                }
+                open.push(style);
+            }
+            Event::MappingEnd | Event::SequenceEnd => {
+                open.pop();
+                if open.len() == 1
+                    && let Some((is_key, _)) = collection.take()
+                    && is_key
+                {
+                    key = Some(String::new());
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 /// The keys serde-derive reads for `T`, a plain struct: the field list it
 /// hands the deserializer.
 ///
@@ -1100,6 +1244,135 @@ mod tests {
             "id: {id}\nproject: rdm\ndriver: autopilot\nroadmap: {target}\nargs: {args}\n\
              status: open\nstarted: 2026-09-24T15:30:12.345Z\nstop_reason: {args}\nunits: []\n"
         )
+    }
+
+    // -- reference scalars --
+
+    /// Each scalar `reference_scalars` finds in `yaml` for `fields`, as
+    /// (field, value, source text, style, decorated).
+    fn references(
+        yaml: &str,
+        fields: &[&str],
+    ) -> Vec<(String, String, String, ReferenceStyle, bool)> {
+        reference_scalars(yaml, fields)
+            .unwrap()
+            .into_iter()
+            .map(|found| {
+                (
+                    found.field,
+                    found.value,
+                    yaml[found.at].to_string(),
+                    found.style,
+                    found.decorated,
+                )
+            })
+            .collect()
+    }
+
+    fn plain(field: &str, value: &str) -> (String, String, String, ReferenceStyle, bool) {
+        (
+            field.into(),
+            value.into(),
+            value.into(),
+            ReferenceStyle::Plain,
+            false,
+        )
+    }
+
+    #[test]
+    fn reference_scalars_finds_each_item_of_a_block_list() {
+        let yaml = "title: t\nphases:\n- a\n- b\ntags:\n- a\n";
+        assert_eq!(
+            references(yaml, &["phases"]),
+            vec![plain("phases", "a"), plain("phases", "b")]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_finds_each_item_of_a_flow_list() {
+        let yaml = "dependencies: [beta, 'gamma', \"delta\"]\n";
+        assert_eq!(
+            references(yaml, &["dependencies"]),
+            vec![
+                plain("dependencies", "beta"),
+                (
+                    "dependencies".into(),
+                    "gamma".into(),
+                    "'gamma'".into(),
+                    ReferenceStyle::SingleQuoted,
+                    false
+                ),
+                (
+                    "dependencies".into(),
+                    "delta".into(),
+                    "\"delta\"".into(),
+                    ReferenceStyle::DoubleQuoted,
+                    false
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_finds_a_scalar_field() {
+        let yaml = "plan: p\nimplements: phase/r/phase-1-a\nsupersedes: 'plan/q'\n";
+        assert_eq!(
+            references(yaml, &["implements", "supersedes"]),
+            vec![
+                plain("implements", "phase/r/phase-1-a"),
+                (
+                    "supersedes".into(),
+                    "plan/q".into(),
+                    "'plan/q'".into(),
+                    ReferenceStyle::SingleQuoted,
+                    false
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_flags_anchors_tags_and_block_scalars_and_skips_aliases() {
+        let yaml = "phases:\n- &first a\n- !!str b\n- *first\n- |\n  c\n- [d]\n- e\n";
+        let found = references(yaml, &["phases"]);
+        let flags: Vec<_> = found
+            .iter()
+            .map(|(_, value, _, style, decorated)| (value.as_str(), *style, *decorated))
+            .collect();
+        assert_eq!(
+            flags,
+            vec![
+                ("a", ReferenceStyle::Plain, true),
+                ("b", ReferenceStyle::Plain, true),
+                ("c\n", ReferenceStyle::Block, false),
+                ("e", ReferenceStyle::Plain, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_indexes_an_indented_frontmatter() {
+        let yaml = "  roadmap: r\n  phases:\n  - a\n  - 'b'\n";
+        let found = reference_scalars(yaml, &["phases"]).unwrap();
+        let sources: Vec<_> = found.iter().map(|f| &yaml[f.at.clone()]).collect();
+        assert_eq!(sources, vec!["a", "'b'"]);
+    }
+
+    #[test]
+    fn reference_scalars_indexes_the_file_where_the_reader_is_handed_quotes() {
+        // `0123` is quoted for the reader; the range still indexes the
+        // text as it was given.
+        let yaml = "dependencies:\n- 0123\n- beta\n";
+        assert_eq!(
+            references(yaml, &["dependencies"]),
+            vec![plain("dependencies", "0123"), plain("dependencies", "beta")]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_ignores_other_keys_and_nested_mappings() {
+        let yaml = "extra:\n  phases: [x]\nphases: []\n";
+        assert!(references(yaml, &["phases"]).is_empty());
     }
 
     // -- scalars keep the type the old reader gave them --

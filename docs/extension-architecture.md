@@ -458,10 +458,18 @@ independently revertible. The operator has committed to the whole sequence
    keys (decision 13). The model structs grew no catch-all, so JSON and display
    ignore the extras until step 6. Unknown keys nested inside a declared value
    (a review comment, a run unit) are still dropped.
-2. **Write references as `rdm:` links (decision 4).** *In progress*:
-   `phases` and `dependencies` are written as links (phase 3 of the
-   `plan-repo-format-foundations` roadmap); `rdm migrate links` is pending
-   (phase 4). `phases`,
+2. **Write references as `rdm:` links (decision 4).** *Done* (phases 3–4
+   of the `plan-repo-format-foundations` roadmap): `phases` and
+   `dependencies` are written as links, and `rdm migrate links` respells a
+   whole repo's bare roadmap `phases`/`dependencies`, plan
+   `implements`/`supersedes` and review `implements` in one changeset,
+   touching only those values. Carved out: the review `target`, still a
+   mapping with no string spelling (spike finding 7, "Declared reference
+   fields do not cover reviews"); a review comment's `document`, nested in
+   the `comments` list that flat top-level declarations do not reach (the
+   same finding); and a run record's `roadmap`/`task`/`units[].unit`, whose
+   reader has no link-reading path yet (follow-up task
+   `run-record-references-as-links`). `phases`,
    `dependencies` and every other reference field are written as full links;
    the reader accepts bare slugs and links. Add `rdm migrate links`. This goes
    before the kernel extraction so the kernel's edge extraction only has to

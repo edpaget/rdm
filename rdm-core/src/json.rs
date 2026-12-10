@@ -2367,6 +2367,58 @@ impl WorktreeJson {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Link migration
+// ---------------------------------------------------------------------------
+
+/// What `rdm migrate links` changed, or would change under `--dry-run`.
+#[derive(Debug, Clone, Serialize)]
+pub struct MigrateLinksJson {
+    /// Whether this is a dry run, which stages nothing.
+    pub dry_run: bool,
+    /// Every document respelled, in report order.
+    pub documents: Vec<MigratedDocumentJson>,
+    /// The `min_rdm_version` `rdm.toml` is raised to, or `null` when it is
+    /// not raised.
+    pub min_rdm_version: Option<String>,
+}
+
+/// One document `rdm migrate links` respells.
+#[derive(Debug, Clone, Serialize)]
+pub struct MigratedDocumentJson {
+    /// The document's path in the plan repo.
+    pub path: String,
+    /// The project it belongs to.
+    pub project: String,
+    /// `roadmap`, `plan` or `review`.
+    pub kind: &'static str,
+    /// The roadmap slug, plan slug or review id.
+    pub id: String,
+    /// The reference fields respelled in it.
+    pub fields: Vec<String>,
+}
+
+impl MigrateLinksJson {
+    /// The JSON report of `migration`; `dry_run` says whether it was staged.
+    pub fn new(migration: &crate::ops::migrate::LinkMigration, dry_run: bool) -> Self {
+        MigrateLinksJson {
+            dry_run,
+            documents: migration
+                .documents
+                .iter()
+                .map(|doc| MigratedDocumentJson {
+                    path: doc.path.as_str().to_string(),
+                    project: doc.project.clone(),
+                    kind: doc.kind.as_str(),
+                    id: doc.id.clone(),
+                    fields: doc.fields.iter().map(|f| f.to_string()).collect(),
+                })
+                .collect(),
+            min_rdm_version: migration.min_rdm_version.as_ref().map(|v| v.to_string()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

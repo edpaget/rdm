@@ -377,6 +377,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TagCommand,
     },
+    /// Migrate a whole plan repo's documents to the current file format.
+    Migrate {
+        #[command(subcommand)]
+        command: MigrateCommand,
+    },
     /// Validate `rdm:` links and inspect how one resolves.
     ///
     /// The editor-integration contract lives here: an editor extracts the
@@ -503,6 +508,25 @@ pub(crate) enum LinkCommand {
         /// Project to resolve item references against.
         #[arg(long)]
         project: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum MigrateCommand {
+    /// Respell every bare reference in the plan repo as an `rdm:` link.
+    ///
+    /// Rewrites roadmap `phases` and `dependencies` (archived roadmaps
+    /// included), plan `implements` and `supersedes`, and review
+    /// `implements`, across every project, in one changeset. Only those
+    /// entries change: key order, quoting, comments, unknown keys and
+    /// bodies are kept byte for byte. Entries no link can spell, and entries
+    /// already written as links, are left as they are, so a second run
+    /// stages nothing. Respelling a roadmap raises `min_rdm_version` in
+    /// `rdm.toml` like any roadmap write.
+    Links {
+        /// Report the documents that would change, staging nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 

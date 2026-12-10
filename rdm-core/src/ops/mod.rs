@@ -19,6 +19,9 @@ pub mod init;
 /// Resolution of parsed `rdm:` links (item existence, code-link rev/URL)
 /// and backlink discovery (what references a given target).
 pub mod links;
+/// `rdm migrate links`: respell a plan repo's bare references as `rdm:`
+/// links, surgically, in one changeset.
+pub mod migrate;
 /// Next-actionable-phase selection for a single roadmap.
 pub mod next;
 /// Phase operations: list, create, update, remove, resolve.

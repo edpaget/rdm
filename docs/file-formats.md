@@ -191,7 +191,7 @@ An rdm older than the declared `min_rdm_version` refuses every command on the re
 
 Set it to a *released* version: a development build reports the workspace version, so a minimum above it locks that build out.
 
-rdm raises the key itself when it writes a roadmap, whose `phases` and `dependencies` it spells as `rdm:` links: the declared minimum becomes at least the first release that reads links (`0.24.2`), so a guarded older rdm refuses the repo instead of misreading it. A development build below that release stamps its own version instead, so it never locks itself out. The raise never lowers the value, leaves an equal or higher one untouched, and edits only that value (or adds the key as the first line), keeping the rest of `rdm.toml` byte for byte; it is staged with the roadmap in the same changeset. If `rdm.toml` is not valid TOML the raise cannot happen, so every command that writes a roadmap (`roadmap create`/`update`/`split`/`depend`/`undepend`, `phase create`/`remove`, `promote`, ...) is refused with nothing written, and the error tells you to fix the file's TOML syntax; commands that write no roadmap keep warning about the malformed config and falling back as before. Releases before the guard ignore the key and misread link-spelled roadmaps, so upgrade every rdm that works on a shared plan repo.
+rdm raises the key itself when it writes a roadmap, whose `phases` and `dependencies` it spells as `rdm:` links: the declared minimum becomes at least the first release that reads links (`0.24.2`), so a guarded older rdm refuses the repo instead of misreading it. A development build below that release stamps its own version instead, so it never locks itself out. The raise never lowers the value, leaves an equal or higher one untouched, and edits only that value (or adds the key as the first line), keeping the rest of `rdm.toml` byte for byte; it is staged with the roadmap in the same changeset. `rdm migrate links` raises it once, in its one changeset, when it respells at least one roadmap; respelling only plans and reviews leaves it alone, as those were always written as links. If `rdm.toml` is not valid TOML the raise cannot happen, so every command that writes a roadmap (`roadmap create`/`update`/`split`/`depend`/`undepend`, `phase create`/`remove`, `promote`, `migrate links` when it would respell a roadmap, ...) is refused with nothing written, and the error tells you to fix the file's TOML syntax; commands that write no roadmap keep warning about the malformed config and falling back as before. Releases before the guard ignore the key and misread link-spelled roadmaps, so upgrade every rdm that works on a shared plan repo.
 
 Commands that never open a plan repo (`--version`, `--help`, bare `rdm cost`) are unaffected.
 
@@ -288,7 +288,7 @@ so that pitching and hitting value are combined into a single ranking.
 
 When you create a phase with `rdm phase create`, its link is appended to `phases` automatically. Phases are listed and ordered by their phase number, not by the `phases` list.
 
-rdm writes both lists as links. It still reads bare stems and slugs (`- phase-1-core-valuation`, `- keeper-surplus-value`), as rdm wrote them before, and a list mixing both spellings, keeping its order; a roadmap in either spelling lists, shows and resolves the same. Reading never rewrites a file: a bare entry is rewritten as a link the next time rdm writes that roadmap. An `rdm:` entry that is not a link to one of this roadmap's phases (in `phases`) or to a roadmap (in `dependencies`) is kept verbatim and treated like an unknown stem or slug.
+rdm writes both lists as links. It still reads bare stems and slugs (`- phase-1-core-valuation`, `- keeper-surplus-value`), as rdm wrote them before, and a list mixing both spellings, keeping its order; a roadmap in either spelling lists, shows and resolves the same. Reading never rewrites a file: a bare entry is rewritten as a link the next time rdm writes that roadmap. `rdm migrate links` respells a whole repo at once, every project, active and archived roadmaps alike: it rewrites only the reference entries themselves, keeping key order, quoting, comments, unknown keys, line endings and the body byte for byte, and stages every change in one changeset. Entries no link can spell (a stem containing `/`), entries already written as links, and entries carrying a YAML anchor or tag or written as a block scalar are left as written, so running it again stages nothing. `rdm migrate links --dry-run` lists the documents and fields it would change (`--format json` too) and stages nothing. An `rdm:` entry that is not a link to one of this roadmap's phases (in `phases`) or to a roadmap (in `dependencies`) is kept verbatim and treated like an unknown stem or slug.
 
 ## Phase Files
 
@@ -446,7 +446,8 @@ Extract the token verifier behind a trait, then swap the backing store.
 `implements` and `supersedes` use the same `rdm:` item-reference grammar as `rdm review --on`
 and `rdm:` body links. A bare `phase/auth/phase-1-design`
 (no `rdm:` prefix) is accepted when parsing a hand-edited file; rdm always writes the
-`rdm:` form back. Neither reference is validated at parse time — a plan whose
+`rdm:` form back. `rdm migrate links` respells such a hand-edited value in place, as it does a
+review's bare `implements`. Neither reference is validated at parse time — a plan whose
 implemented phase or task was renamed or deleted still loads, so renames never corrupt
 the plan store. Existence is checked when a plan is *created*.
 

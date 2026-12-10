@@ -393,6 +393,10 @@ fn run() -> Result<()> {
             let mut store = commands::make_store(&root)?;
             commands::tag::run(command, &mut store, &repo_config, format)?;
         }
+        Command::Migrate { command } => {
+            let mut store = commands::make_store(&root)?;
+            commands::migrate::run(command, &mut store, format)?;
+        }
         Command::Link { command } => {
             let mut store = commands::make_store(&root)?;
             commands::link::run(command, &mut store, &repo_config, format)?;

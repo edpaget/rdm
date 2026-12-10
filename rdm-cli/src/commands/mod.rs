@@ -17,6 +17,7 @@ pub mod info;
 pub mod init;
 pub mod link;
 pub mod list;
+pub mod migrate;
 pub mod model;
 pub mod next;
 pub mod phase;
