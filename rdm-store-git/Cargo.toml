@@ -7,6 +7,7 @@ license.workspace = true
 description = "Git-backed Store implementation for rdm with automatic commits via gitoxide"
 
 [dependencies]
+chrono = { workspace = true }
 rdm-core = { path = "../rdm-core" }
 rdm-git = { path = "../rdm-git" }
 rdm-store-fs = { path = "../rdm-store-fs" }

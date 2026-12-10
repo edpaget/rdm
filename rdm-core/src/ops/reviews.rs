@@ -3300,6 +3300,9 @@ mod tests {
         fn fetch_body_at(&self, _: &crate::store::RelPath, _: &str) -> Result<String> {
             panic!("unexpected history")
         }
+        fn revisions_of(&self, _: &crate::store::RelPath) -> Result<Vec<crate::store::Revision>> {
+            panic!("unexpected history")
+        }
     }
 
     #[test]

@@ -3024,6 +3024,7 @@ dependencies = [
 name = "rdm-store-git"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gix",
  "rdm-core",
  "rdm-git",

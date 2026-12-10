@@ -27,7 +27,7 @@ where
 /// Parses the text the document stored at `path` had at revision `sha`, so a
 /// frontmatter failure names that revision and not only a file that may be
 /// fine as it stands now.
-fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
+pub(crate) fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
 where
     T: for<'de> serde::Deserialize<'de>,
 {

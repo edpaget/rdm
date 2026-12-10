@@ -10,6 +10,8 @@ pub mod backlog;
 /// The write-time `reviewed` transition gate: approved plan, approving change
 /// review, clean worktree.
 pub mod gate;
+/// Revision history of a phase or task: every committed revision, parsed.
+pub mod history;
 /// Shared timestamp-id generation and collision probing (reviews, runs).
 pub(crate) mod id;
 /// Plan repo initialization.

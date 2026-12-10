@@ -31,7 +31,7 @@ use gix::object::tree::EntryKind;
 use gix::objs::tree::EntryMode;
 use rdm_core::error::{Error, Result};
 use rdm_core::lock::AdvisoryLock;
-use rdm_core::store::RelPath;
+use rdm_core::store::{RelPath, Revision};
 
 use crate::repo::GitRepo;
 use crate::{FileChange, FileStatus, HeadCommitInfo, StatusReport};
@@ -1434,6 +1434,60 @@ impl GitRepo {
         }
         Err(Error::Git(stderr.trim().to_string()))
     }
+
+    /// Lists the commits that changed `path`, oldest first, without following
+    /// renames.
+    ///
+    /// An unborn HEAD has no commits, so it yields an empty list.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Git`] if `git log` fails or prints a line that is not
+    /// `<sha>NUL<committer date>NUL<subject>`.
+    pub(crate) fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>> {
+        if self.head_commit_info()?.is_none() {
+            return Ok(Vec::new());
+        }
+        // `log.follow` would make a single-path log follow renames; the
+        // contract is that it does not.
+        let output = self.run_git(&[
+            "-c",
+            "log.follow=false",
+            "log",
+            "--reverse",
+            "--no-color",
+            "--format=%H%x00%cI%x00%s",
+            "--",
+            path.as_str(),
+        ])?;
+        if !output.status.success() {
+            return Err(Error::Git(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(parse_revision_line)
+            .collect()
+    }
+}
+
+/// Parses one `%H%x00%cI%x00%s` line of `git log`.
+fn parse_revision_line(line: &str) -> Result<Revision> {
+    let malformed = || Error::Git(format!("unexpected `git log` line: {line:?}"));
+    let mut parts = line.splitn(3, '\0');
+    let sha = parts.next().ok_or_else(malformed)?;
+    let date = parts.next().ok_or_else(malformed)?;
+    let summary = parts.next().unwrap_or_default();
+    let committed_at = chrono::DateTime::parse_from_rfc3339(date)
+        .map_err(|_| malformed())?
+        .with_timezone(&chrono::Utc);
+    Ok(Revision {
+        sha: sha.to_string(),
+        committed_at,
+        summary: summary.to_string(),
+    })
 }
 
 #[cfg(test)]

@@ -523,7 +523,7 @@ impl Store for FsStore {
     }
 }
 
-/// `FsStore` has no notion of committed history, so both methods report
+/// `FsStore` has no notion of committed history, so every method reports
 /// [`Error::HistoryUnavailable`]. It implements [`VersionedStore`] only so
 /// that callers generic over revision-aware reads (e.g. the server's
 /// `?at=<sha>` path) type-check against a filesystem backend; such reads
@@ -539,6 +539,10 @@ impl VersionedStore for FsStore {
     }
 
     fn fetch_body_at(&self, _path: &RelPath, _sha: &str) -> Result<String> {
+        Err(Error::HistoryUnavailable)
+    }
+
+    fn revisions_of(&self, _path: &RelPath) -> Result<Vec<rdm_core::store::Revision>> {
         Err(Error::HistoryUnavailable)
     }
 }

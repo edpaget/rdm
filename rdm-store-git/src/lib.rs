@@ -1256,6 +1256,10 @@ impl VersionedStore for GitStore {
     fn fetch_body_at(&self, path: &RelPath, sha: &str) -> Result<String> {
         self.git.fetch_body_at(path, sha)
     }
+
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<rdm_core::store::Revision>> {
+        self.git.revisions_of(path)
+    }
 }
 
 // Compile-time assertion: GitStore must implement Send + Sync.
@@ -3877,6 +3881,53 @@ with its new content identity: {after:?}"
         let new = store.fetch_body_at(&path, &v2_sha).unwrap();
         assert_eq!(old, "v1");
         assert_eq!(new, "v2");
+    }
+
+    #[test]
+    fn revisions_of_lists_the_commits_that_touched_a_path_in_order() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        let path = RelPath::new("phase.md").unwrap();
+        store.write(&path, "v1".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("add phase v1").unwrap();
+        let v1_sha = store.head_sha().unwrap();
+
+        store
+            .write(&RelPath::new("other.md").unwrap(), "x".to_string())
+            .unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("unrelated").unwrap();
+
+        store.write(&path, "v2".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("update phase to v2").unwrap();
+        let v2_sha = store.head_sha().unwrap();
+
+        let revs = store.revisions_of(&path).unwrap();
+        let shas: Vec<&str> = revs.iter().map(|r| r.sha.as_str()).collect();
+        assert_eq!(shas, [v1_sha.as_str(), v2_sha.as_str()]);
+        assert_eq!(revs[0].summary, "add phase v1");
+        assert_eq!(revs[1].summary, "update phase to v2");
+        assert!(revs[0].committed_at <= revs[1].committed_at);
+        assert_eq!(store.fetch_body_at(&path, &revs[0].sha).unwrap(), "v1");
+    }
+
+    #[test]
+    fn revisions_of_is_empty_on_unborn_head_and_for_untouched_paths() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        let path = RelPath::new("a.md").unwrap();
+        assert!(store.revisions_of(&path).unwrap().is_empty());
+        store.write(&path, "a".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("add a").unwrap();
+        assert!(
+            store
+                .revisions_of(&RelPath::new("never.md").unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

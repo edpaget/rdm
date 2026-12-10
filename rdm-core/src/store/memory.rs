@@ -12,12 +12,36 @@
 //!
 //! Tests that need to seed arbitrary historical state can call
 //! [`MemoryStore::seed_snapshot`].
+//!
+//! # Synthetic revision history
+//!
+//! Every non-empty [`Store::commit`] is also recorded as a
+//! [`Revision`](super::Revision) listing the paths it changed, so
+//! [`VersionedStore::revisions_of`] works as it does on a real repository.
+//! Commit times are synthetic and deterministic: the first commit is stamped
+//! [`MEMORY_EPOCH`] and each later one a second after the previous, unless a
+//! test moves the clock with [`MemoryStore::set_next_commit_time`].
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chrono::{DateTime, Duration, TimeZone, Utc};
+
 use crate::error::{Error, Result};
 
-use super::{DirEntry, DirEntryKind, RelPath, StagedEntry, StagedOverlay, Store, VersionedStore};
+use super::{
+    DirEntry, DirEntryKind, RelPath, Revision, StagedEntry, StagedOverlay, Store, VersionedStore,
+};
+
+/// The synthetic commit time of a [`MemoryStore`]'s first commit
+/// (2000-01-01T00:00:00Z); each later commit is one second after the last.
+pub const MEMORY_EPOCH: i64 = 946_684_800;
+
+/// One recorded commit: its revision and the paths it changed.
+#[derive(Clone, Debug)]
+struct MemCommit {
+    revision: Revision,
+    paths: BTreeSet<String>,
+}
 
 /// An in-memory [`Store`] backed by `BTreeMap`s.
 ///
@@ -34,6 +58,14 @@ pub struct MemoryStore {
     staged: StagedOverlay,
     snapshots: BTreeMap<String, BTreeMap<String, String>>,
     head_counter: u64,
+    log: Vec<MemCommit>,
+    next_commit_time: DateTime<Utc>,
+}
+
+fn memory_epoch() -> DateTime<Utc> {
+    Utc.timestamp_opt(MEMORY_EPOCH, 0)
+        .single()
+        .expect("the memory epoch is a valid timestamp")
 }
 
 impl MemoryStore {
@@ -47,6 +79,8 @@ impl MemoryStore {
             staged: StagedOverlay::new(),
             snapshots,
             head_counter: 0,
+            log: Vec::new(),
+            next_commit_time: memory_epoch(),
         }
     }
 
@@ -65,6 +99,8 @@ impl MemoryStore {
             staged: StagedOverlay::new(),
             snapshots,
             head_counter: 0,
+            log: Vec::new(),
+            next_commit_time: memory_epoch(),
         }
     }
 
@@ -79,6 +115,31 @@ impl MemoryStore {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         self.snapshots.insert(sha.into(), map);
+    }
+
+    /// Sets the synthetic commit time of the next commit; the commits after
+    /// it keep advancing one second at a time from there.
+    ///
+    /// Intended for tests that depend on when a revision was committed (for
+    /// example an era boundary); every other test can rely on the default
+    /// deterministic clock starting at [`MEMORY_EPOCH`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chrono::{TimeZone, Utc};
+    /// use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+    ///
+    /// let mut store = MemoryStore::new();
+    /// let at = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();
+    /// store.set_next_commit_time(at);
+    /// let path = RelPath::new("a.md").unwrap();
+    /// store.write(&path, "a".to_string()).unwrap();
+    /// store.commit().unwrap();
+    /// assert_eq!(store.revisions_of(&path).unwrap()[0].committed_at, at);
+    /// ```
+    pub fn set_next_commit_time(&mut self, at: DateTime<Utc>) {
+        self.next_commit_time = at;
     }
 
     fn current_sha(&self) -> String {
@@ -185,7 +246,9 @@ impl Store for MemoryStore {
         if staged.is_empty() {
             return Ok(());
         }
+        let mut paths = BTreeSet::new();
         for (key, entry) in staged {
+            paths.insert(key.clone());
             match entry {
                 StagedEntry::Write(content) => {
                     self.committed.insert(key, content);
@@ -198,6 +261,16 @@ impl Store for MemoryStore {
         self.head_counter += 1;
         self.snapshots
             .insert(self.current_sha(), self.committed.clone());
+        let committed_at = self.next_commit_time;
+        self.next_commit_time = committed_at + Duration::seconds(1);
+        self.log.push(MemCommit {
+            revision: Revision {
+                sha: self.current_sha(),
+                committed_at,
+                summary: format!("commit {}", self.current_sha()),
+            },
+            paths,
+        });
         Ok(())
     }
 
@@ -225,6 +298,15 @@ impl VersionedStore for MemoryStore {
                 path: path.as_str().to_string(),
                 sha: sha.to_string(),
             })
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>> {
+        Ok(self
+            .log
+            .iter()
+            .filter(|c| c.paths.contains(path.as_str()))
+            .map(|c| c.revision.clone())
+            .collect())
     }
 }
 
@@ -513,5 +595,59 @@ mod tests {
             .fetch_body_at(&RelPath::new("legacy.md").unwrap(), "deadbeef")
             .unwrap();
         assert_eq!(body, "from the past");
+    }
+
+    #[test]
+    fn revisions_of_lists_exactly_the_commits_that_touched_a_path() {
+        let mut store = MemoryStore::new();
+        let a = RelPath::new("a.md").unwrap();
+        let b = RelPath::new("b.md").unwrap();
+        store.write(&a, "a1".to_string()).unwrap();
+        store.commit().unwrap();
+        store.write(&b, "b1".to_string()).unwrap();
+        store.commit().unwrap();
+        store.delete(&a).unwrap();
+        store.commit().unwrap();
+
+        let revs = store.revisions_of(&a).unwrap();
+        let shas: Vec<&str> = revs.iter().map(|r| r.sha.as_str()).collect();
+        assert_eq!(shas, ["mem-1", "mem-3"]);
+        assert_eq!(revs[0].committed_at, memory_epoch());
+        assert_eq!(revs[1].committed_at, memory_epoch() + Duration::seconds(2));
+        assert_eq!(store.fetch_body_at(&a, &revs[0].sha).unwrap(), "a1");
+    }
+
+    #[test]
+    fn revisions_of_an_untouched_path_is_empty() {
+        let mut store = MemoryStore::new();
+        store
+            .write(&RelPath::new("a.md").unwrap(), "a".to_string())
+            .unwrap();
+        store.commit().unwrap();
+        assert!(
+            store
+                .revisions_of(&RelPath::new("never.md").unwrap())
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn set_next_commit_time_moves_the_synthetic_clock() {
+        let mut store = MemoryStore::new();
+        let at = Utc.with_ymd_and_hms(2026, 9, 24, 0, 0, 0).unwrap();
+        store.set_next_commit_time(at);
+        let a = RelPath::new("a.md").unwrap();
+        store.write(&a, "1".to_string()).unwrap();
+        store.commit().unwrap();
+        store.write(&a, "2".to_string()).unwrap();
+        store.commit().unwrap();
+        let times: Vec<_> = store
+            .revisions_of(&a)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.committed_at)
+            .collect();
+        assert_eq!(times, [at, at + Duration::seconds(1)]);
     }
 }

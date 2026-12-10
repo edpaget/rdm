@@ -6,8 +6,10 @@
 mod memory;
 mod overlay;
 
-pub use memory::MemoryStore;
+pub use memory::{MEMORY_EPOCH, MemoryStore};
 pub use overlay::{StagedEntry, StagedOverlay};
+
+use chrono::{DateTime, Utc};
 
 use crate::error::{Error, Result};
 
@@ -318,6 +320,34 @@ pub trait VersionedStore: Store {
     /// - [`Error::HistoryUnavailable`] if the backend has no notion of
     ///   history.
     fn fetch_body_at(&self, path: &RelPath, sha: &str) -> Result<String>;
+
+    /// Lists the committed revisions that changed `path`, oldest first.
+    ///
+    /// Only revisions whose commit added, modified or deleted `path` are
+    /// listed; staged changes are ignored. Renames are **not** followed: a
+    /// document moved from another path has no history here from before the
+    /// move. A path no revision ever touched yields an empty list.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::HistoryUnavailable`] if the backend has no notion of
+    ///   history.
+    /// - A backend error (e.g. [`Error::Git`]) if history cannot be read.
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>>;
+}
+
+/// One committed revision of a stored document, as listed by
+/// [`VersionedStore::revisions_of`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Revision {
+    /// The opaque revision id: a git commit SHA, or a `mem-N` token for the
+    /// in-memory store. Pass it to [`VersionedStore::fetch_body_at`].
+    pub sha: String,
+    /// When the revision was committed (the committer date, not the author
+    /// date).
+    pub committed_at: DateTime<Utc>,
+    /// The revision's one-line summary (a git commit subject).
+    pub summary: String,
 }
 
 impl Store for Box<dyn VersionedStore + Send + Sync> {
@@ -361,6 +391,10 @@ impl VersionedStore for Box<dyn VersionedStore + Send + Sync> {
 
     fn fetch_body_at(&self, path: &RelPath, sha: &str) -> Result<String> {
         (**self).fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>> {
+        (**self).revisions_of(path)
     }
 }
 
@@ -495,6 +529,22 @@ mod tests {
         assert_eq!(
             VersionedStore::fetch_body_at(&boxed, &path, &plain_sha).unwrap(),
             plain_body
+        );
+    }
+
+    #[test]
+    fn boxed_versioned_store_delegates_revisions_of() {
+        let mut plain = MemoryStore::new();
+        let path = RelPath::new("foo.md").unwrap();
+        plain.write(&path, "hello".to_string()).unwrap();
+        plain.commit().unwrap();
+        let expected = plain.revisions_of(&path).unwrap();
+        assert_eq!(expected.len(), 1);
+
+        let boxed: Box<dyn VersionedStore + Send + Sync> = Box::new(plain);
+        assert_eq!(
+            VersionedStore::revisions_of(&boxed, &path).unwrap(),
+            expected
         );
     }
 }
