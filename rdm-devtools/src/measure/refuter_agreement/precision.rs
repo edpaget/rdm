@@ -35,13 +35,12 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use super::miner::{DEFAULT_PROJECT_SLUG_PREFIXES, INSTRUMENT, RefuterRecord, read_refuter_record};
+use super::miner::{
+    INSTRUMENT, RefuteWalk, RefuterRecord, read_refuter_record, select_refute_records,
+};
 use super::prompt::{reconstruct_refute_inputs, unframe};
 use crate::measure::jsjson::{JsValue, js_str_cmp, obj};
-use crate::measure::sidecar::{
-    AgentRecord, RunFilters, build_records, filter_until, find_workflow_run_files,
-    locate_session_dirs, read_text, transcript_path_for,
-};
+use crate::measure::sidecar::{read_text, transcript_path_for};
 
 /// The workflows whose refuters are walked: code-mode review and plan review
 /// (the latter only so its refuters can be counted).
@@ -481,34 +480,13 @@ fn label_mode(label: &str) -> Option<&str> {
 /// cannot be run or fails.
 #[allow(clippy::too_many_lines)]
 pub fn mine(opts: &PrecisionOptions) -> Result<PrecisionResult, String> {
-    let prefixes: Vec<String> = if opts.project_slug_prefixes.is_empty() {
-        DEFAULT_PROJECT_SLUG_PREFIXES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect()
-    } else {
-        opts.project_slug_prefixes.clone()
-    };
-    let sessions: Vec<_> = locate_session_dirs(&opts.root)?
-        .into_iter()
-        .filter(|s| {
-            prefixes
-                .iter()
-                .any(|p| s.project_slug.starts_with(p.as_str()))
-        })
-        .collect();
-    let filters = RunFilters {
-        since: None,
-        workflow_names: PRECISION_WORKFLOWS
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect(),
-    };
-    let mut runs = find_workflow_run_files(&sessions, &filters, &mut |_| {})?;
     let until = opts.until.clone().filter(|u| !u.is_empty());
-    if let Some(u) = until.as_deref() {
-        runs = filter_until(runs, u)?;
-    }
+    let RefuteWalk { runs, records, .. } = select_refute_records(
+        &opts.root,
+        &PRECISION_WORKFLOWS,
+        &opts.project_slug_prefixes,
+        until.as_deref(),
+    )?;
     let mut run_info: BTreeMap<String, (PathBuf, RunPin)> = BTreeMap::new();
     for rf in &runs {
         run_info.insert(
@@ -519,18 +497,6 @@ pub fn mine(opts: &PrecisionOptions) -> Result<PrecisionResult, String> {
             ),
         );
     }
-    let mut records: Vec<AgentRecord> = build_records(&runs, &mut |_| {})
-        .into_iter()
-        .filter(|r| r.agent_class == "refute")
-        .collect();
-    let sort_key = |r: &AgentRecord| {
-        format!(
-            "{}|{}",
-            r.run_key(),
-            r.agent_id.as_deref().unwrap_or("undefined")
-        )
-    };
-    records.sort_by(|a, b| js_str_cmp(&sort_key(a), &sort_key(b)));
 
     let mut lookups = Lookups {
         opts,

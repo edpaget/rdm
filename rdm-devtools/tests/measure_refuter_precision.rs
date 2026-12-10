@@ -127,9 +127,10 @@ fn review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
     })
 }
 
-fn setup() -> Env {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let repo = tmp.path().join("repo");
+/// A temp git repository with a base commit and a head commit adding
+/// `src/lib.rs` and `rdm-core/x.rs`; the working tree then moves on.
+fn make_repo(tmp: &Path) -> (PathBuf, String, String) {
+    let repo = tmp.join("repo");
     std::fs::create_dir_all(&repo).expect("mkdir repo");
     git(&repo, &["init", "-q"]);
     std::fs::write(repo.join("README"), "base\n").expect("write");
@@ -146,12 +147,33 @@ fn setup() -> Env {
     // The working tree moves on after the review: the miner must read the
     // pinned head, not the checkout.
     std::fs::write(repo.join("src/lib.rs"), "rewritten\n").expect("write");
+    (repo, base, head)
+}
 
-    let bin_dir = tmp.path().join("bin");
+/// The fake `rdm` and its call-record path, answering `review list` for
+/// `change/<head>` with `reviews` and `review show` with each of them.
+fn fake_rdm(tmp: &Path, head: &str, reviews: &[Value]) -> (PathBuf, PathBuf) {
+    let bin_dir = tmp.join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
     let rdm = bin_dir.join("rdm");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rdm-devtools-fixture"), &rdm).expect("symlink");
-    let record = tmp.path().join("rdm-calls.jsonl");
+    let record = tmp.join("rdm-calls.jsonl");
+    let show: serde_json::Map<String, Value> = reviews
+        .iter()
+        .map(|r| (r["id"].as_str().expect("review id").to_owned(), r.clone()))
+        .collect();
+    let scenario = json!({
+        "record": s(&record),
+        "reviewList": { format!("change/{head}"): reviews },
+        "reviewShow": show,
+    });
+    std::fs::write(bin_dir.join("rdm.scenario.json"), scenario.to_string()).expect("scenario");
+    (rdm, record)
+}
+
+fn setup() -> Env {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, base, head) = make_repo(tmp.path());
     let main = review(
         REVIEW_ID,
         &base,
@@ -163,12 +185,7 @@ fn setup() -> Env {
         ],
     );
     let decoy = review(DECOY_REVIEW_ID, &"0".repeat(40), &head, vec![]);
-    let scenario = json!({
-        "record": s(&record),
-        "reviewList": { format!("change/{head}"): [main.clone(), decoy.clone()] },
-        "reviewShow": { REVIEW_ID: main, DECOY_REVIEW_ID: decoy },
-    });
-    std::fs::write(bin_dir.join("rdm.scenario.json"), scenario.to_string()).expect("scenario");
+    let (rdm, record) = fake_rdm(tmp.path(), &head, &[main, decoy]);
 
     let archive = tmp.path().join("archive");
     copy_substituted(
@@ -616,4 +633,404 @@ fn committed_precision_corpus_excerpts_match_git_show() {
         });
         assert!(found, "{head}:{path}: excerpt is not a run of whole lines");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Generated archives: one run sidecar and its refute transcripts per case,
+// under a neutral project slug mined with `--project-slug`.
+
+const GEN_SLUG: &str = "-fixture-gen";
+const GEN_SESSION: &str = "sess-gen";
+/// 2026-12-10T10:53:20.000Z.
+const T1: u64 = 1_796_900_000_000;
+/// One hour after [`T1`].
+const T2: u64 = T1 + 3_600_000;
+
+fn finding(id: &str, extra: Value) -> Value {
+    let mut f = json!({
+        "id": id,
+        "concern": format!("concern for {id}"),
+        "severity": "concern",
+        "confidence": 80,
+        "what_fails": format!("what fails for {id}"),
+        "why": "why it matters",
+        "recommendation": "fix it",
+    });
+    for (k, v) in extra.as_object().expect("extra fields") {
+        f[k] = v.clone();
+    }
+    f
+}
+
+const STANCE_CODE: &str = "Start from the stance: this is NOT a real issue unless the code proves otherwise. Read the actual cited location and its surrounding context before deciding.";
+
+/// A refuter prompt: the finding block (or `body` verbatim) then `stance`.
+fn refute_prompt(body: &str, stance: &str) -> String {
+    format!(
+        "You are a READ-ONLY refuter. Do not edit any files.\nA prior reviewer raised this correctness finding against phase/demo-roadmap/phase-1-demo:\n{body}\n{stance}\nReturn JSON matching the VERDICT schema: refuted (boolean), confidence (0-100), and rationale."
+    )
+}
+
+fn code_prompt(f: &Value) -> String {
+    refute_prompt(
+        &serde_json::to_string_pretty(f).expect("finding json"),
+        STANCE_CODE,
+    )
+}
+
+/// A transcript: the prompt line (when given), then the verdict's
+/// `StructuredOutput` line (when given).
+fn transcript(agent: &str, prompt: Option<&str>, verdict: Option<Value>) -> String {
+    let mut lines = Vec::new();
+    if let Some(p) = prompt {
+        lines.push(json!({
+            "parentUuid": null, "isSidechain": true, "agentId": agent, "type": "user",
+            "message": {"role": "user", "content": p},
+            "timestamp": "2026-12-10T10:00:01.000Z",
+        }));
+    }
+    if let Some(v) = verdict {
+        lines.push(json!({
+            "parentUuid": "u1", "isSidechain": true, "agentId": agent, "type": "assistant",
+            "requestId": format!("req-{agent}"),
+            "message": {
+                "id": format!("msg-{agent}"), "role": "assistant", "model": "claude-opus-5-5",
+                "content": [{"type": "tool_use", "id": format!("tu-{agent}"), "name": "StructuredOutput", "input": v}],
+                "usage": {"input_tokens": 10, "output_tokens": 20, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+            },
+            "timestamp": "2026-12-10T10:00:02.000Z",
+        }));
+    }
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn verdict(refuted: bool) -> Value {
+    json!({"refuted": refuted, "confidence": 85, "quote_ok": true, "inScope": true, "rationale": "Checked."})
+}
+
+/// One refute agent of a generated run (`transcript: None`: no file).
+struct Agent {
+    id: &'static str,
+    label: String,
+    transcript: Option<String>,
+}
+
+/// A code-mode refuter of `f` with the given verdict.
+fn code_agent(id: &'static str, f: &Value, refuted: bool) -> Agent {
+    Agent {
+        id,
+        label: format!("refute:code:{}", f["id"].as_str().expect("finding id")),
+        transcript: Some(transcript(
+            id,
+            Some(&code_prompt(f)),
+            Some(verdict(refuted)),
+        )),
+    }
+}
+
+/// Writes one review-workflow run sidecar and its agents' transcripts.
+fn write_run(
+    archive: &Path,
+    run_id: &str,
+    args: &Value,
+    result: &Value,
+    start: u64,
+    agents: &[Agent],
+) {
+    let session = archive.join(GEN_SLUG).join(GEN_SESSION);
+    let transcripts = session.join("subagents/workflows").join(run_id);
+    std::fs::create_dir_all(session.join("workflows")).expect("mkdir workflows");
+    std::fs::create_dir_all(&transcripts).expect("mkdir transcripts");
+    let progress: Vec<Value> = agents
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            json!({
+                "type": "workflow_agent", "index": i + 1, "label": a.label, "agentId": a.id,
+                "model": "claude-opus-5-5", "state": "done", "tokens": 100,
+            })
+        })
+        .collect();
+    let sidecar = json!({
+        "runId": run_id,
+        "workflowName": "rdm-wf-review-refute-fix",
+        "status": "completed",
+        "args": args,
+        "result": result,
+        "startTime": start,
+        "totalTokens": 100 * agents.len(),
+        "workflowProgress": progress,
+    });
+    std::fs::write(
+        session.join("workflows").join(format!("{run_id}.json")),
+        sidecar.to_string(),
+    )
+    .expect("write sidecar");
+    for a in agents {
+        if let Some(t) = &a.transcript {
+            std::fs::write(transcripts.join(format!("agent-{}.jsonl", a.id)), t)
+                .expect("write transcript");
+        }
+    }
+}
+
+/// A mining environment over an empty generated archive, with one review
+/// pinned to (base, head) carrying `comments`.
+fn gen_env(comments: Vec<Value>) -> Env {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (repo, base, head) = make_repo(tmp.path());
+    let main = review(REVIEW_ID, &base, &head, comments);
+    let (rdm, record) = fake_rdm(tmp.path(), &head, &[main]);
+    let archive = tmp.path().join("gen-archive");
+    std::fs::create_dir_all(&archive).expect("mkdir archive");
+    Env {
+        tmp,
+        archive,
+        repo,
+        base,
+        head,
+        rdm,
+        record,
+    }
+}
+
+impl Env {
+    /// The review workflow's args, pinned to this environment.
+    fn code_args(&self) -> Value {
+        json!({
+            "mode": "code",
+            "source": s(&self.repo),
+            "base": self.base,
+            "expectedHead": self.head,
+            "verifyEffort": "high",
+            "rdmBin": "/opt/rdm-build/target/debug/rdm",
+            "project": "rdm",
+        })
+    }
+
+    /// The workflow result's `source` pin (`base` overridable).
+    fn pinned_result(&self, base: &str) -> Value {
+        json!({"outcome": "rework", "source": {
+            "item": "phase/demo-roadmap/phase-1-demo",
+            "path": s(&self.repo),
+            "base": base,
+            "head": self.head,
+        }})
+    }
+
+    /// Mines the generated archive.
+    fn mine_gen(&self, extra: &[&str]) -> (Value, Vec<Value>) {
+        let mut args = vec!["--project-slug", GEN_SLUG];
+        args.extend_from_slice(extra);
+        parse_corpus(&ok(&self.run(&args)))
+    }
+}
+
+fn skip_total(header: &Value) -> u64 {
+    header["skips"]
+        .as_object()
+        .expect("skips")
+        .values()
+        .map(|v| v.as_u64().expect("count"))
+        .sum()
+}
+
+fn assert_accounting(header: &Value) {
+    let counts = &header["counts"];
+    assert_eq!(
+        counts["items"].as_u64().expect("items")
+            + counts["planModeSkipped"].as_u64().expect("plan")
+            + skip_total(header),
+        counts["refuteRecords"].as_u64().expect("records"),
+        "items + planModeSkipped + skips == refuteRecords: {header}"
+    );
+}
+
+#[test]
+fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
+    let env = gen_env(vec![comment(1, "open", None, "f-open")]);
+    let lib = json!({"path": "src/lib.rs"});
+    let open = finding("f-open", json!({"path": "src/lib.rs", "start_line": 4}));
+    let no_path = finding(
+        "f-nopath",
+        json!({"location": "somewhere", "quote": "line 4"}),
+    );
+    let unavailable = finding(
+        "f-unavail",
+        json!({"path": "src/missing.rs", "start_line": 1}),
+    );
+    let no_anchor = finding(
+        "f-noanchor",
+        json!({"path": "src/lib.rs", "quote": "not in the file"}),
+    );
+    let valid = finding("f-valid", lib.clone());
+    let refuters = vec![
+        code_agent("a-open", &open, false),
+        code_agent("a-nopath", &no_path, false),
+        code_agent("a-unavail", &unavailable, false),
+        code_agent("a-noanchor", &no_anchor, false),
+        Agent {
+            id: "a-unparse",
+            label: "refute:code:f-unparse".to_owned(),
+            transcript: Some(transcript(
+                "a-unparse",
+                Some(&refute_prompt(
+                    "(the finding was not rendered)",
+                    STANCE_CODE,
+                )),
+                Some(verdict(false)),
+            )),
+        },
+        Agent {
+            id: "a-nomode",
+            label: "refute:other".to_owned(),
+            transcript: Some(transcript(
+                "a-nomode",
+                Some(&refute_prompt(
+                    &serde_json::to_string_pretty(&valid).expect("json"),
+                    "Start from the stance: decide on the evidence.",
+                )),
+                Some(verdict(false)),
+            )),
+        },
+        Agent {
+            id: "a-noverdict",
+            label: "refute:code:f-valid".to_owned(),
+            transcript: Some(transcript("a-noverdict", Some(&code_prompt(&valid)), None)),
+        },
+        Agent {
+            id: "a-notranscript",
+            label: "refute:code:f-valid".to_owned(),
+            transcript: None,
+        },
+        Agent {
+            id: "a-noprompt",
+            label: "refute:code:f-valid".to_owned(),
+            transcript: Some(transcript("a-noprompt", None, Some(verdict(false)))),
+        },
+    ];
+    write_run(
+        &env.archive,
+        "wf_skip001",
+        &env.code_args(),
+        &env.pinned_result(&env.base),
+        T1,
+        &refuters,
+    );
+    // A pin no review carries.
+    write_run(
+        &env.archive,
+        "wf_skip002",
+        &env.code_args(),
+        &env.pinned_result(&"2".repeat(40)),
+        T1,
+        &[code_agent(
+            "a-noreview",
+            &finding("f-noreview", lib.clone()),
+            false,
+        )],
+    );
+    // No pin at all: neither result.source nor args.base/expectedHead.
+    write_run(
+        &env.archive,
+        "wf_skip003",
+        &json!({"mode": "code", "verifyEffort": "high"}),
+        &json!({}),
+        T1,
+        &[code_agent("a-nopin", &finding("f-nopin", lib), false)],
+    );
+
+    let (header, items) = env.mine_gen(&[]);
+    assert_eq!(
+        header["skips"],
+        json!({
+            "excerpt-unavailable": 1,
+            "no-excerpt-anchor": 1,
+            "no-excerpt-path": 1,
+            "no-prompt": 1,
+            "no-review": 1,
+            "no-source-pin": 1,
+            "no-transcript": 1,
+            "no-verdict": 1,
+            "unparseable-finding": 1,
+            "unrecoverable-mode": 1,
+        })
+    );
+    assert_eq!(header["counts"]["refuteRecords"], 11);
+    assert_eq!(header["counts"]["planModeSkipped"], 0);
+    assert_eq!(header["counts"]["items"], 1);
+    assert_accounting(&header);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["finding"]["id"], "f-open");
+    assert_eq!(items[0]["disposition"], json!({"status": "open"}));
+    assert_eq!(header["counts"]["byDisposition"]["open"], 1);
+}
+
+/// Two runs on the same pin: `wf_early` at [`T1`] pinned only through its
+/// args (no `result.source`), `wf_late` at [`T2`] pinned through its result.
+fn until_env() -> Env {
+    let env = gen_env(vec![comment(1, "addressed", Some(APPLIED), "f-early")]);
+    let early = finding("f-early", json!({"path": "src/lib.rs", "start_line": 8}));
+    let late = finding("f-late", json!({"path": "src/lib.rs", "start_line": 20}));
+    write_run(
+        &env.archive,
+        "wf_early",
+        &env.code_args(),
+        &json!({"outcome": "rework"}),
+        T1,
+        &[code_agent("a-early", &early, false)],
+    );
+    write_run(
+        &env.archive,
+        "wf_late",
+        &env.code_args(),
+        &env.pinned_result(&env.base),
+        T2,
+        &[code_agent("a-late", &late, true)],
+    );
+    env
+}
+
+fn finding_ids(items: &[Value]) -> Vec<&str> {
+    items
+        .iter()
+        .map(|i| i["finding"]["id"].as_str().expect("finding id"))
+        .collect()
+}
+
+#[test]
+fn precision_until_drops_runs_starting_after_it() {
+    let env = until_env();
+    let (all, items) = env.mine_gen(&[]);
+    assert_eq!(finding_ids(&items), ["f-early", "f-late"]);
+    assert_eq!(all["counts"]["refuteRecords"], 2);
+    assert_eq!(all["window"]["until"], Value::Null);
+
+    let until = "2026-12-10T11:00:00.000Z";
+    let (header, items) = env.mine_gen(&["--until", until]);
+    assert_eq!(finding_ids(&items), ["f-early"]);
+    assert_eq!(header["counts"]["refuteRecords"], 1);
+    assert_eq!(header["counts"]["items"], 1);
+    assert_accounting(&header);
+    assert_eq!(
+        header["window"],
+        json!({"from": "2026-12-10T10:53:20.000Z", "to": "2026-12-10T10:53:20.000Z", "until": until})
+    );
+}
+
+#[test]
+fn precision_pin_falls_back_to_args_without_result_source() {
+    let env = until_env();
+    let (_, items) = env.mine_gen(&[]);
+    let early = item(&items, "f-early");
+    assert_eq!(early["base"], env.base.as_str());
+    assert_eq!(early["head"], env.head.as_str());
+    assert_eq!(early["reviewId"], REVIEW_ID);
+    assert_eq!(early["refuter"]["effort"], "high");
+    // Excerpted at args.expectedHead, not the moved-on working tree.
+    assert_eq!(early["excerpt"]["text"], expected_lines(&lib_rs(), 3, 13));
+    assert_eq!(
+        early["disposition"],
+        json!({"status": "addressed", "appliedCommit": APPLIED})
+    );
 }

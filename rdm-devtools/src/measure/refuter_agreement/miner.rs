@@ -25,8 +25,8 @@ use crate::measure::jsjson::{JsMap, JsValue, js_len, js_str_cmp, obj};
 use crate::measure::refuter_severity::LANE_WORKFLOWS;
 use crate::measure::refuter_severity::transcripts::structured_outputs;
 use crate::measure::sidecar::{
-    AgentRecord, RunFilters, build_records, filter_until, find_workflow_run_files, io_message,
-    locate_session_dirs, read_text, transcript_entries, transcript_path_for,
+    AgentRecord, RunFile, RunFilters, build_records, filter_until, find_workflow_run_files,
+    io_message, locate_session_dirs, read_text, transcript_entries, transcript_path_for,
 };
 
 /// This repo's own project slugs (their `--worktrees-` variants share the
@@ -246,21 +246,41 @@ fn bump(skips: &mut JsMap<usize>, reason: &str, by: usize) {
     *skips.entry(reason, || 0) += by;
 }
 
-/// Mines candidate records.
+/// The refute records a miner walks, with the runs they came from.
+#[derive(Debug, Clone)]
+pub struct RefuteWalk {
+    /// The project-slug prefixes applied (the defaults when none were given).
+    pub prefixes: Vec<String>,
+    /// The runs kept by the slug, workflow and `until` filters.
+    pub runs: Vec<RunFile>,
+    /// Their `refute` agents' records, ordered by `run_key|agentId` (JS
+    /// string order; a missing agent id sorts as `undefined`).
+    pub records: Vec<AgentRecord>,
+}
+
+/// Selects and orders the refute records of `workflows`' runs under `root`
+/// whose project slug starts with one of `project_slug_prefixes` (empty:
+/// [`DEFAULT_PROJECT_SLUG_PREFIXES`]) and that start at or before `until`
+/// (absent or empty: no bound).
 ///
 /// # Errors
 ///
 /// When the root cannot be read or `until` is not a date.
-pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
-    let prefixes: Vec<String> = if options.project_slug_prefixes.is_empty() {
+pub fn select_refute_records(
+    root: &Path,
+    workflows: &[&str],
+    project_slug_prefixes: &[String],
+    until: Option<&str>,
+) -> Result<RefuteWalk, String> {
+    let prefixes: Vec<String> = if project_slug_prefixes.is_empty() {
         DEFAULT_PROJECT_SLUG_PREFIXES
             .iter()
             .map(|s| (*s).to_owned())
             .collect()
     } else {
-        options.project_slug_prefixes.clone()
+        project_slug_prefixes.to_vec()
     };
-    let sessions: Vec<_> = locate_session_dirs(&options.root)?
+    let sessions: Vec<_> = locate_session_dirs(root)?
         .into_iter()
         .filter(|s| {
             prefixes
@@ -270,12 +290,47 @@ pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
         .collect();
     let filters = RunFilters {
         since: None,
-        workflow_names: LANE_WORKFLOWS.iter().map(|s| (*s).to_owned()).collect(),
+        workflow_names: workflows.iter().map(|s| (*s).to_owned()).collect(),
     };
     let mut runs = find_workflow_run_files(&sessions, &filters, &mut |_| {})?;
-    if let Some(until) = options.until.as_deref().filter(|u| !u.is_empty()) {
+    if let Some(until) = until.filter(|u| !u.is_empty()) {
         runs = filter_until(runs, until)?;
     }
+    let mut records: Vec<AgentRecord> = build_records(&runs, &mut |_| {})
+        .into_iter()
+        .filter(|r| r.agent_class == "refute")
+        .collect();
+    let sort_key = |r: &AgentRecord| {
+        format!(
+            "{}|{}",
+            r.run_key(),
+            r.agent_id.as_deref().unwrap_or("undefined")
+        )
+    };
+    records.sort_by(|a, b| js_str_cmp(&sort_key(a), &sort_key(b)));
+    Ok(RefuteWalk {
+        prefixes,
+        runs,
+        records,
+    })
+}
+
+/// Mines candidate records.
+///
+/// # Errors
+///
+/// When the root cannot be read or `until` is not a date.
+pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
+    let RefuteWalk {
+        prefixes,
+        runs,
+        records,
+    } = select_refute_records(
+        &options.root,
+        &LANE_WORKFLOWS,
+        &options.project_slug_prefixes,
+        options.until.as_deref(),
+    )?;
     let mut session_dir_of: Vec<(String, PathBuf)> = Vec::new();
     let mut agent_index_of: Vec<(String, usize)> = Vec::new();
     for rf in &runs {
@@ -295,18 +350,6 @@ pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
             }
         }
     }
-    let mut records: Vec<AgentRecord> = build_records(&runs, &mut |_| {})
-        .into_iter()
-        .filter(|r| r.agent_class == "refute")
-        .collect();
-    let sort_key = |r: &AgentRecord| {
-        format!(
-            "{}|{}",
-            r.run_key(),
-            r.agent_id.as_deref().unwrap_or("undefined")
-        )
-    };
-    records.sort_by(|a, b| js_str_cmp(&sort_key(a), &sort_key(b)));
 
     let mut items: Vec<JsValue> = Vec::new();
     let mut skips: JsMap<usize> = JsMap::new();
