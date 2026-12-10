@@ -899,7 +899,7 @@ mod tests {
         let err = from_str::<Phase>(&format!("junk: [.inf, .nan, 1e999]\n{broken}")).unwrap_err();
         let twin = from_str::<Phase>(&format!("junk: [abcd, abcd, abcde]\n{broken}")).unwrap_err();
         assert_eq!(err, twin);
-        assert_eq!(err.line(), Some(4));
+        assert_eq!((err.line(), err.column()), (Some(3), Some(8)));
     }
 
     // -- mappings keep the old reader's rules --
@@ -923,6 +923,12 @@ mod tests {
     fn a_repeated_known_field_is_an_error() {
         let err = from_str::<Phase>(&format!("{PHASE}title: U\n")).unwrap_err();
         assert!(err.problem().contains("duplicate field `title`"), "{err:?}");
+    }
+
+    #[test]
+    fn a_quoted_scalar_continued_below_its_key_reads_as_the_old_reader_did() {
+        let phase: Phase = from_str("phase: 1\ntitle: \"a\nb\"\nstatus: done\n").unwrap();
+        assert_eq!(phase.title, "a b");
     }
 
     #[test]
@@ -1068,7 +1074,7 @@ mod tests {
         let cases = [
             // A type error, a syntax error and a structural one.
             ("phase: 1\ntitle: T\nstatus: nearly\n", 3),
-            ("phase: 1\ntitle: \"T\nstatus: done\n", 3),
+            ("phase: 1\ntitle: \"T\nstatus: done\n", 2),
             ("phase: 1\ntitle: T\nstatus: done\ntags: nope\n", 4),
         ];
         for (text, line) in cases {
@@ -1223,8 +1229,8 @@ mod tests {
             (2, 18)
         );
         assert_eq!(
-            position("phase: 1\ntitle: \"T\u{2028}status: done\n"),
-            (2, 11)
+            position("phase: 1\ntitle: \"T\u{2028}\" x\nstatus: done\n"),
+            (2, 13)
         );
     }
 
@@ -1234,7 +1240,7 @@ mod tests {
             (
                 "title: 'a\u{2028}  b'\nphase: 1\nstatus: \"done\n",
                 "title: 'a   b'\nphase: 1\nstatus: \"done\n",
-                (4, 1),
+                (3, 9),
             ),
             (
                 "junk: .inf\ncommit: 0X1F\nphase: 1\ntitle: T\nstatus: [done\n",

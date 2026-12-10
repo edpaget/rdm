@@ -1115,7 +1115,7 @@ mod tests {
     const MISTYPED_PHASE: &str = "---\nphase: 1\ntitle: One\nstatus: nearly\n---\n\nBody.\n";
 
     /// A phase whose title opens a quote that never closes: a syntax error
-    /// the reader meets on line 4 of the file.
+    /// the reader places at the opening quote, on line 3 of the file.
     const UNTERMINATED_PHASE: &str = "---\nphase: 1\ntitle: \"One\nstatus: done\n---\n\nBody.\n";
 
     fn write_phase_file(store: &mut MemoryStore, content: &str) {
@@ -1170,22 +1170,22 @@ mod tests {
 
         assert_eq!(problem.document(), Some(PHASE_FILE));
         assert!(!problem.problem().is_empty());
-        assert_eq!(problem.line(), Some(4));
+        assert_eq!(problem.line(), Some(3));
         assert!(problem.column().is_some());
         assert!(message.contains(PHASE_FILE), "{message}");
         assert!(message.contains(problem.problem()), "{message}");
-        assert!(message.contains(" at line 4, column "), "{message}");
+        assert!(message.contains(" at line 3, column "), "{message}");
     }
 
     #[test]
     fn a_bare_string_parse_names_no_document() {
-        for content in [MISTYPED_PHASE, UNTERMINATED_PHASE] {
+        for (content, line) in [(MISTYPED_PHASE, 4), (UNTERMINATED_PHASE, 3)] {
             let err = Document::<Phase>::parse(content).unwrap_err();
             let message = err.to_string();
             let problem = frontmatter_error(err);
 
             assert_eq!(problem.document(), None);
-            assert_eq!(problem.line(), Some(4));
+            assert_eq!(problem.line(), Some(line));
             assert!(
                 message.starts_with("failed to parse frontmatter: "),
                 "{message}"
