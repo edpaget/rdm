@@ -159,6 +159,198 @@ fn count<I: Iterator>(it: I) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::model::{Priority, RunDriver, RunTarget};
+    use rdm_core::ops::{self, CreatePlan, CreateRoadmap, CreateRun, CreateTask};
+    use rdm_core::store::MemoryStore;
+
+    /// A store with project `p`, roadmap `r` and tasks `chore` and `other`.
+    fn store() -> MemoryStore {
+        let mut s = MemoryStore::new();
+        ops::init::init(&mut s).unwrap();
+        ops::project::create_project(&mut s, "p", "P").unwrap();
+        ops::roadmap::create_roadmap(
+            &mut s,
+            CreateRoadmap {
+                project: "p",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for slug in ["chore", "other"] {
+            ops::task::create_task(
+                &mut s,
+                CreateTask {
+                    project: "p",
+                    slug,
+                    title: slug,
+                    priority: Priority::Low,
+                    tags: None,
+                    body: Some("b"),
+                },
+            )
+            .unwrap();
+        }
+        s
+    }
+
+    fn task(slug: &str) -> ItemRef {
+        ItemRef::Task {
+            slug: slug.to_owned(),
+        }
+    }
+
+    /// Starts a review of `target` with `comments` comments, submitting it
+    /// with `verdict` when one is given.
+    fn review(s: &mut MemoryStore, target: ItemRef, comments: usize, verdict: Option<Verdict>) {
+        let id = ops::reviews::create_review(
+            s,
+            ops::reviews::CreateReview {
+                project: "p",
+                author: "t",
+                target,
+                body: Some("summary"),
+                implements: None,
+                change_branch: None,
+                follows: None,
+            },
+        )
+        .unwrap()
+        .frontmatter
+        .id;
+        for _ in 0..comments {
+            ops::reviews::add_comment(
+                s,
+                ops::reviews::AddComment {
+                    project: "p",
+                    review_id: &id,
+                    body: "fix this",
+                    doc: None,
+                    anchor: None,
+                    anchor_state: None,
+                    intended_path: None,
+                    document: None,
+                },
+            )
+            .unwrap();
+        }
+        if verdict.is_some() {
+            ops::reviews::submit_review(s, "p", &id, verdict).unwrap();
+        }
+    }
+
+    fn outcome_of(s: &MemoryStore, item: &ItemRef) -> Outcome {
+        let plans = ops::plan::plans_implementing(s, "p", item).unwrap();
+        let reviews = ops::reviews::list_reviews(s, "p").unwrap();
+        let mut out = Outcome::default();
+        review_outcome(item, &plans, &reviews, &mut out);
+        out
+    }
+
+    #[test]
+    fn a_planless_item_is_scored_from_its_own_document_reviews() {
+        let mut s = store();
+        review(&mut s, task("chore"), 3, Some(Verdict::RequestChanges));
+        review(&mut s, task("chore"), 1, Some(Verdict::Approve));
+        // A draft carries no verdict and is not a round.
+        review(&mut s, task("chore"), 5, None);
+        // Another item's review is not this item's.
+        review(&mut s, task("other"), 7, Some(Verdict::RequestChanges));
+
+        let out = outcome_of(&s, &task("chore"));
+        assert_eq!(out.code_review_rounds, 2);
+        assert_eq!(out.code_changes_requested, 1);
+        assert_eq!(out.blocking_findings, 3);
+        assert_eq!(out.plan_review_rounds, 0);
+    }
+
+    #[test]
+    fn document_reviews_do_not_count_once_the_item_has_a_plan() {
+        let mut s = store();
+        ops::plan::create_plan(
+            &mut s,
+            CreatePlan {
+                project: "p",
+                slug: "chore-plan",
+                title: "Plan",
+                implements: task("chore"),
+                supersedes: None,
+                body: Some("plan"),
+            },
+        )
+        .unwrap();
+        review(&mut s, task("chore"), 2, Some(Verdict::RequestChanges));
+
+        let out = outcome_of(&s, &task("chore"));
+        assert_eq!(out.code_review_rounds, 0);
+        assert_eq!(out.blocking_findings, 0);
+    }
+
+    #[test]
+    fn superseded_plans_are_counted() {
+        let mut s = store();
+        let plan = |s: &mut MemoryStore, slug: &str, supersedes: Option<&str>| {
+            ops::plan::create_plan(
+                s,
+                CreatePlan {
+                    project: "p",
+                    slug,
+                    title: slug,
+                    implements: task("chore"),
+                    supersedes: supersedes.map(|slug| ItemRef::Plan {
+                        slug: slug.to_owned(),
+                    }),
+                    body: Some("plan"),
+                },
+            )
+            .unwrap();
+        };
+        plan(&mut s, "v1", None);
+        plan(&mut s, "v2", Some("v1"));
+        plan(&mut s, "v3", Some("v2"));
+
+        assert_eq!(outcome_of(&s, &task("chore")).superseded_plans, 2);
+    }
+
+    #[test]
+    fn a_task_run_escalation_counts_for_its_task_only() {
+        let mut s = store();
+        let at = DateTime::<Utc>::UNIX_EPOCH;
+        let run = ops::runs::create_run(
+            &mut s,
+            CreateRun {
+                project: "p",
+                driver: RunDriver::Autopilot,
+                target: RunTarget::Task("chore".to_owned()),
+                session_uuid: None,
+                args: None,
+                now: at,
+            },
+        )
+        .unwrap()
+        .frontmatter
+        .id;
+        for outcome in ["rework", "escalated"] {
+            ops::runs::start_unit(&mut s, "p", &run, "chore", at).unwrap();
+            ops::runs::end_unit(&mut s, "p", &run, outcome, at).unwrap();
+        }
+        let runs: Vec<Run> = ops::runs::list_runs(&s, "p")
+            .unwrap()
+            .into_iter()
+            .map(|(_, d)| d.frontmatter)
+            .collect();
+
+        let mut out = Outcome::default();
+        run_outcome(&task("chore"), &runs, &mut out);
+        assert_eq!(out.escalations, 1);
+        assert_eq!(out.dispatch_attempts, Some(2));
+
+        let mut other = Outcome::default();
+        run_outcome(&task("other"), &runs, &mut other);
+        assert_eq!(other.escalations, 0);
+        assert_eq!(other.dispatch_attempts, None);
+    }
 
     fn snap(status: Option<&str>) -> Snapshot {
         Snapshot {
