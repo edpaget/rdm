@@ -5,10 +5,18 @@
 //! plain arm (one without `base`) and overrides only its rdm `config`
 //! ([`ConfigOverrides`], applied to the container's plan repo with
 //! `rdm config set`), its `dispatch` flags ([`DispatchFlags`], rendered into
-//! the prompt's `@RDM_DISPATCH_FLAGS@`) and its limits. A variant with a
-//! `sweep = { setting, values }` expands into one arm per value, named
-//! `<name or base>.<setting leaf>-<value>`. [`Manifest::parse`] expands every
-//! variant and sweep, so [`Manifest::arms`] holds only concrete arms.
+//! the prompt's `@RDM_DISPATCH_FLAGS@`), its `models` table and its limits.
+//! A variant with a `sweep = { setting, values }` expands into one arm per
+//! value, named `<name or base>.<setting leaf>-<value>`; the setting may be a
+//! key inside the `models` table (`models.plan_floor`). [`Manifest::parse`]
+//! expands every variant and sweep, so [`Manifest::arms`] holds only concrete
+//! arms.
+//!
+//! An arm's `models` table ([`Arm::models`], deep-merged over its base's) is
+//! written into the arm plan repo's `rdm.toml` as its `[models]` section. It
+//! is validated strictly at load through rdm-core's own config types: core's
+//! parser and validation, then refusal of any key core does not read and of a
+//! `preset` name that is neither built in nor defined by the table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -130,6 +138,11 @@ pub struct Arm {
     /// prompts only).
     #[serde(skip_serializing_if = "DispatchFlags::is_empty")]
     pub dispatch: DispatchFlags,
+    /// The `[models]` table the wrapper writes into the arm plan repo's
+    /// `rdm.toml` (rdm image only), deep-merged over the base arm's; see
+    /// [`Arm::models_toml`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<toml::Table>,
 }
 
 /// The rdm config keys an arm may override: only keys `rdm config set`
@@ -277,9 +290,13 @@ pub struct Overrides {
     /// The arm's own `net_cost_limit`, if set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub net_cost_limit: Option<f64>,
+    /// The arm's resolved `[models]` table, if set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<toml::Table>,
 }
 
-/// The settings a `sweep` may vary, one per sweep.
+/// The settings a `sweep` may vary, one per sweep, besides a key path inside
+/// the `models` table (`models.<key>(.<key>)*`, bare key segments).
 pub const SWEEP_SETTINGS: &[&str] = &[
     "config.max_refutations",
     "config.dispatch.verify",
@@ -366,7 +383,18 @@ impl Arm {
             step_limit: self.step_limit,
             cost_limit: self.cost_limit,
             net_cost_limit: self.net_cost_limit,
+            models: self.models.clone(),
         }
+    }
+
+    /// The `RDM_SCBENCH_MODELS` value: the arm's `models` table rendered as
+    /// the `[models]` TOML document the wrapper appends to the plan repo's
+    /// `rdm.toml`; `None` when the arm sets no (or an empty) table.
+    pub fn models_toml(&self) -> Option<String> {
+        self.models
+            .as_ref()
+            .filter(|t| !t.is_empty())
+            .map(models_document)
     }
 
     /// The `RDM_SCBENCH_CONFIG` value: every config override except
@@ -396,7 +424,90 @@ impl Arm {
         if f.net_cost_limit.is_some() {
             self.net_cost_limit = f.net_cost_limit;
         }
+        if let Some(models) = &f.models {
+            merge_table(self.models.get_or_insert_with(toml::Table::new), models);
+        }
     }
+}
+
+/// Deep-merges `over` into `base`: sub-tables merge recursively, any other
+/// value replaces the base's.
+fn merge_table(base: &mut toml::Table, over: &toml::Table) {
+    for (key, value) in over {
+        match (base.get_mut(key), value) {
+            (Some(toml::Value::Table(b)), toml::Value::Table(o)) => merge_table(b, o),
+            _ => {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+}
+
+/// `models` rendered as the TOML document `models = <table>` (a `[models]`
+/// section and its sub-tables).
+fn models_document(models: &toml::Table) -> String {
+    let mut doc = toml::Table::new();
+    doc.insert("models".to_owned(), toml::Value::Table(models.clone()));
+    doc.to_string()
+}
+
+/// Validates arm `name`'s `models` table strictly through rdm-core's own
+/// config types: core's parser and `[models]` validation, then any key core
+/// does not read (found by a round trip through core's `ModelsConfig`), then
+/// the `preset` name against the built-in and the table's own presets.
+fn validate_models(name: &str, models: &toml::Table) -> Result<(), String> {
+    use rdm_core::model_policy::{PresetRequest, select_preset};
+    let config = rdm_core::config::Config::from_toml(&models_document(models))
+        .map_err(|e| format!("arm {name}: models: {e}"))?;
+    let read = toml::Value::try_from(config.models.clone().unwrap_or_default())
+        .map_err(|e| format!("arm {name}: models: {e}"))?;
+    if let Some(path) = unread_key(models, read.as_table(), "models") {
+        return Err(format!(
+            "arm {name}: {path} is not a [models] key rdm reads"
+        ));
+    }
+    // The env lookup is stubbed so an operator's RDM_MODEL_PRESET cannot
+    // mask a bad table.
+    select_preset(PresetRequest::Unspecified, &config, |_| None)
+        .map_err(|e| format!("arm {name}: models: {e}"))?;
+    Ok(())
+}
+
+/// The dotted path (under `path`) of the first key of `input` that `read`
+/// (the same table after a round trip through core's types) lacks: a
+/// non-table value, or a non-empty sub-table, core dropped.
+fn unread_key(input: &toml::Table, read: Option<&toml::Table>, path: &str) -> Option<String> {
+    for (key, value) in input {
+        let here = format!("{path}.{key}");
+        let kept = read.and_then(|t| t.get(key));
+        match value {
+            toml::Value::Table(sub) if sub.is_empty() => {}
+            toml::Value::Table(sub) => {
+                let Some(kept) = kept else {
+                    return Some(here);
+                };
+                if let Some(found) = unread_key(sub, kept.as_table(), &here) {
+                    return Some(found);
+                }
+            }
+            _ if kept.is_none() => return Some(here),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether `setting` is a key path inside the `models` table:
+/// `models.<key>(.<key>)*` with non-empty bare key segments.
+fn is_models_setting(setting: &str) -> bool {
+    setting.strip_prefix("models.").is_some_and(|rest| {
+        rest.split('.').all(|seg| {
+            !seg.is_empty()
+                && seg
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        })
+    })
 }
 
 /// Whether `name` is a valid arm name: `[A-Za-z0-9_.-]+`, not starting with
@@ -440,6 +551,8 @@ struct ArmSpec {
     config: ConfigOverrides,
     #[serde(default)]
     dispatch: DispatchFlags,
+    #[serde(default)]
+    models: Option<toml::Table>,
     sweep: Option<Sweep>,
 }
 
@@ -461,6 +574,8 @@ struct Fragment {
     step_limit: Option<u64>,
     cost_limit: Option<f64>,
     net_cost_limit: Option<f64>,
+    #[serde(default)]
+    models: Option<toml::Table>,
 }
 
 impl Fragment {
@@ -476,8 +591,23 @@ impl Fragment {
         v.try_into().map_err(|e: toml::de::Error| e.to_string())
     }
 
-    /// Whether this fragment sets `setting` (one of [`SWEEP_SETTINGS`]).
+    /// Whether this fragment sets `setting` (one of [`SWEEP_SETTINGS`], or a
+    /// `models.<key>` path).
     fn sets(&self, setting: &str) -> bool {
+        if let Some(path) = setting.strip_prefix("models.") {
+            let mut at = self.models.as_ref();
+            let mut segs = path.split('.').peekable();
+            while let Some(seg) = segs.next() {
+                let Some(v) = at.and_then(|t| t.get(seg)) else {
+                    return false;
+                };
+                if segs.peek().is_none() {
+                    return true;
+                }
+                at = v.as_table();
+            }
+            return false;
+        }
         match setting {
             "config.max_refutations" => self.config.max_refutations.is_some(),
             "config.dispatch.verify" => self.config.verify().is_some(),
@@ -529,6 +659,7 @@ fn plain_arm(spec: &ArmSpec) -> Result<Arm, String> {
         net_cost_limit: spec.net_cost_limit,
         config: spec.config.clone(),
         dispatch: spec.dispatch.clone(),
+        models: spec.models.clone(),
     })
 }
 
@@ -569,7 +700,7 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
         if !fixed.is_empty() {
             return Err(format!(
                 "arm {label}: a variant (base = {base}) may override only config, dispatch, \
-                 step_limit, cost_limit, net_cost_limit; it sets {}",
+                 models, step_limit, cost_limit, net_cost_limit; it sets {}",
                 fixed.join(", ")
             ));
         }
@@ -590,6 +721,7 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
             step_limit: spec.step_limit,
             cost_limit: spec.cost_limit,
             net_cost_limit: spec.net_cost_limit,
+            models: spec.models.clone(),
         };
         let mut arm = base_arm.clone();
         arm.base = Some(base.clone());
@@ -606,9 +738,10 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
             continue;
         };
         let setting = sweep.setting.as_str();
-        if !SWEEP_SETTINGS.contains(&setting) {
+        if !SWEEP_SETTINGS.contains(&setting) && !is_models_setting(setting) {
             return Err(format!(
-                "arm {label}: sweep setting \"{setting}\" is not supported; accepted: {}",
+                "arm {label}: sweep setting \"{setting}\" is not supported; accepted: {}, \
+                 models.<key>",
                 SWEEP_SETTINGS.join(", ")
             ));
         }
@@ -951,6 +1084,16 @@ impl Manifest {
                     "arm {}: config.dispatch.verify must be a non-empty single line, got {verify:?}",
                     arm.name
                 ));
+            }
+            if let Some(models) = arm.models.as_ref().filter(|t| !t.is_empty()) {
+                if arm.image != ArmImage::Rdm {
+                    return Err(format!(
+                        "arm {}: models needs image = \"rdm\" (only the rdm wrapper writes it); \
+                         it runs in the stock image",
+                        arm.name
+                    ));
+                }
+                validate_models(&arm.name, models)?;
             }
             if !arm.dispatch.is_empty() && arm.prompt_from != PromptFrom::Manifest {
                 return Err(format!(
@@ -1819,6 +1962,150 @@ prompt = "configs/prompts/anti_slop.jinja"
         fails_naming(
             &text().replace("provider = \"claude_code_oauth\"", "provider = \"\""),
             "agent.provider",
+        );
+    }
+
+    /// A named `full-lane` variant `v` carrying `models = <models>`.
+    fn models_variant(models: &str) -> String {
+        variants(&format!(
+            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nmodels = {models}\n"
+        ))
+    }
+
+    fn table(t: &str) -> toml::Table {
+        t.parse().expect("table")
+    }
+
+    #[test]
+    fn a_models_table_core_rejects_is_refused_at_load() {
+        for bad in [
+            "{ review_floor = \"extra-large\" }",
+            "{ profiles = { codex = { large = { effort = \"max\" } } } }",
+        ] {
+            let e = parse(&models_variant(bad)).expect_err(bad);
+            assert!(e.contains("arm v") && e.contains("models"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_models_preset_is_refused_naming_it_and_the_available_ones() {
+        let e = parse(&models_variant("{ preset = \"nope\" }")).expect_err("must fail");
+        assert!(e.contains("arm v") && e.contains("nope"), "{e}");
+        assert!(e.contains("fable"), "lists the available presets: {e}");
+        for good in [
+            "{ preset = \"mine\", presets = { mine = {} } }",
+            "{ preset = \"fable\" }",
+        ] {
+            parse(&models_variant(good)).unwrap_or_else(|e| panic!("{good}: {e}"));
+        }
+    }
+
+    #[test]
+    fn a_misspelled_models_key_is_refused_naming_its_full_path() {
+        variant_fails(
+            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\nmodels = { plan_flor = \"large\" }\n",
+            &["arm v", "models.plan_flor"],
+        );
+        variant_fails(
+            "[[arm]]\nname = \"v\"\nbase = \"full-lane\"\n\
+             models = { presets = { mine = { claude = { steps = { implment = { model = \"x\" } } } } } }\n",
+            &["models.presets.mine.claude.steps.implment"],
+        );
+        let m = parse(&models_variant("{ plan_floor = \"large\", steps = {} }")).expect("valid");
+        assert_eq!(
+            arm(&m, "v").models,
+            Some(table("plan_floor = \"large\"\nsteps = {}"))
+        );
+    }
+
+    #[test]
+    fn a_variants_models_table_deep_merges_over_its_bases() {
+        let t = variants("").replace(
+            "dispatch = { max_plan_revise = 2 }\n",
+            "dispatch = { max_plan_revise = 2 }\n\
+             models = { plan_floor = \"small\", escalation = { cap = \"high\" } }\n",
+        );
+        let t = format!(
+            "{t}[[arm]]\nname = \"v\"\nbase = \"full-lane\"\n\
+             models = {{ escalation = {{ cap = \"max\" }}, review_floor = \"large\" }}\n"
+        );
+        let m = parse(&t).expect("valid");
+        let v = arm(&m, "v");
+        let want = table(
+            "plan_floor = \"small\"\nreview_floor = \"large\"\nescalation = { cap = \"max\" }",
+        );
+        assert_eq!(v.models.as_ref(), Some(&want));
+        assert_eq!(v.overrides().models.as_ref(), Some(&want));
+        let doc: toml::Table = v.models_toml().expect("document").parse().expect("toml");
+        assert_eq!(
+            doc.get("models").and_then(toml::Value::as_table),
+            Some(&want)
+        );
+        assert_eq!(arm(&m, "just-solve").models_toml(), None);
+        assert_eq!(arm(&m, "just-solve").overrides().models, None);
+    }
+
+    #[test]
+    fn models_on_a_stock_arm_fails() {
+        fails_naming(
+            &text().replace(
+                "name = \"anti_slop\"",
+                "name = \"anti_slop\"\nmodels = { plan_floor = \"large\" }",
+            ),
+            "image = \"rdm\"",
+        );
+    }
+
+    #[test]
+    fn a_sweep_over_a_models_key_generates_one_arm_per_value_with_that_key_set() {
+        let m = parse(&variants(
+            "[[arm]]\nbase = \"full-lane\"\nmodels = { escalation = { cap = \"high\" } }\n\
+             sweep = { setting = \"models.plan_floor\", values = [\"small\", \"large\"] }\n",
+        ))
+        .expect("valid");
+        assert_eq!(
+            arm_names(&m),
+            [
+                "just-solve",
+                "anti_slop",
+                "full-lane",
+                "full-lane.plan_floor-small",
+                "full-lane.plan_floor-large",
+            ]
+        );
+        for v in ["small", "large"] {
+            assert_eq!(
+                arm(&m, &format!("full-lane.plan_floor-{v}")).models,
+                Some(table(&format!(
+                    "plan_floor = \"{v}\"\nescalation = {{ cap = \"high\" }}"
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn a_sweep_over_a_misspelled_models_key_fails_naming_it() {
+        variant_fails(
+            "[[arm]]\nbase = \"full-lane\"\n\
+             sweep = { setting = \"models.plan_flor\", values = [\"large\"] }\n",
+            &["models.plan_flor"],
+        );
+    }
+
+    #[test]
+    fn a_sweep_fixing_its_own_models_key_fails() {
+        variant_fails(
+            "[[arm]]\nbase = \"full-lane\"\nmodels = { plan_floor = \"small\" }\n\
+             sweep = { setting = \"models.plan_floor\", values = [\"large\"] }\n",
+            &["also fixes models.plan_floor"],
+        );
+    }
+
+    #[test]
+    fn an_unsupported_sweep_setting_names_models_keys_as_accepted() {
+        variant_fails(
+            "[[arm]]\nbase = \"full-lane\"\nsweep = { setting = \"models.\", values = [1] }\n",
+            &["not supported", "models.<key>"],
         );
     }
 }

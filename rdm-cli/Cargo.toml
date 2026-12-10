@@ -46,4 +46,6 @@ predicates = "3"
 regex = "1"
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+# Parsing the scbench wrapper's plan-repo `rdm.toml` (`tests/scbench_wrapper_gate`).
+toml = { workspace = true }
 gix = { version = "0.87", default-features = false, features = ["basic", "sha1"] }

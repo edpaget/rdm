@@ -581,8 +581,8 @@ dropped and why.
 
 A variant is an `[[arm]]` with `base = "<arm>"`. It measures one setting of
 the rdm lane without a hand-written prompt or arm. It copies its base's
-`prompt`, `prompt_from`, `image`, `group`, limits, `config` and `dispatch`, and
-overrides only what it declares:
+`prompt`, `prompt_from`, `image`, `group`, limits, `config`, `dispatch` and
+`models`, and overrides only what it declares:
 
 - **`config`**: rdm config keys the wrapper applies to the container's plan
   repo with `rdm config set` on its first call, after `rdm init`, so rdm
@@ -593,10 +593,12 @@ overrides only what it declares:
   arm: both the plan repo's gate and the prompt's `@RDM_VERIFY@`. The model
   preset is not a `config set` key, so it is a dispatch flag. A variant's
   `config` merges into its base's. It needs the rdm image, because only the
-  rdm wrapper applies it.
+  rdm wrapper applies it. `config set` accepts only these keys; the
+  `[models]` policy reaches the plan repo through `models` below.
 - **`dispatch`**: the shipped `rdm:dispatch-phase` flags, `max_plan_revise`,
   `max_code_rework`, `max_refutations` (where `0` is a value) and `models`
-  (`[A-Za-z0-9_-]+`; rdm itself rejects an unknown preset). They are
+  (`[A-Za-z0-9_-]+`; rdm itself rejects an unknown preset, and it may name
+  a preset the arm's own `models` table defines). They are
   rendered into the prompt's `@RDM_DISPATCH_FLAGS@` placeholder in a fixed
   order (` --max-plan-revise 1 --max-code-rework 0 --max-refutations 0
   --models fable`), or as nothing when none is set. A variant's `dispatch`
@@ -605,11 +607,31 @@ overrides only what it declares:
   anything is spawned. `full-lane.jinja` and `planned.jinja` carry the
   placeholder; `tracked.jinja` and `just-solve-lint.jinja` invoke no
   dispatch and do not.
+- **`models`**: a table written into the arm plan repo's `rdm.toml` as its
+  `[models]` section (the model policy: `plan_floor`, `escalation`,
+  `steps`, `profiles`, `presets`, `preset`, `cross_find`, `providers` and
+  the rest; see [`docs/model-profiles.md`](../../docs/model-profiles.md)),
+  so one arm expresses a multi-setting model policy no `rdm config set` key
+  can. A variant's `models` deep-merges into its base's: sub-tables merge
+  key by key, any other value replaces the base's. It is validated when the
+  manifest loads, before anything runs, through rdm-core's own config
+  types: anything rdm's config parser rejects (`review_floor =
+  "extra-large"`, an effort a host does not accept) is refused; so is any
+  key rdm does not read, anywhere in the table (`models.plan_flor`, named
+  by its full path), and a `preset` that is neither built in nor defined
+  in the table's `presets`, so a typo never lets an arm run the default
+  policy silently. The runner passes the table to the container as a
+  `[models]` TOML document in `RDM_SCBENCH_MODELS`; the wrapper appends it
+  to `rdm.toml` right after `rdm init`, before any `rdm config set`, so the
+  plan repo's first commit holds it. `rdm config set` re-serializes the
+  file afterwards, so the committed table equals the arm's in content,
+  not byte for byte. It needs the rdm image. The dry-run plan's and run
+  record's `overrides` carry it as `models`.
 - **Limits**: `step_limit`, `cost_limit` and `net_cost_limit`.
 
-A plain arm may set `config` and `dispatch` too. A variant may not set
-`prompt`, `prompt_from`, `image` or `group`, and its `base` must be a plain
-arm (one without `base`), declared anywhere in the manifest. A base that is
+A plain arm may set `config`, `dispatch` and `models` too. A variant may
+not set `prompt`, `prompt_from`, `image` or `group`, and its `base` must be
+a plain arm (one without `base`), declared anywhere in the manifest. A base that is
 itself a variant is refused, so a variant chain or a cycle cannot be
 written. Any other key in `config` or `dispatch` is refused, naming the
 accepted ones.
@@ -625,8 +647,22 @@ sweep = { setting = "config.max_refutations", values = [0, 2, 5] }
 The accepted settings are `config.max_refutations`,
 `config.dispatch.verify`, `dispatch.max_refutations`,
 `dispatch.max_plan_revise`, `dispatch.max_code_rework`, `dispatch.models`,
-`step_limit`, `cost_limit` and `net_cost_limit`. Each value goes through the
-same checks as a hand-written override. A sweep has exactly one setting (no
+`step_limit`, `cost_limit` and `net_cost_limit`, plus any key inside the
+`models` table, written `models.<key>` or `models.<key>.<key>`:
+
+```toml
+[[arm]]
+base = "full-lane"
+models = { escalation = { cap = "high" } }
+sweep = { setting = "models.plan_floor", values = ["small", "large"] }
+```
+
+generates `full-lane.plan_floor-small` and `full-lane.plan_floor-large`,
+each with `escalation.cap = "high"` and its own `plan_floor`. A `models`
+path takes bare key segments only, so a quoted key (a `providers`
+`"openai/"` entry) cannot be swept: declare named variants instead. Each
+value goes through the same checks as a hand-written override, so a
+misspelled swept key is refused naming its full path. A sweep has exactly one setting (no
 cross products) and at least one value. It may also fix other overrides,
 but not the setting it sweeps. Each generated arm is named
 `<prefix>.<leaf>-<value>`. The prefix is the sweep entry's `name`, or its
@@ -670,7 +706,7 @@ holds `"max_refutations": { "value": "0", "source": "repo config" }` and
 `dispatch.verify`. It is `null` when the checkpoint has no export. The
 config is recorded per checkpoint because the agent can change it mid-run.
 
-The wrapper applies `RDM_SCBENCH_CONFIG` itself, so rebuild the rdm image
+The wrapper applies `RDM_SCBENCH_CONFIG` and `RDM_SCBENCH_MODELS` itself, so rebuild the rdm image
 (`scbench image build`) before the first variant run. The committed ladder
 declares no variant arm, so it costs what it did; `manifest.toml` holds a
 commented-out sweep to copy. [`ladder.md`](ladder.md) § "Dropped rungs"

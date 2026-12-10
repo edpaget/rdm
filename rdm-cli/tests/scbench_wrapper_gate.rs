@@ -1,7 +1,9 @@
 //! `bench/scbench/agent/claude-rdm.sh`'s plan-repo setup against the real
 //! `rdm` binary: the first call leaves `dispatch.verify` resolving to the
 //! committed manifest's `[rdm] verify` and every `RDM_SCBENCH_CONFIG`
-//! override applied, committed, and a later call never overwrites them. `claude` is a fake that prints one stream-json line; no
+//! override applied, committed, and a later call never overwrites them. An
+//! arm's `models` table lands in the plan repo's `rdm.toml` `[models]`
+//! section, committed beside the overrides. `claude` is a fake that prints one stream-json line; no
 //! Docker, network or SCBench is involved.
 //!
 //! Every child runs with a cleared environment: a temp `HOME`, an
@@ -210,5 +212,74 @@ fn wrapper_setup_applies_the_arms_config_overrides_beside_the_gate() {
     assert!(
         status.contains("No uncommitted changes"),
         "the overrides are committed: {status}"
+    );
+}
+
+#[test]
+fn wrapper_setup_writes_the_arms_models_table() {
+    let manifest = format!(
+        r#"
+[scbench]
+repo = "R1"
+sha = "1111111111111111111111111111111111111111"
+[problems]
+repo = "R2"
+sha = "2222222222222222222222222222222222222222"
+subset = ["p1"]
+checkpoints = {{ p1 = 2 }}
+[agent]
+provider = "prov"
+model = "mod"
+model_file = "models/m.yaml"
+thinking = "low"
+claude_code_version = "9.9.9"
+pass_policy = "core-cases"
+environment = "env"
+step_limit = 7
+cost_limit = 0
+net_cost_limit = 0
+[rdm]
+plan_root = "/rdm-plan"
+project = "bench"
+verify = {verify:?}
+[[arm]]
+name = "full-lane"
+prompt = "prompts/full-lane.jinja"
+prompt_from = "manifest"
+image = "rdm"
+[[arm]]
+name = "routed"
+base = "full-lane"
+config = {{ max_refutations = 0 }}
+models = {{ plan_floor = "large", escalation = {{ cap = "max" }}, providers = {{ "openai/" = "openai" }} }}
+"#,
+        verify = committed_verify()
+    );
+    let m = Manifest::parse(&manifest, Path::new("/bench")).expect("valid manifest");
+    let arm = m.arms.iter().find(|a| a.name == "routed").expect("arm");
+    let models = arm.models_toml().expect("models document");
+    let config = arm.config_lines().expect("config lines");
+    let s = Sandbox::new();
+    assert_ok(&s.wrapper_with(&[
+        ("RDM_SCBENCH_MODELS", &models),
+        ("RDM_SCBENCH_CONFIG", &config),
+    ]));
+    let written: toml::Table = std::fs::read_to_string(s.plan().join("rdm.toml"))
+        .expect("rdm.toml")
+        .parse()
+        .expect("rdm.toml parses");
+    assert_eq!(
+        written.get("models").and_then(toml::Value::as_table),
+        arm.models.as_ref()
+    );
+    let status = s.rdm(&["status"]);
+    assert!(
+        status.contains("No uncommitted changes"),
+        "the models table is committed: {status}"
+    );
+    assert_eq!(
+        s.rdm(&["config", "get", "max_refutations", "--raw"])
+            .trim_end_matches('\n'),
+        "0"
     );
 }

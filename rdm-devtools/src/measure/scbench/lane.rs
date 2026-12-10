@@ -471,6 +471,7 @@ mod tests {
             net_cost_limit: None,
             config: Default::default(),
             dispatch: DispatchFlags::default(),
+            models: None,
         }
     }
 

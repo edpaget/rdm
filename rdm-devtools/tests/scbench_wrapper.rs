@@ -151,11 +151,13 @@ log_rdm() {{
 if [ "$1" = --root ] && [ "$3" = init ]; then
     log_rdm "$@"
     mkdir -p "$2/.git"
+    printf '# init\n' >"$2/rdm.toml"
     echo "fake rdm: initialized $2"
     exit 0
 fi
 if [ "$1" = --root ] && [ "$3" = config ] && [ "$4" = set ] && [ "$#" -eq 6 ]; then
     log_rdm "$@"
+    cp "$2/rdm.toml" "$r/log/rdm.$n.toml"
     echo "fake rdm: set $5"
     exit 0
 fi
@@ -694,4 +696,51 @@ fn a_later_call_applies_no_config_override() {
     ok_status(&h.run(&scbench_args(), &s));
     assert_eq!(h.rdm_setup_calls(), Vec::<Vec<String>>::new());
     assert_eq!(h.events(), ["claude 1"]);
+}
+
+const MODELS: &str = "[models]\nplan_floor = \"large\"\n";
+
+#[test]
+fn first_call_appends_the_models_document_after_init_and_before_the_first_config_set() {
+    let s = Scenario {
+        after_call: vec![Some(vec![(1, "done")])],
+        env: vec![
+            ("RDM_SCBENCH_MODELS", MODELS),
+            ("RDM_SCBENCH_CONFIG", "max_refutations=0"),
+        ],
+        ..Scenario::default()
+    };
+    let h = Harness::new(&s);
+    ok_status(&h.run(&scbench_args(), &s));
+    assert_eq!(
+        h.rdm_setup_calls(),
+        [
+            rdm_argv(&h, &["init", "--default-project", "bench"]),
+            rdm_argv(&h, &["config", "set", "dispatch.verify", VERIFY]),
+            rdm_argv(&h, &["config", "set", "max_refutations", "0"]),
+            rdm_argv(&h, &["commit", "-m", "chore(bench): initialize plan repo"]),
+        ]
+    );
+    let seen = std::fs::read_to_string(h.root.join("log/rdm.2.toml"))
+        .expect("rdm.toml as the first config set saw it");
+    assert_eq!(seen, format!("# init\n\n{MODELS}\n"));
+}
+
+#[test]
+fn a_later_call_appends_no_models_document() {
+    let s = Scenario {
+        initial: Some(vec![(1, "done")]),
+        after_call: vec![Some(vec![(1, "done"), (2, "done")])],
+        initialized: true,
+        env: vec![("RDM_SCBENCH_MODELS", MODELS)],
+        ..Scenario::default()
+    };
+    let h = Harness::new(&s);
+    std::fs::write(h.root.join("plan/rdm.toml"), "# committed\n").expect("rdm.toml");
+    ok_status(&h.run(&scbench_args(), &s));
+    assert_eq!(h.rdm_setup_calls(), Vec::<Vec<String>>::new());
+    assert_eq!(
+        std::fs::read_to_string(h.root.join("plan/rdm.toml")).expect("rdm.toml"),
+        "# committed\n"
+    );
 }

@@ -4,16 +4,22 @@
 #
 # Init. On the first call in a container it initializes the plan repo at
 # $RDM_ROOT, so each problem (one container) starts with a fresh plan repo
-# that its later checkpoints reuse. When $RDM_SCBENCH_VERIFY is set (the
+# that its later checkpoints reuse. Right after `rdm init`, when
+# $RDM_SCBENCH_MODELS is non-empty (the arm's `models` table, rendered as a
+# [models] TOML document and validated at manifest load), it appends that
+# document to the plan repo's rdm.toml. It does so before any `rdm config
+# set`, which rewrites rdm.toml through rdm's own config (keeping [models])
+# and records the final bytes for the commit; a raw append after it would
+# make `rdm commit` refuse. When $RDM_SCBENCH_VERIFY is set (the
 # arm's config.dispatch.verify, else the manifest's [rdm] verify) it also sets
 # that command as the plan repo's dispatch.verify. Then it applies every
 # non-empty `key=value` line of $RDM_SCBENCH_CONFIG (the arm's other config
 # overrides, split on the first =) with `rdm config set`, so rdm validates
 # each value itself; a line without = stops the wrapper before init, so
 # before claude runs.
-# Last it commits init's files, the gate and the overrides as the plan repo's
-# first commit. Only the first call does this, so a later checkpoint or a
-# resume never overwrites them.
+# Last it commits init's files, the models table, the gate and the overrides
+# as the plan repo's first commit. Only the first call does this, so a later
+# checkpoint or a resume never overwrites them.
 #
 # Ceiling. Claude Code's print mode stops background tasks (subagents,
 # Workflows) 10 minutes after the last turn. Unless the caller set it, the
@@ -78,6 +84,9 @@ if [ ! -d "$RDM_ROOT/.git" ]; then
     # plan repo that a retry would take as set up.
     config_lines check
     rdm --root "$RDM_ROOT" init --default-project "$RDM_PROJECT" >&2
+    if [ -n "${RDM_SCBENCH_MODELS:-}" ]; then
+        printf '\n%s\n' "$RDM_SCBENCH_MODELS" >>"$RDM_ROOT/rdm.toml"
+    fi
     if [ -n "${RDM_SCBENCH_VERIFY:-}" ]; then
         rdm --root "$RDM_ROOT" config set dispatch.verify "$RDM_SCBENCH_VERIFY" >&2
     fi

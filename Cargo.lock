@@ -2938,6 +2938,7 @@ dependencies = [
  "tempfile",
  "terminal_size",
  "tokio",
+ "toml",
 ]
 
 [[package]]

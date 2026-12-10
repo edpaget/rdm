@@ -99,7 +99,10 @@ pub fn render_template(
 /// as the plan repo's `dispatch.verify` on its first call. `RDM_SCBENCH_CONFIG`
 /// carries the arm's other config overrides ([`Arm::config_lines`]), which
 /// the wrapper applies with `rdm config set` on that same first call; it is
-/// left out when there are none. Neither is rdm's own `RDM_<KEY>` variable,
+/// left out when there are none. `RDM_SCBENCH_MODELS` carries the arm's
+/// `[models]` document ([`Arm::models_toml`]), which the wrapper appends to
+/// the plan repo's `rdm.toml` right after `rdm init` on that first call; it
+/// is left out when the arm sets no `models` table. None is rdm's own `RDM_<KEY>` variable,
 /// which would override the plan repo's config invisibly and never land in
 /// its `rdm.toml`. `arm` is `None` for the image smoke check, which runs no
 /// arm.
@@ -130,6 +133,9 @@ pub fn agent_config(
     });
     if let Some(lines) = arm.and_then(Arm::config_lines) {
         config["env"]["RDM_SCBENCH_CONFIG"] = json!(lines);
+    }
+    if let Some(models) = arm.and_then(Arm::models_toml) {
+        config["env"]["RDM_SCBENCH_MODELS"] = json!(models);
     }
     config
 }
@@ -256,6 +262,69 @@ config.dispatch.verify = "pytest -x"
         let gated = env("gated");
         assert_eq!(gated["RDM_SCBENCH_VERIFY"], json!("pytest -x"));
         assert!(gated.get("RDM_SCBENCH_CONFIG").is_none(), "{gated}");
+    }
+
+    #[test]
+    fn agent_config_env_carries_the_arms_models_document_only_when_set() {
+        let text = r#"
+[scbench]
+repo = "R1"
+sha = "1111111111111111111111111111111111111111"
+[problems]
+repo = "R2"
+sha = "2222222222222222222222222222222222222222"
+subset = ["p1"]
+checkpoints = { p1 = 2 }
+[agent]
+provider = "prov"
+model = "mod"
+model_file = "models/m.yaml"
+thinking = "low"
+claude_code_version = "9.9.9"
+pass_policy = "core-cases"
+environment = "env"
+step_limit = 7
+cost_limit = 0
+net_cost_limit = 0
+[rdm]
+plan_root = "/rdm-plan"
+project = "bench"
+verify = "pytest -q"
+[[arm]]
+name = "full-lane"
+prompt = "prompts/full-lane.jinja"
+prompt_from = "manifest"
+image = "rdm"
+[[arm]]
+name = "floored"
+base = "full-lane"
+models = { plan_floor = "large" }
+"#;
+        let manifest = Manifest::parse(text, Path::new("/rdm/bench")).expect("valid");
+        let rdm = manifest.rdm_table().expect("rdm table");
+        let env = |arm: &Arm| {
+            agent_config(
+                &manifest,
+                rdm,
+                "S",
+                Path::new("/t/docker.j2"),
+                &arm.limits(&manifest.agent),
+                Some(arm),
+            )["env"]
+                .clone()
+        };
+        let base = env(&manifest.arms[0]);
+        assert!(base.get("RDM_SCBENCH_MODELS").is_none(), "{base}");
+        let floored = &manifest.arms[1];
+        let doc = env(floored)["RDM_SCBENCH_MODELS"]
+            .as_str()
+            .expect("models document")
+            .to_owned();
+        let parsed: toml::Table = doc.parse().expect("toml");
+        assert_eq!(
+            parsed.get("models").and_then(toml::Value::as_table),
+            floored.models.as_ref()
+        );
     }
 
     #[test]
