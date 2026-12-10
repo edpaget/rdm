@@ -55,6 +55,10 @@ const ALLOWED: &[(&str, &str)] = &[
         "repository-only test fixture: the fake rdm writes one skill into a test's private temp source tree, never $RDM_ROOT",
     ),
     (
+        "rdm-devtools/src/measure/estimate_history/rate.rs",
+        "repository-only measurement tool writes each prompt into its own private temp directory for the rater's stdin, never $RDM_ROOT",
+    ),
+    (
         "rdm-devtools/src/measure/refuter_agreement/mod.rs",
         "repository-only measurement tool writes an operator-named --out results file, never $RDM_ROOT",
     ),
