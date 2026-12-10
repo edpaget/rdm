@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use rdm_core::json::MigrateLinksJson;
-use rdm_core::ops::migrate::{self, LinkMigration};
+use rdm_core::ops::migrate::{self, LinkMigration, SkipReason};
 
 use crate::commands;
 use crate::{AppStore, MigrateCommand, OutputFormat};
@@ -9,7 +9,7 @@ use crate::{AppStore, MigrateCommand, OutputFormat};
 ///
 /// `rdm migrate links` stages every respelled document, and the raised
 /// `rdm.toml`, as one changeset; `--dry-run` works out the same change and
-/// stages nothing. `--format json` prints one [`MigrateLinksJson`] document;
+/// stages nothing. Both report the bare references left as written. `--format json` prints one [`MigrateLinksJson`] document;
 /// every other format prints the human report.
 ///
 /// # Errors
@@ -46,23 +46,49 @@ pub fn run(command: MigrateCommand, store: &mut AppStore, format: OutputFormat) 
 }
 
 /// The human report of `migration`: each document respelled with its
-/// fields, and the `min_rdm_version` raise.
+/// fields, the `min_rdm_version` raise, and each bare reference left as
+/// written for a hand edit.
 fn render_human(migration: &LinkMigration, dry_run: bool) -> String {
-    if migration.is_empty() {
-        return "No bare references to migrate.\n".to_string();
-    }
-    let (rewrite, raise) = if dry_run {
-        ("Would rewrite", "Would raise")
+    let (rewrite, raise, leave) = if dry_run {
+        ("Would rewrite", "Would raise", "Would leave")
     } else {
-        ("Rewrote", "Raised")
+        ("Rewrote", "Raised", "Left")
     };
-    let mut out = format!("{rewrite} {} document(s):\n", migration.documents.len());
-    for doc in &migration.documents {
-        out.push_str(&format!("  {} ({})\n", doc.path, doc.fields.join(", ")));
-    }
-    if let Some(version) = &migration.min_rdm_version {
+    let mut out = if migration.is_empty() {
+        if migration.skipped.is_empty() {
+            return "No bare references to migrate.\n".to_string();
+        }
+        format!(
+            "No bare references to migrate; {} left as written:\n",
+            migration.skipped.len()
+        )
+    } else {
+        let mut out = format!("{rewrite} {} document(s):\n", migration.documents.len());
+        for doc in &migration.documents {
+            out.push_str(&format!("  {} ({})\n", doc.path, doc.fields.join(", ")));
+        }
+        if let Some(version) = &migration.min_rdm_version {
+            out.push_str(&format!(
+                "{raise} min_rdm_version in rdm.toml to {version}\n"
+            ));
+        }
+        if !migration.skipped.is_empty() {
+            out.push_str(&format!(
+                "{leave} {} bare reference(s) as written:\n",
+                migration.skipped.len()
+            ));
+        }
+        out
+    };
+    for skip in &migration.skipped {
+        let why = match skip.reason {
+            SkipReason::Anchored => "anchored",
+            SkipReason::Alias => "aliased",
+            SkipReason::MultiLineBlock => "multi-line block scalar",
+        };
         out.push_str(&format!(
-            "{raise} min_rdm_version in rdm.toml to {version}\n"
+            "  {} {}: {:?} ({why} — edit by hand)\n",
+            skip.path, skip.field, skip.value
         ));
     }
     out

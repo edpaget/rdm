@@ -443,9 +443,13 @@ fn migrate_links_twice_stages_nothing_the_second_time() {
     let config = repo.read("rdm.toml");
     let before = repo.snapshot();
 
+    // The anchored entry is still there, and still said so.
     assert_eq!(
         repo.ok(&["migrate", "links"]),
-        "No bare references to migrate.\n"
+        format!(
+            "No bare references to migrate; 1 left as written:\n  \
+             {ALPHA} phases: \"phase-9-z\" (anchored — edit by hand)\n"
+        )
     );
     assert_eq!(repo.staged(), Vec::<String>::new());
     assert_eq!(repo.read("rdm.toml"), config);
@@ -498,10 +502,78 @@ fn migrate_links_dry_run_reports_and_stages_nothing() {
                 {"path": REVIEW, "project": "test", "kind": "review", "id": "2026-07-01-1200-ffff", "fields": ["implements"]},
             ],
             "min_rdm_version": floor,
+            "skipped": [],
         })
     );
 
     assert_eq!(repo.snapshot(), before);
+    assert_eq!(repo.staged(), Vec::<String>::new());
+}
+
+#[test]
+fn migrate_links_reports_the_references_it_leaves_as_written() {
+    let repo = Repo::bare();
+    // Respelling gamma's anchored `phases` would change `x_mirror` through
+    // the alias, so it is left, in every run, and reported.
+    let gamma = GAMMA_ROADMAP.replace(
+        "phases:\n- phase-1-g\n",
+        "phases: &ps\n- phase-1-g\nx_mirror: *ps\n",
+    );
+    repo.write(GAMMA, &gamma);
+    repo.git_commit_all("anchored gamma");
+    let floor = links_floor();
+    let left = |verb: &str| {
+        format!(
+            "{verb} 1 bare reference(s) as written:\n  \
+             {GAMMA} phases: \"phase-1-g\" (anchored — edit by hand)\n"
+        )
+    };
+    let rewritten = format!(
+        "  {PLAN} (implements)\n  \
+         {ALPHA} (phases, dependencies)\n  \
+         {ARCHIVED} (phases, dependencies)\n  \
+         {REVIEW} (implements)\n"
+    );
+
+    assert_eq!(
+        repo.ok(&["migrate", "links", "--dry-run"]),
+        format!(
+            "Would rewrite 4 document(s):\n{rewritten}\
+             Would raise min_rdm_version in rdm.toml to {floor}\n{}",
+            left("Would leave")
+        )
+    );
+    let report: Value =
+        serde_json::from_str(&repo.ok(&["migrate", "links", "--dry-run", "--format", "json"]))
+            .unwrap();
+    assert_eq!(
+        report["skipped"],
+        json!([{
+            "path": GAMMA,
+            "project": "other",
+            "kind": "roadmap",
+            "id": "gamma",
+            "field": "phases",
+            "value": "phase-1-g",
+            "reason": "anchored",
+        }])
+    );
+
+    assert_eq!(
+        repo.ok(&["migrate", "links"]),
+        format!(
+            "Rewrote 4 document(s):\n{rewritten}\
+             Raised min_rdm_version in rdm.toml to {floor}\n{}",
+            left("Left")
+        )
+    );
+    assert_eq!(repo.read(GAMMA), gamma);
+    repo.ok(&["commit", "-m", "migrate"]);
+
+    let report: Value =
+        serde_json::from_str(&repo.ok(&["migrate", "links", "--format", "json"])).unwrap();
+    assert_eq!(report["documents"], json!([]));
+    assert_eq!(report["skipped"][0]["value"], "phase-1-g");
     assert_eq!(repo.staged(), Vec::<String>::new());
 }
 

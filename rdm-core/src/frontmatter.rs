@@ -48,7 +48,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::ops::Range;
 
@@ -499,30 +499,69 @@ pub(crate) enum ReferenceStyle {
     Block,
 }
 
+/// Why respelling a [`ReferenceScalar`] in place would change more than it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sharing {
+    /// It defines an anchor, or is an item of a list that does: an alias of
+    /// it elsewhere in the file reads whatever it is written as.
+    Anchored,
+    /// It is an alias, read from the anchor it names; respelling it means
+    /// respelling that anchor.
+    Alias,
+}
+
 /// One scalar of a top-level reference field, as [`reference_scalars`]
 /// finds it in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ReferenceScalar {
     /// The top-level key the scalar is the value of, or an item of.
     pub(crate) field: String,
-    /// The scalar's value, as the reader reads it.
+    /// The scalar's value, as the reader reads it. An alias reads as the
+    /// value its anchor names, or as written (`*name`) when that is not a
+    /// scalar or a list of scalars.
     pub(crate) value: String,
-    /// Where the scalar is written in the text given, quotes included.
+    /// Where the scalar is written in the text given, quotes included and
+    /// any tag or anchor before it not. A block scalar's place is its
+    /// content, from its first line to the line breaks after its last; an
+    /// alias's is the alias.
     pub(crate) at: Range<usize>,
-    /// How it is written.
+    /// How it is written; [`ReferenceStyle::Plain`] for an alias.
     pub(crate) style: ReferenceStyle,
-    /// Whether it defines an anchor or carries a tag.
-    pub(crate) decorated: bool,
+    /// Whether, and how, it shares its value with another place in the
+    /// file.
+    pub(crate) shared: Option<Sharing>,
+}
+
+/// A collection open while [`reference_scalars`] walks the text.
+struct OpenCollection {
+    /// The anchor it defines, or `0`.
+    anchor: usize,
+    /// The values of the scalars directly in it, when it is a list.
+    items: Option<Vec<String>>,
+}
+
+/// The collection open directly in the top-level mapping, while
+/// [`reference_scalars`] walks it.
+struct TopCollection {
+    /// Whether it is a key rather than a value.
+    is_key: bool,
+    /// The key it is the value of, when it is a list.
+    list_of: Option<String>,
+    /// Whether it defines an anchor.
+    anchored: bool,
 }
 
 /// Finds the scalars of the top-level keys in `fields` of `text`, the YAML
 /// between a document's `---` delimiters: the value of a key whose value is
-/// a scalar, and each scalar item directly in a key whose value is a list,
-/// block or flow. A collection nested in such a list, and an alias in it,
-/// are passed over.
+/// a scalar or an alias, and each scalar or alias item directly in a key
+/// whose value is a list, block or flow. A collection nested in such a list
+/// is passed over.
 ///
 /// Each place is a byte range of `text` as it was given, so the scalar can
-/// be respelled in the file without touching a byte around it.
+/// be respelled in the file without touching a byte around it. A scalar
+/// whose value is also read somewhere else — through an anchor on it or on
+/// its list, or because it is an alias — is marked
+/// [`shared`](ReferenceScalar::shared).
 ///
 /// # Errors
 ///
@@ -533,12 +572,13 @@ pub(crate) fn reference_scalars(
 ) -> Result<Vec<ReferenceScalar>, FrontmatterError> {
     let text = adjusted(text);
     let adjusted = text.as_str();
-    let mut open: Vec<StructureStyle> = Vec::new();
+    let mut open: Vec<OpenCollection> = Vec::new();
     // The key of the top-level entry whose value comes next, once read.
     let mut key: Option<String> = None;
-    // Whether the collection open directly in the top-level mapping is a
-    // key, and, when it is a list in `fields`, that field.
-    let mut collection: Option<(bool, Option<String>)> = None;
+    let mut collection: Option<TopCollection> = None;
+    // The values each anchor names: a scalar's value, or the values of the
+    // scalars directly in a list. An anchor on a mapping names none.
+    let mut anchors: HashMap<usize, Vec<String>> = HashMap::new();
     let mut found = Vec::new();
 
     for event in Parser::new_from_str(adjusted) {
@@ -549,38 +589,58 @@ pub(crate) fn reference_scalars(
                 at.map(|at| position_at(text.original, text.original_offset(at))),
             )
         })?;
+        let place = match (span.start.byte_offset(), span.end.byte_offset()) {
+            (Some(start), Some(end)) => {
+                Some(text.original_offset(start)..text.original_offset(end))
+            }
+            _ => None,
+        };
         let depth = open.len();
         match event {
-            Event::MappingStart(style, ..) | Event::SequenceStart(style, ..) if depth == 0 => {
+            Event::MappingStart(_, anchor, _) | Event::SequenceStart(_, anchor, _)
+                if depth == 0 =>
+            {
                 if !matches!(event, Event::MappingStart(..)) {
                     return Ok(Vec::new());
                 }
-                open.push(style);
+                open.push(OpenCollection {
+                    anchor,
+                    items: None,
+                });
             }
             Event::Scalar(..) | Event::Alias(_) if depth == 0 => return Ok(Vec::new()),
-            Event::Scalar(value, style, anchor, tag) if depth == 1 || depth == 2 => {
-                let field = if depth == 1 {
-                    match key.take() {
+            Event::Scalar(value, style, anchor, _) => {
+                let value = value.to_string();
+                if anchor != 0 {
+                    anchors.insert(anchor, vec![value.clone()]);
+                }
+                if let Some(items) = open.last_mut().and_then(|open| open.items.as_mut()) {
+                    items.push(value.clone());
+                }
+                let (field, list_anchored) = match depth {
+                    1 => match key.take() {
                         None => {
-                            key = Some(value.to_string());
+                            key = Some(value);
                             continue;
                         }
-                        Some(field) => field,
-                    }
-                } else {
-                    match &collection {
-                        Some((false, Some(field))) => field.clone(),
+                        Some(field) => (field, false),
+                    },
+                    2 => match &collection {
+                        Some(TopCollection {
+                            is_key: false,
+                            list_of: Some(field),
+                            anchored,
+                        }) => (field.clone(), *anchored),
                         _ => continue,
-                    }
+                    },
+                    _ => continue,
                 };
                 if !fields.contains(&field.as_str()) {
                     continue;
                 }
-                let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset())
-                else {
+                let Some(at) = place else {
                     continue;
                 };
-                let at = text.original_offset(start)..text.original_offset(end);
                 let source = &text.original[at.clone()];
                 let style = match style {
                     ScalarStyle::Literal | ScalarStyle::Folded => ReferenceStyle::Block,
@@ -590,36 +650,82 @@ pub(crate) fn reference_scalars(
                 };
                 found.push(ReferenceScalar {
                     field,
-                    value: value.to_string(),
+                    value,
                     at,
                     style,
-                    decorated: anchor != 0 || tag.is_some(),
+                    shared: (list_anchored || anchor != 0).then_some(Sharing::Anchored),
                 });
             }
-            Event::Alias(_) if depth == 1 => {
-                // An aliased key reads as no field; an aliased value ends
-                // the entry.
-                key = match key {
-                    None => Some(String::new()),
-                    Some(_) => None,
+            Event::Alias(id) => {
+                let values = anchors.get(&id).cloned();
+                if let Some(items) = open.last_mut().and_then(|open| open.items.as_mut()) {
+                    items.extend(values.iter().flatten().cloned());
+                }
+                let field = match depth {
+                    1 => match key.take() {
+                        // An aliased key reads as no field.
+                        None => {
+                            key = Some(String::new());
+                            continue;
+                        }
+                        Some(field) => field,
+                    },
+                    2 => match &collection {
+                        Some(TopCollection {
+                            is_key: false,
+                            list_of: Some(field),
+                            ..
+                        }) => field.clone(),
+                        _ => continue,
+                    },
+                    _ => continue,
                 };
+                if !fields.contains(&field.as_str()) {
+                    continue;
+                }
+                let Some(at) = place else {
+                    continue;
+                };
+                let values = values.unwrap_or_else(|| vec![text.original[at.clone()].to_string()]);
+                for value in values {
+                    found.push(ReferenceScalar {
+                        field: field.clone(),
+                        value,
+                        at: at.clone(),
+                        style: ReferenceStyle::Plain,
+                        shared: Some(Sharing::Alias),
+                    });
+                }
             }
-            Event::MappingStart(style, ..) | Event::SequenceStart(style, ..) => {
+            Event::MappingStart(_, anchor, _) | Event::SequenceStart(_, anchor, _) => {
+                let is_list = matches!(event, Event::SequenceStart(..));
                 if depth == 1 {
                     let is_key = key.is_none();
-                    let list_field = match (&event, key.take()) {
-                        (Event::SequenceStart(..), Some(field)) => Some(field),
+                    let list_of = match (is_list, key.take()) {
+                        (true, Some(field)) => Some(field),
                         _ => None,
                     };
-                    collection = Some((is_key, list_field));
+                    collection = Some(TopCollection {
+                        is_key,
+                        list_of,
+                        anchored: anchor != 0,
+                    });
                 }
-                open.push(style);
+                open.push(OpenCollection {
+                    anchor,
+                    items: is_list.then(Vec::new),
+                });
             }
             Event::MappingEnd | Event::SequenceEnd => {
-                open.pop();
+                if let Some(closed) = open.pop()
+                    && closed.anchor != 0
+                    && let Some(items) = closed.items
+                {
+                    anchors.insert(closed.anchor, items);
+                }
                 if open.len() == 1
-                    && let Some((is_key, _)) = collection.take()
-                    && is_key
+                    && let Some(closed) = collection.take()
+                    && closed.is_key
                 {
                     key = Some(String::new());
                 }
@@ -1248,12 +1354,12 @@ mod tests {
 
     // -- reference scalars --
 
-    /// Each scalar `reference_scalars` finds in `yaml` for `fields`, as
-    /// (field, value, source text, style, decorated).
-    fn references(
-        yaml: &str,
-        fields: &[&str],
-    ) -> Vec<(String, String, String, ReferenceStyle, bool)> {
+    /// One scalar as [`references`] reports it: (field, value, source text,
+    /// style, shared).
+    type Found = (String, String, String, ReferenceStyle, Option<Sharing>);
+
+    /// Each scalar `reference_scalars` finds in `yaml` for `fields`.
+    fn references(yaml: &str, fields: &[&str]) -> Vec<Found> {
         reference_scalars(yaml, fields)
             .unwrap()
             .into_iter()
@@ -1263,19 +1369,19 @@ mod tests {
                     found.value,
                     yaml[found.at].to_string(),
                     found.style,
-                    found.decorated,
+                    found.shared,
                 )
             })
             .collect()
     }
 
-    fn plain(field: &str, value: &str) -> (String, String, String, ReferenceStyle, bool) {
+    fn plain(field: &str, value: &str) -> Found {
         (
             field.into(),
             value.into(),
             value.into(),
             ReferenceStyle::Plain,
-            false,
+            None,
         )
     }
 
@@ -1300,14 +1406,14 @@ mod tests {
                     "gamma".into(),
                     "'gamma'".into(),
                     ReferenceStyle::SingleQuoted,
-                    false
+                    None
                 ),
                 (
                     "dependencies".into(),
                     "delta".into(),
                     "\"delta\"".into(),
                     ReferenceStyle::DoubleQuoted,
-                    false
+                    None
                 ),
             ]
         );
@@ -1325,27 +1431,107 @@ mod tests {
                     "plan/q".into(),
                     "'plan/q'".into(),
                     ReferenceStyle::SingleQuoted,
-                    false
+                    None
                 ),
             ]
         );
     }
 
     #[test]
-    fn reference_scalars_flags_anchors_tags_and_block_scalars_and_skips_aliases() {
-        let yaml = "phases:\n- &first a\n- !!str b\n- *first\n- |\n  c\n- [d]\n- e\n";
-        let found = references(yaml, &["phases"]);
-        let flags: Vec<_> = found
-            .iter()
-            .map(|(_, value, _, style, decorated)| (value.as_str(), *style, *decorated))
-            .collect();
+    fn reference_scalars_flags_anchors_and_aliases_and_reads_tags_and_block_scalars() {
+        let yaml = "phases:\n- &first a\n- !!str b\n- *first\n- |-\n  c\n- [d]\n- e\n- !!str 'f'\n";
         assert_eq!(
-            flags,
+            references(yaml, &["phases"]),
             vec![
-                ("a", ReferenceStyle::Plain, true),
-                ("b", ReferenceStyle::Plain, true),
-                ("c\n", ReferenceStyle::Block, false),
-                ("e", ReferenceStyle::Plain, false),
+                (
+                    "phases".into(),
+                    "a".into(),
+                    "a".into(),
+                    ReferenceStyle::Plain,
+                    Some(Sharing::Anchored)
+                ),
+                // A tag is not part of the scalar's place, so respelling the
+                // scalar keeps it.
+                plain("phases", "b"),
+                // An alias reads as the value its anchor names.
+                (
+                    "phases".into(),
+                    "a".into(),
+                    "*first".into(),
+                    ReferenceStyle::Plain,
+                    Some(Sharing::Alias)
+                ),
+                (
+                    "phases".into(),
+                    "c".into(),
+                    "c\n".into(),
+                    ReferenceStyle::Block,
+                    None
+                ),
+                plain("phases", "e"),
+                (
+                    "phases".into(),
+                    "f".into(),
+                    "'f'".into(),
+                    ReferenceStyle::SingleQuoted,
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_flags_every_item_of_an_anchored_list_and_each_alias_of_it() {
+        // Respelling `phases` in place would change `x_mirror` and
+        // `dependencies` through the aliases, so every item is anchored and
+        // the aliased field is reported as the alias it is.
+        let yaml = "phases: &ps\n- phase-1-a\n- phase-2-b\nx_mirror: *ps\ndependencies: *ps\n";
+        let shared = |value: &str, source: &str, sharing| -> Found {
+            (
+                if sharing == Sharing::Anchored {
+                    "phases"
+                } else {
+                    "dependencies"
+                }
+                .into(),
+                value.into(),
+                source.into(),
+                ReferenceStyle::Plain,
+                Some(sharing),
+            )
+        };
+        assert_eq!(
+            references(yaml, &["phases", "dependencies"]),
+            vec![
+                shared("phase-1-a", "phase-1-a", Sharing::Anchored),
+                shared("phase-2-b", "phase-2-b", Sharing::Anchored),
+                shared("phase-1-a", "*ps", Sharing::Alias),
+                shared("phase-2-b", "*ps", Sharing::Alias),
+            ]
+        );
+    }
+
+    #[test]
+    fn reference_scalars_reads_a_field_aliasing_a_scalar_anchored_elsewhere() {
+        let yaml = "x_deps: &d beta\nimplements: &i plan/p\ndependencies:\n- *d\n- gamma\n";
+        assert_eq!(
+            references(yaml, &["implements", "dependencies"]),
+            vec![
+                (
+                    "implements".into(),
+                    "plan/p".into(),
+                    "plan/p".into(),
+                    ReferenceStyle::Plain,
+                    Some(Sharing::Anchored)
+                ),
+                (
+                    "dependencies".into(),
+                    "beta".into(),
+                    "*d".into(),
+                    ReferenceStyle::Plain,
+                    Some(Sharing::Alias)
+                ),
+                plain("dependencies", "gamma"),
             ]
         );
     }

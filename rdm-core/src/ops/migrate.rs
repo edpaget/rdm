@@ -9,10 +9,17 @@
 //! The migration is surgical. Each bare entry is respelled where it is
 //! written in the file, and nothing else is: key order, the quoting of
 //! other values, comments, keys rdm does not know, line endings and the
-//! body all stay byte for byte as they were. The new spelling is the one
-//! rdm writes those fields in, so an entry no link can spell, and an entry
-//! already written as an `rdm:` link, are left alone — which is also why a
-//! second run finds nothing to do.
+//! body all stay byte for byte as they were. A tag on an entry stays, and
+//! a block scalar keeps its indicator and indentation. The new spelling is
+//! the one rdm writes those fields in, so an entry no link can spell, and
+//! an entry already written as an `rdm:` link, are left alone — which is
+//! also why a second run finds nothing to do.
+//!
+//! A bare entry whose value is read in more than one place is left as
+//! written and reported instead ([`LinkMigration::skipped`]): one that
+//! defines a YAML anchor or is an item of a list that does, and one that is
+//! an alias. Respelling it in place would change every other value read
+//! through the anchor, keys rdm does not know included.
 
 use std::ops::Range;
 
@@ -20,7 +27,7 @@ use semver::Version;
 
 use crate::document::Document;
 use crate::error::Result;
-use crate::frontmatter::{ReferenceScalar, ReferenceStyle};
+use crate::frontmatter::{ReferenceScalar, ReferenceStyle, Sharing};
 use crate::model::{Plan, Review, ReviewTarget, Roadmap};
 use crate::store::{DirEntryKind, RelPath, Store};
 
@@ -61,14 +68,65 @@ pub struct MigratedDocument {
     pub fields: Vec<&'static str>,
 }
 
+/// Why a link migration leaves a bare reference as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipReason {
+    /// The entry defines a YAML anchor, or is an item of a list that does:
+    /// respelling it would change every alias of it too.
+    Anchored,
+    /// The entry is a YAML alias: its value is written at the anchor, where
+    /// respelling it would change every other alias of it too.
+    Alias,
+    /// The entry is a block scalar written over more than one line.
+    MultiLineBlock,
+}
+
+impl SkipReason {
+    /// The reason's name: `anchored`, `alias` or `multi-line-block`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkipReason::Anchored => "anchored",
+            SkipReason::Alias => "alias",
+            SkipReason::MultiLineBlock => "multi-line-block",
+        }
+    }
+}
+
+/// One bare reference a link migration leaves as written, to be respelled
+/// by hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedReference {
+    /// The document's path in the plan repo.
+    pub path: RelPath,
+    /// The project the document belongs to.
+    pub project: String,
+    /// What kind of document it is.
+    pub kind: MigratedKind,
+    /// The roadmap slug, plan slug or review id.
+    pub id: String,
+    /// The reference field the entry is in.
+    pub field: &'static str,
+    /// The entry's bare value, as read.
+    pub value: String,
+    /// Why it is left.
+    pub reason: SkipReason,
+}
+
 /// What a link migration changes: the documents it respells and the
-/// `min_rdm_version` it raises `rdm.toml` to.
+/// `min_rdm_version` it raises `rdm.toml` to — and the bare references it
+/// leaves for a hand edit.
 #[derive(Debug, Clone)]
 pub struct LinkMigration {
     /// Every document respelled, projects in name order and, within a
     /// project, roadmaps, archived roadmaps, plans and reviews, each in
     /// name order.
     pub documents: Vec<MigratedDocument>,
+    /// Every bare reference left as written because respelling it in place
+    /// is not safe, in the order of [`documents`](Self::documents) and,
+    /// within a document, in file order. A document may have entries here
+    /// and none respelled. They change nothing, so a second run reports
+    /// them again.
+    pub skipped: Vec<SkippedReference>,
     /// The `min_rdm_version` `rdm.toml` is raised to, when it is raised: a
     /// roadmap is respelled and the declared value is lower than the first
     /// release that reads link-spelled roadmaps.
@@ -80,7 +138,8 @@ pub struct LinkMigration {
 }
 
 impl LinkMigration {
-    /// Whether the migration changes nothing.
+    /// Whether the migration changes nothing. A migration that only
+    /// [skips](Self::skipped) references changes nothing.
     pub fn is_empty(&self) -> bool {
         self.documents.is_empty() && self.config.is_none()
     }
@@ -103,6 +162,7 @@ impl LinkMigration {
 pub fn plan_link_migration(store: &impl Store) -> Result<LinkMigration> {
     let mut documents = Vec::new();
     let mut texts = Vec::new();
+    let mut skipped = Vec::new();
     for project in crate::ops::project::list_projects(store)? {
         let mut found = Vec::new();
         for slug in dirs(store, &crate::paths::roadmaps_dir(&project))? {
@@ -133,13 +193,28 @@ pub fn plan_link_migration(store: &impl Store) -> Result<LinkMigration> {
         }
         for (path, kind, id) in found {
             let content = store.read(&path)?;
-            if let Some((text, fields)) = respelled(&path, kind, &content)? {
+            let respelling = respelled(&path, kind, &content)?;
+            skipped.extend(
+                respelling
+                    .skipped
+                    .into_iter()
+                    .map(|(field, value, reason)| SkippedReference {
+                        path: path.clone(),
+                        project: project.clone(),
+                        kind,
+                        id: id.clone(),
+                        field,
+                        value,
+                        reason,
+                    }),
+            );
+            if let Some(text) = respelling.text {
                 documents.push(MigratedDocument {
                     path,
                     project: project.clone(),
                     kind,
                     id,
-                    fields,
+                    fields: respelling.fields,
                 });
                 texts.push(text);
             }
@@ -155,6 +230,7 @@ pub fn plan_link_migration(store: &impl Store) -> Result<LinkMigration> {
     };
     Ok(LinkMigration {
         documents,
+        skipped,
         min_rdm_version: config
             .as_ref()
             .map(|_| crate::config::links_min_rdm_version()),
@@ -169,7 +245,8 @@ pub fn plan_link_migration(store: &impl Store) -> Result<LinkMigration> {
 /// `store`, and returns what it changed.
 ///
 /// Only the reference entries change; see the [module docs](self). A repo
-/// with nothing to respell stages nothing.
+/// with nothing to respell stages nothing. The references left as written
+/// are reported in [`LinkMigration::skipped`], not staged.
 ///
 /// # Errors
 ///
@@ -213,15 +290,21 @@ fn entries(store: &impl Store, dir: &RelPath, kind: DirEntryKind) -> Result<Vec<
     Ok(names)
 }
 
+/// What respelling one document comes to.
+struct Respelling {
+    /// The document's new text, when anything in it is respelled.
+    text: Option<String>,
+    /// The fields respelled, in file order.
+    fields: Vec<&'static str>,
+    /// The bare entries left as written.
+    skipped: Vec<Skip>,
+}
+
 /// `content`, the document of `kind` at `path`, with its bare reference
-/// entries respelled, and the fields that changed — or `None` when none
-/// did.
-fn respelled(
-    path: &RelPath,
-    kind: MigratedKind,
-    content: &str,
-) -> Result<Option<(String, Vec<&'static str>)>> {
-    let replacements = match kind {
+/// entries respelled, the fields that changed, and the bare entries left as
+/// written.
+fn respelled(path: &RelPath, kind: MigratedKind, content: &str) -> Result<Respelling> {
+    let (replacements, skipped) = match kind {
         MigratedKind::Roadmap => {
             let doc: Document<Roadmap> = crate::io::parse_stored(path, content)?;
             let roadmap = doc.frontmatter.roadmap;
@@ -253,20 +336,24 @@ fn respelled(
             })?
         }
     };
-    if replacements.is_empty() {
-        return Ok(None);
-    }
     let mut fields: Vec<&'static str> = Vec::new();
     for (_, _, field) in &replacements {
         if !fields.contains(field) {
             fields.push(field);
         }
     }
-    let mut text = content.to_string();
-    for (at, with, _) in replacements.into_iter().rev() {
-        text.replace_range(at, &with);
-    }
-    Ok(Some((text, fields)))
+    let text = (!replacements.is_empty()).then(|| {
+        let mut text = content.to_string();
+        for (at, with, _) in replacements.into_iter().rev() {
+            text.replace_range(at, &with);
+        }
+        text
+    });
+    Ok(Respelling {
+        text,
+        fields,
+        skipped,
+    })
 }
 
 /// The `rdm:` link rdm writes for `target`.
@@ -274,28 +361,36 @@ fn link(target: &ReviewTarget) -> String {
     format!("rdm:{}", target.label())
 }
 
+/// A respelling of one entry: the bytes to replace, the text replacing
+/// them, and the field.
+type Replacement = (Range<usize>, String, &'static str);
+
+/// A bare entry left as written: its field, its value and why.
+type Skip = (&'static str, String, SkipReason);
+
 /// The respellings of the bare entries of `fields` in `content`, in file
-/// order: the bytes to replace, the text replacing them, and the field.
+/// order, and the bare entries left as written, with why.
+///
 /// `respell` gives the value an entry is written as; an entry it gives back
 /// unchanged, or no value for, stays as it is, as does every entry already
-/// written as an `rdm:` link and every entry with an anchor, a tag or a
-/// block style.
+/// written as an `rdm:` link. A bare entry whose value is
+/// [shared](crate::frontmatter::Sharing) with another place in the file,
+/// or a block scalar over more than one line, is left as written and
+/// reported.
 fn replacements(
     path: &RelPath,
     content: &str,
     fields: &[&'static str],
     respell: impl Fn(&ReferenceScalar) -> Option<String>,
-) -> Result<Vec<(Range<usize>, String, &'static str)>> {
+) -> Result<(Vec<Replacement>, Vec<Skip>)> {
     let (yaml, _) = crate::markdown::split_frontmatter(content)?;
     let offset = yaml.as_ptr().addr() - content.as_ptr().addr();
     let found = crate::frontmatter::reference_scalars(yaml, fields)
         .map_err(|err| crate::error::Error::FrontmatterParse(err.in_document(path.as_str())))?;
     let mut out = Vec::new();
+    let mut skipped = Vec::new();
     for scalar in found {
-        if scalar.decorated
-            || scalar.style == ReferenceStyle::Block
-            || scalar.value.starts_with("rdm:")
-        {
+        if scalar.value.starts_with("rdm:") {
             continue;
         }
         let Some(value) = respell(&scalar) else {
@@ -307,16 +402,37 @@ fn replacements(
         let Some(&field) = fields.iter().find(|f| **f == scalar.field) else {
             continue;
         };
+        let skip = match scalar.shared {
+            Some(Sharing::Anchored) => Some(SkipReason::Anchored),
+            Some(Sharing::Alias) => Some(SkipReason::Alias),
+            None => None,
+        };
+        if let Some(reason) = skip {
+            skipped.push((field, scalar.value, reason));
+            continue;
+        }
+        let written = if scalar.style == ReferenceStyle::Block {
+            match block_spelled(&yaml[scalar.at.clone()], &scalar.value, &value) {
+                Some(written) => written,
+                None => {
+                    skipped.push((field, scalar.value, SkipReason::MultiLineBlock));
+                    continue;
+                }
+            }
+        } else {
+            spelled(&value, scalar.style)
+        };
         let at = scalar.at.start + offset..scalar.at.end + offset;
-        out.push((at, spelled(&value, scalar.style), field));
+        out.push((at, written, field));
     }
-    Ok(out)
+    Ok((out, skipped))
 }
 
-/// `value` written in `style`, or double-quoted when it cannot be written
-/// bare.
+/// `value` written in `style`, a flow style, or double-quoted when it
+/// cannot be written plain.
 fn spelled(value: &str, style: ReferenceStyle) -> String {
     let plain_safe = !value.is_empty()
+        && !value.ends_with(':')
         && value
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '/' | ':' | '-'));
@@ -325,6 +441,27 @@ fn spelled(value: &str, style: ReferenceStyle) -> String {
         ReferenceStyle::SingleQuoted => format!("'{}'", value.replace('\'', "''")),
         _ => format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")),
     }
+}
+
+/// The content of a block scalar written as `source` — its one line and the
+/// line breaks after it — with the line respelled so that it reads `new`
+/// where it read `old`; `None` when the block is not one line, or `new`
+/// cannot be that line.
+fn block_spelled(source: &str, old: &str, new: &str) -> Option<String> {
+    let line = old.trim_end_matches('\n');
+    let breaks = &old[line.len()..];
+    let new_line = new.strip_suffix(breaks)?;
+    let rest = source.strip_prefix(line)?;
+    let one_line = !line.is_empty()
+        && !line.contains('\n')
+        && rest
+            .chars()
+            .all(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n'));
+    let fits = !new_line.is_empty()
+        && !new_line.contains(['\n', '\r'])
+        && !new_line.starts_with([' ', '\t'])
+        && !new_line.ends_with([' ', '\t']);
+    (one_line && fits).then(|| format!("{new_line}{rest}"))
 }
 
 #[cfg(test)]
@@ -564,6 +701,23 @@ Review summary.
         );
     }
 
+    /// Each reference `migration` left as written, as (path, field, value,
+    /// reason).
+    fn skipped(migration: &LinkMigration) -> Vec<(&str, &str, &str, SkipReason)> {
+        migration
+            .skipped
+            .iter()
+            .map(|skip| {
+                (
+                    skip.path.as_str(),
+                    skip.field,
+                    skip.value.as_str(),
+                    skip.reason,
+                )
+            })
+            .collect()
+    }
+
     #[test]
     fn unspellable_and_verbatim_entries_are_left_and_a_second_run_changes_nothing() {
         let roadmap = "---
@@ -580,6 +734,9 @@ phases:
 - |-
   phase-3-c
 - phase-4-d
+- !!str 'phase-5-e'
+- >-
+  phase-6-f
 dependencies:
 - rdm:fbm/phase/a/b
 ---
@@ -588,16 +745,170 @@ dependencies:
         let first = migrate_links(&mut store).unwrap();
         assert_eq!(first.documents.len(), 1);
         let respelled = read(&store, ROADMAP);
+        // A tag and a block scalar's indicator stay; only the value changes.
         assert_eq!(
             respelled,
-            roadmap.replace("- phase-4-d", "- rdm:phase/alpha/phase-4-d")
+            roadmap
+                .replace("- !!str phase-2-b", "- !!str rdm:phase/alpha/phase-2-b")
+                .replace("  phase-3-c", "  rdm:phase/alpha/phase-3-c")
+                .replace("- phase-4-d", "- rdm:phase/alpha/phase-4-d")
+                .replace("'phase-5-e'", "'rdm:phase/alpha/phase-5-e'")
+                .replace("  phase-6-f", "  rdm:phase/alpha/phase-6-f")
         );
+        let read_back = Document::<Roadmap>::parse(&respelled).unwrap();
+        assert_eq!(
+            read_back.frontmatter.phases,
+            [
+                "a/b",
+                "",
+                "rdm:phase/other/x",
+                "rdm:x",
+                "phase-1-a",
+                "phase-2-b",
+                "phase-3-c",
+                "phase-4-d",
+                "phase-5-e",
+                "phase-6-f"
+            ]
+        );
+        // The anchored entry is left, and said so.
+        let anchored = vec![(ROADMAP, "phases", "phase-1-a", SkipReason::Anchored)];
+        assert_eq!(skipped(&first), anchored);
         store.commit().unwrap();
 
         let second = migrate_links(&mut store).unwrap();
         assert!(second.is_empty());
         assert!(nothing_staged(&mut store));
         assert_eq!(read(&store, ROADMAP), respelled);
+        assert_eq!(skipped(&second), anchored);
+    }
+
+    #[test]
+    fn an_anchored_list_and_every_alias_of_it_are_left_as_written_and_reported() {
+        // Respelling `phases` in place would change `x_mirror` and
+        // `dependencies` through the aliases.
+        let aliased = "---
+project: p
+roadmap: alpha
+title: A
+phases: &ps
+- phase-1-a
+x_mirror: *ps
+dependencies: *ps
+---
+";
+        // The anchored list is left; a reference field aliasing nothing is
+        // still respelled.
+        let anchored = "---
+project: p
+roadmap: old
+title: O
+phases: &ps
+- phase-1-a
+x_mirror: *ps
+dependencies:
+- beta
+---
+";
+        let plan = BARE_PLAN.replace(
+            "implements: phase/alpha/phase-1-a",
+            "x_target: &t phase/alpha/phase-1-a\nimplements: *t",
+        );
+        let mut store = MemoryStore::with_contents(vec![
+            (ROADMAP, aliased),
+            (ARCHIVED, anchored),
+            (PLAN, plan.as_str()),
+        ]);
+        let migration = migrate_links(&mut store).unwrap();
+
+        assert_eq!(read(&store, ROADMAP), aliased);
+        assert_eq!(
+            read(&store, ARCHIVED),
+            anchored.replace("- beta", "- rdm:roadmap/beta")
+        );
+        assert_eq!(
+            read(&store, PLAN),
+            plan.replace("'plan/p0'", "'rdm:plan/p0'")
+        );
+        let documents: Vec<_> = migration
+            .documents
+            .iter()
+            .map(|doc| (doc.path.as_str(), doc.fields.clone()))
+            .collect();
+        assert_eq!(
+            documents,
+            vec![(ARCHIVED, vec!["dependencies"]), (PLAN, vec!["supersedes"])]
+        );
+        let report: Vec<_> = migration
+            .skipped
+            .iter()
+            .map(|skip| (skip.project.as_str(), skip.kind, skip.id.as_str()))
+            .collect();
+        assert_eq!(
+            report,
+            vec![
+                ("p", MigratedKind::Roadmap, "alpha"),
+                ("p", MigratedKind::Roadmap, "alpha"),
+                ("p", MigratedKind::Roadmap, "old"),
+                ("p", MigratedKind::Plan, "p1"),
+            ]
+        );
+        assert_eq!(
+            skipped(&migration),
+            vec![
+                (ROADMAP, "phases", "phase-1-a", SkipReason::Anchored),
+                (ROADMAP, "dependencies", "phase-1-a", SkipReason::Alias),
+                (ARCHIVED, "phases", "phase-1-a", SkipReason::Anchored),
+                (
+                    PLAN,
+                    "implements",
+                    "phase/alpha/phase-1-a",
+                    SkipReason::Alias
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn spelled_quotes_a_value_its_style_cannot_hold() {
+        // (original style, new value, expected spelling)
+        let cases = [
+            // A plain original whose new value is not plain-safe is
+            // double-quoted.
+            (
+                ReferenceStyle::Plain,
+                "rdm:phase/alpha/a b#c",
+                "\"rdm:phase/alpha/a b#c\"",
+            ),
+            (
+                ReferenceStyle::Plain,
+                "rdm:roadmap/x:",
+                "\"rdm:roadmap/x:\"",
+            ),
+            // A double-quoted original escapes `"` and `\`.
+            (
+                ReferenceStyle::DoubleQuoted,
+                "rdm:x\"y\\z",
+                "\"rdm:x\\\"y\\\\z\"",
+            ),
+            // A single-quoted original doubles `'`.
+            (ReferenceStyle::SingleQuoted, "rdm:it's", "'rdm:it''s'"),
+            // A plain-safe value stays plain.
+            (
+                ReferenceStyle::Plain,
+                "rdm:phase/alpha/phase-1-a",
+                "rdm:phase/alpha/phase-1-a",
+            ),
+        ];
+        for (style, value, expected) in cases {
+            let written = spelled(value, style);
+            assert_eq!(written, expected, "{value} in {style:?}");
+            let doc = Document::<Roadmap>::parse(&format!(
+                "---\nproject: p\nroadmap: alpha\ntitle: {written}\nphases: []\n---\n"
+            ))
+            .unwrap();
+            assert_eq!(doc.frontmatter.title, value, "{written}");
+        }
     }
 
     #[test]

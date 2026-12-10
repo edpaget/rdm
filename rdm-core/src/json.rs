@@ -2381,6 +2381,28 @@ pub struct MigrateLinksJson {
     /// The `min_rdm_version` `rdm.toml` is raised to, or `null` when it is
     /// not raised.
     pub min_rdm_version: Option<String>,
+    /// Every bare reference left as written, to be respelled by hand; empty
+    /// when there is none.
+    pub skipped: Vec<SkippedReferenceJson>,
+}
+
+/// One bare reference `rdm migrate links` leaves as written.
+#[derive(Debug, Clone, Serialize)]
+pub struct SkippedReferenceJson {
+    /// The document's path in the plan repo.
+    pub path: String,
+    /// The project it belongs to.
+    pub project: String,
+    /// `roadmap`, `plan` or `review`.
+    pub kind: &'static str,
+    /// The roadmap slug, plan slug or review id.
+    pub id: String,
+    /// The reference field the entry is in.
+    pub field: &'static str,
+    /// The entry's bare value, as read.
+    pub value: String,
+    /// Why it is left: `anchored`, `alias` or `multi-line-block`.
+    pub reason: &'static str,
 }
 
 /// One document `rdm migrate links` respells.
@@ -2415,6 +2437,19 @@ impl MigrateLinksJson {
                 })
                 .collect(),
             min_rdm_version: migration.min_rdm_version.as_ref().map(|v| v.to_string()),
+            skipped: migration
+                .skipped
+                .iter()
+                .map(|skip| SkippedReferenceJson {
+                    path: skip.path.as_str().to_string(),
+                    project: skip.project.clone(),
+                    kind: skip.kind.as_str(),
+                    id: skip.id.clone(),
+                    field: skip.field,
+                    value: skip.value.clone(),
+                    reason: skip.reason.as_str(),
+                })
+                .collect(),
         }
     }
 }

@@ -521,8 +521,11 @@ pub(crate) enum MigrateCommand {
     /// entries change: key order, quoting, comments, unknown keys and
     /// bodies are kept byte for byte. Entries no link can spell, and entries
     /// already written as links, are left as they are, so a second run
-    /// stages nothing. Respelling a roadmap raises `min_rdm_version` in
-    /// `rdm.toml` like any roadmap write.
+    /// stages nothing. A bare entry that is anchored (or in an anchored
+    /// list) or is an alias is left as written and listed, to respell by
+    /// hand, since respelling it would change its aliases too. Respelling a
+    /// roadmap raises `min_rdm_version` in `rdm.toml` like any roadmap
+    /// write.
     Links {
         /// Report the documents that would change, staging nothing.
         #[arg(long)]

@@ -463,7 +463,10 @@ independently revertible. The operator has committed to the whole sequence
    `dependencies` are written as links, and `rdm migrate links` respells a
    whole repo's bare roadmap `phases`/`dependencies`, plan
    `implements`/`supersedes` and review `implements` in one changeset,
-   touching only those values. Carved out: the review `target`, still a
+   touching only those values. A bare entry shared through a YAML anchor
+   (anchored, in an anchored list, or an alias) is left as written and
+   reported for a hand edit, since respelling it would change its aliases.
+   Carved out: the review `target`, still a
    mapping with no string spelling (spike finding 7, "Declared reference
    fields do not cover reviews"); a review comment's `document`, nested in
    the `comments` list that flat top-level declarations do not reach (the
