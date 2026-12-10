@@ -946,7 +946,15 @@ impl DeclaredKeys for Plan {
 }
 
 /// Frontmatter for a roadmap file.
+///
+/// On disk, each `phases` entry is written as an `rdm:phase/<roadmap>/<stem>`
+/// link and each `dependencies` entry as an `rdm:roadmap/<slug>` link. Bare
+/// stems and slugs are still read, in any mix with links. In memory both
+/// lists always hold bare stems and slugs; an `rdm:` entry that does not
+/// name a phase of this roadmap (or, in `dependencies`, a roadmap) is kept
+/// verbatim, exactly as written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "RoadmapRepr", into = "RoadmapRepr")]
 pub struct Roadmap {
     /// Project this roadmap belongs to.
     pub project: String,
@@ -957,14 +965,118 @@ pub struct Roadmap {
     /// Ordered list of phase file stems.
     pub phases: Vec<String>,
     /// Roadmap slugs that must complete before this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dependencies: Option<Vec<String>>,
     /// Optional priority level for the roadmap.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<Priority>,
     /// Optional tags for categorization.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+}
+
+/// [`Roadmap`] as its frontmatter is spelled on disk: `phases` and
+/// `dependencies` entries as written, link or bare.
+#[derive(Serialize, Deserialize)]
+struct RoadmapRepr {
+    project: String,
+    roadmap: String,
+    title: String,
+    phases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dependencies: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priority: Option<Priority>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<String>>,
+}
+
+/// The bare stem a `phases` entry of roadmap `roadmap` names; an entry that
+/// is not a link to one of this roadmap's phases is returned unchanged.
+fn phase_entry_from_disk(roadmap: &str, entry: String) -> String {
+    if !entry.starts_with("rdm:") {
+        return entry;
+    }
+    match crate::link::parse(&entry) {
+        Ok(crate::link::Link::Item(ReviewTarget::Phase { roadmap: r, stem })) if r == roadmap => {
+            stem
+        }
+        _ => entry,
+    }
+}
+
+/// The bare slug a `dependencies` entry names; an entry that is not a
+/// roadmap link is returned unchanged.
+fn dependency_entry_from_disk(entry: String) -> String {
+    if !entry.starts_with("rdm:") {
+        return entry;
+    }
+    match crate::link::parse(&entry) {
+        Ok(crate::link::Link::Item(ReviewTarget::Roadmap { roadmap })) => roadmap,
+        _ => entry,
+    }
+}
+
+/// The on-disk spelling of an in-memory entry: `link` when reading it back
+/// yields `entry` again, otherwise `entry` itself (an `rdm:` entry kept
+/// verbatim, or one no link can spell).
+fn entry_to_disk(entry: String, link: String, read_back: impl Fn(String) -> String) -> String {
+    if entry.starts_with("rdm:") || read_back(link.clone()) != entry {
+        entry
+    } else {
+        link
+    }
+}
+
+impl From<RoadmapRepr> for Roadmap {
+    fn from(repr: RoadmapRepr) -> Self {
+        let roadmap = repr.roadmap;
+        let phases = repr
+            .phases
+            .into_iter()
+            .map(|entry| phase_entry_from_disk(&roadmap, entry))
+            .collect();
+        let dependencies = repr
+            .dependencies
+            .map(|deps| deps.into_iter().map(dependency_entry_from_disk).collect());
+        Roadmap {
+            project: repr.project,
+            roadmap,
+            title: repr.title,
+            phases,
+            dependencies,
+            priority: repr.priority,
+            tags: repr.tags,
+        }
+    }
+}
+
+impl From<Roadmap> for RoadmapRepr {
+    fn from(doc: Roadmap) -> Self {
+        let roadmap = doc.roadmap;
+        let phases = doc
+            .phases
+            .into_iter()
+            .map(|entry| {
+                let link = format!("rdm:phase/{roadmap}/{entry}");
+                entry_to_disk(entry, link, |l| phase_entry_from_disk(&roadmap, l))
+            })
+            .collect();
+        let dependencies = doc.dependencies.map(|deps| {
+            deps.into_iter()
+                .map(|entry| {
+                    let link = format!("rdm:roadmap/{entry}");
+                    entry_to_disk(entry, link, dependency_entry_from_disk)
+                })
+                .collect()
+        });
+        RoadmapRepr {
+            project: doc.project,
+            roadmap,
+            title: doc.title,
+            phases,
+            dependencies,
+            priority: doc.priority,
+            tags: doc.tags,
+        }
+    }
 }
 
 impl DeclaredKeys for Roadmap {
@@ -3656,6 +3768,131 @@ phases:
         };
         let yaml = crate::frontmatter::to_string(&roadmap).unwrap();
         assert!(!yaml.contains("priority"));
+    }
+
+    fn roadmap_yaml(phases: &[&str], deps: &[&str]) -> String {
+        let list = |items: &[&str]| items.iter().map(|i| format!("- {i}\n")).collect::<String>();
+        format!(
+            "project: fbm\nroadmap: alpha\ntitle: Alpha\nphases:\n{}dependencies:\n{}",
+            list(phases),
+            list(deps)
+        )
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn roadmap_writes_phases_and_dependencies_as_links() {
+        let roadmap = Roadmap {
+            project: "fbm".to_string(),
+            roadmap: "alpha".to_string(),
+            title: "Alpha".to_string(),
+            phases: strings(&["phase-1-a", "phase-2-b"]),
+            dependencies: Some(strings(&["beta"])),
+            priority: None,
+            tags: None,
+        };
+        let yaml = crate::frontmatter::to_string(&roadmap).unwrap();
+        assert_eq!(
+            yaml,
+            roadmap_yaml(
+                &["rdm:phase/alpha/phase-1-a", "rdm:phase/alpha/phase-2-b"],
+                &["rdm:roadmap/beta"]
+            )
+        );
+    }
+
+    #[test]
+    fn roadmap_reads_bare_link_and_mixed_entries_as_the_same_stems_in_order() {
+        let expected_phases = strings(&["phase-1-a", "phase-2-b", "phase-3-c"]);
+        let expected_deps = Some(strings(&["beta", "gamma"]));
+        for (phases, deps) in [
+            (
+                vec!["phase-1-a", "phase-2-b", "phase-3-c"],
+                vec!["beta", "gamma"],
+            ),
+            (
+                vec![
+                    "rdm:phase/alpha/phase-1-a",
+                    "rdm:phase/alpha/phase-2-b",
+                    "rdm:phase/alpha/phase-3-c",
+                ],
+                vec!["rdm:roadmap/beta", "rdm:roadmap/gamma"],
+            ),
+            (
+                vec![
+                    "rdm:phase/alpha/phase-1-a",
+                    "phase-2-b",
+                    "rdm:phase/alpha/phase-3-c",
+                ],
+                vec!["beta", "rdm:roadmap/gamma"],
+            ),
+        ] {
+            let yaml = roadmap_yaml(&phases, &deps);
+            let roadmap: Roadmap = crate::frontmatter::from_str(&yaml).unwrap();
+            assert_eq!(roadmap.phases, expected_phases, "{yaml}");
+            assert_eq!(roadmap.dependencies, expected_deps, "{yaml}");
+        }
+    }
+
+    #[test]
+    fn roadmap_keeps_other_rdm_entries_verbatim_through_a_round_trip() {
+        let phases = [
+            "rdm:phase/other/phase-1-x",
+            "rdm:fbm/phase/alpha/phase-1-a",
+            "rdm:phase/alpha",
+            "rdm:task/some-task",
+        ];
+        let deps = ["rdm:phase/beta/phase-1-a", "rdm:x", "rdm:roadmap/a/b"];
+        let yaml = roadmap_yaml(&phases, &deps);
+        let roadmap: Roadmap = crate::frontmatter::from_str(&yaml).unwrap();
+        assert_eq!(roadmap.phases, strings(&phases));
+        assert_eq!(roadmap.dependencies, Some(strings(&deps)));
+        assert_eq!(crate::frontmatter::to_string(&roadmap).unwrap(), yaml);
+    }
+
+    #[test]
+    fn a_bare_roadmap_reads_the_same_after_it_is_written_as_links() {
+        let yaml = roadmap_yaml(&["phase-1-a", "phase-2-b"], &["beta"]);
+        let bare: Roadmap = crate::frontmatter::from_str(&yaml).unwrap();
+        let written = crate::frontmatter::to_string(&bare).unwrap();
+        assert_ne!(written, yaml);
+        let again: Roadmap = crate::frontmatter::from_str(&written).unwrap();
+        assert_eq!(again, bare);
+    }
+
+    #[test]
+    fn an_entry_no_link_can_spell_is_written_bare() {
+        let roadmap = Roadmap {
+            project: "fbm".to_string(),
+            roadmap: "alpha".to_string(),
+            title: "Alpha".to_string(),
+            phases: strings(&["", "a/b"]),
+            dependencies: Some(strings(&["x/y"])),
+            priority: None,
+            tags: None,
+        };
+        let written = crate::frontmatter::to_string(&roadmap).unwrap();
+        let again: Roadmap = crate::frontmatter::from_str(&written).unwrap();
+        assert_eq!(again, roadmap);
+    }
+
+    #[test]
+    fn roadmap_declares_the_same_frontmatter_keys() {
+        assert_eq!(
+            Roadmap::declared_keys(),
+            &[
+                "project",
+                "roadmap",
+                "title",
+                "phases",
+                "dependencies",
+                "priority",
+                "tags"
+            ]
+        );
     }
 
     #[test]

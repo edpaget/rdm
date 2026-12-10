@@ -517,6 +517,7 @@ pub fn promote_task(
     // leaves the store as it was.
     let roadmap_content = roadmap_doc.render()?;
     let phase_content = phase_doc.render()?;
+    crate::io::ensure_links_min_rdm_version(store)?;
     store.write(&roadmap_file, roadmap_content)?;
     store.write(
         &crate::paths::phase_path(project, roadmap_slug, &phase_slug),
@@ -1190,6 +1191,27 @@ mod tests {
         assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
         let phase = crate::io::load_phase(&store, "demo", "fix-map", "phase-1-fix").unwrap();
         assert_eq!(phase.frontmatter.difficulty, None);
+    }
+
+    #[test]
+    fn promote_task_writes_links_and_raises_min_rdm_version() {
+        let mut store = setup();
+        seed(&mut store, "fix", &[], "Body.\n");
+
+        promote_task(&mut store, "demo", "fix", "fix-map").unwrap();
+
+        let roadmap = store
+            .read(&crate::paths::roadmap_path("demo", "fix-map"))
+            .unwrap();
+        assert!(
+            roadmap.contains("- rdm:phase/fix-map/phase-1-fix\n"),
+            "{roadmap}"
+        );
+        let config = crate::io::load_config(&store).unwrap();
+        assert_eq!(
+            config.min_rdm_version,
+            Some(crate::config::links_min_rdm_version().to_string())
+        );
     }
 
     #[test]

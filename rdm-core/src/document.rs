@@ -1366,7 +1366,7 @@ Still loads.
         ),
         (
             "roadmap",
-            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- phase-1-a\n- phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
+            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\n- rdm:phase/r/phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
         ),
         (
             "phase",
@@ -1426,7 +1426,7 @@ Still loads.
             (
                 "roadmap",
                 "---\ntitle: 'R'\nroadmap: r\nproject: p\nphases: [phase-1-a]\ntags: [a, b]\ndependencies: ~\n---\n\nSummary.\n",
-                "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- phase-1-a\ntags:\n- a\n- b\n---\n\nSummary.\n",
+                "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\ntags:\n- a\n- b\n---\n\nSummary.\n",
             ),
             (
                 "phase",

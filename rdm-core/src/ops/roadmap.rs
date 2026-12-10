@@ -1117,7 +1117,10 @@ mod tests {
         assert!(stayed.starts_with("phase: 2\n"), "{stayed}");
         assert!(stayed.ends_with(BLOCK), "{stayed}");
         let source = stored_frontmatter(&store, &crate::paths::roadmap_path("acme", "src-map"));
-        assert!(source.contains("- phase-2-c\n"), "{source}");
+        assert!(
+            source.contains("- rdm:phase/src-map/phase-2-c\n"),
+            "{source}"
+        );
         assert!(source.ends_with(BLOCK), "{source}");
     }
 }

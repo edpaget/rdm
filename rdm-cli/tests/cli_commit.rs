@@ -286,8 +286,9 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         .assert()
         .success();
 
-    // Status reports exactly the two entity files as user changes, and
-    // nothing else: a mutation writes no INDEX.md.
+    // Status reports exactly the two entity files as user changes, plus
+    // the `min_rdm_version` raise the repo's first roadmap write stages,
+    // and nothing else: a mutation writes no INDEX.md.
     let status_out = rdm()
         .arg("--root")
         .arg(dir.path())
@@ -297,7 +298,8 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         .stdout(predicate::str::contains("Uncommitted changes"))
         .stdout(predicate::str::contains("roadmap.md"))
         .stdout(predicate::str::contains("phase-1-e2e-phase.md"))
-        .stdout(predicate::str::contains("2 file(s) changed"))
+        .stdout(predicate::str::contains("modified: rdm.toml"))
+        .stdout(predicate::str::contains("3 file(s) changed"))
         .get_output()
         .stdout
         .clone();
@@ -310,8 +312,8 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         .collect();
     assert_eq!(
         listed.len(),
-        2,
-        "expected exactly the two entity files listed, got: {listed:?}"
+        3,
+        "expected exactly the two entity files and rdm.toml listed, got: {listed:?}"
     );
     assert!(
         !listed.iter().any(|l| l.contains("INDEX.md")),
@@ -329,7 +331,7 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         .args(["commit", "-m", "feat: add e2e roadmap and phase"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Committed 2 file(s)."));
+        .stdout(predicate::str::contains("Committed 3 file(s)."));
 
     let commits_after = count_git_commits(dir.path());
     assert_eq!(
@@ -348,11 +350,12 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         files.iter().any(|f| f.ends_with("phase-1-e2e-phase.md")),
         "commit should include phase-1-e2e-phase.md, got: {files:?}"
     );
-    // And nothing else: the commit is exactly what the session authored.
+    // And nothing else: the commit is exactly what the session authored —
+    // the two entity files and the `min_rdm_version` raise.
     assert_eq!(
         files.len(),
-        2,
-        "the commit must contain exactly the two authored files, got: {files:?}"
+        3,
+        "the commit must contain exactly the two authored files and rdm.toml, got: {files:?}"
     );
     assert!(
         !files.iter().any(|f| f.ends_with("INDEX.md")),

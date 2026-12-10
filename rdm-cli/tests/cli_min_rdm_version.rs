@@ -36,9 +36,15 @@ impl Fixture {
         self.root.path().join("rdm.toml")
     }
 
-    /// Appends a `min_rdm_version` line (raw TOML value) to `rdm.toml`.
+    /// Sets `rdm.toml`'s `min_rdm_version` to a raw TOML value, replacing
+    /// the line rdm stamped when it wrote the seeded roadmap.
     fn set_min(&self, raw_value: &str) {
-        let mut contents = std::fs::read_to_string(self.rdm_toml()).unwrap_or_default();
+        let mut contents: String = std::fs::read_to_string(self.rdm_toml())
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| !line.starts_with("min_rdm_version"))
+            .map(|line| format!("{line}\n"))
+            .collect();
         contents.push_str(&format!("\nmin_rdm_version = {raw_value}\n"));
         std::fs::write(self.rdm_toml(), contents).unwrap();
     }

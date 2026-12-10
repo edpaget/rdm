@@ -191,6 +191,8 @@ An rdm older than the declared `min_rdm_version` refuses every command on the re
 
 Set it to a *released* version: a development build reports the workspace version, so a minimum above it locks that build out.
 
+rdm raises the key itself when it writes a roadmap, whose `phases` and `dependencies` it spells as `rdm:` links: the declared minimum becomes at least the first release that reads links (`0.24.2`), so a guarded older rdm refuses the repo instead of misreading it. A development build below that release stamps its own version instead, so it never locks itself out. The raise never lowers the value, leaves an equal or higher one untouched, and edits only that value (or adds the key as the first line), keeping the rest of `rdm.toml` byte for byte; it is staged with the roadmap in the same changeset. Releases before the guard ignore the key and misread link-spelled roadmaps, so upgrade every rdm that works on a shared plan repo.
+
 Commands that never open a plan repo (`--version`, `--help`, bare `rdm cost`) are unaffected.
 
 `hook_timeout_secs` is retired: a config that still sets it loads, the value has no effect, and `rdm config get/set hook_timeout_secs` report the key as retired.
@@ -265,11 +267,11 @@ project: fbm
 roadmap: two-way-players
 title: Two-Way Player Identity
 phases:
-  - phase-1-core-valuation
-  - phase-2-keeper-service
-  - phase-3-draft-engine
+  - rdm:phase/two-way-players/phase-1-core-valuation
+  - rdm:phase/two-way-players/phase-2-keeper-service
+  - rdm:phase/two-way-players/phase-3-draft-engine
 dependencies:
-  - keeper-surplus-value
+  - rdm:roadmap/keeper-surplus-value
 ---
 
 This roadmap establishes a unified identity model for two-way players
@@ -281,10 +283,12 @@ so that pitching and hitting value are combined into a single ranking.
 | `project` | yes | string | Project slug this roadmap belongs to |
 | `roadmap` | yes | string | Roadmap slug (matches the directory name) |
 | `title` | yes | string | Human-readable title |
-| `phases` | yes | list of strings | Ordered list of phase file stems (without `.md`) |
-| `dependencies` | no | list of strings | Roadmap slugs that must complete before this one |
+| `phases` | yes | list of strings | Ordered list of this roadmap's phases, each an `rdm:phase/<roadmap>/<stem>` link (the stem is the file name without `.md`) |
+| `dependencies` | no | list of strings | Roadmaps that must complete before this one, each an `rdm:roadmap/<slug>` link |
 
-The `phases` list controls display order. When you create a phase with `rdm phase create`, the stem is appended automatically.
+When you create a phase with `rdm phase create`, its link is appended to `phases` automatically. Phases are listed and ordered by their phase number, not by the `phases` list.
+
+rdm writes both lists as links. It still reads bare stems and slugs (`- phase-1-core-valuation`, `- keeper-surplus-value`), as rdm wrote them before, and a list mixing both spellings, keeping its order; a roadmap in either spelling lists, shows and resolves the same. Reading never rewrites a file: a bare entry is rewritten as a link the next time rdm writes that roadmap. An `rdm:` entry that is not a link to one of this roadmap's phases (in `phases`) or to a roadmap (in `dependencies`) is kept verbatim and treated like an unknown stem or slug.
 
 ## Phase Files
 

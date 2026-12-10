@@ -458,7 +458,10 @@ independently revertible. The operator has committed to the whole sequence
    keys (decision 13). The model structs grew no catch-all, so JSON and display
    ignore the extras until step 6. Unknown keys nested inside a declared value
    (a review comment, a run unit) are still dropped.
-2. **Write references as `rdm:` links (decision 4).** `phases`,
+2. **Write references as `rdm:` links (decision 4).** *In progress*:
+   `phases` and `dependencies` are written as links (phase 3 of the
+   `plan-repo-format-foundations` roadmap); `rdm migrate links` is pending
+   (phase 4). `phases`,
    `dependencies` and every other reference field are written as full links;
    the reader accepts bare slugs and links. Add `rdm migrate links`. This goes
    before the kernel extraction so the kernel's edge extraction only has to

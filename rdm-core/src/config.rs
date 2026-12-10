@@ -1374,9 +1374,93 @@ fn invalid_min_rdm_version(value: &str) -> Error {
 /// this rdm's version (a pre-release sorts below its release), and
 /// [`Error::InvalidConfigValue`] if the key is present but malformed.
 pub fn check_min_rdm_version(rdm_toml: &str) -> Result<()> {
-    let running = semver::Version::parse(env!("CARGO_PKG_VERSION"))
-        .expect("the crate version is a valid semantic version");
-    check_min_rdm_version_against(rdm_toml, &running)
+    check_min_rdm_version_against(rdm_toml, &running_version())
+}
+
+/// The first rdm release that reads roadmap `phases` and `dependencies`
+/// spelled as `rdm:` links.
+///
+/// A repo rdm has written a link-spelled reference into declares at least
+/// this version (see [`links_min_rdm_version`]), so a release that guards
+/// `min_rdm_version` but cannot read links refuses the repo instead of
+/// misreading it.
+pub const LINKS_MIN_RDM_VERSION: &str = "0.24.2";
+
+/// The version of this rdm.
+fn running_version() -> semver::Version {
+    semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the crate version is a valid semantic version")
+}
+
+/// The minimum rdm version this rdm stamps into a repo when it writes a
+/// link-spelled reference: [`LINKS_MIN_RDM_VERSION`], or this rdm's own
+/// version when that is lower (a development build), so the stamp never
+/// locks out the rdm that wrote it.
+pub fn links_min_rdm_version() -> semver::Version {
+    links_floor_for(&running_version())
+}
+
+/// [`links_min_rdm_version`] for an rdm running as `running`.
+fn links_floor_for(running: &semver::Version) -> semver::Version {
+    let floor = semver::Version::parse(LINKS_MIN_RDM_VERSION)
+        .expect("LINKS_MIN_RDM_VERSION is a valid semantic version");
+    if floor.cmp_precedence(running) == std::cmp::Ordering::Greater {
+        running.clone()
+    } else {
+        floor
+    }
+}
+
+/// The `min_rdm_version` key alone, with where its value sits in the source.
+#[derive(Deserialize)]
+struct MinRdmVersionProbe {
+    min_rdm_version: Option<toml::Spanned<toml::Value>>,
+}
+
+/// Raises the `min_rdm_version` declared by `rdm_toml` to at least `floor`.
+///
+/// Returns `Ok(None)` when the declared minimum is already at or above
+/// `floor` — the value is never lowered, and an equal value is not
+/// rewritten. Otherwise returns the new file text, changed only where the
+/// value is: an existing value is replaced in place, and an absent key is
+/// added as the first line. Comments, key order, tables, and keys rdm does
+/// not know are kept byte for byte.
+///
+/// ```
+/// use rdm_core::config::raise_min_rdm_version;
+///
+/// let floor = semver::Version::new(0, 24, 2);
+/// let raised = raise_min_rdm_version("# repo\nmin_rdm_version = \"0.1.0\"\n", &floor).unwrap();
+/// assert_eq!(raised.as_deref(), Some("# repo\nmin_rdm_version = \"0.24.2\"\n"));
+/// assert_eq!(raise_min_rdm_version("min_rdm_version = \"1.0.0\"\n", &floor).unwrap(), None);
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::ConfigParse`] if `rdm_toml` is not valid TOML, and
+/// [`Error::InvalidConfigValue`] if the declared `min_rdm_version` is not a
+/// string holding a semantic version.
+pub fn raise_min_rdm_version(rdm_toml: &str, floor: &semver::Version) -> Result<Option<String>> {
+    let probe: MinRdmVersionProbe = toml::from_str(rdm_toml)?;
+    let stamped = format!("\"{floor}\"");
+    let Some(spanned) = probe.min_rdm_version else {
+        return Ok(Some(format!(
+            "{MIN_RDM_VERSION_KEY} = {stamped}\n{rdm_toml}"
+        )));
+    };
+    let Some(spelled) = spanned.get_ref().as_str() else {
+        return Err(invalid_min_rdm_version(&spanned.get_ref().to_string()));
+    };
+    let declared = parse_min_rdm_version(spelled)?;
+    if declared.cmp_precedence(floor) != std::cmp::Ordering::Less {
+        return Ok(None);
+    }
+    let span = spanned.span();
+    Ok(Some(format!(
+        "{}{stamped}{}",
+        &rdm_toml[..span.start],
+        &rdm_toml[span.end..]
+    )))
 }
 
 fn check_min_rdm_version_against(rdm_toml: &str, running: &semver::Version) -> Result<()> {
@@ -1468,6 +1552,76 @@ mod tests {
         assert!(matches!(
             check_min_rdm_version_against(toml, &v("0.25.0")),
             Err(Error::RepoRequiresNewerRdm { .. })
+        ));
+    }
+
+    #[test]
+    fn links_floor_never_exceeds_the_running_version() {
+        assert_eq!(links_floor_for(&v("0.24.1")), v("0.24.1"));
+        assert_eq!(links_floor_for(&v("0.24.2")), v("0.24.2"));
+        assert_eq!(links_floor_for(&v("0.30.0")), v("0.24.2"));
+        assert_eq!(links_floor_for(&v("0.24.2-rc.1")), v("0.24.2-rc.1"));
+    }
+
+    #[test]
+    fn links_min_rdm_version_never_locks_out_this_rdm() {
+        let stamped = format!("min_rdm_version = \"{}\"", links_min_rdm_version());
+        check_min_rdm_version(&stamped).unwrap();
+    }
+
+    const OTHER_CONFIG_TOP: &str = "# top\ndefault_format = \"json\"\n";
+    const OTHER_CONFIG: &str = "# shared plan repo\ndefault_project = \"fbm\" # inline\nfuture_key = [1, 2]\n\n[server]\nport = 8400\n";
+
+    #[test]
+    fn raise_inserts_an_absent_key_first_and_keeps_every_other_byte() {
+        let raised = raise_min_rdm_version(OTHER_CONFIG, &v("0.24.2"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            raised,
+            format!("min_rdm_version = \"0.24.2\"\n{OTHER_CONFIG}")
+        );
+        let table: toml::Table = raised.parse().unwrap();
+        assert_eq!(table["min_rdm_version"].as_str(), Some("0.24.2"));
+        assert_eq!(table["server"]["port"].as_integer(), Some(8400));
+    }
+
+    #[test]
+    fn raise_replaces_only_a_lower_value() {
+        for spelled in ["\"0.1.0\"", "'0.1.0'"] {
+            let toml =
+                format!("{OTHER_CONFIG_TOP}min_rdm_version = {spelled} # why\n{OTHER_CONFIG}");
+            let raised = raise_min_rdm_version(&toml, &v("0.24.2")).unwrap().unwrap();
+            assert_eq!(
+                raised,
+                format!("{OTHER_CONFIG_TOP}min_rdm_version = \"0.24.2\" # why\n{OTHER_CONFIG}"),
+                "{spelled}"
+            );
+            check_min_rdm_version_against(&raised, &v("0.24.2")).unwrap();
+        }
+    }
+
+    #[test]
+    fn raise_leaves_an_equal_or_higher_value_alone() {
+        for min in ["0.24.2", "9.0.0"] {
+            let toml = format!("min_rdm_version = \"{min}\"\n");
+            assert_eq!(raise_min_rdm_version(&toml, &v("0.24.2")).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn raise_refuses_a_malformed_value() {
+        for raw in ["\"latest\"", "25"] {
+            let err = raise_min_rdm_version(&format!("min_rdm_version = {raw}\n"), &v("0.24.2"))
+                .unwrap_err();
+            assert!(
+                matches!(&err, Error::InvalidConfigValue { key, .. } if key == "min_rdm_version"),
+                "{raw}: {err:?}"
+            );
+        }
+        assert!(matches!(
+            raise_min_rdm_version("invalid = [", &v("0.24.2")),
+            Err(Error::ConfigParse(_))
         ));
     }
 

@@ -386,10 +386,17 @@ pub fn load_plan_at(
 
 /// Writes a roadmap document to the store.
 ///
+/// A roadmap is written with its `phases` and `dependencies` spelled as
+/// `rdm:` links, so the write also raises the repo's `min_rdm_version` to
+/// [`links_min_rdm_version`](crate::config::links_min_rdm_version), staged
+/// alongside the roadmap.
+///
 /// # Errors
 ///
-/// Returns [`Error::Io`] if writing fails, or
-/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized.
+/// Returns [`Error::Io`] if writing fails,
+/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized, or
+/// [`Error::ConfigParse`] / [`Error::InvalidConfigValue`] if `rdm.toml`
+/// cannot be read for its `min_rdm_version`.
 pub fn write_roadmap(
     store: &mut impl Store,
     project: &str,
@@ -398,7 +405,30 @@ pub fn write_roadmap(
 ) -> Result<()> {
     let path = crate::paths::roadmap_path(project, roadmap);
     let content = doc.render()?;
+    ensure_links_min_rdm_version(store)?;
     store.write(&path, content)?;
+    Ok(())
+}
+
+/// Raises `rdm.toml`'s `min_rdm_version` to the first release that reads
+/// link-spelled references, staging the edit through `store` only when the
+/// declared value is lower. A store without `rdm.toml` is left alone.
+///
+/// # Errors
+///
+/// Returns [`Error::ConfigParse`] if `rdm.toml` is not valid TOML,
+/// [`Error::InvalidConfigValue`] if its `min_rdm_version` is malformed, or
+/// [`Error::Io`] if reading or writing it fails.
+pub(crate) fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
+    let path = crate::paths::config_path();
+    if !store.exists(&path) {
+        return Ok(());
+    }
+    let current = store.read(&path)?;
+    let floor = crate::config::links_min_rdm_version();
+    if let Some(raised) = crate::config::raise_min_rdm_version(&current, &floor)? {
+        store.write(&path, raised)?;
+    }
     Ok(())
 }
 
@@ -581,6 +611,105 @@ mod tests {
         let loaded = load_roadmap(&store, "test", "alpha").unwrap();
         assert_eq!(loaded.frontmatter.title, "Alpha");
         assert_eq!(loaded.body, "Roadmap body.\n");
+    }
+
+    fn linked_roadmap() -> Document<Roadmap> {
+        Document {
+            frontmatter: Roadmap {
+                project: "test".to_string(),
+                roadmap: "alpha".to_string(),
+                title: "Alpha".to_string(),
+                phases: vec!["phase-1-a".to_string()],
+                dependencies: Some(vec!["beta".to_string()]),
+                priority: None,
+                tags: None,
+            },
+            body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
+        }
+    }
+
+    fn rdm_toml(store: &MemoryStore) -> String {
+        store.read(&crate::paths::config_path()).unwrap()
+    }
+
+    #[test]
+    fn writing_a_roadmap_stamps_the_links_min_rdm_version_once() {
+        let mut store = setup_store();
+        store.commit().unwrap();
+        write_roadmap(&mut store, "test", "alpha", &linked_roadmap()).unwrap();
+
+        let stamped = format!(
+            "min_rdm_version = \"{}\"\ndefault_project = \"test\"\n",
+            crate::config::links_min_rdm_version()
+        );
+        assert_eq!(rdm_toml(&store), stamped);
+        let written = store
+            .read(&crate::paths::roadmap_path("test", "alpha"))
+            .unwrap();
+        assert!(
+            written.contains("- rdm:phase/alpha/phase-1-a\n"),
+            "{written}"
+        );
+        assert!(written.contains("- rdm:roadmap/beta\n"), "{written}");
+        store.commit().unwrap();
+
+        // A second write leaves rdm.toml unstaged: only the roadmap changes.
+        let mut doc = linked_roadmap();
+        doc.frontmatter.title = "Alpha 2".to_string();
+        write_roadmap(&mut store, "test", "alpha", &doc).unwrap();
+        store.commit().unwrap();
+        let last = store.revisions_of(&crate::paths::config_path()).unwrap();
+        assert_eq!(
+            last.len(),
+            2,
+            "rdm.toml committed by setup and first write only"
+        );
+    }
+
+    #[test]
+    fn writing_a_roadmap_never_lowers_min_rdm_version() {
+        let mut store = setup_store();
+        let higher = "min_rdm_version = \"9.0.0\"\n# keep\n".to_string();
+        store
+            .write(&crate::paths::config_path(), higher.clone())
+            .unwrap();
+        write_roadmap(&mut store, "test", "alpha", &linked_roadmap()).unwrap();
+        assert_eq!(rdm_toml(&store), higher);
+    }
+
+    #[test]
+    fn writing_a_roadmap_without_rdm_toml_creates_none() {
+        let mut store = MemoryStore::new();
+        write_roadmap(&mut store, "test", "alpha", &linked_roadmap()).unwrap();
+        assert!(!store.exists(&crate::paths::config_path()));
+    }
+
+    #[test]
+    fn reading_a_bare_spelled_roadmap_stages_nothing() {
+        let mut store = setup_store();
+        store
+            .write(
+                &crate::paths::roadmap_path("test", "alpha"),
+                "---\nproject: test\nroadmap: alpha\ntitle: Alpha\nphases:\n- phase-1-a\ndependencies:\n- beta\n---\n"
+                    .to_string(),
+            )
+            .unwrap();
+        store.commit().unwrap();
+        let head = store.head_sha().unwrap();
+
+        let loaded = load_roadmap(&store, "test", "alpha").unwrap();
+        assert_eq!(loaded.frontmatter.phases, vec!["phase-1-a".to_string()]);
+        assert_eq!(
+            loaded.frontmatter.dependencies,
+            Some(vec!["beta".to_string()])
+        );
+        crate::ops::roadmap::list_roadmaps(&store, "test", None, None).unwrap();
+        crate::ops::roadmap::dependency_graph(&store, "test").unwrap();
+        crate::ops::phase::list_phases(&store, "test", "alpha").unwrap();
+
+        store.commit().unwrap();
+        assert_eq!(store.head_sha().unwrap(), head, "a read staged a change");
     }
 
     #[test]

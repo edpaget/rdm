@@ -32,6 +32,21 @@ fn init_repo(dir: &TempDir) {
         .assert()
         .success();
 
+    // Declare this rdm's own version up front, so the first roadmap write
+    // has no `min_rdm_version` raise to stage and a test's one mutation is
+    // its one changed path.
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args([
+            "config",
+            "set",
+            "min_rdm_version",
+            env!("CARGO_PKG_VERSION"),
+        ])
+        .assert()
+        .success();
+
     rdm()
         .arg("--root")
         .arg(dir.path())
