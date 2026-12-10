@@ -423,8 +423,40 @@ fn config_set_preserves_min_rdm_version() {
         .assert()
         .success()
         .stdout(predicate::str::contains("0.0.1  (source: repo config)"));
+    fx.run_ok(&["config", "set", "min_rdm_version", "0.0.2"]);
+    let contents = std::fs::read_to_string(fx.rdm_toml()).unwrap();
+    assert!(
+        contents.contains("min_rdm_version = \"0.0.2\""),
+        "{contents}"
+    );
+    fx.rdm()
+        .args(["config", "get", "min_rdm_version"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("0.0.2  (source: repo config)"));
+    let before = std::fs::read(fx.rdm_toml()).unwrap();
     fx.rdm()
         .args(["config", "set", "min_rdm_version", "latest"])
         .assert()
-        .failure();
+        .failure()
+        .stderr(predicate::str::contains(
+            "invalid value 'latest' for 'min_rdm_version'",
+        ));
+    assert_eq!(std::fs::read(fx.rdm_toml()).unwrap(), before);
+}
+
+#[test]
+fn config_set_min_rdm_version_newer_than_running_is_refused() {
+    let fx = seeded();
+    fx.set_min("\"0.0.1\"");
+    let before = std::fs::read(fx.rdm_toml()).unwrap();
+    fx.rdm()
+        .args(["config", "set", "min_rdm_version", "999.0.0"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("999.0.0"))
+        .stderr(predicate::str::contains("newer than this rdm"));
+    assert_eq!(std::fs::read(fx.rdm_toml()).unwrap(), before);
+    fx.run_ok(&["config", "get", "min_rdm_version"]);
+    fx.run_ok(&["config", "set", "default_format", "json"]);
 }

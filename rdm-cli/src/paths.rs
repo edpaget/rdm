@@ -381,6 +381,18 @@ pub fn set_config_field(
         }
         "min_rdm_version" => {
             rdm_core::config::parse_min_rdm_version(value)?;
+            // Refuse a minimum this binary would itself fail, so the write cannot
+            // lock the user out of every later command (including the undo).
+            if rdm_core::config::check_min_rdm_version(&format!("min_rdm_version = \"{value}\""))
+                .is_err()
+            {
+                anyhow::bail!(
+                    "refusing to set min_rdm_version to {value}: it is newer than this rdm \
+                     ({}), which would then refuse every command on this repo; \
+                     check the value, or run a newer rdm to set it",
+                    env!("CARGO_PKG_VERSION")
+                );
+            }
             config.min_rdm_version = Some(value.to_string());
         }
         "server.quick_filters" => {

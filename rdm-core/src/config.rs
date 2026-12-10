@@ -727,7 +727,9 @@ impl Config {
     /// Returns [`Error::InvalidConfigValue`] if `default_format` is set to an
     /// unrecognized value, or if a `[models.profiles.<host>.<tier>]` effort
     /// or a `[models.presets.<name>.<host>]` tier or step override effort is
-    /// not one the host accepts (see [`Host::valid_efforts`]).
+    /// not one the host accepts (see [`Host::valid_efforts`]), or if
+    /// `min_rdm_version` is set but is not a strict semantic version (see
+    /// [`parse_min_rdm_version`]).
     pub fn validate(&self) -> Result<()> {
         validate_format(&self.default_format)?;
         if let Some(v) = &self.min_rdm_version {

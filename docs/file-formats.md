@@ -187,7 +187,7 @@ verify = "npm test"            # per-project override of dispatch.verify
 
 ### Minimum rdm version
 
-An rdm older than the declared `min_rdm_version` refuses every command on the repo, naming the required version, and `rdm-server` refuses to start on it (checked at startup only). The check reads only this key, before the rest of `rdm.toml` is validated, so a newer repo's other settings cannot hide the refusal. Releases before this guard ignore the key.
+An rdm older than the declared `min_rdm_version` refuses every command on the repo, naming the required version, and `rdm-server` refuses to start on it (checked at startup only). The check reads only this key, before the rest of `rdm.toml` is validated, so a newer repo's other settings cannot hide the refusal. Releases before this guard ignore the key. `rdm config set min_rdm_version <version>` refuses a version newer than the running rdm and writes nothing, so a typo cannot lock the repo against the binary that set it.
 
 Set it to a *released* version: a development build reports the workspace version, so a minimum above it locks that build out.
 
