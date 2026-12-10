@@ -12,6 +12,9 @@ async fn main() -> anyhow::Result<()> {
             PathBuf::from(".")
         });
     let plan_root = rdm_core::root::expand_root(plan_root)?;
+    // Refuse to start on a plan repo that requires a newer rdm. Checked at
+    // startup only: a later change to `rdm.toml` is not re-checked.
+    rdm_core::root::ensure_supported_repo(&plan_root)?;
 
     // The operator decision, wired: staging-only by default, autocommit as an
     // explicit opt-in. The precedence rules live in `ServerOptions::resolve`

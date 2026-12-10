@@ -706,6 +706,14 @@ pub enum Error {
         /// A description of the valid values.
         valid: String,
     },
+    /// The plan repo's `rdm.toml` declares a `min_rdm_version` newer than
+    /// the running rdm, so this binary refuses to read or write it.
+    RepoRequiresNewerRdm {
+        /// The minimum version, as spelled in `rdm.toml`.
+        required: String,
+        /// The running rdm's version.
+        running: String,
+    },
     /// A model policy was requested for a preset name that is neither a
     /// built-in preset nor a configured `[models.presets.<name>]` table.
     UnknownModelPreset {
@@ -1668,6 +1676,12 @@ impl std::fmt::Display for Error {
                 write!(
                     f,
                     "roadmap '{slug}' has incomplete phases — pass --force to archive anyway"
+                )
+            }
+            Error::RepoRequiresNewerRdm { required, running } => {
+                write!(
+                    f,
+                    "this plan repo requires rdm {required} or newer (min_rdm_version in rdm.toml), but this is rdm {running}; upgrade rdm to use it"
                 )
             }
             Error::InvalidConfigValue { key, value, valid } => {

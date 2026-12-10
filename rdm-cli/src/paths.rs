@@ -334,6 +334,7 @@ pub fn get_config_field(config: &rdm_core::config::Config, key: &str) -> Option<
         // resolution chain in commands/config.rs — a pre-existing quirk of
         // how config get/list check the env var directly, shared with every
         // other key. Not fixed here; out of scope for this phase.
+        "min_rdm_version" => config.min_rdm_version.clone(),
         "server.quick_filters" => config
             .server
             .as_ref()
@@ -377,6 +378,10 @@ pub fn set_config_field(
         "default_branch" => config.default_branch = Some(value.to_string()),
         "max_refutations" => {
             config.max_refutations = Some(rdm_core::config::parse_max_refutations(key, value)?);
+        }
+        "min_rdm_version" => {
+            rdm_core::config::parse_min_rdm_version(value)?;
+            config.min_rdm_version = Some(value.to_string());
         }
         "server.quick_filters" => {
             let filters = parse_quick_filters_env(value).map_err(|_| {

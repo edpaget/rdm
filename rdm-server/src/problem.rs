@@ -521,6 +521,7 @@ impl From<&Error> for ProblemDetail {
             | Error::ConfigSerialize(_)
             | Error::InvalidPath(_)
             | Error::InvalidConfigValue { .. }
+            | Error::RepoRequiresNewerRdm { .. }
             | Error::Git(_)
             // The source repository has no resolvable tip: an environment
             // problem the caller cannot fix, exactly like `Error::Git`.

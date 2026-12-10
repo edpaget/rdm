@@ -23,13 +23,19 @@ pub const KNOWN_KEYS: &[&str] = &[
     "max_refutations",
     "dispatch.verify",
     "gates.reviewed",
+    "min_rdm_version",
 ];
 
 /// Keys that may only be set in the global config (not in a repo `rdm.toml`).
 pub const GLOBAL_ONLY_KEYS: &[&str] = &["root"];
 
 /// Keys that may only be set in the repo config (not in the global config).
-pub const REPO_ONLY_KEYS: &[&str] = &["server.quick_filters", "dispatch.verify", "gates.reviewed"];
+pub const REPO_ONLY_KEYS: &[&str] = &[
+    "server.quick_filters",
+    "dispatch.verify",
+    "gates.reviewed",
+    "min_rdm_version",
+];
 
 /// Keys that may be overridden per project in a `[projects.<name>]` table of
 /// the repo `rdm.toml`.
@@ -679,6 +685,16 @@ pub struct Config {
     /// precedence.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub projects: BTreeMap<String, ProjectOverrides>,
+
+    /// The minimum rdm version allowed to operate on this plan repo, as
+    /// spelled in `rdm.toml` (a strict semantic version such as `0.25.0`).
+    ///
+    /// Repo-only — deliberately absent from [`GlobalConfig`], and carried
+    /// through [`Config::with_global_defaults`] unchanged. Enforced by
+    /// [`check_min_rdm_version`] before the config is loaded; kept here so
+    /// config round trips preserve it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_rdm_version: Option<String>,
 }
 
 impl Config {
@@ -714,6 +730,9 @@ impl Config {
     /// not one the host accepts (see [`Host::valid_efforts`]).
     pub fn validate(&self) -> Result<()> {
         validate_format(&self.default_format)?;
+        if let Some(v) = &self.min_rdm_version {
+            parse_min_rdm_version(v)?;
+        }
         validate_models(&self.models)
     }
 
@@ -745,6 +764,8 @@ impl Config {
             gates: self.gates.clone(),
             // The global config has no project layer.
             projects: self.projects.clone(),
+            // Repo-only: a format floor describes the repo, not the machine.
+            min_rdm_version: self.min_rdm_version.clone(),
         }
     }
 
@@ -1316,9 +1337,165 @@ fn validate_format(format: &Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// The `rdm.toml` key declaring the minimum rdm version for a plan repo.
+const MIN_RDM_VERSION_KEY: &str = "min_rdm_version";
+
+/// Parses a `min_rdm_version` value as a strict semantic version.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidConfigValue`] if `value` is not a strict semantic
+/// version (no `v` prefix, no surrounding whitespace, all three components).
+pub fn parse_min_rdm_version(value: &str) -> Result<semver::Version> {
+    semver::Version::parse(value).map_err(|_| invalid_min_rdm_version(value))
+}
+
+fn invalid_min_rdm_version(value: &str) -> Error {
+    Error::InvalidConfigValue {
+        key: MIN_RDM_VERSION_KEY.to_string(),
+        value: value.to_string(),
+        valid: "a semantic version such as 0.25.0".to_string(),
+    }
+}
+
+/// Refuses a plan repo whose `rdm.toml` declares a `min_rdm_version` newer
+/// than this rdm.
+///
+/// Reads only the `min_rdm_version` key from the raw TOML, so it runs before
+/// (and independently of) [`Config::from_toml`]: a newer repo's other keys
+/// cannot mask the version refusal. TOML that does not parse at all, or a
+/// file without the key, is accepted — the existing config loaders handle it.
+///
+/// # Errors
+///
+/// Returns [`Error::RepoRequiresNewerRdm`] if the declared minimum is above
+/// this rdm's version (a pre-release sorts below its release), and
+/// [`Error::InvalidConfigValue`] if the key is present but malformed.
+pub fn check_min_rdm_version(rdm_toml: &str) -> Result<()> {
+    let running = semver::Version::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the crate version is a valid semantic version");
+    check_min_rdm_version_against(rdm_toml, &running)
+}
+
+fn check_min_rdm_version_against(rdm_toml: &str, running: &semver::Version) -> Result<()> {
+    let Ok(table) = rdm_toml.parse::<toml::Table>() else {
+        return Ok(());
+    };
+    let Some(value) = table.get(MIN_RDM_VERSION_KEY) else {
+        return Ok(());
+    };
+    let Some(spelled) = value.as_str() else {
+        return Err(invalid_min_rdm_version(&value.to_string()));
+    };
+    let required = parse_min_rdm_version(spelled)?;
+    if required.cmp_precedence(running) == std::cmp::Ordering::Greater {
+        return Err(Error::RepoRequiresNewerRdm {
+            required: spelled.to_string(),
+            running: running.to_string(),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn v(s: &str) -> semver::Version {
+        semver::Version::parse(s).unwrap()
+    }
+
+    #[test]
+    fn min_rdm_version_absent_is_ok() {
+        check_min_rdm_version_against("", &v("0.25.0")).unwrap();
+        check_min_rdm_version_against("default_format = \"json\"", &v("0.25.0")).unwrap();
+    }
+
+    #[test]
+    fn min_rdm_version_newer_than_running_refuses_naming_both() {
+        let err = check_min_rdm_version_against("min_rdm_version = \"0.26.0\"", &v("0.25.0"))
+            .unwrap_err();
+        assert!(err.to_string().contains("0.26.0"));
+        match err {
+            Error::RepoRequiresNewerRdm { required, running } => {
+                assert_eq!(required, "0.26.0");
+                assert_eq!(running, "0.25.0");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn min_rdm_version_equal_or_lower_is_ok() {
+        for min in ["0.25.0", "0.1.0"] {
+            check_min_rdm_version_against(&format!("min_rdm_version = \"{min}\""), &v("0.25.0"))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn prerelease_binary_is_below_its_release_minimum() {
+        assert!(matches!(
+            check_min_rdm_version_against("min_rdm_version = \"0.25.0\"", &v("0.25.0-dev")),
+            Err(Error::RepoRequiresNewerRdm { .. })
+        ));
+        check_min_rdm_version_against("min_rdm_version = \"0.25.0-rc.1\"", &v("0.25.0")).unwrap();
+    }
+
+    #[test]
+    fn build_metadata_is_ignored() {
+        check_min_rdm_version_against("min_rdm_version = \"0.25.0\"", &v("0.25.0+abc")).unwrap();
+    }
+
+    #[test]
+    fn malformed_min_rdm_version_refuses() {
+        for raw in ["\"0.25\"", "\"v0.25.0\"", "\"latest\"", "\" 0.25.0\"", "25"] {
+            let err =
+                check_min_rdm_version_against(&format!("min_rdm_version = {raw}"), &v("0.25.0"))
+                    .unwrap_err();
+            assert!(
+                matches!(&err, Error::InvalidConfigValue { key, .. } if key == "min_rdm_version"),
+                "{raw}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn guard_reads_key_even_when_rest_of_config_is_invalid() {
+        let toml = "default_format = \"future\"\nmin_rdm_version = \"999.0.0\"\n";
+        assert!(matches!(
+            check_min_rdm_version_against(toml, &v("0.25.0")),
+            Err(Error::RepoRequiresNewerRdm { .. })
+        ));
+    }
+
+    #[test]
+    fn guard_ignores_unparseable_toml() {
+        check_min_rdm_version_against("invalid = [", &v("0.25.0")).unwrap();
+    }
+
+    #[test]
+    fn config_round_trips_min_rdm_version() {
+        let config = Config::from_toml("min_rdm_version = \"0.25.0\"").unwrap();
+        assert_eq!(config.min_rdm_version.as_deref(), Some("0.25.0"));
+        let again = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(again.min_rdm_version.as_deref(), Some("0.25.0"));
+    }
+
+    #[test]
+    fn with_global_defaults_carries_min_rdm_version() {
+        let config = Config::from_toml("min_rdm_version = \"0.25.0\"").unwrap();
+        let merged = config.with_global_defaults(&GlobalConfig::default());
+        assert_eq!(merged.min_rdm_version.as_deref(), Some("0.25.0"));
+    }
+
+    #[test]
+    fn validate_rejects_malformed_min_rdm_version() {
+        assert!(matches!(
+            Config::from_toml("min_rdm_version = \"latest\""),
+            Err(Error::InvalidConfigValue { .. })
+        ));
+    }
 
     #[test]
     fn parse_minimal_config() {

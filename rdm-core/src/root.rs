@@ -6,7 +6,7 @@
 //! repo is located identically no matter how rdm is invoked. Binary crates
 //! cannot import each other, so this logic lives in the core library.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::config::GlobalConfig;
 use crate::error::{Error, Result};
@@ -113,6 +113,23 @@ pub fn expand_root(path: PathBuf) -> Result<PathBuf> {
     Ok(normalized)
 }
 
+/// Refuses a plan repo whose `rdm.toml` requires a newer rdm.
+///
+/// Reads `<plan_root>/rdm.toml` and applies
+/// [`check_min_rdm_version`](crate::config::check_min_rdm_version). A missing
+/// or unreadable file is accepted: the regular config loaders report it.
+///
+/// # Errors
+///
+/// Returns [`Error::RepoRequiresNewerRdm`] or [`Error::InvalidConfigValue`]
+/// as [`check_min_rdm_version`](crate::config::check_min_rdm_version) does.
+pub fn ensure_supported_repo(plan_root: &Path) -> Result<()> {
+    match std::fs::read_to_string(plan_root.join("rdm.toml")) {
+        Ok(contents) => crate::config::check_min_rdm_version(&contents),
+        Err(_) => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +138,23 @@ mod tests {
     /// Serializes tests that read or mutate process-global env vars (`HOME`,
     /// `XDG_DATA_HOME`), which race under the threaded test runner.
     static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn ensure_supported_repo_checks_rdm_toml() {
+        let dir = tempfile::TempDir::new().unwrap();
+        ensure_supported_repo(dir.path()).unwrap();
+        std::fs::write(dir.path().join("rdm.toml"), "default_format = \"json\"\n").unwrap();
+        ensure_supported_repo(dir.path()).unwrap();
+        std::fs::write(
+            dir.path().join("rdm.toml"),
+            "min_rdm_version = \"999.0.0\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            ensure_supported_repo(dir.path()),
+            Err(Error::RepoRequiresNewerRdm { .. })
+        ));
+    }
 
     /// Restores the captured env vars when dropped, so a panic mid-test cannot
     /// leak removed vars to the rest of the process.

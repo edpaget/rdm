@@ -49,6 +49,16 @@ fn run() -> Result<()> {
 
     let global_config = paths::load_global_config();
 
+    // Refuse a plan repo whose `rdm.toml` requires a newer rdm before any
+    // command reads or writes it. Only bare `cost` never opens a plan repo.
+    // A root that cannot be resolved is reported later, as before.
+    if !matches!(cli.command, Command::Cost { command: None, .. })
+        && let Ok(root) = paths::resolve_root(cli.root.clone(), &global_config)
+        && let Ok(root) = paths::expand_root(root)
+    {
+        rdm_core::root::ensure_supported_repo(&root)?;
+    }
+
     // Handle config commands early — some don't need a repo.
     if let Command::Config { command } = cli.command {
         return commands::config::run(command, &cli.root, &global_config);
