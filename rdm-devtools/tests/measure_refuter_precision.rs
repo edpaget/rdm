@@ -19,6 +19,10 @@ use serde_json::{Value, json};
 const REVIEW_ID: &str = "2026-12-10-1100-aaaa";
 const DECOY_REVIEW_ID: &str = "2026-12-10-1100-bbbb";
 const APPLIED: &str = "1111111111111111111111111111111111111111";
+/// The checked-in fixture archive's project slug. Neutral rather than a real
+/// home-directory slug, so it is passed explicitly as `--project-slug`; the
+/// sibling `-fixture-other` slug is the foreign project it must exclude.
+const FIXTURE_SLUG: &str = "-fixture-rdm";
 
 const ITEM_KEYS: [&str; 8] = [
     "reviewId",
@@ -223,6 +227,8 @@ impl Env {
             "rdm",
             "--repo",
             s(&self.repo),
+            "--project-slug",
+            FIXTURE_SLUG,
         ]
         .iter()
         .map(|a| (*a).to_owned())
