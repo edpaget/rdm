@@ -1,13 +1,13 @@
 {
   "instrument": "rdm-measure estimate-eval score",
-  "nRatings": 143,
+  "nRatings": 111,
   "unmatchedRatings": [],
   "eras": [
     {
       "era": "pre-tier",
-      "nRated": 19,
+      "nRated": 18,
       "nUngraded": 0,
-      "rhoBurden": 0.0,
+      "rhoBurden": -0.0248,
       "nTokens": 0,
       "rhoTokens": null,
       "nReference": 0,
@@ -145,13 +145,13 @@
     },
     {
       "era": "tier",
-      "nRated": 93,
+      "nRated": 69,
       "nUngraded": 0,
-      "rhoBurden": 0.1395,
+      "rhoBurden": 0.1054,
       "nTokens": 0,
       "rhoTokens": null,
-      "nReference": 62,
-      "referenceRhoBurden": 0.1283,
+      "nReference": 51,
+      "referenceRhoBurden": 0.1547,
       "p75Burden": 0,
       "underrated": [
         {
@@ -412,9 +412,9 @@
     },
     {
       "era": "effort",
-      "nRated": 31,
+      "nRated": 24,
       "nUngraded": 0,
-      "rhoBurden": 0.0692,
+      "rhoBurden": -0.0563,
       "nTokens": 8,
       "rhoTokens": 0.866,
       "nReference": 24,

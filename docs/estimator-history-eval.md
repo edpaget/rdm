@@ -47,7 +47,18 @@ Items that cannot be placed honestly are counted in an `excluded` bucket,
 never guessed: `wont-fix`, `no-pre-dispatch-revision` (created already
 started, or history cut by a rename/renumber, since renames are not
 followed), `pre-dispatch-unparseable`, `empty-pre-dispatch-body`,
-`never-dispatched`, and `exclusion-window`.
+`never-dispatched`, `collapsed-dispatch` (see below) and `exclusion-window`.
+A `collapsed-dispatch` item is checked before the exclusion windows, because
+its dispatch time is really its completion time.
+
+**Collapsed dispatch.** Plan-repo commits are batched per session, so one
+commit often holds several status changes. When the first revision that
+leaves `not-started` / `open` is already `reviewed` or `done`, the start and
+the finish were committed together: every `needs-review` → `in-progress`
+bounce and every `blocked` park in between was never committed, and the
+dispatch time is the completion time. Such an item's bounces and parks are
+structurally zero, so ranking it beside items whose transitions were visible
+would bias every per-era rho; it is excluded as `collapsed-dispatch`.
 
 The frozen corpus is `tests/fixtures/estimate-history/corpus.jsonl`.
 
@@ -96,6 +107,15 @@ because their outcome measures the bug. The checked-in windows are
 | 2026-09-22T00:00-05:00 .. 2026-09-23T09:00:42-05:00 | The changelog reviewer graded each commit of a review range instead of its net entry, so a correction later in the same range still gated. The per-commit rule existed from source commit c330a8e0 (2026-07-20), but excluding that whole span would remove most of the `tier` era; only the window where it was observed gating is excluded. Fixed by 48363929. | `rdm:task/changelog-reviewer-grades-the-range` |
 
 ## Stated gaps
+
+- **Collapsed dispatches are excluded, not measured.** 130 finished items
+  (76 tasks and 48 phases of the previous corpus, plus 6 that had fallen in
+  the exclusion window) went from `not-started` / `open` straight to
+  `reviewed` or `done` in one commit, so their in-flight transitions are
+  unobservable. Most finished tasks are in this bucket (33 tasks remain in
+  the corpus), and it leans to the `tier` era (97 of the 124 removed
+  corpus items). None of the removed items had a non-zero burden from their
+  reviews or runs either, so the exclusion does not remove known rework.
 
 - **Verify failures are unrecorded** in plan data, so they are not in the
   burden.
@@ -151,10 +171,14 @@ burden zero, no parks or escalations). The tails are the anchor material for
 
 The current prompt (`estimate.mjs` at this commit), run once over the
 held-out split: 143 items, under the 150-item budget, so no sub-sample was
-taken. Rater: `claude -p --model opus --effort low --output-format json
---tools ""` (concurrency 4). `rdm model resolve` has no estimate step, so the
-opus tier the estimate lane runs on was named directly. Every answer parsed:
-6 trivial, 31 easy, 64 moderate, 42 hard, 0 ungraded.
+taken. The corpus was later re-mined with the `collapsed-dispatch` exclusion,
+which removed 32 of those items; their ratings were dropped from the ratings
+file and the remaining 111 re-scored, with no new rater call. Every held-out
+item of the re-mined corpus kept its rating (the re-mine's only new items,
+two tasks finished in between, fell in the dev split). Rater: `claude -p
+--model opus --effort low --output-format json --tools ""` (concurrency 4). `rdm model resolve` has no estimate step, so the
+opus tier the estimate lane runs on was named directly. Every answer parsed;
+of the 111 kept: 1 trivial, 19 easy, 53 moderate, 38 hard, 0 ungraded.
 
 The ratings are committed as
 `tests/fixtures/estimate-history/baseline-ratings.jsonl` and their score as
@@ -166,17 +190,18 @@ tests/fixtures/estimate-history/baseline-ratings.jsonl --format markdown`),
 so the doc and the golden JSON come from one run; re-run that command to
 check it.
 
-Corpus as mined (`--with-tokens`, the checked-in exclusions): 496 items
-(pre-tier 56, tier 330, effort 110; dev 353, held-out 143); excluded:
-152 `wont-fix`, 127 `no-pre-dispatch-revision`, 14 `exclusion-window`.
+Corpus as mined (`--with-tokens`, the checked-in exclusions): 374 items
+(pre-tier 55, tier 233, effort 86; dev 263, held-out 111; 341 phases, 33
+tasks); excluded: 152 `wont-fix`, 130 `collapsed-dispatch`, 127
+`no-pre-dispatch-revision`, 8 `exclusion-window`.
 
 ### Reading it
 
-- The burden is zero for 428 of 496 items, so every P75 is 0 and the
+- The burden is zero for 306 of 374 items, so every P75 is 0 and the
   correlations rest on a small number of reworked items. Treat the rho values
   as weak evidence, not a ranking of prompts that differ slightly.
 - Within each era the current prompt's rho against the burden is near zero
-  (pre-tier 0.00, tier 0.14, effort 0.07). In the `effort` era the
+  (pre-tier -0.02, tier 0.11, effort -0.06). In the `effort` era the
   historical recorded difficulty ranks *inversely* with burden (-0.34 over
   24 items); the current prompt does not repeat that.
 - The token signal exists for 8 held-out items only (all `effort` era); its
@@ -187,13 +212,13 @@ Corpus as mined (`--with-tokens`, the checked-in exclusions): 496 items
 
 ### Score
 
-Ratings: 143 (0 with no corpus item).
+Ratings: 111 (0 with no corpus item).
 
 | Era | n rated | n ungraded | rho(rating, burden) | reference rho(recorded, burden) (n) | rho(rating, tokens) (n) | P75 burden |
 |---|---|---|---|---|---|---|
-| pre-tier | 19 | 0 | 0.0000 | n/a (0) | n/a (0) | 0 |
-| tier | 93 | 0 | 0.1395 | 0.1283 (62) | n/a (0) | 0 |
-| effort | 31 | 0 | 0.0692 | -0.3416 (24) | 0.8660 (8) | 0 |
+| pre-tier | 18 | 0 | -0.0248 | n/a (0) | n/a (0) | 0 |
+| tier | 69 | 0 | 0.1054 | 0.1547 (51) | n/a (0) | 0 |
+| effort | 24 | 0 | -0.0563 | -0.3416 (24) | 0.8660 (8) | 0 |
 
 #### pre-tier: underrated (rated trivial/easy, burden >= P75)
 

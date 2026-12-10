@@ -5,8 +5,11 @@
 //! status leaves `not-started` (phases) or `open` (tasks). The pre-dispatch
 //! body comes from the nearest parsed revision before it; the recorded
 //! difficulty is the one the item carried at the dispatch revision (an
-//! estimate written in the same commit as the start still counts). Items
-//! that cannot be placed honestly are dropped into a counted `excluded`
+//! estimate written in the same commit as the start still counts). An item
+//! whose dispatch revision is already `reviewed` or `done` is excluded as
+//! `collapsed-dispatch`: its in-flight transitions were never committed, so
+//! its bounces and parks cannot be observed. Items that cannot be placed
+//! honestly are dropped into a counted `excluded`
 //! bucket with a reason rather than guessed.
 
 use std::collections::BTreeMap;
@@ -192,6 +195,12 @@ struct Candidate {
     start_status: &'static str,
 }
 
+/// Statuses that end the in-flight part of an item's life. When the first
+/// revision that leaves the start status already carries one, the start and
+/// the finish were committed together: every bounce and park in between is
+/// invisible, and the dispatch time is really the completion time.
+const TERMINAL_STATUSES: [&str; 2] = ["reviewed", "done"];
+
 /// Places one candidate, or says why it cannot be placed.
 fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize), &'static str> {
     let dispatch = c
@@ -213,6 +222,13 @@ fn place(c: &Candidate, exclusions: &[ExclusionWindow]) -> Result<(usize, usize)
         .is_none_or(|b| b.trim().is_empty())
     {
         return Err("empty-pre-dispatch-body");
+    }
+    if c.snapshots[dispatch]
+        .status
+        .as_deref()
+        .is_some_and(|st| TERMINAL_STATUSES.contains(&st))
+    {
+        return Err("collapsed-dispatch");
     }
     let at = c.snapshots[dispatch].committed_at;
     if exclusions
@@ -575,8 +591,15 @@ mod tests {
         status(&mut s, &b, PhaseStatus::WontFix, BodyUpdate::Keep);
         // Still open: not a candidate at all.
         phase(&mut s, "later", "b");
+        // Started and finished in one commit: the in-flight part is hidden.
+        let d = phase(&mut s, "collapsed", "b");
+        status(&mut s, &d, PhaseStatus::Done, BodyUpdate::Keep);
+        let e = phase(&mut s, "collapsed-reviewed", "b");
+        status(&mut s, &e, PhaseStatus::Reviewed, BodyUpdate::Keep);
+        status(&mut s, &e, PhaseStatus::Done, BodyUpdate::Keep);
         // Dispatched inside an exclusion window.
         let c = phase(&mut s, "windowed", "b");
+        status(&mut s, &c, PhaseStatus::InProgress, BodyUpdate::Keep);
         status(&mut s, &c, PhaseStatus::Done, BodyUpdate::Keep);
 
         let mut o = opts();
@@ -601,7 +624,150 @@ mod tests {
         assert_eq!(reasons[&a], "no-pre-dispatch-revision");
         assert_eq!(reasons[&b], "wont-fix");
         assert_eq!(reasons[&c], "exclusion-window");
-        assert_eq!(r.summary().excluded.values().sum::<usize>(), 3);
+        assert_eq!(reasons[&d], "collapsed-dispatch");
+        assert_eq!(reasons[&e], "collapsed-dispatch");
+        assert_eq!(r.summary().excluded["collapsed-dispatch"], 2);
+        assert_eq!(r.summary().excluded.values().sum::<usize>(), 5);
+    }
+
+    #[test]
+    fn with_tokens_joins_input_plus_output_to_the_spending_phase_only() {
+        use rdm_core::model::{RunDriver, RunTarget};
+        use rdm_core::ops::{CreateRun, CreateTask};
+        use rdm_core::transcript::MemoryTranscriptSource;
+
+        let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let mut s = store_at(t("2026-11-01T00:00:00Z"));
+        let spent = phase(&mut s, "spent", "b");
+        let unspent = phase(&mut s, "unspent", "b");
+        // The same stem in another roadmap must not borrow r's spend.
+        ops::roadmap::create_roadmap(
+            &mut s,
+            CreateRoadmap {
+                project: "p",
+                slug: "r2",
+                title: "R2",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let twin = ops::phase::create_phase(
+            &mut s,
+            CreatePhase {
+                project: "p",
+                roadmap: "r2",
+                slug: "spent",
+                title: "spent",
+                body: Some("b"),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .frontmatter
+        .stem("spent");
+        assert_eq!(twin, spent);
+        ops::task::create_task(
+            &mut s,
+            CreateTask {
+                project: "p",
+                slug: "chore",
+                title: "chore",
+                priority: rdm_core::model::Priority::Low,
+                tags: None,
+                body: Some("b"),
+            },
+        )
+        .unwrap();
+        s.commit().unwrap();
+        for stem in [&spent, &unspent] {
+            status(&mut s, stem, PhaseStatus::InProgress, BodyUpdate::Keep);
+            status(&mut s, stem, PhaseStatus::Done, BodyUpdate::Keep);
+        }
+        for st in [PhaseStatus::InProgress, PhaseStatus::Done] {
+            ops::phase::update_phase(
+                &mut s,
+                "p",
+                "r2",
+                &twin,
+                Some(st),
+                TagsUpdate::Keep,
+                BodyUpdate::Keep,
+                None,
+                None,
+                None,
+                None,
+                TitleUpdate::Keep,
+            )
+            .unwrap();
+            s.commit().unwrap();
+        }
+        for st in [TaskStatus::InProgress, TaskStatus::Done] {
+            ops::task::update_task(
+                &mut s,
+                "p",
+                "chore",
+                Some(st),
+                None,
+                TagsUpdate::Keep,
+                BodyUpdate::Keep,
+                None,
+                None,
+                None,
+                None,
+                TitleUpdate::Keep,
+            )
+            .unwrap();
+            s.commit().unwrap();
+        }
+        let run = ops::runs::create_run(
+            &mut s,
+            CreateRun {
+                project: "p",
+                driver: RunDriver::Autopilot,
+                target: RunTarget::Roadmap("r".to_owned()),
+                session_uuid: Some("s1"),
+                args: None,
+                now: t("2026-11-02T10:00:00Z"),
+            },
+        )
+        .unwrap()
+        .frontmatter
+        .id;
+        ops::runs::start_unit(&mut s, "p", &run, &spent, t("2026-11-02T10:01:00Z")).unwrap();
+        ops::runs::end_unit(&mut s, "p", &run, "reviewed", t("2026-11-02T10:03:00Z")).unwrap();
+        ops::runs::close_run(
+            &mut s,
+            "p",
+            &run,
+            ops::runs::RunEnd::Closed,
+            "done",
+            t("2026-11-02T10:05:00Z"),
+        )
+        .unwrap();
+        s.commit().unwrap();
+        // One request inside the unit's window; cache tokens are not summed.
+        let src = MemoryTranscriptSource::new().with_file(
+            "-p/s1.jsonl",
+            r#"{"type":"assistant","requestId":"a","timestamp":"2026-11-02T10:02:00Z","message":{"model":"opus","usage":{"input_tokens":3,"output_tokens":7,"cache_creation_input_tokens":100,"cache_read_input_tokens":1000}}}"#,
+        );
+
+        let mut o = opts();
+        o.tokens = Some(&src);
+        let r = mine(&s, &o).unwrap();
+        let tokens: BTreeMap<_, _> = r
+            .items
+            .iter()
+            .map(|i| (i.id.clone(), i.outcome.tokens))
+            .collect();
+        assert_eq!(
+            tokens,
+            BTreeMap::from([
+                (format!("phase/r/{spent}"), Some(10)),
+                (format!("phase/r/{unspent}"), None),
+                (format!("phase/r2/{twin}"), None),
+                ("task/chore".to_owned(), None),
+            ])
+        );
     }
 
     #[test]
