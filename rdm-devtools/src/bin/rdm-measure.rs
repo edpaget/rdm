@@ -10,6 +10,8 @@
 //! rdm-measure mine-refuter-corpus [--root DIR] [--project-slug P]... [--until ISO]
 //!                                 [--severity S]... [--limit N] [--min-group-size N]
 //!                                 [--exclude-corpus PATH] [--out PATH] [--format jsonl|json]
+//! rdm-measure mine-refuter-corpus --corpus precision --root DIR --rdm-bin PATH --project P
+//!                                 [--repo DIR] [--until ISO] [--project-slug P]... [--out PATH]
 //! rdm-measure refuter-agreement [--corpus PATH] [--tiers T,...] [--replicates N]
 //!                               [--filter-class C]... [--filter-severity S]... [--only ID,...]
 //!                               [--limit N] [--label S] [--out PATH] [--format text|json]
@@ -81,7 +83,7 @@ use rdm_devtools::measure::estimate_history::{
     self, corpus as est_corpus, miner as est_miner, prompt as est_prompt, rate as est_rate,
     report as est_report, score as est_score,
 };
-use rdm_devtools::measure::refuter_agreement::{self, RunnerOptions, Shape, miner};
+use rdm_devtools::measure::refuter_agreement::{self, RunnerOptions, Shape, miner, precision};
 use rdm_devtools::measure::refuter_severity::{
     self, INSTRUMENT, InstrumentReport, MeasureOptions, doc, render,
 };
@@ -459,8 +461,30 @@ enum JsonlOrJson {
     Json,
 }
 
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum MineCorpus {
+    /// Candidate findings for the refuter-agreement instrument.
+    Agreement,
+    /// Code-mode refute records joined to review dispositions.
+    Precision,
+}
+
 #[derive(clap::Args)]
 struct MineArgs {
+    /// Which corpus to mine.
+    #[arg(long, value_enum, default_value = "agreement")]
+    corpus: MineCorpus,
+    /// The `rdm` executable review dispositions are read through (precision
+    /// only; required there).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    rdm_bin: Option<String>,
+    /// The rdm project the reviews live in (precision only; required there).
+    #[arg(long, value_name = "P", value_parser = flag_value)]
+    project: Option<String>,
+    /// The git checkout excerpts are read from (precision only; default: this
+    /// checkout).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    repo: Option<String>,
     /// Session-sidecar root (default: ~/.claude/projects).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     root: Option<String>,
@@ -487,9 +511,9 @@ struct MineArgs {
     /// Write the output here instead of stdout.
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     out: Option<String>,
-    /// Output format.
-    #[arg(long, value_enum, default_value = "jsonl")]
-    format: JsonlOrJson,
+    /// Output format (agreement only; default `jsonl`).
+    #[arg(long, value_enum)]
+    format: Option<JsonlOrJson>,
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
@@ -780,6 +804,18 @@ fn refuter_severity_cmd(a: &RefuterSeverityArgs) -> Result<ExitCode, String> {
 
 #[allow(clippy::cast_possible_truncation)]
 fn mine_cmd(a: &MineArgs) -> Result<(), String> {
+    if a.corpus == MineCorpus::Precision {
+        return mine_precision_cmd(a);
+    }
+    for (set, flag) in [
+        (a.rdm_bin.is_some(), "--rdm-bin"),
+        (a.project.is_some(), "--project"),
+        (a.repo.is_some(), "--repo"),
+    ] {
+        if set {
+            return Err(format!("{flag} applies only to --corpus precision"));
+        }
+    }
     let (root, shown) = root_of(a.root.as_deref());
     let exclude_ids = match &a.exclude_corpus {
         Some(p) => {
@@ -797,7 +833,7 @@ fn mine_cmd(a: &MineArgs) -> Result<(), String> {
         min_group_size: a.min_group_size.map(|n| n as usize),
         exclude_ids,
     })?;
-    let body = match a.format {
+    let body = match a.format.unwrap_or(JsonlOrJson::Jsonl) {
         JsonlOrJson::Json => serde_json::to_string_pretty(&miner::InstrumentMine {
             instrument: miner::INSTRUMENT,
             result: &result,
@@ -814,6 +850,54 @@ fn mine_cmd(a: &MineArgs) -> Result<(), String> {
         }
     }
     err(&miner::summary_line(&result));
+    Ok(())
+}
+
+fn mine_precision_cmd(a: &MineArgs) -> Result<(), String> {
+    for (set, flag) in [
+        (!a.severity.is_empty(), "--severity"),
+        (a.min_group_size.is_some(), "--min-group-size"),
+        (a.exclude_corpus.is_some(), "--exclude-corpus"),
+        (a.limit.is_some(), "--limit"),
+        (a.format.is_some(), "--format"),
+    ] {
+        if set {
+            return Err(format!("{flag} does not apply to --corpus precision"));
+        }
+    }
+    let rdm_bin = a
+        .rdm_bin
+        .as_deref()
+        .ok_or("--corpus precision requires --rdm-bin")?;
+    let project = a
+        .project
+        .as_deref()
+        .ok_or("--corpus precision requires --project")?;
+    let root = a
+        .root
+        .as_deref()
+        .ok_or("--corpus precision requires --root")?;
+    let result = precision::mine(&precision::PrecisionOptions {
+        root: PathBuf::from(root),
+        project_slug_prefixes: comma_split(&a.project_slug),
+        until: a.until.clone(),
+        rdm_bin: PathBuf::from(rdm_bin),
+        project: project.to_owned(),
+        repo: a.repo.as_deref().map_or_else(
+            rdm_devtools::measure::review_rules::checkout_root,
+            PathBuf::from,
+        ),
+    })?;
+    let body = precision::render(&result);
+    match &a.out {
+        Some(path) => {
+            fs::write(path, &body).map_err(|e| format!("cannot write --out \"{path}\": {e}"))?
+        }
+        None => {
+            let _ = std::io::stdout().lock().write_all(body.as_bytes());
+        }
+    }
+    err(&precision::summary_line(&result));
     Ok(())
 }
 

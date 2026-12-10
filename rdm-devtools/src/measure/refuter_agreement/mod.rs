@@ -21,6 +21,7 @@ pub mod audit;
 pub mod corpus;
 pub mod dispatch;
 pub mod miner;
+pub mod precision;
 pub mod prompt;
 pub mod report;
 pub mod score;

@@ -1,0 +1,87 @@
+{
+  "runId": "wf_code001",
+  "workflowName": "rdm-wf-review-refute-fix",
+  "status": "completed",
+  "args": {
+    "mode": "code",
+    "source": "{{SOURCE}}",
+    "base": "{{BASE}}",
+    "expectedHead": "{{HEAD}}",
+    "verifyModel": "opus",
+    "verifyEffort": "high",
+    "rdmBin": "{{RDM_BIN}}",
+    "project": "rdm"
+  },
+  "result": {
+    "outcome": "rework",
+    "source": {
+      "item": "phase/demo-roadmap/phase-1-demo",
+      "path": "{{SOURCE}}",
+      "base": "{{BASE}}",
+      "head": "{{HEAD}}"
+    }
+  },
+  "startTime": 1796900000000,
+  "totalTokens": 600,
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "find:correctness",
+      "agentId": "a-find",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "refute:code:f-addressed",
+      "agentId": "a-addressed",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "refute:code:f-wontfix",
+      "agentId": "a-wontfix",
+      "model": "claude-fable-5-2",
+      "state": "done",
+      "tokens": 100
+    },
+    {
+      "type": "workflow_agent",
+      "index": 5,
+      "label": "refute:code:f-unpersisted",
+      "agentId": "a-unpersisted",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    },
+    {
+      "type": "workflow_agent",
+      "index": 6,
+      "label": "refute:code:f-refuted",
+      "agentId": "a-refuted",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    },
+    {
+      "type": "workflow_agent",
+      "index": 7,
+      "label": "refute:code:f-localpath",
+      "agentId": "a-localpath",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 //! regenerating a corpus item's prompt through the REAL `refutePrompt`
 //! (canonical, via [`ReviewRules`]), and the experiment's own batched prompt.
 
+use std::borrow::Cow;
+
 use super::corpus::{CorpusItem, sha256};
 use crate::measure::jsjson::JsValue;
 use crate::measure::refuter_severity::extract::{
@@ -20,6 +22,32 @@ pub struct RefuteInputs {
     pub target: Option<String>,
     /// The finding, in its original key order.
     pub finding: Option<JsValue>,
+}
+
+/// The line that ends the Workflow harness's computed-task preamble.
+pub const HARNESS_FRAME_END: &str = "The computed task text follows:\n";
+
+/// Strips the Workflow harness frame from a refuter prompt: everything up to
+/// and including [`HARNESS_FRAME_END`], then the common leading indent the
+/// harness puts on every line of the computed text. An unframed prompt is
+/// returned unchanged.
+pub fn unframe(prompt: &str) -> Cow<'_, str> {
+    let Some(at) = prompt.find(HARNESS_FRAME_END) else {
+        return Cow::Borrowed(prompt);
+    };
+    let body = &prompt[at + HARNESS_FRAME_END.len()..];
+    let indent = body
+        .split('\n')
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.len() - l.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0);
+    Cow::Owned(
+        body.split('\n')
+            .map(|l| l.get(indent..).unwrap_or_else(|| l.trim_start_matches(' ')))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// Index of the finding's opening `{`: the line-anchored brace whose match
@@ -163,6 +191,33 @@ mod tests {
                 .and_then(|f| f.get("id"))
                 .and_then(JsValue::as_str),
             Some("f-2")
+        );
+    }
+
+    #[test]
+    fn unframe_makes_framed_and_unframed_prompts_reconstruct_alike() {
+        let plain = "You are a READ-ONLY refuter. Do not edit any files.\nA prior reviewer raised this correctness finding against phase/r/p\n  rdm plan show 'p-plan' --project rdm --format json:\n{\n  \"id\": \"f-9\",\n  \"path\": \"src/a.rs\",\n  \"quote\": \"  indented {\"\n}\nStart from the stance: this is NOT a real issue unless the code proves otherwise.\nReturn JSON.";
+        let framed = format!(
+            "[Workflow harness — computed task] The computed text is indented. {HARNESS_FRAME_END}{}",
+            plain
+                .split('\n')
+                .map(|l| format!("  {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        assert!(reconstruct_refute_inputs(&framed).finding.is_none());
+        assert_eq!(unframe(&framed), plain);
+        assert!(matches!(unframe(plain), Cow::Borrowed(_)));
+        let a = reconstruct_refute_inputs(&unframe(&framed));
+        let b = reconstruct_refute_inputs(plain);
+        assert_eq!(a, b);
+        assert_eq!(a.mode, Some("code"));
+        assert_eq!(
+            a.finding
+                .as_ref()
+                .and_then(|f| f.get("quote"))
+                .and_then(JsValue::as_str),
+            Some("  indented {")
         );
     }
 
