@@ -185,6 +185,7 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
             gate_override: None,
         },
         body: body.unwrap_or_default().to_string(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     apply_phase_estimate(&mut doc, difficulty, model);
     crate::io::write_phase(store, project, roadmap, &stem, &doc)?;
@@ -891,4 +892,65 @@ pub fn resolve_phase_stem(
         return Err(Error::PhaseNotFound(identifier.to_string()));
     }
     Ok(identifier.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+    use crate::store::MemoryStore;
+
+    #[test]
+    fn update_phase_keeps_unknown_frontmatter() {
+        let mut store = MemoryStore::new();
+        crate::ops::init::init(&mut store).unwrap();
+        crate::ops::project::create_project(&mut store, "acme", "Acme").unwrap();
+        crate::ops::roadmap::create_roadmap(
+            &mut store,
+            crate::ops::roadmap::CreateRoadmap {
+                project: "acme",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        create_phase(
+            &mut store,
+            CreatePhase {
+                project: "acme",
+                roadmap: "r",
+                slug: "a",
+                title: "A",
+                number: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let path = crate::paths::phase_path("acme", "r", "phase-1-a");
+        add_unknown_keys(&mut store, &path);
+
+        update_phase(
+            &mut store,
+            "acme",
+            "r",
+            "phase-1-a",
+            Some(PhaseStatus::InProgress),
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(
+            frontmatter.contains("status: in-progress\n"),
+            "{frontmatter}"
+        );
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+    }
 }

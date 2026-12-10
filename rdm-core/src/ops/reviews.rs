@@ -408,6 +408,7 @@ pub fn create_review(
             comments: Vec::new(),
         },
         body: body.unwrap_or_default().to_string(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_review(store, project, &id, &doc)?;
     Ok(doc)
@@ -1790,6 +1791,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         store
             .write(
@@ -1819,6 +1821,7 @@ mod tests {
                 follows: None,
             },
             body: "Review summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1834,6 +1837,7 @@ mod tests {
                 }),
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         store
             .write(
@@ -2317,6 +2321,7 @@ mod tests {
                         "ed",
                     ),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
             (
@@ -2329,6 +2334,7 @@ mod tests {
                         "ed",
                     ),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
             (
@@ -2341,6 +2347,7 @@ mod tests {
                         "bot",
                     ),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
         ];
@@ -3500,6 +3507,34 @@ mod tests {
     fn only_comment(doc: &Document<Review>) -> &ReviewComment {
         assert_eq!(doc.frontmatter.comments.len(), 1);
         &doc.frontmatter.comments[0]
+    }
+
+    #[test]
+    fn add_comment_keeps_unknown_frontmatter() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store_with_items();
+        crate::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
+        let path = crate::paths::review_path("test", "r1");
+        add_unknown_keys(&mut store, &path);
+
+        add_comment(
+            &mut store,
+            AddComment {
+                project: "test",
+                review_id: "r1",
+                body: "A new comment.",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(
+            frontmatter.contains("body: A new comment.\n"),
+            "{frontmatter}"
+        );
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 
     #[test]

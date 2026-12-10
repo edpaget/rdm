@@ -860,6 +860,7 @@ mod tests {
                 }),
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         let content = doc.render().unwrap();
         let path =

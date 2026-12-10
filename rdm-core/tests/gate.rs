@@ -56,6 +56,7 @@ fn seed() -> MemoryStore {
                 tags: None,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -81,6 +82,7 @@ fn seed() -> MemoryStore {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -105,6 +107,7 @@ fn seed() -> MemoryStore {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -129,6 +132,7 @@ fn add_plan(store: &mut MemoryStore, slug: &str, item: &ItemRef, status: PlanSta
                 updated: day(),
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -167,6 +171,7 @@ fn add_change_review(
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -1442,6 +1447,7 @@ fn put(store: &mut MemoryStore, review: Review) {
         &Document {
             frontmatter: review,
             body: "Looks right.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();

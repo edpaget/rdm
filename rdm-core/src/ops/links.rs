@@ -2366,6 +2366,7 @@ mod tests {
                 follows: None,
             },
             body: "Whole-document summary, no link here.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(store, project, id, &doc).unwrap();
     }
@@ -2553,6 +2554,7 @@ mod tests {
                 follows: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(&mut store, "demo", "2026-07-01-0800-cccc", &doc).unwrap();
 
@@ -2620,6 +2622,7 @@ mod tests {
                 follows: None,
             },
             body: "Summary references [the fix](rdm:task/fix-login) directly.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(&mut store, "demo", "2026-07-01-0900-dddd", &doc).unwrap();
 
@@ -2879,6 +2882,7 @@ mod tests {
                 comments: Vec::new(),
             },
             body: "Summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(store, "demo", id, &doc).unwrap();
     }
@@ -3256,6 +3260,7 @@ mod tests {
                 comments,
             },
             body: "Summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(store, "demo", id, &doc).unwrap();
     }

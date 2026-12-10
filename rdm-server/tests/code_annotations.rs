@@ -201,6 +201,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 updated: today,
             },
             body: "Plan body.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -247,6 +248,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 comments: vec![c1, c2, c3, c4],
             },
             body: "Four findings.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();

@@ -168,6 +168,7 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
             updated: today,
         },
         body: body.unwrap_or_default().to_string(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
@@ -556,6 +557,7 @@ mod tests {
                         source: None,
                     },
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 }
                 .render()
                 .unwrap(),
@@ -576,6 +578,7 @@ mod tests {
                     tags: None,
                 },
                 body: String::new(),
+                unknown: crate::document::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -601,6 +604,7 @@ mod tests {
                     gate_override: None,
                 },
                 body: String::new(),
+                unknown: crate::document::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -625,6 +629,7 @@ mod tests {
                     gate_override: None,
                 },
                 body: String::new(),
+                unknown: crate::document::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -1140,5 +1145,34 @@ mod tests {
             delete_plan(&mut store, "test", "plan-a"),
             Err(Error::PlanNotFound(_))
         ));
+    }
+
+    #[test]
+    fn set_plan_status_keeps_unknown_frontmatter() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store();
+        create_plan(
+            &mut store,
+            CreatePlan {
+                project: "test",
+                slug: "impl",
+                title: "Impl",
+                implements: crate::model::ReviewTarget::Task {
+                    slug: "fix-login".to_string(),
+                },
+                supersedes: None,
+                body: Some("The approach.\n"),
+            },
+        )
+        .unwrap();
+        let path = crate::paths::plan_path("test", "impl");
+        add_unknown_keys(&mut store, &path);
+
+        set_plan_status(&mut store, "test", "impl", PlanStatus::Approved).unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("status: approved\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 }

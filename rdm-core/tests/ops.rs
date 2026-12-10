@@ -40,6 +40,7 @@ fn write_and_load_roadmap() {
             tags: None,
         },
         body: "Summary here.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_roadmap(&mut store, "fbm", "two-way-players", &doc).unwrap();
     let loaded = rdm_core::io::load_roadmap(&store, "fbm", "two-way-players").unwrap();
@@ -67,6 +68,7 @@ fn write_and_load_phase() {
             gate_override: None,
         },
         body: "## Steps\n\n1. Do things.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_phase(
         &mut store,
@@ -103,6 +105,7 @@ fn write_and_load_task() {
             gate_override: None,
         },
         body: "Details.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_task(&mut store, "fbm", "fix-barrel-nulls", &doc).unwrap();
     let loaded = rdm_core::io::load_task(&store, "fbm", "fix-barrel-nulls").unwrap();
@@ -3643,6 +3646,7 @@ fn promote_task_to_roadmap() {
             gate_override: None,
         },
         body: "Task body content.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_task(&mut store, "fbm", "big-feature", &task).unwrap();
 
@@ -3753,6 +3757,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
             gate_override: None,
         },
         body: "Original task body.".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_task(&mut store, "fbm", "fold-me", &task).unwrap();
 
@@ -3989,6 +3994,7 @@ fn consolidate_already_terminal_task_errors() {
                 gate_override: None,
             },
             body: "Body.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         rdm_core::io::write_task(&mut store, "fbm", "terminal-task", &task).unwrap();
 
@@ -6641,6 +6647,7 @@ fn sample_review_doc(id: &str) -> Document<Review> {
             follows: None,
         },
         body: "Overall review summary.".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     }
 }
 

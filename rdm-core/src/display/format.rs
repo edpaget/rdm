@@ -1765,6 +1765,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1784,6 +1785,7 @@ mod tests {
         Document {
             frontmatter: make_roadmap(project, slug, title),
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1810,6 +1812,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -2114,6 +2117,7 @@ mod tests {
                 Document {
                     frontmatter: make_roadmap("fbm", "alpha", "Alpha"),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
                 vec![
                     ("p1".to_string(), make_phase_doc(1, "P1", PhaseStatus::Done)),
@@ -2127,6 +2131,7 @@ mod tests {
                 Document {
                     frontmatter: make_roadmap("fbm", "beta", "Beta"),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
                 Vec::new(),
             ),
@@ -2271,6 +2276,7 @@ mod tests {
                 Document {
                     frontmatter: make_roadmap("fbm", "alpha", "Alpha"),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
                 vec![
                     ("p1".to_string(), make_phase_doc(1, "P1", PhaseStatus::Done)),
@@ -2284,6 +2290,7 @@ mod tests {
                 Document {
                     frontmatter: make_roadmap("fbm", "beta", "Beta"),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
                 Vec::new(),
             ),
@@ -2546,6 +2553,7 @@ mod tests {
                 follows: None,
             },
             body: "Overall summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -2744,6 +2752,7 @@ mod tests {
                 follows: None,
             },
             body: "Change summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -3146,6 +3155,7 @@ mod tests {
                 updated: NaiveDate::from_ymd_opt(2026, 3, 16).unwrap(),
             },
             body: "Plan body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -3168,6 +3178,7 @@ mod tests {
                 follows: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -3466,6 +3477,7 @@ mod tests {
                 ],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 

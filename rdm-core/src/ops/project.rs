@@ -29,6 +29,7 @@ pub fn create_project(
             source: None,
         },
         body: String::new(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     let content = doc.render()?;
     store.write(&md_path, content)?;

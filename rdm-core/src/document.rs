@@ -1,9 +1,12 @@
+use serde::Serialize;
 /// Generic document wrapper combining YAML frontmatter with a markdown body.
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
 
 use crate::error::{Error, Result};
 use crate::frontmatter;
 use crate::markdown;
+
+pub use crate::frontmatter::UnknownKeys;
 
 /// The number of lines of `content` that precede `part`, a slice cut out of
 /// it — what turns a line counted within the frontmatter into a line of the
@@ -15,6 +18,15 @@ fn lines_before(content: &str, part: &str) -> u64 {
         .map_or(0, |head| head.matches('\n').count() as u64)
 }
 
+/// A frontmatter type that names the top-level keys it reads.
+///
+/// [`Document::parse`] keeps every other top-level key in
+/// [`Document::unknown`], so a key rdm does not know survives a rewrite.
+pub trait DeclaredKeys {
+    /// Every top-level frontmatter key this type reads.
+    fn declared_keys() -> &'static [&'static str];
+}
+
 /// A document with typed frontmatter and a free-form markdown body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document<T> {
@@ -22,13 +34,38 @@ pub struct Document<T> {
     pub frontmatter: T,
     /// The markdown body content.
     pub body: String,
+    /// Top-level frontmatter keys `T` does not declare, kept as their
+    /// source text and written back after `T`'s keys.
+    ///
+    /// A document built in code starts with [`UnknownKeys::default()`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::document::Document;
+    /// use rdm_core::model::{Task, TaskStatus};
+    ///
+    /// let content = "---\nproject: p\ntitle: T\nstatus: open\npriority: low\n\
+    ///                created: 2026-03-14\nowner_tool: 1.10\n---\n\nBody.\n";
+    /// let mut doc: Document<Task> = Document::parse(content).unwrap();
+    /// assert!(!doc.unknown.is_empty());
+    ///
+    /// doc.frontmatter.status = TaskStatus::InProgress;
+    /// let rendered = doc.render().unwrap();
+    /// assert!(rendered.contains("status: in-progress\n"));
+    /// assert!(rendered.contains("owner_tool: 1.10\n"));
+    /// ```
+    pub unknown: UnknownKeys,
 }
 
 impl<T> Document<T>
 where
-    T: for<'de> Deserialize<'de>,
+    T: DeserializeOwned + DeclaredKeys,
 {
     /// Parses a markdown string with YAML frontmatter into a `Document`.
+    ///
+    /// Top-level frontmatter keys `T` does not declare are kept in
+    /// [`Document::unknown`].
     ///
     /// # Errors
     ///
@@ -38,11 +75,14 @@ where
     /// `content`; no document is named, because a bare string has none.
     pub fn parse(content: &str) -> Result<Self> {
         let (yaml, body) = markdown::split_frontmatter(content)?;
-        let frontmatter: T = frontmatter::from_str(yaml)
-            .map_err(|err| Error::FrontmatterParse(err.after_lines(lines_before(content, yaml))))?;
+        let (frontmatter, unknown) =
+            frontmatter::from_str_keeping_unknown(yaml, T::declared_keys()).map_err(|err| {
+                Error::FrontmatterParse(err.after_lines(lines_before(content, yaml)))
+            })?;
         Ok(Document {
             frontmatter,
             body: body.to_string(),
+            unknown,
         })
     }
 }
@@ -53,13 +93,51 @@ where
 {
     /// Renders the document back to a markdown string with YAML frontmatter.
     ///
+    /// The keys of [`Document::unknown`] follow `T`'s, each as it was read.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::FrontmatterParse`] if the frontmatter cannot be
-    /// serialized to YAML.
+    /// serialized to YAML, or if an unknown key's value is an alias of an
+    /// anchor on one of `T`'s keys, which rdm writes without its anchor.
     pub fn render(&self) -> Result<String> {
-        let yaml = frontmatter::to_string(&self.frontmatter).map_err(Error::FrontmatterParse)?;
+        let yaml = frontmatter::to_string_keeping_unknown(&self.frontmatter, &self.unknown)
+            .map_err(Error::FrontmatterParse)?;
         Ok(markdown::join_frontmatter(&yaml, &self.body))
+    }
+}
+
+/// Test support for keys rdm does not declare, shared by the tests of the
+/// operations that rewrite a document.
+#[cfg(test)]
+pub(crate) mod unknown_keys_support {
+    use crate::store::{RelPath, Store};
+
+    /// Top-level keys no frontmatter type declares, as another tool might
+    /// write them.
+    pub(crate) const BLOCK: &str =
+        "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n";
+
+    /// Where the frontmatter of `content` ends: the start of the line of its
+    /// closing `---`.
+    fn frontmatter_end(content: &str) -> usize {
+        content[3..].find("\n---\n").unwrap() + 4
+    }
+
+    /// Adds [`BLOCK`] at the end of the frontmatter of the document stored
+    /// at `path`.
+    pub(crate) fn add_unknown_keys(store: &mut impl Store, path: &RelPath) {
+        let content = store.read(path).unwrap();
+        let end = frontmatter_end(&content);
+        let content = format!("{}{BLOCK}{}", &content[..end], &content[end..]);
+        store.write(path, content).unwrap();
+    }
+
+    /// The frontmatter of the document stored at `path`, without its
+    /// delimiters.
+    pub(crate) fn stored_frontmatter(store: &impl Store, path: &RelPath) -> String {
+        let content = store.read(path).unwrap();
+        content[4..frontmatter_end(&content)].to_string()
     }
 }
 
@@ -114,6 +192,7 @@ mod tests {
                 gate_override: None,
             },
             body: "## Context\n\nDetails.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         assert!(rendered.starts_with("---\n"));
@@ -141,6 +220,7 @@ mod tests {
                 gate_override: None,
             },
             body: "Body text.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = original.render().unwrap();
         let parsed: Document<Phase> = Document::parse(&rendered).unwrap();
@@ -169,6 +249,7 @@ mod tests {
                 updated: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
             },
             body: "## Approach\n\nDetails.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = original.render().unwrap();
         // The canonical `rdm:`-prefixed URI form, not a tagged mapping.
@@ -617,6 +698,7 @@ Still loads.
                 follows: None,
             },
             body: "Overall summary.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = original.render().unwrap();
         assert!(
@@ -658,6 +740,7 @@ Still loads.
                 follows: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         assert!(!rendered.contains("verdict"));
@@ -772,7 +855,7 @@ Still loads.
     /// Asserts that `doc`, written and read back, is the document written.
     fn assert_written_then_read<T>(doc: &Document<T>, what: &str)
     where
-        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+        T: Serialize + DeserializeOwned + DeclaredKeys + PartialEq + std::fmt::Debug,
     {
         let rendered = doc.render().unwrap();
         let read = Document::<T>::parse(&rendered)
@@ -800,6 +883,7 @@ Still loads.
                     gate_override: None,
                 },
                 body: "Body.\n".to_string(),
+                unknown: crate::document::UnknownKeys::default(),
             };
             assert_written_then_read(&doc, &format!("task title and tag {s:?}"));
         }
@@ -877,6 +961,7 @@ Still loads.
                     follows: Some(s.clone()),
                 },
                 body: "Summary.\n".to_string(),
+                unknown: crate::document::UnknownKeys::default(),
             };
             assert_written_then_read(&doc, &format!("review strings {s:?}"));
         }
@@ -926,6 +1011,7 @@ Still loads.
                         units: units.clone(),
                     },
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 };
                 assert_written_then_read(&doc, &format!("run strings {s:?}"));
             }
@@ -995,11 +1081,12 @@ Still loads.
     /// same bytes.
     fn assert_stable<T>(frontmatter: T, body: &str, what: &str)
     where
-        T: Serialize + for<'de> Deserialize<'de> + PartialEq + std::fmt::Debug,
+        T: Serialize + DeserializeOwned + DeclaredKeys + PartialEq + std::fmt::Debug,
     {
         let doc = Document {
             frontmatter,
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let first = doc.render().unwrap();
         let read =
@@ -1252,5 +1339,586 @@ Still loads.
             assert_stable(without_rounds, "", &format!("run without rounds {s:?}"));
             assert_stable(without_units, "", &format!("run without units {s:?}"));
         }
+    }
+
+    // -- a document with no unknown keys is written as before --
+    //
+    // Pinned against the writer as it stood before unknown keys were kept:
+    // each input is read and written once, and the text written must be
+    // exactly the one given.
+
+    /// `content` read as a `T` and written back.
+    fn rewritten<T>(content: &str) -> String
+    where
+        T: Serialize + DeserializeOwned + DeclaredKeys,
+    {
+        Document::<T>::parse(content)
+            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+            .render()
+            .unwrap()
+    }
+
+    /// Canonical files of every kind: what rdm itself writes.
+    const CANONICAL: &[(&str, &str)] = &[
+        (
+            "project",
+            "---\nname: p\ntitle: P\nsource:\n  repo: git@example.com:p.git\n  default_branch: main\n---\n",
+        ),
+        (
+            "roadmap",
+            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- phase-1-a\n- phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
+        ),
+        (
+            "phase",
+            "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nDetails.\n",
+        ),
+        (
+            "task",
+            "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
+        ),
+        (
+            "plan",
+            "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
+        ),
+        (
+            "review",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
+        ),
+        (
+            "run",
+            "---\nid: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n",
+        ),
+    ];
+
+    /// `content`, a document of `kind`, read and written back.
+    fn rewritten_as(kind: &str, content: &str) -> String {
+        use crate::model::{Project, Roadmap, Run};
+        match kind {
+            "project" => rewritten::<Project>(content),
+            "roadmap" => rewritten::<Roadmap>(content),
+            "phase" => rewritten::<Phase>(content),
+            "task" => rewritten::<Task>(content),
+            "plan" => rewritten::<Plan>(content),
+            "review" => rewritten::<Review>(content),
+            "run" => rewritten::<Run>(content),
+            other => panic!("no such kind {other}"),
+        }
+    }
+
+    #[test]
+    fn a_canonical_document_without_unknown_keys_is_written_byte_for_byte() {
+        for (kind, content) in CANONICAL {
+            assert_eq!(&rewritten_as(kind, content), content, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_document_without_unknown_keys_is_written_as_before() {
+        // Keys out of order, single-quoted strings, flow lists, explicit
+        // nulls, and a block scalar ending the frontmatter with and without
+        // the empty line after it.
+        let cases: &[(&str, &str, &str)] = &[
+            (
+                "project",
+                "---\ntitle: 'P'\nname: p\n---\n\nBody.\n",
+                "---\nname: p\ntitle: P\n---\n\nBody.\n",
+            ),
+            (
+                "roadmap",
+                "---\ntitle: 'R'\nroadmap: r\nproject: p\nphases: [phase-1-a]\ntags: [a, b]\ndependencies: ~\n---\n\nSummary.\n",
+                "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- phase-1-a\ntags:\n- a\n- b\n---\n\nSummary.\n",
+            ),
+            (
+                "phase",
+                "---\nstatus: in-progress\nphase: 2\ntitle: 'Keeper: service'\ntags: [a, b]\ncommit: ~\nblocked_reason: |\n  waiting\n  on x\n---\n\nBody.\n",
+                "---\nphase: 2\ntitle: \"Keeper: service\"\nstatus: in-progress\ntags:\n- a\n- b\nblocked_reason: |-\n  waiting\n  on x\n---\n\nBody.\n",
+            ),
+            (
+                "task",
+                "---\ntitle: 'Fix it'\nproject: p\npriority: low\nstatus: done\ncreated: 2026-03-14\ntags: ~\nclose_reason: |\n  done here\n\n---\n\nDetails.\n",
+                "---\nproject: p\ntitle: Fix it\nstatus: done\npriority: low\ncreated: 2026-03-14\nclose_reason: |\n  done here\n\n---\n\nDetails.\n",
+            ),
+            (
+                "plan",
+                "---\nplan: impl\nproject: rdm\nstatus: approved\nimplements: task/fix-login\ntitle: 'Impl'\nupdated: 2026-03-15\ncreated: 2026-03-14\n---\n\nBody.\n",
+                "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:task/fix-login\nstatus: approved\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
+            ),
+            (
+                "review",
+                "---\nauthor: 'ed'\nid: 2026-07-01-1430-a1b2\ntarget: {kind: task, slug: fix-login}\nstate: draft\ncreated: 2026-07-01T14:30:00Z\nverdict: ~\ncomments:\n  - id: 1\n    status: open\n    body: |\n      Line one.\n---\n\nSummary.\n",
+                "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments:\n- id: 1\n  status: open\n  body: Line one.\n---\n\nSummary.\n",
+            ),
+            (
+                "run",
+                "---\nproject: rdm\nid: 'r1'\ntask: fix\ndriver: autopilot\nstatus: closed\nstarted: 2026-09-24T15:30:12.345Z\nended: 2026-09-24T16:00:00Z\nstop_reason: |\n  done\n---\n",
+                "---\nid: r1\nproject: rdm\ndriver: autopilot\ntask: fix\nstatus: closed\nstarted: 2026-09-24T15:30:12.345Z\nended: 2026-09-24T16:00:00Z\nstop_reason: done\nunits: []\n---\n",
+            ),
+        ];
+        for (kind, content, expected) in cases {
+            assert_eq!(&rewritten_as(kind, content), expected, "{kind}");
+        }
+    }
+
+    // -- keys rdm does not declare are kept through a rewrite --
+
+    /// `content`, a document rdm wrote, with `block` added at the end of its
+    /// frontmatter.
+    fn with_block(content: &str, block: &str) -> String {
+        let close = content[3..].find("\n---\n").unwrap() + 4;
+        format!("{}{block}{}", &content[..close], &content[close..])
+    }
+
+    /// The frontmatter of `content` as the reader reads it.
+    fn frontmatter_value(content: &str) -> serde_json::Value {
+        let (yaml, _) = markdown::split_frontmatter(content).unwrap();
+        frontmatter::from_str(yaml).unwrap()
+    }
+
+    /// Every value of the AC fixture, one top-level key each, in a form
+    /// another tool might have written: numbers and words a YAML reader
+    /// would retype, quoting, a flow list and a block mapping with a block
+    /// scalar ending the frontmatter.
+    const UNKNOWN_BLOCK: &str = "ver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\n\
+        when: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\n\
+        meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n";
+
+    fn task_document() -> Document<Task> {
+        Document {
+            frontmatter: Task {
+                project: "p".to_string(),
+                title: "Fix bug".to_string(),
+                status: TaskStatus::Open,
+                priority: Priority::High,
+                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+                tags: Some(vec!["data".to_string()]),
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: "Details.\n".to_string(),
+            unknown: UnknownKeys::default(),
+        }
+    }
+
+    #[test]
+    fn an_unknown_value_is_written_back_as_its_source_text() {
+        let declared = task_document();
+        let content = with_block(&declared.render().unwrap(), UNKNOWN_BLOCK);
+        let mut doc = Document::<Task>::parse(&content).unwrap();
+        assert_eq!(doc.frontmatter, declared.frontmatter);
+        assert!(!doc.unknown.is_empty());
+
+        doc.frontmatter.status = TaskStatus::InProgress;
+        let mutated = Document {
+            unknown: UnknownKeys::default(),
+            ..doc.clone()
+        };
+        assert_eq!(
+            doc.render().unwrap(),
+            with_block(&mutated.render().unwrap(), UNKNOWN_BLOCK)
+        );
+    }
+
+    #[test]
+    fn each_unknown_spelling_alone_is_written_back_as_its_source_text() {
+        let declared = task_document().render().unwrap();
+        for entry in [
+            "ver: 1.10\n",
+            "sci: 1e3\n",
+            "sha_like: 0123456\n",
+            "flag: yes\n",
+            "when: 2026-03-14\n",
+            "dq: \"quoted: string\"\n",
+            "sq: 'it''s quoted'\n",
+            "pair: [x, y]\n",
+            "meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n",
+        ] {
+            let content = with_block(&declared, entry);
+            let doc = Document::<Task>::parse(&content).unwrap();
+            assert_eq!(doc.render().unwrap(), content, "{entry:?}");
+        }
+    }
+
+    /// Writes `full`, a frontmatter with every field set, with
+    /// [`UNKNOWN_BLOCK`] added, reads it, changes a declared field with
+    /// `mutate` and writes it again: the declared keys are written as rdm
+    /// writes them, and the block follows them unchanged.
+    fn assert_unknown_kept_through_a_rewrite<T>(full: T, mutate: impl FnOnce(&mut T), what: &str)
+    where
+        T: Serialize + DeserializeOwned + DeclaredKeys + Clone + PartialEq + std::fmt::Debug,
+    {
+        let block = "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1, 0123]\n";
+        let declared = Document {
+            frontmatter: full,
+            body: "Body.\n".to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        let content = with_block(&declared.render().unwrap(), block);
+        let mut doc = Document::<T>::parse(&content).unwrap_or_else(|err| panic!("{what}: {err}"));
+        assert_eq!(doc.frontmatter, declared.frontmatter, "{what}");
+
+        mutate(&mut doc.frontmatter);
+        assert_ne!(doc.frontmatter, declared.frontmatter, "{what}");
+        let rendered = doc.render().unwrap();
+        let mutated = Document {
+            frontmatter: doc.frontmatter.clone(),
+            body: doc.body.clone(),
+            unknown: UnknownKeys::default(),
+        };
+        assert_eq!(
+            rendered,
+            with_block(&mutated.render().unwrap(), block),
+            "{what}"
+        );
+        let reread = Document::<T>::parse(&rendered).unwrap_or_else(|err| panic!("{what}: {err}"));
+        assert_eq!(reread.frontmatter, doc.frontmatter, "{what}");
+        assert_eq!(reread.render().unwrap(), rendered, "{what}");
+    }
+
+    #[test]
+    fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
+        use crate::model::{
+            AnchorState, CommitRepo, Difficulty, Effort, GateOverride, ModelTier, Project, Roadmap,
+            Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit, Source,
+        };
+
+        let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+        let at = Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap();
+        let s = || "s".to_string();
+        let gate = || {
+            Some(GateOverride {
+                reason: s(),
+                actor: s(),
+                at: date,
+            })
+        };
+
+        let project = Project {
+            name: "p".to_string(),
+            title: s(),
+            source: Some(Source {
+                repo: s(),
+                default_branch: Some(s()),
+            }),
+        };
+        assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
+
+        let roadmap = Roadmap {
+            project: "p".to_string(),
+            roadmap: "r".to_string(),
+            title: s(),
+            phases: vec!["phase-1-a".to_string()],
+            dependencies: Some(vec![s()]),
+            priority: Some(Priority::Low),
+            tags: Some(vec![s()]),
+        };
+        assert_unknown_kept_through_a_rewrite(
+            roadmap,
+            |r| r.priority = Some(Priority::High),
+            "roadmap",
+        );
+
+        let phase = Phase {
+            phase: 3,
+            title: s(),
+            status: PhaseStatus::Reviewed,
+            tags: Some(vec![s()]),
+            completed: Some(date),
+            commit: Some(s()),
+            review_sha: Some(s()),
+            review_branch: Some(s()),
+            started_head: Some(s()),
+            difficulty: Some(Difficulty::Hard),
+            model: Some(ModelTier::Large),
+            blocked_reason: Some(s()),
+            gate_override: gate(),
+        };
+        assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
+
+        let task = Task {
+            project: "p".to_string(),
+            title: s(),
+            status: TaskStatus::Reviewed,
+            priority: Priority::High,
+            created: date,
+            tags: Some(vec![s()]),
+            completed: Some(date),
+            commit: Some(s()),
+            review_sha: Some(s()),
+            review_branch: Some(s()),
+            started_head: Some(s()),
+            close_reason: Some(s()),
+            gate_override: gate(),
+        };
+        assert_unknown_kept_through_a_rewrite(task, |t| t.status = TaskStatus::Done, "task");
+
+        let plan = Plan {
+            project: "p".to_string(),
+            plan: "impl".to_string(),
+            title: s(),
+            implements: ReviewTarget::Task { slug: s() },
+            supersedes: Some(ReviewTarget::Plan { slug: s() }),
+            status: PlanStatus::Draft,
+            created: date,
+            updated: date,
+        };
+        assert_unknown_kept_through_a_rewrite(plan, |p| p.status = PlanStatus::Approved, "plan");
+
+        let review = Review {
+            id: "2026-07-01-1430-a1b2".to_string(),
+            author: s(),
+            target: ReviewTarget::Change {
+                head: s(),
+                base: Some(s()),
+            },
+            state: ReviewState::Submitted,
+            verdict: Some(Verdict::RequestChanges),
+            created: at,
+            submitted: Some(at),
+            created_commit: Some(s()),
+            comments: vec![ReviewComment {
+                id: 1,
+                doc: Some(CommentDoc {
+                    kind: CommentDocKind::Phase,
+                    stem: s(),
+                }),
+                status: ReviewCommentStatus::Open,
+                applied_commit: Some(s()),
+                applied_commit_repo: Some(CommitRepo::Source),
+                anchor: Some(Anchor::TextQuote {
+                    quote: s(),
+                    prefix: s(),
+                    suffix: s(),
+                }),
+                anchor_state: Some(AnchorState::Unknown(s())),
+                intended_path: Some(s()),
+                document: Some(ReviewTarget::Task { slug: s() }),
+                body: s(),
+                reply: Some(s()),
+            }],
+            implements: Some(ReviewTarget::Plan { slug: s() }),
+            change_branch: Some(s()),
+            follows: Some(s()),
+        };
+        assert_unknown_kept_through_a_rewrite(
+            review,
+            |r| r.state = ReviewState::Addressed,
+            "review",
+        );
+
+        let run = Run {
+            id: "r1".to_string(),
+            project: "p".to_string(),
+            driver: RunDriver::Autopilot,
+            target: RunTarget::Roadmap(s()),
+            session_uuid: Some(s()),
+            args: Some(s()),
+            status: RunStatus::Open,
+            started: at,
+            ended: Some(at),
+            stop_reason: Some(s()),
+            units: vec![RunUnit {
+                unit: s(),
+                attempt: 1,
+                started: at,
+                ended: Some(at),
+                outcome: Some(s()),
+                rounds: vec![RunRound {
+                    step: s(),
+                    model: s(),
+                    effort: Effort::High,
+                    round: 1,
+                    provider: Some(s()),
+                }],
+            }],
+        };
+        assert_unknown_kept_through_a_rewrite(
+            run.clone(),
+            |r| r.status = RunStatus::Closed,
+            "run on a roadmap",
+        );
+        let on_a_task = Run {
+            target: RunTarget::Task(s()),
+            ..run
+        };
+        assert_unknown_kept_through_a_rewrite(
+            on_a_task,
+            |r| r.status = RunStatus::Closed,
+            "run on a task",
+        );
+    }
+
+    #[test]
+    fn unknown_keys_keep_their_relative_order() {
+        let content = "---\nzeta: 1\nproject: p\ntitle: T\nalpha: [b, a]\nstatus: open\n\
+                       priority: high\ncreated: 2026-03-14\nmid:\n  k: v\n---\n\nBody.\n";
+        let mut doc = Document::<Task>::parse(content).unwrap();
+        doc.frontmatter.status = TaskStatus::InProgress;
+        assert_eq!(
+            doc.render().unwrap(),
+            "---\nproject: p\ntitle: T\nstatus: in-progress\npriority: high\n\
+             created: 2026-03-14\nzeta: 1\nalpha: [b, a]\nmid:\n  k: v\n---\n\nBody.\n"
+        );
+    }
+
+    #[test]
+    fn unknown_keys_move_after_the_declared_keys_once() {
+        let content = "---\nzeta: 1\nproject: p\ntitle: T\nalpha: [b, a]\nstatus: open\n\
+                       priority: high\ncreated: 2026-03-14\nmid:\n  k: v\n---\n\nBody.\n";
+        let first = Document::<Task>::parse(content).unwrap().render().unwrap();
+        assert_ne!(first, content);
+        let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+        assert_eq!(second, first);
+    }
+
+    #[test]
+    fn an_unknown_block_scalar_last_in_the_frontmatter_keeps_its_value() {
+        let declared = task_document().render().unwrap();
+        for block in [
+            "note: |\n  two\n  lines\n",
+            "note: |-\n  two\n  lines\n",
+            "note: |+\n  two\n  lines\n",
+            "note: |\n  two\n  lines\n\n",
+            "note: |+\n  two\n  lines\n\n\n",
+            "meta:\n  note: >\n    folded\n    text\n",
+            // Not last: the declared keys are not either.
+            "note: |\n  two\n  lines\nafter: 1\n",
+        ] {
+            let content = with_block(&declared, block);
+            let mut doc = Document::<Task>::parse(&content).unwrap();
+            doc.frontmatter.status = TaskStatus::Done;
+            let first = doc.render().unwrap();
+            let mut expected = frontmatter_value(&content);
+            expected["status"] = serde_json::json!("done");
+            assert_eq!(frontmatter_value(&first), expected, "{block:?}\n{first}");
+            let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+            assert_eq!(second, first, "{block:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_block_scalar_before_the_end_keeps_its_value() {
+        // Read in the middle of the frontmatter, it ends the text written.
+        for header in ["|", "|-", "|+"] {
+            let content = format!(
+                "---\nnote: {header}\n  two\n  lines\n\nproject: p\ntitle: T\nstatus: open\n\
+                 priority: high\ncreated: 2026-03-14\n---\n\nBody.\n"
+            );
+            let doc = Document::<Task>::parse(&content).unwrap();
+            let written = doc.render().unwrap();
+            assert_eq!(
+                frontmatter_value(&written),
+                frontmatter_value(&content),
+                "{header}\n{written}"
+            );
+            let again = Document::<Task>::parse(&written).unwrap().render().unwrap();
+            assert_eq!(again, written, "{header}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_with_no_value_is_kept() {
+        let content = with_block(&task_document().render().unwrap(), "foo:\nbar:   \n");
+        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        assert_eq!(
+            written,
+            with_block(&task_document().render().unwrap(), "foo:\nbar:\n")
+        );
+        assert_eq!(frontmatter_value(&written)["foo"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn an_unknown_value_rdm_quotes_to_read_is_kept_bare() {
+        let block = "hex: 0X1F\nlimit: .inf\nhuge: 1e999\nnan: -.nan\n";
+        let content = with_block(&task_document().render().unwrap(), block);
+        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        assert_eq!(written, content);
+    }
+
+    #[test]
+    fn a_tagged_or_anchored_unknown_value_is_kept() {
+        let block = "tagged: !!str 1.10\n!!str key: v\na: &x [p, q]\nb: *x\n&k c: *k\n";
+        let content = with_block(&task_document().render().unwrap(), block);
+        let doc = Document::<Task>::parse(&content).unwrap();
+        let written = doc.render().unwrap();
+        assert_eq!(written, content);
+        let value = frontmatter_value(&written);
+        assert_eq!(value["tagged"], serde_json::json!("1.10"));
+        assert_eq!(value["b"], serde_json::json!(["p", "q"]));
+        assert_eq!(value["c"], serde_json::json!("c"));
+    }
+
+    #[test]
+    fn a_repeated_unknown_key_and_a_merge_key_are_each_kept() {
+        let block = "dup: 1\n<<: {x: 1}\ndup: 2\n";
+        let content = with_block(&task_document().render().unwrap(), block);
+        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        assert_eq!(written, content);
+    }
+
+    #[test]
+    fn a_crlf_document_keeps_its_unknown_keys() {
+        let content = "---\r\nproject: p\r\nver: 1.10\r\ntitle: T\r\nstatus: open\r\n\
+                       meta:\r\n  owner: x\r\n  note: |\r\n    two\r\n    lines\r\n\
+                       priority: high\r\ncreated: 2026-03-14\r\nlast: |\r\n  end\r\n---\r\n\r\nBody.\r\n";
+        let doc = Document::<Task>::parse(content).unwrap();
+        let written = doc.render().unwrap();
+        assert!(
+            !written[..written.find("\n---\n").unwrap()].contains('\r'),
+            "{written:?}"
+        );
+        assert_eq!(
+            frontmatter_value(&written),
+            frontmatter_value(content),
+            "{written}"
+        );
+        assert_eq!(
+            Document::<Task>::parse(&written).unwrap().render().unwrap(),
+            written
+        );
+    }
+
+    #[test]
+    fn an_unknown_value_aliasing_a_declared_anchor_is_refused_on_write() {
+        let content = "---\nproject: p\ntitle: &t T\nstatus: open\npriority: high\n\
+                       created: 2026-03-14\ncopy: *t\n---\n\nBody.\n";
+        let doc = Document::<Task>::parse(content).unwrap();
+        assert_eq!(doc.frontmatter.title, "T");
+        let Err(Error::FrontmatterParse(err)) = doc.render() else {
+            panic!("expected a FrontmatterParse error");
+        };
+        assert!(err.problem().contains("`copy`"), "{err}");
+        assert!(err.problem().contains("`*t`"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_mapping_in_an_indented_frontmatter_is_kept() {
+        let content = "---\n  project: p\n  title: T\n  meta:\n    owner: x\n    ids: [1.10]\n\
+                       \x20 status: open\n  priority: high\n  created: 2026-03-14\n  tail: 0123\n\
+                       ---\n\nBody.\n";
+        let doc = Document::<Task>::parse(content).unwrap();
+        let written = doc.render().unwrap();
+        assert_eq!(
+            written,
+            "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
+             meta:\n    owner: x\n    ids: [1.10]\ntail: 0123\n---\n\nBody.\n"
+        );
+        assert_eq!(frontmatter_value(&written), frontmatter_value(content));
+    }
+
+    #[test]
+    fn an_unknown_key_in_a_flow_frontmatter_is_kept() {
+        let content = "---\n{project: p, title: T, ver: 1.10, status: open, priority: high,\n\
+                       created: 2026-03-14, pair: [x, y]}\n---\n\nBody.\n";
+        let written = Document::<Task>::parse(content).unwrap().render().unwrap();
+        assert_eq!(
+            written,
+            "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
+             ver: 1.10\npair: [x, y]\n---\n\nBody.\n"
+        );
     }
 }

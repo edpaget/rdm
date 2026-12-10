@@ -2395,6 +2395,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -2410,6 +2411,7 @@ mod tests {
                 tags: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -2431,6 +2433,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -2616,6 +2619,7 @@ mod tests {
                 source: None,
             },
             body: "Project description.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let json = project_to_json(&doc);
         assert_eq!(json.name, "acme");
@@ -2801,6 +2805,7 @@ mod tests {
                 follows: None,
             },
             body: "Overall summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -3652,6 +3657,7 @@ mod tests {
                 ],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let v = serde_json::to_value(run_to_json(&doc)).unwrap();
         assert_eq!(v["units"][0]["rounds"], serde_json::json!([]));

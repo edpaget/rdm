@@ -361,6 +361,7 @@ mod tests {
                 }),
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         rdm_core::store::Store::write(
             &mut store,
@@ -399,6 +400,7 @@ mod tests {
                     updated: today,
                 },
                 body: String::new(),
+                unknown: rdm_core::document::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -442,6 +444,7 @@ mod tests {
                     ],
                 },
                 body: String::new(),
+                unknown: rdm_core::document::UnknownKeys::default(),
             },
         )
         .unwrap();

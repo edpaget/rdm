@@ -127,6 +127,7 @@ pub fn create_run(store: &mut impl Store, req: CreateRun<'_>) -> Result<Document
             units: Vec::new(),
         },
         body: String::new(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_run(store, project, &id, &doc)?;
     Ok(doc)
@@ -945,6 +946,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(doc.frontmatter.status, RunStatus::Abandoned);
+    }
+
+    #[test]
+    fn close_run_keeps_unknown_frontmatter() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        let path = crate::paths::run_path("test", &id);
+        add_unknown_keys(&mut store, &path);
+
+        close_run(&mut store, "test", &id, RunEnd::Closed, "done", t(50, 0)).unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("status: closed\n"), "{frontmatter}");
+        assert!(frontmatter.contains("stop_reason: done\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 
     #[test]

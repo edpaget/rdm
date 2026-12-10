@@ -451,11 +451,13 @@ independently revertible. The operator has committed to the whole sequence
 0. **Delete the retired `Done:` code.** Not a port. It removes the one reason
    `ItemRef` and `ReviewTarget` are tied together. Planned as the
    `retire-done-lines` roadmap.
-1. **Preserve unknown frontmatter.** Add a catch-all to `Roadmap`, `Phase`,
-   `Task`, `Plan` and the review types. Unknown scalars must be kept as their
-   source text, not as guessed values (see finding 3). Decide whether unknown
-   keys keep their position or move after known ones. No output changes: JSON
-   and display ignore the extras until step 6.
+1. **Preserve unknown frontmatter.** *Done* (phase 1 of the
+   `plan-repo-format-foundations` roadmap). Every document's top-level keys
+   its type does not declare are kept as the source text of their entries,
+   outside serde, in `Document::unknown`, and written back after the declared
+   keys (decision 13). The model structs grew no catch-all, so JSON and display
+   ignore the extras until step 6. Unknown keys nested inside a declared value
+   (a review comment, a run unit) are still dropped.
 2. **Write references as `rdm:` links (decision 4).** `phases`,
    `dependencies` and every other reference field are written as full links;
    the reader accepts bare slugs and links. Add `rdm migrate links`. This goes
@@ -519,8 +521,10 @@ Every step leaves a working system.
 
 ## Decisions
 
-Made by the operator on 2026-12-09. **Bold** marks a choice that differs from
-the spike's recommendation.
+Made by the operator on 2026-12-09, except decision 13, which was adopted
+on 2026-12-10 as the approved phase-1 plan's proposal and awaits the
+operator's confirmation. **Bold** marks a choice that differs from the
+spike's recommendation.
 
 | # | Question | Decision | Consequence |
 |---|---|---|---|
@@ -536,11 +540,10 @@ the spike's recommendation.
 | 10 | Where does generated CLI human output come from? | Both. | Generic table or markdown from the output schema; an extension-supplied rendering wins when present; JSON straight from the output. |
 | 11 | Names | `extension`, `operation`, `event`, `slot`, `kind`; `rdm ext`; `rdm-kernel`; `rdm-ext-<name>`. | "Plugin" and "hook" are not used. |
 | 12 | How far to go | The whole sequence, steps 1 to 8. | Steps 7 and 8 are planned now, not deferred. |
+| 13 | Do unknown frontmatter keys keep their position? | No: they move after the keys a kind declares, keeping their relative order. Adopted as the approved phase-1 plan's proposal, pending the operator's confirmation. | rdm already rewrites declared keys in its own order, so an absolute position has no fixed neighbour. The first write moves them once; later writes leave them alone. Keeping positions instead would change only the writer's append loop. |
 
 ### Still open
 
-- Whether unknown frontmatter keys keep their original position, or move after
-  the keys a kind declares (migration step 1).
 - Whether a `validate` subscriber may amend the changeset. The spike recommends
   not; the gate's `gate_override` then travels through the context map.
 - How the server serialises access to an executable extension's process:

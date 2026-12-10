@@ -171,6 +171,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
             tags,
         },
         body: body.unwrap_or_default().to_string(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_roadmap(store, project, slug, &doc)?;
     Ok(doc)
@@ -696,6 +697,7 @@ pub fn split_roadmap(
             tags: None,
         },
         body: String::new(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_roadmap(store, project, target_slug, &target_doc)?;
 
@@ -739,6 +741,7 @@ fn renumber_phases(
                 ..phase_doc.frontmatter
             },
             body: phase_doc.body,
+            unknown: phase_doc.unknown,
         };
 
         crate::io::write_phase(store, project, dst_slug, &new_stem, &new_phase_doc)?;
@@ -824,6 +827,7 @@ mod tests {
                 tags: tags.map(|t| t.iter().map(|s| (*s).to_string()).collect()),
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1015,5 +1019,105 @@ mod tests {
         assert_eq!(RoadmapStatus::InProgress.as_str(), "in-progress");
         assert_eq!(RoadmapStatus::Done.as_str(), "done");
         assert_eq!(RoadmapStatus::InProgress.to_string(), "in-progress");
+    }
+
+    #[test]
+    fn update_roadmap_keeps_unknown_frontmatter() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store();
+        create_roadmap(
+            &mut store,
+            CreateRoadmap {
+                project: "acme",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let path = crate::paths::roadmap_path("acme", "r");
+        add_unknown_keys(&mut store, &path);
+
+        update_roadmap(
+            &mut store,
+            "acme",
+            "r",
+            BodyUpdate::Keep,
+            PriorityUpdate::Set(Priority::High),
+            TagsUpdate::Keep,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("priority: high\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+    }
+
+    #[test]
+    fn split_roadmap_keeps_unknown_frontmatter_on_renumbered_phases() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store();
+        create_roadmap(
+            &mut store,
+            CreateRoadmap {
+                project: "acme",
+                slug: "src-map",
+                title: "Source",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (number, slug) in [(1, "a"), (2, "b"), (3, "c")] {
+            crate::ops::phase::create_phase(
+                &mut store,
+                crate::ops::phase::CreatePhase {
+                    project: "acme",
+                    roadmap: "src-map",
+                    slug,
+                    title: slug,
+                    number: Some(number),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        for path in [
+            crate::paths::roadmap_path("acme", "src-map"),
+            crate::paths::phase_path("acme", "src-map", "phase-2-b"),
+            crate::paths::phase_path("acme", "src-map", "phase-3-c"),
+        ] {
+            add_unknown_keys(&mut store, &path);
+        }
+
+        // `b` moves to the new roadmap as phase 1; `c` stays, as phase 2.
+        split_roadmap(
+            &mut store,
+            "acme",
+            "src-map",
+            "dst-map",
+            "Destination",
+            &["phase-2-b".to_string()],
+            None,
+        )
+        .unwrap();
+
+        let moved = stored_frontmatter(
+            &store,
+            &crate::paths::phase_path("acme", "dst-map", "phase-1-b"),
+        );
+        assert!(moved.starts_with("phase: 1\n"), "{moved}");
+        assert!(moved.ends_with(BLOCK), "{moved}");
+        let stayed = stored_frontmatter(
+            &store,
+            &crate::paths::phase_path("acme", "src-map", "phase-2-c"),
+        );
+        assert!(stayed.starts_with("phase: 2\n"), "{stayed}");
+        assert!(stayed.ends_with(BLOCK), "{stayed}");
+        let source = stored_frontmatter(&store, &crate::paths::roadmap_path("acme", "src-map"));
+        assert!(source.contains("- phase-2-c\n"), "{source}");
+        assert!(source.ends_with(BLOCK), "{source}");
     }
 }

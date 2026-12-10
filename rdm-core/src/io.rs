@@ -14,7 +14,7 @@ use crate::store::{RelPath, Store, VersionedStore};
 /// failure names the document it came from.
 fn parse_stored<T>(path: &RelPath, content: &str) -> Result<Document<T>>
 where
-    T: for<'de> serde::Deserialize<'de>,
+    T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
     Document::parse(content).map_err(|err| match err {
         Error::FrontmatterParse(problem) => {
@@ -29,7 +29,7 @@ where
 /// fine as it stands now.
 pub(crate) fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
 where
-    T: for<'de> serde::Deserialize<'de>,
+    T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
     parse_stored(path, content).map_err(|err| match err {
         Error::FrontmatterParse(problem) => Error::FrontmatterParse(problem.at_revision(sha)),
@@ -521,6 +521,7 @@ mod tests {
                 source: None,
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         store
             .write(
@@ -574,6 +575,7 @@ mod tests {
                 tags: None,
             },
             body: "Roadmap body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_roadmap(&mut store, "test", "alpha", &doc).unwrap();
         let loaded = load_roadmap(&store, "test", "alpha").unwrap();
@@ -610,6 +612,7 @@ mod tests {
                 gate_override: None,
             },
             body: "Phase body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_phase(&mut store, "test", "alpha", "phase-1-one", &doc).unwrap();
         let loaded = load_phase(&store, "test", "alpha", "phase-1-one").unwrap();
@@ -647,6 +650,7 @@ mod tests {
                 gate_override: None,
             },
             body: "Task body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_task(&mut store, "test", "fix-bug", &doc).unwrap();
         let loaded = load_task(&store, "test", "fix-bug").unwrap();
@@ -703,6 +707,7 @@ mod tests {
                 follows: None,
             },
             body: "Review summary.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -759,6 +764,7 @@ mod tests {
                 ],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_run(&mut store, "test", id, &doc).unwrap();
         assert!(store.exists(&crate::paths::run_path("test", id)));
@@ -787,6 +793,7 @@ mod tests {
                 units: vec![],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_run(&mut store, "test", id, &doc).unwrap();
         let raw = store.read(&crate::paths::run_path("test", id)).unwrap();
@@ -829,6 +836,7 @@ mod tests {
                 tags: None,
             },
             body: "Archived roadmap body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let path = crate::paths::archived_roadmap_path("test", "alpha");
         store.write(&path, doc.render().unwrap()).unwrap();
@@ -867,6 +875,7 @@ mod tests {
                 gate_override: None,
             },
             body: "Archived phase body.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let path = crate::paths::archived_phase_path("test", "alpha", "phase-1-one");
         store.write(&path, doc.render().unwrap()).unwrap();
@@ -900,6 +909,7 @@ mod tests {
                 tags: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_roadmap(store, "test", "alpha", &doc).unwrap();
     }
@@ -922,6 +932,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
@@ -944,6 +955,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_task(store, "test", "fix", &doc).unwrap();
     }
@@ -1064,6 +1076,7 @@ mod tests {
                 updated: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_plan(store, "test", "design", &doc).unwrap();
     }
@@ -1521,6 +1534,7 @@ units: []
                 }),
             },
             body: "The project.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1537,6 +1551,7 @@ units: []
                 tags: Some(strings(["yes", "on", "nan", "true", "0X1F", ""])),
             },
             body: "The roadmap.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1564,6 +1579,7 @@ units: []
                 }),
             },
             body: "## Context\n\nDetails.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1589,6 +1605,7 @@ units: []
                 gate_override: None,
             },
             body: "The task.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1612,6 +1629,7 @@ units: []
                 updated: day("2026-03-15"),
             },
             body: "## Approach\n\nDetails.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1721,6 +1739,7 @@ units: []
                 ],
             },
             body: "Overall summary.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1745,6 +1764,7 @@ units: []
                 comments: vec![],
             },
             body: "Draft in progress.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1783,6 +1803,7 @@ units: []
                 ],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 
@@ -1804,6 +1825,7 @@ units: []
                 units: vec![],
             },
             body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
         }
     }
 

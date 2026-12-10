@@ -440,6 +440,7 @@ mod tests {
                     gate_override: None,
                 },
                 body: body.to_string(),
+                unknown: rdm_core::document::UnknownKeys::default(),
             };
             rdm_core::io::write_task(store, "test", "fix", &doc).unwrap();
         }

@@ -72,7 +72,7 @@ impl<T> HistoryEntry<T> {
 /// Reads and parses every revision of `path`, oldest first.
 fn history_at<T>(store: &impl VersionedStore, path: &RelPath) -> Result<Vec<HistoryEntry<T>>>
 where
-    T: for<'de> serde::Deserialize<'de>,
+    T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
     let mut entries = Vec::new();
     for revision in store.revisions_of(path)? {

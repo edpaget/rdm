@@ -5,6 +5,8 @@ use std::str::FromStr;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::document::DeclaredKeys;
+
 /// Error returned when a string cannot be parsed into one of the model enums.
 ///
 /// Unlike a bare `String`, this implements [`std::error::Error`], so it
@@ -566,6 +568,12 @@ pub struct Project {
     pub source: Option<Source>,
 }
 
+impl DeclaredKeys for Project {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
+}
+
 /// A code repository a project's `rdm:src/` links resolve against.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Source {
@@ -670,6 +678,12 @@ pub struct Phase {
     pub gate_override: Option<GateOverride>,
 }
 
+impl DeclaredKeys for Phase {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
+}
+
 impl Phase {
     /// Build the file-stem for this phase (e.g. `phase-1-design`).
     pub fn stem(&self, slug: &str) -> String {
@@ -737,6 +751,12 @@ pub struct Task {
     /// [`Phase::gate_override`], including the skip-when-absent serialization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate_override: Option<GateOverride>,
+}
+
+impl DeclaredKeys for Task {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
 }
 
 /// Lifecycle status of an implementation [`Plan`] document.
@@ -919,6 +939,12 @@ pub struct Plan {
     pub updated: NaiveDate,
 }
 
+impl DeclaredKeys for Plan {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
+}
+
 /// Frontmatter for a roadmap file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Roadmap {
@@ -939,6 +965,12 @@ pub struct Roadmap {
     /// Optional tags for categorization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+}
+
+impl DeclaredKeys for Roadmap {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
 }
 
 /// Lifecycle state of a review.
@@ -2083,6 +2115,12 @@ pub struct Review {
     pub comments: Vec<ReviewComment>,
 }
 
+impl DeclaredKeys for Review {
+    fn declared_keys() -> &'static [&'static str] {
+        crate::frontmatter::struct_fields::<Self>()
+    }
+}
+
 impl Review {
     /// The number of comments whose anchor was lost: comments with no anchor
     /// whose stored [`ReviewComment::anchor_state`] is a degradation
@@ -2445,6 +2483,30 @@ pub struct Run {
     /// Dispatched units, in the order they started.
     #[serde(default)]
     pub units: Vec<RunUnit>,
+}
+
+/// The top-level keys a [`Run`] reads. Serde reads a struct with a
+/// flattened field as a map and states no field list, so they are named
+/// here: [`RunTarget`] contributes `roadmap` and `task`.
+const RUN_KEYS: &[&str] = &[
+    "id",
+    "project",
+    "driver",
+    "roadmap",
+    "task",
+    "session_uuid",
+    "args",
+    "status",
+    "started",
+    "ended",
+    "stop_reason",
+    "units",
+];
+
+impl DeclaredKeys for Run {
+    fn declared_keys() -> &'static [&'static str] {
+        RUN_KEYS
+    }
 }
 
 impl Run {
@@ -3885,6 +3947,7 @@ title: Fantasy Baseball Manager
                 }),
             },
             body: "Body text.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         let parsed = crate::document::Document::<Project>::parse(&rendered).unwrap();
@@ -3900,6 +3963,7 @@ title: Fantasy Baseball Manager
                 source: None,
             },
             body: "Body text.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = doc.render().unwrap();
         assert!(

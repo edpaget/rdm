@@ -247,6 +247,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 updated: today,
             },
             body: "Plan body.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -301,6 +302,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 ],
             },
             body: "Two findings.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -337,6 +339,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
                 comments: Vec::new(),
             },
             body: "Degraded findings.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -628,6 +631,7 @@ async fn rest_plan_repo_review_still_resolves_against_the_plan_store() {
                 }],
             },
             body: "A plan-repo review.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -883,6 +887,7 @@ async fn applied_commit_document_review_records_the_source_repo_for_a_source_sha
                     }],
                 },
                 body: "One finding.\n".to_string(),
+                unknown: rdm_core::document::UnknownKeys::default(),
             },
         )
         .unwrap();
@@ -946,6 +951,7 @@ fn seed_follow_up_review(plan: &Path, followed_head: &str) {
                 comments: Vec::new(),
             },
             body: "The triage delta.\n".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();

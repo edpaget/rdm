@@ -1270,6 +1270,7 @@ mod tests {
                 tags: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_roadmap(store, "test", "alpha", &doc).unwrap();
     }
@@ -1292,6 +1293,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
@@ -1314,6 +1316,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_task(store, "test", "fix", &doc).unwrap();
     }
@@ -1333,6 +1336,7 @@ mod tests {
                 updated: chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
             },
             body: body.to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         write_plan(store, "test", "impl-fix", &doc).unwrap();
     }

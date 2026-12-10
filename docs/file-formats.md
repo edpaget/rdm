@@ -107,6 +107,49 @@ same data. The next time rdm writes that file it is rewritten in the form
 above, once: that write shows a frontmatter-only diff, and the write after it
 shows none. rdm never rewrites files it has no other reason to write.
 
+#### Keys rdm does not declare
+
+A top-level frontmatter key rdm does not read — another tool's annotation, a
+field a later version of rdm adds — is kept through every rdm write, in any
+document: roadmap, phase, task, plan, review, run or `project.md`.
+
+```
+---
+project: rdm
+title: Fix the parser
+status: in-progress
+priority: high
+created: 2026-03-14
+owner_tool: 1.10
+external:
+  ticket: 0123456
+  labels: [parser, yes]
+---
+```
+
+- **As written.** rdm does not read the value; it writes back the entry's
+  text as it found it — spelling, quoting, flow or block style, tags and
+  anchors. `1.10` stays `1.10` and `0123456` stays `0123456`. Its line breaks
+  are written as line feeds, as everywhere else.
+- **After rdm's own keys.** rdm writes its own keys first, in the order
+  above, then the keys it does not declare in the order the file had them.
+  The first write of a file that had them elsewhere moves them, once; the
+  write after it shows no diff.
+- **Top-level only.** A key rdm does not declare inside one of its own
+  values — a review comment, a run unit or round, a `gate_override` block —
+  is still dropped when rdm writes the file.
+- **Comments.** A comment between entries is dropped, as all comments are;
+  one inside a value rdm does not declare is part of its text and is kept.
+- **Aliases.** A value rdm does not declare that is an alias (`*base`) of an
+  anchor on one of rdm's own keys cannot be kept: rdm writes its keys without
+  their anchors. rdm refuses to write such a file, and the error names the
+  key and the alias. Inline the value, or move the anchor onto a key rdm does
+  not declare.
+- **`rdm promote`.** Promoting a task to a roadmap deletes the task file. Its
+  keys rdm does not declare move onto the roadmap's first phase, except any a
+  phase declares (`difficulty`, say), which are dropped rather than
+  written twice.
+
 ## `rdm.toml`
 
 Repo-level configuration. Lives at the plan repo root. All fields are optional.

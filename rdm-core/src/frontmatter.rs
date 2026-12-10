@@ -1,7 +1,8 @@
 //! The YAML frontmatter reader and writer.
 //!
-//! Every frontmatter read in rdm-core goes through [`from_str`] and every
-//! write through [`to_string`], and nothing outside this module names the
+//! Every frontmatter read in rdm-core goes through
+//! [`from_str_keeping_unknown`] and every write through
+//! [`to_string_keeping_unknown`], and nothing outside this module names the
 //! YAML library, so the library can change without touching a caller.
 //!
 //! The reader is `serde-saphyr`, a YAML 1.2 parser. The files in an existing
@@ -28,17 +29,30 @@
 //! What it writes is rdm's on-disk format, which `docs/file-formats.md`
 //! describes; a file the old writer wrote is rewritten in it the next time
 //! rdm writes that file. On top of the library it does one thing:
-//! [`to_string`] leaves an empty line after a block scalar that ends the
+//! [`to_string_keeping_unknown`] leaves an empty line after a block scalar that ends the
 //! frontmatter with a line break, so the reader does not take that line
 //! break for the one `strip_unterminated_block_scalar` drops.
+//!
+//! A document's frontmatter can carry top-level keys its type does not
+//! declare — another tool's annotation, a field a later rdm adds. Serde
+//! ignores them, so [`from_str_keeping_unknown`] reads them separately: one
+//! walk over the parser's events finds each such entry and keeps the source
+//! text it has in the file, key through end of value, as [`UnknownKeys`].
+//! [`to_string_keeping_unknown`] writes those texts back, unchanged and in
+//! the order they were read, after the keys the type declares. The value is
+//! never parsed into a model and serialized again, so `1.10` stays `1.10`
+//! and `0123456` stays `0123456`; nested mappings, flow lists, quoting,
+//! tags and block scalars are kept as written.
 
 use std::borrow::Cow;
+use std::cell::Cell;
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::Range;
 
 use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle};
+use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle, StructureStyle};
 use serde_saphyr::{
     DuplicateKeyPolicy, Localizer, Location, MergeKeyPolicy, MessageFormatter,
     NonFiniteFloatPolicy, Options, SerializerOptions, SnippetMode, Span, UserMessageFormatter,
@@ -48,18 +62,49 @@ use crate::error::FrontmatterError;
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`.
 ///
+/// Documents are read through [`from_str_keeping_unknown`]; this reads a
+/// bare value, which only tests do.
+///
 /// # Errors
 ///
 /// Returns a [`FrontmatterError`] carrying the problem and the line and
 /// column it was found at, counted within `text` as it was given. It names
 /// no document; the caller that knows the document adds it.
+#[cfg(test)]
 pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, FrontmatterError> {
+    let text = adjusted(text);
+    serde_saphyr::from_str_with_options::<T>(text.as_str(), options())
+        .map_err(|err| describe(&err, &text))
+}
+
+/// Reads `text`, the YAML between a document's `---` delimiters, into `T`,
+/// and keeps every top-level key not in `declared` as the source text of
+/// its entry.
+///
+/// # Errors
+///
+/// Returns a [`FrontmatterError`] carrying the problem and the line and
+/// column it was found at, counted within `text` as it was given. It names
+/// no document; the caller that knows the document adds it.
+pub(crate) fn from_str_keeping_unknown<T: DeserializeOwned>(
+    text: &str,
+    declared: &[&str],
+) -> Result<(T, UnknownKeys), FrontmatterError> {
+    let text = adjusted(text);
+    let value = serde_saphyr::from_str_with_options::<T>(text.as_str(), options())
+        .map_err(|err| describe(&err, &text))?;
+    let unknown = unknown_keys(&text, declared)?;
+    Ok((value, unknown))
+}
+
+/// `text` with the adjustments that make the reader read it the way the
+/// old reader did.
+fn adjusted(text: &str) -> Rewritten<'_> {
     let mut text = Rewritten::new(text);
     text.apply(line_separators_as_breaks(text.as_str()));
     text.apply(strip_unterminated_block_scalar(text.as_str()));
     text.apply(quote_scalars_read_differently(text.as_str()));
-    serde_saphyr::from_str_with_options::<T>(text.as_str(), options())
-        .map_err(|err| describe(&err, &text))
+    text
 }
 
 /// Writes `value` as the YAML that goes between a document's `---`
@@ -71,17 +116,380 @@ pub(crate) fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, Frontmatter
 /// closing `---`, and without the empty line the scalar would run into the
 /// end of the text and be read one line break short.
 ///
+/// Documents are written through [`to_string_keeping_unknown`]; this
+/// writes a bare value, which only tests do.
+///
 /// # Errors
 ///
 /// Returns a [`FrontmatterError`] carrying the serializer's description of
 /// the problem, with no position, if `value` cannot be written as YAML.
+#[cfg(test)]
 pub(crate) fn to_string<T: Serialize>(value: &T) -> Result<String, FrontmatterError> {
+    to_string_keeping_unknown(value, &UnknownKeys::default())
+}
+
+/// Writes `value` as the YAML that goes between a document's `---`
+/// delimiters, followed by the text of each of `unknown`'s entries in the
+/// order they were read.
+///
+/// The text ends with a line break. When the last value in it is a block
+/// scalar whose value ends in a line break, an empty line follows it:
+/// frontmatter reaches the reader without the line break before the
+/// closing `---`, and without the empty line the scalar would run into the
+/// end of the text and be read one line break short.
+///
+/// When unknown entries end the text, the last one decides instead, so it
+/// reads back as it was read and a second write changes nothing. One whose
+/// text ends in a line break — a block scalar, or a block collection ending
+/// in one — is followed by an empty line, so the reader is handed all of
+/// it. One whose text does not ran into the end of the frontmatter it was
+/// read from, and ends this one the same way.
+///
+/// # Errors
+///
+/// Returns a [`FrontmatterError`] with no position if `value` cannot be
+/// written as YAML, or if an unknown entry refers by alias to an anchor on
+/// a key `value` declares: rdm writes that key without its anchor, so the
+/// alias would be left pointing at nothing.
+pub(crate) fn to_string_keeping_unknown<T: Serialize>(
+    value: &T,
+    unknown: &UnknownKeys,
+) -> Result<String, FrontmatterError> {
+    if let Some(entry) = unknown.entries.iter().find(|e| e.foreign_alias.is_some()) {
+        let alias = entry.foreign_alias.as_deref().unwrap_or_default();
+        return Err(FrontmatterError::new(
+            format!(
+                "cannot rewrite: unknown key `{}` refers to anchor `{alias}` on a key rdm \
+                 rewrites; inline the value or move the anchor",
+                entry.key
+            ),
+            None,
+        ));
+    }
     let mut text = serde_saphyr::to_string_with_options(value, writer_options())
         .map_err(|err| FrontmatterError::new(err.to_string(), None))?;
-    if last_block_scalar_kept_break(&text).is_some() {
+    for entry in &unknown.entries {
+        text.push_str(&entry.text);
+        if !entry.text.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    let empty_line = match unknown.entries.last() {
+        Some(last) => last.text.ends_with('\n'),
+        None => last_block_scalar_kept_break(&text).is_some(),
+    };
+    if empty_line {
         text.push('\n');
     }
     Ok(text)
+}
+
+/// The top-level frontmatter keys a document's type does not declare, each
+/// kept as the source text of its entry — key through end of value — in
+/// the order they were read.
+///
+/// rdm writes them back unchanged after the keys it declares, so a key
+/// another tool (or a later rdm) added is not lost when rdm rewrites the
+/// document. They are not parsed: a value keeps its exact spelling
+/// (`1.10`, `0123456`, `yes`), quoting and layout.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnknownKeys {
+    entries: Vec<UnknownEntry>,
+}
+
+impl UnknownKeys {
+    /// Whether the document carried no key its type does not declare.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// These keys, but for any `declared` names: what carries over to a
+    /// document of another type, which reads those keys itself.
+    ///
+    /// A kept entry whose alias refers to an anchor only a dropped entry
+    /// defined is marked as referring outside the unknown keys, so writing
+    /// it fails rather than leave the alias pointing at nothing.
+    pub(crate) fn undeclared_by(&self, declared: &[&str]) -> UnknownKeys {
+        let mut defined = HashSet::new();
+        let mut entries = Vec::new();
+        for entry in &self.entries {
+            if declared.contains(&entry.key.as_str()) {
+                continue;
+            }
+            let mut entry = entry.clone();
+            if entry.foreign_alias.is_none() {
+                entry.foreign_alias = entry
+                    .aliases
+                    .iter()
+                    .find(|(id, _)| !defined.contains(id) && !entry.anchors.contains(id))
+                    .map(|(_, alias)| alias.clone());
+            }
+            defined.extend(entry.anchors.iter().copied());
+            entries.push(entry);
+        }
+        UnknownKeys { entries }
+    }
+}
+
+/// One top-level entry whose key the document's type does not declare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnknownEntry {
+    /// The key, as the reader read it.
+    key: String,
+    /// The entry's source text, key through end of value, with its line
+    /// breaks written as line feeds.
+    text: String,
+    /// An alias in the entry, as written (`*base`), that refers to an
+    /// anchor outside every unknown entry.
+    foreign_alias: Option<String>,
+    /// The anchors the entry defines.
+    anchors: Vec<usize>,
+    /// The aliases in the entry: the anchor each refers to, and the alias
+    /// as written.
+    aliases: Vec<(usize, String)>,
+}
+
+/// The entry of the top-level mapping being walked.
+struct Capture {
+    /// The key once its node is complete.
+    key: Option<String>,
+    /// Where the key node starts, in the adjusted text.
+    start: usize,
+    /// Where the entry's last content ends, in the adjusted text.
+    end: usize,
+    /// Anchors defined in the entry.
+    anchors: Vec<usize>,
+    /// Aliases in the entry, with the anchor each refers to.
+    aliases: Vec<(usize, String)>,
+    /// The first alias in the entry to an anchor outside every unknown
+    /// entry.
+    foreign_alias: Option<String>,
+}
+
+/// Finds every top-level entry of `text` whose key is not in `declared`
+/// and keeps the source text it has in the original.
+///
+/// The walk is over the adjusted text, the one the reader read, so it sees
+/// the key structure serde saw; each place it finds is traced back to the
+/// original, and the text is cut from there.
+fn unknown_keys(text: &Rewritten<'_>, declared: &[&str]) -> Result<UnknownKeys, FrontmatterError> {
+    let adjusted = text.as_str();
+    let mut open: Vec<StructureStyle> = Vec::new();
+    let mut top = None;
+    let mut entry: Option<Capture> = None;
+    let mut kept_anchors = HashSet::new();
+    let mut entries = Vec::new();
+
+    for event in Parser::new_from_str(adjusted) {
+        let (event, span) = event.map_err(|err| {
+            let at = err.marker().byte_offset();
+            FrontmatterError::new(
+                err.to_string(),
+                at.map(|at| position_at(text.original, text.original_offset(at))),
+            )
+        })?;
+        let (Some(start), Some(end)) = (span.start.byte_offset(), span.end.byte_offset()) else {
+            return Err(FrontmatterError::new(
+                "cannot tell where a frontmatter key starts or ends",
+                None,
+            ));
+        };
+        let is_node = matches!(
+            event,
+            Event::Scalar(..)
+                | Event::Alias(_)
+                | Event::SequenceStart(..)
+                | Event::MappingStart(..)
+        );
+        if open.is_empty() {
+            match event {
+                Event::MappingStart(style, ..) => {
+                    top = Some(style);
+                    open.push(style);
+                }
+                // The frontmatter is not a mapping, so it has no keys.
+                _ if is_node => return Ok(UnknownKeys::default()),
+                _ => {}
+            }
+            continue;
+        }
+        if open.len() == 1 && is_node && entry.is_none() {
+            entry = Some(Capture {
+                key: None,
+                start,
+                end: start,
+                anchors: Vec::new(),
+                aliases: Vec::new(),
+                foreign_alias: None,
+            });
+        }
+
+        let mut closed = None;
+        match &event {
+            Event::SequenceStart(style, ..) | Event::MappingStart(style, ..) => open.push(*style),
+            Event::SequenceEnd | Event::MappingEnd => closed = open.pop(),
+            _ => {}
+        }
+        let Some(capture) = entry.as_mut() else {
+            continue;
+        };
+        match &event {
+            Event::Scalar(_, _, anchor, _) => {
+                capture.end = capture.end.max(scalar_end(adjusted, start, end));
+                if *anchor != 0 {
+                    capture.anchors.push(*anchor);
+                }
+            }
+            Event::Alias(id) => {
+                capture.end = capture.end.max(end);
+                let alias = adjusted[start..end].to_string();
+                let ours = kept_anchors.contains(id) || capture.anchors.contains(id);
+                if !ours && capture.foreign_alias.is_none() {
+                    capture.foreign_alias = Some(alias.clone());
+                }
+                capture.aliases.push((*id, alias));
+            }
+            Event::SequenceStart(_, anchor, _) | Event::MappingStart(_, anchor, _) => {
+                if *anchor != 0 {
+                    capture.anchors.push(*anchor);
+                }
+            }
+            // A block collection's end can sit at the next key; a flow
+            // collection ends at its closing bracket.
+            Event::SequenceEnd | Event::MappingEnd => {
+                if closed == Some(StructureStyle::Flow) {
+                    capture.end = capture.end.max(end);
+                }
+            }
+            _ => {}
+        }
+
+        // A node directly in the top-level mapping is complete once the
+        // walk is back at that level.
+        let completes = open.len() == 1
+            && (matches!(event, Event::Scalar(..) | Event::Alias(_)) || closed.is_some());
+        if !completes {
+            continue;
+        }
+        if capture.key.is_none() {
+            capture.key = Some(match &event {
+                Event::Scalar(value, ..) => value.to_string(),
+                _ => adjusted[capture.start..capture.end].to_string(),
+            });
+            continue;
+        }
+        let Some(Capture {
+            key: Some(key),
+            start,
+            end,
+            anchors,
+            aliases,
+            foreign_alias,
+        }) = entry.take()
+        else {
+            continue;
+        };
+        if declared.contains(&key.as_str()) {
+            continue;
+        }
+        let start = if top == Some(StructureStyle::Block) {
+            first_on_its_line(adjusted, start)
+        } else {
+            start
+        };
+        let source = &text.original[text.original_offset(start)..text.original_offset(end)];
+        kept_anchors.extend(anchors.iter().copied());
+        entries.push(UnknownEntry {
+            key,
+            text: source.replace("\r\n", "\n").replace('\r', "\n"),
+            foreign_alias,
+            anchors,
+            aliases,
+        });
+    }
+    Ok(UnknownKeys { entries })
+}
+
+/// Where a scalar spanning `start..end` of `text` ends. An empty scalar —
+/// the null of `key:` — is placed at the end of its key, so its entry runs
+/// on past the `:` after it.
+fn scalar_end(text: &str, start: usize, end: usize) -> usize {
+    if start != end {
+        return end;
+    }
+    let rest = &text[end..];
+    let blanks = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    if rest[blanks..].starts_with(':') {
+        end + blanks + 1
+    } else {
+        end
+    }
+}
+
+/// The first byte of the line `at` is on in `text` that is not a blank, so
+/// an entry starts with whatever precedes its key: an anchor, a tag, `? `.
+fn first_on_its_line(text: &str, at: usize) -> usize {
+    let line = text[..at].rfind(['\n', '\r']).map_or(0, |at| at + 1);
+    let blanks = text[line..at].len() - text[line..at].trim_start_matches([' ', '\t']).len();
+    line + blanks
+}
+
+/// The keys serde-derive reads for `T`, a plain struct: the field list it
+/// hands the deserializer.
+///
+/// Returns an empty list for a type that is not such a struct — one that
+/// flattens a field, say, which serde reads as a map with no field list.
+pub(crate) fn struct_fields<T: DeserializeOwned>() -> &'static [&'static str] {
+    let fields = Cell::new(None);
+    let _ = T::deserialize(FieldProbe(&fields));
+    fields.get().unwrap_or_default()
+}
+
+/// A deserializer that reads nothing: asked for a struct, it notes the
+/// struct's field list and stops.
+struct FieldProbe<'a>(&'a Cell<Option<&'static [&'static str]>>);
+
+/// Why a [`FieldProbe`] stopped. It always does.
+#[derive(Debug)]
+struct ProbeStopped;
+
+impl fmt::Display for ProbeStopped {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("probe stopped")
+    }
+}
+
+impl std::error::Error for ProbeStopped {}
+
+impl serde::de::Error for ProbeStopped {
+    fn custom<M: fmt::Display>(_: M) -> Self {
+        ProbeStopped
+    }
+}
+
+impl<'de> Deserializer<'de> for FieldProbe<'_> {
+    type Error = ProbeStopped;
+
+    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, ProbeStopped> {
+        Err(ProbeStopped)
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _: &'static str,
+        fields: &'static [&'static str],
+        _: V,
+    ) -> Result<V::Value, ProbeStopped> {
+        self.0.set(Some(fields));
+        Err(ProbeStopped)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
 }
 
 /// The writer options under which frontmatter is laid out as close to what
@@ -301,7 +709,7 @@ struct LastBlockScalar {
 /// The reader and the writer both ask this. To the reader such a scalar may
 /// have run into the end of the text ([`strip_unterminated_block_scalar`]);
 /// the writer, having written one, leaves an empty line after it
-/// ([`to_string`]).
+/// ([`to_string_keeping_unknown`]).
 fn last_block_scalar_kept_break(text: &str) -> Option<LastBlockScalar> {
     // Cheap pre-filter: a block scalar has an indicator.
     if !text.contains(['|', '>']) {

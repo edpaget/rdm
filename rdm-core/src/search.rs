@@ -1522,6 +1522,7 @@ mod tests {
                 }],
             },
             body: "Summary mentions aardvark explicitly.".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(store, "acme", &id, &doc).unwrap();
         id

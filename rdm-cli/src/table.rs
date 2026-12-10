@@ -263,6 +263,7 @@ mod tests {
                 gate_override: None,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         (slug.to_string(), doc)
     }
@@ -280,6 +281,7 @@ mod tests {
                 tags,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         (doc, Vec::new())
     }
@@ -367,6 +369,7 @@ mod tests {
                 follows: None,
             },
             body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         ("rev-1".to_string(), doc)
     }

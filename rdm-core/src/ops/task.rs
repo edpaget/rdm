@@ -2,7 +2,7 @@
 
 use chrono::Local;
 
-use crate::document::Document;
+use crate::document::{DeclaredKeys, Document};
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus, TaskStatusFilter};
 use crate::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
@@ -155,6 +155,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
             gate_override: None,
         },
         body: body.unwrap_or_default().to_string(),
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
@@ -484,6 +485,7 @@ pub fn promote_task(
             tags: None,
         },
         body: roadmap_body,
+        unknown: crate::document::UnknownKeys::default(),
     };
     crate::io::write_roadmap(store, project, roadmap_slug, &roadmap_doc)?;
 
@@ -504,6 +506,9 @@ pub fn promote_task(
             gate_override: None,
         },
         body: task_doc.body,
+        // The phase succeeds the task, whose file is deleted below: its
+        // unknown keys move onto the phase, but for any a phase declares.
+        unknown: task_doc.unknown.undeclared_by(Phase::declared_keys()),
     };
     crate::io::write_phase(store, project, roadmap_slug, &phase_slug, &phase_doc)?;
 
@@ -1092,6 +1097,7 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::Open, Priority::Low, &[]),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
             (
@@ -1099,6 +1105,7 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::Done, Priority::Low, &[]),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
             (
@@ -1106,11 +1113,71 @@ mod tests {
                 Document {
                     frontmatter: task(TaskStatus::InProgress, Priority::Low, &[]),
                     body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
                 },
             ),
         ];
         let kept = filter_tasks(tasks, &TaskFilter::default());
         let slugs: Vec<&str> = kept.iter().map(|(s, _)| s.as_str()).collect();
         assert_eq!(slugs, vec!["a", "c"]);
+    }
+
+    #[test]
+    fn update_task_keeps_unknown_frontmatter() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup();
+        seed(&mut store, "fix", &[], "Body.\n");
+        let path = crate::paths::task_path("demo", "fix");
+        add_unknown_keys(&mut store, &path);
+
+        update_task(
+            &mut store,
+            "demo",
+            "fix",
+            Some(TaskStatus::InProgress),
+            Some(Priority::High),
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(
+            frontmatter.contains("status: in-progress\n"),
+            "{frontmatter}"
+        );
+        assert!(frontmatter.contains("priority: high\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+    }
+
+    #[test]
+    fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
+        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup();
+        seed(&mut store, "fix", &[], "Body.\n");
+        let path = crate::paths::task_path("demo", "fix");
+        add_unknown_keys(&mut store, &path);
+        // A key a task does not declare and a phase does: the phase reads
+        // it itself, so it is not carried over.
+        let content = store.read(&path).unwrap();
+        let content = content.replacen(BLOCK, &format!("difficulty: hard\n{BLOCK}"), 1);
+        store.write(&path, content).unwrap();
+
+        promote_task(&mut store, "demo", "fix", "fix-map").unwrap();
+
+        let phase_path = crate::paths::phase_path("demo", "fix-map", "phase-1-fix");
+        let frontmatter = stored_frontmatter(&store, &phase_path);
+        assert!(frontmatter.starts_with("phase: 1\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+        assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
+        let phase = crate::io::load_phase(&store, "demo", "fix-map", "phase-1-fix").unwrap();
+        assert_eq!(phase.frontmatter.difficulty, None);
     }
 }

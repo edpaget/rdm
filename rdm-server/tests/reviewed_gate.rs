@@ -153,6 +153,7 @@ fn add_approved_plan(dir: &Path, slug: &str, item: &ItemRef) {
                 updated: today,
             },
             body: "Plan body.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -188,6 +189,7 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
                 comments: Vec::new(),
             },
             body: "Looks right.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
@@ -641,6 +643,7 @@ fn add_chain_review(
                 comments: Vec::new(),
             },
             body: "Reviewed.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();
