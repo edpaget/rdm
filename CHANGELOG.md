@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-10
+
 ### Fixed
 
 - **rdm keeps frontmatter keys it does not know.** A roadmap, phase, task, plan, review, run or project file carrying a top-level key rdm does not declare (another tool's annotation, a future rdm field) used to lose it on the next rdm write. The key is now written back with its value exactly as written (`1.10`, `0123456`, `[x, y]`, a nested mapping) after rdm's own keys, in its original order. A file's first write moves such keys once; later writes leave them alone. Comments are still dropped, and so are unknown keys nested inside a review comment or run unit. A value that aliases a YAML anchor on one of rdm's own keys makes the write fail with a message saying how to fix it. A frontmatter indented as a whole is written at column 0, each kept entry shifted left by that indentation, so a block scalar's value and explicit indentation indicator read back the same. `rdm promote` carries a task's unknown keys onto the new roadmap's first phase, except any a phase declares itself; if a carried key aliases an anchor on one of those, the promote fails before writing anything. Library: `Document` gains a public `unknown: UnknownKeys` field (struct literals must set it, `UnknownKeys::default()` for a new document), and `Document::parse` requires the new `DeclaredKeys` trait, implemented for every frontmatter type. See `docs/file-formats.md` § "Keys rdm does not declare".
