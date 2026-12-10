@@ -2729,3 +2729,63 @@ fn task_history_json_lists_each_status_in_order() {
         .collect();
     assert_eq!(statuses, ["open", "in-progress", "done"]);
 }
+
+#[test]
+fn task_history_of_an_unknown_slug_fails_with_a_hint() {
+    let dir = TempDir::new().unwrap();
+    for args in [&["init"][..], &["project", "create", "fbm"][..]] {
+        rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(args)
+            .assert()
+            .success();
+    }
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .args(["task", "history", "no-such-task", "--project", "fbm"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("task not found: no-such-task"))
+        .stderr(predicate::str::contains("rdm task list --status all"));
+}
+
+#[test]
+fn task_history_of_a_staged_only_task_is_empty() {
+    let dir = TempDir::new().unwrap();
+    let ok = |args: &[&str]| {
+        rdm()
+            .arg("--root")
+            .arg(dir.path())
+            .args(args)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+    ok(&["init"]);
+    ok(&["project", "create", "fbm"]);
+    ok(&[
+        "task",
+        "create",
+        "fresh",
+        "--title",
+        "Fresh",
+        "--no-edit",
+        "--project",
+        "fbm",
+    ]);
+    let out = ok(&[
+        "task",
+        "history",
+        "fresh",
+        "--project",
+        "fbm",
+        "--format",
+        "json",
+    ]);
+    let entries: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(entries, serde_json::json!([]));
+}

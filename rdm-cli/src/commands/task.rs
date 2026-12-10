@@ -62,6 +62,18 @@ pub fn run(
             let project = paths::resolve_project(project, repo_config)?;
             let history = rdm_core::ops::history::task_history(store, &project, &slug)
                 .with_context(|| format!("failed to read the history of task '{slug}'"))?;
+            if history.is_empty() {
+                // No committed revision: either the task is staged-only (an
+                // honest empty history) or the slug names no task at all.
+                match rdm_core::io::load_task(store, &project, &slug) {
+                    Err(e @ rdm_core::error::Error::TaskNotFound(_)) => {
+                        anyhow::bail!("{e} — list task slugs with `rdm task list --status all`")
+                    }
+                    other => {
+                        other.context("failed to load task")?;
+                    }
+                }
+            }
             match format {
                 OutputFormat::Json => {
                     let entries: Vec<_> = history
