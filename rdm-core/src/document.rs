@@ -1905,9 +1905,59 @@ Still loads.
         assert_eq!(
             written,
             "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
-             meta:\n    owner: x\n    ids: [1.10]\ntail: 0123\n---\n\nBody.\n"
+             meta:\n  owner: x\n  ids: [1.10]\ntail: 0123\n---\n\nBody.\n"
         );
         assert_eq!(frontmatter_value(&written), frontmatter_value(content));
+    }
+
+    #[test]
+    fn an_unknown_block_scalar_in_an_indented_frontmatter_keeps_its_value() {
+        // Each entry as written at the frontmatter's indentation of two.
+        let entries = [
+            "  note: |+\n    a\n    b\n",
+            "  note: |+\n    a\n    b\n\n",
+            "  note: |+\n    a\n  \n",
+            "  note: |1\n     x\n",
+            "  note: |+1\n     x\n\n",
+            "  note: |\n    a\n    b\n",
+            "  note: |-\n    a\n    b\n",
+            "  note: >\n    a\n    b\n",
+            "  meta:\n    note: |+\n      a\n",
+        ];
+        for entry in entries {
+            // In the middle of the frontmatter, and ending it.
+            for content in [
+                format!(
+                    "---\n  project: p\n  title: T\n{entry}  status: open\n  priority: high\n\
+                     \x20 created: 2026-03-14\n---\n\nBody.\n"
+                ),
+                format!(
+                    "---\n  project: p\n  title: T\n  status: open\n  priority: high\n\
+                     \x20 created: 2026-03-14\n{entry}---\n\nBody.\n"
+                ),
+            ] {
+                let mut doc = Document::<Task>::parse(&content).unwrap();
+                doc.frontmatter.status = TaskStatus::InProgress;
+                let first = doc.render().unwrap();
+                let mut expected = frontmatter_value(&content);
+                expected["status"] = serde_json::json!("in-progress");
+                assert_eq!(frontmatter_value(&first), expected, "{content}\n{first}");
+                let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+                assert_eq!(second, first, "{content}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_block_scalar_in_an_indented_frontmatter_is_its_source_text_outdented() {
+        let content = "---\n  project: p\n  title: T\n  note: |+\n    a\n    b\n\n  status: open\n\
+                       \x20 priority: high\n  created: 2026-03-14\n---\n\nBody.\n";
+        let written = Document::<Task>::parse(content).unwrap().render().unwrap();
+        assert_eq!(
+            written,
+            "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
+             note: |+\n  a\n  b\n\n\n---\n\nBody.\n"
+        );
     }
 
     #[test]

@@ -37,7 +37,9 @@
 //! declare — another tool's annotation, a field a later rdm adds. Serde
 //! ignores them, so [`from_str_keeping_unknown`] reads them separately: one
 //! walk over the parser's events finds each such entry and keeps the source
-//! text it has in the file, key through end of value, as [`UnknownKeys`].
+//! text it has in the file, key through end of value, as [`UnknownKeys`];
+//! in a frontmatter indented as a whole, every line of it is shifted left by
+//! that indentation.
 //! [`to_string_keeping_unknown`] writes those texts back, unchanged and in
 //! the order they were read, after the keys the type declares. The value is
 //! never parsed into a model and serialized again, so `1.10` stays `1.10`
@@ -238,7 +240,8 @@ struct UnknownEntry {
     /// The key, as the reader read it.
     key: String,
     /// The entry's source text, key through end of value, with its line
-    /// breaks written as line feeds.
+    /// breaks written as line feeds and, when the frontmatter is indented
+    /// as a whole, every line shifted left by that indentation.
     text: String,
     /// An alias in the entry, as written (`*base`), that refers to an
     /// anchor outside every unknown entry.
@@ -393,16 +396,27 @@ fn unknown_keys(text: &Rewritten<'_>, declared: &[&str]) -> Result<UnknownKeys, 
         if declared.contains(&key.as_str()) {
             continue;
         }
-        let start = if top == Some(StructureStyle::Block) {
-            first_on_its_line(adjusted, start)
+        let (start, indent) = if top == Some(StructureStyle::Block) {
+            let start = first_on_its_line(adjusted, start);
+            (start, indentation_at(adjusted, start))
         } else {
-            start
+            (start, 0)
         };
-        let source = &text.original[text.original_offset(start)..text.original_offset(end)];
+        let mut source = &text.original[text.original_offset(start)..text.original_offset(end)];
+        // A block scalar ends where the line after it starts its content,
+        // so blanks there are that line's indentation, not the scalar's.
+        if end < adjusted.len()
+            && let Some(last_break) = source.rfind(['\n', '\r'])
+            && source[last_break + 1..]
+                .trim_start_matches([' ', '\t'])
+                .is_empty()
+        {
+            source = &source[..=last_break];
+        }
         kept_anchors.extend(anchors.iter().copied());
         entries.push(UnknownEntry {
             key,
-            text: source.replace("\r\n", "\n").replace('\r', "\n"),
+            text: outdented(&source.replace("\r\n", "\n").replace('\r', "\n"), indent),
             foreign_alias,
             anchors,
             aliases,
@@ -433,6 +447,43 @@ fn first_on_its_line(text: &str, at: usize) -> usize {
     let line = text[..at].rfind(['\n', '\r']).map_or(0, |at| at + 1);
     let blanks = text[line..at].len() - text[line..at].trim_start_matches([' ', '\t']).len();
     line + blanks
+}
+
+/// How many spaces indent the line `at` is on in `text`, `at` being its
+/// first byte that is not a blank: the column of the top-level mapping an
+/// entry starting there belongs to.
+fn indentation_at(text: &str, at: usize) -> usize {
+    let line = text[..at].rfind(['\n', '\r']).map_or(0, |at| at + 1);
+    text[line..at].bytes().filter(|&byte| byte == b' ').count()
+}
+
+/// `entry`, the text of a top-level entry of a mapping indented by
+/// `indent` spaces, as it reads at column 0: each line after the first
+/// gives up as many as `indent` of its leading spaces. The first starts at
+/// the key, past the indentation already.
+///
+/// Every line keeps its indentation relative to the key, so a nested
+/// collection keeps its shape and a block scalar's explicit indentation
+/// indicator, which counts from the key's column, still counts right.
+fn outdented(entry: &str, indent: usize) -> String {
+    if indent == 0 {
+        return entry.to_string();
+    }
+    let mut text = String::with_capacity(entry.len());
+    let mut to_skip = 0;
+    for ch in entry.chars() {
+        if ch == ' ' && to_skip > 0 {
+            to_skip -= 1;
+            continue;
+        }
+        to_skip = 0;
+        text.push(ch);
+        // The reader takes U+2028 and U+2029 for line breaks too.
+        if matches!(ch, '\n' | '\u{2028}' | '\u{2029}') {
+            to_skip = indent;
+        }
+    }
+    text
 }
 
 /// The keys serde-derive reads for `T`, a plain struct: the field list it
@@ -1914,5 +1965,32 @@ yes: yes
             panic!("expected Anchor::Unknown");
         };
         assert_eq!(read, raw);
+    }
+
+    // -- unknown keys carried over to a document of another type --
+
+    /// Every top-level key of `text`, kept as unknown, then the ones that
+    /// carry over to a type that declares `declared`, written after a
+    /// one-key mapping.
+    fn carried_over(text: &str, declared: &[&str]) -> Result<String, FrontmatterError> {
+        let (_, unknown) = from_str_keeping_unknown::<Value>(text, &[]).unwrap();
+        to_string_keeping_unknown(&json!({"k": "v"}), &unknown.undeclared_by(declared))
+    }
+
+    #[test]
+    fn an_alias_to_an_anchor_on_a_kept_entry_still_carries_over() {
+        let text = "dropped: 1\nbase: &b 2\ncopy: *b\nown: [&o 3, *o]\n";
+        assert_eq!(
+            carried_over(text, &["dropped"]).unwrap(),
+            "k: v\nbase: &b 2\ncopy: *b\nown: [&o 3, *o]\n"
+        );
+    }
+
+    #[test]
+    fn an_alias_to_an_anchor_on_a_dropped_entry_is_refused_on_write() {
+        let text = "base: &b 2\nkept: 1\ncopy: *b\n";
+        let err = carried_over(text, &["base"]).unwrap_err();
+        assert!(err.problem().contains("`copy`"), "{err}");
+        assert!(err.problem().contains("`*b`"), "{err}");
     }
 }

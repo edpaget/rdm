@@ -443,7 +443,9 @@ fn update_task_inner(
 /// Returns [`Error::TaskNotFound`] if the task doesn't exist,
 /// [`Error::DuplicateSlug`] if the roadmap already exists,
 /// [`Error::Io`] if file operations fail, or
-/// [`Error::FrontmatterParse`] if frontmatter serialization fails.
+/// [`Error::FrontmatterParse`] if frontmatter serialization fails — among
+/// others when a task key the phase does not declare aliases an anchor on
+/// one it does. Serialization fails before anything is written.
 pub fn promote_task(
     store: &mut impl Store,
     project: &str,
@@ -487,7 +489,6 @@ pub fn promote_task(
         body: roadmap_body,
         unknown: crate::document::UnknownKeys::default(),
     };
-    crate::io::write_roadmap(store, project, roadmap_slug, &roadmap_doc)?;
 
     let phase_doc = Document {
         frontmatter: Phase {
@@ -510,7 +511,17 @@ pub fn promote_task(
         // unknown keys move onto the phase, but for any a phase declares.
         unknown: task_doc.unknown.undeclared_by(Phase::declared_keys()),
     };
-    crate::io::write_phase(store, project, roadmap_slug, &phase_slug, &phase_doc)?;
+
+    // Both documents are rendered before either is written, so one that
+    // cannot be — an unknown key aliasing an anchor the phase drops —
+    // leaves the store as it was.
+    let roadmap_content = roadmap_doc.render()?;
+    let phase_content = phase_doc.render()?;
+    store.write(&roadmap_file, roadmap_content)?;
+    store.write(
+        &crate::paths::phase_path(project, roadmap_slug, &phase_slug),
+        phase_content,
+    )?;
 
     store.delete(&task_path)?;
 
@@ -1179,5 +1190,34 @@ mod tests {
         assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
         let phase = crate::io::load_phase(&store, "demo", "fix-map", "phase-1-fix").unwrap();
         assert_eq!(phase.frontmatter.difficulty, None);
+    }
+
+    #[test]
+    fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_nothing() {
+        let mut store = setup();
+        seed(&mut store, "fix", &[], "Body.\n");
+        let path = crate::paths::task_path("demo", "fix");
+        // Both keys are unknown to a task; `difficulty` is a phase's own,
+        // which rdm writes without its anchor, so `copy` cannot follow it.
+        let content = store.read(&path).unwrap();
+        let close = content[3..].find("\n---\n").unwrap() + 4;
+        let content = format!(
+            "{}difficulty: &d hard\ncopy: *d\n{}",
+            &content[..close],
+            &content[close..]
+        );
+        store.write(&path, content.clone()).unwrap();
+        store.commit().unwrap();
+
+        let Err(Error::FrontmatterParse(err)) = promote_task(&mut store, "demo", "fix", "fix-map")
+        else {
+            panic!("expected a FrontmatterParse error");
+        };
+        assert!(err.problem().contains("`copy`"), "{err}");
+        assert!(err.problem().contains("`*d`"), "{err}");
+
+        assert!(!store.exists(&crate::paths::roadmap_path("demo", "fix-map")));
+        assert!(!store.exists(&crate::paths::phase_path("demo", "fix-map", "phase-1-fix")));
+        assert_eq!(store.read(&path).unwrap(), content);
     }
 }

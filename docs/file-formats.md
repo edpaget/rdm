@@ -130,7 +130,10 @@ external:
 - **As written.** rdm does not read the value; it writes back the entry's
   text as it found it — spelling, quoting, flow or block style, tags and
   anchors. `1.10` stays `1.10` and `0123456` stays `0123456`. Its line breaks
-  are written as line feeds, as everywhere else.
+  are written as line feeds, as everywhere else. In a frontmatter indented
+  as a whole, each entry is moved to column 0 with every line of it shifted
+  left by that indentation, so nested values and a block scalar's explicit
+  indentation indicator (`|1`) read back the same.
 - **After rdm's own keys.** rdm writes its own keys first, in the order
   above, then the keys it does not declare in the order the file had them.
   The first write of a file that had them elsewhere moves them, once; the
@@ -148,7 +151,8 @@ external:
 - **`rdm promote`.** Promoting a task to a roadmap deletes the task file. Its
   keys rdm does not declare move onto the roadmap's first phase, except any a
   phase declares (`difficulty`, say), which are dropped rather than
-  written twice.
+  written twice. A key that moves but aliases an anchor on a dropped one
+  makes the promote fail, as above, before it writes anything.
 
 ## `rdm.toml`
 
