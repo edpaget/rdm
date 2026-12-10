@@ -31,7 +31,7 @@ jobs:
         uses: taiki-e/install-action@cargo-deny
 
       - name: Set up mise
-        uses: jdx/mise-action@v4
+        uses: jdx/mise-action@v5
         with:
           install: false
 
@@ -43,9 +43,13 @@ jobs:
 
       - name: Shell lint (shellcheck)
         run: mise exec shellcheck -- shellcheck $(git ls-files '*.sh')
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
 
       - name: Shell format check (shfmt)
         run: mise exec shfmt -- shfmt -d $(git ls-files '*.sh')
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
 
       - name: Feature-matrix check (optional features off)
         # `git` and `server` are optional features of rdm-cli, so a build with
