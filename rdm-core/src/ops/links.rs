@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::comment_target::TargetLevel;
+use crate::edge::EdgeTable;
 use crate::error::{Error, Result};
 use crate::item_ref::ItemRef;
 use crate::kind::DocRef;
@@ -423,6 +424,30 @@ pub fn backlinks(
             .then_with(|| a.sort_key().cmp(&b.sort_key()))
     });
     Ok(entries)
+}
+
+/// Every edge of project `project`'s documents, over the
+/// [builtin registry](crate::builtin_kinds::builtin): the whole
+/// [`EdgeTable`] for an [`EdgeFilter`](crate::edge::EdgeFilter) to read.
+///
+/// # Errors
+///
+/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
+/// exist, or whatever [`EdgeTable::build`] returns — a store failure, or a
+/// document its kind's typed view refuses.
+pub fn project_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
+    ensure_project(store, project)?;
+    EdgeTable::build(crate::builtin_kinds::builtin(), store, project)
+}
+
+/// [`crate::error::Error::ProjectNotFound`] unless `project` has a
+/// `project.md`.
+fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
+    if store.exists(&crate::paths::project_md_path(project)) {
+        Ok(())
+    } else {
+        Err(Error::ProjectNotFound(project.to_string()))
+    }
 }
 
 /// Whether two commit revisions name the same commit as far as core can
@@ -1586,6 +1611,372 @@ mod tests {
         crate::ops::init::init(&mut store).unwrap();
         crate::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
         store
+    }
+
+    // --- The edge table over the builtin kinds ---
+
+    /// A change review implementing plan `fix-it-plan`, written by hand: a
+    /// change review needs a source repository to start.
+    const EDGE_CHANGE_REVIEW: &str = "---
+id: 2026-07-01-1430-c0de
+author: ed
+target:
+  kind: change
+  head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  base: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+state: draft
+created: 2026-07-01T14:30:00Z
+implements: rdm:plan/fix-it-plan
+comments:
+- id: 1
+  status: open
+  body: First.
+- id: 2
+  status: open
+  document: rdm:plan/fix-it-plan
+  body: See [it](rdm:task/fix-it).
+---
+
+Summary.
+";
+
+    /// `path` of `store` rewritten by `edit`.
+    fn edit_file(store: &mut MemoryStore, path: &str, edit: impl FnOnce(String) -> String) {
+        let path = crate::store::RelPath::new(path).unwrap();
+        let text = store.read(&path).unwrap();
+        store.write(&path, edit(text)).unwrap();
+    }
+
+    /// The byte range of `link` within the body of the document at `path`.
+    fn body_range(store: &MemoryStore, path: &str, link: &str) -> Range<usize> {
+        let text = store
+            .read(&crate::store::RelPath::new(path).unwrap())
+            .unwrap();
+        let (_, body) = crate::markdown::split_frontmatter(&text).unwrap();
+        let start = body.find(link).unwrap();
+        start..start + link.len()
+    }
+
+    fn field_path(segments: &[&str]) -> crate::edge::FieldPath {
+        use crate::edge::PathSegment;
+        crate::edge::FieldPath::new(
+            segments
+                .iter()
+                .map(|s| match s.parse::<usize>() {
+                    Ok(index) => PathSegment::Index(index),
+                    Err(_) => PathSegment::Key((*s).to_string()),
+                })
+                .collect(),
+        )
+    }
+
+    fn doc(kind: &str, id: &str) -> DocRef {
+        DocRef::new(kind, id)
+    }
+
+    /// [`store_with_every_kind`](crate::doc::every_kind_support) plus roadmap
+    /// `next` (phase `phase-1-second`, depending on `live`), plan
+    /// `second-plan` superseding `fix-it-plan`, a hand-written change review,
+    /// `live`'s `phases` and `next`'s `dependencies` respelled bare, and a
+    /// link to `task/fix-it` appended to every body.
+    fn store_with_every_reference() -> (MemoryStore, String, String) {
+        use crate::ops::{phase, plan, roadmap};
+        let (mut store, ids) = crate::doc::every_kind_support::store_with_every_kind();
+        roadmap::create_roadmap(
+            &mut store,
+            crate::ops::CreateRoadmap {
+                project: "p",
+                slug: "next",
+                title: "Next",
+                body: Some("Next.\n"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        phase::create_phase(
+            &mut store,
+            crate::ops::CreatePhase {
+                project: "p",
+                roadmap: "next",
+                slug: "second",
+                title: "Second",
+                number: Some(1),
+                body: Some("Second.\n"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        roadmap::add_dependency(&mut store, "p", "next", "live").unwrap();
+        plan::create_plan(
+            &mut store,
+            crate::ops::CreatePlan {
+                project: "p",
+                slug: "second-plan",
+                title: "Second plan",
+                implements: "task/fix-it".parse().unwrap(),
+                supersedes: Some("plan/fix-it-plan".parse().unwrap()),
+                body: Some("Again.\n"),
+            },
+        )
+        .unwrap();
+        store
+            .write(
+                &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+                EDGE_CHANGE_REVIEW.to_string(),
+            )
+            .unwrap();
+        edit_file(&mut store, "projects/p/roadmaps/live/roadmap.md", |t| {
+            t.replacen("- rdm:phase/live/phase-1-first", "- phase-1-first", 1)
+        });
+        edit_file(&mut store, "projects/p/roadmaps/next/roadmap.md", |t| {
+            t.replacen("- rdm:roadmap/live", "- live", 1)
+        });
+        let review = format!("projects/p/reviews/{}.md", ids.review);
+        let run = format!("projects/p/runs/{}.md", ids.run);
+        for path in [
+            "projects/p/roadmaps/live/roadmap.md",
+            "projects/p/roadmaps/live/phase-1-first.md",
+            "projects/p/tasks/fix-it.md",
+            "projects/p/plans/fix-it-plan.md",
+            review.as_str(),
+            run.as_str(),
+        ] {
+            edit_file(&mut store, path, |t| {
+                format!("{t}\nSee [x](rdm:task/fix-it).\n")
+            });
+        }
+        (store, ids.review, ids.run)
+    }
+
+    #[test]
+    fn project_edges_cover_every_builtin_reference_source() {
+        use crate::builtin_kinds::IMPLEMENTS;
+        use crate::edge::{Edge, LINKS_TO, Locator, REFERS_TO};
+        let (store, review, run) = store_with_every_reference();
+        let to_task = || Link::Doc(doc("task", "fix-it"));
+        let see = "[x](rdm:task/fix-it)";
+        let body = |kind: &str, id: &str, path: &str| Edge {
+            source: doc(kind, id),
+            target: to_task(),
+            rel: LINKS_TO,
+            locator: Locator::Body {
+                byte_range: body_range(&store, path, see),
+            },
+        };
+        let field = |kind: &str, id: &str, rel: &'static str, path: &[&str], target: DocRef| Edge {
+            source: doc(kind, id),
+            target: Link::Doc(target),
+            rel,
+            locator: Locator::Field {
+                path: field_path(path),
+                part: None,
+            },
+        };
+        let change = "2026-07-01-1430-c0de";
+        let change_path = format!("projects/p/reviews/{change}.md");
+        let comment_link = {
+            let text = store
+                .read(&crate::store::RelPath::new(&change_path).unwrap())
+                .unwrap();
+            assert!(text.contains("See [it](rdm:task/fix-it)."));
+            let body = "See [it](rdm:task/fix-it).";
+            4..body.len() - 1
+        };
+        let expected = vec![
+            body("roadmap", "live", "projects/p/roadmaps/live/roadmap.md"),
+            field(
+                "roadmap",
+                "live",
+                "contains",
+                &["phases", "0"],
+                doc("phase", "live/phase-1-first"),
+            ),
+            field(
+                "roadmap",
+                "next",
+                "contains",
+                &["phases", "0"],
+                doc("phase", "next/phase-1-second"),
+            ),
+            field(
+                "roadmap",
+                "next",
+                "depends-on",
+                &["dependencies", "0"],
+                doc("roadmap", "live"),
+            ),
+            body(
+                "phase",
+                "live/phase-1-first",
+                "projects/p/roadmaps/live/phase-1-first.md",
+            ),
+            body("task", "fix-it", "projects/p/tasks/fix-it.md"),
+            body("plan", "fix-it-plan", "projects/p/plans/fix-it-plan.md"),
+            field(
+                "plan",
+                "fix-it-plan",
+                IMPLEMENTS,
+                &["implements"],
+                doc("task", "fix-it"),
+            ),
+            field(
+                "plan",
+                "second-plan",
+                IMPLEMENTS,
+                &["implements"],
+                doc("task", "fix-it"),
+            ),
+            field(
+                "plan",
+                "second-plan",
+                "supersedes",
+                &["supersedes"],
+                doc("plan", "fix-it-plan"),
+            ),
+            field(
+                "review",
+                change,
+                IMPLEMENTS,
+                &["implements"],
+                doc("plan", "fix-it-plan"),
+            ),
+            Edge {
+                source: doc("review", change),
+                target: Link::Doc(doc("plan", "fix-it-plan")),
+                rel: REFERS_TO,
+                locator: Locator::Field {
+                    path: field_path(&["comments", "1", "document"]),
+                    part: Some(2),
+                },
+            },
+            Edge {
+                source: doc("review", change),
+                target: to_task(),
+                rel: LINKS_TO,
+                locator: Locator::Part {
+                    number: 2,
+                    byte_range: comment_link,
+                },
+            },
+            body(
+                "review",
+                &review,
+                &format!("projects/p/reviews/{review}.md"),
+            ),
+            body("run", &run, &format!("projects/p/runs/{run}.md")),
+        ];
+        let table = project_edges(&store, "p").unwrap();
+        assert_eq!(table.edges(), expected.as_slice());
+
+        assert!(matches!(
+            project_edges(&store, "no-such-project"),
+            Err(Error::ProjectNotFound(name)) if name == "no-such-project"
+        ));
+    }
+
+    #[test]
+    fn an_undeclared_link_on_a_builtin_task_is_an_edge() {
+        use crate::edge::{Edge, EdgeFilter, Locator, REFERS_TO};
+        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        edit_file(&mut store, "projects/p/tasks/fix-it.md", |t| {
+            t.replacen(
+                "\n---\n",
+                "\nsee_also: rdm:phase/live/1\nextra:\n  refs:\n  - rdm:task/fix-it\n---\n",
+                1,
+            )
+        });
+        let table = project_edges(&store, "p").unwrap();
+        let undeclared = |path: &[&str], target: DocRef| Edge {
+            source: doc("task", "fix-it"),
+            target: Link::Doc(target),
+            rel: REFERS_TO,
+            locator: Locator::Field {
+                path: field_path(path),
+                part: None,
+            },
+        };
+        let expected = [
+            undeclared(&["see_also"], doc("phase", "live/1")),
+            undeclared(&["extra", "refs", "0"], doc("task", "fix-it")),
+        ];
+        let read: Vec<Edge> = table
+            .read(&EdgeFilter::new().rel(REFERS_TO))
+            .into_iter()
+            .cloned()
+            .collect();
+        assert_eq!(read, expected);
+
+        for target in ["phase/live/phase-1-first", "task/fix-it"] {
+            let (kind, id) = target.split_once('/').unwrap();
+            let found = backlinks(&store, "p", &BacklinkTarget::Item(doc(kind, id))).unwrap();
+            assert!(
+                found.iter().all(|e| e.document
+                    != ReferringDoc::Task {
+                        slug: "fix-it".to_string()
+                    }),
+                "{target}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn review_comment_edges_carry_the_comment_number() {
+        use crate::edge::EdgeFilter;
+        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        store
+            .write(
+                &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+                EDGE_CHANGE_REVIEW.to_string(),
+            )
+            .unwrap();
+        let table = project_edges(&store, "p").unwrap();
+        let from_change = EdgeFilter::new().source_kind("review");
+        let locators: Vec<(&str, Option<u32>, String)> = table
+            .read(&from_change)
+            .into_iter()
+            .filter(|edge| edge.source.id() == "2026-07-01-1430-c0de")
+            .map(|edge| {
+                (
+                    edge.rel,
+                    edge.part(),
+                    edge.field().map(str::to_string).unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            locators,
+            [
+                ("implements", None, "implements".to_string()),
+                ("refers-to", Some(2), "comments".to_string()),
+                ("links-to", Some(2), String::new()),
+            ]
+        );
+        let document = table
+            .read(&from_change.clone().field("comments"))
+            .into_iter()
+            .next()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            document.locator,
+            crate::edge::Locator::Field {
+                path: field_path(&["comments", "1", "document"]),
+                part: Some(2),
+            }
+        );
+        let in_body = table
+            .read(&from_change.rel(crate::edge::LINKS_TO))
+            .into_iter()
+            .find(|edge| edge.source.id() == "2026-07-01-1430-c0de")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            in_body.locator,
+            crate::edge::Locator::Part {
+                number: 2,
+                byte_range: 4..25,
+            }
+        );
     }
 
     // --- AC1: resolve_item_link never errors on a dangling target ---

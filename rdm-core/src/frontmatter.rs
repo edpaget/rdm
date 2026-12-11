@@ -68,6 +68,7 @@ use serde_saphyr::{
     NonFiniteFloatPolicy, Options, SerializerOptions, SnippetMode, Span, UserMessageFormatter,
 };
 
+use crate::edge::{FieldPath, PathSegment};
 use crate::error::FrontmatterError;
 
 /// Reads `text`, the YAML between a document's `---` delimiters, into `T`.
@@ -849,6 +850,197 @@ pub(crate) fn reference_scalars(
     Ok(found)
 }
 
+/// One scalar of a frontmatter, at any depth, as [`scalars`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Scalar {
+    /// Where the scalar sits: the keys and list indexes leading to it from
+    /// the top-level mapping.
+    pub(crate) path: FieldPath,
+    /// The scalar's value, as the typed reader reads it.
+    pub(crate) value: String,
+}
+
+/// What the key of a mapping entry being walked by [`scalars`] is, once
+/// read.
+enum MapKey {
+    /// No key read yet: the next node is a key.
+    Expected,
+    /// A scalar key: the next node is its value.
+    Named(String),
+    /// A key that is a collection, or an alias of one: its value is
+    /// passed over.
+    Unusable,
+}
+
+/// A collection open while [`scalars`] walks the text.
+enum Frame {
+    /// A mapping, and the state of its current entry.
+    Map(MapKey),
+    /// A list, and the index of its next item.
+    Seq(usize),
+}
+
+/// Where the next node [`scalars`] reads sits.
+enum Slot {
+    /// It is the whole frontmatter.
+    Root,
+    /// It is a mapping key.
+    Key,
+    /// It is a value at this last path segment, or a value that is passed
+    /// over (`None`).
+    Value(Option<PathSegment>),
+}
+
+/// The [`Slot`] of the next node in the innermost of `frames`, advancing
+/// that collection past it.
+fn next_slot(frames: &mut [Frame]) -> Slot {
+    match frames.last_mut() {
+        None => Slot::Root,
+        Some(Frame::Seq(next)) => {
+            let index = *next;
+            *next += 1;
+            Slot::Value(Some(PathSegment::Index(index)))
+        }
+        Some(Frame::Map(key)) => match std::mem::replace(key, MapKey::Expected) {
+            MapKey::Expected => Slot::Key,
+            MapKey::Named(name) => Slot::Value(Some(PathSegment::Key(name))),
+            MapKey::Unusable => Slot::Value(None),
+        },
+    }
+}
+
+/// Every scalar of `text`, the YAML between a document's `---` delimiters,
+/// at any depth, in file order, each with its [`FieldPath`]: a mapping key
+/// is a [`PathSegment::Key`] and a list item a [`PathSegment::Index`].
+///
+/// `text` is read through the same adjustments and parser events as the
+/// typed reader, so a value reads exactly as it does there.
+///
+/// Passed over:
+///
+/// - a scalar that reads as null (see [`reads_as_null`]): it holds nothing;
+/// - an entry whose key is a collection, or an alias of one: both that key
+///   and its value;
+/// - an alias of a collection. An alias of an anchored scalar yields the
+///   anchor's value at the alias's path.
+///
+/// A frontmatter that is not a mapping has no scalars.
+///
+/// # Errors
+///
+/// Returns a [`FrontmatterError`] if `text` is not YAML.
+pub(crate) fn scalars(text: &str) -> Result<Vec<Scalar>, FrontmatterError> {
+    let text = adjusted(text);
+    let mut frames: Vec<Frame> = Vec::new();
+    let mut path: Vec<PathSegment> = Vec::new();
+    // Collections open inside a node being passed over.
+    let mut skipped = 0usize;
+    // The value each anchored, non-null scalar holds.
+    let mut anchors: HashMap<usize, String> = HashMap::new();
+    let mut found = Vec::new();
+    let mut push = |path: &[PathSegment], segment: PathSegment, value: String| {
+        let mut at = path.to_vec();
+        at.push(segment);
+        found.push(Scalar {
+            path: FieldPath::new(at),
+            value,
+        });
+    };
+
+    for event in Parser::new_from_str(text.as_str()) {
+        let (event, _span) = event.map_err(|err| {
+            let at = err.marker().byte_offset();
+            FrontmatterError::new(
+                err.to_string(),
+                at.map(|at| position_at(text.original, text.original_offset(at))),
+            )
+        })?;
+        match event {
+            Event::Scalar(value, style, anchor, tag) => {
+                let value = value.to_string();
+                let null = reads_as_null(&value, style, tag.as_deref());
+                if anchor != 0 && !null {
+                    anchors.insert(anchor, value.clone());
+                }
+                if skipped > 0 {
+                    continue;
+                }
+                match next_slot(&mut frames) {
+                    Slot::Key => {
+                        if let Some(Frame::Map(key)) = frames.last_mut() {
+                            *key = MapKey::Named(value);
+                        }
+                    }
+                    Slot::Value(Some(segment)) if !null => push(&path, segment, value),
+                    Slot::Root | Slot::Value(_) => {}
+                }
+            }
+            Event::Alias(id) => {
+                if skipped > 0 {
+                    continue;
+                }
+                let value = anchors.get(&id).cloned();
+                match next_slot(&mut frames) {
+                    Slot::Key => {
+                        if let Some(Frame::Map(key)) = frames.last_mut() {
+                            *key = value.map_or(MapKey::Unusable, MapKey::Named);
+                        }
+                    }
+                    Slot::Value(Some(segment)) => {
+                        if let Some(value) = value {
+                            push(&path, segment, value);
+                        }
+                    }
+                    Slot::Root | Slot::Value(None) => {}
+                }
+            }
+            Event::MappingStart(..) | Event::SequenceStart(..) => {
+                if skipped > 0 {
+                    skipped += 1;
+                    continue;
+                }
+                let frame = if matches!(event, Event::MappingStart(..)) {
+                    Frame::Map(MapKey::Expected)
+                } else {
+                    Frame::Seq(0)
+                };
+                match next_slot(&mut frames) {
+                    Slot::Root => {
+                        if matches!(frame, Frame::Seq(_)) {
+                            return Ok(Vec::new());
+                        }
+                        frames.push(frame);
+                    }
+                    Slot::Key => {
+                        if let Some(Frame::Map(key)) = frames.last_mut() {
+                            *key = MapKey::Unusable;
+                        }
+                        skipped = 1;
+                    }
+                    Slot::Value(None) => skipped = 1,
+                    Slot::Value(Some(segment)) => {
+                        path.push(segment);
+                        frames.push(frame);
+                    }
+                }
+            }
+            Event::MappingEnd | Event::SequenceEnd => {
+                if skipped > 0 {
+                    skipped -= 1;
+                    continue;
+                }
+                frames.pop();
+                // The top-level mapping sits at no path segment.
+                if !frames.is_empty() {
+                    path.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
+}
+
 /// The keys serde-derive reads for `T`, a plain struct: the field list it
 /// hands the deserializer.
 ///
@@ -1464,6 +1656,98 @@ mod tests {
             "id: {id}\nproject: rdm\ndriver: autopilot\nroadmap: {target}\nargs: {args}\n\
              status: open\nstarted: 2026-09-24T15:30:12.345Z\nstop_reason: {args}\nunits: []\n"
         )
+    }
+
+    // -- every scalar, with its path --
+
+    /// Each scalar `scalars` finds in `yaml`, as `(path, value)`.
+    fn every_scalar(yaml: &str) -> Vec<(String, String)> {
+        scalars(yaml)
+            .unwrap()
+            .into_iter()
+            .map(|scalar| (scalar.path.to_string(), scalar.value))
+            .collect()
+    }
+
+    fn at(path: &str, value: &str) -> (String, String) {
+        (path.to_string(), value.to_string())
+    }
+
+    #[test]
+    fn scalars_reads_nested_mapping_and_list_paths_in_file_order() {
+        let yaml = "title: t\nmeta:\n  owner: x\n  ids: [1, 2]\nnotes:\n- n: 3\n  text: hi\n- n: 7\n  see:\n    deep: d\n";
+        assert_eq!(
+            every_scalar(yaml),
+            vec![
+                at("title", "t"),
+                at("meta.owner", "x"),
+                at("meta.ids[0]", "1"),
+                at("meta.ids[1]", "2"),
+                at("notes[0].n", "3"),
+                at("notes[0].text", "hi"),
+                at("notes[1].n", "7"),
+                at("notes[1].see.deep", "d"),
+            ]
+        );
+        let paths = scalars(yaml).unwrap();
+        assert_eq!(
+            paths[7].path.segments(),
+            &[
+                PathSegment::Key("notes".to_string()),
+                PathSegment::Index(1),
+                PathSegment::Key("see".to_string()),
+                PathSegment::Key("deep".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn scalars_passes_over_a_scalar_that_reads_as_null() {
+        let yaml = "a: ~\nb:\nc: null\nd: '~'\ne: [x, ~]\nf: !!null x\n";
+        assert_eq!(every_scalar(yaml), vec![at("d", "~"), at("e[0]", "x")]);
+    }
+
+    #[test]
+    fn scalars_decodes_block_and_quoted_scalars() {
+        let yaml = "lit: |\n  one\n  two\nfold: >-\n  a\n  b\nsq: 'it''s'\ndq: \"x\\ty\"\n";
+        assert_eq!(
+            every_scalar(yaml),
+            vec![
+                at("lit", "one\ntwo\n"),
+                at("fold", "a b"),
+                at("sq", "it's"),
+                at("dq", "x\ty"),
+            ]
+        );
+    }
+
+    #[test]
+    fn scalars_reads_an_alias_of_a_scalar_at_the_alias_and_none_of_a_collection() {
+        let yaml =
+            "a: &v rdm:task/t\nb: *v\nc: [*v]\nlist: &l [x]\ncopy: *l\nmap: &m {k: y}\nalso: *m\n";
+        assert_eq!(
+            every_scalar(yaml),
+            vec![
+                at("a", "rdm:task/t"),
+                at("b", "rdm:task/t"),
+                at("c[0]", "rdm:task/t"),
+                at("list[0]", "x"),
+                at("map.k", "y"),
+            ]
+        );
+    }
+
+    #[test]
+    fn scalars_passes_over_an_entry_whose_key_is_a_collection() {
+        let yaml = "? [a, b]\n: skipped\nkept: k\n? {x: 1}\n: {y: 2}\nlast: l\n";
+        assert_eq!(every_scalar(yaml), vec![at("kept", "k"), at("last", "l")]);
+    }
+
+    #[test]
+    fn scalars_of_a_frontmatter_that_is_not_a_mapping_are_none() {
+        assert_eq!(every_scalar("- a\n- b\n"), Vec::<(String, String)>::new());
+        assert_eq!(every_scalar("just words\n"), Vec::<(String, String)>::new());
+        assert!(scalars("a: [unclosed\n").is_err());
     }
 
     // -- reference scalars --

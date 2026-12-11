@@ -16,7 +16,7 @@ use std::ops::Range;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use serde::Serialize;
 
-use crate::kind::{DocRef, KindRegistry};
+use crate::kind::{DocRef, KindRegistry, SRC};
 
 /// A parsed `rdm:` link destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +230,7 @@ pub fn parse(uri: &str) -> Result<Link, LinkParseError> {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     parts: None,
 /// }).unwrap();
 /// assert_eq!(
 ///     parse_in(&registry, "rdm:widget/a"),
@@ -243,11 +244,11 @@ pub fn parse_in(registry: &KindRegistry, uri: &str) -> Result<Link, LinkParseErr
         .ok_or_else(|| LinkParseError::MissingScheme(uri.to_string()))?;
     // `src@` cannot collide with any other form: every code link has `/`
     // right after `src`, and document kinds are split on `/`.
-    if let Some(after) = rest.strip_prefix("src@") {
+    if let Some(after) = rest.strip_prefix(SRC).and_then(|r| r.strip_prefix('@')) {
         return parse_commit(uri, after);
     }
     let (kind, remainder) = rest.split_once('/').unwrap_or((rest, ""));
-    if kind == "src" {
+    if kind == SRC {
         return parse_code(uri, remainder);
     }
     if let Some(note) = registry.reserved(kind) {

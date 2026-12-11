@@ -29,6 +29,7 @@ const WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    parts: None,
 };
 
 /// The builtin registry with `spec` registered on a clone of it.
@@ -164,6 +165,7 @@ fn a_layout_identical_to_a_registered_one_is_refused() {
         roles: Roles::default(),
         references: &[],
         view_check: None,
+        parts: None,
     });
     assert!(
         matches!(result, Err(KindError::DuplicateLayout { .. })),
@@ -187,6 +189,7 @@ const SHELVED_WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    parts: None,
 };
 
 #[test]

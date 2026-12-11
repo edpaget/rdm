@@ -34,6 +34,9 @@ pub mod display;
 pub mod doc;
 /// Generic document wrapper combining frontmatter with a markdown body.
 pub mod document;
+/// The edge table: every link from a document, or from a place inside it,
+/// to its target, read in bulk over the registered kinds and filtered.
+pub mod edge;
 /// Error types for rdm-core.
 pub mod error;
 /// The YAML frontmatter reader and writer every document read and write

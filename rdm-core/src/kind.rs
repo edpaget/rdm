@@ -56,8 +56,12 @@ const SCOPE: &str = "project";
 /// entry's value for.
 const VALUE: &str = "value";
 
+/// The name of the source repository in a link (`rdm:src/<path>`,
+/// `rdm:src@<sha>`): never a kind, so no registration may take it.
+pub const SRC: &str = "src";
+
 /// Kind names no registration may take.
-const RESERVED_NAMES: &[&str] = &["src"];
+const RESERVED_NAMES: &[&str] = &[SRC];
 
 /// A check run over a document's stored text before its alias field is
 /// read, so a document the kind's typed view refuses fails the lookup the
@@ -80,8 +84,45 @@ pub struct KindSpec {
     /// Top-level frontmatter fields that refer to other documents.
     pub references: &'static [ReferenceField],
     /// Checks a stored document of the kind before [`KindRegistry::resolve_alias`]
-    /// reads its alias field.
+    /// reads its alias field, and before an
+    /// [`EdgeTable`](crate::edge::EdgeTable) reads its edges.
     pub view_check: Option<ViewCheck>,
+    /// The numbered sub-documents the kind's documents hold, if any.
+    pub parts: Option<Parts>,
+}
+
+/// A top-level list field whose items are numbered sub-documents, each item
+/// a mapping whose `number` key holds a `u32` and whose `body` key holds
+/// markdown.
+///
+/// An item whose `number` value is missing or is not a `u32` is not a part.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Parts, Roles};
+///
+/// let mut registry = KindRegistry::new();
+/// registry.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     parts: Some(Parts { field: "notes", number: "n", body: "text" }),
+/// }).unwrap();
+/// assert_eq!(registry.kind("widget").unwrap().parts().unwrap().field, "notes");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parts {
+    /// The top-level frontmatter key holding the list of parts.
+    pub field: &'static str,
+    /// The key, within each item, holding the part's number.
+    pub number: &'static str,
+    /// The key, within each item, holding the part's markdown body.
+    pub body: &'static str,
 }
 
 /// One named location of a kind's documents.
@@ -241,6 +282,14 @@ pub enum KindError {
         /// The field.
         field: String,
     },
+    /// The kind's [`Parts`] list field is also a declared reference field,
+    /// or its `number` and `body` keys are empty or equal.
+    MalformedParts {
+        /// The kind declaring the parts.
+        kind: String,
+        /// The parts' list field.
+        field: String,
+    },
 }
 
 impl fmt::Display for KindError {
@@ -280,6 +329,10 @@ impl fmt::Display for KindError {
             KindError::MalformedReference { kind, field } => write!(
                 f,
                 "kind `{kind}`: reference field `{field}` must use `{{{VALUE}}}` and only the ID's variables"
+            ),
+            KindError::MalformedParts { kind, field } => write!(
+                f,
+                "kind `{kind}`: parts field `{field}` must not be a reference field, and its number and body keys must be distinct and non-empty"
             ),
         }
     }
@@ -484,6 +537,17 @@ impl Kind {
         self.spec.references
     }
 
+    /// The kind's numbered sub-documents, if it declares any.
+    #[must_use]
+    pub fn parts(&self) -> Option<&Parts> {
+        self.spec.parts.as_ref()
+    }
+
+    /// The check run over a stored document of the kind before it is read.
+    pub(crate) fn view_check(&self) -> Option<ViewCheck> {
+        self.spec.view_check
+    }
+
     /// The reference field declared for frontmatter key `field`.
     #[must_use]
     pub fn reference(&self, field: &str) -> Option<&'static ReferenceField> {
@@ -522,6 +586,7 @@ impl Kind {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// assert_eq!(registry.kind("widget").unwrap().id_shape(), "<shelf>/<widget>");
     /// ```
@@ -562,6 +627,7 @@ impl Kind {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// let widget = registry.kind("widget").unwrap();
     /// assert_eq!(
@@ -741,7 +807,9 @@ impl KindRegistry {
     /// name, a layout is identical up to variable names to one already
     /// registered, an alias names a variable the ID lacks, or a reference
     /// field's relative template uses a variable other than `{value}` and
-    /// the ID's or omits `{value}`.
+    /// the ID's or omits `{value}`, or the kind's [`Parts`] list field is
+    /// also a reference field or its `number` and `body` keys are empty or
+    /// equal.
     ///
     /// # Examples
     ///
@@ -756,6 +824,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// };
     /// let mut registry = KindRegistry::new();
     /// registry.register(widget).unwrap();
@@ -846,6 +915,17 @@ impl KindRegistry {
                 return Err(refused());
             }
         }
+        if let Some(parts) = &spec.parts
+            && (spec.references.iter().any(|r| r.field == parts.field)
+                || parts.number.is_empty()
+                || parts.body.is_empty()
+                || parts.number == parts.body)
+        {
+            return Err(KindError::MalformedParts {
+                kind: kind_name(),
+                field: parts.field.to_string(),
+            });
+        }
         self.kinds.push(Kind { spec, id, layouts });
         Ok(())
     }
@@ -926,6 +1006,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// assert_eq!(registry.doc_ref("widget", "a"), Some(DocRef::new("widget", "a")));
     /// assert_eq!(registry.doc_ref("widget", "a/b"), None);
@@ -968,6 +1049,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// let path = registry.doc_path(&DocRef::new("widget", "a"), "p").unwrap();
     /// assert_eq!(path.as_str(), "projects/p/widgets/a.md");
@@ -1013,6 +1095,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     ///
     /// let at = registry.classify("projects/p/widgets/a.md").unwrap();
@@ -1084,6 +1167,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// let mut store = MemoryStore::new();
     /// for path in ["projects/p/widgets/b.md", "projects/p/widgets/a.md", "projects/p/widgets/x.txt"] {
@@ -1165,6 +1249,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     parts: None,
     /// }).unwrap();
     /// let mut store = MemoryStore::new();
     /// store.write(&RelPath::new("projects/p/widgets/bolt.md").unwrap(), "---\nn: 7\n---\n".to_string()).unwrap();
@@ -1196,7 +1281,7 @@ impl KindRegistry {
         // match, so a malformed one fails the lookup wherever it sorts.
         for found in self.enumerate(store, kind, Some(layout), bound)? {
             let text = store.read(&found.path)?;
-            if let Some(check) = found_kind.spec.view_check {
+            if let Some(check) = found_kind.view_check() {
                 check(&found.path, &text)?;
             }
             let doc = Doc::parse(&text).map_err(|err| match err {
@@ -1309,6 +1394,7 @@ mod tests {
             roles: Roles::default(),
             references: &[],
             view_check: None,
+            parts: None,
         }
     }
 
@@ -1517,6 +1603,53 @@ mod tests {
         assert_eq!(
             parts.relative_ref(&[("widget", "w")], "bolt").as_deref(),
             Some("gadget/w/bolt")
+        );
+    }
+
+    #[test]
+    fn register_refuses_malformed_parts() {
+        let refused = || KindError::MalformedParts {
+            kind: "widget".to_string(),
+            field: "notes".to_string(),
+        };
+        for (number, body) in [("", "text"), ("n", ""), ("n", "n")] {
+            let mut noted = widget();
+            noted.parts = Some(Parts {
+                field: "notes",
+                number,
+                body,
+            });
+            assert_eq!(
+                KindRegistry::new().register(noted),
+                Err(refused()),
+                "{number:?} {body:?}"
+            );
+        }
+        let mut referring = widget();
+        referring.references = &[ReferenceField {
+            field: "notes",
+            rel: "contains",
+            relative: "gadget/{value}",
+        }];
+        referring.parts = Some(Parts {
+            field: "notes",
+            number: "n",
+            body: "text",
+        });
+        assert_eq!(KindRegistry::new().register(referring), Err(refused()));
+
+        let mut noted = widget();
+        let parts = Parts {
+            field: "notes",
+            number: "n",
+            body: "text",
+        };
+        noted.parts = Some(parts);
+        let registry = registry_with(&[noted]);
+        assert_eq!(registry.kind("widget").unwrap().parts(), Some(&parts));
+        assert_eq!(
+            refused().to_string(),
+            "kind `widget`: parts field `notes` must not be a reference field, and its number and body keys must be distinct and non-empty"
         );
     }
 

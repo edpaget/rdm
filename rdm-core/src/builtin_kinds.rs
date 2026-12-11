@@ -16,7 +16,7 @@ use std::sync::LazyLock;
 
 use crate::document::DeclaredKeys;
 use crate::error::Result;
-use crate::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
+use crate::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles};
 use crate::model::{Phase, Plan, Review, Roadmap, Run, Task};
 use crate::store::RelPath;
 
@@ -32,6 +32,10 @@ pub const PLAN: &str = "plan";
 pub const REVIEW: &str = "review";
 /// The run-record kind's name.
 pub const RUN: &str = "run";
+
+/// The `implements` reference field of plans and reviews, and the relation
+/// its entries express.
+pub const IMPLEMENTS: &str = "implements";
 
 /// The name reserved for code-change review targets (`change/<sha>`): never
 /// a kind, so never a link.
@@ -52,6 +56,15 @@ where
     T: for<'de> serde::Deserialize<'de> + DeclaredKeys,
 {
     crate::io::parse_stored::<T>(path, text).map(drop)
+}
+
+/// Parses `text`, stored at `path`, as a review and checks its stored
+/// target identity: what loading a review checks.
+fn review_check(path: &RelPath, text: &str) -> Result<()> {
+    crate::io::parse_stored::<Review>(path, text)?
+        .frontmatter
+        .target
+        .validate_stored_identity()
 }
 
 static ROADMAP_KIND: KindSpec = KindSpec {
@@ -86,6 +99,7 @@ static ROADMAP_KIND: KindSpec = KindSpec {
         },
     ],
     view_check: Some(view_check::<Roadmap>),
+    parts: None,
 };
 
 static PHASE_KIND: KindSpec = KindSpec {
@@ -113,6 +127,7 @@ static PHASE_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Phase>),
+    parts: None,
 };
 
 static TASK_KIND: KindSpec = KindSpec {
@@ -130,6 +145,7 @@ static TASK_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Task>),
+    parts: None,
 };
 
 static PLAN_KIND: KindSpec = KindSpec {
@@ -147,8 +163,8 @@ static PLAN_KIND: KindSpec = KindSpec {
     },
     references: &[
         ReferenceField {
-            field: "implements",
-            rel: "implements",
+            field: IMPLEMENTS,
+            rel: IMPLEMENTS,
             relative: "{value}",
         },
         ReferenceField {
@@ -158,6 +174,7 @@ static PLAN_KIND: KindSpec = KindSpec {
         },
     ],
     view_check: Some(view_check::<Plan>),
+    parts: None,
 };
 
 static REVIEW_KIND: KindSpec = KindSpec {
@@ -174,11 +191,16 @@ static REVIEW_KIND: KindSpec = KindSpec {
         searchable: true,
     },
     references: &[ReferenceField {
-        field: "implements",
-        rel: "implements",
+        field: IMPLEMENTS,
+        rel: IMPLEMENTS,
         relative: "{value}",
     }],
-    view_check: Some(view_check::<Review>),
+    view_check: Some(review_check),
+    parts: Some(Parts {
+        field: "comments",
+        number: "id",
+        body: "body",
+    }),
 };
 
 static RUN_KIND: KindSpec = KindSpec {
@@ -196,6 +218,7 @@ static RUN_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Run>),
+    parts: None,
 };
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
@@ -274,6 +297,22 @@ mod tests {
                 &[ACTIVE]
             };
             assert_eq!(layouts, expected, "{}", kind.name());
+        }
+    }
+
+    #[test]
+    fn every_builtin_kind_registers_with_its_parts() {
+        for kind in builtin().kinds() {
+            let expected = (kind.name() == REVIEW).then_some(Parts {
+                field: "comments",
+                number: "id",
+                body: "body",
+            });
+            assert_eq!(kind.parts().copied(), expected, "{}", kind.name());
+        }
+        for name in [PLAN, REVIEW] {
+            let implements = builtin().kind(name).unwrap().reference(IMPLEMENTS).unwrap();
+            assert_eq!(implements.rel, IMPLEMENTS, "{name}");
         }
     }
 
