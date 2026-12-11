@@ -76,8 +76,9 @@ pub mod root;
 pub mod search;
 /// Session identity and the per-session changeset journal.
 pub mod session;
-/// The read-only source-repository port a `change/<sha>` review's anchors
-/// resolve against, plus an in-memory double for tests.
+/// The read-only source-repository port — resolve a revision, read what a
+/// path holds at a revision, diff a path between two revisions — plus an
+/// in-memory implementation.
 pub mod source;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.

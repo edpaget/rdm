@@ -4992,6 +4992,12 @@ Summary.
             }
             self.0.rev_parse(rev)
         }
+        fn read_at(&self, rev: &str, path: &str) -> Result<crate::source::SourceEntry> {
+            if rev.starts_with('-') {
+                return Err(Error::InvalidChangeRevisionInput(rev.to_string()));
+            }
+            self.0.read_at(rev, path)
+        }
         fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
             self.0.merge_base(a, b)
         }

@@ -3289,6 +3289,9 @@ mod tests {
         fn rev_parse(&self, _: &str) -> Result<Option<String>> {
             panic!("unexpected rev_parse")
         }
+        fn read_at(&self, _: &str, _: &str) -> Result<crate::source::SourceEntry> {
+            panic!("unexpected read_at")
+        }
         fn merge_base(&self, _: &str, _: &str) -> Result<Option<String>> {
             panic!("unexpected merge_base")
         }

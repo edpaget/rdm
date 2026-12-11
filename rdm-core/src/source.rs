@@ -1,38 +1,38 @@
 //! The read-only **source repository** port.
 //!
-//! A `change/<sha>` review ([`ReviewTarget::Change`](crate::model::ReviewTarget))
-//! lives in the plan repo, but its comment anchors point into the project's
-//! *source* repository. rdm-core must be able to derive and resolve those
-//! anchors without depending on git — exactly the separation
-//! [`VersionedStore`](crate::store::VersionedStore) /
-//! [`MemoryStore`](crate::store::MemoryStore) already keep for plan data.
+//! Read-only access to a source repository: resolve a revision, read what a
+//! path holds at a revision, diff a path between two revisions. The port is
+//! [`SourceRepo`]; [`SourceEntry`] is what one read answers, and
+//! [`path_presence`]/[`commit_presence`] answer whether a path or a commit is
+//! there at all, through the port.
 //!
-//! [`SourceRepo`] is therefore a narrow trait of **reads only**: revision
-//! resolution, merge-base computation, file content at a revision, and a
-//! unified diff. There is no write method, and there never should be — the
-//! invariant that reviewing a change never mutates the source repository
-//! requires implementations to protect subprocess argument boundaries as well
-//! as expose only read operations.
+//! The port separates *what* is read from *how*, exactly as
+//! [`VersionedStore`](crate::store::VersionedStore) /
+//! [`MemoryStore`](crate::store::MemoryStore) already do for plan data: an
+//! implementation is injected, and the logic that consumes it is tested
+//! without one.
+//!
+//! [`SourceRepo`] is a narrow trait of **reads only**. There is no write
+//! method, and there never should be — the invariant that reading never
+//! mutates the source repository requires implementations to protect
+//! subprocess argument boundaries as well as expose only read operations.
 //! `rdm-git`'s `GitSourceRepo` is the production implementation;
-//! [`MemorySourceRepo`] is the in-memory double the pure logic in
-//! [`crate::change`] is unit-tested against.
+//! [`MemorySourceRepo`] is the in-memory implementation logic is unit-tested
+//! against.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 
-/// What kind of Git object a tree entry names, as reported by `git cat-file
-/// -t`.
+/// What kind of object a tree entry names: a file, a directory, or a
+/// submodule.
 ///
-/// A `--path` anchor is only ever eligible when this is [`Self::Blob`] — a
-/// [`Self::Tree`] (directory) or [`Self::Gitlink`] (submodule) cannot be
-/// quoted, and [`SourceRepo::object_kind_at`] is how
-/// [`crate::change::derive_change_anchor`] and
-/// [`crate::change::resolve_change_comment`] tell the three apart without
-/// guessing from content.
+/// Answered from the repository's own object typing, never guessed from
+/// content, so a consumer that can only use a file (one whose content it
+/// reads) tells the three apart reliably.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceObjectKind {
-    /// A regular file (or symlink) — the only kind an anchor may quote.
+    /// A regular file (or symlink) — the only kind with readable content.
     Blob,
     /// A directory entry.
     Tree,
@@ -40,7 +40,9 @@ pub enum SourceObjectKind {
     Gitlink,
 }
 
-/// The outcome of a [`SourceRepo::object_kind_at`] lookup, as a **tri-state**.
+/// What a path names at a revision, without its content, as a **tri-state**.
+///
+/// [`SourceEntry::lookup`] derives it from a [`SourceRepo::read_at`] answer.
 ///
 /// The three outcomes are genuinely different situations and callers act
 /// differently on each, so none of them is folded into another:
@@ -52,11 +54,9 @@ pub enum SourceObjectKind {
 ///   `path`. The remedy is to fix the path.
 /// - [`Self::Kind`] — the entry exists, and this is what kind it is.
 ///
-/// Before this existed, the first two both returned `Ok(None)` and every
-/// caller reported the *path* as missing, so a checkout lacking the reviewed
-/// commit claimed each anchored file "no longer exists" — a confidently false
-/// statement about a file that is present in every checkout that has the
-/// commit.
+/// Folding the first into the second would report a path as missing from a
+/// checkout that merely lacks the revision — a confidently false statement
+/// about a path that is present in every checkout that has the commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceObjectLookup {
     /// The revision does not resolve in this repository at all.
@@ -65,6 +65,55 @@ pub enum SourceObjectLookup {
     PathMissing,
     /// The path names an entry of this kind at the revision.
     Kind(SourceObjectKind),
+}
+
+/// What `path` holds at `rev`, as one [`SourceRepo::read_at`] answers it.
+///
+/// Both misses and the non-file kinds are *answers* of the read, not
+/// failures: [`Self::RevMissing`] and [`Self::PathMissing`] keep the
+/// [`SourceObjectLookup`] distinction between an absent revision and an
+/// absent path, and a file's bytes come back raw — decoding them is the
+/// consumer's job, so a caller that only asks whether a path exists never
+/// fails on a binary file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceEntry {
+    /// The revision does not resolve in this repository at all.
+    RevMissing,
+    /// The revision resolves, but holds no entry at the path.
+    PathMissing,
+    /// A file (or symlink), with its complete content.
+    Blob(Vec<u8>),
+    /// A directory.
+    Tree,
+    /// A submodule (a commit of another repository, recorded in the tree).
+    Gitlink,
+}
+
+impl SourceEntry {
+    /// This answer without its content: which miss occurred, or what kind of
+    /// entry the path names.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::source::{SourceEntry, SourceObjectKind, SourceObjectLookup};
+    ///
+    /// assert_eq!(
+    ///     SourceEntry::Blob(b"text".to_vec()).lookup(),
+    ///     SourceObjectLookup::Kind(SourceObjectKind::Blob)
+    /// );
+    /// assert_eq!(SourceEntry::RevMissing.lookup(), SourceObjectLookup::RevMissing);
+    /// ```
+    #[must_use]
+    pub fn lookup(&self) -> SourceObjectLookup {
+        match self {
+            Self::RevMissing => SourceObjectLookup::RevMissing,
+            Self::PathMissing => SourceObjectLookup::PathMissing,
+            Self::Blob(_) => SourceObjectLookup::Kind(SourceObjectKind::Blob),
+            Self::Tree => SourceObjectLookup::Kind(SourceObjectKind::Tree),
+            Self::Gitlink => SourceObjectLookup::Kind(SourceObjectKind::Gitlink),
+        }
+    }
 }
 
 /// A read-only view of a git-like source repository.
@@ -91,6 +140,44 @@ pub trait SourceRepo {
     /// Also returns [`crate::error::Error::InvalidChangeRevisionInput`]
     /// for option-shaped input, before any subprocess.
     fn rev_parse(&self, rev: &str) -> Result<Option<String>>;
+
+    /// What `path` holds at `rev`: a file with its complete content, a
+    /// directory, a submodule, or which of the two misses occurred.
+    ///
+    /// Read from the object database, never from the working tree, so a
+    /// dirty or differently line-ending-normalized checkout can never change
+    /// the answer. A path is read from the repository root, except that a
+    /// `./` or `../` prefix resolves against the directory the implementation
+    /// is rooted at.
+    ///
+    /// An unresolvable `rev` and a `path` absent at a resolvable one are
+    /// different answers ([`SourceEntry::RevMissing`] and
+    /// [`SourceEntry::PathMissing`]); an implementation must never report the
+    /// one as the other.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all, or
+    /// [`crate::error::Error::InvalidChangeRevisionInput`] for option-shaped
+    /// input, before any subprocess.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::source::{MemorySourceRepo, SourceEntry, SourceRepo};
+    ///
+    /// let sha = "a".repeat(40);
+    /// let repo = MemorySourceRepo::new()
+    ///     .with_rev("main", &sha)
+    ///     .with_file(&sha, "src/lib.rs", "fn main() {}\n");
+    /// assert_eq!(
+    ///     repo.read_at(&sha, "src/lib.rs").unwrap(),
+    ///     SourceEntry::Blob(b"fn main() {}\n".to_vec())
+    /// );
+    /// assert_eq!(repo.read_at(&sha, "nope.rs").unwrap(), SourceEntry::PathMissing);
+    /// assert_eq!(repo.read_at("unknown", "src/lib.rs").unwrap(), SourceEntry::RevMissing);
+    /// ```
+    fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry>;
 
     /// The best common ancestor of `a` and `b`, as a full commit SHA.
     ///
@@ -180,6 +267,84 @@ pub trait SourceRepo {
     }
 }
 
+/// Whether something is in a source repository, as far as a read can tell.
+///
+/// The third answer is what keeps a check fail-open: a revision the
+/// repository cannot resolve, or a read that failed outright, says nothing
+/// about the thing asked after, so it is [`Self::Inconclusive`] rather than a
+/// false [`Self::Missing`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// It is there.
+    Present,
+    /// The repository was read, and it is not there.
+    Missing,
+    /// The read could not tell: the revision does not resolve here, or the
+    /// repository could not be queried.
+    Inconclusive,
+}
+
+/// Whether `path` is present at `rev`, read through [`SourceRepo::read_at`].
+///
+/// A file or a directory is [`Presence::Present`]. A missing path is
+/// [`Presence::Missing`], and so is a submodule: its commit belongs to
+/// another repository, so nothing at that path can be read from this one.
+/// An unresolvable `rev`, or a read that fails, is
+/// [`Presence::Inconclusive`]. Infallible: a failure is an answer.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::source::{MemorySourceRepo, Presence, SourceObjectKind, path_presence};
+///
+/// let sha = "a".repeat(40);
+/// let repo = MemorySourceRepo::new()
+///     .with_rev("main", &sha)
+///     .with_file(&sha, "src/lib.rs", "fn main() {}\n")
+///     .with_object_kind(&sha, "vendor/lib", SourceObjectKind::Gitlink);
+/// assert_eq!(path_presence(&repo, &sha, "src/lib.rs"), Presence::Present);
+/// assert_eq!(path_presence(&repo, &sha, "vendor/lib"), Presence::Missing);
+/// assert_eq!(path_presence(&repo, &sha, "nope.rs"), Presence::Missing);
+/// assert_eq!(path_presence(&repo, "unknown", "src/lib.rs"), Presence::Inconclusive);
+/// ```
+#[must_use]
+pub fn path_presence(source: &impl SourceRepo, rev: &str, path: &str) -> Presence {
+    match source.read_at(rev, path) {
+        Ok(SourceEntry::Blob(_) | SourceEntry::Tree) => Presence::Present,
+        Ok(SourceEntry::PathMissing | SourceEntry::Gitlink) => Presence::Missing,
+        Ok(SourceEntry::RevMissing) | Err(_) => Presence::Inconclusive,
+    }
+}
+
+/// Whether `rev` names a commit in this repository, read through
+/// [`SourceRepo::rev_parse`].
+///
+/// A revision that resolves is [`Presence::Present`], one that does not is
+/// [`Presence::Missing`], and a failed query is [`Presence::Inconclusive`].
+/// Infallible: a failure is an answer.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::source::{MemorySourceRepo, Presence, commit_presence};
+///
+/// let sha = "a".repeat(40);
+/// let repo = MemorySourceRepo::new()
+///     .with_rev("main", &sha)
+///     .with_failing_rev_parse("broken");
+/// assert_eq!(commit_presence(&repo, &sha), Presence::Present);
+/// assert_eq!(commit_presence(&repo, "deadbeef"), Presence::Missing);
+/// assert_eq!(commit_presence(&repo, "broken"), Presence::Inconclusive);
+/// ```
+#[must_use]
+pub fn commit_presence(source: &impl SourceRepo, rev: &str) -> Presence {
+    match source.rev_parse(rev) {
+        Ok(Some(_)) => Presence::Present,
+        Ok(None) => Presence::Missing,
+        Err(_) => Presence::Inconclusive,
+    }
+}
+
 /// An in-memory [`SourceRepo`] for tests, with no git dependency.
 ///
 /// Revisions, file contents and diffs are all seeded explicitly, so a test
@@ -191,7 +356,7 @@ pub struct MemorySourceRepo {
     /// `rev` (as typed) → full SHA.
     revs: HashMap<String, String>,
     /// `(rev, path)` → file content at that revision.
-    files: HashMap<(String, String), String>,
+    files: HashMap<(String, String), Vec<u8>>,
     /// `(base, head, path)` → unified diff.
     diffs: HashMap<(String, String, String), String>,
     /// `(a, b)` → merge base, in both orders as seeded.
@@ -233,8 +398,19 @@ impl MemorySourceRepo {
     /// Seeds the content of `path` at `rev`.
     #[must_use]
     pub fn with_file(mut self, rev: &str, path: &str, content: &str) -> Self {
+        self.files.insert(
+            (rev.to_string(), path.to_string()),
+            content.as_bytes().to_vec(),
+        );
+        self
+    }
+
+    /// Seeds the raw content of `path` at `rev` — for a file that is not
+    /// valid UTF-8, which [`Self::with_file`] cannot express.
+    #[must_use]
+    pub fn with_bytes(mut self, rev: &str, path: &str, content: &[u8]) -> Self {
         self.files
-            .insert((rev.to_string(), path.to_string()), content.to_string());
+            .insert((rev.to_string(), path.to_string()), content.to_vec());
         self
     }
 
@@ -258,7 +434,11 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Seeds what [`SourceRepo::head`] reports.
+    /// Seeds what [`SourceRepo::head`] reports, and what
+    /// [`SourceRepo::rev_parse`] answers for `HEAD` unless an explicit
+    /// [`Self::with_rev`]`("HEAD", …)` seed says otherwise.
+    ///
+    /// It does not seed `sha` as resolving to itself.
     #[must_use]
     pub fn with_head(mut self, sha: &str) -> Self {
         self.head = Some(sha.to_string());
@@ -286,7 +466,8 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Makes [`SourceRepo::head`] return [`Err`] rather than answering.
+    /// Makes [`SourceRepo::head`], and [`SourceRepo::rev_parse`] of `HEAD`
+    /// without an explicit seed, return [`Err`] rather than answering.
     ///
     /// The companion to [`Self::with_failing_rev_parse`]; see its note on
     /// why failure injection is needed at all.
@@ -345,42 +526,10 @@ impl MemorySourceRepo {
     }
 }
 
-impl SourceRepo for MemorySourceRepo {
-    fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
-        if self.failing_rev_parses.contains(rev) {
-            return Err(crate::error::Error::Git(format!(
-                "seeded rev-parse failure for '{rev}'"
-            )));
-        }
-        // A rev seeded as absent misses here too — see `with_missing_rev`.
-        if self.missing_revs.contains(rev) {
-            return Ok(None);
-        }
-        Ok(self.revs.get(rev).cloned())
-    }
-
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
-        Ok(self
-            .merge_bases
-            .get(&(a.to_string(), b.to_string()))
-            .cloned())
-    }
-
-    fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>> {
-        Ok(self
-            .files
-            .get(&(rev.to_string(), path.to_string()))
-            .cloned())
-    }
-
-    fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
-        Ok(self
-            .diffs
-            .get(&(base.to_string(), head.to_string(), path.to_string()))
-            .cloned())
-    }
-
-    fn head(&self) -> Result<Option<String>> {
+impl MemorySourceRepo {
+    /// What the `HEAD` seed answers: [`Self::with_failing_head`]'s failure,
+    /// else [`Self::with_head`]'s SHA.
+    fn head_seed(&self) -> Result<Option<String>> {
         if self.failing_head {
             return Err(crate::error::Error::Git(
                 "seeded HEAD lookup failure".to_string(),
@@ -389,25 +538,23 @@ impl SourceRepo for MemorySourceRepo {
         Ok(self.head.clone())
     }
 
-    fn current_branch(&self) -> Result<Option<String>> {
-        Ok(self.branch.clone())
-    }
-
-    fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup> {
+    /// What `path` names at `rev`, from the seeds: an explicitly missing rev,
+    /// an explicit kind, a seeded file, or else which miss occurred.
+    fn object_lookup(&self, rev: &str, path: &str) -> SourceObjectLookup {
         // An explicitly missing rev answers before anything else, so a test
         // can hold a fully-seeded review and still express "this checkout
         // does not contain the reviewed commit".
         if self.missing_revs.contains(rev) {
-            return Ok(SourceObjectLookup::RevMissing);
+            return SourceObjectLookup::RevMissing;
         }
         let key = (rev.to_string(), path.to_string());
         if let Some(kind) = self.object_kinds.get(&key) {
-            return Ok(SourceObjectLookup::Kind(*kind));
+            return SourceObjectLookup::Kind(*kind);
         }
         // Inference fallback: any pre-existing `with_file`-only seed reads as
         // a Blob, so tests written before this method existed keep passing.
         if self.files.contains_key(&key) {
-            return Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob));
+            return SourceObjectLookup::Kind(SourceObjectKind::Blob);
         }
         // Otherwise: a rev this repository knows anything about at all holds
         // nothing at this path; a rev it has never heard of is absent. "Knows
@@ -422,13 +569,289 @@ impl SourceRepo for MemorySourceRepo {
             || self.diffs.keys().any(|(b, h, _)| b == rev || h == rev)
             || self.head.as_deref() == Some(rev);
         if rev_known {
-            Ok(SourceObjectLookup::PathMissing)
+            SourceObjectLookup::PathMissing
         } else {
-            Ok(SourceObjectLookup::RevMissing)
+            SourceObjectLookup::RevMissing
         }
+    }
+}
+
+impl SourceRepo for MemorySourceRepo {
+    fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
+        if self.failing_rev_parses.contains(rev) {
+            return Err(crate::error::Error::Git(format!(
+                "seeded rev-parse failure for '{rev}'"
+            )));
+        }
+        // A rev seeded as absent misses here too — see `with_missing_rev`.
+        if self.missing_revs.contains(rev) {
+            return Ok(None);
+        }
+        if let Some(sha) = self.revs.get(rev) {
+            return Ok(Some(sha.clone()));
+        }
+        if rev == "HEAD" {
+            return self.head_seed();
+        }
+        Ok(None)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry> {
+        Ok(match self.object_lookup(rev, path) {
+            SourceObjectLookup::RevMissing => SourceEntry::RevMissing,
+            SourceObjectLookup::PathMissing => SourceEntry::PathMissing,
+            SourceObjectLookup::Kind(SourceObjectKind::Tree) => SourceEntry::Tree,
+            SourceObjectLookup::Kind(SourceObjectKind::Gitlink) => SourceEntry::Gitlink,
+            SourceObjectLookup::Kind(SourceObjectKind::Blob) => SourceEntry::Blob(
+                self.files
+                    .get(&(rev.to_string(), path.to_string()))
+                    .cloned()
+                    .unwrap_or_default(),
+            ),
+        })
+    }
+
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+        Ok(self
+            .merge_bases
+            .get(&(a.to_string(), b.to_string()))
+            .cloned())
+    }
+
+    fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>> {
+        self.files
+            .get(&(rev.to_string(), path.to_string()))
+            .cloned()
+            .map(|bytes| {
+                String::from_utf8(bytes).map_err(|_| {
+                    crate::error::Error::Git(format!(
+                        "{rev}:{path} is not valid UTF-8 — a change review can only anchor comments in text files"
+                    ))
+                })
+            })
+            .transpose()
+    }
+
+    fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
+        Ok(self
+            .diffs
+            .get(&(base.to_string(), head.to_string(), path.to_string()))
+            .cloned())
+    }
+
+    fn head(&self) -> Result<Option<String>> {
+        self.head_seed()
+    }
+
+    fn current_branch(&self) -> Result<Option<String>> {
+        Ok(self.branch.clone())
+    }
+
+    fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup> {
+        Ok(self.object_lookup(rev, path))
     }
 
     fn location(&self) -> Option<String> {
         self.location.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHA: &str = "1111111111111111111111111111111111111111";
+
+    #[test]
+    fn memory_read_at_reports_seeded_blobs_trees_gitlinks_and_both_misses() {
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_file(SHA, "src/lib.rs", "fn main() {}\n")
+            .with_object_kind(SHA, "src", SourceObjectKind::Tree)
+            .with_object_kind(SHA, "vendor/lib", SourceObjectKind::Gitlink)
+            .with_object_kind(SHA, "kind-only", SourceObjectKind::Blob)
+            .with_missing_rev("gone");
+        assert_eq!(
+            repo.read_at(SHA, "src/lib.rs").unwrap(),
+            SourceEntry::Blob(b"fn main() {}\n".to_vec())
+        );
+        assert_eq!(repo.read_at(SHA, "src").unwrap(), SourceEntry::Tree);
+        assert_eq!(
+            repo.read_at(SHA, "vendor/lib").unwrap(),
+            SourceEntry::Gitlink
+        );
+        assert_eq!(
+            repo.read_at(SHA, "kind-only").unwrap(),
+            SourceEntry::Blob(Vec::new())
+        );
+        assert_eq!(
+            repo.read_at(SHA, "nope.rs").unwrap(),
+            SourceEntry::PathMissing
+        );
+        assert_eq!(
+            repo.read_at("unknown", "src/lib.rs").unwrap(),
+            SourceEntry::RevMissing
+        );
+        assert_eq!(
+            repo.read_at("gone", "src/lib.rs").unwrap(),
+            SourceEntry::RevMissing
+        );
+        for (path, lookup) in [
+            (
+                "src/lib.rs",
+                SourceObjectLookup::Kind(SourceObjectKind::Blob),
+            ),
+            ("src", SourceObjectLookup::Kind(SourceObjectKind::Tree)),
+            (
+                "vendor/lib",
+                SourceObjectLookup::Kind(SourceObjectKind::Gitlink),
+            ),
+            ("nope.rs", SourceObjectLookup::PathMissing),
+        ] {
+            assert_eq!(repo.read_at(SHA, path).unwrap().lookup(), lookup, "{path}");
+        }
+    }
+
+    #[test]
+    fn memory_read_at_keeps_non_utf8_bytes() {
+        let repo =
+            MemorySourceRepo::new()
+                .with_rev("main", SHA)
+                .with_bytes(SHA, "bin.dat", &[0x00, 0xff]);
+        assert_eq!(
+            repo.read_at(SHA, "bin.dat").unwrap(),
+            SourceEntry::Blob(vec![0x00, 0xff])
+        );
+        assert_eq!(path_presence(&repo, SHA, "bin.dat"), Presence::Present);
+    }
+
+    #[test]
+    fn memory_rev_parse_head_answers_the_head_seed_and_its_failure() {
+        let other = "2".repeat(40);
+        let repo = MemorySourceRepo::new().with_head(SHA);
+        assert_eq!(repo.rev_parse("HEAD").unwrap(), Some(SHA.to_string()));
+        // The head seed does not make its own SHA resolve.
+        assert_eq!(repo.rev_parse(SHA).unwrap(), None);
+        let explicit = MemorySourceRepo::new()
+            .with_head(SHA)
+            .with_rev("HEAD", &other);
+        assert_eq!(explicit.rev_parse("HEAD").unwrap(), Some(other));
+        assert_eq!(MemorySourceRepo::new().rev_parse("HEAD").unwrap(), None);
+        assert!(
+            MemorySourceRepo::new()
+                .with_head(SHA)
+                .with_failing_head()
+                .rev_parse("HEAD")
+                .is_err()
+        );
+    }
+
+    /// A [`SourceRepo`] whose every read fails — the "repository could not be
+    /// queried" arm.
+    struct Broken;
+
+    impl SourceRepo for Broken {
+        fn rev_parse(&self, _: &str) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn read_at(&self, _: &str, _: &str) -> Result<SourceEntry> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn merge_base(&self, _: &str, _: &str) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn file_at(&self, _: &str, _: &str) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn head(&self) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn current_branch(&self) -> Result<Option<String>> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+        fn object_kind_at(&self, _: &str, _: &str) -> Result<SourceObjectLookup> {
+            Err(crate::error::Error::Git("broken".to_string()))
+        }
+    }
+
+    #[test]
+    fn path_presence_maps_every_entry_and_failure() {
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_file(SHA, "src/lib.rs", "x\n")
+            .with_bytes(SHA, "bin.dat", &[0xff])
+            .with_object_kind(SHA, "src", SourceObjectKind::Tree)
+            .with_object_kind(SHA, "vendor/lib", SourceObjectKind::Gitlink);
+        for (rev, path, presence) in [
+            (SHA, "src/lib.rs", Presence::Present),
+            (SHA, "bin.dat", Presence::Present),
+            (SHA, "src", Presence::Present),
+            (SHA, "vendor/lib", Presence::Missing),
+            (SHA, "nope.rs", Presence::Missing),
+            ("unknown", "src/lib.rs", Presence::Inconclusive),
+        ] {
+            assert_eq!(path_presence(&repo, rev, path), presence, "{rev}:{path}");
+        }
+        assert_eq!(
+            path_presence(&Broken, SHA, "src/lib.rs"),
+            Presence::Inconclusive
+        );
+    }
+
+    #[test]
+    fn commit_presence_maps_resolve_miss_and_failure() {
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_failing_rev_parse("broken");
+        assert_eq!(commit_presence(&repo, SHA), Presence::Present);
+        assert_eq!(commit_presence(&repo, "main"), Presence::Present);
+        assert_eq!(commit_presence(&repo, "deadbeef"), Presence::Missing);
+        assert_eq!(commit_presence(&repo, "broken"), Presence::Inconclusive);
+        assert_eq!(commit_presence(&Broken, SHA), Presence::Inconclusive);
+    }
+
+    /// AC 3: code links resolve against the in-memory port, with no git
+    /// repository anywhere.
+    #[test]
+    fn code_links_resolve_against_the_memory_port_without_git() {
+        let topic = "2".repeat(40);
+        // The double answers a read for the revision as it is spelled, so
+        // the content is seeded under the names the links use.
+        let repo = MemorySourceRepo::new()
+            .with_rev("main", SHA)
+            .with_rev("topic", &topic)
+            .with_file("main", "src/lib.rs", "fn main() {}\n")
+            .with_file("main", "gone.rs", "gone\n")
+            .with_file("topic", "src/lib.rs", "fn main() { changed }\n")
+            .with_object_kind("main", "src", SourceObjectKind::Tree)
+            .with_object_kind("main", "vendor/lib", SourceObjectKind::Gitlink);
+        let default_rev = "main";
+        for (uri, presence) in [
+            ("rdm:src/src/lib.rs", Presence::Present),
+            ("rdm:src/src/lib.rs@topic#L1", Presence::Present),
+            ("rdm:src/src@main", Presence::Present),
+            ("rdm:src/vendor/lib", Presence::Missing),
+            ("rdm:src/gone.rs@topic", Presence::Missing),
+            ("rdm:src/never.rs", Presence::Missing),
+            (
+                "rdm:src/src/lib.rs@0000000000000000000000000000000000000000",
+                Presence::Inconclusive,
+            ),
+            (&format!("rdm:src@{SHA}"), Presence::Present),
+            (&format!("rdm:src@{topic}"), Presence::Present),
+            ("rdm:src@deadbeefdeadbeefdeadbeef", Presence::Missing),
+        ] {
+            let answer = match crate::link::parse(uri).unwrap() {
+                crate::link::Link::Code { path, rev, .. } => {
+                    path_presence(&repo, rev.as_deref().unwrap_or(default_rev), &path)
+                }
+                crate::link::Link::Commit { rev } => commit_presence(&repo, &rev),
+                crate::link::Link::Doc(_) => unreachable!("{uri} is a source link"),
+            };
+            assert_eq!(answer, presence, "{uri}");
+        }
     }
 }
