@@ -8,15 +8,16 @@ This document codifies the architectural principles that govern the rdm codebase
 
 All business logic, data models, parsing, and domain rules live in `rdm-core`. **All plan-repo persistence is abstracted behind the `Store` trait** — core never reads or writes a plan document directly, and the storage implementations live in separate crates (`rdm-store-fs`, `rdm-store-git`). CLI and server crates are thin layers that wire a concrete store to core and format output.
 
+- **The kernel holds mechanism; core holds every domain rule.** The `rdm-kernel` crate holds the mechanism rdm is built on: generic documents and the frontmatter reader and writer, the kind registry, `rdm:` links, the edge table, tags, the read-only source port, and the store, session and lock machinery. It names no domain kind — no roadmap, phase, task, plan, review or run — and depends on no other rdm crate, so the compiler enforces that boundary. `rdm-core` holds every domain rule, registers today's kinds on the kernel's registry (`rdm_core::builtin_kinds`), and is still the one source of truth for them. Dependencies flow adapters → `rdm-core` → `rdm-kernel`; `rdm-core` re-exports each kernel module at its `rdm_core::` path, so adapters depend on `rdm-core` alone.
 - **New interfaces call core.** Whether it's a new frontend or a WASM module, new interfaces import and call `rdm-core`. They do not duplicate logic.
-- **Core has no knowledge of its consumers or its storage backend.** `rdm-core` must never depend on `rdm-cli`, `rdm-server`, `rdm-store-fs`, or any interaction-layer crate. Dependencies flow strictly downward. Core reads and writes plan data through the `Store` trait, never through concrete I/O types.
+- **Core has no knowledge of its consumers or its storage backend.** `rdm-core` and `rdm-kernel` must never depend on `rdm-cli`, `rdm-server`, `rdm-store-fs`, or any interaction-layer crate. Dependencies flow strictly downward. Core reads and writes plan data through the `Store` trait, never through concrete I/O types.
 - **Formatting belongs in core when reusable.** Display logic that multiple interfaces need (e.g., `format_index()`, `format_search_results()`) lives in `rdm-core::display`. Interface-specific formatting (e.g., terminal colors, HTML templates) stays in the consuming crate.
-- **Direct I/O in core is confined to three non-plan-data categories.** The `Store` trait abstracts *plan documents*; it was never the seam for machinery that must exist before, around, or outside a store. Core therefore touches `std::fs` directly in exactly three cases, and no others:
-  - **(a) Locating the plan repo** — `root.rs` and global-config resolution. The root has to be resolved before a `Store` can be constructed, so this cannot go through one.
-  - **(b) Out-of-band coordination state** — `session/{lease,journal,process}.rs` and `lock.rs`. These are records under `.git/rdm/`, deliberately never committed, whose whole job is to *guard* a store flush. Routing them through the store would both stage coordination bookkeeping as plan data and be circular: a flush lock cannot be acquired through the flush it protects.
-  - **(c) Emitting artifacts outside a plan repo** — `agent_config.rs`, which writes skill and plugin trees into a *consumer's* source repo. That repo is not a plan repo and has no store.
+- **Direct I/O in core and the kernel is confined to three non-plan-data categories.** The `Store` trait abstracts *plan documents*; it was never the seam for machinery that must exist before, around, or outside a store. Core and the kernel therefore touch `std::fs` directly in exactly three cases, and no others:
+  - **(a) Locating the plan repo** — `rdm-core/src/root.rs` and global-config resolution. The root has to be resolved before a `Store` can be constructed, so this cannot go through one.
+  - **(b) Out-of-band coordination state** — `rdm-kernel/src/session/{lease,journal,process}.rs` and `rdm-kernel/src/lock.rs`. These are records under `.git/rdm/`, deliberately never committed, whose whole job is to *guard* a store flush. Routing them through the store would both stage coordination bookkeeping as plan data and be circular: a flush lock cannot be acquired through the flush it protects.
+  - **(c) Emitting artifacts outside a plan repo** — `rdm-core/src/agent_config.rs`, which writes skill and plugin trees into a *consumer's* source repo. That repo is not a plan repo and has no store.
 
-  Anything representing plan data goes through the `Store`, without exception. A new direct-I/O module in core must fall into one of these three categories and name which one in its module docs; anything else belongs in an I/O crate.
+  Anything representing plan data goes through the `Store`, without exception. A new direct-I/O module in core or the kernel must fall into one of these three categories and name which one in its module docs; anything else belongs in an I/O crate.
 
 ### Why
 
@@ -45,8 +46,9 @@ All **plan-repo** persistence in `rdm-core` goes through the `Store` trait. Core
 - **`Store` is the only seam for plan data.** `PlanRepo<S: Store>` is generic over any `Store` implementation. Core reads, writes, and deletes plan documents through this trait — it has no other path to them.
 - **Implementations are separate crates.** `rdm-store-fs` provides `FsStore` (filesystem with atomic writes via temp-file + rename). `rdm-store-git` provides `GitStore` (wraps `FsStore` and adds git commits). New backends (e.g., S3, SQLite) would be new crates implementing `Store`.
 - **Staging semantics are built in.** `Store::write()` and `Store::delete()` stage changes; `Store::commit()` flushes them atomically. Reads see staged changes before commit (read-your-own-writes). This lets core batch mutations without partial writes hitting disk.
-- **`MemoryStore` is a first-class implementation.** The in-memory store in core is not a test mock — it is a complete `Store` implementation with full staging semantics. Core tests use it directly.
-- **Store *machinery* is not store *data*.** The §1 carve-outs — repo-root resolution, the `.git/rdm/` session lease/journal, the `lock::AdvisoryLock` primitive, and `agent_config`'s emission of artifacts into a consumer's repo — reach the filesystem directly and are closed to extension without amending this document. They live in core rather than in a backend crate because more than one backend needs the same behavior and duplicating a concurrency state machine across `rdm-store-fs` and `rdm-store-git` is the failure mode this rule exists to prevent. They are deliberately mechanism-only: no domain types, no plan-document knowledge, no `Store` access.
+- **The traits and the machinery live in the kernel.** `Store`, `VersionedStore`, `MemoryStore`, the staging overlay, the session journal and the advisory lock are in `rdm-kernel` (re-exported as `rdm_core::store`, `rdm_core::session` and `rdm_core::lock`). The backends are still separate crates; they implement the kernel's traits, returning `rdm_kernel::Result`, and depend on both `rdm-kernel` and `rdm-core`.
+- **`MemoryStore` is a first-class implementation.** The in-memory store in the kernel is not a test mock — it is a complete `Store` implementation with full staging semantics. Core tests use it directly.
+- **Store *machinery* is not store *data*.** The §1 carve-outs — repo-root resolution, the `.git/rdm/` session lease/journal, the `lock::AdvisoryLock` primitive, and `agent_config`'s emission of artifacts into a consumer's repo — reach the filesystem directly and are closed to extension without amending this document. The session and lock machinery live in the kernel rather than in a backend crate because more than one backend needs the same behavior and duplicating a concurrency state machine across `rdm-store-fs` and `rdm-store-git` is the failure mode this rule exists to prevent. They are deliberately mechanism-only: no domain types, no plan-document knowledge, no `Store` access.
 
 ### Why
 
@@ -81,6 +83,7 @@ Tests are the primary defense against regressions. A test that asserts file text
 - **Consumers add context, not core.** CLI and server crates may wrap core errors with `anyhow::Context` to add interaction-layer details (e.g., "while processing the `roadmap show` command"). Core itself does not use `anyhow`.
 - **User-facing errors are actionable.** CLI and server error output must state what went wrong and what the user can do about it. Never surface raw debug output or backtraces by default.
 - **HTTP status mapping is mechanical.** The server crate maps each error variant to an HTTP status code and RFC 9457 Problem Details response. This mapping is exhaustive — adding a new variant to the core enum forces the server to handle it.
+- **Kernel errors are their own closed enum.** `rdm_kernel::Error` holds exactly what the kernel raises and what a backend raises through its traits. `rdm_core::Error` converts each kernel variant into a like-named core variant with the same message (`From<rdm_kernel::Error>`, one exhaustive match), so `?` carries a kernel error into core and the server's mapping over `rdm_core::Error` stays exhaustive: a new kernel variant does not compile until the conversion handles it. A view check's refusal crosses the kernel as an opaque `ViewError` (`Error::ViewRefused`), the one type-erased payload, because the kernel cannot name the domain error a check raises; the conversion downcasts it back into the original `rdm_core::Error`.
 
 ### Why
 
@@ -94,10 +97,10 @@ Every persistent item — roadmaps, phases, tasks, projects — is stored as a m
 
 - **Frontmatter is typed.** Each item type (`Roadmap`, `Phase`, `Task`) is a struct with `Serialize` and `Deserialize` derives. The YAML frontmatter deserializes into the struct; the markdown body is a separate `String` field.
 - **Parse and render are symmetric.** `Document::parse(content)` splits frontmatter from body; `doc.render()` joins them back. Round-tripping preserves content.
-- **Every document is read into a generic `Doc`.** `rdm_core::doc::Doc` holds the frontmatter as its top-level entries in file order, each kept as its source text, plus the markdown body; it knows no kind and parses no value, and renders a document in rdm's on-disk format back byte for byte.
+- **Every document is read into a generic `Doc`.** `rdm_kernel::doc::Doc` (re-exported as `rdm_core::doc::Doc`) holds the frontmatter as its top-level entries in file order, each kept as its source text, plus the markdown body; it knows no kind and parses no value, and renders a document in rdm's on-disk format back byte for byte.
 - **`Document<T>` is a typed view of a `Doc`.** It is parsed from one (`Document::parse`, `Document::from_doc`) and rendered into one (`Document::to_doc`, `Document::render`); the entries `T` does not declare ride along in `Document::unknown`.
 - **No derived index exists.** rdm no longer generates `INDEX.md` at all — the `rdm index` command and the per-mutation regeneration it superseded have both been removed (see [`docs/index-removal.md`](index-removal.md)). `rdm list --format markdown` produces a browsable snapshot on demand instead.
-- **File layout is declared per kind.** `projects/<name>/roadmaps/<slug>/roadmap.md`, `projects/<name>/tasks/<slug>.md` — the path encodes the hierarchy. Each kind's layouts are declared in the kind registry, `rdm_core::kind`, with today's kinds registered in `rdm_core::builtin_kinds`; core functions resolve, enumerate and classify paths through it, and consumers never construct paths manually.
+- **File layout is declared per kind.** `projects/<name>/roadmaps/<slug>/roadmap.md`, `projects/<name>/tasks/<slug>.md` — the path encodes the hierarchy. Each kind's layouts are declared in the kind registry, `rdm_kernel::kind` (re-exported as `rdm_core::kind`), with today's kinds registered in `rdm_core::builtin_kinds`; core functions resolve, enumerate and classify paths through it, and consumers never construct paths manually.
 
 ### Why
 
@@ -121,7 +124,7 @@ Encoding status rules in the type system prevents invalid states from being repr
 
 ## 8. Public API Is Fully Documented
 
-`rdm-core` enforces `#![warn(missing_docs)]`. Every public type, function, method, and module has a doc comment.
+`rdm-core` and `rdm-kernel` enforce `#![warn(missing_docs)]`. Every public type, function, method, and module has a doc comment.
 
 - **`# Errors` is required on `Result`-returning functions.** List each error variant and when it occurs. This is the function's contract with its callers.
 - **`# Panics` is required if the function can panic.** Describe the conditions. Callers need to know what invariants they must uphold.
@@ -137,7 +140,7 @@ Encoding status rules in the type system prevents invalid states from being repr
 
 ## 9. Module Public API via Re-exports
 
-`rdm-core`'s `lib.rs` re-exports the crate's public API. Consumers import from `rdm_core::` directly, without reaching into submodules.
+`rdm-core`'s `lib.rs` re-exports the crate's public API. Consumers import from `rdm_core::` directly, without reaching into submodules. `rdm-kernel`'s `lib.rs` re-exports its main types the same way, and `rdm-core` re-exports each kernel module at its `rdm_core::` path and the whole crate as `rdm_core::kernel`.
 
 - **Re-export public types from `lib.rs`.** If `model.rs` defines `Roadmap`, `Phase`, and `Task`, consumers write `use rdm_core::Roadmap`, not `use rdm_core::model::Roadmap`.
 - **Submodules are implementation details.** The internal organization of `rdm-core` (which types live in which file) can change without breaking consumers, as long as re-exports are updated.

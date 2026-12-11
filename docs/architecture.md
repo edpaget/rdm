@@ -6,12 +6,15 @@ rdm is a Rust workspace with a layered architecture. The core library is the sou
 
 ```
 rdm (workspace)
-├── rdm-core/         # library: data model, parsing, validation, display
+├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
+├── rdm-core/         # library: data model, domain rules, parsing, validation, display (over rdm-kernel)
 ├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap)
 ├── rdm-server/       # binary: REST API over rdm-core (axum)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
-└── rdm-transcript/   # library: filesystem TranscriptSource over Claude Code session transcripts
+├── rdm-git/          # library: repo-agnostic git primitives, GitSourceRepo, the worktree probe
+├── rdm-transcript/   # library: filesystem TranscriptSource over Claude Code session transcripts
+└── rdm-devtools/     # repository-only tooling: smoke runs, measurement harnesses, fixtures
 ```
 
 ## Core Is the Source of Truth
@@ -20,6 +23,28 @@ All business logic, data models, parsing, and domain rules live in `rdm-core`. T
 
 New interfaces — whether an editor integration or a WASM module — import and call `rdm-core`. They do not duplicate logic.
 
+## The Kernel Boundary
+
+`rdm-kernel` is the mechanism `rdm-core` is built on. It depends on no other rdm crate, so nothing in it can name a domain type.
+
+**In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
+
+**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews (`ChangeSource` and its double `MemoryChangeSource`), gates, search, display, config and agent-config all stay in `rdm-core`.
+
+```
+rdm-kernel            (no rdm dependency)
+rdm-core          -> rdm-kernel
+rdm-store-fs      -> rdm-core, rdm-kernel
+rdm-git           -> rdm-core, rdm-kernel
+rdm-store-git     -> rdm-core, rdm-kernel, rdm-git, rdm-store-fs
+rdm-transcript    -> rdm-core
+rdm-cli, rdm-server, rdm-devtools -> rdm-core and the backends
+```
+
+`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly; they keep `rdm-core` for domain helpers such as `paths::describe_path`.
+
+**Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
+
 ## The Store Trait
 
 All persistence goes through the `Store` trait. Core never touches `std::fs` or any concrete I/O type.
@@ -27,7 +52,7 @@ All persistence goes through the `Store` trait. Core never touches `std::fs` or 
 - **`PlanRepo<S: Store>`** is generic over any `Store` implementation.
 - **`FsStore`** (in `rdm-store-fs`) provides filesystem storage with atomic writes via temp-file + rename.
 - **`GitStore`** (in `rdm-store-git`) wraps `FsStore` and adds git commits after each mutation.
-- **`MemoryStore`** (in `rdm-core`) is a first-class in-memory implementation used by all core tests — not a mock.
+- **`MemoryStore`** (in `rdm-kernel`, re-exported as `rdm_core::store::MemoryStore`) is a first-class in-memory implementation used by all core tests — not a mock.
 
 Staging semantics are built in: `Store::write()` and `Store::delete()` stage changes; `Store::commit()` flushes them atomically. Reads see staged changes before commit (read-your-own-writes).
 

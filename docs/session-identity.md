@@ -948,7 +948,7 @@ applies to what a *write* action lands or destroys, never to what you can see.
 
 ## Gating
 
-- `cargo nextest run` — unit tests in `rdm-core/src/session/**` (the rung chain
+- `cargo nextest run` — unit tests in `rdm-kernel/src/session/**` (the rung chain
   over an injected `ProcessTable`/`EnvSource`, including the pid-recycle case,
   which is otherwise unconstructible), `rdm-store-git` tests for journal
   exactness, scoped-commit/discard behavior and determinism, and

@@ -62,7 +62,7 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
 
 **In the kernel**
 
-- `Store` and `VersionedStore` (`rdm-core/src/store/mod.rs`), the filesystem
+- `Store` and `VersionedStore` (`rdm-kernel/src/store/mod.rs`), the filesystem
   and git backends, the overlay, staging, the flush precondition, the advisory
   lock, sessions and the per-session changeset journal. These are already
   mechanism-only (principles §3) and move as they are.
@@ -557,6 +557,21 @@ independently revertible. The operator has committed to the whole sequence
    the review `target` mapping, and run-record fields (task
    `run-record-references-as-links`). There is no edge cache; traversal and
    cycle detection belong to the graph extension.
+   *The kernel crate has landed* (phase 7): generic documents and the
+   frontmatter reader and writer, the kind registry, the `rdm:` link grammar
+   over a registry, the edge table, tags, the read-only source port, and the
+   store, session and lock machinery now live in the `rdm-kernel` crate,
+   which depends on no other rdm crate. `rdm-core` re-exports each module at
+   its old `rdm_core::` path (`link` and `frontmatter` as thin shims that add
+   the builtin-registry `parse`/`extract_links` and the tests over rdm's own
+   types), so no adapter changed. Kernel errors are a closed enum that
+   `rdm_core::Error` converts 1:1; a view check returns a `ViewError`
+   carrying its own error, which converts back into the `rdm_core::Error`
+   it raised. The fs and git store backends and `rdm-git` implement the
+   kernel's traits and depend on `rdm-kernel` directly, but stay outside it
+   and keep depending on `rdm-core` for domain helpers. `MemorySourceRepo`'s
+   merge-base and branch seeds, which only change reviews read, moved to
+   `rdm_core::change::MemoryChangeSource`.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
    family at a time without moving them. The clap-derive CLI keeps calling

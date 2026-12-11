@@ -859,7 +859,8 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 
 | concern | module |
 |---|---|
-| the read-only port + test double | `rdm-core/src/source.rs` |
+| the read-only port + test double | `rdm-kernel/src/source.rs` |
+| the change-review extension (`ChangeSource`) and its test double (`MemoryChangeSource`) | `rdm-core/src/change.rs` |
 | hunk parsing, anchoring, resolution, permalinks | `rdm-core/src/change.rs` |
 | target pinning (`resolve_change_target`) and anchor derivation (`derive_change_anchor`) | `rdm-core/src/change.rs` |
 | a follow-up's target and its ancestry rule (`resolve_follow_up_target`) | `rdm-core/src/change.rs` |
