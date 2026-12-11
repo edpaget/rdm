@@ -1831,6 +1831,7 @@ fn run_calls(
 
 #[cfg(test)]
 mod tests {
+    use super::replay_score::LabelRec;
     use super::*;
 
     const CODE_BLOCK: &str = "phase/road/phase-1-x
@@ -2123,5 +2124,123 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
         let p = parse_arm("preset:fable", &mut fable).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(p.preset.as_deref(), Some("fable"));
         assert_eq!(p.model, "m-fable");
+    }
+
+    /// A synthetic corpus item: `code` mode, `addressed` or survived.
+    fn synthetic_item(id: &str, addressed: bool) -> JsValue {
+        let status = if addressed { "addressed" } else { "open" };
+        obj([
+            ("id", JsValue::from(id)),
+            ("mode", JsValue::from("code")),
+            ("reviewId", JsValue::from("r-1")),
+            ("verdict", obj([("refuted", JsValue::Bool(false))])),
+            ("disposition", obj([("status", JsValue::from(status))])),
+            ("finding", obj([("id", JsValue::from(id))])),
+        ])
+    }
+
+    fn selected_ids(sel: &Selection) -> BTreeSet<String> {
+        sel.selected.iter().map(|i| i.id.clone()).collect()
+    }
+
+    #[test]
+    fn select_draws_a_seeded_nested_sample_weighted_by_both_inclusions() {
+        const SEED: u64 = 7;
+        // Twelve items: even ones addressed (πlabel 1), odd ones survived
+        // and labelled with πlabel 0.4.
+        let ids: Vec<String> = (0..12).map(|i| format!("item-{i:02}")).collect();
+        let items: Vec<JsValue> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| synthetic_item(id, i % 2 == 0))
+            .collect();
+        let labels = Labels {
+            sha256: "l".to_owned(),
+            header: JsValue::Null,
+            by_id: ids
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| i % 2 == 1)
+                .map(|(_, id)| {
+                    (
+                        id.clone(),
+                        LabelRec {
+                            verdict: Some(false),
+                            inclusion_probability: 0.4,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let at = |f: f64| -> BTreeMap<String, f64> {
+            ["code:addressed", "code:survived"]
+                .iter()
+                .map(|k| ((*k).to_owned(), f))
+                .collect()
+        };
+        let mut above = |_: &JsValue| -> Result<bool, String> { Ok(false) };
+        let run = |f: f64, above: &mut dyn FnMut(&JsValue) -> Result<bool, String>| {
+            select(&items, Some(&labels), &at(f), 1.0, SEED, above)
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+
+        // (a) At 0.5 the selection is exactly the ids drawing under 0.5, and
+        // each weight is 1 / (πlabel · 0.5).
+        let half = run(0.5, &mut above);
+        let expected: BTreeSet<String> = ids
+            .iter()
+            .filter(|id| draw(SEED, "replay", id) < 0.5)
+            .cloned()
+            .collect();
+        assert!(!expected.is_empty() && expected.len() < ids.len());
+        assert_eq!(selected_ids(&half), expected);
+        for item in &half.selected {
+            let pi_label = if item.class == "addressed" { 1.0 } else { 0.4 };
+            assert_eq!(item.pi_label, pi_label, "{}", item.id);
+            assert_eq!(item.pi_replay, 0.5, "{}", item.id);
+            assert!(
+                (item.weight() - 1.0 / (pi_label * 0.5)).abs() < 1e-12,
+                "{}",
+                item.id
+            );
+        }
+        assert!(half.selected.iter().any(|i| i.class == "survived"));
+        assert!(half.selected.iter().any(|i| i.class == "addressed"));
+
+        // (c) Fraction 0 selects nothing but still counts the population.
+        let none = run(0.0, &mut above);
+        assert!(none.selected.is_empty());
+        assert_eq!(none.population.get("code:addressed"), Some(&6));
+        assert_eq!(none.population.get("code:survived"), Some(&6));
+        assert_eq!(none.population.get("plan:addressed"), Some(&0));
+
+        // (d) Raising the fraction only adds items.
+        let low = selected_ids(&run(0.3, &mut above));
+        let high = selected_ids(&run(0.6, &mut above));
+        assert!(low.is_subset(&high), "{low:?} not within {high:?}");
+        assert!(low.len() < high.len());
+
+        // (b) At f_c = 1 with --below-floor 0.25, a below-floor item is kept
+        // only when it draws under 0.25 and then carries πreplay 0.25; an
+        // above-floor item is always kept at πreplay 1.
+        let below: BTreeSet<String> = ids.iter().step_by(3).cloned().collect();
+        let mut is_below = |finding: &JsValue| -> Result<bool, String> {
+            let id = finding.get("id").and_then(JsValue::as_str).unwrap_or("");
+            Ok(below.contains(id))
+        };
+        let floored = select(&items, Some(&labels), &at(1.0), 0.25, SEED, &mut is_below)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let expected: BTreeSet<String> = ids
+            .iter()
+            .filter(|id| !below.contains(*id) || draw(SEED, "replay", id) < 0.25)
+            .cloned()
+            .collect();
+        assert_eq!(selected_ids(&floored), expected);
+        assert!(floored.selected.iter().any(|i| i.below_floor));
+        for item in &floored.selected {
+            let want = if below.contains(&item.id) { 0.25 } else { 1.0 };
+            assert_eq!(item.below_floor, below.contains(&item.id), "{}", item.id);
+            assert_eq!(item.pi_replay, want, "{}", item.id);
+        }
     }
 }
