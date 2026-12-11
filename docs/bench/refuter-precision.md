@@ -134,13 +134,79 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- label-refuter-corpus \
 
 ## Results
 
-> **Pending.** The labelling run has not been made yet. Its spend is the
-> operator's call: a short pilot first, to measure the per-call tokens, then
-> the chosen fractions. The output of `--report` on that run's labels file goes
-> here, with the run's flags.
+Run on 2026-12-11 through `claude -p` on a subscription. The run stopped short
+of its sample when the judge model's usage limit ran out: 1,184 of the 1,470
+selected items have a verdict and 286 are unlabelled (see Limits). A re-run
+with the same flags re-dispatches only the unlabelled items and regenerates
+this section.
+
+```sh
+cargo run -q -p rdm-devtools --bin rdm-measure -- label-refuter-corpus \
+  --corpus ~/rdm-bench/refuter-precision.jsonl --judge-model claude-fable-5-2 --judge-effort high --fraction code:refuted=1 --fraction plan:refuted=1 --fraction code:survived=0.6 --fraction plan:survived=0.25 --calibration-size 200 --seed 0 --concurrency 4 --out ~/rdm-bench/refuter-precision.labels.jsonl
+```
+
+The `--report` output for that labels file:
+
+### Judge
+
+- Judge: `claude-fable-5-2` at effort `high` (provider: anthropic).
+- The judge is an Anthropic model, from the same provider as the refuter whose decisions it grades, so it may share the refuter's blind spots; that is why its agreement with real `addressed` dispositions is measured here rather than assumed.
+- For 136 of the 1,470 judged items the judge is also the model that originally refuted the finding; it never sees that decision.
+
+### Corpus and sampling
+
+- Corpus: 3,767 items (sha256 `3b0bf456320a`), schema 2.
+- Seed: 0.
+- Label fractions: `code:refuted` 1, `code:survived` 0.6, `plan:refuted` 1, `plan:survived` 0.25.
+- Calibration sample: 200 per stratum.
+
+### Calibration
+
+Agreement with `addressed` dispositions (every one is a real defect), so this is the judge's sensitivity: how often it recognises a real defect.
+
+| Mode | n | Agree | Rate | 95% interval (Wilson) | Unlabelled | Distinct reviews |
+|---|---|---|---|---|---|---|
+| code | 153 | 139 | 90.8% | [85.2%, 94.5%] | 47 | 126 |
+| plan | 169 | 149 | 88.2% | [82.4%, 92.2%] | 31 | 146 |
+
+The judge's defect rate on `wont-fix` findings, reported apart because `wont-fix` mixes valid-but-deferred findings with rejected ones:
+
+| Mode | n | Called defect | Rate | 95% interval (Wilson) | Unlabelled |
+|---|---|---|---|---|---|
+| code | 50 | 34 | 68.0% | [54.2%, 79.2%] | 14 |
+| plan | 11 | 8 | 72.7% | [43.4%, 90.3%] | 22 |
+
+### Labels by stratum
+
+| Stratum | Population | Inclusion probability | Selected | Defect | Not defect | Unlabelled | Context |
+|---|---|---|---|---|---|---|---|
+| `code:refuted` | 107 | 1.000 | 107 | 21 | 69 | 17 | checkout 107 |
+| `code:survived` | 390 | 0.600 | 230 | 153 | 35 | 42 | checkout 230 |
+| `plan:refuted` | 436 | 1.000 | 436 | 88 | 271 | 77 | document+checkout 268, document 168, checkout errors 5 |
+| `plan:survived` | 822 | 0.250 | 200 | 128 | 36 | 36 | document+checkout 137, document 63, checkout errors 9 |
+| `code:addressed` | 788 | 0.254 | 200 | 139 | 14 | 47 | checkout 200 |
+| `code:wont-fix` | 64 | 1.000 | 64 | 34 | 16 | 14 | checkout 64 |
+| `plan:addressed` | 1,127 | 0.177 | 200 | 149 | 20 | 31 | document+checkout 160, document 40, checkout errors 5 |
+| `plan:wont-fix` | 33 | 1.000 | 33 | 8 | 3 | 22 | document+checkout 29, document 4 |
+
+### Tokens
+
+| Set | Calls | Input | Output | Cache read | Cache write | Cost (USD, list) |
+|---|---|---|---|---|---|---|
+| label | 973 | 5,994 | 2,571,399 | 57,874,582 | 16,973,673 | $386.06 |
+| calibration | 497 | 3,044 | 1,081,659 | 26,130,987 | 8,648,842 | $186.90 |
+| total | 1,470 | 9,038 | 3,653,058 | 84,005,569 | 25,622,515 | $572.96 |
 
 ## Limits
 
+- The run is incomplete. 286 of the 1,470 selected items (19%) are
+  unlabelled because the judge's usage limit ran out, not at random: they are
+  the items the run reached last. Every stratum is still mostly labelled except
+  `plan:wont-fix` (11 of 33), which nothing downstream reads.
+- The judge's sensitivity is about 90%, so some of its `not-defect` labels on
+  refuted findings are real defects it missed: the share of refuted findings
+  it labels `defect` is a lower bound on how often the refuter drops a real
+  defect.
 - Calibration measures the judge's sensitivity only. No disposition measures
   its specificity (how often it calls a non-defect a defect): `wont-fix` mixes
   valid-but-deferred findings with rejected ones. The only adjudicated
