@@ -2,6 +2,7 @@ use serde::Serialize;
 /// Generic document wrapper combining YAML frontmatter with a markdown body.
 use serde::de::DeserializeOwned;
 
+use crate::doc::Doc;
 use crate::error::{Error, Result};
 use crate::frontmatter;
 use crate::markdown;
@@ -11,7 +12,7 @@ pub use crate::frontmatter::UnknownKeys;
 /// The number of lines of `content` that precede `part`, a slice cut out of
 /// it — what turns a line counted within the frontmatter into a line of the
 /// file.
-fn lines_before(content: &str, part: &str) -> u64 {
+pub(crate) fn lines_before(content: &str, part: &str) -> u64 {
     let offset = part.as_ptr().addr().saturating_sub(content.as_ptr().addr());
     content
         .get(..offset)
@@ -27,7 +28,11 @@ pub trait DeclaredKeys {
     fn declared_keys() -> &'static [&'static str];
 }
 
-/// A document with typed frontmatter and a free-form markdown body.
+/// A document with typed frontmatter and a free-form markdown body: a
+/// typed view of a [`Doc`].
+///
+/// [`Document::parse`] and [`Document::from_doc`] read one from a [`Doc`];
+/// [`Document::to_doc`] and [`Document::render`] write it back into one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document<T> {
     /// The parsed frontmatter.
@@ -75,15 +80,63 @@ where
     /// `content`; no document is named, because a bare string has none.
     pub fn parse(content: &str) -> Result<Self> {
         let (yaml, body) = markdown::split_frontmatter(content)?;
-        let (frontmatter, unknown) =
-            frontmatter::from_str_keeping_unknown(yaml, T::declared_keys()).map_err(|err| {
-                Error::FrontmatterParse(err.after_lines(lines_before(content, yaml)))
-            })?;
-        Ok(Document {
+        let (frontmatter, entries) = frontmatter::read_typed_with_entries::<T>(yaml)
+            .map_err(|err| Error::FrontmatterParse(err.after_lines(lines_before(content, yaml))))?;
+        Ok(Self::view(
             frontmatter,
-            body: body.to_string(),
-            unknown,
-        })
+            Doc::from_parts(entries, body.to_string()),
+        ))
+    }
+
+    /// Reads `doc` as a document of type `T`: `T` is read from the doc's
+    /// entries, and the entries whose keys `T` does not declare are kept in
+    /// [`Document::unknown`].
+    ///
+    /// For a document of every kind, reading the text into a [`Doc`] and
+    /// that into a `Document` gives what [`Document::parse`] gives.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::doc::Doc;
+    /// use rdm_core::document::Document;
+    /// use rdm_core::model::{Task, TaskStatus};
+    ///
+    /// let content = "---\nproject: p\ntitle: T\nstatus: open\npriority: low\n\
+    ///                created: 2026-03-14\nowner_tool: 1.10\n---\n\nBody.\n";
+    /// let doc = Doc::parse(content).unwrap();
+    /// let task: Document<Task> = Document::from_doc(doc).unwrap();
+    /// assert_eq!(task.frontmatter.status, TaskStatus::Open);
+    /// assert!(!task.unknown.is_empty());
+    /// assert_eq!(task.to_doc().unwrap().render().unwrap(), content);
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::FrontmatterParse`] if the entries cannot be read as
+    /// `T`, or if one refers by alias to an anchor no entry defines. The
+    /// reported line counts from the top of the document as
+    /// [`Doc::render`] writes it, its opening `---` included: for a doc read
+    /// from a file in rdm's on-disk format, the line in that file.
+    pub fn from_doc(doc: Doc) -> Result<Self> {
+        let text = frontmatter::write_entries(doc.entries()).map_err(Error::FrontmatterParse)?;
+        // The reader is handed a frontmatter without the line break before
+        // its closing `---`, as `markdown::split_frontmatter` cuts it.
+        let yaml = text.strip_suffix('\n').unwrap_or(&text);
+        let frontmatter = frontmatter::from_frontmatter::<T>(yaml)
+            .map_err(|err| Error::FrontmatterParse(err.after_lines(1)))?;
+        Ok(Self::view(frontmatter, doc))
+    }
+
+    /// `frontmatter`, read from `doc`, with the doc's body and the entries
+    /// whose keys `T` does not declare.
+    fn view(frontmatter: T, doc: Doc) -> Self {
+        let (entries, body) = doc.into_parts();
+        Document {
+            frontmatter,
+            body,
+            unknown: UnknownKeys::undeclared_in(&entries, T::declared_keys()),
+        }
     }
 }
 
@@ -101,9 +154,22 @@ where
     /// serialized to YAML, or if an unknown key's value is an alias of an
     /// anchor on one of `T`'s keys, which rdm writes without its anchor.
     pub fn render(&self) -> Result<String> {
-        let yaml = frontmatter::to_string_keeping_unknown(&self.frontmatter, &self.unknown)
-            .map_err(Error::FrontmatterParse)?;
-        Ok(markdown::join_frontmatter(&yaml, &self.body))
+        self.to_doc()?.render()
+    }
+
+    /// Writes the document into a [`Doc`]: `T`'s keys as rdm writes them,
+    /// then the entries of [`Document::unknown`] as they were read, then
+    /// the body.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::FrontmatterParse`] if the frontmatter cannot be
+    /// serialized to YAML as a mapping.
+    pub fn to_doc(&self) -> Result<Doc> {
+        let mut entries =
+            frontmatter::serialized_entries(&self.frontmatter).map_err(Error::FrontmatterParse)?;
+        entries.extend_from_slice(self.unknown.entries());
+        Ok(Doc::from_parts(entries, self.body.clone()))
     }
 }
 
@@ -118,18 +184,54 @@ pub(crate) mod unknown_keys_support {
     pub(crate) const BLOCK: &str =
         "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n";
 
+    /// Canonical files of every kind: what rdm itself writes.
+    pub(crate) const CANONICAL: &[(&str, &str)] = &[
+        (
+            "project",
+            "---\nname: p\ntitle: P\nsource:\n  repo: git@example.com:p.git\n  default_branch: main\n---\n",
+        ),
+        (
+            "roadmap",
+            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\n- rdm:phase/r/phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
+        ),
+        (
+            "phase",
+            "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nDetails.\n",
+        ),
+        (
+            "task",
+            "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
+        ),
+        (
+            "plan",
+            "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
+        ),
+        (
+            "review",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
+        ),
+        (
+            "run",
+            "---\nid: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n",
+        ),
+    ];
+
     /// Where the frontmatter of `content` ends: the start of the line of its
     /// closing `---`.
     fn frontmatter_end(content: &str) -> usize {
         content[3..].find("\n---\n").unwrap() + 4
     }
 
+    /// `content` with [`BLOCK`] added at the end of its frontmatter.
+    pub(crate) fn with_unknown_keys(content: &str) -> String {
+        let end = frontmatter_end(content);
+        format!("{}{BLOCK}{}", &content[..end], &content[end..])
+    }
+
     /// Adds [`BLOCK`] at the end of the frontmatter of the document stored
     /// at `path`.
     pub(crate) fn add_unknown_keys(store: &mut impl Store, path: &RelPath) {
-        let content = store.read(path).unwrap();
-        let end = frontmatter_end(&content);
-        let content = format!("{}{BLOCK}{}", &content[..end], &content[end..]);
+        let content = with_unknown_keys(&store.read(path).unwrap());
         store.write(path, content).unwrap();
     }
 
@@ -143,6 +245,7 @@ pub(crate) mod unknown_keys_support {
 
 #[cfg(test)]
 mod tests {
+    use super::unknown_keys_support::CANONICAL;
     use super::*;
     use crate::model::{
         Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget, Task, TaskStatus,
@@ -1358,38 +1461,6 @@ Still loads.
             .unwrap()
     }
 
-    /// Canonical files of every kind: what rdm itself writes.
-    const CANONICAL: &[(&str, &str)] = &[
-        (
-            "project",
-            "---\nname: p\ntitle: P\nsource:\n  repo: git@example.com:p.git\n  default_branch: main\n---\n",
-        ),
-        (
-            "roadmap",
-            "---\nproject: p\nroadmap: r\ntitle: R\nphases:\n- rdm:phase/r/phase-1-a\n- rdm:phase/r/phase-2-b\npriority: high\ntags:\n- x\n---\n\nSummary.\n",
-        ),
-        (
-            "phase",
-            "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nDetails.\n",
-        ),
-        (
-            "task",
-            "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
-        ),
-        (
-            "plan",
-            "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
-        ),
-        (
-            "review",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
-        ),
-        (
-            "run",
-            "---\nid: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n",
-        ),
-    ];
-
     /// `content`, a document of `kind`, read and written back.
     fn rewritten_as(kind: &str, content: &str) -> String {
         use crate::model::{Project, Roadmap, Run};
@@ -2122,6 +2193,187 @@ Still loads.
         );
         assert_eq!((err.line(), err.column()), (Some(4), Some(9)));
         assert_eq!(err.document(), None);
+    }
+
+    // -- every typed model is a view over a generic document --
+
+    /// `full`, with [`UNKNOWN_BLOCK`] in its unknown keys, converts to a
+    /// [`Doc`] and back with nothing lost.
+    fn assert_converts_without_loss<T>(full: T, what: &str)
+    where
+        T: Serialize + DeserializeOwned + DeclaredKeys + Clone + PartialEq + std::fmt::Debug,
+    {
+        let plain = Document {
+            frontmatter: full,
+            body: "Body.\n".to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        let doc = Document::<T>::parse(&with_block(&plain.render().unwrap(), UNKNOWN_BLOCK))
+            .unwrap_or_else(|err| panic!("{what}: {err}"));
+        assert!(!doc.unknown.is_empty(), "{what}");
+        let back = Document::<T>::from_doc(doc.to_doc().unwrap())
+            .unwrap_or_else(|err| panic!("{what}: {err}"));
+        assert_eq!(back, doc, "{what}");
+    }
+
+    #[test]
+    fn every_kind_converts_to_a_doc_and_back_without_loss() {
+        let FullFixtures {
+            project,
+            roadmap,
+            phase,
+            task,
+            plan,
+            review,
+            run,
+        } = full_fixtures();
+        assert_converts_without_loss(project, "project");
+        assert_converts_without_loss(roadmap, "roadmap");
+        assert_converts_without_loss(phase, "phase");
+        assert_converts_without_loss(task, "task");
+        assert_converts_without_loss(plan, "plan");
+        assert_converts_without_loss(review, "review");
+        assert_converts_without_loss(run, "run");
+    }
+
+    /// `content` read as a `T` from a [`Doc`] writes the same document, and
+    /// reading it that way gives what [`Document::parse`] gives.
+    fn assert_viewed_through_a_doc<T>(content: &str, what: &str)
+    where
+        T: Serialize + DeserializeOwned + DeclaredKeys + PartialEq + std::fmt::Debug,
+    {
+        let read = Doc::parse(content).unwrap_or_else(|err| panic!("{what}: {err}"));
+        let viewed =
+            Document::<T>::from_doc(read.clone()).unwrap_or_else(|err| panic!("{what}: {err}"));
+        assert_eq!(
+            viewed,
+            Document::<T>::parse(content).unwrap(),
+            "{what}: parse is from_doc of Doc::parse"
+        );
+        let written = viewed.to_doc().unwrap();
+        assert_eq!(written.render().unwrap(), content, "{what}");
+        for key in ["other_tool", "meta"] {
+            if read.entry(key).is_some() {
+                assert_eq!(written.entry(key), read.entry(key), "{what}: {key}");
+            }
+        }
+    }
+
+    /// [`assert_viewed_through_a_doc`] for `content`, a document of `kind`.
+    fn assert_viewed_through_a_doc_as(kind: &str, content: &str, what: &str) {
+        use crate::model::{Project, Roadmap, Run};
+        match kind {
+            "project" => assert_viewed_through_a_doc::<Project>(content, what),
+            "roadmap" => assert_viewed_through_a_doc::<Roadmap>(content, what),
+            "phase" => assert_viewed_through_a_doc::<Phase>(content, what),
+            "task" => assert_viewed_through_a_doc::<Task>(content, what),
+            "plan" => assert_viewed_through_a_doc::<Plan>(content, what),
+            "review" => assert_viewed_through_a_doc::<Review>(content, what),
+            "run" => assert_viewed_through_a_doc::<Run>(content, what),
+            other => panic!("no such kind {other}"),
+        }
+    }
+
+    /// `content`, a canonical document, with
+    /// [`unknown_keys_support::BLOCK`] after its keys, as rdm writes it: a
+    /// block scalar that ended the frontmatter no longer does, so the empty
+    /// line after it goes.
+    fn with_unknown_keys_as_written(content: &str) -> String {
+        let close = content[3..].find("\n---\n").unwrap() + 4;
+        let head = &content[..close];
+        let head = head
+            .strip_suffix('\n')
+            .filter(|head| head.ends_with('\n'))
+            .unwrap_or(head);
+        format!("{head}{}{}", unknown_keys_support::BLOCK, &content[close..])
+    }
+
+    #[test]
+    fn every_kind_read_from_a_doc_writes_the_same_doc() {
+        for (kind, content) in CANONICAL {
+            let with_keys = with_unknown_keys_as_written(content);
+            let read = Doc::parse(&with_keys).unwrap();
+            assert!(read.entry("other_tool").is_some(), "{kind}");
+            assert!(read.entry("meta").is_some(), "{kind}");
+            assert_viewed_through_a_doc_as(kind, &with_keys, &format!("{kind} with unknown keys"));
+        }
+    }
+
+    #[test]
+    fn parse_is_from_doc_of_doc_parse() {
+        for (kind, content) in CANONICAL {
+            assert_viewed_through_a_doc_as(kind, content, kind);
+        }
+        // A block scalar running into the closing delimiter is read one
+        // line break short both ways.
+        let task = CANONICAL
+            .iter()
+            .find(|(kind, _)| *kind == "task")
+            .unwrap()
+            .1;
+        for block in ["close_reason: |\n  done\n", "note: |\n  two\n  lines\n"] {
+            let content = with_block(task, block);
+            assert_eq!(
+                Document::<Task>::from_doc(Doc::parse(&content).unwrap()).unwrap(),
+                Document::<Task>::parse(&content).unwrap(),
+                "{block:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn from_doc_reports_a_type_error_with_its_line() {
+        let content = "---\nproject: p\ntitle: T\nstatus: bogus\npriority: high\n\
+                       created: 2026-03-14\n---\n\nBody.\n";
+        let Err(Error::FrontmatterParse(parsed)) = Document::<Task>::parse(content) else {
+            panic!("expected a FrontmatterParse error from parse");
+        };
+        let Err(Error::FrontmatterParse(viewed)) =
+            Document::<Task>::from_doc(Doc::parse(content).unwrap())
+        else {
+            panic!("expected a FrontmatterParse error from from_doc");
+        };
+        assert_eq!(viewed.problem(), parsed.problem());
+        assert_eq!(viewed.line(), parsed.line());
+        assert_eq!(viewed.column(), parsed.column());
+    }
+
+    #[test]
+    fn a_doc_viewed_as_another_kind_keeps_what_that_kind_does_not_declare() {
+        let content = "---\nphase: 1\nproject: p\ntitle: T\nstatus: in-progress\n\
+                       priority: high\ncreated: 2026-03-14\nother_tool: 1.10\n---\n\nBody.\n";
+        let doc = Doc::parse(content).unwrap();
+        let task = Document::<Task>::from_doc(doc.clone()).unwrap();
+        let phase = Document::<Phase>::from_doc(doc).unwrap();
+        assert_eq!(phase.frontmatter.phase, 1);
+        assert_eq!(phase.frontmatter.status, PhaseStatus::InProgress);
+
+        // The task-only keys, and the one neither kind declares, are kept
+        // as they were read.
+        let written = phase.to_doc().unwrap();
+        let unknown: std::collections::BTreeSet<&str> = written
+            .keys()
+            .filter(|key| !Phase::declared_keys().contains(key))
+            .collect();
+        assert_eq!(
+            unknown,
+            ["created", "other_tool", "priority", "project"].into()
+        );
+        for (key, text) in [
+            ("project", "project: p"),
+            ("priority", "priority: high"),
+            ("created", "created: 2026-03-14"),
+            ("other_tool", "other_tool: 1.10"),
+        ] {
+            assert_eq!(written.entry(key), Some(text), "{key}");
+        }
+
+        // What neither kind declares is what promote_task carries from the
+        // task to a phase.
+        assert_eq!(
+            phase.unknown.undeclared_by(Task::declared_keys()),
+            task.unknown.undeclared_by(Phase::declared_keys())
+        );
     }
 
     #[test]

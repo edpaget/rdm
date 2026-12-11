@@ -482,6 +482,16 @@ independently revertible. The operator has committed to the whole sequence
    table, and tags as a kernel facility. The typed models become views over generic documents. `link.rs`
    stops naming kinds. Then move the module to `rdm-kernel` and re-export from
    `rdm-core`, so no adapter changes.
+   *The generic `Doc` has landed* (phase 1 of the `document-kernel` roadmap):
+   `rdm_core::doc::Doc` holds a document's top-level frontmatter entries in
+   file order, each as its source text, plus its body, and renders a document
+   in rdm's on-disk format back byte for byte. `Document<T>` is a typed view:
+   `Document::parse` and `Document::from_doc` read it from a `Doc`, and
+   `Document::to_doc` and `Document::render` write it into one. Every
+   document read and write goes through `Doc`, except `rdm migrate links`'
+   in-place respelling and the archive copy, which stay byte splices. Unknown
+   keys nested inside a declared value are still dropped, as in step 1; the
+   follow-up task `nested-unknown-frontmatter-keys` records the gap.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
    family at a time without moving them. The clap-derive CLI keeps calling

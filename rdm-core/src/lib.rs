@@ -26,6 +26,9 @@ pub mod cost_report;
 pub mod describe;
 /// Display formatting functions for roadmaps, phases, and projects.
 pub mod display;
+/// The generic plan document: top-level frontmatter entries as source text
+/// plus a markdown body.
+pub mod doc;
 /// Generic document wrapper combining frontmatter with a markdown body.
 pub mod document;
 /// Error types for rdm-core.
