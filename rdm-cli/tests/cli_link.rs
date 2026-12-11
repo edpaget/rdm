@@ -1083,3 +1083,505 @@ fn resolve_commit_link_emits_commit_kind_and_web_url() {
         format!("https://github.com/org/repo/commit/{sha}")
     );
 }
+
+// --- Pins for generic links: every link form resolves, refuses, checks and
+// backlinks exactly as it did before links were parsed over the kind
+// registry ---
+
+/// A 40-hex commit SHA no repository needs to hold.
+const CHANGE_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// Runs `rdm <args> --project demo` against `plan`.
+fn rdm_in(plan: &Path, args: &[&str]) -> Command {
+    let mut cmd = rdm();
+    cmd.arg("--root")
+        .arg(plan)
+        .args(args)
+        .args(["--project", "demo"]);
+    cmd
+}
+
+/// A plan repo holding roadmap `auth` (phases `phase-1-design` and
+/// `phase-2-build`), an archived roadmap `old`, task `t`, and plan `p`
+/// implementing `phase/auth/1`.
+fn link_corpus_repo() -> TempDir {
+    let plan = init_plan_repo();
+    let p = plan.path();
+    rdm_in(
+        p,
+        &[
+            "roadmap",
+            "create",
+            "auth",
+            "--title",
+            "Auth",
+            "--body",
+            "Auth.",
+            "--no-edit",
+        ],
+    )
+    .assert()
+    .success();
+    for (number, slug) in [("1", "design"), ("2", "build")] {
+        rdm_in(
+            p,
+            &[
+                "phase",
+                "create",
+                slug,
+                "--title",
+                slug,
+                "--number",
+                number,
+                "--body",
+                "Body.",
+                "--no-edit",
+                "--roadmap",
+                "auth",
+            ],
+        )
+        .assert()
+        .success();
+    }
+    rdm_in(
+        p,
+        &[
+            "roadmap",
+            "create",
+            "old",
+            "--title",
+            "Old",
+            "--body",
+            "Old.",
+            "--no-edit",
+        ],
+    )
+    .assert()
+    .success();
+    rdm_in(p, &["roadmap", "archive", "old"]).assert().success();
+    create_task(p, "t", "T", "Body.");
+    rdm_in(
+        p,
+        &[
+            "plan",
+            "create",
+            "p",
+            "--title",
+            "P",
+            "--implements",
+            "phase/auth/1",
+            "--body",
+            "Plan.",
+            "--no-edit",
+        ],
+    )
+    .assert()
+    .success();
+    plan
+}
+
+/// The link forms that resolve, each with its `link resolve --format json`
+/// value when the project configures no source.
+fn resolving_corpus() -> Vec<(&'static str, Value)> {
+    use serde_json::json;
+    let item = |path: &str, exists: bool| json!({"kind": "item", "path": path, "exists": exists});
+    vec![
+        (
+            "rdm:roadmap/auth",
+            item("projects/demo/roadmaps/auth/roadmap.md", true),
+        ),
+        (
+            "rdm:roadmap/nope",
+            item("projects/demo/roadmaps/nope/roadmap.md", false),
+        ),
+        (
+            "rdm:roadmap/old",
+            item("projects/demo/roadmaps/old/roadmap.md", false),
+        ),
+        (
+            "rdm:phase/auth/phase-2-build",
+            item("projects/demo/roadmaps/auth/phase-2-build.md", true),
+        ),
+        (
+            "rdm:phase/auth/2",
+            item("projects/demo/roadmaps/auth/phase-2-build.md", true),
+        ),
+        (
+            "rdm:phase/auth/9",
+            item("projects/demo/roadmaps/auth/9.md", false),
+        ),
+        (
+            "rdm:phase/nope/1",
+            item("projects/demo/roadmaps/nope/1.md", false),
+        ),
+        ("rdm:task/t", item("projects/demo/tasks/t.md", true)),
+        ("rdm:task/nope", item("projects/demo/tasks/nope.md", false)),
+        ("rdm:plan/p", item("projects/demo/plans/p.md", true)),
+        ("rdm:src/a/b.rs", json!({"kind": "code", "path": "a/b.rs"})),
+        (
+            "rdm:src/a/b.rs@abc1234#L3-L9",
+            json!({"kind": "code", "path": "a/b.rs", "rev": "abc1234", "line": 3, "end_line": 9}),
+        ),
+        (
+            "rdm:src/a/b.rs#L4",
+            json!({"kind": "code", "path": "a/b.rs", "line": 4}),
+        ),
+        (
+            "rdm:src@abc1234",
+            json!({"kind": "commit", "rev": "abc1234"}),
+        ),
+    ]
+}
+
+/// The `web_url` each resolving corpus link gains when the project's source
+/// is `https://example.com/org/repo`.
+fn web_url_for(uri: &str) -> Option<&'static str> {
+    Some(match uri {
+        "rdm:src/a/b.rs" => "https://example.com/org/repo/blob/main/a/b.rs",
+        "rdm:src/a/b.rs@abc1234#L3-L9" => "https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9",
+        "rdm:src/a/b.rs#L4" => "https://example.com/org/repo/blob/main/a/b.rs#L4",
+        "rdm:src@abc1234" => "https://example.com/org/repo/commit/abc1234",
+        _ => return None,
+    })
+}
+
+/// The link forms that fail to parse with an unchanged message, each with
+/// that message.
+fn refused_corpus() -> Vec<(String, String)> {
+    let change = format!("rdm:change/{CHANGE_SHA}");
+    vec![
+        ("rdm:src".to_string(), "'rdm:src' has an empty src path".to_string()),
+        ("rdm:src/".to_string(), "'rdm:src/' has an empty src path".to_string()),
+        (
+            "rdm:src@main".to_string(),
+            "'rdm:src@main' is not a commit link — rdm:src@<rev> takes a 7–64 character hex commit SHA, got 'main' (git rev-parse <rev>); to link a branch or tag tip, link a file with rdm:src/<path>@<rev>".to_string(),
+        ),
+        (
+            "rdm:src@abc1234#L1".to_string(),
+            "'rdm:src@abc1234#L1' puts a line range '#L1' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#L1".to_string(),
+        ),
+        (
+            "rdm:src/a#Lx".to_string(),
+            "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>".to_string(),
+        ),
+        (
+            "rdm:src/a#L5-L2".to_string(),
+            "line range 5-2 in 'rdm:src/a#L5-L2' is inverted — end must be >= start".to_string(),
+        ),
+        (
+            change.clone(),
+            format!("'{change}' names a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>"),
+        ),
+    ]
+}
+
+/// Malformed link forms that are still refused, but whose message names the
+/// registered kinds or the kind's ID shape.
+const REFUSED_WITH_NEW_MESSAGE: [&str; 4] = [
+    "rdm:roadmap/",
+    "rdm:phase/auth",
+    "rdm:task/a/b",
+    "rdm:widget/x",
+];
+
+#[test]
+fn resolve_reports_the_same_result_for_every_link_form() {
+    let plan = link_corpus_repo();
+    for with_source in [false, true] {
+        if with_source {
+            set_project_source(plan.path(), "demo", "https://example.com/org/repo");
+        }
+        for (uri, mut expected) in resolving_corpus() {
+            if let (true, Some(url)) = (with_source, web_url_for(uri)) {
+                expected["web_url"] = Value::from(url);
+            }
+            let json = json_stdout(&mut rdm_in(
+                plan.path(),
+                &["link", "resolve", uri, "--format", "json"],
+            ));
+            assert_eq!(json, expected, "{uri} (source configured: {with_source})");
+        }
+        let text = |uri: &str| {
+            let out = rdm_in(plan.path(), &["link", "resolve", uri])
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            text("rdm:phase/auth/2"),
+            "rdm:phase/auth/2 -> projects/demo/roadmaps/auth/phase-2-build.md (exists)\n"
+        );
+        let (code, commit) = if with_source {
+            (
+                "rdm:src/a/b.rs@abc1234#L3 -> a/b.rs@abc1234#L3 (https://example.com/org/repo/blob/abc1234/a/b.rs#L3)\n",
+                "rdm:src@abc1234 -> commit abc1234 (https://example.com/org/repo/commit/abc1234)\n",
+            )
+        } else {
+            (
+                "rdm:src/a/b.rs@abc1234#L3 -> a/b.rs@abc1234#L3\n",
+                "rdm:src@abc1234 -> commit abc1234\n",
+            )
+        };
+        assert_eq!(text("rdm:src/a/b.rs@abc1234#L3"), code);
+        assert_eq!(text("rdm:src@abc1234"), commit);
+    }
+}
+
+#[test]
+fn resolve_refuses_the_same_uris_with_the_same_messages() {
+    let plan = link_corpus_repo();
+    let mut refused = refused_corpus();
+    refused.push((
+        "task/t".to_string(),
+        "'task/t' is not an rdm: link — missing the rdm: scheme".to_string(),
+    ));
+    for (uri, message) in refused {
+        let out = rdm_in(plan.path(), &["link", "resolve", &uri])
+            .assert()
+            .failure()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("error: '{uri}' is not a valid rdm: link: {message}\n"),
+            "{uri}"
+        );
+    }
+    for uri in REFUSED_WITH_NEW_MESSAGE {
+        rdm_in(plan.path(), &["link", "resolve", uri])
+            .assert()
+            .failure()
+            .code(1);
+    }
+}
+
+#[test]
+fn check_reports_the_same_findings_for_every_link_form() {
+    use serde_json::json;
+    let plan = link_corpus_repo();
+    let mut body = String::from("Links:\n");
+    for (uri, _) in resolving_corpus() {
+        body.push_str(&format!("- [x]({uri})\n"));
+    }
+    for (uri, _) in refused_corpus() {
+        body.push_str(&format!("- [x]({uri})\n"));
+    }
+    for uri in REFUSED_WITH_NEW_MESSAGE {
+        body.push_str(&format!("- [x]({uri})\n"));
+    }
+    create_task(plan.path(), "linker", "Linker", &body);
+    let nongit = TempDir::new().unwrap();
+
+    let dangling = |start: usize, end: usize, uri: &str| {
+        json!({"kind": "task", "slug": "linker", "range_start": start, "range_end": end,
+               "uri": uri, "target": uri.strip_prefix("rdm:").unwrap()})
+    };
+    let diagnostic = |start: usize, end: usize, uri: &str, error: Option<&str>| {
+        let mut value = json!({"kind": "task", "slug": "linker", "range_start": start,
+                               "range_end": end, "uri": uri});
+        if let Some(error) = error {
+            value["error"] = Value::from(error);
+        }
+        value
+    };
+    let messages: std::collections::HashMap<String, String> =
+        refused_corpus().into_iter().collect();
+    let message = |uri: &str| Some(messages[uri].clone());
+    let change = format!("rdm:change/{CHANGE_SHA}");
+    let expected_diagnostics = vec![
+        diagnostic(351, 363, "rdm:src", message("rdm:src").as_deref()),
+        diagnostic(366, 379, "rdm:src/", message("rdm:src/").as_deref()),
+        diagnostic(382, 399, "rdm:src@main", message("rdm:src@main").as_deref()),
+        diagnostic(
+            402,
+            425,
+            "rdm:src@abc1234#L1",
+            message("rdm:src@abc1234#L1").as_deref(),
+        ),
+        diagnostic(428, 445, "rdm:src/a#Lx", message("rdm:src/a#Lx").as_deref()),
+        diagnostic(
+            448,
+            468,
+            "rdm:src/a#L5-L2",
+            message("rdm:src/a#L5-L2").as_deref(),
+        ),
+        diagnostic(471, 527, &change, message(&change).as_deref()),
+        diagnostic(530, 547, "rdm:roadmap/", None),
+        diagnostic(550, 569, "rdm:phase/auth", None),
+        diagnostic(572, 589, "rdm:task/a/b", None),
+        diagnostic(592, 609, "rdm:widget/x", None),
+    ];
+    let expected = json!({
+        "links_checked": 14,
+        "code_links_checked": 3,
+        "commit_links_checked": 1,
+        "dangling": [
+            dangling(33, 54, "rdm:roadmap/nope"),
+            dangling(57, 77, "rdm:roadmap/old"),
+            dangling(140, 161, "rdm:phase/auth/9"),
+            dangling(164, 185, "rdm:phase/nope/1"),
+            dangling(206, 224, "rdm:task/nope"),
+        ],
+        "diagnostics": expected_diagnostics,
+        "missing_at_rev": [],
+        "unresolved_commits": [],
+        "path_verification_skipped": "not inside a source-repo checkout"
+    });
+
+    for scope in [None, Some("task/linker")] {
+        let mut args = vec!["link", "check", "--format", "json"];
+        if let Some(on) = scope {
+            args.extend(["--on", on]);
+        }
+        let mut cmd = rdm_in(plan.path(), &args);
+        cmd.current_dir(nongit.path());
+        let mut json = json_stdout(&mut cmd);
+        cmd.assert().failure().code(1);
+        for diagnostic in json["diagnostics"].as_array_mut().unwrap() {
+            let uri = diagnostic["uri"].as_str().unwrap().to_string();
+            if REFUSED_WITH_NEW_MESSAGE.contains(&uri.as_str()) {
+                let error = diagnostic.as_object_mut().unwrap().remove("error");
+                assert!(
+                    error
+                        .as_ref()
+                        .and_then(Value::as_str)
+                        .is_some_and(|e| !e.is_empty()),
+                    "{uri}: {error:?}"
+                );
+            }
+        }
+        let mut wanted = expected.clone();
+        if let Some(on) = scope {
+            wanted["on"] = Value::from(on);
+        }
+        assert_eq!(json, wanted, "scope {scope:?}");
+    }
+
+    let change_ref = format!("change/{CHANGE_SHA}");
+    let no_document = format!(
+        "'{change_ref}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>"
+    );
+    for (args, context) in [
+        (
+            vec!["link", "check", "--on", change_ref.as_str()],
+            "failed to check document links",
+        ),
+        (
+            vec!["link", "list", "--on", change_ref.as_str()],
+            "failed to load document",
+        ),
+    ] {
+        let out = rdm_in(plan.path(), &args)
+            .assert()
+            .failure()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("error: {context}: {no_document}\n"),
+            "{args:?}"
+        );
+    }
+}
+
+/// A source repository whose `topic` branch is one commit ahead of `main`.
+fn source_repo_with_topic() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    std::fs::write(p.join("f"), "a\n").unwrap();
+    git(p, &["add", "."]);
+    git(p, &["commit", "-m", "base"]);
+    git(p, &["checkout", "-b", "topic"]);
+    std::fs::write(p.join("f"), "b\n").unwrap();
+    git(p, &["commit", "-am", "topic"]);
+    dir
+}
+
+#[test]
+fn backlinks_find_every_reference_form_as_before() {
+    use serde_json::json;
+    let plan = link_corpus_repo();
+    let source = source_repo_with_topic();
+    set_project_source(plan.path(), "demo", &source.path().to_string_lossy());
+    for (phase, body) in [
+        ("1", "See [one](rdm:phase/auth/1)."),
+        ("2", "See [design](rdm:phase/auth/phase-1-design)."),
+    ] {
+        rdm_in(
+            plan.path(),
+            &[
+                "phase",
+                "update",
+                phase,
+                "--body",
+                body,
+                "--no-edit",
+                "--roadmap",
+                "auth",
+            ],
+        )
+        .assert()
+        .success();
+    }
+    let started = rdm_in(
+        plan.path(),
+        &[
+            "review",
+            "start",
+            "--on",
+            "change/HEAD",
+            "--implements",
+            "plan/p",
+            "--no-edit",
+        ],
+    )
+    .current_dir(source.path())
+    .env("RDM_REVIEW_AUTHOR", "tester")
+    .assert()
+    .success()
+    .get_output()
+    .stdout
+    .clone();
+    let started = String::from_utf8(started).unwrap();
+    let review = started.split('\'').nth(1).unwrap().to_string();
+
+    let expected = json!([
+        {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+         "range_start": 4, "range_end": 27},
+        {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+         "range_start": 4, "range_end": 43},
+        {"kind": "plan", "slug": "p", "field": "implements"},
+        {"kind": "review", "id": review, "comment": null, "field": "implements",
+         "via": "rdm:plan/p"},
+    ]);
+    for target in ["phase/auth/1", "phase/auth/phase-1-design"] {
+        let json = json_stdout(&mut rdm_in(
+            plan.path(),
+            &["backlinks", target, "--format", "json"],
+        ));
+        assert_eq!(json, expected, "{target}");
+    }
+
+    let change_ref = format!("change/{CHANGE_SHA}");
+    let out = rdm_in(plan.path(), &["backlinks", &change_ref])
+        .assert()
+        .failure()
+        .code(1)
+        .get_output()
+        .clone();
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!(
+            "error: failed to find backlinks: '{change_ref}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>\n"
+        )
+    );
+}

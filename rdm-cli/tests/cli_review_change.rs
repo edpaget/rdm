@@ -5809,3 +5809,73 @@ fn an_approving_plan_review_closes_once_its_comments_are_terminal() {
     assert_eq!(shown["status"], "approved");
     assert!(open_ids(plan.path(), src.path()).is_empty());
 }
+
+// --- Pin: a change target is stored and matched exactly as it was before
+// review targets got their own type ---
+
+#[test]
+fn a_change_target_is_stored_and_matched_as_before() {
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    create_plan(plan.path(), "p", true);
+    let head = git_out(src.path(), &["rev-parse", "HEAD"]);
+    let base = git_out(src.path(), &["merge-base", "main", "topic"]);
+
+    let id = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/HEAD",
+        &["--implements", "plan/p"],
+    );
+    let text = std::fs::read_to_string(
+        plan.path()
+            .join("projects/demo/reviews")
+            .join(format!("{id}.md")),
+    )
+    .unwrap();
+    assert!(
+        text.contains(&format!(
+            "\ntarget:\n  kind: change\n  head: {head}\n  base: {base}\nstate: draft\n"
+        )),
+        "{text}"
+    );
+    assert!(text.contains("\nimplements: rdm:plan/p\n"), "{text}");
+
+    let listed = rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args([
+            "review",
+            "list",
+            "--on",
+            &format!("change/{head}"),
+            "--format",
+            "json",
+            "--project",
+            "demo",
+        ])
+        .current_dir(src.path())
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let listed: Value = serde_json::from_slice(&listed).unwrap();
+    let ids: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|review| review["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [id.as_str()]);
+
+    assert_eq!(
+        review_json(plan.path(), src.path(), &id)["target"],
+        serde_json::json!({
+            "kind": "change",
+            "head": head,
+            "base": base,
+            "ref": format!("change/{head}"),
+        })
+    );
+}

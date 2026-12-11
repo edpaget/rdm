@@ -1265,3 +1265,97 @@ fn plan_show_at_revision_before_plan_existed_errors() {
         .failure()
         .stderr(predicate::str::contains("is not present at revision"));
 }
+
+// --- Pin: plan references are accepted, stored and refused exactly as they
+// were before review targets got their own type ---
+
+#[test]
+fn plan_references_are_stored_and_refused_as_before() {
+    let dir = init_repo();
+    let run = |args: &[&str]| {
+        let mut cmd = rdm();
+        cmd.arg("--root")
+            .arg(dir.path())
+            .args(args)
+            .args(["--project", "fbm"]);
+        cmd
+    };
+    run(&[
+        "phase",
+        "create",
+        "build",
+        "--title",
+        "Build",
+        "--number",
+        "2",
+        "--no-edit",
+        "--roadmap",
+        "auth",
+    ])
+    .assert()
+    .success();
+    create_plan(&dir, "p", "task/fix-login");
+    run(&[
+        "plan",
+        "create",
+        "p2",
+        "--title",
+        "P2",
+        "--implements",
+        "phase/auth/2",
+        "--supersedes",
+        "plan/p",
+        "--body",
+        "Plan.",
+        "--no-edit",
+    ])
+    .assert()
+    .success();
+    let text = fs::read_to_string(dir.path().join("projects/fbm/plans/p2.md")).unwrap();
+    assert!(
+        text.contains("\nimplements: rdm:phase/auth/phase-2-build\n"),
+        "{text}"
+    );
+    assert!(text.contains("\nsupersedes: rdm:plan/p\n"), "{text}");
+
+    let change = format!("change/{}", "a".repeat(40));
+    let invalid_ref = |flag: &str, raw: &str| {
+        format!(
+            "error: --{flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
+        )
+    };
+    let not_implementable = |raw: &str| {
+        format!(
+            "error: failed to create plan: '{raw}' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>\n"
+        )
+    };
+    for (extra, stderr) in [
+        (vec!["--implements", change.as_str()], not_implementable(&change)),
+        (vec!["--implements", "roadmap/auth"], not_implementable("roadmap/auth")),
+        (vec!["--implements", "review/x"], invalid_ref("implements", "review/x")),
+        (
+            vec!["--implements", "task/fix-login", "--supersedes", "task/fix-login"],
+            "error: failed to create plan: 'task/fix-login' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan\n".to_string(),
+        ),
+    ] {
+        let mut args = vec!["plan", "create", "p3", "--title", "P3", "--body", "x", "--no-edit"];
+        args.extend(extra.iter().copied());
+        let out = run(&args)
+            .assert()
+            .failure()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        assert_eq!(String::from_utf8(out).unwrap(), stderr, "{extra:?}");
+    }
+
+    // A change reference is accepted as a filter, and no plan implements one.
+    assert_eq!(
+        json_out(
+            &dir,
+            &["plan", "list", "--implements", &change, "--project", "fbm"]
+        ),
+        serde_json::json!([])
+    );
+}

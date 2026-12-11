@@ -1,6 +1,7 @@
 //! The roadmap API reports the same document whether the roadmap's
 //! `phases` and `dependencies` are spelled as `rdm:` links (as rdm writes
-//! them) or as bare stems and slugs (as older rdm wrote them).
+//! them) or as bare stems and slugs (as older rdm wrote them), and a body
+//! renders every `rdm:` link form as it always has.
 
 use rdm_core::store::Store;
 use rdm_store_fs::FsStore;
@@ -98,4 +99,217 @@ async fn roadmap_json_is_the_same_for_link_and_bare_spellings() {
     assert_ne!(bare, linked);
     std::fs::write(&path, bare).unwrap();
     assert_eq!(roadmap_json(&dir).await, expected);
+}
+
+// --- Pin: every link form renders in a body exactly as it did before links
+// were parsed over the kind registry ---
+
+/// The link forms whose rendering does not change, in body order.
+fn link_corpus() -> Vec<String> {
+    let mut uris: Vec<String> = [
+        "rdm:roadmap/auth",
+        "rdm:roadmap/nope",
+        "rdm:roadmap/old",
+        "rdm:phase/auth/phase-2-build",
+        "rdm:phase/auth/2",
+        "rdm:phase/auth/9",
+        "rdm:phase/nope/1",
+        "rdm:task/t",
+        "rdm:task/nope",
+        "rdm:plan/p",
+        "rdm:src/a/b.rs",
+        "rdm:src/a/b.rs@abc1234#L3-L9",
+        "rdm:src/a/b.rs#L4",
+        "rdm:src@abc1234",
+        "rdm:src",
+        "rdm:src/",
+        "rdm:src@main",
+        "rdm:src@abc1234#L1",
+        "rdm:src/a#Lx",
+        "rdm:src/a#L5-L2",
+    ]
+    .map(String::from)
+    .to_vec();
+    uris.push(format!("rdm:change/{}", "a".repeat(40)));
+    uris
+}
+
+/// A plan repo holding roadmap `auth` (phases `phase-1-design` and
+/// `phase-2-build`), an archived roadmap `old`, plan `p`, and task `t`,
+/// whose project's source is `https://example.com/org/repo`, plus a task
+/// `linker` whose body is `body`.
+fn seed_corpus(body: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let mut store = FsStore::new(dir.path());
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    for slug in ["auth", "old"] {
+        rdm_core::ops::roadmap::create_roadmap(
+            &mut store,
+            rdm_core::ops::roadmap::CreateRoadmap {
+                project: "demo",
+                slug,
+                title: slug,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    rdm_core::ops::roadmap::archive_roadmap(&mut store, "demo", "old", true).unwrap();
+    for (number, slug) in [(1, "design"), (2, "build")] {
+        rdm_core::ops::phase::create_phase(
+            &mut store,
+            rdm_core::ops::phase::CreatePhase {
+                project: "demo",
+                roadmap: "auth",
+                slug,
+                title: slug,
+                number: Some(number),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for (slug, body) in [("t", "Body."), ("linker", body)] {
+        rdm_core::ops::task::create_task(
+            &mut store,
+            rdm_core::ops::task::CreateTask {
+                project: "demo",
+                slug,
+                title: slug,
+                priority: rdm_core::model::Priority::Medium,
+                tags: None,
+                body: Some(body),
+            },
+        )
+        .unwrap();
+    }
+    rdm_core::ops::plan::create_plan(
+        &mut store,
+        rdm_core::ops::plan::CreatePlan {
+            project: "demo",
+            slug: "p",
+            title: "P",
+            implements: "phase/auth/1".parse().unwrap(),
+            supersedes: None,
+            body: Some("Plan."),
+        },
+    )
+    .unwrap();
+    store.commit().unwrap();
+    let path = dir.path().join("projects/demo/project.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let text = text.replacen(
+        "\n---\n",
+        "\nsource:\n  repo: \"https://example.com/org/repo\"\n---\n",
+        1,
+    );
+    std::fs::write(&path, text).unwrap();
+    dir
+}
+
+/// `GET {path}` against a server over `dir`, with `accept`.
+async fn get(dir: &TempDir, path: &str, accept: &str) -> String {
+    let state = rdm_server::state::AppState {
+        plan_root: dir.path().to_path_buf(),
+        quick_filters: Vec::new(),
+        ..Default::default()
+    };
+    let app = rdm_server::router::build_router(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let resp = Client::new()
+        .get(format!("http://{addr}{path}"))
+        .header("accept", accept)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    resp.text().await.unwrap()
+}
+
+/// The opening tag of the element whose text is `text` in `html`.
+fn opening_tag<'a>(html: &'a str, text: &str) -> &'a str {
+    let end = html
+        .find(&format!(">{text}<"))
+        .unwrap_or_else(|| panic!("no element with text {text}"));
+    let start = html[..end].rfind('<').unwrap();
+    &html[start..=end]
+}
+
+#[tokio::test]
+async fn a_body_renders_every_link_form_as_before() {
+    use serde_json::json;
+    let corpus = link_corpus();
+    let mut body = String::from("Links:\n");
+    for (i, uri) in corpus.iter().enumerate() {
+        body.push_str(&format!("- [L{i}]({uri})\n"));
+    }
+    let dir = seed_corpus(&body);
+
+    let json: Value = serde_json::from_str(
+        &get(&dir, "/projects/demo/tasks/linker", "application/hal+json").await,
+    )
+    .unwrap();
+    let expected_links = vec![
+        json!({"exists": true, "kind": "item", "path": "projects/demo/roadmaps/auth/roadmap.md", "uri": "rdm:roadmap/auth"}),
+        json!({"exists": false, "kind": "item", "path": "projects/demo/roadmaps/nope/roadmap.md", "uri": "rdm:roadmap/nope"}),
+        json!({"exists": false, "kind": "item", "path": "projects/demo/roadmaps/old/roadmap.md", "uri": "rdm:roadmap/old"}),
+        json!({"exists": true, "kind": "item", "path": "projects/demo/roadmaps/auth/phase-2-build.md", "uri": "rdm:phase/auth/phase-2-build"}),
+        json!({"exists": true, "kind": "item", "path": "projects/demo/roadmaps/auth/phase-2-build.md", "uri": "rdm:phase/auth/2"}),
+        json!({"exists": false, "kind": "item", "path": "projects/demo/roadmaps/auth/9.md", "uri": "rdm:phase/auth/9"}),
+        json!({"exists": false, "kind": "item", "path": "projects/demo/roadmaps/nope/1.md", "uri": "rdm:phase/nope/1"}),
+        json!({"exists": true, "kind": "item", "path": "projects/demo/tasks/t.md", "uri": "rdm:task/t"}),
+        json!({"exists": false, "kind": "item", "path": "projects/demo/tasks/nope.md", "uri": "rdm:task/nope"}),
+        json!({"exists": true, "kind": "item", "path": "projects/demo/plans/p.md", "uri": "rdm:plan/p"}),
+        json!({"kind": "code", "path": "a/b.rs", "uri": "rdm:src/a/b.rs", "web_url": "https://example.com/org/repo/blob/main/a/b.rs"}),
+        json!({"end_line": 9, "kind": "code", "line": 3, "path": "a/b.rs", "rev": "abc1234", "uri": "rdm:src/a/b.rs@abc1234#L3-L9", "web_url": "https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9"}),
+        json!({"kind": "code", "line": 4, "path": "a/b.rs", "uri": "rdm:src/a/b.rs#L4", "web_url": "https://example.com/org/repo/blob/main/a/b.rs#L4"}),
+        json!({"kind": "commit", "rev": "abc1234", "uri": "rdm:src@abc1234", "web_url": "https://example.com/org/repo/commit/abc1234"}),
+        json!({"kind": "broken", "reason": "'rdm:src' has an empty src path", "uri": "rdm:src"}),
+        json!({"kind": "broken", "reason": "'rdm:src/' has an empty src path", "uri": "rdm:src/"}),
+        json!({"kind": "broken", "reason": "'rdm:src@main' is not a commit link — rdm:src@<rev> takes a 7–64 character hex commit SHA, got 'main' (git rev-parse <rev>); to link a branch or tag tip, link a file with rdm:src/<path>@<rev>", "uri": "rdm:src@main"}),
+        json!({"kind": "broken", "reason": "'rdm:src@abc1234#L1' puts a line range '#L1' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#L1", "uri": "rdm:src@abc1234#L1"}),
+        json!({"kind": "broken", "reason": "invalid line range 'Lx' in 'rdm:src/a#Lx' — expected L<n> or L<n>-L<n>", "uri": "rdm:src/a#Lx"}),
+        json!({"kind": "broken", "reason": "line range 5-2 in 'rdm:src/a#L5-L2' is inverted — end must be >= start", "uri": "rdm:src/a#L5-L2"}),
+        json!({"kind": "broken", "reason": "'rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' names a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>", "uri": "rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}),
+    ];
+    assert_eq!(json["_embedded"]["links"], Value::Array(expected_links));
+
+    let html = get(&dir, "/projects/demo/tasks/linker", "text/html").await;
+    let expected_tags = [
+        r#"<a class="rdm-link-item" href="/projects/demo/roadmaps/auth">"#,
+        r#"<span class="rdm-link-broken" title="target not found: roadmap/nope">"#,
+        r#"<span class="rdm-link-broken" title="target not found: roadmap/old">"#,
+        r#"<a class="rdm-link-item rdm-status-not-started" href="/projects/demo/roadmaps/auth/phases/phase-2-build">"#,
+        r#"<a class="rdm-link-item rdm-status-not-started" href="/projects/demo/roadmaps/auth/phases/2">"#,
+        r#"<span class="rdm-link-broken" title="target not found: phase/auth/9">"#,
+        r#"<span class="rdm-link-broken" title="target not found: phase/nope/1">"#,
+        r#"<a class="rdm-link-item rdm-status-open" href="/projects/demo/tasks/t">"#,
+        r#"<span class="rdm-link-broken" title="target not found: task/nope">"#,
+        r#"<a class="rdm-link-item" href="/projects/demo">"#,
+        r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs">"#,
+        r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/abc1234/a/b.rs#L3-L9">"#,
+        r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/blob/main/a/b.rs#L4">"#,
+        r#"<a class="rdm-link-code" target="_blank" rel="noopener" href="https://example.com/org/repo/commit/abc1234">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:src&#39; has an empty src path">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:src/&#39; has an empty src path">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:src@main&#39; is not a commit link — rdm:src@&lt;rev&gt; takes a 7–64 character hex commit SHA, got &#39;main&#39; (git rev-parse &lt;rev&gt;); to link a branch or tag tip, link a file with rdm:src/&lt;path&gt;@&lt;rev&gt;">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:src@abc1234#L1&#39; puts a line range &#39;#L1&#39; on a commit link — a line range needs a file: rdm:src/&lt;path&gt;@&lt;rev&gt;#L1">"#,
+        r#"<span class="rdm-link-broken" title="invalid line range &#39;Lx&#39; in &#39;rdm:src/a#Lx&#39; — expected L&lt;n&gt; or L&lt;n&gt;-L&lt;n&gt;">"#,
+        r#"<span class="rdm-link-broken" title="line range 5-2 in &#39;rdm:src/a#L5-L2&#39; is inverted — end must be &gt;= start">"#,
+        r#"<span class="rdm-link-broken" title="&#39;rdm:change/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&#39; names a change/&lt;sha&gt; review target, not a linkable document — link the commit with rdm:src@&lt;sha&gt;, or code at it with rdm:src/&lt;path&gt;@&lt;sha&gt;">"#,
+    ];
+    assert_eq!(expected_tags.len(), corpus.len());
+    for (i, expected) in expected_tags.iter().enumerate() {
+        assert_eq!(
+            opening_tag(&html, &format!("L{i}")),
+            *expected,
+            "{}",
+            corpus[i]
+        );
+    }
 }

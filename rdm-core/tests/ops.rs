@@ -9350,3 +9350,98 @@ fn build_tree_active_keeps_active_items_and_drops_idle_roadmaps() {
             .all(|t| active_task(t.status.as_deref().unwrap()))
     );
 }
+
+// -- Pin: review targets and plan references read and render byte for byte
+// as they did before review targets got their own type --
+
+#[test]
+fn review_and_plan_reference_frontmatter_renders_back_byte_for_byte() {
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let change = format!("change/{head}");
+    let review = |target: &str, extra: &str, comments: &str| {
+        format!(
+            "---\nid: 2026-12-11-1200-abcd\nauthor: tester\ntarget:\n{target}state: draft\ncreated: 2026-12-11T12:00:00Z\n{extra}comments:{comments}---\n\nSummary.\n"
+        )
+    };
+    let cases = [
+        (
+            review("  kind: roadmap\n  roadmap: auth\n", "", " []\n"),
+            "roadmap/auth",
+        ),
+        (
+            review(
+                "  kind: phase\n  roadmap: auth\n  stem: phase-1-design\n",
+                "",
+                " []\n",
+            ),
+            "phase/auth/phase-1-design",
+        ),
+        (review("  kind: task\n  slug: t\n", "", " []\n"), "task/t"),
+        (review("  kind: plan\n  slug: p\n", "", " []\n"), "plan/p"),
+        (
+            review(
+                &format!("  kind: change\n  head: {head}\n  base: {base}\n"),
+                "",
+                " []\n",
+            ),
+            change.as_str(),
+        ),
+        (
+            review(&format!("  kind: change\n  head: {head}\n"), "", " []\n"),
+            change.as_str(),
+        ),
+    ];
+    for (text, label) in cases {
+        let doc = Document::<Review>::parse(&text).unwrap();
+        assert_eq!(doc.frontmatter.target.label(), label);
+        assert!(doc.frontmatter.implements.is_none());
+        assert_eq!(doc.render().unwrap(), text, "{label}");
+    }
+
+    // A change review whose `implements` and comment `document` are spelled
+    // bare and as a link: both read as plan `p`, and render as links.
+    let target = format!("  kind: change\n  head: {head}\n  base: {base}\n");
+    let comment = |document: &str| {
+        format!(
+            "\n- id: 1\n  status: open\n  anchor_state: whole-document\n  document: {document}\n  body: About the plan.\n"
+        )
+    };
+    let bare = review(&target, "implements: plan/p\n", &comment("plan/p"));
+    let canonical = review(&target, "implements: rdm:plan/p\n", &comment("rdm:plan/p"));
+    for text in [&bare, &canonical] {
+        let doc = Document::<Review>::parse(text).unwrap();
+        assert_eq!(
+            doc.frontmatter.implements.as_ref().map(|i| i.label()),
+            Some("plan/p".to_string())
+        );
+        assert_eq!(
+            doc.frontmatter.comments[0]
+                .document
+                .as_ref()
+                .map(|d| d.label()),
+            Some("plan/p".to_string())
+        );
+        assert_eq!(doc.render().unwrap(), canonical);
+    }
+
+    // A plan's `implements` and `supersedes`, spelled bare and as links.
+    let plan = |implements: &str, supersedes: &str| {
+        format!(
+            "---\nproject: demo\nplan: p2\ntitle: P2\nimplements: {implements}\nsupersedes: {supersedes}\nstatus: draft\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\nPlan.\n"
+        )
+    };
+    let canonical = plan("rdm:phase/auth/phase-2-build", "rdm:plan/p");
+    for text in [&plan("phase/auth/phase-2-build", "plan/p"), &canonical] {
+        let doc = Document::<Plan>::parse(text).unwrap();
+        assert_eq!(
+            doc.frontmatter.implements.label(),
+            "phase/auth/phase-2-build"
+        );
+        assert_eq!(
+            doc.frontmatter.supersedes.as_ref().map(|s| s.label()),
+            Some("plan/p".to_string())
+        );
+        assert_eq!(doc.render().unwrap(), canonical);
+    }
+}

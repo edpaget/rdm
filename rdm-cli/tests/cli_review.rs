@@ -3968,3 +3968,138 @@ fn review_list_open_comments_keeps_only_reviews_holding_an_open_comment() {
     expected.sort();
     assert_eq!(all, expected);
 }
+
+// --- Pin: review targets are accepted, stored and matched exactly as they
+// were before links were parsed over the kind registry ---
+
+#[test]
+fn review_targets_are_stored_and_reported_as_before() {
+    use serde_json::json;
+    let plan = init_plan_repo();
+    let run = |args: &[&str]| {
+        let mut cmd = rdm();
+        cmd.arg("--root")
+            .arg(plan.path())
+            .args(args)
+            .args(["--project", "demo"]);
+        cmd
+    };
+    run(&["roadmap", "create", "auth", "--title", "Auth", "--no-edit"])
+        .assert()
+        .success();
+    for (number, slug) in [("1", "design"), ("2", "build")] {
+        run(&[
+            "phase",
+            "create",
+            slug,
+            "--title",
+            slug,
+            "--number",
+            number,
+            "--no-edit",
+            "--roadmap",
+            "auth",
+        ])
+        .assert()
+        .success();
+    }
+    run(&["task", "create", "t", "--title", "T", "--no-edit"])
+        .assert()
+        .success();
+    run(&[
+        "plan",
+        "create",
+        "p",
+        "--title",
+        "P",
+        "--implements",
+        "task/t",
+        "--body",
+        "Plan.",
+        "--no-edit",
+    ])
+    .assert()
+    .success();
+
+    let cases = [
+        (
+            "roadmap/auth",
+            "target:\n  kind: roadmap\n  roadmap: auth\n",
+            json!({"kind": "roadmap", "roadmap": "auth", "ref": "roadmap/auth", "item_ref": "auth"}),
+        ),
+        (
+            "phase/auth/phase-1-design",
+            "target:\n  kind: phase\n  roadmap: auth\n  stem: phase-1-design\n",
+            json!({"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                   "ref": "phase/auth/phase-1-design", "item_ref": "auth/phase-1-design"}),
+        ),
+        (
+            "phase/auth/2",
+            "target:\n  kind: phase\n  roadmap: auth\n  stem: phase-2-build\n",
+            json!({"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+                   "ref": "phase/auth/phase-2-build", "item_ref": "auth/phase-2-build"}),
+        ),
+        (
+            "task/t",
+            "target:\n  kind: task\n  slug: t\n",
+            json!({"kind": "task", "slug": "t", "ref": "task/t", "item_ref": "task/t"}),
+        ),
+        (
+            "plan/p",
+            "target:\n  kind: plan\n  slug: p\n",
+            json!({"kind": "plan", "slug": "p", "ref": "plan/p"}),
+        ),
+    ];
+    for (on, stored, reported) in cases {
+        let id = start_review(&plan, on);
+        let text = fs::read_to_string(
+            plan.path()
+                .join("projects/demo/reviews")
+                .join(format!("{id}.md")),
+        )
+        .unwrap();
+        assert!(
+            text.contains(&format!("\n{stored}state: draft\n")),
+            "{on}: {text}"
+        );
+        assert_eq!(show_review_json(&plan, &id)["target"], reported, "{on}");
+        let listed = run(&["review", "list", "--on", on, "--format", "json"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let listed: Value = serde_json::from_slice(&listed).unwrap();
+        let ids: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|review| review["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, [id.as_str()], "{on}");
+    }
+
+    for on in [
+        "review/x",
+        "run/x",
+        "src/a",
+        "roadmap/",
+        "change",
+        "phase/auth",
+    ] {
+        let out = run(&["review", "start", "--on", on, "--no-edit"])
+            .assert()
+            .failure()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(
+                "error: failed to resolve review target: invalid review target '{on}' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>\n"
+            ),
+            "{on}"
+        );
+    }
+}
