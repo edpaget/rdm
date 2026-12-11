@@ -1268,6 +1268,45 @@ mod tests {
     }
 
     #[test]
+    fn among_equally_specific_layouts_the_first_registered_wins() {
+        // Different shapes, 12 literal bytes each, both matching one path.
+        let wide_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/w/{x}.md",
+        }];
+        let deep_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/{y}/a.md",
+        }];
+        let specs = [
+            spec("wide", "{x}", wide_layouts),
+            spec("deep", "{y}", deep_layouts),
+        ];
+        let mut store = MemoryStore::new();
+        put(&mut store, "projects/p/w/a.md", "---\n---\n");
+        let p = [("project", "p")];
+        for (order, winner, loser, label) in [
+            ([0, 1], "wide", "deep", "wide/a"),
+            ([1, 0], "deep", "wide", "deep/w"),
+        ] {
+            let registry = registry_with(&[specs[order[0]], specs[order[1]]]);
+            assert_eq!(
+                registry.classify("projects/p/w/a.md").unwrap().label(),
+                label
+            );
+            let won = registry.enumerate(&store, winner, None, &p).unwrap();
+            assert_eq!(won.len(), 1);
+            assert_eq!(won[0].at.label(), label);
+            assert!(
+                registry
+                    .enumerate(&store, loser, None, &p)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn a_variable_may_match_empty_text_and_a_suffix_strips_once() {
         let registry = registry_with(&[widget()]);
         assert_eq!(

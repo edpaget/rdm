@@ -875,14 +875,23 @@ pub fn remove_phase(
 
 /// Resolves a phase identifier to a file stem.
 ///
-/// If `identifier` parses as a `u32`, looks up the phase by number.
-/// Otherwise, returns `identifier` as-is for downstream validation.
+/// If `identifier` parses as a `u32`, looks up the phase by number: every
+/// phase file of the roadmap is read, and the first in file-name order
+/// whose `phase` field holds the number gives the stem. Otherwise,
+/// returns `identifier` as-is, without reading the store, for downstream
+/// validation, so a stem that names no phase is not an error here.
 ///
 /// # Errors
 ///
-/// Returns [`Error::PhaseNotFound`] if `identifier` is numeric but no
-/// phase with that number exists. Also propagates errors from
-/// [`list_phases`].
+/// Only a numeric `identifier` can fail. Returns
+/// [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
+/// [`Error::Io`] if the roadmap's directory or one of its phase files
+/// cannot be read,
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if any phase
+/// file of the roadmap — before or after the match — has no frontmatter
+/// or frontmatter that does not parse as a phase (the
+/// [`Error::FrontmatterParse`] names the file), or
+/// [`Error::PhaseNotFound`] if no phase of the roadmap has that number.
 pub fn resolve_phase_stem(
     store: &impl Store,
     project: &str,
