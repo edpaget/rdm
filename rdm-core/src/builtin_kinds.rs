@@ -508,4 +508,243 @@ mod tests {
             assert!(phase.alias_for("stem", value).is_none(), "{value}");
         }
     }
+
+    // --- Tags on every builtin kind ---
+
+    use crate::doc::Doc;
+    use crate::document::Document;
+    use crate::tags;
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// `text`, a stored document of `kind`, read through the kind's typed
+    /// view and rendered back.
+    fn typed_round_trip(kind: &str, text: &str) -> String {
+        fn through<T>(text: &str) -> String
+        where
+            T: for<'de> serde::Deserialize<'de> + DeclaredKeys + serde::Serialize,
+        {
+            Document::<T>::parse(text)
+                .unwrap_or_else(|err| panic!("{err}\n{text}"))
+                .render()
+                .unwrap()
+        }
+        match kind {
+            ROADMAP => through::<Roadmap>(text),
+            PHASE => through::<Phase>(text),
+            TASK => through::<Task>(text),
+            PLAN => through::<Plan>(text),
+            REVIEW => through::<Review>(text),
+            RUN => through::<Run>(text),
+            other => panic!("not a builtin kind: {other}"),
+        }
+    }
+
+    /// Writes tags `k, x` on every stored document of every builtin kind, in
+    /// every layout, returning how many documents of each kind it wrote.
+    fn tag_every_document(store: &mut MemoryStore) -> Vec<(&'static str, usize)> {
+        let mut written = Vec::new();
+        for kind in builtin().kinds() {
+            let found = builtin().enumerate(store, kind.name(), None, &[]).unwrap();
+            for doc in &found {
+                let mut parsed = Doc::parse(&store.read(&doc.path).unwrap()).unwrap();
+                tags::write(&mut parsed, Some(strings(&["k", "x"]))).unwrap();
+                store.write(&doc.path, parsed.render().unwrap()).unwrap();
+            }
+            written.push((kind.name(), found.len()));
+        }
+        written
+    }
+
+    #[test]
+    fn every_builtin_kind_accepts_and_preserves_tags() {
+        let (mut store, _) = store_with_every_kind();
+        let written = tag_every_document(&mut store);
+        assert!(written.iter().all(|(_, n)| *n > 0), "{written:?}");
+
+        for kind in builtin().kinds() {
+            for found in builtin().enumerate(&store, kind.name(), None, &[]).unwrap() {
+                let text = store.read(&found.path).unwrap();
+                let label = found.path.as_str();
+                // (a) The kind's typed view accepts it.
+                kind.view_check().unwrap()(&found.path, &text)
+                    .unwrap_or_else(|err| panic!("{label}: {err}"));
+                // (b) The kernel reads the tags back.
+                assert_eq!(
+                    tags::read(&Doc::parse(&text).unwrap()).unwrap(),
+                    Some(strings(&["k", "x"])),
+                    "{label}"
+                );
+                // (c) A typed rewrite keeps them, with the same value.
+                let rewritten = typed_round_trip(kind.name(), &text);
+                assert_eq!(
+                    tags::read(&Doc::parse(&rewritten).unwrap()).unwrap(),
+                    Some(strings(&["k", "x"])),
+                    "{label}:\n{rewritten}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kernel_tags_read_as_the_typed_views_read_them() {
+        use crate::document::unknown_keys_support::CANONICAL;
+
+        for kind in [ROADMAP, PHASE, TASK] {
+            let canonical = CANONICAL
+                .iter()
+                .find(|(name, _)| *name == kind)
+                .map(|(_, content)| *content)
+                .unwrap();
+            let mut untagged = Doc::parse(canonical).unwrap();
+            tags::write(&mut untagged, None).unwrap();
+            let untagged = untagged.render().unwrap();
+            let close = untagged[3..].find("\n---\n").unwrap() + 4;
+            for spelling in [
+                "tags: [a, b]\n",
+                "tags:\n- a\n- b\n",
+                "tags:\n  - Bug\n  - bug\n  - Bug\n",
+                "tags: []\n",
+                "tags: ~\n",
+                "",
+                "base: &b [p, q]\ntags: *b\n",
+            ] {
+                let text = format!("{}{spelling}{}", &untagged[..close], &untagged[close..]);
+                let kernel = tags::read(&Doc::parse(&text).unwrap()).unwrap();
+                let typed = match kind {
+                    ROADMAP => Document::<Roadmap>::parse(&text).unwrap().frontmatter.tags,
+                    PHASE => Document::<Phase>::parse(&text).unwrap().frontmatter.tags,
+                    _ => Document::<Task>::parse(&text).unwrap().frontmatter.tags,
+                };
+                assert_eq!(kernel, typed, "{kind} {spelling:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn kernel_tag_write_is_byte_identical_to_a_typed_write() {
+        use crate::ops::{
+            BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate, phase, roadmap, task,
+        };
+
+        let (mut store, _) = store_with_every_kind();
+        let raw = || strings(&[" k", "x", "k", ""]);
+        let set = |store: &mut MemoryStore, kind: &str, update: TagsUpdate| match kind {
+            ROADMAP => {
+                roadmap::update_roadmap(
+                    store,
+                    "p",
+                    "live",
+                    BodyUpdate::Keep,
+                    PriorityUpdate::Keep,
+                    update,
+                    TitleUpdate::Keep,
+                )
+                .unwrap();
+            }
+            PHASE => {
+                phase::update_phase(
+                    store,
+                    "p",
+                    "live",
+                    "phase-1-first",
+                    None,
+                    update,
+                    BodyUpdate::Keep,
+                    None,
+                    None,
+                    None,
+                    None,
+                    TitleUpdate::Keep,
+                )
+                .unwrap();
+            }
+            _ => {
+                task::update_task(
+                    store,
+                    "p",
+                    "fix-it",
+                    None,
+                    None,
+                    update,
+                    BodyUpdate::Keep,
+                    None,
+                    None,
+                    None,
+                    None,
+                    TitleUpdate::Keep,
+                )
+                .unwrap();
+            }
+        };
+        for (kind, path) in [
+            (ROADMAP, "projects/p/roadmaps/live/roadmap.md"),
+            (PHASE, "projects/p/roadmaps/live/phase-1-first.md"),
+            (TASK, "projects/p/tasks/fix-it.md"),
+        ] {
+            let path = RelPath::new(path).unwrap();
+            // Over a document carrying tags, the entry is rewritten in place:
+            // byte for byte what the typed write gives.
+            set(&mut store, kind, TagsUpdate::Set(strings(&["old"])));
+            let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
+            tags::write(&mut kernel, Some(raw())).unwrap();
+            set(&mut store, kind, TagsUpdate::Set(raw()));
+            let typed = store.read(&path).unwrap();
+            assert_eq!(kernel.render().unwrap(), typed, "{kind}");
+
+            // Over one without, the entry is appended after the last; read
+            // back and rewritten through the typed view, it is the same
+            // document (key order carries no meaning).
+            set(&mut store, kind, TagsUpdate::Clear);
+            let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
+            tags::write(&mut kernel, Some(raw())).unwrap();
+            assert_eq!(
+                typed_round_trip(kind, &kernel.render().unwrap()),
+                typed,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_filters_every_builtin_kind_by_tags() {
+        let (mut store, ids) = store_with_every_kind();
+        let required = strings(&["k"]);
+        assert!(
+            tags::list(builtin(), &store, "p", &[], &required)
+                .unwrap()
+                .is_empty()
+        );
+
+        tag_every_document(&mut store);
+        let listed: Vec<String> = tags::list(builtin(), &store, "p", &[], &required)
+            .unwrap()
+            .into_iter()
+            .map(|tagged| tagged.doc.label())
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                "roadmap/live".to_string(),
+                "phase/live/phase-1-first".to_string(),
+                "task/fix-it".to_string(),
+                "plan/fix-it-plan".to_string(),
+                format!("review/{}", ids.review),
+                format!("run/{}", ids.run),
+            ]
+        );
+        assert!(
+            tags::list(
+                builtin(),
+                &store,
+                "p",
+                &[PLAN, REVIEW, RUN],
+                &strings(&["k", "nope"])
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
 }

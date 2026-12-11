@@ -118,6 +118,32 @@ impl Doc {
     pub fn body(&self) -> &str {
         &self.body
     }
+
+    /// Sets the entry under `key`: `Some(entry)` takes the place of the
+    /// first entry whose key is `key`, any later ones dropped, or is
+    /// appended after the last entry when there is none; `None` removes
+    /// every entry whose key is `key`.
+    ///
+    /// `entry`'s own key must be `key`. An entry left referring by alias to
+    /// an anchor only a removed entry defined is marked so that
+    /// [`render`](Self::render) refuses it rather than write an alias to
+    /// nothing.
+    pub(crate) fn set_entry(&mut self, key: &str, entry: Option<Entry>) {
+        debug_assert!(entry.as_ref().is_none_or(|entry| entry.key() == key));
+        let mut entry = entry;
+        let mut entries = Vec::with_capacity(self.entries.len() + 1);
+        for existing in self.entries.drain(..) {
+            if existing.key() == key {
+                entries.extend(entry.take());
+            } else {
+                entries.push(existing);
+            }
+        }
+        entries.extend(entry);
+        self.entries = frontmatter::UnknownKeys::undeclared_in(&entries, &[])
+            .entries()
+            .to_vec();
+    }
 }
 
 /// A store holding a document of every kind rdm writes, for tests that walk

@@ -471,6 +471,13 @@ impl From<&Error> for ProblemDetail {
                 detail: Some("title cannot be empty or whitespace-only".to_string()),
                 instance: None,
             },
+            Error::InvalidTag(_) => ProblemDetail {
+                problem_type: "about:blank".to_string(),
+                title: "Bad Request".to_string(),
+                status: 400,
+                detail: Some(err.to_string()),
+                instance: None,
+            },
             Error::InvalidAppliedCommit(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),

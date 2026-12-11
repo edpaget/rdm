@@ -793,6 +793,10 @@ pub enum Error {
     /// omit the update to leave the existing title unchanged). The CLI exposes
     /// this as `--title`.
     EmptyTitle,
+    /// A tag that trims to nothing was given where a tag is required, such
+    /// as the new name of a [`tags::rename`](crate::tags::rename). Holds the
+    /// tag as given.
+    InvalidTag(String),
     /// A `phase update --start-commit`/`task update --start-commit` targeted
     /// an item that already has a recorded `started_head`. The field is
     /// write-once: the new value is rejected and the existing one — what
@@ -1761,6 +1765,9 @@ impl std::fmt::Display for Error {
                     f,
                     "title cannot be empty or whitespace-only — pass a non-empty --title (omit --title to leave the existing title unchanged)"
                 )
+            }
+            Error::InvalidTag(tag) => {
+                write!(f, "invalid tag '{tag}': a tag cannot be empty")
             }
             Error::StartHeadAlreadyRecorded { existing } => write!(
                 f,

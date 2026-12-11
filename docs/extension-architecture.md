@@ -70,8 +70,10 @@ already means git hooks and `.claude/hooks`. Neither word is used below.
   markdown body, read and written by the existing `frontmatter` module.
 - **Projects** as the scope documents live in.
 - **Tags** (decision 5). Every document of every kind may carry `tags`. The
-  kernel owns the field, its normalisation (lowercase kebab-case), and tag
-  filtering on `list`. Tag-management operations (rename, list in use) are
+  kernel owns the field, its normalisation (as rdm normalises tags today:
+  trim each tag, drop empty ones, de-duplicate keeping the first; lowercase
+  kebab-case is the tagging convention, not a rule the kernel enforces), and
+  tag filtering on `list`. Tag-management operations (rename, list in use) are
   kernel operations too. This is the one piece of domain vocabulary admitted
   to the kernel, because nearly every extension would otherwise depend on a
   tags extension.
