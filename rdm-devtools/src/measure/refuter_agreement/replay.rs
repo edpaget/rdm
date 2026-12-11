@@ -44,7 +44,10 @@
 //! planned call's and it holds a decision; a failed call is recorded with
 //! `decision: null` and re-dispatched by the next run. Pending calls run in
 //! a seeded random review order, both arms interleaved per replicate, so any
-//! completed prefix is a uniform sample of reviews. After
+//! completed prefix is a uniform sample of reviews. `--max-items N`
+//! ([`cap_reviews`]) keeps only the whole reviews of that order that first
+//! hold at least N prepared items, for a run, a dry run and a report alike;
+//! raising it only appends reviews, so every finished call is reused. After
 //! `--max-consecutive-failures` failed calls in a row (a usage limit fails
 //! every call) no new call starts and the run exits 3; re-running the same
 //! command resumes. Replay records carry finding-derived rationales and local
@@ -269,6 +272,8 @@ pub struct ReplayItem {
     pub mode: String,
     /// Its review (the bootstrap cluster).
     pub review_id: String,
+    /// Its corpus `project` (`(none)` when absent).
+    pub project: String,
     /// One of [`CLASSES`].
     pub class: &'static str,
     /// For `unlabelled`: `refuted` or `survived`.
@@ -375,6 +380,7 @@ pub fn select(
             sel.selected.push(ReplayItem {
                 index,
                 review_id: item_str(item, "reviewId").unwrap_or("").to_owned(),
+                project: item_str(item, "project").unwrap_or("(none)").to_owned(),
                 id,
                 mode,
                 class,
@@ -759,6 +765,9 @@ pub struct ReplayOptions {
     pub below_floor: f64,
     /// The seed of every draw and of the bootstrap.
     pub seed: u64,
+    /// `--max-items`: cap the sample at whole reviews, in replay order, once
+    /// it holds at least this many prepared items.
+    pub max_items: Option<usize>,
     /// What to do (`None`: a usage error naming `--max-calls` and
     /// `--dry-run`).
     pub action: Option<Action>,
@@ -882,8 +891,11 @@ pub struct World {
     pub fractions: BTreeMap<String, f64>,
     /// The selection.
     pub selection: Selection,
-    /// The dispatchable items.
+    /// The dispatchable items (within the item cap, when there is one), in
+    /// corpus order.
     pub prepared: Vec<Prepared>,
+    /// The item cap, when `--max-items` was given.
+    pub item_cap: Option<ItemCap>,
     /// Skips per `<mode>:<class>` and reason.
     pub skips: BTreeMap<String, BTreeMap<&'static str, usize>>,
     /// The verdict schema text.
@@ -898,6 +910,102 @@ pub struct World {
     pub rdm_bin: PathBuf,
     /// The plan repo.
     pub rdm_root: PathBuf,
+}
+
+/// What `--max-items` kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemCap {
+    /// The requested cap.
+    pub max_items: usize,
+    /// Prepared items kept.
+    pub items: usize,
+    /// Reviews kept.
+    pub reviews: usize,
+    /// Reviews among every prepared item.
+    pub reviews_available: usize,
+}
+
+/// The run order of `items`: reviews in the seeded order
+/// `draw(seed, "replay-order", reviewId)`, then review id, then item id. A
+/// review's items are contiguous. Returns indices into `items`.
+pub fn replay_order(items: &[&ReplayItem], seed: u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&x, &y| {
+        let (a, b) = (items[x], items[y]);
+        draw(seed, "replay-order", &a.review_id)
+            .total_cmp(&draw(seed, "replay-order", &b.review_id))
+            .then_with(|| a.review_id.cmp(&b.review_id))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    order
+}
+
+/// Takes whole reviews from `ordered` (`(review id, index)` in run order,
+/// each review's entries contiguous) until at least `max_items` entries are
+/// taken, and returns their indices in order. A review is never split.
+pub fn cap_reviews(ordered: &[(&str, usize)], max_items: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut current: Option<&str> = None;
+    for &(review, idx) in ordered {
+        if current != Some(review) {
+            if out.len() >= max_items {
+                break;
+            }
+            current = Some(review);
+        }
+        out.push(idx);
+    }
+    out
+}
+
+/// Keeps the prepared items of whole reviews, in replay order, until at
+/// least `max_items` are kept; the rest are dropped. `prepared` stays in
+/// corpus order.
+fn apply_item_cap(
+    prepared: Vec<Prepared>,
+    max_items: usize,
+    seed: u64,
+) -> (Vec<Prepared>, ItemCap) {
+    let items: Vec<&ReplayItem> = prepared.iter().map(|p| &p.item).collect();
+    let order = replay_order(&items, seed);
+    let ordered: Vec<(&str, usize)> = order
+        .iter()
+        .map(|&i| (items[i].review_id.as_str(), i))
+        .collect();
+    let kept: BTreeSet<usize> = cap_reviews(&ordered, max_items).into_iter().collect();
+    let reviews = |keep: &dyn Fn(usize) -> bool| {
+        items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| keep(*i))
+            .map(|(_, it)| it.review_id.as_str())
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+    let cap = ItemCap {
+        max_items,
+        items: kept.len(),
+        reviews: reviews(&|i| kept.contains(&i)),
+        reviews_available: reviews(&|_| true),
+    };
+    let prepared = prepared
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| kept.contains(i))
+        .map(|(_, p)| p)
+        .collect();
+    (prepared, cap)
+}
+
+/// The item-cap line a dry run and a report print.
+pub fn item_cap_line(max_items: f64, items: f64, reviews: f64, available: f64) -> String {
+    format!(
+        "Item cap: {} requested; {} items in {} of {} reviews in replay order.",
+        to_locale_en_us(max_items),
+        to_locale_en_us(items),
+        to_locale_en_us(reviews),
+        to_locale_en_us(available)
+    )
 }
 
 /// Checks the options that are usage errors before anything is read.
@@ -1044,6 +1152,13 @@ pub fn build_world(o: &ReplayOptions, rules: &mut dyn ReviewRules) -> Result<Wor
             }
         }
     }
+    let (prepared, item_cap) = match o.max_items {
+        Some(n) => {
+            let (p, cap) = apply_item_cap(prepared, n, o.seed);
+            (p, Some(cap))
+        }
+        None => (prepared, None),
+    };
     Ok(World {
         corpus,
         corpus_header,
@@ -1052,6 +1167,7 @@ pub fn build_world(o: &ReplayOptions, rules: &mut dyn ReviewRules) -> Result<Wor
         fractions,
         selection,
         prepared,
+        item_cap,
         skips,
         schema,
         schema_sha,
@@ -1323,14 +1439,8 @@ pub fn plan_calls(world: &World, records: &[JsValue], replicates: usize, seed: u
         .filter(|r| decided(r))
         .filter_map(record_key)
         .collect();
-    let mut order: Vec<usize> = (0..world.prepared.len()).collect();
-    order.sort_by(|&x, &y| {
-        let (a, b) = (&world.prepared[x].item, &world.prepared[y].item);
-        draw(seed, "replay-order", &a.review_id)
-            .total_cmp(&draw(seed, "replay-order", &b.review_id))
-            .then_with(|| a.review_id.cmp(&b.review_id))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    let items: Vec<&ReplayItem> = world.prepared.iter().map(|p| &p.item).collect();
+    let order = replay_order(&items, seed);
     let mut plan = Plan::default();
     let mut slots: BTreeSet<String> = BTreeSet::new();
     let mut current: BTreeSet<String> = BTreeSet::new();
@@ -1547,6 +1657,21 @@ fn dry_run(
             plan.superseded
         ),
     );
+    if let Some(cap) = &world.item_cap {
+        #[allow(clippy::cast_precision_loss)]
+        line(
+            out,
+            &format!(
+                "  {}",
+                item_cap_line(
+                    cap.max_items as f64,
+                    cap.items as f64,
+                    cap.reviews as f64,
+                    cap.reviews_available as f64
+                )
+            ),
+        );
+    }
     for m in MODES {
         for c in CLASSES {
             let key = format!("{m}:{c}");
@@ -2083,6 +2208,21 @@ The PARENT ROADMAP — read it yourself when you need its recorded `## Intent` s
         assert_eq!(report.branch, "feature");
         let json = serde_json::to_value(&report).unwrap_or_default();
         assert!(json.get("changedFiles").is_some() && json.get("diffText").is_some());
+    }
+
+    #[test]
+    fn cap_reviews_takes_whole_reviews_until_the_item_count_is_reached() {
+        // Reviews of sizes [2, 2, 1], in run order.
+        let ordered = [("r2", 7), ("r2", 3), ("r1", 0), ("r1", 5), ("r9", 1)];
+        assert_eq!(cap_reviews(&ordered, 3), [7, 3, 0, 5], "two whole reviews");
+        assert_eq!(cap_reviews(&ordered, 2), [7, 3], "one review reaches 2");
+        assert_eq!(cap_reviews(&ordered, 1), [7, 3], "never split");
+        assert_eq!(
+            cap_reviews(&ordered, 100),
+            [7, 3, 0, 5, 1],
+            "past the total"
+        );
+        assert!(cap_reviews(&[], 3).is_empty());
     }
 
     #[test]

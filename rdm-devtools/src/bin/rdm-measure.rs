@@ -29,7 +29,7 @@
 //! rdm-measure label-refuter-corpus --report LABELS
 //! rdm-measure replay-refuter-corpus --corpus PATH [--labels PATH] [--out PATH]
 //!     --arm MODEL:EFFORT|preset:NAME --arm MODEL:EFFORT|preset:NAME [--replicates N]
-//!     [--fraction CLASS=F]... [--below-floor F] [--seed N]
+//!     [--fraction CLASS=F]... [--below-floor F] [--seed N] [--max-items N]
 //!     (--max-calls N | --dry-run | --report [--format markdown|json] [--bootstrap N])
 //!     [--max-consecutive-failures N] [--concurrency N] [--claude-bin PATH]
 //!     --rdm-bin PATH [--rdm-root DIR] [--review-lib PATH] [--work-dir DIR]
@@ -72,7 +72,9 @@
 //! arms x replicates); a run needs `--max-calls`, so a bare command never
 //! starts the whole corpus. Run `--dry-run` first: it prints the planned,
 //! done and pending calls and projects the pending tokens from the replay
-//! file's measured calls. `--report` dispatches nothing.
+//! file's measured calls. `--report` dispatches nothing. `--max-items N`
+//! caps the sample, for a run, a dry run and a report alike, at whole
+//! reviews in replay order once it holds at least N items.
 //!
 //! COST WARNING: `estimate-eval rate` runs the `--rater-cmd` it is given
 //! once per prompt; with a `claude -p` command that is one paid call each.
@@ -281,6 +283,10 @@ struct ReplayArgs {
     /// The seed of every selection, order and bootstrap draw.
     #[arg(long, value_name = "N", value_parser = args::safe_non_negative_int, default_value = "0")]
     seed: u64,
+    /// Cap the sample at whole reviews, in replay order, once it holds at
+    /// least N items (the same for a run, --dry-run and --report).
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    max_items: Option<u64>,
     /// The most paid calls this invocation may dispatch (required for a run).
     #[arg(long, value_name = "N", value_parser = positive_int, conflicts_with_all = ["dry_run", "report"])]
     max_calls: Option<u64>,
@@ -1230,6 +1236,7 @@ fn replay_cmd(a: &ReplayArgs) -> Result<ExitCode, String> {
         fractions: a.fraction.clone(),
         below_floor: a.below_floor,
         seed: a.seed,
+        max_items: a.max_items.map(|n| n as usize),
         action,
         max_consecutive_failures: a.max_consecutive_failures as usize,
         concurrency: a.concurrency as usize,

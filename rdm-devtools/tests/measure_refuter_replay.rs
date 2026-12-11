@@ -1153,8 +1153,13 @@ fn report_fixture() -> Fixture {
 }
 
 fn report(fx: &Fixture, format: &str) -> String {
+    report_with(fx, format, &[])
+}
+
+fn report_with(fx: &Fixture, format: &str, extra: &[&str]) -> String {
     let mut args = AB.to_vec();
     args.extend_from_slice(&["--report", "--format", format, "--bootstrap", "300"]);
+    args.extend_from_slice(extra);
     let r = replay(fx, keep_all(), &args);
     assert!(r.calls.is_empty(), "a report dispatches nothing");
     ok(&r.output)
@@ -1328,7 +1333,7 @@ fn report_header_names_window_projects_counts_arms_reviews_and_denominators() {
     // Per-mode reviews: code scored items span rv-1..rv-4, plan rv-5 and rv-6.
     let row = |m: &str| {
         md.lines()
-            .find(|l| l.starts_with(&format!("| {m} | ")) && l.matches('|').count() == 10)
+            .find(|l| l.starts_with(&format!("| {m} | ")) && l.matches('|').count() == 11)
             .unwrap_or_else(|| panic!("no {m} header row"))
             .to_owned()
     };
@@ -1426,4 +1431,369 @@ fn report_is_reproducible_and_breaks_down_floor_and_side_strata() {
         json!({"context-unrecoverable": 1, "review-commit-unavailable": 1, "checkout-unavailable": 1})
     );
     assert!(j["header"]["replayDates"]["from"].is_string());
+}
+
+// ---------------------------------------------------------------- the item cap
+
+/// Each dispatchable item's review.
+fn review_of(id: &str) -> &'static str {
+    specs()
+        .into_iter()
+        .find(|s| s.id == id)
+        .map(|s| s.review)
+        .unwrap_or_else(|| panic!("no spec {id}"))
+}
+
+/// The reviews of `recs` in first-appearance order, each with its distinct
+/// item ids.
+fn reviews_in_order(recs: &[Value]) -> Vec<(String, BTreeSet<String>)> {
+    let mut out: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for r in recs {
+        let review = r["reviewId"].as_str().expect("review").to_owned();
+        let id = r["id"].as_str().expect("id").to_owned();
+        match out.iter_mut().find(|(rv, _)| *rv == review) {
+            Some((_, ids)) => {
+                ids.insert(id);
+            }
+            None => out.push((review, BTreeSet::from([id]))),
+        }
+    }
+    out
+}
+
+/// The run items of `review`.
+fn run_items_of(review: &str) -> BTreeSet<String> {
+    all_items()
+        .into_iter()
+        .filter(|id| review_of(id) == review)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn max_items_caps_the_sample_at_whole_reviews_in_replay_order() {
+    // The uncapped run order, from another fixture (the order depends only on
+    // the seed and the review ids).
+    let whole = standard();
+    ok(&full_run(&whole, keep_all(), &["--concurrency", "1"]).output);
+    let full_order: Vec<String> = reviews_in_order(&records(&whole.out()))
+        .into_iter()
+        .map(|(r, _)| r)
+        .collect();
+    let fx = standard();
+    let r = full_run(&fx, keep_all(), &["--max-items", "3", "--concurrency", "1"]);
+    ok(&r.output);
+    let recs = records(&fx.out());
+    let reviews = reviews_in_order(&recs);
+    let names: Vec<String> = reviews.iter().map(|(r, _)| r.clone()).collect();
+    assert_eq!(
+        names,
+        full_order[..names.len()],
+        "a prefix of the replay order"
+    );
+    for (review, ids) in &reviews {
+        assert_eq!(*ids, run_items_of(review), "{review} is whole");
+    }
+    let sizes: Vec<usize> = reviews.iter().map(|(_, ids)| ids.len()).collect();
+    let total: usize = sizes.iter().sum();
+    assert!(total >= 3, "{sizes:?}");
+    assert!(total - sizes[sizes.len() - 1] < 3, "{sizes:?}");
+    assert!(total < all_items().len(), "the cap dropped something");
+    assert_eq!(r.calls.len(), 6 * total);
+    assert_eq!(recs.len(), 6 * total);
+}
+
+#[test]
+fn raising_max_items_extends_the_sample_and_reuses_every_call() {
+    let fx = standard();
+    let first = full_run(&fx, keep_all(), &["--max-items", "3"]);
+    ok(&first.output);
+    let n1 = first.calls.len();
+    assert!(n1 > 0);
+    let second = full_run(&fx, keep_all(), &["--max-items", "100"]);
+    ok(&second.output);
+    let total = all_items().len() * 6;
+    assert_eq!(
+        second.calls.len(),
+        total - n1,
+        "only the new reviews' calls"
+    );
+    let err = stderr(&second.output);
+    assert!(err.contains(&format!("reused {n1},")), "{err}");
+    let recs = records(&fx.out());
+    let keys: BTreeSet<String> = recs
+        .iter()
+        .map(|r| format!("{} {} {}", r["id"], r["arm"]["effort"], r["replicate"]))
+        .collect();
+    assert_eq!(keys.len(), recs.len(), "no duplicate key");
+    assert_eq!(recs.len(), total);
+}
+
+/// Items in a fixture's capped sample, from a full capped run of another
+/// fixture (the sample depends only on the seed and ids).
+fn capped_sample(max_items: &str) -> BTreeSet<String> {
+    let fx = standard();
+    ok(&full_run(&fx, keep_all(), &["--max-items", max_items]).output);
+    records(&fx.out())
+        .iter()
+        .map(|r| r["id"].as_str().expect("id").to_owned())
+        .collect()
+}
+
+/// The headline items (truth known: addressed or labelled).
+fn headline(id: &str) -> bool {
+    !matches!(id, "c-wf-1" | "c-unl-1")
+}
+
+#[test]
+fn report_names_the_item_cap_and_calls_completed_of_planned() {
+    let sample = capped_sample("3");
+    let fx = standard();
+    let mut args = AB.to_vec();
+    args.extend_from_slice(&["--max-items", "3", "--max-calls", "7"]);
+    ok(&replay(&fx, keep_all(), &args).output);
+    let recs = records(&fx.out());
+    assert_eq!(recs.len(), 7);
+    let j: Value =
+        serde_json::from_str(&report_with(&fx, "json", &["--max-items", "3"])).expect("json");
+    let cap = &j["header"]["itemCap"];
+    assert_eq!(cap["maxItems"], 3);
+    assert_eq!(num(&cap["items"]) as usize, sample.len());
+    assert!(num(&cap["items"]) >= 3.0, "{cap}");
+    assert_eq!(cap["reviewsAvailable"], 6);
+    let reviews: BTreeSet<&str> = sample.iter().map(|id| review_of(id)).collect();
+    assert_eq!(num(&cap["reviews"]) as usize, reviews.len());
+    let sel = &j["header"]["selection"];
+    let done: f64 = ["code", "plan"]
+        .iter()
+        .map(|m| num(&sel[m]["doneCalls"]))
+        .sum();
+    let planned: f64 = ["code", "plan"]
+        .iter()
+        .map(|m| num(&sel[m]["plannedCalls"]))
+        .sum();
+    assert!(close(&json!(done), 7.0), "{sel}");
+    assert_eq!(planned as usize, 6 * sample.len());
+    let sampled: f64 = ["code", "plan"]
+        .iter()
+        .map(|m| num(&sel[m]["sample"]))
+        .sum();
+    assert_eq!(sampled as usize, sample.len());
+    // Incomplete: sample headline items short of a majority in either arm.
+    let decided = |id: &str, effort: &str| {
+        recs.iter()
+            .filter(|r| r["id"] == id && r["arm"]["effort"] == effort && r["decision"].is_object())
+            .count()
+    };
+    let want_incomplete = sample
+        .iter()
+        .filter(|id| headline(id))
+        .filter(|id| decided(id, "high") < 2 || decided(id, "xhigh") < 2)
+        .count();
+    let incomplete: f64 = ["code", "plan"]
+        .iter()
+        .map(|m| num(&j["score"]["modes"][m]["incomplete"]))
+        .sum();
+    assert_eq!(incomplete as usize, want_incomplete);
+    let items: f64 = ["code", "plan"]
+        .iter()
+        .map(|m| num(&j["score"]["modes"][m]["items"]))
+        .sum();
+    assert_eq!(items as usize, sample.len(), "no out-of-sample row");
+    let md = report_with(&fx, "markdown", &["--max-items", "3"]);
+    let line = md
+        .lines()
+        .find(|l| l.contains("Calls completed"))
+        .expect("calls line");
+    assert!(
+        line.contains(&format!("Calls completed 7 of {planned} planned")),
+        "{line}"
+    );
+    assert!(
+        md.contains(&format!(
+            "- Item cap: 3 requested; {} items in {} of 6 reviews in replay order.",
+            sample.len(),
+            reviews.len()
+        )),
+        "{md}"
+    );
+}
+
+#[test]
+fn dry_run_names_the_item_cap() {
+    let sample = capped_sample("3");
+    let fx = standard();
+    let mut args = AB.to_vec();
+    args.extend_from_slice(&["--max-items", "3", "--dry-run"]);
+    let dry = replay(&fx, keep_all(), &args);
+    let text = ok(&dry.output);
+    assert!(dry.calls.is_empty());
+    let planned = 6 * sample.len();
+    assert!(
+        text.contains(&format!("planned {planned}, done 0, pending {planned}")),
+        "{text}"
+    );
+    let reviews: BTreeSet<&str> = sample.iter().map(|id| review_of(id)).collect();
+    assert!(
+        text.contains(&format!(
+            "Item cap: 3 requested; {} items in {} of 6 reviews in replay order.",
+            sample.len(),
+            reviews.len()
+        )),
+        "{text}"
+    );
+}
+
+#[test]
+fn report_dates_only_the_sample_s_calls_at_the_two_arms() {
+    let sample = capped_sample("3");
+    let fx = standard();
+    ok(&full_run(&fx, keep_all(), &["--max-items", "3"]).output);
+    let recs = records(&fx.out());
+    let in_sample = sample.iter().next().expect("an item").clone();
+    let outside = all_items()
+        .into_iter()
+        .find(|id| !sample.contains(*id))
+        .expect("an out-of-cap item");
+    let mut other_arm = recs
+        .iter()
+        .find(|r| r["id"] == in_sample.as_str())
+        .cloned()
+        .expect("record");
+    other_arm["arm"] = json!({"model": "claude-x", "effort": "low", "preset": null});
+    other_arm["at"] = json!("2099-01-01T00:00:00.000Z");
+    let mut out_of_cap = recs[0].clone();
+    out_of_cap["id"] = json!(outside);
+    out_of_cap["reviewId"] = json!(review_of(outside));
+    out_of_cap["at"] = json!("2099-01-01T00:00:00.000Z");
+    let mut text = std::fs::read_to_string(fx.out()).expect("replay");
+    for r in [other_arm, out_of_cap] {
+        text.push_str(&r.to_string());
+        text.push('\n');
+    }
+    std::fs::write(fx.out(), text).expect("append");
+    let md = report_with(&fx, "markdown", &["--max-items", "3"]);
+    let line = md
+        .lines()
+        .find(|l| l.contains("Replay calls dated"))
+        .expect("dates line");
+    assert!(!line.contains("2099"), "{line}");
+    assert!(line.contains("20"), "dated: {line}");
+}
+
+// ---------------------------------------------------------------- strata and MDD
+
+#[test]
+fn report_gives_each_corpus_project_beside_all_projects() {
+    let fx = report_fixture();
+    let j: Value = serde_json::from_str(&report(&fx, "json")).expect("json");
+    for m in ["code", "plan"] {
+        let h = &j["score"]["modes"][m]["headline"];
+        let p = &j["score"]["modes"][m]["byProject"]["demo"];
+        assert_eq!(
+            j["score"]["modes"][m]["byProject"]
+                .as_object()
+                .map(serde_json::Map::len),
+            Some(1),
+            "{m}: only demo"
+        );
+        for k in ["deltaFalseKeep", "deltaFalseDrop"] {
+            assert_eq!(p[k]["value"], h[k]["value"], "{m} {k}");
+        }
+        assert_eq!(
+            p["tokens"]["deltaPerItem"]["value"],
+            j["score"]["modes"][m]["tokens"]["deltaPerItem"]["value"],
+            "{m} Δtok"
+        );
+        assert_eq!(p["denominators"], h["denominators"], "{m}");
+        assert!(p["perMillionTokens"]["deltaFalseDrop"].is_object(), "{p}");
+    }
+    let md = report(&fx, "markdown");
+    let power = md.find("## Power").expect("power");
+    let by = md.find("## By project").expect("by project");
+    let breakdowns = md.find("## Breakdowns").expect("breakdowns");
+    assert!(power < by && by < breakdowns, "placed after power");
+    let section = &md[by..breakdowns];
+    for m in ["code", "plan"] {
+        let part = section
+            .split(&format!("### {m}\n"))
+            .nth(1)
+            .and_then(|p| p.split("### ").next())
+            .unwrap_or_else(|| panic!("no {m} table"));
+        assert!(part.contains("| all projects | "), "{part}");
+        assert!(part.contains("| `demo` | "), "{part}");
+    }
+    for spec in specs() {
+        assert!(!md.contains(spec.id), "no item id: {}", spec.id);
+        assert!(!md.contains(spec.review), "no review id: {}", spec.review);
+    }
+    for m in MARKERS {
+        assert!(!md.contains(m), "no corpus text: {m}");
+    }
+}
+
+#[test]
+fn report_says_whether_each_observed_difference_exceeds_its_mdd() {
+    use rdm_devtools::measure::refuter_agreement::paired::{Z80, Z975};
+    let fx = report_fixture();
+    let j: Value = serde_json::from_str(&report(&fx, "json")).expect("json");
+    for m in ["code", "plan"] {
+        let h = &j["score"]["modes"][m]["headline"];
+        for (rate, delta) in [
+            ("falseKeep", &h["deltaFalseKeep"]),
+            ("falseDrop", &h["deltaFalseDrop"]),
+            ("tokens", &j["score"]["modes"][m]["tokens"]["deltaPerItem"]),
+        ] {
+            let p = &h["power"][rate];
+            let d = num(&delta["value"]).abs();
+            assert!(close(&p["observed"], d), "{m} {rate}: {p}");
+            for (mdd, flag) in [
+                ("mdd", "exceedsMdd"),
+                ("mddBootstrap", "exceedsMddBootstrap"),
+            ] {
+                match p[mdd].as_f64() {
+                    Some(x) => assert_eq!(p[flag], json!(d > x), "{m} {rate} {mdd}: {p}"),
+                    None => assert!(p[flag].is_null(), "{m} {rate} {mdd}: {p}"),
+                }
+            }
+        }
+        let tok = &h["power"]["tokens"];
+        let se = num(&j["score"]["modes"][m]["tokens"]["deltaPerItem"]["se"]);
+        assert!(close(&tok["mddBootstrap"], (Z975 + Z80) * se), "{m}: {tok}");
+        assert!(tok["mdd"].is_null(), "no closed-form token MDD");
+    }
+    let fd = &j["score"]["modes"]["code"]["headline"]["power"]["falseDrop"];
+    let want = |flag: &str| match fd[flag].as_bool() {
+        Some(true) => "exceeds",
+        Some(false) => "inside",
+        None => "n/a",
+    };
+    let md = report(&fx, "markdown");
+    let paired = md
+        .split("## Paired (B − A)")
+        .nth(1)
+        .expect("paired section");
+    let row = paired
+        .lines()
+        .find(|l| l.starts_with("| code | "))
+        .expect("code paired row");
+    let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+    // | code | b/c all | defects | not defects | p | ΔFK | ΔFD | ΔFK vs | ΔFD vs |
+    assert_eq!(
+        cells[9],
+        format!("{} / {}", want("exceedsMdd"), want("exceedsMddBootstrap")),
+        "{row}"
+    );
+    let tokens_line = md
+        .lines()
+        .find(|l| l.starts_with("- code: paired Δtok per item"))
+        .expect("tokens line");
+    let tok = &j["score"]["modes"]["code"]["headline"]["power"]["tokens"];
+    let v = if tok["exceedsMddBootstrap"] == true {
+        "exceeds"
+    } else {
+        "inside"
+    };
+    assert!(tokens_line.ends_with(&format!(": {v}.")), "{tokens_line}");
+    assert!(md.contains("| code | tokens per item | "), "{md}");
 }

@@ -33,7 +33,11 @@
 //! **Power.** For FK and FD, the minimum detectable difference at 80% power
 //! ([`super::paired::mdd_paired`]) at Kish's effective size of the
 //! denominator set and its weighted discordance, beside
-//! `(z_{.975}+z_{.80})·SE_boot(Δ)`.
+//! `(z_{.975}+z_{.80})·SE_boot(Δ)`; for `Δtok`, the bootstrap-SE figure
+//! only. Each observed `|Δ|` is reported as exceeding its MDD or inside it.
+//!
+//! **Strata.** The headline is also scored per corpus `project`, each
+//! project's rows alone, beside all projects.
 //!
 //! The report is rendered from aggregates only: no finding, document,
 //! rationale, item id or review id reaches it.
@@ -48,7 +52,7 @@ use super::paired::{
 };
 use super::replay::{
     Arm, CLASSES, MODES, Plan, ReplayItem, ReplayOptions, SKIP_REASONS, World, decided,
-    record_tokens,
+    item_cap_line, record_tokens,
 };
 use crate::measure::jsjson::{JsValue, obj};
 use crate::measure::jsnum::to_locale_en_us;
@@ -189,6 +193,8 @@ pub struct Row {
     pub mode: String,
     /// The bootstrap cluster.
     pub review_id: String,
+    /// The item's corpus project.
+    pub project: String,
     /// The item's class.
     pub class: &'static str,
     /// For `unlabelled`: `refuted` or `survived`.
@@ -361,6 +367,7 @@ pub fn decision_table(
         table.rows.push(Row {
             mode: item.mode.clone(),
             review_id: item.review_id.clone(),
+            project: item.project.clone(),
             class: item.class,
             unlabelled_kind: item.unlabelled_kind,
             truth: item.truth,
@@ -611,6 +618,42 @@ pub struct Power {
     pub mdd: Option<f64>,
     /// `(z_{.975}+z_{.80})·SE_boot(Δ)`.
     pub mdd_bootstrap: Option<f64>,
+    /// The observed `|Δ|`.
+    pub observed: Option<f64>,
+    /// Whether `|Δ|` exceeds [`Self::mdd`].
+    pub exceeds_mdd: Option<bool>,
+    /// Whether `|Δ|` exceeds [`Self::mdd_bootstrap`].
+    pub exceeds_mdd_bootstrap: Option<bool>,
+}
+
+/// Whether the observed difference `delta` exceeds `mdd` in absolute value
+/// (`None` when either is unknown).
+pub fn exceeds(delta: Option<f64>, mdd: Option<f64>) -> Option<bool> {
+    Some(delta?.abs() > mdd?)
+}
+
+impl Power {
+    fn with_observed(mut self, delta: Option<f64>) -> Self {
+        self.observed = delta.map(f64::abs);
+        self.exceeds_mdd = exceeds(delta, self.mdd);
+        self.exceeds_mdd_bootstrap = exceeds(delta, self.mdd_bootstrap);
+        self
+    }
+}
+
+/// The power of `Δtok`: no closed-form MDD (Connor's formula is for paired
+/// binary outcomes), the bootstrap-SE MDD in tokens per item.
+fn power_tokens(rows: &[&Row], delta: &Estimate) -> Power {
+    let w: Vec<f64> = rows.iter().map(|r| r.weight).collect();
+    Power {
+        n: rows.len(),
+        n_eff: kish_n_eff(&w),
+        discordance: None,
+        mdd: None,
+        mdd_bootstrap: delta.se.map(|se| (Z975 + Z80) * se),
+        ..Power::default()
+    }
+    .with_observed(delta.value)
 }
 
 fn power(rows: &[&Row], delta: &Estimate) -> Power {
@@ -630,7 +673,9 @@ fn power(rows: &[&Row], delta: &Estimate) -> Power {
         discordance: disc,
         mdd: disc.and_then(|p| mdd_paired(n_eff, p)),
         mdd_bootstrap: delta.se.map(|se| (Z975 + Z80) * se),
+        ..Power::default()
     }
+    .with_observed(delta.value)
 }
 
 /// A denominator: raw items and weighted population.
@@ -671,6 +716,8 @@ pub struct Population {
     pub power_fk: Power,
     /// FD power.
     pub power_fd: Power,
+    /// `Δtok` power.
+    pub power_tokens: Power,
     /// Distinct reviews.
     pub reviews: usize,
 }
@@ -697,6 +744,7 @@ fn population(rows: &[&Row], bootstrap: usize, seed: u64, key: &str) -> Populati
         discordant: [discordant(rows), discordant(&d), discordant(&nd)],
         power_fk: power(&nd, &get("deltaFalseKeep")),
         power_fd: power(&d, &get("deltaFalseDrop")),
+        power_tokens: power_tokens(rows, &get("deltaTokens")),
         reviews: rows
             .iter()
             .map(|r| r.review_id.as_str())
@@ -740,6 +788,48 @@ pub struct ModeScore {
     pub per_million_informative: bool,
     /// The side strata.
     pub side: Vec<Side>,
+    /// The headline population per corpus project, over the same rows.
+    pub by_project: BTreeMap<String, ProjectScore>,
+}
+
+/// One project's share of a mode's headline population.
+#[derive(Debug, Clone, Default)]
+pub struct ProjectScore {
+    /// Its rates, power and tokens, as the headline's.
+    pub population: Population,
+    /// Mean tokens per item by class, per arm.
+    pub token_classes: [TokenMeans; 2],
+    /// Whether its `Δtok` interval excludes 0.
+    pub per_million_informative: bool,
+}
+
+/// Mean tokens per item by class, per arm, weighted over `rows`.
+fn token_classes(rows: &[&Row]) -> [TokenMeans; 2] {
+    let sw: f64 = rows.iter().map(|r| r.weight).sum();
+    let class_mean = |a: usize, f: &dyn Fn(&TokenMeans) -> f64| {
+        ratio(
+            rows.iter()
+                .map(|r| r.weight * r.cells[a].tokens.as_ref().map_or(0.0, f))
+                .sum(),
+            sw,
+        )
+        .unwrap_or(0.0)
+    };
+    let classes = |a: usize| TokenMeans {
+        input: class_mean(a, &|t| t.input),
+        output: class_mean(a, &|t| t.output),
+        cache_read: class_mean(a, &|t| t.cache_read),
+        cache_write: class_mean(a, &|t| t.cache_write),
+    };
+    [classes(0), classes(1)]
+}
+
+/// Whether a population's `Δtok` interval excludes 0.
+fn informative(p: &Population) -> bool {
+    p.stats
+        .get("deltaTokens")
+        .and_then(|e| e.ci95)
+        .is_some_and(|(lo, hi)| lo > 0.0 || hi < 0.0)
 }
 
 /// The whole score.
@@ -782,28 +872,24 @@ pub fn score(table: &DecisionTable, bootstrap: usize, seed: u64) -> Score {
         let above: Vec<&Row> = scored.iter().copied().filter(|r| !r.below_floor).collect();
         let headline = population(&scored, bootstrap, seed, m);
         let above_floor = population(&above, bootstrap, seed, &format!("{m}\0at-or-above-floor"));
-        let sw = headline.scored.weighted;
-        let class_mean = |a: usize, f: &dyn Fn(&TokenMeans) -> f64| {
-            ratio(
-                scored
-                    .iter()
-                    .map(|r| r.weight * r.cells[a].tokens.as_ref().map_or(0.0, f))
-                    .sum(),
-                sw,
-            )
-            .unwrap_or(0.0)
-        };
-        let classes = |a: usize| TokenMeans {
-            input: class_mean(a, &|t| t.input),
-            output: class_mean(a, &|t| t.output),
-            cache_read: class_mean(a, &|t| t.cache_read),
-            cache_write: class_mean(a, &|t| t.cache_write),
-        };
-        let informative = headline
-            .stats
-            .get("deltaTokens")
-            .and_then(|e| e.ci95)
-            .is_some_and(|(lo, hi)| lo > 0.0 || hi < 0.0);
+        let mut per_project: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
+        for r in &scored {
+            per_project.entry(r.project.as_str()).or_default().push(r);
+        }
+        let by_project = per_project
+            .into_iter()
+            .map(|(p, rows)| {
+                let population = population(&rows, bootstrap, seed, &format!("{m}\0project\0{p}"));
+                (
+                    p.to_owned(),
+                    ProjectScore {
+                        token_classes: token_classes(&rows),
+                        per_million_informative: informative(&population),
+                        population,
+                    },
+                )
+            })
+            .collect();
         let of_kind = |class: &str, kind: Option<&str>| -> Vec<&Row> {
             complete
                 .iter()
@@ -820,9 +906,10 @@ pub fn score(table: &DecisionTable, bootstrap: usize, seed: u64) -> Score {
                     .iter()
                     .filter(|r| r.headline() && !r.complete())
                     .count(),
-                token_classes: [classes(0), classes(1)],
+                token_classes: token_classes(&scored),
                 calls: table.calls.get(m).copied().unwrap_or_default(),
-                per_million_informative: informative,
+                per_million_informative: informative(&headline),
+                by_project,
                 side: vec![
                     side(&of_kind("wont-fix", None), "wont-fix"),
                     side(
@@ -859,6 +946,7 @@ fn estimate_value(e: &Estimate) -> JsValue {
             }),
         ),
         ("resamples", e.resamples.into()),
+        ("se", num(e.se)),
     ])
 }
 
@@ -873,6 +961,9 @@ fn power_value(p: &Power) -> JsValue {
         ("discordance", num(p.discordance)),
         ("mdd", num(p.mdd)),
         ("mddBootstrap", num(p.mdd_bootstrap)),
+        ("observed", num(p.observed)),
+        ("exceedsMdd", p.exceeds_mdd.into()),
+        ("exceedsMddBootstrap", p.exceeds_mdd_bootstrap.into()),
     ])
 }
 
@@ -888,8 +979,18 @@ fn arm_pair(f: &dyn Fn(usize) -> JsValue) -> JsValue {
     obj([("A", f(0)), ("B", f(1))])
 }
 
-fn population_value(p: &Population) -> JsValue {
+fn population_value(p: &Population, classes: Option<&[TokenMeans; 2]>) -> JsValue {
     let e = |k: &str| estimate_value(&p.stats.get(k).copied().unwrap_or_default());
+    let mut tokens = obj([
+        (
+            "meanPerItem",
+            obj([("A", e("meanTokensA")), ("B", e("meanTokensB"))]),
+        ),
+        ("deltaPerItem", e("deltaTokens")),
+    ]);
+    if let (Some(c), JsValue::Object(t)) = (classes, &mut tokens) {
+        t.insert("meanPerItemByClass", arm_pair(&|a| tokens_value(&c[a])));
+    }
     obj([
         (
             "denominators",
@@ -906,6 +1007,7 @@ fn population_value(p: &Population) -> JsValue {
             obj([
                 ("falseKeep", power_value(&p.power_fk)),
                 ("falseDrop", power_value(&p.power_fd)),
+                ("tokens", power_value(&p.power_tokens)),
             ]),
         ),
         (
@@ -931,6 +1033,16 @@ fn population_value(p: &Population) -> JsValue {
         ),
         ("deltaFalseKeep", e("deltaFalseKeep")),
         ("deltaFalseDrop", e("deltaFalseDrop")),
+        ("tokens", tokens),
+        (
+            "perMillionTokens",
+            obj([
+                ("unit", PER_MILLION_UNIT.into()),
+                ("deltaFalseKeep", e("deltaFalseKeepPerMillion")),
+                ("deltaFalseDrop", e("deltaFalseDropPerMillion")),
+                ("informative", informative(p).into()),
+            ]),
+        ),
     ])
 }
 
@@ -962,8 +1074,17 @@ impl Score {
                             ("complete", s.complete.into()),
                             ("incomplete", s.incomplete.into()),
                             ("scored", s.headline.scored.n.into()),
-                            ("headline", population_value(&s.headline)),
-                            ("atOrAboveFloor", population_value(&s.above_floor)),
+                            ("headline", population_value(&s.headline, None)),
+                            ("atOrAboveFloor", population_value(&s.above_floor, None)),
+                            (
+                                "byProject",
+                                obj(s.by_project.iter().map(|(p, ps)| {
+                                    (
+                                        p.clone(),
+                                        population_value(&ps.population, Some(&ps.token_classes)),
+                                    )
+                                })),
+                            ),
                             (
                                 "calls",
                                 arm_pair(&|a| {
@@ -1080,8 +1201,14 @@ pub fn meta(
             ),
         ])
     });
+    // The sample's own calls at the two arms, not every record the file
+    // holds (other profiles and out-of-sample items share it).
+    let sample: std::collections::BTreeSet<&str> =
+        world.prepared.iter().map(|p| p.item.id.as_str()).collect();
     let ats: Vec<&str> = records
         .iter()
+        .filter(|r| rec_str(r, "id").is_some_and(|id| sample.contains(id)))
+        .filter(|r| world.arms.iter().any(|a| rec_arm_is(r, a)))
         .filter_map(|r| r.get("at").and_then(JsValue::as_str))
         .collect();
     let selection = obj(MODES.iter().map(|m| {
@@ -1099,20 +1226,35 @@ pub fn meta(
                 .sum();
             (*reason, n.into())
         }));
-        let pending = plan
-            .pending
-            .iter()
-            .filter(|c| world.prepared[c.item].item.mode == *m)
-            .count();
+        let in_mode = |calls: &[super::replay::Call]| {
+            calls
+                .iter()
+                .filter(|c| world.prepared[c.item].item.mode == *m)
+                .count()
+        };
+        let pending = in_mode(&plan.pending);
+        let planned = in_mode(&plan.planned);
+        let sample = world.prepared.iter().filter(|p| p.item.mode == *m).count();
         (
             *m,
             obj([
                 ("selected", selected.into()),
+                ("sample", sample.into()),
                 ("skips", skips),
+                ("plannedCalls", planned.into()),
+                ("doneCalls", (planned - pending).into()),
                 ("pendingCalls", pending.into()),
             ]),
         )
     }));
+    let item_cap = world.item_cap.map_or(JsValue::Null, |c| {
+        obj([
+            ("maxItems", c.max_items.into()),
+            ("items", c.items.into()),
+            ("reviews", c.reviews.into()),
+            ("reviewsAvailable", c.reviews_available.into()),
+        ])
+    });
     #[allow(clippy::cast_precision_loss)]
     obj([
         (
@@ -1183,6 +1325,7 @@ pub fn meta(
                 .map(|(k, v)| (k.clone(), JsValue::Number(*v)))),
         ),
         ("belowFloor", JsValue::Number(o.below_floor)),
+        ("itemCap", item_cap),
         ("bootstrap", bootstrap.into()),
         (
             "replayDates",
@@ -1275,6 +1418,80 @@ fn arm_label(doc: &JsValue, a: &str) -> String {
     format!("`{}` at effort `{}`{preset}", g("model"), g("effort"))
 }
 
+fn verdict(v: Option<&JsValue>) -> &'static str {
+    match v.and_then(JsValue::as_bool) {
+        Some(true) => "exceeds",
+        Some(false) => "inside",
+        None => "n/a",
+    }
+}
+
+/// `<against the MDD> / <against the bootstrap-SE MDD>`.
+fn verdicts(power: Option<&JsValue>) -> String {
+    format!(
+        "{} / {}",
+        verdict(power.and_then(|p| p.get("exceedsMdd"))),
+        verdict(power.and_then(|p| p.get("exceedsMddBootstrap")))
+    )
+}
+
+/// `## By project`: per mode, the headline as `all projects`, then each
+/// corpus project with a scored item, over the same columns.
+fn render_by_project(doc: &JsValue, out: &mut String) {
+    out.push_str("\n## By project\n\nThe headline population split by the corpus `project` of each item, beside all projects. A project's intervals and MDDs rest on its own items only.\n");
+    let mdd = |p: Option<&JsValue>| {
+        let m = f(p.and_then(|p| p.get("mdd")));
+        if m.is_some() {
+            pts(m).trim_start_matches('+').to_owned()
+        } else {
+            "not estimable".to_owned()
+        }
+    };
+    for m in MODES {
+        out.push_str(&format!(
+            "\n### {m}\n\n| Project | n (FK; FD) | FK A / B | FD A / B | ΔFK | ΔFD | Mean tokens A / B | Δtok | FK MDD | FD MDD | ΔFK vs MDD | ΔFD vs MDD | Δtok vs bootstrap-SE MDD |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+        ));
+        let mut pops: Vec<(String, &JsValue)> = Vec::new();
+        if let Some(h) = at(doc, &["score", "modes", m, "headline"]) {
+            pops.push(("all projects".to_owned(), h));
+        }
+        if let Some(ps) = at(doc, &["score", "modes", m, "byProject"]).and_then(JsValue::as_object)
+        {
+            for (p, v) in ps.iter() {
+                pops.push((format!("`{p}`"), v));
+            }
+        }
+        for (name, p) in pops {
+            let v = |path: &[&str]| at(p, path);
+            let val = |path: &[&str], fmt: &dyn Fn(Option<f64>) -> String| {
+                fmt(f(v(path).and_then(|e| e.get("value"))))
+            };
+            out.push_str(&format!(
+                "| {name} | {}; {} | {} / {} | {} / {} | {} {} | {} {} | {} / {} | {} {} | {} | {} | {} | {} | {} |\n",
+                count(f(v(&["denominators", "falseKeep", "n"]))),
+                count(f(v(&["denominators", "falseDrop", "n"]))),
+                val(&["falseKeep", "A"], &pct),
+                val(&["falseKeep", "B"], &pct),
+                val(&["falseDrop", "A"], &pct),
+                val(&["falseDrop", "B"], &pct),
+                val(&["deltaFalseKeep"], &pts),
+                ci(v(&["deltaFalseKeep"]), &pts),
+                val(&["deltaFalseDrop"], &pts),
+                ci(v(&["deltaFalseDrop"]), &pts),
+                val(&["tokens", "meanPerItem", "A"], &count),
+                val(&["tokens", "meanPerItem", "B"], &count),
+                val(&["tokens", "deltaPerItem"], &count),
+                ci(v(&["tokens", "deltaPerItem"]), &count),
+                mdd(v(&["power", "falseKeep"])),
+                mdd(v(&["power", "falseDrop"])),
+                verdicts(v(&["power", "falseKeep"])),
+                verdicts(v(&["power", "falseDrop"])),
+                verdict(v(&["power", "tokens", "exceedsMddBootstrap"])),
+            ));
+        }
+    }
+}
+
 /// Renders the Markdown report from the `--format json` value. It reads
 /// aggregates only, so no finding text or id can reach it.
 #[allow(clippy::too_many_lines)]
@@ -1345,7 +1562,7 @@ pub fn render_report(doc: &JsValue) -> String {
         })
         .unwrap_or_default();
     out.push_str(&format!(
-        "- Replicates {}, seed {}, bootstrap resamples {}, below-floor multiplier {}.\n- Replay fractions: {fractions}.\n- Replay calls dated {} to {}.\n\n",
+        "- Replicates {}, seed {}, bootstrap resamples {}, below-floor multiplier {}.\n- Replay fractions: {fractions}.\n- Replay calls dated {} to {}.\n",
         s(&["header", "replicates"]),
         s(&["header", "seed"]),
         s(&["header", "bootstrap"]),
@@ -1353,7 +1570,37 @@ pub fn render_report(doc: &JsValue) -> String {
         s(&["header", "replayDates", "from"]),
         s(&["header", "replayDates", "to"]),
     ));
-    out.push_str("| Mode | Selected | Skipped (context / review commit / checkout) | Calls A done / failed | Calls B done / failed | Complete | Scored | Incomplete | Reviews |\n|---|---|---|---|---|---|---|---|---|\n");
+    match at(doc, &["header", "itemCap"]).filter(|c| !matches!(c, JsValue::Null)) {
+        Some(c) => {
+            let g = |k: &str| f(c.get(k)).unwrap_or(0.0);
+            out.push_str(&format!(
+                "- {}\n",
+                item_cap_line(
+                    g("maxItems"),
+                    g("items"),
+                    g("reviews"),
+                    g("reviewsAvailable")
+                )
+            ));
+        }
+        None => out.push_str("- Item cap: none; every selected item is in the sample.\n"),
+    }
+    let calls = |m: &str, k: &str| f(at(doc, &["header", "selection", m, k])).unwrap_or(0.0);
+    out.push_str(&format!(
+        "- Calls completed {} of {} planned ({}).\n\n",
+        count(Some(MODES.iter().map(|m| calls(m, "doneCalls")).sum())),
+        count(Some(MODES.iter().map(|m| calls(m, "plannedCalls")).sum())),
+        MODES
+            .iter()
+            .map(|m| format!(
+                "{m} {} of {}",
+                count(Some(calls(m, "doneCalls"))),
+                count(Some(calls(m, "plannedCalls")))
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    out.push_str("| Mode | Selected | Sample | Skipped (context / review commit / checkout) | Calls A done / failed | Calls B done / failed | Complete | Scored | Incomplete | Reviews |\n|---|---|---|---|---|---|---|---|---|---|\n");
     for m in MODES {
         let sel = |k: &[&str]| {
             let mut p = vec!["header", "selection", m];
@@ -1366,8 +1613,9 @@ pub fn render_report(doc: &JsValue) -> String {
             count(f(at(doc, &p)))
         };
         out.push_str(&format!(
-            "| {m} | {} | {} / {} / {} | {} / {} | {} / {} | {} | {} | {} | {} |\n",
+            "| {m} | {} | {} | {} / {} / {} | {} / {} | {} / {} | {} | {} | {} | {} |\n",
             sel(&["selected"]),
+            sel(&["sample"]),
             sel(&["skips", "context-unrecoverable"]),
             sel(&["skips", "review-commit-unavailable"]),
             sel(&["skips", "checkout-unavailable"]),
@@ -1419,6 +1667,17 @@ pub fn render_report(doc: &JsValue) -> String {
                 pts(f(p.and_then(|p| p.get("mddBootstrap")))).trim_start_matches('+'),
             ));
         }
+        let p = at(doc, &["score", "modes", m, "headline", "power", "tokens"]);
+        out.push_str(&format!(
+            "| {m} | tokens per item | {} | {} | n/a | n/a (paired binary only) | {} |\n",
+            count(f(p.and_then(|p| p.get("n")))),
+            f(p.and_then(|p| p.get("nEff")))
+                .map_or_else(|| "n/a".to_owned(), |x| format!("{x:.1}")),
+            f(p.and_then(|p| p.get("mddBootstrap"))).map_or_else(
+                || "n/a".to_owned(),
+                |x| format!("{} tokens", count(Some(x)))
+            ),
+        ));
     }
     out.push_str(&format!("\n{COULD_NOT_TELL}\n"));
     // Error rates.
@@ -1439,7 +1698,7 @@ pub fn render_report(doc: &JsValue) -> String {
         "\nPlan-mode `inScope: false`: {PLAN_IN_SCOPE_NOTE}.\n"
     ));
     // Paired.
-    out.push_str("\n## Paired (B − A)\n\n`b`: A refutes and B keeps; `c`: A keeps and B refutes (raw counts).\n\n| Mode | b / c (all) | b / c (defects) | b / c (not defects) | McNemar p (exact) | ΔFK | ΔFD |\n|---|---|---|---|---|---|---|\n");
+    out.push_str("\n## Paired (B − A)\n\n`b`: A refutes and B keeps; `c`: A keeps and B refutes (raw counts).\n\n| Mode | b / c (all) | b / c (defects) | b / c (not defects) | McNemar p (exact) | ΔFK | ΔFD | ΔFK vs MDD | ΔFD vs MDD |\n|---|---|---|---|---|---|---|---|---|\n");
     for m in MODES {
         let d = |k: &str, x: &str| {
             count(f(at(
@@ -1448,7 +1707,7 @@ pub fn render_report(doc: &JsValue) -> String {
             )))
         };
         out.push_str(&format!(
-            "| {m} | {} / {} | {} / {} | {} / {} | {} | {} | {} |\n",
+            "| {m} | {} / {} | {} / {} | {} / {} | {} | {} | {} | {} | {} |\n",
             d("all", "b"),
             d("all", "c"),
             d("defects", "b"),
@@ -1468,8 +1727,17 @@ pub fn render_report(doc: &JsValue) -> String {
                 at(doc, &["score", "modes", m, "headline", "deltaFalseDrop"]),
                 &pts
             ),
+            verdicts(at(
+                doc,
+                &["score", "modes", m, "headline", "power", "falseKeep"]
+            )),
+            verdicts(at(
+                doc,
+                &["score", "modes", m, "headline", "power", "falseDrop"]
+            )),
         ));
     }
+    out.push_str("\nEach verdict compares |Δ| with the MDD, then with the bootstrap-SE MDD: `exceeds` or `inside` (`n/a` when the MDD is not estimable).\n");
     // Tokens.
     out.push_str("\n## Tokens\n\nMean tokens per item over an arm's successful replicates (all four classes), weighted over the scored items.\n\n| Mode | Arm | Mean per item | Input | Output | Cache read | Cache write | Total tokens | Tokens on failed calls |\n|---|---|---|---|---|---|---|---|---|\n");
     for m in MODES {
@@ -1500,12 +1768,15 @@ pub fn render_report(doc: &JsValue) -> String {
     }
     out.push('\n');
     for m in MODES {
+        let p = at(doc, &["score", "modes", m, "headline", "power", "tokens"]);
         out.push_str(&format!(
-            "- {m}: paired Δtok per item (B − A) {}.\n",
+            "- {m}: paired Δtok per item (B − A) {}; bootstrap-SE MDD {}: {}.\n",
             est(
                 at(doc, &["score", "modes", m, "tokens", "deltaPerItem"]),
                 &count
-            )
+            ),
+            count(f(p.and_then(|p| p.get("mddBootstrap")))),
+            verdict(p.and_then(|p| p.get("exceedsMddBootstrap"))),
         ));
     }
     // Per million.
@@ -1539,6 +1810,7 @@ pub fn render_report(doc: &JsValue) -> String {
             if informative { "" } else { NOT_INFORMATIVE },
         ));
     }
+    render_by_project(doc, &mut out);
     // Breakdowns.
     out.push_str("\n## Breakdowns\n\n### At or above the finder-confidence floor\n\nThe items whose refuter decision changes production survival.\n\n| Mode | Arm | False-keep | False-drop | Denominators (FK; FD) |\n|---|---|---|---|---|\n");
     for m in MODES {
@@ -1651,6 +1923,7 @@ mod tests {
         Row {
             mode: "code".to_owned(),
             review_id: review.to_owned(),
+            project: "p1".to_owned(),
             class: if truth { "addressed" } else { "refuted" },
             unlabelled_kind: None,
             truth: Some(truth),
@@ -1898,12 +2171,72 @@ mod tests {
     }
 
     #[test]
+    fn exceeds_compares_the_absolute_difference_with_the_mdd() {
+        assert_eq!(exceeds(Some(-0.2), Some(0.1)), Some(true));
+        assert_eq!(exceeds(Some(0.05), Some(0.1)), Some(false));
+        assert_eq!(exceeds(None, Some(0.1)), None);
+        assert_eq!(exceeds(Some(0.2), None), None);
+    }
+
+    #[test]
+    fn project_strata_score_each_project_s_rows_alone() {
+        let in_project = |p: &str, r: Row| Row {
+            project: p.to_owned(),
+            ..r
+        };
+        let rows = vec![
+            // p1: 2 defects (B refutes one), 1 not-defect (A keeps, B refutes);
+            // Δtok 100 on each of 3 items.
+            in_project("p1", row("a", true, 1.0, false, true, 100.0, 200.0)),
+            in_project("p1", row("a", true, 1.0, false, false, 100.0, 200.0)),
+            in_project("p1", row("b", false, 1.0, false, true, 100.0, 200.0)),
+            // p2: 1 defect (A refutes), 2 not-defects (both kept by both);
+            // Δtok -50 on each of 3 items.
+            in_project("p2", row("c", true, 1.0, true, false, 100.0, 50.0)),
+            in_project("p2", row("c", false, 1.0, false, false, 100.0, 50.0)),
+            in_project("p2", row("d", false, 1.0, false, false, 100.0, 50.0)),
+        ];
+        let headline_only = score(&table(rows.clone()), 200, 0);
+        let s = score(&table(rows), 200, 0);
+        let m = &s.modes["code"];
+        let p1 = &m.by_project["p1"].population;
+        let p2 = &m.by_project["p2"].population;
+        let v = |p: &Population, k: &str| p.stats[k].value;
+        assert!(close(v(p1, "deltaFalseDrop"), 0.5));
+        assert!(close(v(p1, "deltaFalseKeep"), -1.0));
+        assert!(close(v(p1, "deltaTokens"), 100.0));
+        assert!(close(v(p2, "deltaFalseDrop"), -1.0));
+        assert!(close(v(p2, "deltaFalseKeep"), 0.0));
+        assert!(close(v(p2, "deltaTokens"), -50.0));
+        assert!(close(
+            m.by_project["p1"].token_classes[1].input.into(),
+            200.0
+        ));
+        assert_eq!(p1.defects.n + p2.defects.n, m.headline.defects.n);
+        assert_eq!(
+            p1.not_defects.n + p2.not_defects.n,
+            m.headline.not_defects.n
+        );
+        assert_eq!(p1.scored.n + p2.scored.n, m.headline.scored.n);
+        assert_eq!(m.by_project.len(), 2);
+        // The headline is the same with or without the strata.
+        for k in STATS {
+            assert_eq!(
+                m.headline.stats[k], headline_only.modes["code"].headline.stats[k],
+                "{k}"
+            );
+        }
+        assert!(close(v(&m.headline, "deltaTokens"), 25.0));
+    }
+
+    #[test]
     fn majority_failures_and_flips() {
         let item = ReplayItem {
             index: 0,
             id: "i".to_owned(),
             mode: "plan".to_owned(),
             review_id: "r".to_owned(),
+            project: "demo".to_owned(),
             class: "addressed",
             unlabelled_kind: None,
             truth: Some(true),

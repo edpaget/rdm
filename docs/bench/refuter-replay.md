@@ -90,13 +90,33 @@ have a decision.
   joint.
 - Power: for FK and FD, the Kish effective size of the denominator, the observed
   discordance, and the minimum detectable difference at 80% power and two-sided
-  α = 0.05 (Connor's paired formula), with a cluster-aware figure beside it. The
-  report states it before any rate: a difference inside the MDD whose interval
+  α = 0.05 (Connor's paired formula), with a cluster-aware figure beside it,
+  `(z.975 + z.80) · SE_boot(Δ)`. Δtok has only the cluster-aware figure, in
+  tokens per item (Connor's formula is for paired binary outcomes). The report
+  states power before any rate: a difference inside the MDD whose interval
   includes 0 reads as could-not-tell, not as no difference.
+- MDD verdicts: the Paired table's `ΔFK vs MDD` and `ΔFD vs MDD` columns, and
+  the Tokens section's Δtok line, say whether the observed |Δ| `exceeds` its MDD
+  or is `inside` it, first against the MDD, then against the bootstrap-SE MDD
+  (`n/a` when the MDD is not estimable). The JSON carries `observed`,
+  `exceedsMdd` and `exceedsMddBootstrap` under each `power` entry, and every
+  estimate's bootstrap `se`.
+- The replay dates in the header span only the sample's own calls at the two
+  arms, not every record the file holds (other profiles and out-of-cap items
+  share it).
 
 The report breaks the rates down for the items at or above the finder floor,
 where the refuter's decision changes what survives in production, and gives the
 side strata's keep rates.
+
+**By project.** The `## By project` section gives, per mode, the headline as an
+`all projects` row and then one row per corpus `project` with a scored item:
+n (FK; FD), each arm's FK and FD, ΔFK and ΔFD with intervals, mean tokens per
+arm, Δtok with its interval, the FK and FD MDDs and the MDD verdicts. A
+project's figures rest on its own items alone (its own bootstrap over its own
+reviews), so a small project's MDD is large or not estimable. The projects come
+from the corpus; none is named in the tool. The JSON carries them under
+`score.modes.<mode>.byProject.<project>`, in the same shape as `headline`.
 
 ## Isolation
 
@@ -129,6 +149,38 @@ corpus is refused.
 - `--max-consecutive-failures K` (default 8) stops a run after K failed calls in
   a row (a usage limit fails every call) with exit 3. Re-running the same
   command resumes.
+
+**Capping the sample: `--max-items N`.** Without a cap, the sample is every
+selected item, and a run stopped part-way leaves the rest of the selection
+`incomplete` in the report. `--max-items N` instead fixes the sample to a
+prefix of the replay order: whole reviews, in the seeded review order, taken
+until the sample first holds at least N prepared items. A review is never split,
+so the bootstrap clusters stay whole and the sample overshoots N by less than
+one review. The cap applies identically to a run, `--dry-run` and `--report`,
+so pass it to all three.
+
+- The cap is nested: raising it only appends reviews, so every finished call is
+  reused and later chunks extend the same sample.
+- Each review enters the prefix with the same probability whatever its
+  classes, so the weights keep their `1 / (πlabel · πreplay)` form; their
+  common scale cancels in every ratio and in Kish's effective size.
+- Inside the capped sample, `--max-calls` is only the budget of one invocation.
+  Re-run until `--dry-run` shows `pending 0`; failed calls are re-dispatched
+  first. An interim `--report` excludes the boundary items that lack a decision
+  in either arm and counts them `incomplete`.
+- The dry run and the report's header name the cap: "Item cap: N requested; K
+  items in R of M reviews in replay order." The report adds "Calls completed X
+  of Y planned", in total and per mode, and a `Sample` column beside
+  `Selected`.
+
+**Pin `--rdm-bin` and `--review-lib` for a whole sweep.** Every pinned `show`
+command embeds the `--rdm-bin` path, and the prompt comes from `--review-lib`
+(default: the build checkout's `.claude/workflows/lib/review.mjs`). If either
+changes between invocations, every earlier call is `superseded`. For a sweep
+spanning several usage windows, copy both once to fixed paths (for example
+`~/rdm-bench/pinned/rdm` and `~/rdm-bench/pinned/review.mjs`; `review.mjs` has
+no imports, so one file is enough), pass those paths to every invocation, and
+check that the dry run's `superseded` count stays 0.
 
 ## Running it
 
