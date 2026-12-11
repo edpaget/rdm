@@ -59,6 +59,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use rdm_core::model::ReviewTarget;
 use serde_json::Value;
 
 use super::miner::{
@@ -287,64 +288,32 @@ fn repo_relative<'a>(path: &'a str, roots: &[&str]) -> &'a str {
         .unwrap_or(path)
 }
 
-/// A reviewed rdm document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DocumentRef {
-    /// `plan/<slug>`.
-    Plan(String),
-    /// `roadmap/<slug>`.
-    Roadmap(String),
-    /// `task/<slug>`.
-    Task(String),
-    /// `phase/<roadmap>/<stem>`.
-    Phase {
-        /// The roadmap slug.
-        roadmap: String,
-        /// The phase stem.
-        stem: String,
-    },
-}
-
-impl DocumentRef {
-    /// The ref as rdm spells it.
-    pub fn as_ref_string(&self) -> String {
-        match self {
-            Self::Plan(s) => format!("plan/{s}"),
-            Self::Roadmap(s) => format!("roadmap/{s}"),
-            Self::Task(s) => format!("task/{s}"),
-            Self::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
+/// The `rdm … show` arguments naming a document target (without
+/// `--at`/`--format`); `None` for a `change/…` target, which names no
+/// plan-repo document.
+fn show_args(doc: &ReviewTarget) -> Option<Vec<&str>> {
+    match doc {
+        ReviewTarget::Plan { slug } => Some(vec!["plan", "show", slug]),
+        ReviewTarget::Roadmap { roadmap } => Some(vec!["roadmap", "show", roadmap]),
+        ReviewTarget::Task { slug } => Some(vec!["task", "show", slug]),
+        ReviewTarget::Phase { roadmap, stem } => {
+            Some(vec!["phase", "show", stem, "--roadmap", roadmap])
         }
-    }
-
-    /// The `rdm … show` arguments naming it (without `--at`/`--format`).
-    fn show_args(&self) -> Vec<&str> {
-        match self {
-            Self::Plan(s) => vec!["plan", "show", s],
-            Self::Roadmap(s) => vec!["roadmap", "show", s],
-            Self::Task(s) => vec!["task", "show", s],
-            Self::Phase { roadmap, stem } => vec!["phase", "show", stem, "--roadmap", roadmap],
-        }
+        ReviewTarget::Change { .. } => None,
     }
 }
 
-/// Parses the first whitespace-delimited token of a refuter target as a
-/// document ref; anything else (`change/…`, free text) is `None`.
-pub fn parse_document_ref(target: &str) -> Option<DocumentRef> {
-    let token = target.split_whitespace().next()?;
-    let parts: Vec<&str> = token.split('/').collect();
-    if parts.iter().any(|p| p.is_empty()) {
-        return None;
-    }
-    match parts.as_slice() {
-        ["plan", s] => Some(DocumentRef::Plan((*s).to_owned())),
-        ["roadmap", s] => Some(DocumentRef::Roadmap((*s).to_owned())),
-        ["task", s] => Some(DocumentRef::Task((*s).to_owned())),
-        ["phase", r, stem] => Some(DocumentRef::Phase {
-            roadmap: (*r).to_owned(),
-            stem: (*stem).to_owned(),
-        }),
-        _ => None,
-    }
+/// Parses the first whitespace-delimited token of a refuter target with
+/// rdm-core's item-reference grammar, keeping only the document kinds (a
+/// plan, roadmap, task or phase); anything else (`change/…`, free text) is
+/// `None`.
+pub fn parse_document_ref(target: &str) -> Option<ReviewTarget> {
+    let doc = target
+        .split_whitespace()
+        .next()?
+        .parse::<ReviewTarget>()
+        .ok()?;
+    show_args(&doc).is_some().then_some(doc)
 }
 
 fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
@@ -594,12 +563,14 @@ impl<'o> Lookups<'o> {
     fn document(
         &mut self,
         project: &str,
-        doc: &DocumentRef,
+        doc: &ReviewTarget,
         commit: &str,
     ) -> Result<Option<String>, String> {
-        let key = (project.to_owned(), doc.as_ref_string(), commit.to_owned());
+        let key = (project.to_owned(), doc.label(), commit.to_owned());
         if !self.documents.contains_key(&key) {
-            let mut args = doc.show_args();
+            let Some(mut args) = show_args(doc) else {
+                return Ok(None);
+            };
             args.extend(["--at", commit, "--format", "json"]);
             let shown = rdm_json(&self.opts.rdm_bin, project, &args)?;
             let body = shown.and_then(|v| v.get("body")?.as_str().map(str::to_owned));
@@ -740,7 +711,7 @@ fn plan_fields(
     let Some(doc) = rec.target.as_deref().and_then(parse_document_ref) else {
         return Ok(Err("no-document-ref"));
     };
-    let doc_ref = doc.as_ref_string();
+    let doc_ref = doc.label();
     let Some(candidates) = lookups.reviews(project, &doc_ref)? else {
         return Ok(Err("review-unavailable"));
     };
@@ -1206,26 +1177,32 @@ mod tests {
     fn parse_document_ref_accepts_the_four_document_kinds_only() {
         assert_eq!(
             parse_document_ref("plan/p-1\n  VERIFY THE PINNED CHECKOUT"),
-            Some(DocumentRef::Plan("p-1".to_owned()))
+            Some(ReviewTarget::Plan {
+                slug: "p-1".to_owned()
+            })
         );
         assert_eq!(
             parse_document_ref("roadmap/r"),
-            Some(DocumentRef::Roadmap("r".to_owned()))
+            Some(ReviewTarget::Roadmap {
+                roadmap: "r".to_owned()
+            })
         );
         assert_eq!(
             parse_document_ref("task/t extra"),
-            Some(DocumentRef::Task("t".to_owned()))
+            Some(ReviewTarget::Task {
+                slug: "t".to_owned()
+            })
         );
         let phase = parse_document_ref("phase/r/phase-1-x");
         assert_eq!(
             phase,
-            Some(DocumentRef::Phase {
+            Some(ReviewTarget::Phase {
                 roadmap: "r".to_owned(),
                 stem: "phase-1-x".to_owned()
             })
         );
         assert_eq!(
-            phase.map(|p| p.as_ref_string()).as_deref(),
+            phase.map(|p| p.label()).as_deref(),
             Some("phase/r/phase-1-x")
         );
         for bad in [

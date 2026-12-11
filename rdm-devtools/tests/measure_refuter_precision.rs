@@ -197,11 +197,20 @@ fn doc_review(id: &str, on: &str, commit: Option<&str>, comments: Vec<Value>) ->
 /// One project's scenario: `review list` per ref, `review show` for every
 /// listed review, and documents keyed `<ref>@<commit>`.
 fn project(lists: &[(String, Vec<Value>)], documents: Value) -> Value {
+    project_hiding(lists, documents, &[])
+}
+
+/// [`project`], except `review show` fails for the `unshowable` review ids
+/// although `review list` still lists them.
+fn project_hiding(lists: &[(String, Vec<Value>)], documents: Value, unshowable: &[&str]) -> Value {
     let mut show = serde_json::Map::new();
     let mut list = serde_json::Map::new();
     for (on, reviews) in lists {
         for r in reviews {
-            show.insert(r["id"].as_str().expect("review id").to_owned(), r.clone());
+            let id = r["id"].as_str().expect("review id");
+            if !unshowable.contains(&id) {
+                show.insert(id.to_owned(), r.clone());
+            }
         }
         list.insert(on.clone(), json!(reviews));
     }
@@ -1133,6 +1142,12 @@ type ExtraLists<'a> = &'a dyn Fn(&Repo) -> Vec<(String, Vec<Value>)>;
 /// review pinned to the alpha repo's (base, head) carrying `comments`, plus
 /// `extra` lists; `beta` knows one review on the same pin, with no comments.
 fn gen_env_with(comments: Vec<Value>, extra: ExtraLists<'_>) -> Env {
+    gen_env_hiding(comments, extra, &[])
+}
+
+/// [`gen_env_with`], with `alpha`'s `review show` failing for the
+/// `unshowable` review ids.
+fn gen_env_hiding(comments: Vec<Value>, extra: ExtraLists<'_>, unshowable: &[&str]) -> Env {
     let tmp = tempfile::tempdir().expect("tempdir");
     let alpha = make_repo(tmp.path(), "repo", "line");
     let beta = make_repo(tmp.path(), "repo-b", "beta");
@@ -1144,7 +1159,7 @@ fn gen_env_with(comments: Vec<Value>, extra: ExtraLists<'_>) -> Env {
     let (rdm, record) = fake_rdm(
         tmp.path(),
         json!({
-            "alpha": project(&lists, json!({})),
+            "alpha": project_hiding(&lists, json!({}), unshowable),
             "beta": project(
                 &[(
                     format!("change/{}", alpha.head),
@@ -1492,6 +1507,46 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
     assert_eq!(finding_ids(&items), ["f-open"]);
     assert_eq!(items[0]["disposition"], json!({"status": "open"}));
     assert_eq!(header["counts"]["totals"]["byDisposition"]["open"], 1);
+}
+
+#[test]
+fn survived_finding_whose_review_cannot_be_shown_skips_as_review_unavailable() {
+    // `review list` finds the review for the pin, but `review show` fails.
+    let env = gen_env_hiding(
+        vec![comment(1, "addressed", Some(APPLIED), "f-survived")],
+        &|_| Vec::new(),
+        &[REVIEW_ID],
+    );
+    let at = |id: &str| finding(id, json!({"path": "src/lib.rs", "start_line": 1}));
+    write_run(
+        &env.archive,
+        "wf_hidden01",
+        &env.code_args(),
+        &env.pinned_result(&env.alpha.base),
+        T1,
+        &[
+            code_agent("a-survived", &at("f-survived"), false),
+            code_agent("a-refuted", &at("f-refuted"), true),
+        ],
+    );
+
+    let (header, items) = env.mine(&[]);
+    let code = group(&header, Some("alpha"), Some("code"));
+    assert_eq!(code["refuteRecords"], 2);
+    assert_eq!(code["skips"], json!({"review-unavailable": 1}));
+    assert_accounting(&header);
+    assert_eq!(
+        finding_ids(&items),
+        ["f-refuted"],
+        "the survived finding yields no item; the refuted one needs no review show"
+    );
+    assert_eq!(items[0]["disposition"], Value::Null);
+    assert!(
+        env.calls()
+            .iter()
+            .any(|argv| argv.windows(2).any(|w| w[0] == "show" && w[1] == REVIEW_ID)),
+        "the miner asked `rdm review show` for the listed review"
+    );
 }
 
 #[test]
