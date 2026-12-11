@@ -197,9 +197,9 @@ pub trait SourceRepo {
     /// operator-facing message.
     ///
     /// `None` when the implementation has no filesystem identity to name (an
-    /// in-memory double). Core needs this so
-    /// [`crate::error::Error::ChangeHeadNotInSource`] can name the checkout
-    /// it consulted without the CLI re-composing the message.
+    /// in-memory implementation). A label, not a read: it lets an error about
+    /// a missing revision name the checkout that was consulted without the
+    /// caller re-composing the message.
     fn location(&self) -> Option<String> {
         None
     }
@@ -421,10 +421,9 @@ impl MemorySourceRepo {
     /// Seeds what [`SourceRepo::location`] reports.
     ///
     /// Defaults to `None` (an in-memory repository has no filesystem
-    /// identity), so a test that wants to see
-    /// [`crate::error::Error::ChangeHeadNotInSource`]'s *named*-location
-    /// rendering opts in explicitly and a test that wants the degraded
-    /// rendering simply leaves it alone.
+    /// identity), so a test that wants an error's *named*-location rendering
+    /// opts in explicitly and a test that wants the degraded rendering simply
+    /// leaves it alone.
     #[must_use]
     pub fn with_location(mut self, location: &str) -> Self {
         self.location = Some(location.to_string());
@@ -436,9 +435,9 @@ impl MemorySourceRepo {
     /// not contain the commit does.
     ///
     /// A rev with no [`Self::with_rev`] seed is already `RevMissing`; this
-    /// exists for the harder shape the tri-state branches need — a review
-    /// whose head has seeded *content* (so a test can assert that the content
-    /// is deliberately not reached) while the lookup reports the commit as
+    /// exists for the harder shape the tri-state branches need — a revision
+    /// with seeded *content* (so a test can assert that the content is
+    /// deliberately not reached) while the read reports the commit as
     /// absent. Without it, "the checkout does not have this commit" and
     /// "nothing is seeded at all" are indistinguishable.
     ///
