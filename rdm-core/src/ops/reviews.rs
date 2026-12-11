@@ -753,7 +753,8 @@ pub fn anchor_refusal_reason(err: &Error) -> Option<AnchorState> {
 /// `path` is set on a non-change review, the anchor refusal itself under
 /// [`OnAnchorFailure::Refuse`], any non-refusal error from derivation
 /// (usage errors such as [`Error::ChangeQuoteNeedsPath`], a source
-/// repository that cannot be queried, a document that cannot be loaded), or
+/// repository that cannot be queried, [`Error::Git`] for a change-review
+/// file whose content is not valid UTF-8, a document that cannot be loaded), or
 /// anything [`add_comment`] returns.
 pub fn add_comment_with_anchor<S: SourceRepo>(
     store: &mut impl VersionedStore,

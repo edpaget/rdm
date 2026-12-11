@@ -569,7 +569,9 @@ pub fn resolve_follow_up_target(
 /// [`Error::ChangePathNotLinkable`] when `path` contains `@` or `#`
 /// (reserved by the `rdm:src/` permalink grammar — see
 /// [`normalize_source_path`]), [`Error::ChangePathNotAFile`] when `path` names a directory or a
-/// submodule at `head` rather than a regular file, anything
+/// submodule at `head` rather than a regular file, [`Error::Git`] when `path`
+/// at `head` is a file whose content is not valid UTF-8 (a binary file cannot
+/// be quoted), anything
 /// [`derive_file_quote`] returns (quote not found, ambiguous, occurrence out
 /// of range, outside every touched hunk), or whatever error the
 /// [`SourceRepo`] reports when it cannot be queried.
