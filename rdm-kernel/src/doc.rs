@@ -128,7 +128,7 @@ impl Doc {
     /// an anchor only a removed entry defined is marked so that
     /// [`render`](Self::render) refuses it rather than write an alias to
     /// nothing.
-    pub fn set_entry(&mut self, key: &str, entry: Option<Entry>) {
+    pub(crate) fn set_entry(&mut self, key: &str, entry: Option<Entry>) {
         debug_assert!(entry.as_ref().is_none_or(|entry| entry.key() == key));
         let mut entry = entry;
         let mut entries = Vec::with_capacity(self.entries.len() + 1);
