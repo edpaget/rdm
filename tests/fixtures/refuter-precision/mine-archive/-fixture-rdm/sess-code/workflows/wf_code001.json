@@ -10,7 +10,7 @@
     "verifyModel": "opus",
     "verifyEffort": "high",
     "rdmBin": "{{RDM_BIN}}",
-    "project": "rdm"
+    "project": "alpha"
   },
   "result": {
     "outcome": "rework",

@@ -1,42 +1,71 @@
 //! `rdm-measure mine-refuter-corpus --corpus precision`: the refuter-precision
 //! corpus miner, driven as a real child process over the checked-in
-//! `tests/fixtures/refuter-precision/mine-archive` (placeholders substituted
-//! into a temp copy), a temp git repository standing in for this checkout,
-//! and the `rdm-devtools-fixture` fake `rdm` answering `review list` /
-//! `review show` from a scenario file. Also checks the committed
-//! `tests/fixtures/refuter-precision/corpus.jsonl` artifact.
+//! two-project `tests/fixtures/refuter-precision/mine-archive` (placeholders
+//! substituted into a temp copy) and over archives generated case by case,
+//! with temporary git repositories standing in for each project's checkout
+//! and the `rdm-devtools-fixture` fake `rdm` answering review and document
+//! reads per project from a scenario file. Nothing here reads a mined corpus.
 
 mod measure_support;
 
 use std::collections::BTreeSet;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-use measure_support::{fails, fixture, measure_bin, ok, repo_root};
+use measure_support::{fails, fixture, measure_bin, ok, repo_root, stderr};
 use rdm_devtools::measure::jsjson::JsValue;
+use rdm_devtools::measure::sidecar::slugify;
 use serde_json::{Value, json};
 
 const REVIEW_ID: &str = "2026-12-10-1100-aaaa";
 const DECOY_REVIEW_ID: &str = "2026-12-10-1100-bbbb";
+const PLAN_REVIEW_ID: &str = "2026-12-10-1200-cccc";
+const PHASE_REVIEW_ID: &str = "2026-12-10-1200-dddd";
+const BETA_REVIEW_ID: &str = "2026-12-10-1100-eeee";
 const APPLIED: &str = "1111111111111111111111111111111111111111";
-/// The checked-in fixture archive's project slug. Neutral rather than a real
-/// home-directory slug, so it is passed explicitly as `--project-slug`; the
-/// sibling `-fixture-other` slug is the foreign project it must exclude.
-const FIXTURE_SLUG: &str = "-fixture-rdm";
+const PLAN_COMMIT: &str = "2222222222222222222222222222222222222222";
+const PHASE_COMMIT: &str = "3333333333333333333333333333333333333333";
+const PLAN_BODY: &str = "# Plan: demo\n\nStep one.\n";
+const PHASE_BODY: &str = "# Phase 1: demo\n\nDo it.\n";
 
-const ITEM_KEYS: [&str; 8] = [
+const CODE_KEYS: [&str; 14] = [
+    "id",
+    "project",
+    "mode",
     "reviewId",
-    "base",
-    "head",
     "refuter",
+    "dim",
+    "target",
     "finding",
-    "excerpt",
     "verdict",
     "disposition",
+    "repository",
+    "base",
+    "head",
+    "excerpt",
+];
+const PLAN_KEYS: [&str; 12] = [
+    "id",
+    "project",
+    "mode",
+    "reviewId",
+    "refuter",
+    "dim",
+    "target",
+    "finding",
+    "verdict",
+    "disposition",
+    "document",
+    "source",
 ];
 
 fn s(p: &Path) -> &str {
     p.to_str().expect("utf-8 path")
+}
+
+fn strings(v: &[&str]) -> Vec<String> {
+    v.iter().map(|a| (*a).to_owned()).collect()
 }
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -82,19 +111,15 @@ fn copy_substituted(from: &Path, to: &Path, subs: &[(&str, &str)]) {
     }
 }
 
-/// One isolated mining environment.
-struct Env {
-    tmp: tempfile::TempDir,
-    archive: PathBuf,
-    repo: PathBuf,
+/// A temp git repository pinned at (base, head).
+struct Repo {
+    path: PathBuf,
     base: String,
     head: String,
-    rdm: PathBuf,
-    record: PathBuf,
 }
 
-fn lib_rs() -> String {
-    (1..=30).map(|i| format!("line {i}\n")).collect()
+fn lib_rs(prefix: &str) -> String {
+    (1..=30).map(|i| format!("{prefix} {i}\n")).collect()
 }
 
 fn x_rs() -> String {
@@ -109,6 +134,27 @@ fn x_rs() -> String {
         .collect()
 }
 
+/// A repository `<tmp>/<name>` with a base commit and a head commit adding
+/// `src/lib.rs` (lines `<prefix> <n>`) and `rdm-core/x.rs`; the working tree
+/// then moves on, so the miner must read the pinned head.
+fn make_repo(tmp: &Path, name: &str, prefix: &str) -> Repo {
+    let path = tmp.join(name);
+    std::fs::create_dir_all(path.join("src")).expect("mkdir repo");
+    std::fs::create_dir_all(path.join("rdm-core")).expect("mkdir");
+    git(&path, &["init", "-q"]);
+    std::fs::write(path.join("README"), "base\n").expect("write");
+    git(&path, &["add", "README"]);
+    git(&path, &["commit", "-q", "-m", "base"]);
+    let base = git(&path, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("src/lib.rs"), lib_rs(prefix)).expect("write");
+    std::fs::write(path.join("rdm-core/x.rs"), x_rs()).expect("write");
+    git(&path, &["add", "src/lib.rs", "rdm-core/x.rs"]);
+    git(&path, &["commit", "-q", "-m", "head"]);
+    let head = git(&path, &["rev-parse", "HEAD"]);
+    std::fs::write(path.join("src/lib.rs"), "rewritten\n").expect("write");
+    Repo { path, base, head }
+}
+
 fn comment(id: u64, status: &str, applied: Option<&str>, finding_id: &str) -> Value {
     json!({
         "id": id,
@@ -119,7 +165,7 @@ fn comment(id: u64, status: &str, applied: Option<&str>, finding_id: &str) -> Va
     })
 }
 
-fn review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
+fn code_review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
     json!({
         "id": id,
         "author": "fixture",
@@ -127,119 +173,157 @@ fn review(id: &str, base: &str, head: &str, comments: Vec<Value>) -> Value {
         "state": "addressed",
         "verdict": "request-changes",
         "created": "2026-12-10T11:00:00.000000Z",
+        "created_commit": "4444444444444444444444444444444444444444",
         "comments": comments,
     })
 }
 
-/// A temp git repository with a base commit and a head commit adding
-/// `src/lib.rs` and `rdm-core/x.rs`; the working tree then moves on.
-fn make_repo(tmp: &Path) -> (PathBuf, String, String) {
-    let repo = tmp.join("repo");
-    std::fs::create_dir_all(&repo).expect("mkdir repo");
-    git(&repo, &["init", "-q"]);
-    std::fs::write(repo.join("README"), "base\n").expect("write");
-    git(&repo, &["add", "README"]);
-    git(&repo, &["commit", "-q", "-m", "base"]);
-    let base = git(&repo, &["rev-parse", "HEAD"]);
-    std::fs::create_dir_all(repo.join("src")).expect("mkdir");
-    std::fs::create_dir_all(repo.join("rdm-core")).expect("mkdir");
-    std::fs::write(repo.join("src/lib.rs"), lib_rs()).expect("write");
-    std::fs::write(repo.join("rdm-core/x.rs"), x_rs()).expect("write");
-    git(&repo, &["add", "src/lib.rs", "rdm-core/x.rs"]);
-    git(&repo, &["commit", "-q", "-m", "head"]);
-    let head = git(&repo, &["rev-parse", "HEAD"]);
-    // The working tree moves on after the review: the miner must read the
-    // pinned head, not the checkout.
-    std::fs::write(repo.join("src/lib.rs"), "rewritten\n").expect("write");
-    (repo, base, head)
+fn doc_review(id: &str, on: &str, commit: Option<&str>, comments: Vec<Value>) -> Value {
+    let mut r = json!({
+        "id": id,
+        "author": "fixture",
+        "target": {"kind": on.split('/').next(), "ref": on},
+        "state": "addressed",
+        "verdict": "request-changes",
+        "created": "2026-12-10T12:00:00.000000Z",
+        "comments": comments,
+    });
+    if let Some(c) = commit {
+        r["created_commit"] = json!(c);
+    }
+    r
 }
 
-/// The fake `rdm` and its call-record path, answering `review list` for
-/// `change/<head>` with `reviews` and `review show` with each of them.
-fn fake_rdm(tmp: &Path, head: &str, reviews: &[Value]) -> (PathBuf, PathBuf) {
+/// One project's scenario: `review list` per ref, `review show` for every
+/// listed review, and documents keyed `<ref>@<commit>`.
+fn project(lists: &[(String, Vec<Value>)], documents: Value) -> Value {
+    let mut show = serde_json::Map::new();
+    let mut list = serde_json::Map::new();
+    for (on, reviews) in lists {
+        for r in reviews {
+            show.insert(r["id"].as_str().expect("review id").to_owned(), r.clone());
+        }
+        list.insert(on.clone(), json!(reviews));
+    }
+    json!({"reviewList": list, "reviewShow": show, "documents": documents})
+}
+
+/// The fake `rdm` and its call-record path.
+fn fake_rdm(tmp: &Path, projects: Value) -> (PathBuf, PathBuf) {
     let bin_dir = tmp.join("bin");
     std::fs::create_dir_all(&bin_dir).expect("mkdir bin");
     let rdm = bin_dir.join("rdm");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_rdm-devtools-fixture"), &rdm).expect("symlink");
     let record = tmp.join("rdm-calls.jsonl");
-    let show: serde_json::Map<String, Value> = reviews
-        .iter()
-        .map(|r| (r["id"].as_str().expect("review id").to_owned(), r.clone()))
-        .collect();
-    let scenario = json!({
-        "record": s(&record),
-        "reviewList": { format!("change/{head}"): reviews },
-        "reviewShow": show,
-    });
+    let scenario = json!({"record": s(&record), "projects": projects});
     std::fs::write(bin_dir.join("rdm.scenario.json"), scenario.to_string()).expect("scenario");
     (rdm, record)
 }
 
+/// One isolated mining environment.
+struct Env {
+    tmp: tempfile::TempDir,
+    archive: PathBuf,
+    alpha: Repo,
+    beta: Repo,
+    rdm: PathBuf,
+    record: PathBuf,
+}
+
+/// The checked-in two-project archive: `alpha` (code run + implementation
+/// plan run) and `beta` (code run + roadmap-scope plan run).
 fn setup() -> Env {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (repo, base, head) = make_repo(tmp.path());
-    let main = review(
+    let alpha = make_repo(tmp.path(), "repo", "line");
+    let beta = make_repo(tmp.path(), "repo-beta", "beta");
+    let main = code_review(
         REVIEW_ID,
-        &base,
-        &head,
+        &alpha.base,
+        &alpha.head,
         vec![
             comment(1, "addressed", Some(APPLIED), "f-addressed"),
             comment(2, "wont-fix", None, "f-wontfix"),
             comment(3, "addressed", Some(APPLIED), "f-other"),
         ],
     );
-    let decoy = review(DECOY_REVIEW_ID, &"0".repeat(40), &head, vec![]);
-    let (rdm, record) = fake_rdm(tmp.path(), &head, &[main, decoy]);
-
+    let decoy = code_review(DECOY_REVIEW_ID, &"0".repeat(40), &alpha.head, vec![]);
+    let plan = doc_review(
+        PLAN_REVIEW_ID,
+        "plan/demo-plan",
+        Some(PLAN_COMMIT),
+        vec![
+            comment(1, "addressed", Some(APPLIED), "p-0"),
+            comment(2, "open", None, "p-1"),
+        ],
+    );
+    let beta_code = code_review(
+        BETA_REVIEW_ID,
+        &beta.base,
+        &beta.head,
+        vec![comment(1, "addressed", Some(APPLIED), "f-foreign")],
+    );
+    let phase = doc_review(
+        PHASE_REVIEW_ID,
+        "phase/demo-roadmap/phase-1-demo",
+        Some(PHASE_COMMIT),
+        vec![comment(1, "wont-fix", None, "ph-0")],
+    );
+    let (rdm, record) = fake_rdm(
+        tmp.path(),
+        json!({
+            "alpha": project(
+                &[
+                    (format!("change/{}", alpha.head), vec![main, decoy]),
+                    ("plan/demo-plan".to_owned(), vec![plan]),
+                ],
+                json!({format!("plan/demo-plan@{PLAN_COMMIT}"): {"body": PLAN_BODY, "revision": PLAN_COMMIT}}),
+            ),
+            "beta": project(
+                &[
+                    (format!("change/{}", beta.head), vec![beta_code]),
+                    ("phase/demo-roadmap/phase-1-demo".to_owned(), vec![phase]),
+                ],
+                json!({format!("phase/demo-roadmap/phase-1-demo@{PHASE_COMMIT}"): {"body": PHASE_BODY, "revision": PHASE_COMMIT}}),
+            ),
+        }),
+    );
     let archive = tmp.path().join("archive");
     copy_substituted(
         &fixture("refuter-precision/mine-archive"),
         &archive,
         &[
-            ("{{BASE}}", &base),
-            ("{{HEAD}}", &head),
-            ("{{SOURCE}}", s(&repo)),
+            ("{{BASE}}", &alpha.base),
+            ("{{HEAD}}", &alpha.head),
+            ("{{SOURCE}}", s(&alpha.path)),
+            ("{{BASE_B}}", &beta.base),
+            ("{{HEAD_B}}", &beta.head),
+            ("{{SOURCE_B}}", s(&beta.path)),
             ("{{RDM_BIN}}", "/opt/rdm-build/target/debug/rdm"),
         ],
     );
     Env {
         tmp,
         archive,
-        repo,
-        base,
-        head,
+        alpha,
+        beta,
         rdm,
         record,
     }
 }
 
 impl Env {
-    fn mine_args(&self) -> Vec<String> {
-        [
-            "mine-refuter-corpus",
-            "--corpus",
-            "precision",
-            "--root",
-            s(&self.archive),
-            "--rdm-bin",
-            s(&self.rdm),
-            "--project",
-            "rdm",
-            "--repo",
-            s(&self.repo),
-            "--project-slug",
-            FIXTURE_SLUG,
-        ]
-        .iter()
-        .map(|a| (*a).to_owned())
-        .collect()
-    }
-
-    fn run(&self, extra: &[&str]) -> Output {
-        let mut args = self.mine_args();
-        args.extend(extra.iter().map(|a| (*a).to_owned()));
+    fn run_on(&self, root: &Path, extra: &[&str]) -> Output {
         Command::new(measure_bin())
-            .args(&args)
+            .args([
+                "mine-refuter-corpus",
+                "--corpus",
+                "precision",
+                "--root",
+                s(root),
+                "--rdm-bin",
+                s(&self.rdm),
+            ])
+            .args(extra)
             .current_dir(repo_root())
             .env("HOME", self.tmp.path())
             .stdin(Stdio::null())
@@ -247,9 +331,13 @@ impl Env {
             .expect("rdm-measure runs")
     }
 
+    fn run(&self, extra: &[&str]) -> Output {
+        self.run_on(&self.archive, extra)
+    }
+
     /// Mines to stdout; returns (header, items).
-    fn mine(&self) -> (Value, Vec<Value>) {
-        parse_corpus(&ok(&self.run(&[])))
+    fn mine(&self, extra: &[&str]) -> (Value, Vec<Value>) {
+        parse_corpus(&ok(&self.run(extra)))
     }
 
     fn calls(&self) -> Vec<Vec<String>> {
@@ -261,6 +349,14 @@ impl Env {
                 serde_json::from_value(v["argv"].clone()).expect("argv")
             })
             .collect()
+    }
+
+    fn repo_of(&self, project: &str) -> &Repo {
+        if project == "beta" {
+            &self.beta
+        } else {
+            &self.alpha
+        }
     }
 }
 
@@ -293,25 +389,107 @@ fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|n| (*n).to_owned()).collect()
 }
 
-#[test]
-fn precision_mine_emits_one_item_per_code_refute_record() {
-    let env = setup();
-    let (_, items) = env.mine();
-    let ids: Vec<&str> = items
+fn finding_ids(items: &[Value]) -> Vec<&str> {
+    items
         .iter()
         .map(|i| i["finding"]["id"].as_str().expect("finding id"))
-        .collect();
+        .collect()
+}
+
+/// The header group for `(project, mode)`.
+fn group<'a>(header: &'a Value, project: Option<&str>, mode: Option<&str>) -> &'a Value {
+    header["counts"]["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|g| g["project"].as_str() == project && g["mode"].as_str() == mode)
+        .unwrap_or_else(|| panic!("no group ({project:?}, {mode:?}) in {header}"))
+}
+
+fn skip_total(g: &Value) -> u64 {
+    g["skips"]
+        .as_object()
+        .expect("skips")
+        .values()
+        .map(|v| v.as_u64().expect("count"))
+        .sum()
+}
+
+/// `items + Σ skips == refuteRecords` in every group and in the totals.
+fn assert_accounting(header: &Value) {
+    let groups = header["counts"]["groups"].as_array().expect("groups");
+    for g in groups.iter().chain([&header["counts"]["totals"]]) {
+        assert_eq!(
+            g["items"].as_u64().expect("items") + skip_total(g),
+            g["refuteRecords"].as_u64().expect("records"),
+            "items + skips == refuteRecords: {g}"
+        );
+    }
+    let sum = |k: &str| -> u64 { groups.iter().map(|g| g[k].as_u64().expect("count")).sum() };
     assert_eq!(
-        ids,
-        ["f-addressed", "f-refuted", "f-unpersisted", "f-wontfix"]
+        sum("refuteRecords"),
+        header["counts"]["totals"]["refuteRecords"]
+    );
+    assert_eq!(sum("items"), header["counts"]["totals"]["items"]);
+}
+
+// ---------------------------------------------------------------------------
+// The checked-in two-project archive.
+
+#[test]
+fn precision_mine_emits_one_item_per_refute_record_of_every_project_in_both_modes() {
+    let env = setup();
+    let (header, items) = env.mine(&[]);
+    assert_eq!(
+        header["projectSlugs"],
+        json!({"include": [], "exclude": []})
+    );
+    assert_eq!(header["counts"]["totals"]["refuteRecords"], 9);
+    assert_eq!(
+        finding_ids(&items),
+        [
+            "f-foreign",
+            "ph-0",
+            "f-addressed",
+            "f-localpath",
+            "f-refuted",
+            "f-unpersisted",
+            "f-wontfix",
+            "p-0",
+            "p-1"
+        ]
+    );
+    let pm = |i: &Value| {
+        (
+            i["project"].as_str().expect("project").to_owned(),
+            i["mode"].as_str().expect("mode").to_owned(),
+        )
+    };
+    let groups: BTreeSet<(String, String)> = items.iter().map(pm).collect();
+    assert_eq!(
+        groups,
+        [
+            ("alpha", "code"),
+            ("alpha", "plan"),
+            ("beta", "code"),
+            ("beta", "plan")
+        ]
+        .iter()
+        .map(|(p, m)| ((*p).to_owned(), (*m).to_owned()))
+        .collect()
     );
     for i in &items {
-        assert_eq!(i["reviewId"], REVIEW_ID);
-        assert_eq!(i["base"], env.base.as_str());
-        assert_eq!(i["head"], env.head.as_str());
-        assert_eq!(i["refuter"]["effort"], "high");
+        assert!(i["finding"].is_object());
         assert!(i["verdict"]["refuted"].is_boolean());
+        assert!(i["verdict"]["confidence"].is_number());
+        assert!(i["verdict"]["rationale"].is_string());
+        assert_eq!(i["refuter"]["effort"], "high");
+        assert!(i["reviewId"].is_string());
+        assert!(i.get("disposition").is_some());
+        let id = i["id"].as_str().expect("id");
+        assert!(id.starts_with("wf_") && id.contains("/a-"), "{id}");
     }
+    assert_eq!(item(&items, "f-addressed")["id"], "wf_code001/a-addressed");
     assert_eq!(
         item(&items, "f-wontfix")["refuter"]["model"],
         "claude-fable-5-2"
@@ -321,81 +499,71 @@ fn precision_mine_emits_one_item_per_code_refute_record() {
         "claude-opus-5-5"
     );
     assert_eq!(item(&items, "f-refuted")["verdict"]["refuted"], true);
-    assert_eq!(item(&items, "f-addressed")["verdict"]["refuted"], false);
-    assert!(!ids.contains(&"f-foreign"));
-}
-
-#[test]
-fn precision_mine_counts_plan_mode_records_it_skips() {
-    let env = setup();
-    let (header, items) = env.mine();
-    let counts = &header["counts"];
-    assert_eq!(counts["planModeSkipped"], 2);
-    assert_eq!(counts["refuteRecords"], 7);
-    assert!(items.iter().all(|i| {
-        !i["finding"]["id"]
+    assert_eq!(item(&items, "f-addressed")["verdict"]["inScope"], true);
+    assert_eq!(item(&items, "p-1")["verdict"]["inScope"], false);
+    assert_eq!(
+        item(&items, "ph-0")["verdict"]["inScope"],
+        Value::Null,
+        "a verdict without inScope records null"
+    );
+    assert_eq!(
+        item(&items, "f-addressed")["dim"],
+        json!({"key": "correctness"})
+    );
+    assert_eq!(item(&items, "p-1")["dim"], json!({"key": "restraint"}));
+    assert!(
+        item(&items, "p-0")["target"]
             .as_str()
-            .is_some_and(|id| id.starts_with("p-"))
-    }));
-    let skipped: u64 = header["skips"]
-        .as_object()
-        .expect("skips")
-        .values()
-        .map(|v| v.as_u64().expect("count"))
-        .sum();
-    assert_eq!(
-        counts["items"].as_u64().expect("items") + 2 + skipped,
-        counts["refuteRecords"].as_u64().expect("records")
+            .expect("target")
+            .starts_with("plan/demo-plan\n")
     );
-    assert_eq!(counts["items"], items.len());
+    assert_accounting(&header);
 }
 
 #[test]
-fn survived_items_carry_disposition_from_rdm_review_show() {
+fn precision_reads_the_computed_task_after_a_user_request_relay() {
     let env = setup();
-    let (_, items) = env.mine();
-    assert_eq!(
-        item(&items, "f-addressed")["disposition"],
-        json!({"status": "addressed", "appliedCommit": APPLIED})
-    );
-    assert_eq!(
-        item(&items, "f-wontfix")["disposition"],
-        json!({"status": "wont-fix"})
-    );
-    assert_eq!(
-        item(&items, "f-unpersisted")["disposition"],
-        json!({"status": "unpersisted"})
-    );
-    assert_eq!(item(&items, "f-refuted")["disposition"], Value::Null);
+    let (_, items) = env.mine(&[]);
+    let relayed = item(&items, "p-1");
+    assert_eq!(relayed["mode"], "plan");
+    assert_eq!(relayed["verdict"]["rationale"], "Holds after the relay.");
+    assert_eq!(relayed["document"]["ref"], "plan/demo-plan");
+}
 
-    let calls = env.calls();
-    let list = vec![
-        "review".to_owned(),
-        "list".to_owned(),
-        "--on".to_owned(),
-        format!("change/{}", env.head),
-        "--format".to_owned(),
-        "json".to_owned(),
-        "--project".to_owned(),
-        "rdm".to_owned(),
-    ];
-    let show: Vec<String> = [
-        "review",
-        "show",
-        REVIEW_ID,
-        "--format",
-        "json",
-        "--project",
-        "rdm",
-    ]
-    .iter()
-    .map(|a| (*a).to_owned())
-    .collect();
-    assert!(calls.contains(&list), "calls: {calls:?}");
-    assert!(calls.contains(&show), "calls: {calls:?}");
-    // Memoised: one list per pin, one show per review.
-    assert_eq!(calls.iter().filter(|c| **c == list).count(), 1);
-    assert_eq!(calls.iter().filter(|c| **c == show).count(), 1);
+#[test]
+fn precision_item_fields_are_exactly_the_schema() {
+    let env = setup();
+    let out = ok(&env.run(&[]));
+    let (_, items) = parse_corpus(&out);
+    for line in out.lines().skip(1) {
+        let v = JsValue::parse(line).expect("item line");
+        let top: Vec<&String> = v.as_object().expect("item object").keys().collect();
+        let expected: &[&str] = if v.get("mode").and_then(JsValue::as_str) == Some("code") {
+            &CODE_KEYS
+        } else {
+            &PLAN_KEYS
+        };
+        assert_eq!(top, expected.iter().collect::<Vec<_>>(), "key order");
+        let verdict: Vec<&String> = v
+            .get("verdict")
+            .and_then(JsValue::as_object)
+            .expect("verdict")
+            .keys()
+            .collect();
+        assert_eq!(verdict, ["refuted", "inScope", "confidence", "rationale"]);
+    }
+    for i in &items {
+        assert_eq!(keys(&i["refuter"]), set(&["model", "effort"]));
+        if i["mode"] == "code" {
+            assert_eq!(
+                keys(&i["excerpt"]),
+                set(&["path", "startLine", "endLine", "text"])
+            );
+        } else {
+            assert_eq!(keys(&i["document"]), set(&["ref", "commit", "text"]));
+            assert!(i["source"].is_null() || keys(&i["source"]) == set(&["path", "base", "head"]));
+        }
+    }
 }
 
 fn expected_lines(blob: &str, first: usize, last: usize) -> String {
@@ -408,107 +576,278 @@ fn expected_lines(blob: &str, first: usize, last: usize) -> String {
 #[test]
 fn excerpt_text_equals_git_show_lines_at_head() {
     let env = setup();
-    let (_, items) = env.mine();
-    for i in &items {
+    let (_, items) = env.mine(&[]);
+    let code: Vec<&Value> = items.iter().filter(|i| i["mode"] == "code").collect();
+    assert_eq!(code.len(), 6);
+    for i in &code {
+        let repo = env.repo_of(i["project"].as_str().expect("project"));
+        assert_eq!(i["repository"], s(&repo.path));
+        assert_eq!(i["base"], repo.base.as_str());
+        assert_eq!(i["head"], repo.head.as_str());
         let path = i["excerpt"]["path"].as_str().expect("excerpt path");
         assert!(!path.starts_with('/'), "{path} is repository-relative");
-        let blob = git(&env.repo, &["show", &format!("{}:{path}", env.head)]) + "\n";
-        let text = i["excerpt"]["text"].as_str().expect("excerpt text");
-        assert!(blob.contains(text), "excerpt is a slice of the blob");
-        assert!(text.ends_with('\n'), "whole lines");
+        let blob = git(&repo.path, &["show", &format!("{}:{path}", repo.head)]) + "\n";
+        let first = i["excerpt"]["startLine"].as_u64().expect("start") as usize;
+        let last = i["excerpt"]["endLine"].as_u64().expect("end") as usize;
+        assert_eq!(i["excerpt"]["text"], expected_lines(&blob, first, last));
     }
-    let lib = lib_rs();
+    let range = |id: &str| {
+        let e = &item(&items, id)["excerpt"];
+        (e["startLine"].clone(), e["endLine"].clone())
+    };
+    assert_eq!(
+        range("f-addressed"),
+        (json!(10), json!(12)),
+        "start_line..=end_line"
+    );
+    assert_eq!(range("f-refuted"), (json!(20), json!(25)));
+    assert_eq!(range("f-unpersisted"), (json!(2), json!(2)));
+    assert_eq!(range("f-wontfix"), (json!(9), json!(9)), "the quote's span");
+    assert_eq!(
+        item(&items, "f-wontfix")["excerpt"]["text"],
+        "    let needle = 42;\n"
+    );
     assert_eq!(
         item(&items, "f-addressed")["excerpt"]["text"],
-        expected_lines(&lib, 5, 17)
+        "line 10\nline 11\nline 12\n"
     );
+    // Per-project resolution: the same path and lines differ by project.
     assert_eq!(
-        item(&items, "f-unpersisted")["excerpt"]["text"],
-        expected_lines(&lib, 1, 7)
+        item(&items, "f-foreign")["excerpt"]["text"],
+        "beta 1\nbeta 2\n"
     );
-    assert_eq!(
-        item(&items, "f-refuted")["excerpt"]["text"],
-        expected_lines(&lib, 15, 30)
-    );
-    // No line numbers: anchored on the quote (line 9), ±5 lines.
-    let wontfix = item(&items, "f-wontfix");
-    assert_eq!(wontfix["excerpt"]["path"], "rdm-core/x.rs");
-    assert_eq!(wontfix["excerpt"]["text"], expected_lines(&x_rs(), 4, 14));
 }
 
 #[test]
-fn precision_item_fields_are_exactly_the_schema() {
+fn precision_keeps_findings_verbatim_and_relativises_only_the_excerpt_path() {
     let env = setup();
-    let out = ok(&env.run(&[]));
-    let (_, items) = parse_corpus(&out);
-    assert!(!items.is_empty());
-    assert_item_key_order(&out);
-    for i in &items {
-        assert_item_schema(i);
-    }
-}
-
-/// Every item line's top-level keys, in written order.
-fn assert_item_key_order(corpus: &str) {
-    for line in corpus.lines().skip(1) {
-        let v = JsValue::parse(line).expect("item line");
-        let top: Vec<&String> = v.as_object().expect("item object").keys().collect();
-        assert_eq!(top, ITEM_KEYS.iter().collect::<Vec<_>>(), "key order");
-    }
-}
-
-fn assert_item_schema(i: &Value) {
-    assert_eq!(keys(i), set(&ITEM_KEYS));
-    assert_eq!(keys(&i["refuter"]), set(&["model", "effort"]));
-    assert_eq!(keys(&i["excerpt"]), set(&["path", "text"]));
+    let (_, items) = env.mine(&[]);
+    let src = s(&env.alpha.path);
+    let local = item(&items, "f-localpath");
+    assert_eq!(local["finding"]["path"], format!("{src}/src/lib.rs"));
+    assert_eq!(local["excerpt"]["path"], "src/lib.rs");
+    assert_eq!(local["excerpt"]["text"], "line 3\n");
     assert_eq!(
-        keys(&i["verdict"]),
-        set(&["refuted", "confidence", "rationale"])
+        local["verdict"]["rationale"],
+        "Compared against /Users/example/elsewhere/lib.rs."
     );
-    assert!(i["finding"].is_object());
+    let wontfix = item(&items, "f-wontfix");
+    assert_eq!(
+        wontfix["finding"]["location"],
+        format!("{src}/rdm-core/x.rs (needle)")
+    );
+    assert_eq!(wontfix["excerpt"]["path"], "rdm-core/x.rs");
+    assert_eq!(
+        wontfix["verdict"]["rationale"],
+        format!(
+            "Holds in {src}; see {src}/rdm-core/x.rs and `/opt/rdm-build/target/debug/rdm review source`."
+        )
+    );
 }
 
-fn tally(items: &[Value]) -> (Value, Value) {
-    let mut survived = 0;
-    let mut refuted = 0;
-    let mut by = std::collections::BTreeMap::from([
-        ("addressed", 0),
-        ("wont-fix", 0),
-        ("open", 0),
-        ("unpersisted", 0),
-        ("none", 0),
-    ]);
-    for i in items {
-        if i["verdict"]["refuted"] == true {
-            refuted += 1;
-        } else {
-            survived += 1;
-        }
-        let key = i["disposition"]["status"].as_str().unwrap_or("none");
-        *by.get_mut(key).expect("known disposition") += 1;
+#[test]
+fn plan_item_carries_document_ref_commit_and_rdm_show_at_text() {
+    let env = setup();
+    let (_, items) = env.mine(&[]);
+    let plan = item(&items, "p-0");
+    assert_eq!(plan["reviewId"], PLAN_REVIEW_ID);
+    assert_eq!(
+        plan["document"],
+        json!({"ref": "plan/demo-plan", "commit": PLAN_COMMIT, "text": PLAN_BODY})
+    );
+    assert_eq!(
+        plan["source"],
+        json!({"path": s(&env.alpha.path), "base": env.alpha.base, "head": env.alpha.head})
+    );
+    let phase = item(&items, "ph-0");
+    assert_eq!(phase["project"], "beta");
+    assert_eq!(phase["reviewId"], PHASE_REVIEW_ID);
+    assert_eq!(
+        phase["document"],
+        json!({"ref": "phase/demo-roadmap/phase-1-demo", "commit": PHASE_COMMIT, "text": PHASE_BODY})
+    );
+    assert_eq!(
+        phase["source"],
+        Value::Null,
+        "a roadmap-scope run has no pin"
+    );
+    let calls = env.calls();
+    for want in [
+        strings(&[
+            "plan",
+            "show",
+            "demo-plan",
+            "--at",
+            PLAN_COMMIT,
+            "--format",
+            "json",
+            "--project",
+            "alpha",
+        ]),
+        strings(&[
+            "phase",
+            "show",
+            "phase-1-demo",
+            "--roadmap",
+            "demo-roadmap",
+            "--at",
+            PHASE_COMMIT,
+            "--format",
+            "json",
+            "--project",
+            "beta",
+        ]),
+    ] {
+        assert!(calls.contains(&want), "{want:?} in {calls:?}");
+        assert_eq!(calls.iter().filter(|c| **c == want).count(), 1, "memoised");
     }
-    (
-        json!({"survived": survived, "refuted": refuted}),
-        serde_json::to_value(by).expect("tally"),
-    )
+}
+
+#[test]
+fn survived_items_carry_disposition_from_rdm_review_show() {
+    let env = setup();
+    let (_, items) = env.mine(&[]);
+    let addressed = json!({"status": "addressed", "appliedCommit": APPLIED});
+    assert_eq!(item(&items, "f-addressed")["disposition"], addressed);
+    assert_eq!(
+        item(&items, "f-wontfix")["disposition"],
+        json!({"status": "wont-fix"})
+    );
+    assert_eq!(
+        item(&items, "f-unpersisted")["disposition"],
+        json!({"status": "unpersisted"})
+    );
+    assert_eq!(item(&items, "f-refuted")["disposition"], Value::Null);
+    assert_eq!(item(&items, "p-0")["disposition"], addressed);
+    assert_eq!(
+        item(&items, "p-1")["disposition"],
+        json!({"status": "open"})
+    );
+    assert_eq!(item(&items, "f-foreign")["disposition"], addressed);
+    assert_eq!(
+        item(&items, "ph-0")["disposition"],
+        json!({"status": "wont-fix"})
+    );
+
+    let calls = env.calls();
+    let code_list = strings(&[
+        "review",
+        "list",
+        "--on",
+        &format!("change/{}", env.alpha.head),
+        "--format",
+        "json",
+        "--project",
+        "alpha",
+    ]);
+    let plan_list = strings(&[
+        "review",
+        "list",
+        "--on",
+        "plan/demo-plan",
+        "--format",
+        "json",
+        "--project",
+        "alpha",
+    ]);
+    let beta_show = strings(&[
+        "review",
+        "show",
+        BETA_REVIEW_ID,
+        "--format",
+        "json",
+        "--project",
+        "beta",
+    ]);
+    let alpha_show = strings(&[
+        "review",
+        "show",
+        REVIEW_ID,
+        "--format",
+        "json",
+        "--project",
+        "alpha",
+    ]);
+    for want in [&code_list, &plan_list, &beta_show, &alpha_show] {
+        assert!(calls.contains(want), "{want:?} in {calls:?}");
+        // Memoised: one list per (project, ref), one show per review.
+        assert_eq!(calls.iter().filter(|c| c == &want).count(), 1, "{want:?}");
+    }
+}
+
+fn tally(items: &[&Value]) -> Value {
+    let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|i| f(i)).count();
+    let refuted = count(&|i| i["verdict"]["refuted"] == true);
+    json!({
+        "items": items.len(),
+        "byVerdict": {"survived": items.len() - refuted, "refuted": refuted},
+        "byInScope": {
+            "true": count(&|i| i["verdict"]["inScope"] == true),
+            "false": count(&|i| i["verdict"]["inScope"] == false),
+            "unknown": count(&|i| i["verdict"]["inScope"].is_null()),
+        },
+        "byDisposition": {
+            "addressed": count(&|i| i["disposition"]["status"] == "addressed"),
+            "wont-fix": count(&|i| i["disposition"]["status"] == "wont-fix"),
+            "open": count(&|i| i["disposition"]["status"] == "open"),
+            "unpersisted": count(&|i| i["disposition"]["status"] == "unpersisted"),
+            "none": count(&|i| i["disposition"].is_null()),
+        },
+    })
+}
+
+fn assert_tallies(g: &Value, items: &[&Value]) {
+    let want = tally(items);
+    for k in ["items", "byVerdict", "byInScope", "byDisposition"] {
+        assert_eq!(g[k], want[k], "{k} of {g}");
+    }
 }
 
 #[test]
 fn precision_header_records_counts_and_window() {
     let env = setup();
-    let (header, items) = env.mine();
+    let (header, items) = env.mine(&[]);
     assert_eq!(header["instrument"], "rdm-measure mine-refuter-corpus");
     assert_eq!(header["corpus"], "refuter-precision");
-    assert_eq!(header["schemaVersion"], 1);
-    let (by_verdict, by_disposition) = tally(&items);
-    assert_eq!(header["counts"]["byVerdict"], by_verdict);
-    assert_eq!(header["counts"]["byDisposition"], by_disposition);
-    assert_eq!(by_verdict, json!({"survived": 3, "refuted": 1}));
+    assert_eq!(header["schemaVersion"], 2);
     assert_eq!(
         header["window"],
         json!({"from": "2026-12-10T10:53:20.000Z", "to": "2026-12-10T11:53:20.000Z", "until": null})
     );
-    assert_eq!(header["skips"], json!({"local-path": 1}));
+    let all: Vec<&Value> = items.iter().collect();
+    assert_tallies(&header["counts"]["totals"], &all);
+    assert_eq!(header["counts"]["totals"]["skips"], json!({}));
+    let order: Vec<(Value, Value)> = header["counts"]["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .map(|g| (g["project"].clone(), g["mode"].clone()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (json!("alpha"), json!("code")),
+            (json!("alpha"), json!("plan")),
+            (json!("beta"), json!("code")),
+            (json!("beta"), json!("plan")),
+        ]
+    );
+    for g in header["counts"]["groups"].as_array().expect("groups") {
+        let mine: Vec<&Value> = items
+            .iter()
+            .filter(|i| i["project"] == g["project"] && i["mode"] == g["mode"])
+            .collect();
+        assert_tallies(g, &mine);
+    }
+    assert_eq!(
+        group(&header, Some("alpha"), Some("code"))["byDisposition"]["unpersisted"],
+        2
+    );
+    assert_eq!(
+        group(&header, Some("beta"), Some("plan"))["byInScope"]["unknown"],
+        1
+    );
+    assert_accounting(&header);
 }
 
 #[test]
@@ -519,33 +858,31 @@ fn precision_remine_is_byte_identical() {
     ok(&env.run(&["--out", s(&a)]));
     ok(&env.run(&["--out", s(&b)]));
     let first = std::fs::read(&a).expect("first");
-    assert!(!first.is_empty());
+    assert!(first.len() > 1000, "a non-trivial corpus");
     assert_eq!(first, std::fs::read(&b).expect("second"));
 }
 
 #[test]
-fn precision_scrubs_worktree_paths_and_skips_unscrubbable() {
+fn mining_the_archive_matches_mining_the_projects_root() {
     let env = setup();
-    let out = ok(&env.run(&[]));
-    let (header, items) = parse_corpus(&out);
-    let wontfix = item(&items, "f-wontfix");
-    assert_eq!(wontfix["finding"]["path"], "rdm-core/x.rs");
-    assert_eq!(wontfix["finding"]["location"], "rdm-core/x.rs (needle)");
-    assert_eq!(
-        wontfix["verdict"]["rationale"],
-        "Holds in .; see rdm-core/x.rs and `rdm review source`."
-    );
-    assert_eq!(
-        item(&items, "f-unpersisted")["verdict"]["rationale"],
-        "Holds; harness at `<session-path>` reproduced it."
-    );
-    assert!(!out.contains(s(env.tmp.path())), "no temp path leaks");
-    assert!(!out.contains("/opt/rdm-build"), "no rdm-bin path leaks");
-    assert!(!out.contains("/Users/"));
-    assert!(!out.contains("sess-code") && !out.contains("wf_code001"));
-    assert!(!out.contains("a-addressed"), "no agent id");
-    assert!(items.iter().all(|i| i["finding"]["id"] != "f-localpath"));
-    assert_eq!(header["skips"]["local-path"], 1);
+    let archive = env.tmp.path().join("transcript-archive");
+    let archived = Command::new(measure_bin())
+        .args([
+            "archive-transcripts",
+            "--from",
+            s(&env.archive),
+            "--to",
+            s(&archive),
+        ])
+        .env("HOME", env.tmp.path())
+        .stdin(Stdio::null())
+        .output()
+        .expect("archive runs");
+    ok(&archived);
+    let direct = ok(&env.run(&[]));
+    let from_archive = ok(&env.run_on(&archive, &[]));
+    assert!(parse_corpus(&direct).1.len() == 9);
+    assert_eq!(direct, from_archive);
 }
 
 #[test]
@@ -554,6 +891,8 @@ fn precision_rejects_agreement_only_flags() {
     fails(&env.run(&["--severity", "concern"]));
     fails(&env.run(&["--format", "json"]));
     fails(&env.run(&["--min-group-size", "2"]));
+    fails(&env.run(&["--project", "alpha"]));
+    fails(&env.run(&["--repo", s(&env.alpha.path)]));
     let missing_bin = Command::new(measure_bin())
         .args([
             "mine-refuter-corpus",
@@ -561,92 +900,51 @@ fn precision_rejects_agreement_only_flags() {
             "precision",
             "--root",
             s(&env.archive),
-            "--project",
-            "rdm",
         ])
         .env("HOME", env.tmp.path())
         .stdin(Stdio::null())
         .output()
         .expect("runs");
-    fails(&missing_bin);
-}
-
-fn committed_corpus_text() -> String {
-    std::fs::read_to_string(fixture("refuter-precision/corpus.jsonl")).expect("committed corpus")
-}
-
-fn committed_corpus() -> (Value, Vec<Value>) {
-    parse_corpus(&committed_corpus_text())
+    let e = fails(&missing_bin);
+    assert!(e.contains("--rdm-bin"), "{e}");
 }
 
 #[test]
-fn committed_precision_corpus_header_matches_items() {
-    let (header, items) = committed_corpus();
-    assert_item_key_order(&committed_corpus_text());
-    assert_eq!(header["corpus"], "refuter-precision");
-    let counts = &header["counts"];
-    assert_eq!(counts["items"], items.len());
-    let (by_verdict, by_disposition) = tally(&items);
-    assert_eq!(counts["byVerdict"], by_verdict);
-    assert_eq!(counts["byDisposition"], by_disposition);
-    assert!(counts["planModeSkipped"].is_u64());
-    assert!(header["window"]["from"].is_string());
-    assert!(header["window"]["to"].is_string());
-    let skipped: u64 = header["skips"]
-        .as_object()
-        .expect("skips")
-        .values()
-        .map(|v| v.as_u64().expect("count"))
-        .sum();
-    assert_eq!(
-        counts["items"].as_u64().expect("items")
-            + counts["planModeSkipped"].as_u64().expect("plan")
-            + skipped,
-        counts["refuteRecords"].as_u64().expect("records")
-    );
-    for i in &items {
-        assert_item_schema(i);
-        let path = i["excerpt"]["path"].as_str().expect("excerpt path");
-        assert!(!path.starts_with('/'), "{path} is repository-relative");
-    }
-}
-
-#[test]
-#[ignore = "needs every historical review head as a local object; CI's shallow clone has none of them"]
-fn committed_precision_corpus_excerpts_match_git_show() {
-    let (_, items) = committed_corpus();
-    let root = repo_root();
-    for i in &items {
-        let head = i["head"].as_str().expect("head");
-        let path = i["excerpt"]["path"].as_str().expect("path");
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(["show", &format!("{head}:{path}")])
+fn agreement_rejects_precision_only_flags() {
+    let env = setup();
+    let agreement = |extra: &[&str]| {
+        Command::new(measure_bin())
+            .args(["mine-refuter-corpus", "--root", s(&env.archive)])
+            .args(extra)
+            .env("HOME", env.tmp.path())
             .stdin(Stdio::null())
             .output()
-            .expect("git runs");
-        assert!(out.status.success(), "git show {head}:{path}");
-        let blob = String::from_utf8(out.stdout).expect("utf-8 blob");
-        let text = i["excerpt"]["text"].as_str().expect("text");
-        let lines: Vec<&str> = blob.split_inclusive('\n').collect();
-        let found = (0..lines.len()).any(|start| {
-            let mut acc = String::new();
-            lines[start..].iter().any(|l| {
-                acc.push_str(l);
-                acc == text
-            })
-        });
-        assert!(found, "{head}:{path}: excerpt is not a run of whole lines");
+            .expect("runs")
+    };
+    for extra in [
+        &["--exclude-project-slug", "-fixture-other"][..],
+        &["--fallback-project", "-fixture-rdm=alpha"],
+        &["--rdm-bin", s(&env.rdm)],
+    ] {
+        let e = fails(&agreement(extra));
+        assert!(e.contains("only to --corpus precision"), "{e}");
     }
+    let e = fails(&env.run(&[
+        "--fallback-project",
+        "-fixture-rdm=alpha",
+        "--fallback-project",
+        "-fixture-rdm=beta",
+    ]));
+    assert!(e.contains("more than once"), "{e}");
 }
 
 // ---------------------------------------------------------------------------
-// Generated archives: one run sidecar and its refute transcripts per case,
-// under a neutral project slug mined with `--project-slug`.
+// Generated archives: one run sidecar and its refute transcripts per case.
 
 const GEN_SLUG: &str = "-fixture-gen";
 const GEN_SESSION: &str = "sess-gen";
+const CODE_WORKFLOW: &str = "rdm-wf-review-refute-fix";
+const PLAN_WORKFLOW: &str = "rdm-wf-plan-review";
 /// 2026-12-10T10:53:20.000Z.
 const T1: u64 = 1_796_900_000_000;
 /// One hour after [`T1`].
@@ -669,12 +967,18 @@ fn finding(id: &str, extra: Value) -> Value {
 }
 
 const STANCE_CODE: &str = "Start from the stance: this is NOT a real issue unless the code proves otherwise. Read the actual cited location and its surrounding context before deciding.";
+const STANCE_PLAN: &str = "Start from the stance: this is NOT a real issue unless the plan proves otherwise. Read the actual cited location and its surrounding context before deciding.";
 
-/// A refuter prompt: the finding block (or `body` verbatim) then `stance`.
-fn refute_prompt(body: &str, stance: &str) -> String {
+/// A refuter prompt against `target`: the finding block (or `body`
+/// verbatim) then `stance`.
+fn refute_prompt_on(target: &str, body: &str, stance: &str) -> String {
     format!(
-        "You are a READ-ONLY refuter. Do not edit any files.\nA prior reviewer raised this correctness finding against phase/demo-roadmap/phase-1-demo:\n{body}\n{stance}\nReturn JSON matching the VERDICT schema: refuted (boolean), confidence (0-100), and rationale."
+        "You are a READ-ONLY refuter. Do not edit any files.\nA prior reviewer raised this correctness finding against {target}:\n{body}\n{stance}\nReturn JSON matching the VERDICT schema: refuted (boolean), confidence (0-100), and rationale."
     )
+}
+
+fn refute_prompt(body: &str, stance: &str) -> String {
+    refute_prompt_on("phase/demo-roadmap/phase-1-demo", body, stance)
 }
 
 fn code_prompt(f: &Value) -> String {
@@ -734,16 +1038,47 @@ fn code_agent(id: &'static str, f: &Value, refuted: bool) -> Agent {
     }
 }
 
-/// Writes one review-workflow run sidecar and its agents' transcripts.
-fn write_run(
+/// A plan-mode refuter of `f` against `target`.
+fn plan_agent(id: &'static str, target: &str, f: &Value) -> Agent {
+    Agent {
+        id,
+        label: format!("refute:plan:{}", f["id"].as_str().expect("finding id")),
+        transcript: Some(transcript(
+            id,
+            Some(&refute_prompt_on(
+                target,
+                &serde_json::to_string_pretty(f).expect("finding json"),
+                STANCE_PLAN,
+            )),
+            Some(verdict(false)),
+        )),
+    }
+}
+
+/// Where a generated run lives and what produced it.
+struct At<'a> {
+    slug: &'a str,
+    session: &'a str,
+    workflow: &'a str,
+}
+
+const GEN: At<'static> = At {
+    slug: GEN_SLUG,
+    session: GEN_SESSION,
+    workflow: CODE_WORKFLOW,
+};
+
+/// Writes one run sidecar and its agents' transcripts.
+fn write_run_at(
     archive: &Path,
+    at: &At<'_>,
     run_id: &str,
     args: &Value,
     result: &Value,
     start: u64,
     agents: &[Agent],
 ) {
-    let session = archive.join(GEN_SLUG).join(GEN_SESSION);
+    let session = archive.join(at.slug).join(at.session);
     let transcripts = session.join("subagents/workflows").join(run_id);
     std::fs::create_dir_all(session.join("workflows")).expect("mkdir workflows");
     std::fs::create_dir_all(&transcripts).expect("mkdir transcripts");
@@ -759,7 +1094,7 @@ fn write_run(
         .collect();
     let sidecar = json!({
         "runId": run_id,
-        "workflowName": "rdm-wf-review-refute-fix",
+        "workflowName": at.workflow,
         "status": "completed",
         "args": args,
         "result": result,
@@ -780,101 +1115,188 @@ fn write_run(
     }
 }
 
-/// A mining environment over an empty generated archive, with one review
-/// pinned to (base, head) carrying `comments`.
-fn gen_env(comments: Vec<Value>) -> Env {
+fn write_run(
+    archive: &Path,
+    run_id: &str,
+    args: &Value,
+    result: &Value,
+    start: u64,
+    agents: &[Agent],
+) {
+    write_run_at(archive, &GEN, run_id, args, result, start, agents);
+}
+
+/// Extra `review list` answers for `alpha`, built from its repository.
+type ExtraLists<'a> = &'a dyn Fn(&Repo) -> Vec<(String, Vec<Value>)>;
+
+/// A mining environment over an empty generated archive; `alpha` knows one
+/// review pinned to the alpha repo's (base, head) carrying `comments`, plus
+/// `extra` lists; `beta` knows one review on the same pin, with no comments.
+fn gen_env_with(comments: Vec<Value>, extra: ExtraLists<'_>) -> Env {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let (repo, base, head) = make_repo(tmp.path());
-    let main = review(REVIEW_ID, &base, &head, comments);
-    let (rdm, record) = fake_rdm(tmp.path(), &head, &[main]);
+    let alpha = make_repo(tmp.path(), "repo", "line");
+    let beta = make_repo(tmp.path(), "repo-b", "beta");
+    let mut lists = vec![(
+        format!("change/{}", alpha.head),
+        vec![code_review(REVIEW_ID, &alpha.base, &alpha.head, comments)],
+    )];
+    lists.extend(extra(&alpha));
+    let (rdm, record) = fake_rdm(
+        tmp.path(),
+        json!({
+            "alpha": project(&lists, json!({})),
+            "beta": project(
+                &[(
+                    format!("change/{}", alpha.head),
+                    vec![code_review(BETA_REVIEW_ID, &alpha.base, &alpha.head, vec![])],
+                )],
+                json!({}),
+            ),
+        }),
+    );
     let archive = tmp.path().join("gen-archive");
     std::fs::create_dir_all(&archive).expect("mkdir archive");
     Env {
         tmp,
         archive,
-        repo,
-        base,
-        head,
+        alpha,
+        beta,
         rdm,
         record,
     }
 }
 
+fn gen_env(comments: Vec<Value>) -> Env {
+    gen_env_with(comments, &|_| Vec::new())
+}
+
 impl Env {
-    /// The review workflow's args, pinned to this environment.
+    /// The review workflow's args, pinned to the alpha repository.
     fn code_args(&self) -> Value {
         json!({
             "mode": "code",
-            "source": s(&self.repo),
-            "base": self.base,
-            "expectedHead": self.head,
+            "source": s(&self.alpha.path),
+            "base": self.alpha.base,
+            "expectedHead": self.alpha.head,
             "verifyEffort": "high",
             "rdmBin": "/opt/rdm-build/target/debug/rdm",
-            "project": "rdm",
+            "project": "alpha",
         })
     }
 
-    /// The workflow result's `source` pin (`base` overridable).
+    /// [`Env::code_args`] with `key` replaced (`Value::Null`: removed).
+    fn code_args_with(&self, key: &str, value: Value) -> Value {
+        let mut a = self.code_args();
+        if value.is_null() {
+            a.as_object_mut().expect("args").remove(key);
+        } else {
+            a[key] = value;
+        }
+        a
+    }
+
+    /// The workflow result's `source` pin.
     fn pinned_result(&self, base: &str) -> Value {
+        self.pinned_result_at(s(&self.alpha.path), base, &self.alpha.head)
+    }
+
+    fn pinned_result_at(&self, path: &str, base: &str, head: &str) -> Value {
         json!({"outcome": "rework", "source": {
             "item": "phase/demo-roadmap/phase-1-demo",
-            "path": s(&self.repo),
+            "path": path,
             "base": base,
-            "head": self.head,
+            "head": head,
         }})
     }
-
-    /// Mines the generated archive.
-    fn mine_gen(&self, extra: &[&str]) -> (Value, Vec<Value>) {
-        let mut args = vec!["--project-slug", GEN_SLUG];
-        args.extend_from_slice(extra);
-        parse_corpus(&ok(&self.run(&args)))
-    }
 }
 
-fn skip_total(header: &Value) -> u64 {
-    header["skips"]
-        .as_object()
-        .expect("skips")
-        .values()
-        .map(|v| v.as_u64().expect("count"))
-        .sum()
-}
-
-fn assert_accounting(header: &Value) {
-    let counts = &header["counts"];
-    assert_eq!(
-        counts["items"].as_u64().expect("items")
-            + counts["planModeSkipped"].as_u64().expect("plan")
-            + skip_total(header),
-        counts["refuteRecords"].as_u64().expect("records"),
-        "items + planModeSkipped + skips == refuteRecords: {header}"
-    );
-}
+/// The skip-reason names, as the module documents them.
+const ALL_SKIP_REASONS: [&str; 17] = [
+    "document-unavailable",
+    "excerpt-unavailable",
+    "head-unavailable",
+    "no-document-ref",
+    "no-excerpt-anchor",
+    "no-excerpt-path",
+    "no-project",
+    "no-prompt",
+    "no-repository",
+    "no-review",
+    "no-review-commit",
+    "no-source-pin",
+    "no-transcript",
+    "no-verdict",
+    "review-unavailable",
+    "unparseable-finding",
+    "unrecoverable-mode",
+];
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
-    let env = gen_env(vec![comment(1, "open", None, "f-open")]);
+    let missing_head = "3".repeat(40);
+    let env = gen_env_with(vec![comment(1, "open", None, "f-open")], &|alpha| {
+        vec![
+            // A review on a head the repository does not hold.
+            (
+                format!("change/{missing_head}"),
+                vec![code_review(
+                    "2026-12-10-1100-ffff",
+                    &alpha.base,
+                    &missing_head,
+                    vec![],
+                )],
+            ),
+            (
+                "plan/no-commit".to_owned(),
+                vec![doc_review(
+                    "2026-12-10-1200-0001",
+                    "plan/no-commit",
+                    None,
+                    vec![],
+                )],
+            ),
+            (
+                "plan/no-doc".to_owned(),
+                vec![doc_review(
+                    "2026-12-10-1200-0002",
+                    "plan/no-doc",
+                    Some(PLAN_COMMIT),
+                    vec![],
+                )],
+            ),
+        ]
+    });
+
     let lib = json!({"path": "src/lib.rs"});
     let open = finding("f-open", json!({"path": "src/lib.rs", "start_line": 4}));
-    let no_path = finding(
-        "f-nopath",
-        json!({"location": "somewhere", "quote": "line 4"}),
-    );
-    let unavailable = finding(
-        "f-unavail",
-        json!({"path": "src/missing.rs", "start_line": 1}),
-    );
-    let no_anchor = finding(
-        "f-noanchor",
-        json!({"path": "src/lib.rs", "quote": "not in the file"}),
-    );
-    let valid = finding("f-valid", lib.clone());
+    let valid = finding("f-valid", json!({"path": "src/lib.rs", "start_line": 1}));
     let refuters = vec![
         code_agent("a-open", &open, false),
-        code_agent("a-nopath", &no_path, false),
-        code_agent("a-unavail", &unavailable, false),
-        code_agent("a-noanchor", &no_anchor, false),
+        code_agent(
+            "a-nopath",
+            &finding(
+                "f-nopath",
+                json!({"location": "somewhere", "quote": "line 4"}),
+            ),
+            false,
+        ),
+        code_agent(
+            "a-unavail",
+            &finding(
+                "f-unavail",
+                json!({"path": "src/missing.rs", "start_line": 1}),
+            ),
+            false,
+        ),
+        code_agent(
+            "a-noanchor",
+            &finding(
+                "f-noanchor",
+                json!({"path": "src/lib.rs", "quote": "not in the file", "start_line": 99}),
+            ),
+            false,
+        ),
         Agent {
             id: "a-unparse",
             label: "refute:code:f-unparse".to_owned(),
@@ -883,18 +1305,6 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
                 Some(&refute_prompt(
                     "(the finding was not rendered)",
                     STANCE_CODE,
-                )),
-                Some(verdict(false)),
-            )),
-        },
-        Agent {
-            id: "a-nomode",
-            label: "refute:other".to_owned(),
-            transcript: Some(transcript(
-                "a-nomode",
-                Some(&refute_prompt(
-                    &serde_json::to_string_pretty(&valid).expect("json"),
-                    "Start from the stance: decide on the evidence.",
                 )),
                 Some(verdict(false)),
             )),
@@ -915,11 +1325,12 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
             transcript: Some(transcript("a-noprompt", None, Some(verdict(false)))),
         },
     ];
+    let pinned = env.pinned_result(&env.alpha.base);
     write_run(
         &env.archive,
         "wf_skip001",
         &env.code_args(),
-        &env.pinned_result(&env.base),
+        &pinned,
         T1,
         &refuters,
     );
@@ -940,36 +1351,354 @@ fn precision_counts_every_skip_reason_and_emits_an_open_disposition() {
     write_run(
         &env.archive,
         "wf_skip003",
-        &json!({"mode": "code", "verifyEffort": "high"}),
+        &json!({"mode": "code", "verifyEffort": "high", "project": "alpha"}),
         &json!({}),
         T1,
-        &[code_agent("a-nopin", &finding("f-nopin", lib), false)],
+        &[code_agent(
+            "a-nopin",
+            &finding("f-nopin", lib.clone()),
+            false,
+        )],
+    );
+    // No recorded project and no --fallback-project.
+    write_run(
+        &env.archive,
+        "wf_skip004",
+        &env.code_args_with("project", Value::Null),
+        &pinned,
+        T1,
+        &[code_agent("a-noproject", &valid, false)],
+    );
+    // No mode anywhere: a mode-less label, no args.mode, the code workflow,
+    // and a prompt whose stance names no mode.
+    write_run(
+        &env.archive,
+        "wf_skip005",
+        &env.code_args_with("mode", Value::Null),
+        &pinned,
+        T1,
+        &[Agent {
+            id: "a-nomode",
+            label: "refute:other".to_owned(),
+            transcript: Some(transcript(
+                "a-nomode",
+                Some(&refute_prompt(
+                    &serde_json::to_string_pretty(&valid).expect("json"),
+                    "Start from the stance: decide on the evidence.",
+                )),
+                Some(verdict(false)),
+            )),
+        }],
+    );
+    // A project the plan repo does not know.
+    write_run(
+        &env.archive,
+        "wf_skip006",
+        &env.code_args_with("project", json!("gamma")),
+        &pinned,
+        T1,
+        &[code_agent("a-unknownproject", &valid, false)],
+    );
+    // A source with no checkout and no `__worktrees` parent.
+    let nowhere = env.tmp.path().join("nowhere/x");
+    write_run(
+        &env.archive,
+        "wf_skip007",
+        &env.code_args_with("source", json!(s(&nowhere))),
+        &env.pinned_result_at(s(&nowhere), &env.alpha.base, &env.alpha.head),
+        T1,
+        &[code_agent("a-norepo", &valid, false)],
+    );
+    // A head the repository does not hold.
+    write_run(
+        &env.archive,
+        "wf_skip008",
+        &env.code_args(),
+        &env.pinned_result_at(s(&env.alpha.path), &env.alpha.base, &missing_head),
+        T1,
+        &[code_agent("a-nohead", &valid, false)],
+    );
+    // Plan mode: a non-document target, a review without created_commit, and
+    // a document the plan repo cannot show.
+    let p = |id: &str| finding(id, json!({"quote": "Step one."}));
+    write_run_at(
+        &env.archive,
+        &At {
+            workflow: PLAN_WORKFLOW,
+            ..GEN
+        },
+        "wf_skip009",
+        &json!({"project": "alpha", "verifyEffort": "high"}),
+        &json!({}),
+        T1,
+        &[
+            plan_agent("a-nodocref", "change/abc", &p("p-nodocref")),
+            plan_agent("a-nocommit", "plan/no-commit", &p("p-nocommit")),
+            plan_agent("a-nodoc", "plan/no-doc", &p("p-nodoc")),
+        ],
     );
 
-    let (header, items) = env.mine_gen(&[]);
+    let (header, items) = env.mine(&[]);
+    let one = |reasons: &[&str]| -> Value {
+        Value::Object(
+            reasons
+                .iter()
+                .map(|r| ((*r).to_owned(), json!(1)))
+                .collect(),
+        )
+    };
     assert_eq!(
-        header["skips"],
-        json!({
-            "excerpt-unavailable": 1,
-            "no-excerpt-anchor": 1,
-            "no-excerpt-path": 1,
-            "no-prompt": 1,
-            "no-review": 1,
-            "no-source-pin": 1,
-            "no-transcript": 1,
-            "no-verdict": 1,
-            "unparseable-finding": 1,
-            "unrecoverable-mode": 1,
-        })
+        group(&header, None, Some("code"))["skips"],
+        one(&["no-project"])
     );
-    assert_eq!(header["counts"]["refuteRecords"], 11);
-    assert_eq!(header["counts"]["planModeSkipped"], 0);
-    assert_eq!(header["counts"]["items"], 1);
+    assert_eq!(
+        group(&header, Some("alpha"), None)["skips"],
+        one(&["unrecoverable-mode"])
+    );
+    assert_eq!(
+        group(&header, Some("gamma"), Some("code"))["skips"],
+        one(&["review-unavailable"])
+    );
+    assert_eq!(
+        group(&header, Some("alpha"), Some("plan"))["skips"],
+        one(&[
+            "document-unavailable",
+            "no-document-ref",
+            "no-review-commit"
+        ])
+    );
+    let code = group(&header, Some("alpha"), Some("code"));
+    assert_eq!(
+        code["skips"],
+        one(&[
+            "excerpt-unavailable",
+            "head-unavailable",
+            "no-excerpt-anchor",
+            "no-excerpt-path",
+            "no-prompt",
+            "no-repository",
+            "no-review",
+            "no-source-pin",
+            "no-transcript",
+            "no-verdict",
+            "unparseable-finding",
+        ])
+    );
+    assert_eq!(code["refuteRecords"], 12);
+    assert_eq!(code["items"], 1);
+    assert_eq!(header["counts"]["totals"]["refuteRecords"], 18);
+    assert_eq!(header["counts"]["totals"]["skips"], one(&ALL_SKIP_REASONS));
     assert_accounting(&header);
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["finding"]["id"], "f-open");
+    assert_eq!(finding_ids(&items), ["f-open"]);
     assert_eq!(items[0]["disposition"], json!({"status": "open"}));
-    assert_eq!(header["counts"]["byDisposition"]["open"], 1);
+    assert_eq!(header["counts"]["totals"]["byDisposition"]["open"], 1);
+}
+
+#[test]
+fn fallback_project_applies_only_to_runs_without_a_recorded_project() {
+    let env = gen_env(vec![]);
+    let f = |id: &str| finding(id, json!({"path": "src/lib.rs", "start_line": 1}));
+    let pinned = env.pinned_result(&env.alpha.base);
+    let projectless = env.code_args_with("project", Value::Null);
+    write_run(
+        &env.archive,
+        "wf_fb001",
+        &projectless,
+        &pinned,
+        T1,
+        &[code_agent("a-byslug", &f("f-byslug"), false)],
+    );
+    write_run(
+        &env.archive,
+        "wf_fb002",
+        &env.code_args_with("project", json!("beta")),
+        &pinned,
+        T1,
+        &[code_agent("a-beta", &f("f-beta"), false)],
+    );
+    write_run_at(
+        &env.archive,
+        &At {
+            slug: "-fixture-src",
+            ..GEN
+        },
+        "wf_fb003",
+        &projectless,
+        &pinned,
+        T1,
+        &[code_agent("a-bysource", &f("f-bysource"), false)],
+    );
+
+    let (header, items) = env.mine(&[]);
+    assert_eq!(
+        group(&header, None, Some("code"))["skips"],
+        json!({"no-project": 2})
+    );
+    assert_eq!(finding_ids(&items), ["f-beta"]);
+    assert_eq!(items[0]["project"], "beta");
+
+    let by_slug = format!("{GEN_SLUG}=alpha");
+    let by_source = format!("{}=alpha", slugify(s(&env.alpha.path)));
+    let (header, items) = env.mine(&[
+        "--fallback-project",
+        &by_slug,
+        "--fallback-project",
+        &by_source,
+    ]);
+    let projects: Vec<(&str, &str)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["finding"]["id"].as_str().expect("id"),
+                i["project"].as_str().expect("project"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        projects,
+        [
+            ("f-byslug", "alpha"),
+            ("f-beta", "beta"),
+            ("f-bysource", "alpha")
+        ]
+    );
+    assert_eq!(header["counts"]["totals"]["skips"], json!({}));
+    assert_accounting(&header);
+}
+
+#[test]
+fn code_excerpt_reads_the_main_checkout_when_the_recorded_worktree_is_gone() {
+    let env = gen_env(vec![]);
+    let worktree = env.tmp.path().join("repo__worktrees/roadmap-x");
+    assert!(!worktree.exists());
+    let f = finding(
+        "f-gone",
+        json!({"path": format!("{}/src/lib.rs", s(&worktree)), "start_line": 5, "end_line": 6}),
+    );
+    write_run(
+        &env.archive,
+        "wf_gone",
+        &env.code_args_with("source", json!(s(&worktree))),
+        &env.pinned_result_at(s(&worktree), &env.alpha.base, &env.alpha.head),
+        T1,
+        &[code_agent("a-gone", &f, false)],
+    );
+    let (header, items) = env.mine(&[]);
+    assert_eq!(header["counts"]["totals"]["skips"], json!({}));
+    let gone = item(&items, "f-gone");
+    assert_eq!(gone["repository"], s(&env.alpha.path));
+    assert_eq!(gone["excerpt"]["path"], "src/lib.rs");
+    assert_eq!(gone["excerpt"]["text"], "line 5\nline 6\n");
+}
+
+/// Directories made unreadable for a test, restored on drop.
+struct Locked(Vec<PathBuf>);
+
+impl Locked {
+    /// Locks `dirs`; `None` when a locked directory is still readable
+    /// (running as root), so the test's precondition does not hold.
+    fn new(dirs: Vec<PathBuf>) -> Option<Self> {
+        for d in &dirs {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+        }
+        let locked = Self(dirs);
+        if locked.0.iter().any(|d| std::fs::read_dir(d).is_ok()) {
+            return None;
+        }
+        Some(locked)
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        for d in &self.0 {
+            let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+}
+
+#[test]
+fn miner_never_reads_excluded_projects_or_their_worktrees() {
+    let env = gen_env(vec![]);
+    let f = |id: &str| finding(id, json!({"path": "src/lib.rs", "start_line": 2}));
+    let pinned = env.pinned_result(&env.alpha.base);
+    let at = |slug: &'static str, session: &'static str| At {
+        slug,
+        session,
+        workflow: CODE_WORKFLOW,
+    };
+    write_run_at(
+        &env.archive,
+        &at("-fx-keep", "s-keep"),
+        "wf_keep",
+        &env.code_args(),
+        &pinned,
+        T1,
+        &[code_agent("a-keep", &f("f-keep"), false)],
+    );
+    let skipped_source = env.tmp.path().join("fx-skip__worktrees/z");
+    write_run_at(
+        &env.archive,
+        &at("-fx-keep", "s-src"),
+        "wf_src",
+        &env.code_args_with("project", json!("srcskip"))
+            .as_object()
+            .map(|o| {
+                let mut o = o.clone();
+                o.insert("source".to_owned(), json!(s(&skipped_source)));
+                Value::Object(o)
+            })
+            .expect("args"),
+        &pinned,
+        T1,
+        &[code_agent("a-src", &f("f-src"), false)],
+    );
+    for slug in ["-fx-skip", "-fx-skip--worktrees-roadmap-y"] {
+        write_run_at(
+            &env.archive,
+            &at(slug, "s1"),
+            "wf_skip",
+            &env.code_args_with("project", json!("skipped")),
+            &pinned,
+            T1,
+            &[code_agent("a-skip", &f("f-skip"), false)],
+        );
+    }
+    let Some(_locked) = Locked::new(vec![
+        env.archive.join("-fx-skip"),
+        env.archive.join("-fx-skip--worktrees-roadmap-y"),
+    ]) else {
+        return;
+    };
+    let source_prefix = slugify(s(&env.tmp.path().join("fx-skip")));
+    let (header, items) = env.mine(&[
+        "--exclude-project-slug",
+        "-fx-skip",
+        "--exclude-project-slug",
+        &source_prefix,
+    ]);
+    assert_eq!(
+        header["projectSlugs"]["exclude"],
+        json!(["-fx-skip", source_prefix])
+    );
+    assert_eq!(finding_ids(&items), ["f-keep"]);
+    assert_eq!(
+        header["counts"]["totals"]["refuteRecords"], 1,
+        "the source-excluded run is not counted"
+    );
+    for g in header["counts"]["groups"].as_array().expect("groups") {
+        assert_eq!(g["project"], "alpha", "{g}");
+    }
+    for call in env.calls() {
+        let p = call
+            .iter()
+            .position(|a| a == "--project")
+            .map(|i| call[i + 1].as_str());
+        assert_eq!(p, Some("alpha"), "{call:?}");
+    }
+    // Without the exclusion the unreadable project is read, and fails.
+    let e = fails(&env.run(&[]));
+    assert!(e.contains("-fx-skip"), "{e}");
 }
 
 /// Two runs on the same pin: `wf_early` at [`T1`] pinned only through its
@@ -990,33 +1719,26 @@ fn until_env() -> Env {
         &env.archive,
         "wf_late",
         &env.code_args(),
-        &env.pinned_result(&env.base),
+        &env.pinned_result(&env.alpha.base),
         T2,
         &[code_agent("a-late", &late, true)],
     );
     env
 }
 
-fn finding_ids(items: &[Value]) -> Vec<&str> {
-    items
-        .iter()
-        .map(|i| i["finding"]["id"].as_str().expect("finding id"))
-        .collect()
-}
-
 #[test]
 fn precision_until_drops_runs_starting_after_it() {
     let env = until_env();
-    let (all, items) = env.mine_gen(&[]);
+    let (all, items) = env.mine(&[]);
     assert_eq!(finding_ids(&items), ["f-early", "f-late"]);
-    assert_eq!(all["counts"]["refuteRecords"], 2);
+    assert_eq!(all["counts"]["totals"]["refuteRecords"], 2);
     assert_eq!(all["window"]["until"], Value::Null);
 
     let until = "2026-12-10T11:00:00.000Z";
-    let (header, items) = env.mine_gen(&["--until", until]);
+    let (header, items) = env.mine(&["--until", until]);
     assert_eq!(finding_ids(&items), ["f-early"]);
-    assert_eq!(header["counts"]["refuteRecords"], 1);
-    assert_eq!(header["counts"]["items"], 1);
+    assert_eq!(header["counts"]["totals"]["refuteRecords"], 1);
+    assert_eq!(header["counts"]["totals"]["items"], 1);
     assert_accounting(&header);
     assert_eq!(
         header["window"],
@@ -1027,16 +1749,28 @@ fn precision_until_drops_runs_starting_after_it() {
 #[test]
 fn precision_pin_falls_back_to_args_without_result_source() {
     let env = until_env();
-    let (_, items) = env.mine_gen(&[]);
+    let (_, items) = env.mine(&[]);
     let early = item(&items, "f-early");
-    assert_eq!(early["base"], env.base.as_str());
-    assert_eq!(early["head"], env.head.as_str());
+    assert_eq!(early["base"], env.alpha.base.as_str());
+    assert_eq!(early["head"], env.alpha.head.as_str());
     assert_eq!(early["reviewId"], REVIEW_ID);
     assert_eq!(early["refuter"]["effort"], "high");
     // Excerpted at args.expectedHead, not the moved-on working tree.
-    assert_eq!(early["excerpt"]["text"], expected_lines(&lib_rs(), 3, 13));
+    assert_eq!(early["excerpt"]["text"], "line 8\n");
     assert_eq!(
         early["disposition"],
         json!({"status": "addressed", "appliedCommit": APPLIED})
+    );
+}
+
+#[test]
+fn precision_summary_line_reports_items_per_mode_and_skips() {
+    let env = setup();
+    let out = env.run(&[]);
+    ok(&out);
+    let e = stderr(&out);
+    assert!(
+        e.contains("9 item(s) of 9 refute record(s) (code 6/6, plan 3/3)"),
+        "{e}"
     );
 }

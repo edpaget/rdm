@@ -1,0 +1,36 @@
+{
+  "runId": "wf_foreignplan001",
+  "workflowName": "rdm-wf-plan-review",
+  "status": "completed",
+  "args": {
+    "roadmap": "demo-roadmap",
+    "phases": [
+      "phase-1-demo"
+    ],
+    "verifyModel": "opus",
+    "verifyEffort": "high",
+    "rdmBin": "{{RDM_BIN}}",
+    "project": "beta"
+  },
+  "result": {
+    "outcome": "rework"
+  },
+  "startTime": 1796901800000,
+  "totalTokens": 100,
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "refute:plan:ph-0",
+      "agentId": "a-phase-0",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "tokens": 100
+    }
+  ]
+}

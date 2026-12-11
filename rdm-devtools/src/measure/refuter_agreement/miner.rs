@@ -25,8 +25,10 @@ use crate::measure::jsjson::{JsMap, JsValue, js_len, js_str_cmp, obj};
 use crate::measure::refuter_severity::LANE_WORKFLOWS;
 use crate::measure::refuter_severity::transcripts::structured_outputs;
 use crate::measure::sidecar::{
-    AgentRecord, RunFile, RunFilters, build_records, filter_until, find_workflow_run_files,
-    io_message, locate_session_dirs, read_text, transcript_entries, transcript_path_for,
+    AgentRecord, RunFile, RunFilters, SlugFilter, agent_class_from_label, agent_label,
+    build_records, filter_until, find_workflow_run_files, io_message, locate_session_dirs,
+    locate_session_dirs_in, read_text, recorded_source, slugify, transcript_entries,
+    transcript_path_for,
 };
 
 /// This repo's own project slugs (their `--worktrees-` variants share the
@@ -35,6 +37,10 @@ pub const DEFAULT_PROJECT_SLUG_PREFIXES: [&str; 1] = ["-Users-edward-Projects-rd
 
 /// The `instrument` value the JSON format writes.
 pub const INSTRUMENT: &str = "rdm-measure mine-refuter-corpus";
+
+/// How the Workflow harness opens the turn that relays the triggering user
+/// request ahead of a computed task; such a turn is never the prompt.
+pub const USER_REQUEST_FRAME: &str = "[Workflow harness — user request]";
 
 /// A refuter transcript's prompt and verdict, or why it has none.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,24 +51,29 @@ pub enum RefuterRecord {
         prompt: String,
         /// `{refuted, confidence, rationale}`.
         verdict: Option<JsValue>,
+        /// The last verdict's `inScope`, when it recorded a boolean one.
+        in_scope: Option<bool>,
     },
     /// `no-transcript` or `no-prompt`.
     Skipped(&'static str),
 }
 
-/// Reads one refuter transcript.
+/// Reads one refuter transcript. The prompt is the first string user turn
+/// that is not a [`USER_REQUEST_FRAME`] relay.
 pub fn read_refuter_record(path: &Path) -> RefuterRecord {
     let Ok(raw) = read_text(path) else {
         return RefuterRecord::Skipped("no-transcript");
     };
     let mut prompt: Option<String> = None;
     let mut verdict = None;
+    let mut in_scope = None;
     for entry in transcript_entries(&raw) {
         if prompt.is_none() && entry.get("type").and_then(Value::as_str) == Some("user") {
             if let Some(p) = entry
                 .get("message")
                 .and_then(|m| m.get("content"))
                 .and_then(Value::as_str)
+                .filter(|p| !p.starts_with(USER_REQUEST_FRAME))
             {
                 prompt = Some(p.to_owned());
             }
@@ -70,6 +81,7 @@ pub fn read_refuter_record(path: &Path) -> RefuterRecord {
         }
         for input in structured_outputs(&entry) {
             if let Some(refuted) = input.get("refuted").and_then(Value::as_bool) {
+                in_scope = input.get("inScope").and_then(Value::as_bool);
                 verdict = Some(obj([
                     ("refuted", JsValue::Bool(refuted)),
                     (
@@ -89,7 +101,11 @@ pub fn read_refuter_record(path: &Path) -> RefuterRecord {
         }
     }
     match prompt {
-        Some(prompt) => RefuterRecord::Found { prompt, verdict },
+        Some(prompt) => RefuterRecord::Found {
+            prompt,
+            verdict,
+            in_scope,
+        },
         None => RefuterRecord::Skipped("no-prompt"),
     }
 }
@@ -249,45 +265,50 @@ fn bump(skips: &mut JsMap<usize>, reason: &str, by: usize) {
 /// The refute records a miner walks, with the runs they came from.
 #[derive(Debug, Clone)]
 pub struct RefuteWalk {
-    /// The project-slug prefixes applied (the defaults when none were given).
+    /// The project-slug prefixes kept.
     pub prefixes: Vec<String>,
-    /// The runs kept by the slug, workflow and `until` filters.
+    /// The runs kept by the slug, recorded-source, workflow and `until`
+    /// filters (every agent intact).
     pub runs: Vec<RunFile>,
     /// Their `refute` agents' records, ordered by `run_key|agentId` (JS
     /// string order; a missing agent id sorts as `undefined`).
     pub records: Vec<AgentRecord>,
 }
 
+/// How [`select_refute_records`] walks the projects root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionWalk {
+    /// [`locate_session_dirs`]: every project directory is listed and an
+    /// unreadable one is skipped; the filter applies afterwards.
+    Lenient,
+    /// [`locate_session_dirs_in`]: a project directory the filter drops is
+    /// never opened, and an unreadable kept one is an error.
+    Strict,
+}
+
 /// Selects and orders the refute records of `workflows`' runs under `root`
-/// whose project slug starts with one of `project_slug_prefixes` (empty:
-/// [`DEFAULT_PROJECT_SLUG_PREFIXES`]) and that start at or before `until`
-/// (absent or empty: no bound).
+/// whose project slug `filter` keeps, whose recorded `args.source` does not
+/// slugify to one of `filter.exclude`, and that start at or before `until`
+/// (absent or empty: no bound). Only `refute` agents' transcripts are read.
 ///
 /// # Errors
 ///
-/// When the root cannot be read or `until` is not a date.
+/// When the root (or, walking strictly, a kept project directory) cannot be
+/// read, or `until` is not a date.
 pub fn select_refute_records(
     root: &Path,
     workflows: &[&str],
-    project_slug_prefixes: &[String],
+    filter: &SlugFilter,
     until: Option<&str>,
+    walk: SessionWalk,
 ) -> Result<RefuteWalk, String> {
-    let prefixes: Vec<String> = if project_slug_prefixes.is_empty() {
-        DEFAULT_PROJECT_SLUG_PREFIXES
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect()
-    } else {
-        project_slug_prefixes.to_vec()
+    let sessions: Vec<_> = match walk {
+        SessionWalk::Lenient => locate_session_dirs(root)?
+            .into_iter()
+            .filter(|s| filter.keeps(&s.project_slug))
+            .collect(),
+        SessionWalk::Strict => locate_session_dirs_in(root, filter)?,
     };
-    let sessions: Vec<_> = locate_session_dirs(root)?
-        .into_iter()
-        .filter(|s| {
-            prefixes
-                .iter()
-                .any(|p| s.project_slug.starts_with(p.as_str()))
-        })
-        .collect();
     let filters = RunFilters {
         since: None,
         workflow_names: workflows.iter().map(|s| (*s).to_owned()).collect(),
@@ -296,7 +317,24 @@ pub fn select_refute_records(
     if let Some(until) = until.filter(|u| !u.is_empty()) {
         runs = filter_until(runs, until)?;
     }
-    let mut records: Vec<AgentRecord> = build_records(&runs, &mut |_| {})
+    if !filter.exclude.is_empty() {
+        runs.retain(|rf| {
+            recorded_source(&rf.run.file_path).is_none_or(|src| !filter.excludes(&slugify(&src)))
+        });
+    }
+    // Only refuter transcripts are needed: prune every other agent before
+    // the transcripts are joined (the returned runs keep theirs).
+    let refuters: Vec<RunFile> = runs
+        .iter()
+        .map(|rf| {
+            let mut rf = rf.clone();
+            rf.run
+                .agents
+                .retain(|a| agent_class_from_label(&agent_label(a)) == "refute");
+            rf
+        })
+        .collect();
+    let mut records: Vec<AgentRecord> = build_records(&refuters, &mut |_| {})
         .into_iter()
         .filter(|r| r.agent_class == "refute")
         .collect();
@@ -309,7 +347,7 @@ pub fn select_refute_records(
     };
     records.sort_by(|a, b| js_str_cmp(&sort_key(a), &sort_key(b)));
     Ok(RefuteWalk {
-        prefixes,
+        prefixes: filter.include.clone(),
         runs,
         records,
     })
@@ -328,8 +366,19 @@ pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
     } = select_refute_records(
         &options.root,
         &LANE_WORKFLOWS,
-        &options.project_slug_prefixes,
+        &SlugFilter {
+            include: if options.project_slug_prefixes.is_empty() {
+                DEFAULT_PROJECT_SLUG_PREFIXES
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect()
+            } else {
+                options.project_slug_prefixes.clone()
+            },
+            exclude: Vec::new(),
+        },
         options.until.as_deref(),
+        SessionWalk::Lenient,
     )?;
     let mut session_dir_of: Vec<(String, PathBuf)> = Vec::new();
     let mut agent_index_of: Vec<(String, usize)> = Vec::new();
@@ -367,7 +416,9 @@ pub fn mine(options: &MineOptions) -> Result<MineResult, String> {
         };
         let (prompt, verdict) =
             match read_refuter_record(&transcript_path_for(dir, &r.run_id, agent_id)) {
-                RefuterRecord::Found { prompt, verdict } => (prompt, verdict),
+                RefuterRecord::Found {
+                    prompt, verdict, ..
+                } => (prompt, verdict),
                 RefuterRecord::Skipped(reason) => {
                     bump(&mut skips, reason, 1);
                     continue;
@@ -498,4 +549,86 @@ pub fn summary_line(result: &MineResult) -> String {
             format!(" — skipped: {joined}")
         }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn user(content: &str) -> String {
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": content}})
+            .to_string()
+    }
+
+    fn verdict_line(input: &Value) -> String {
+        serde_json::json!({"type": "assistant", "requestId": "r", "message": {
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": "t", "name": "StructuredOutput", "input": input}],
+        }})
+        .to_string()
+    }
+
+    #[test]
+    fn read_refuter_record_skips_the_user_request_relay_and_reads_in_scope() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let path = dir.path().join("agent-a.jsonl");
+        let lines = [
+            user(&format!(
+                "{USER_REQUEST_FRAME} The harness relays the user request:\n  /rdm:autopilot x"
+            )),
+            user(
+                "[Workflow harness — computed task] The computed task text follows:\n  the prompt",
+            ),
+            verdict_line(&serde_json::json!({"refuted": true, "confidence": 10, "inScope": true})),
+            verdict_line(
+                &serde_json::json!({"refuted": false, "confidence": 80, "inScope": false, "rationale": "r"}),
+            ),
+        ];
+        std::fs::write(&path, lines.join("\n")).unwrap_or_else(|e| panic!("write: {e}"));
+        let RefuterRecord::Found {
+            prompt,
+            verdict,
+            in_scope,
+        } = read_refuter_record(&path)
+        else {
+            panic!("a prompt follows the relay");
+        };
+        assert!(
+            prompt.starts_with("[Workflow harness — computed task]"),
+            "{prompt}"
+        );
+        assert_eq!(in_scope, Some(false), "the last verdict's inScope");
+        assert_eq!(
+            verdict.and_then(|v| v.get("refuted").and_then(JsValue::as_bool)),
+            Some(false)
+        );
+
+        std::fs::write(
+            &path,
+            [
+                user(&format!("{USER_REQUEST_FRAME} only a relay")),
+                verdict_line(&serde_json::json!({"refuted": false, "confidence": 80})),
+            ]
+            .join("\n"),
+        )
+        .unwrap_or_else(|e| panic!("write: {e}"));
+        assert_eq!(
+            read_refuter_record(&path),
+            RefuterRecord::Skipped("no-prompt")
+        );
+
+        std::fs::write(
+            &path,
+            [
+                user("p"),
+                verdict_line(&serde_json::json!({"refuted": false, "confidence": 80})),
+            ]
+            .join("\n"),
+        )
+        .unwrap_or_else(|e| panic!("write: {e}"));
+        assert!(matches!(
+            read_refuter_record(&path),
+            RefuterRecord::Found { in_scope: None, .. }
+        ));
+    }
 }

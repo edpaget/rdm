@@ -104,6 +104,105 @@ pub fn locate_session_dirs(root: &Path) -> Result<Vec<SessionDir>, String> {
     Ok(sessions)
 }
 
+/// Claude Code's project slug for a path: every character that is not an
+/// ASCII letter or digit becomes `-` (one per UTF-16 code unit, as
+/// JavaScript's `replace(/[^a-zA-Z0-9]/g, "-")` does), so
+/// `/a/b__worktrees/c.d` becomes `-a-b--worktrees-c-d`.
+pub fn slugify(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else {
+            for _ in 0..c.len_utf16() {
+                out.push('-');
+            }
+        }
+    }
+    out
+}
+
+/// A project-slug filter: a slug is kept when it starts with one of
+/// `include` (empty: every slug) and with none of `exclude`. Matching by
+/// prefix means excluding a project also excludes its `--worktrees-` slugs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlugFilter {
+    /// Prefixes to keep (empty: all).
+    pub include: Vec<String>,
+    /// Prefixes to drop.
+    pub exclude: Vec<String>,
+}
+
+impl SlugFilter {
+    /// Whether `slug` passes the filter.
+    pub fn keeps(&self, slug: &str) -> bool {
+        (self.include.is_empty() || self.include.iter().any(|p| slug.starts_with(p.as_str())))
+            && !self.excludes(slug)
+    }
+
+    /// Whether `slug` starts with an excluded prefix.
+    pub fn excludes(&self, slug: &str) -> bool {
+        self.exclude.iter().any(|p| slug.starts_with(p.as_str()))
+    }
+}
+
+/// [`locate_session_dirs`] restricted to the project directories `filter`
+/// keeps, decided on the directory *name* before it is opened, so an
+/// excluded project is never read. Unlike [`locate_session_dirs`], a kept
+/// project directory that cannot be read is an error.
+///
+/// # Errors
+///
+/// When `root` or a kept project directory cannot be read, naming it.
+pub fn locate_session_dirs_in(root: &Path, filter: &SlugFilter) -> Result<Vec<SessionDir>, String> {
+    let projects = sorted_entries(root).map_err(|e| {
+        format!(
+            "cannot read projects root \"{}\": {}",
+            root.display(),
+            io_message(&e)
+        )
+    })?;
+    let mut sessions = Vec::new();
+    for project in projects {
+        let project_slug = project.file_name().to_string_lossy().into_owned();
+        if !filter.keeps(&project_slug) || !project.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let children = sorted_entries(&project.path()).map_err(|e| {
+            format!(
+                "cannot read project directory \"{}\": {}",
+                project.path().display(),
+                io_message(&e)
+            )
+        })?;
+        for session in children {
+            if !session.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let session_dir = session.path();
+            if session_dir.join("workflows").is_dir() {
+                sessions.push(SessionDir {
+                    project_slug: project_slug.clone(),
+                    session_id: session.file_name().to_string_lossy().into_owned(),
+                    session_dir,
+                });
+            }
+        }
+    }
+    Ok(sessions)
+}
+
+/// The `args.source` a workflow sidecar records, when it is a non-empty
+/// string (an unreadable or unparsable sidecar records none).
+pub fn recorded_source(sidecar: &Path) -> Option<String> {
+    let data: Value = serde_json::from_str(&read_text(sidecar).ok()?).ok()?;
+    data.get("args")?
+        .get("source")?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 /// A readable I/O error message without Rust's `(os error N)` suffix.
 pub fn io_message(e: &std::io::Error) -> String {
     let text = e.to_string();
@@ -428,6 +527,15 @@ fn value_or_unknown(v: Option<&Value>) -> String {
     }
 }
 
+/// A `workflow_agent` entry's label as its record carries it (`unknown`
+/// when absent).
+pub fn agent_label(agent: &Value) -> String {
+    match agent.get("label") {
+        Some(Value::String(s)) => s.clone(),
+        other => value_or_unknown(other),
+    }
+}
+
 /// Joins every `workflow_agent` entry of `runs` with its transcript. Three
 /// cases per agent, in order: cached (zero-cost); a transcript with at least
 /// one deduped request (per-class breakdown); otherwise a sidecar-only
@@ -439,10 +547,7 @@ pub fn build_records(runs: &[RunFile], warn: &mut dyn FnMut(String)) -> Vec<Agen
     for rf in runs {
         let run = &rf.run;
         for agent in &run.agents {
-            let label = match agent.get("label") {
-                Some(Value::String(s)) => s.clone(),
-                other => value_or_unknown(other),
-            };
+            let label = agent_label(agent);
             let agent_id = truthy(agent.get("agentId")).then(|| js_display(agent.get("agentId")));
             let mut rec = AgentRecord {
                 project_slug: rf.project_slug.clone(),
@@ -690,6 +795,82 @@ mod tests {
             let _ = fs::create_dir_all(parent);
         }
         let _ = fs::write(path, body);
+    }
+
+    #[test]
+    fn slugify_matches_claude_code_project_slugs() {
+        assert_eq!(slugify("/a/b__worktrees/c.d"), "-a-b--worktrees-c-d");
+        assert_eq!(slugify("/Users/x/Projects/rdm"), "-Users-x-Projects-rdm");
+        // JavaScript replaces per UTF-16 code unit: one `-` per unit.
+        assert_eq!(slugify("/é/😀"), "-----");
+    }
+
+    #[test]
+    fn slug_filter_includes_all_by_default_and_excludes_by_prefix() {
+        let all = SlugFilter::default();
+        assert!(all.keeps("-anything"));
+        let f = SlugFilter {
+            include: vec!["-a".to_owned()],
+            exclude: vec!["-a-skip".to_owned()],
+        };
+        assert!(f.keeps("-a-keep"));
+        assert!(f.keeps("-a"));
+        assert!(!f.keeps("-a-skip"));
+        assert!(
+            !f.keeps("-a-skip--worktrees-x"),
+            "worktree slugs share the prefix"
+        );
+        assert!(!f.keeps("-b"), "not included");
+        let ex = SlugFilter {
+            include: Vec::new(),
+            exclude: vec!["-x".to_owned()],
+        };
+        assert!(ex.keeps("-y"));
+        assert!(!ex.keeps("-x-y"));
+    }
+
+    #[test]
+    fn locate_session_dirs_in_never_opens_an_excluded_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
+        let root = dir.path();
+        for slug in ["-keep", "-skip", "-skip--worktrees-y"] {
+            let _ = fs::create_dir_all(root.join(slug).join("s1").join("workflows"));
+        }
+        let _ = fs::create_dir_all(root.join("-keep").join("s2"));
+        let locked = [root.join("-skip"), root.join("-skip--worktrees-y")];
+        for p in &locked {
+            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o000));
+        }
+        let restore = || {
+            for p in &locked {
+                let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o755));
+            }
+        };
+        if fs::read_dir(&locked[0]).is_ok() {
+            // Running as root: a 000 directory is still readable, so the
+            // precondition does not hold.
+            restore();
+            return;
+        }
+        let filter = SlugFilter {
+            include: Vec::new(),
+            exclude: vec!["-skip".to_owned()],
+        };
+        let kept = locate_session_dirs_in(root, &filter);
+        let unfiltered = locate_session_dirs_in(root, &SlugFilter::default());
+        restore();
+        let kept = kept.unwrap_or_else(|e| panic!("excluded dirs are never opened: {e}"));
+        let names: Vec<(String, String)> = kept
+            .iter()
+            .map(|s| (s.project_slug.clone(), s.session_id.clone()))
+            .collect();
+        assert_eq!(names, [("-keep".to_owned(), "s1".to_owned())]);
+        let e = unfiltered.err().unwrap_or_default();
+        assert!(
+            e.contains("-skip"),
+            "an unreadable kept project is an error naming it: {e}"
+        );
     }
 
     #[test]

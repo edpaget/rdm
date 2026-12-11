@@ -3,16 +3,35 @@
   "workflowName": "rdm-wf-plan-review",
   "status": "completed",
   "args": {
-    "mode": "plan",
-    "verifyEffort": "high"
+    "implementationPlan": true,
+    "planSlug": "demo-plan",
+    "persist": {
+      "on": "plan/demo-plan"
+    },
+    "roadmap": "demo-roadmap",
+    "phase": "phase-1-demo",
+    "source": "{{SOURCE}}",
+    "base": "{{BASE}}",
+    "expectedHead": "{{HEAD}}",
+    "verifyModel": "opus",
+    "verifyEffort": "high",
+    "rdmBin": "{{RDM_BIN}}",
+    "project": "alpha"
   },
-  "result": {},
+  "result": {
+    "outcome": "rework"
+  },
   "startTime": 1796903600000,
   "totalTokens": 200,
   "workflowProgress": [
     {
-      "type": "workflow_agent",
+      "type": "workflow_phase",
       "index": 1,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
       "label": "refute:plan:p-0",
       "agentId": "a-plan-0",
       "model": "claude-opus-5-5",
@@ -21,7 +40,7 @@
     },
     {
       "type": "workflow_agent",
-      "index": 2,
+      "index": 3,
       "label": "refute:plan:p-1",
       "agentId": "a-plan-1",
       "model": "claude-opus-5-5",

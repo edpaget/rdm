@@ -26,7 +26,8 @@
 //!
 //! - `claude` — the paid-dispatch CLI (see `claude.rs`)
 //! - `codex` — the Codex CLI and app-server (see `codex.rs`)
-//! - `rdm` — rdm's skill emission and review reads (see `rdm.rs`)
+//! - `rdm` — rdm's skill emission and the precision miner's review and
+//!   document reads (see `rdm.rs`)
 //! - `uv`, `docker`, `tar` — the tools `rdm-measure scbench run` drives (see
 //!   `tool.rs`), each reading `<role>.scenario.json` beside its symlink; a
 //!   `uv` response can also hang, ignore SIGTERM, start a grandchild and

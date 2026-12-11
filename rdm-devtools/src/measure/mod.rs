@@ -11,6 +11,7 @@
 //! | `refuter-severity` | the refuter-severity script | [`refuter_severity`] |
 //! | `mine-refuter-corpus` | the refuter-corpus miner script | [`refuter_agreement::miner`] |
 //! | `refuter-agreement` | the refuter-agreement runner script and its library | [`refuter_agreement`] |
+//! | `archive-transcripts` | — (new) | [`archive`] |
 //! | `mine-estimate-corpus` | — (new) | [`estimate_history::miner`] |
 //! | `estimate-eval prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
 //! | `scbench run` | — (new) | [`scbench`] |
@@ -30,6 +31,7 @@
 //! produced with, so the golden outputs captured from the JS tools are the
 //! regression evidence.
 
+pub mod archive;
 pub mod args;
 pub mod estimate_history;
 pub mod jsdate;

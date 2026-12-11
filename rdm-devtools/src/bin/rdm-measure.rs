@@ -10,8 +10,11 @@
 //! rdm-measure mine-refuter-corpus [--root DIR] [--project-slug P]... [--until ISO]
 //!                                 [--severity S]... [--limit N] [--min-group-size N]
 //!                                 [--exclude-corpus PATH] [--out PATH] [--format jsonl|json]
-//! rdm-measure mine-refuter-corpus --corpus precision --root DIR --rdm-bin PATH --project P
-//!                                 [--repo DIR] [--until ISO] [--project-slug P]... [--out PATH]
+//! rdm-measure mine-refuter-corpus --corpus precision --root DIR --rdm-bin PATH
+//!                                 [--project-slug P]... [--exclude-project-slug P]...
+//!                                 [--fallback-project SLUG_PREFIX=PROJECT]...
+//!                                 [--until ISO] [--out PATH]
+//! rdm-measure archive-transcripts [--from DIR] --to DIR [--exclude-project-slug P]...
 //! rdm-measure refuter-agreement [--corpus PATH] [--tiers T,...] [--replicates N]
 //!                               [--filter-class C]... [--filter-severity S]... [--only ID,...]
 //!                               [--limit N] [--label S] [--out PATH] [--format text|json]
@@ -67,7 +70,8 @@
 //! Run through Cargo from the checkout:
 //! `cargo run -q -p rdm-devtools --bin rdm-measure -- <subcommand> ...`.
 //! Argument errors exit 1 and `--help` exits 0. Nothing reads the real
-//! `~/.claude/projects` unless `--root` is omitted.
+//! `~/.claude/projects` unless `--root` (or `archive-transcripts`' `--from`)
+//! is omitted.
 
 use std::fs;
 use std::io::Write;
@@ -91,7 +95,7 @@ use rdm_devtools::measure::review_rules::{
     DEFAULT_HOST_TIMEOUT, NodeReviewRules, checkout_root, default_review_lib,
 };
 use rdm_devtools::measure::sidecar::{RunFilters, default_projects_root};
-use rdm_devtools::measure::{jsdate, lane_tokens, scbench, task_page};
+use rdm_devtools::measure::{archive, jsdate, lane_tokens, scbench, task_page};
 
 #[derive(Parser)]
 #[command(
@@ -122,6 +126,10 @@ enum Cmd {
     /// Mine historical refuter findings verbatim from agent transcripts as
     /// candidate corpus records (groundTruth: null; no JavaScript runtime).
     MineRefuterCorpus(MineArgs),
+    /// Copy every session holding Workflow runs from a projects root into an
+    /// add-only archive root (never rewriting or removing an archived file),
+    /// keeping the project-slug layout so the archive is a valid --root.
+    ArchiveTranscripts(ArchiveArgs),
     /// Replay the adjudicated corpus through the real refutePrompt on model
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and
     /// without --dry-run dispatches paid agents.
@@ -465,8 +473,24 @@ enum JsonlOrJson {
 enum MineCorpus {
     /// Candidate findings for the refuter-agreement instrument.
     Agreement,
-    /// Code-mode refute records joined to review dispositions.
+    /// Every project's code- and plan-mode refute records joined to their
+    /// reviews, excerpts or documents, and dispositions.
     Precision,
+}
+
+#[derive(clap::Args)]
+struct ArchiveArgs {
+    /// The projects root to archive (default: ~/.claude/projects).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    from: Option<String>,
+    /// The archive root (created if absent; must not overlap --from).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    to: String,
+    /// Skip project slugs starting with this prefix (their --worktrees-
+    /// slugs too), and sessions whose runs record a source checkout that
+    /// slugifies to it; repeatable and comma-separated.
+    #[arg(long, value_name = "PREFIX", value_parser = flag_value, allow_hyphen_values = true)]
+    exclude_project_slug: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -474,22 +498,26 @@ struct MineArgs {
     /// Which corpus to mine.
     #[arg(long, value_enum, default_value = "agreement")]
     corpus: MineCorpus,
-    /// The `rdm` executable review dispositions are read through (precision
-    /// only; required there).
+    /// The `rdm` executable reviews and documents are read through
+    /// (precision only; required there).
     #[arg(long, value_name = "PATH", value_parser = flag_value)]
     rdm_bin: Option<String>,
-    /// The rdm project the reviews live in (precision only; required there).
-    #[arg(long, value_name = "P", value_parser = flag_value)]
-    project: Option<String>,
-    /// The git checkout excerpts are read from (precision only; default: this
-    /// checkout).
-    #[arg(long, value_name = "DIR", value_parser = flag_value)]
-    repo: Option<String>,
+    /// Skip project slugs starting with this prefix, and runs whose
+    /// recorded source checkout slugifies to it (precision only);
+    /// repeatable and comma-separated.
+    #[arg(long, value_name = "PREFIX", value_parser = flag_value, allow_hyphen_values = true)]
+    exclude_project_slug: Vec<String>,
+    /// The rdm project for runs that record none, matched by the longest
+    /// prefix of the session slug, then of the slugified source (precision
+    /// only); repeatable.
+    #[arg(long, value_name = "SLUG_PREFIX=PROJECT", value_parser = flag_value, allow_hyphen_values = true)]
+    fallback_project: Vec<String>,
     /// Session-sidecar root (default: ~/.claude/projects).
     #[arg(long, value_name = "DIR", value_parser = flag_value)]
     root: Option<String>,
     /// Project-slug prefix filter; repeatable and comma-separated (default:
-    /// this repo's slugs, including --worktrees- variants). Slugs start with
+    /// this repo's slugs, including --worktrees- variants; with --corpus
+    /// precision, every slug). Slugs start with
     /// `-`, so a hyphen-leading value is accepted (but never a `--flag`).
     #[arg(long, value_name = "PREFIX", value_parser = flag_value, allow_hyphen_values = true)]
     project_slug: Vec<String>,
@@ -809,8 +837,8 @@ fn mine_cmd(a: &MineArgs) -> Result<(), String> {
     }
     for (set, flag) in [
         (a.rdm_bin.is_some(), "--rdm-bin"),
-        (a.project.is_some(), "--project"),
-        (a.repo.is_some(), "--repo"),
+        (!a.exclude_project_slug.is_empty(), "--exclude-project-slug"),
+        (!a.fallback_project.is_empty(), "--fallback-project"),
     ] {
         if set {
             return Err(format!("{flag} applies only to --corpus precision"));
@@ -869,24 +897,17 @@ fn mine_precision_cmd(a: &MineArgs) -> Result<(), String> {
         .rdm_bin
         .as_deref()
         .ok_or("--corpus precision requires --rdm-bin")?;
-    let project = a
-        .project
-        .as_deref()
-        .ok_or("--corpus precision requires --project")?;
     let root = a
         .root
         .as_deref()
         .ok_or("--corpus precision requires --root")?;
     let result = precision::mine(&precision::PrecisionOptions {
         root: PathBuf::from(root),
-        project_slug_prefixes: comma_split(&a.project_slug),
+        include: comma_split(&a.project_slug),
+        exclude: comma_split(&a.exclude_project_slug),
+        fallback_projects: precision::parse_fallback_projects(&a.fallback_project)?,
         until: a.until.clone(),
         rdm_bin: PathBuf::from(rdm_bin),
-        project: project.to_owned(),
-        repo: a.repo.as_deref().map_or_else(
-            rdm_devtools::measure::review_rules::checkout_root,
-            PathBuf::from,
-        ),
     })?;
     let body = precision::render(&result);
     match &a.out {
@@ -898,6 +919,19 @@ fn mine_precision_cmd(a: &MineArgs) -> Result<(), String> {
         }
     }
     err(&precision::summary_line(&result));
+    Ok(())
+}
+
+fn archive_cmd(a: &ArchiveArgs) -> Result<(), String> {
+    let summary = archive::archive(&archive::ArchiveOptions {
+        from: a
+            .from
+            .as_deref()
+            .map_or_else(default_projects_root, PathBuf::from),
+        to: PathBuf::from(&a.to),
+        exclude: comma_split(&a.exclude_project_slug),
+    })?;
+    err(&archive::summary_line(&summary));
     Ok(())
 }
 
@@ -1205,6 +1239,7 @@ fn main() -> ExitCode {
         Cmd::LaneTokens(a) => lane_tokens(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterSeverity(a) => refuter_severity_cmd(a),
         Cmd::MineRefuterCorpus(a) => mine_cmd(a).map(|()| ExitCode::SUCCESS),
+        Cmd::ArchiveTranscripts(a) => archive_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterAgreement(a) => agreement_cmd(a),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),

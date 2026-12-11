@@ -4,29 +4,34 @@
   "status": "completed",
   "args": {
     "mode": "code",
-    "source": "{{SOURCE}}",
-    "base": "{{BASE}}",
-    "expectedHead": "{{HEAD}}",
+    "source": "{{SOURCE_B}}",
+    "base": "{{BASE_B}}",
+    "expectedHead": "{{HEAD_B}}",
     "verifyModel": "opus",
     "verifyEffort": "high",
     "rdmBin": "{{RDM_BIN}}",
-    "project": "rdm"
+    "project": "beta"
   },
   "result": {
     "outcome": "rework",
     "source": {
       "item": "phase/demo-roadmap/phase-1-demo",
-      "path": "{{SOURCE}}",
-      "base": "{{BASE}}",
-      "head": "{{HEAD}}"
+      "path": "{{SOURCE_B}}",
+      "base": "{{BASE_B}}",
+      "head": "{{HEAD_B}}"
     }
   },
   "startTime": 1796900000000,
-  "totalTokens": 600,
+  "totalTokens": 100,
   "workflowProgress": [
     {
-      "type": "workflow_agent",
+      "type": "workflow_phase",
       "index": 1,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
       "label": "refute:code:f-foreign",
       "agentId": "a-foreign",
       "model": "claude-opus-5-5",
