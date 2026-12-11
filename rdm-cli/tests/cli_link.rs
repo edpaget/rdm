@@ -2205,7 +2205,9 @@ fn check_reads_non_canonical_link_paths_as_before() {
          - [c](rdm:src/src//a*.rs@HEAD)\n\
          - [d](rdm:src/./src/lib.rs@HEAD)\n\
          - [e](rdm:src/./dir/a.rs@HEAD)\n\
-         - [f](rdm:src/../src/lib.rs@HEAD)",
+         - [f](rdm:src/../src/lib.rs@HEAD)\n\
+         - [g](rdm:src/src//dir@HEAD)\n\
+         - [h](rdm:src/src/./dir@HEAD)",
     );
     let common = [
         missing_finding("noncanon", 2, 31, "src//lib.rs", "HEAD"),
@@ -2223,6 +2225,11 @@ fn check_reads_non_canonical_link_paths_as_before() {
     ));
     let mut from_src = common.to_vec();
     from_src.push(missing_finding("noncanon", 98, 128, "./src/lib.rs", "HEAD"));
+    // A directory is held to the same spelling a file is.
+    for missing in [&mut from_root, &mut from_src] {
+        missing.push(missing_finding("noncanon", 196, 222, "src//dir", "HEAD"));
+        missing.push(missing_finding("noncanon", 225, 252, "src/./dir", "HEAD"));
+    }
     for (cwd, missing) in [
         (src.path().to_path_buf(), from_root),
         (src.path().join("src"), from_src),
@@ -2233,8 +2240,8 @@ fn check_reads_non_canonical_link_paths_as_before() {
             json,
             json!({
                 "on": "task/noncanon",
-                "links_checked": 6,
-                "code_links_checked": 6,
+                "links_checked": 8,
+                "code_links_checked": 8,
                 "commit_links_checked": 0,
                 "dangling": [],
                 "diagnostics": [],

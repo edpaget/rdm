@@ -72,7 +72,8 @@ pub fn merge_base_argv(a: &str, b: &str) -> Vec<String> {
 /// prefix resolves against the invoking directory — and not by the object id
 /// `ls-tree` printed. `ls-tree` normalises spellings such as `a//b` and
 /// `a/./b`, while object-name syntax does not, so reading by `<commit>:<path>`
-/// keeps such a spelling unreadable, as it always was.
+/// keeps such a spelling unreadable, as it always was. [`object_name_argv`]
+/// holds a directory or submodule to the same syntax.
 ///
 /// The trailing `--` makes git refuse an unresolvable `<commit>:<path>`
 /// outright. Without it, `git show` reads a spelling containing `*`, `?` or
@@ -85,6 +86,27 @@ pub fn blob_at_argv(rev: &str, path: &str) -> Vec<String> {
         "--end-of-options".to_string(),
         format!("{rev}:{path}"),
         "--".to_string(),
+    ]
+}
+
+/// The argv [`GitSourceRepo::read_at`] builds to confirm a directory's or
+/// submodule's spelling, after resolving `rev` to a commit and classifying
+/// `path` as a tree or a gitlink.
+///
+/// It resolves `<commit>:<path>` — the object-name syntax [`blob_at_argv`]
+/// reads a blob by — without opening the object it names, so a gitlink, whose
+/// commit is not in this repository, still resolves. `ls-tree` normalises
+/// spellings such as `a//b` and `a/./b` while object-name syntax does not, so
+/// without this a directory or submodule spelled that way would be found
+/// where a file spelled the same way is not.
+#[must_use]
+pub fn object_name_argv(rev: &str, path: &str) -> Vec<String> {
+    vec![
+        "rev-parse".to_string(),
+        "--verify".to_string(),
+        "--quiet".to_string(),
+        "--end-of-options".to_string(),
+        format!("{rev}:{path}"),
     ]
 }
 
@@ -259,12 +281,22 @@ impl SourceRepo for GitSourceRepo {
         };
         let kind = run_ok(&self.root, &ls_tree_kind_argv(&commit, path))?
             .and_then(|bytes| parse_ls_tree_kind(&bytes));
-        Ok(match kind {
-            None => SourceEntry::PathMissing,
+        let entry = match kind {
+            None => return Ok(SourceEntry::PathMissing),
+            Some(SourceObjectKind::Blob) => {
+                return Ok(run_ok(&self.root, &blob_at_argv(&commit, path))?
+                    .map_or(SourceEntry::PathMissing, SourceEntry::Blob));
+            }
             Some(SourceObjectKind::Tree) => SourceEntry::Tree,
             Some(SourceObjectKind::Gitlink) => SourceEntry::Gitlink,
-            Some(SourceObjectKind::Blob) => run_ok(&self.root, &blob_at_argv(&commit, path))?
-                .map_or(SourceEntry::PathMissing, SourceEntry::Blob),
+        };
+        // A spelling object-name syntax cannot resolve is missing, whatever
+        // `ls-tree` found under it.
+        let named = run_ok(&self.root, &object_name_argv(&commit, path))?;
+        Ok(if named.is_some() {
+            entry
+        } else {
+            SourceEntry::PathMissing
         })
     }
 
@@ -327,8 +359,9 @@ mod tests {
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "./src/lib.rs"),
+            object_name_argv("abc123", "src/dir"),
         ];
-        assert_eq!(argvs.len(), 6);
+        assert_eq!(argvs.len(), 7);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -368,6 +401,7 @@ mod tests {
             unified_diff_argv("a", "b", "p"),
             ls_tree_kind_argv("a", "p"),
             ls_tree_kind_argv("a", "../p"),
+            object_name_argv("a", "p"),
         ]
         .concat()
         .join(" ");
@@ -868,6 +902,16 @@ mod tests {
             blob_at_argv("head", "a.txt"),
             ["show", "--end-of-options", "head:a.txt", "--"]
         );
+        assert_eq!(
+            object_name_argv("head", "src/dir"),
+            [
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                "head:src/dir"
+            ]
+        );
     }
 
     #[test]
@@ -1092,6 +1136,48 @@ mod tests {
         assert_eq!(
             repo.read_at("main", "src/a?.rs").unwrap(),
             SourceEntry::PathMissing
+        );
+    }
+
+    /// A directory or submodule is held to the object-name syntax a file is
+    /// read by: `ls-tree` finds `src//dir` and `vendor//lib`, but
+    /// `<commit>:<path>` does not, so they are missing — as a file spelled
+    /// `src//lib.rs` is. A `./` or `../` prefix still resolves against the
+    /// directory the repository is rooted at.
+    #[test]
+    fn read_at_holds_directory_and_submodule_spellings_to_object_name_syntax() {
+        let dir = entry_kinds();
+        for root in [dir.path().to_path_buf(), dir.path().join("src")] {
+            let repo = GitSourceRepo::new(&root);
+            let at = |path: &str| repo.read_at("main", path).unwrap();
+            for path in [
+                "src//dir",
+                "src/./dir",
+                "src//dir/",
+                "vendor//lib",
+                "vendor/./lib",
+                "vendor/lib/",
+            ] {
+                assert_eq!(at(path), SourceEntry::PathMissing, "{path}");
+            }
+            assert_eq!(at("src/dir"), SourceEntry::Tree);
+            assert_eq!(at("vendor/lib"), SourceEntry::Gitlink);
+            // A trailing-slash directory is classified by its first entry.
+            assert_eq!(at("vendor/"), SourceEntry::Gitlink);
+        }
+        let from_src = GitSourceRepo::new(dir.path().join("src"));
+        let at = |path: &str| from_src.read_at("main", path).unwrap();
+        assert_eq!(at("./dir"), SourceEntry::Tree);
+        assert_eq!(at("../src/dir"), SourceEntry::Tree);
+        assert_eq!(at("../vendor/lib"), SourceEntry::Gitlink);
+        assert_eq!(at("./src/dir"), SourceEntry::PathMissing);
+        // Object-name syntax normalises a dot-relative spelling, so it is
+        // found wherever it resolves.
+        assert_eq!(at("../src//dir"), SourceEntry::Tree);
+        let from_root = GitSourceRepo::new(dir.path());
+        assert_eq!(
+            from_root.read_at("main", "./src//dir").unwrap(),
+            SourceEntry::Tree
         );
     }
 }
