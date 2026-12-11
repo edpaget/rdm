@@ -1492,13 +1492,13 @@ pub fn format_review_list_md(reviews: &[(String, Document<Review>)]) -> String {
 // Link formatters
 // ---------------------------------------------------------------------------
 
-/// Renders a [`ReferringDoc`](crate::link::ReferringDoc) in the same `<kind>/<id>`
+/// Renders a [`ReferringDoc`](crate::ops::links::ReferringDoc) in the same `<kind>/<id>`
 /// syntax [`ReviewTarget::label`](crate::model::ReviewTarget::label) uses
 /// for the four variants it shares with [`ItemRef`](crate::item_ref::ItemRef),
 /// plus a review-specific rendering distinguishing a whole-review summary
 /// from one of its comments.
-fn format_doc_ref(doc_ref: &crate::link::ReferringDoc) -> String {
-    use crate::link::ReferringDoc;
+fn format_doc_ref(doc_ref: &crate::ops::links::ReferringDoc) -> String {
+    use crate::ops::links::ReferringDoc;
     match doc_ref {
         ReferringDoc::Roadmap { roadmap } => format!("roadmap/{roadmap}"),
         ReferringDoc::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
@@ -1579,7 +1579,7 @@ pub fn format_outgoing_links(
 
 /// Formats a target's backlinks (`rdm backlinks`) as human-readable text.
 #[must_use]
-pub fn format_backlinks(target: &str, entries: &[crate::link::BacklinkEntry]) -> String {
+pub fn format_backlinks(target: &str, entries: &[crate::ops::links::BacklinkEntry]) -> String {
     if entries.is_empty() {
         return format!("{target}: no backlinks found.\n");
     }
@@ -1597,15 +1597,15 @@ pub fn format_backlinks(target: &str, entries: &[crate::link::BacklinkEntry]) ->
 /// The provenance suffix of one backlink or code-annotation line: empty
 /// for a body link, `  [<field>]` (or `  [<field> via rdm:<ref>]`) for a
 /// frontmatter reference, `  [anchor]` for a review comment's own anchor.
-fn format_provenance(reference: &crate::link::BacklinkRef) -> String {
+fn format_provenance(reference: &crate::ops::links::BacklinkRef) -> String {
     match reference {
-        crate::link::BacklinkRef::Body { .. } => String::new(),
-        crate::link::BacklinkRef::Field { field, via: None } => format!("  [{field}]"),
-        crate::link::BacklinkRef::Field {
+        crate::ops::links::BacklinkRef::Body { .. } => String::new(),
+        crate::ops::links::BacklinkRef::Field { field, via: None } => format!("  [{field}]"),
+        crate::ops::links::BacklinkRef::Field {
             field,
             via: Some(via),
         } => format!("  [{field} via rdm:{}]", via.label()),
-        crate::link::BacklinkRef::Anchor => "  [anchor]".to_string(),
+        crate::ops::links::BacklinkRef::Anchor => "  [anchor]".to_string(),
     }
 }
 
@@ -1619,7 +1619,7 @@ fn format_provenance(reference: &crate::link::BacklinkRef) -> String {
 #[must_use]
 pub fn format_code_annotations(
     target: &str,
-    annotations: &[crate::link::CodeAnnotation],
+    annotations: &[crate::ops::links::CodeAnnotation],
 ) -> String {
     use crate::comment_target::TargetReason;
     if annotations.is_empty() {
@@ -2964,7 +2964,7 @@ mod tests {
     #[test]
     fn link_check_report_lists_diagnostics_distinctly() {
         use crate::json::{LinkCheckReportJson, LinkDiagnosticJson};
-        use crate::link::ReferringDoc;
+        use crate::ops::links::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -3004,7 +3004,7 @@ mod tests {
     #[test]
     fn link_check_report_reports_unresolved_commits_without_failing() {
         use crate::json::{LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::ReferringDoc;
+        use crate::ops::links::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -3037,7 +3037,7 @@ mod tests {
     #[test]
     fn link_check_report_lists_unresolved_commits_alongside_problems_without_counting_them() {
         use crate::json::{DanglingLinkJson, LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::ReferringDoc;
+        use crate::ops::links::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -3086,7 +3086,7 @@ mod tests {
     #[test]
     fn link_check_report_names_the_field_of_a_structural_commit_ref() {
         use crate::json::{LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::ReferringDoc;
+        use crate::ops::links::ReferringDoc;
 
         let sha = "b".repeat(40);
         let report = LinkCheckReportJson {
@@ -3124,7 +3124,7 @@ mod tests {
     #[test]
     fn format_resolved_commit_kind() {
         let resolved = crate::json::resolved_to_json(
-            &crate::link::Resolved::Commit {
+            &crate::ops::links::Resolved::Commit {
                 rev: "a1b2c3d".to_string(),
                 web_url: Some("https://github.com/org/repo/commit/a1b2c3d".to_string()),
             },
@@ -3586,8 +3586,9 @@ mod tests {
     #[test]
     fn code_annotations_format_empty_anchor_and_field_lines() {
         use crate::comment_target::{TargetLevel, TargetReason};
-        use crate::link::{BacklinkRef, CodeAnnotation, Link, ReferringDoc};
+        use crate::link::Link;
         use crate::model::AnchorState;
+        use crate::ops::links::{BacklinkRef, CodeAnnotation, ReferringDoc};
 
         assert_eq!(
             format_code_annotations("src/src/lib.rs", &[]),

@@ -12,7 +12,8 @@
 
 use rdm_core::comment_target::TargetReason;
 use rdm_core::error::Result;
-use rdm_core::link::{BacklinkRef, CodeAnnotation, Link, ReferringDoc};
+use rdm_core::link::Link;
+use rdm_core::ops::links::{BacklinkRef, CodeAnnotation, ReferringDoc};
 use rdm_core::store::Store;
 
 use crate::templates::ReferencedByEntry;

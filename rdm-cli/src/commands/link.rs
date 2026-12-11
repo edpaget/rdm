@@ -243,14 +243,14 @@ fn list(
     let project = paths::resolve_project(project, repo_config)?;
     let target = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)
         .context("failed to resolve --on target")?;
-    let (_doc_ref, body, containing_commit) = target
+    let (_doc_ref, edges, containing_commit) = target
         .document()
-        .and_then(|item| rdm_core::ops::links::load_document_body(store, &project, item))
+        .and_then(|item| rdm_core::ops::links::document_links(store, &project, item))
         .context("failed to load document")?;
-    let (links, _diagnostics) = rdm_core::link::extract_links(&body);
 
-    let mut entries = Vec::with_capacity(links.len());
-    for (_range, link) in &links {
+    let mut entries = Vec::with_capacity(edges.len());
+    for edge in &edges {
+        let link = &edge.target;
         let resolved =
             rdm_core::ops::links::resolve_link(store, &project, containing_commit.as_deref(), link)
                 .context("failed to resolve link")?;
@@ -316,7 +316,7 @@ fn resolve(
 }
 
 /// For an item link, computes the plan-repo-relative path to the target
-/// document — [`rdm_core::link::Resolved::Item`] doesn't carry one (see its
+/// document — [`rdm_core::ops::links::Resolved::Item`] doesn't carry one (see its
 /// doc comment) — via [`rdm_core::ops::links::item_ref_path`], the single
 /// authoritative implementation numeric-phase-stem resolution also backs
 /// for [`rdm_core::ops::links::resolve_item_link`]'s own existence check.

@@ -9,12 +9,12 @@ use serde::Serialize;
 use crate::anchor::{Resolution, ResolvedComment};
 use crate::document::Document;
 use crate::item_ref::ItemRef;
-use crate::link::{BacklinkEntry, ReferringDoc, Resolved};
 use crate::model::{
     Anchor, AnchorState, CommentDoc, CommitRepo, Difficulty, GateOverride, ModelTier, Phase,
     PhaseStatus, Plan, PlanStatus, Priority, Project, Review, ReviewComment, ReviewCommentStatus,
     ReviewState, ReviewTarget, Roadmap, Run, RunDriver, RunStatus, Task, TaskStatus, Verdict,
 };
+use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 use crate::search::{ItemKind, SearchResult};
 
 // ---------------------------------------------------------------------------
@@ -1711,7 +1711,7 @@ pub fn outgoing_link_to_json(uri: &str, resolved: ResolvedLinkJson) -> OutgoingL
 ///
 /// `range_start`/`range_end` are present for a body link and omitted for a
 /// frontmatter reference, which carries `field` (and `via`, for a
-/// transitive one) instead — see [`crate::link::BacklinkRef`].
+/// transitive one) instead — see [`crate::ops::links::BacklinkRef`].
 #[derive(Debug, Clone, Serialize)]
 pub struct BacklinkEntryJson {
     /// The referencing document.
@@ -1733,7 +1733,7 @@ pub struct BacklinkEntryJson {
     pub via: Option<String>,
 }
 
-/// The JSON provenance keys of one [`crate::link::BacklinkRef`]: a body
+/// The JSON provenance keys of one [`crate::ops::links::BacklinkRef`]: a body
 /// link's `range_start`/`range_end`, or a frontmatter reference's `field`
 /// and (for a transitive one) `via` URI. Shared by every JSON shape that
 /// carries a `BacklinkRef`.
@@ -1744,21 +1744,21 @@ struct BacklinkRefJsonParts {
     via: Option<String>,
 }
 
-fn backlink_ref_json_parts(reference: &crate::link::BacklinkRef) -> BacklinkRefJsonParts {
+fn backlink_ref_json_parts(reference: &crate::ops::links::BacklinkRef) -> BacklinkRefJsonParts {
     match reference {
-        crate::link::BacklinkRef::Body { byte_range } => BacklinkRefJsonParts {
+        crate::ops::links::BacklinkRef::Body { byte_range } => BacklinkRefJsonParts {
             range_start: Some(byte_range.start),
             range_end: Some(byte_range.end),
             field: None,
             via: None,
         },
-        crate::link::BacklinkRef::Field { field, via } => BacklinkRefJsonParts {
+        crate::ops::links::BacklinkRef::Field { field, via } => BacklinkRefJsonParts {
             range_start: None,
             range_end: None,
             field: Some(*field),
             via: via.as_ref().map(|r| format!("rdm:{}", r.label())),
         },
-        crate::link::BacklinkRef::Anchor => BacklinkRefJsonParts {
+        crate::ops::links::BacklinkRef::Anchor => BacklinkRefJsonParts {
             range_start: None,
             range_end: None,
             field: None,
@@ -1781,7 +1781,7 @@ pub struct LineRangeJson {
 /// every key's presence is stated rather than inferred.
 ///
 /// Built by [`code_annotation_to_json`] from a
-/// [`CodeAnnotation`](crate::link::CodeAnnotation).
+/// [`CodeAnnotation`](crate::ops::links::CodeAnnotation).
 #[derive(Debug, Clone, Serialize)]
 pub struct CodeAnnotationJson {
     /// The annotating document (`kind` plus its identity; a review comment
@@ -1835,19 +1835,21 @@ pub struct CodeAnnotationJson {
     pub unverified: bool,
 }
 
-/// The JSON spelling of a [`BacklinkRef`](crate::link::BacklinkRef)'s kind.
-fn found_in(reference: &crate::link::BacklinkRef) -> &'static str {
+/// The JSON spelling of a [`BacklinkRef`](crate::ops::links::BacklinkRef)'s kind.
+fn found_in(reference: &crate::ops::links::BacklinkRef) -> &'static str {
     match reference {
-        crate::link::BacklinkRef::Body { .. } => "body",
-        crate::link::BacklinkRef::Field { .. } => "field",
-        crate::link::BacklinkRef::Anchor => "anchor",
+        crate::ops::links::BacklinkRef::Body { .. } => "body",
+        crate::ops::links::BacklinkRef::Field { .. } => "field",
+        crate::ops::links::BacklinkRef::Anchor => "anchor",
     }
 }
 
 /// Builds a [`CodeAnnotationJson`] from a
-/// [`CodeAnnotation`](crate::link::CodeAnnotation).
+/// [`CodeAnnotation`](crate::ops::links::CodeAnnotation).
 #[must_use]
-pub fn code_annotation_to_json(annotation: &crate::link::CodeAnnotation) -> CodeAnnotationJson {
+pub fn code_annotation_to_json(
+    annotation: &crate::ops::links::CodeAnnotation,
+) -> CodeAnnotationJson {
     let BacklinkRefJsonParts {
         range_start,
         range_end,
@@ -3485,7 +3487,7 @@ mod tests {
             document: ReferringDoc::Task {
                 slug: "landed".to_string(),
             },
-            reference: crate::link::BacklinkRef::Body { byte_range: 3..30 },
+            reference: crate::ops::links::BacklinkRef::Body { byte_range: 3..30 },
             uri: "rdm:src@a1b2c3d".to_string(),
             rev: "a1b2c3d".to_string(),
         };
@@ -3517,7 +3519,7 @@ mod tests {
                 id: "2026-07-01-1430-a1b2".to_string(),
                 comment: None,
             },
-            reference: crate::link::BacklinkRef::Field {
+            reference: crate::ops::links::BacklinkRef::Field {
                 field: "base",
                 via: None,
             },
@@ -3566,13 +3568,13 @@ mod tests {
         lines: Option<(u32, Option<u32>)>,
         level: crate::comment_target::TargetLevel,
         reason: Option<crate::comment_target::TargetReason>,
-    ) -> crate::link::CodeAnnotation {
-        crate::link::CodeAnnotation {
+    ) -> crate::ops::links::CodeAnnotation {
+        crate::ops::links::CodeAnnotation {
             document: ReferringDoc::Review {
                 id: "r1".to_string(),
                 comment: Some(2),
             },
-            reference: crate::link::BacklinkRef::Anchor,
+            reference: crate::ops::links::BacklinkRef::Anchor,
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some("a".repeat(40)),
@@ -3659,11 +3661,11 @@ mod tests {
 
     #[test]
     fn code_annotation_to_json_marks_a_body_entry_with_its_range() {
-        let body = crate::link::CodeAnnotation {
+        let body = crate::ops::links::CodeAnnotation {
             document: ReferringDoc::Task {
                 slug: "t".to_string(),
             },
-            reference: crate::link::BacklinkRef::Body { byte_range: 4..30 },
+            reference: crate::ops::links::BacklinkRef::Body { byte_range: 4..30 },
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: None,

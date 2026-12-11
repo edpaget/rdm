@@ -5,22 +5,312 @@
 //! on ([`Resolved`]), and inverts the relationship — given a plan item,
 //! finds every document that references it ([`backlinks`]), and given a
 //! code location, every document and review comment annotating it
-//! ([`code_annotations`]).
+//! ([`code_annotations`]). Both inversions are answered from the
+//! [edge table](crate::edge::EdgeTable) ([`project_edges`] is the whole
+//! table); `rdm link check` ([`check_project`]) still walks bodies, since
+//! it reports the links that do not parse.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::builtin_kinds::{IMPLEMENTS, PHASE, PLAN, REVIEW, ROADMAP, TASK};
 use crate::comment_target::TargetLevel;
-use crate::edge::EdgeTable;
+use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
 use crate::item_ref::ItemRef;
-use crate::kind::DocRef;
-use crate::link::{
-    BacklinkEntry, BacklinkRef, BacklinkTarget, CodeAnnotation, Link, ReferringDoc, Resolved,
-};
+use crate::kind::{DocRef, SRC};
+use crate::link::Link;
 use crate::model::{Anchor, Project, ReviewTarget};
 use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
 use crate::store::Store;
+use serde::Serialize;
+
+/// The outcome of resolving a [`Link`] against a project's store — what a
+/// consumer (CLI/server) needs to act on it.
+///
+/// Produced by [`crate::ops::links::resolve_link`] and its narrower
+/// [`crate::ops::links::resolve_item_link`] /
+/// [`crate::ops::links::resolve_code_link`] entry points.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Resolved {
+    /// A resolved item reference.
+    Item {
+        /// The document reference that was resolved.
+        target: DocRef,
+        /// Whether the target currently exists in the store. `false` for a
+        /// dangling reference (never an error — see
+        /// [`crate::ops::links::resolve_item_link`]'s doc comment).
+        exists: bool,
+    },
+    /// A resolved code reference.
+    Code {
+        /// Path to the file, relative to the source repository root.
+        path: String,
+        /// The resolved revision, per the precedence documented on
+        /// [`crate::ops::links::resolve_code_link`]. `None` when neither an
+        /// explicit `@rev` nor a stamped commit was available (the web URL,
+        /// if any, then falls back further to the project's default branch).
+        rev: Option<String>,
+        /// The line range carried over from the link, unvalidated.
+        lines: Option<(u32, Option<u32>)>,
+        /// The GitHub-style web URL for this reference, or `None` when the
+        /// project has no `source` configured.
+        web_url: Option<String>,
+    },
+    /// A resolved commit reference (`rdm:src@<sha>`).
+    Commit {
+        /// The commit SHA exactly as the link wrote it.
+        rev: String,
+        /// The GitHub-style `/commit/<sha>` web URL, or `None` when the
+        /// project has no `source` configured.
+        web_url: Option<String>,
+    },
+    /// A link that could not be resolved for a reason other than "the
+    /// target doesn't exist" (that case is [`Resolved::Item`] with
+    /// `exists: false`): a document reference whose kind the
+    /// [builtin registry](crate::builtin_kinds::builtin) does not know, so
+    /// it has no path to look for.
+    Broken {
+        /// Why resolution could not proceed.
+        reason: String,
+    },
+}
+
+/// What `rdm backlinks` searches for references to: a plan item, a commit
+/// in the project's source repository, or a source path.
+///
+/// This is the backlinks target's single home. An item is answered by the
+/// store-only [`crate::ops::links::backlinks`]; a commit or a path is a code
+/// location, answered by [`crate::ops::links::code_annotations`], which also
+/// reads the source repository. The enum stays `#[non_exhaustive]` so a
+/// further target kind is not a breaking change for downstream matchers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BacklinkTarget {
+    /// A plan-repo document (`roadmap/…`, `phase/…`, `task/…`, `plan/…`).
+    Item(DocRef),
+    /// A source-repository commit, as named by an `rdm:src@<sha>` link —
+    /// abbreviated or full, exactly as the caller wrote it.
+    Commit {
+        /// The commit SHA as given (7–64 hex characters).
+        rev: String,
+    },
+    /// A source path, optionally at a revision, optionally a line range —
+    /// the `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]` grammar, reused verbatim.
+    ///
+    /// A missing `rev` or `lines` means "no narrowing": any revision, and
+    /// the whole file.
+    Code {
+        /// Repo-relative path, normalized by
+        /// [`crate::change::normalize_source_path`].
+        path: String,
+        /// Revision (SHA, branch or tag) to narrow to, as written.
+        rev: Option<String>,
+        /// Line range to narrow to: `(start, None)` for a single line,
+        /// `(start, Some(end))` for an inclusive range.
+        lines: Option<(u32, Option<u32>)>,
+    },
+}
+
+impl From<DocRef> for BacklinkTarget {
+    fn from(doc: DocRef) -> Self {
+        BacklinkTarget::Item(doc)
+    }
+}
+
+impl BacklinkTarget {
+    /// A human label for the target: [`DocRef::label`] for a document
+    /// (`task/<slug>`, …), `src@<rev>` for a commit, and
+    /// `src/<path>[@<rev>][#L<a>[-L<b>]]` for a path — each the same
+    /// reference syntax `rdm backlinks` accepts.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            BacklinkTarget::Item(doc) => doc.label(),
+            BacklinkTarget::Commit { rev } => format!("src@{rev}"),
+            BacklinkTarget::Code { path, rev, lines } => {
+                let link = Link::Code {
+                    path: path.clone(),
+                    rev: rev.clone(),
+                    lines: *lines,
+                }
+                .to_string();
+                link.strip_prefix("rdm:").unwrap_or(&link).to_string()
+            }
+        }
+    }
+}
+
+/// A document that references a [`BacklinkTarget`], found by
+/// [`crate::ops::links::backlinks`] or
+/// [`crate::ops::links::code_annotations`].
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ReferringDoc {
+    /// A roadmap body.
+    Roadmap {
+        /// Roadmap slug.
+        roadmap: String,
+    },
+    /// A phase body.
+    Phase {
+        /// Roadmap the phase belongs to.
+        roadmap: String,
+        /// Phase file stem.
+        stem: String,
+    },
+    /// A task body.
+    Task {
+        /// Task slug.
+        slug: String,
+    },
+    /// An implementation-plan body.
+    Plan {
+        /// Plan slug.
+        slug: String,
+    },
+    /// A review's whole-document summary, or one of its comments.
+    Review {
+        /// Review id.
+        id: String,
+        /// Ordinal id of the comment the reference is in, or `None` for the
+        /// review's own summary body.
+        comment: Option<u32>,
+    },
+}
+
+/// One reference to a target found while scanning a project for backlinks.
+///
+/// Ordered (via [`ReferringDoc`]'s derived [`Ord`]) by document kind (roadmap <
+/// phase < task < plan < review), then by the document's own identity (slug/id,
+/// and comment index within a review), then — as a tiebreaker within the
+/// very same document — body links by their byte offset, and frontmatter
+/// references after them by field name, so output is deterministic across
+/// runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BacklinkEntry {
+    /// The document the reference was found in.
+    pub document: ReferringDoc,
+    /// Where in that document the reference lives, and how it got there.
+    pub reference: BacklinkRef,
+}
+
+/// The provenance of one reference (a backlink, a code annotation, or a
+/// `link check` finding): an `rdm:` link written in a document's markdown
+/// body, a structural reference carried in its frontmatter, or a review
+/// comment's own anchor.
+///
+/// Frontmatter references (a plan's `implements`, a change review's
+/// `implements`, and a change review's `head`/`base`/`applied_commit`
+/// commits) are just as real as body links but have no byte range —
+/// modeling them as a variant rather than a synthetic `0..0` range keeps
+/// consumers from rendering a meaningless offset. The same holds for
+/// [`BacklinkRef::Anchor`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "via_kind", rename_all = "kebab-case")]
+pub enum BacklinkRef {
+    /// An `rdm:` link found in the document's markdown body.
+    Body {
+        /// The byte range of the link within that body.
+        byte_range: Range<usize>,
+    },
+    /// A reference carried in the document's frontmatter.
+    Field {
+        /// The frontmatter field name (`"implements"`, or a change review's
+        /// `"head"`, `"base"`, or `"applied_commit"`).
+        field: &'static str,
+        /// The intermediate document this reference was reached *through*,
+        /// for a transitive backlink. `None` for a direct one.
+        via: Option<DocRef>,
+    },
+    /// The review comment's own anchor, i.e. its coarsest true target (see
+    /// [`crate::comment_target::comment_target`]). Only a code annotation
+    /// ([`CodeAnnotation`]) carries it; it is distinct from an `rdm:src`
+    /// link written in that comment's body, and both can occur on one
+    /// comment as two entries.
+    Anchor,
+}
+
+impl BacklinkRef {
+    /// The byte range of a body link, or `None` for a frontmatter reference
+    /// or an anchor.
+    #[must_use]
+    pub fn byte_range(&self) -> Option<Range<usize>> {
+        match self {
+            BacklinkRef::Body { byte_range } => Some(byte_range.clone()),
+            BacklinkRef::Field { .. } | BacklinkRef::Anchor => None,
+        }
+    }
+
+    /// A stable sort key within one document: body links order by their
+    /// offset and precede frontmatter references, which order by field name
+    /// then by the `via` document's label; an anchor comes last.
+    #[must_use]
+    pub fn sort_key(&self) -> (usize, usize, String, String) {
+        match self {
+            BacklinkRef::Body { byte_range } => (0, byte_range.start, String::new(), String::new()),
+            BacklinkRef::Field { field, via } => (
+                1,
+                0,
+                (*field).to_string(),
+                via.as_ref().map(DocRef::label).unwrap_or_default(),
+            ),
+            BacklinkRef::Anchor => (2, 0, String::new(), String::new()),
+        }
+    }
+}
+
+impl BacklinkEntry {
+    /// The byte range of a body link, or `None` for a frontmatter
+    /// reference — see [`BacklinkRef::byte_range`].
+    #[must_use]
+    pub fn byte_range(&self) -> Option<Range<usize>> {
+        self.reference.byte_range()
+    }
+
+    /// A stable sort key within one document — see
+    /// [`BacklinkRef::sort_key`].
+    #[must_use]
+    pub fn sort_key(&self) -> (usize, usize, String, String) {
+        self.reference.sort_key()
+    }
+}
+
+/// One document or review comment annotating a code location, found by
+/// [`crate::ops::links::code_annotations`].
+///
+/// The level, reason and unverified fields reuse
+/// [`crate::comment_target`]'s vocabulary, so a document link and a review
+/// comment's anchor are described in the same terms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeAnnotation {
+    /// The document (or review comment) that annotates the location.
+    pub document: ReferringDoc,
+    /// Where in that document: a body link ([`BacklinkRef::Body`]), a
+    /// change review's structural commit field ([`BacklinkRef::Field`]), or
+    /// a review comment's own anchor ([`BacklinkRef::Anchor`]).
+    pub reference: BacklinkRef,
+    /// The code location it annotates, always a resolvable `rdm:src` link.
+    /// A document link carries the revision it resolves at (its own `@rev`,
+    /// else its document's stamped commit), or none when it is floating.
+    pub link: Link,
+    /// How specific the annotation is: [`TargetLevel::Range`],
+    /// [`TargetLevel::File`] or [`TargetLevel::Commit`] — never
+    /// [`TargetLevel::PlanItem`].
+    ///
+    /// [`TargetLevel::Range`]: crate::comment_target::TargetLevel::Range
+    /// [`TargetLevel::File`]: crate::comment_target::TargetLevel::File
+    /// [`TargetLevel::Commit`]: crate::comment_target::TargetLevel::Commit
+    /// [`TargetLevel::PlanItem`]: crate::comment_target::TargetLevel::PlanItem
+    pub level: crate::comment_target::TargetLevel,
+    /// Why a review comment's target is coarser than an intact anchor;
+    /// `None` for an intact anchor and for every document link.
+    pub reason: Option<crate::comment_target::TargetReason>,
+    /// `true` when the comment's rung was chosen fail-open because the
+    /// source repository could not say whether its path exists at the head.
+    pub unverified: bool,
+}
 
 /// Resolves a document reference (`rdm:roadmap/...`, `rdm:phase/...`,
 /// `rdm:task/...`, `rdm:plan/...`, or any other kind the
@@ -114,7 +404,7 @@ fn resolve_phase_stem_lenient(
 /// caller that additionally wants the path itself (`rdm-cli`'s `link
 /// resolve`/`link list`, which pass it through to
 /// [`crate::json::resolved_to_json`] since
-/// [`Resolved::Item`](crate::link::Resolved::Item) doesn't carry one — see
+/// [`Resolved::Item`](crate::ops::links::Resolved::Item) doesn't carry one — see
 /// that type's doc comment).
 ///
 /// A phase resolves a numeric stem against the roadmap's phases first (via
@@ -477,16 +767,36 @@ fn commit_backlinks(store: &impl Store, project: &str, rev: &str) -> Result<Vec<
 /// The scan behind [`commit_backlinks`], also yielding each match's
 /// revision exactly as it was written (a body link) or stored (a review
 /// field), which [`code_annotations`] carries into its link.
+///
+/// Body links come from the [edge table](crate::edge): `src` edges under
+/// [`LINKS_TO`] — a document's body or a review comment's — whose commit
+/// [`revs_match`]es `rev`. An undeclared frontmatter `rdm:src@…` value is
+/// an edge too, but not a backlink.
 fn commit_refs(
     store: &impl Store,
     project: &str,
     rev: &str,
 ) -> Result<Vec<(BacklinkEntry, String)>> {
     let mut entries = Vec::new();
-    walk_project_bodies(store, project, |doc_ref, body, _containing_commit| {
-        collect_commit_links(body, rev, &doc_ref, &mut entries);
-        Ok(())
-    })?;
+    let table = referring_edges(store, project)?;
+    for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
+        let Link::Commit { rev: found } = &edge.target else {
+            continue;
+        };
+        if !revs_match(found, rev) {
+            continue;
+        }
+        let Some((document, byte_range)) = body_link(edge) else {
+            continue;
+        };
+        entries.push((
+            BacklinkEntry {
+                document,
+                reference: BacklinkRef::Body { byte_range },
+            },
+            found.clone(),
+        ));
+    }
     for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
         for commit_ref in crate::ops::reviews::review_commit_refs(&doc.frontmatter) {
             if revs_match(&commit_ref.rev, rev) {
@@ -509,29 +819,20 @@ fn commit_refs(
     Ok(entries)
 }
 
-/// Finds every `rdm:src@<sha>` commit link in `body` whose revision
-/// [`revs_match`]es `rev`, pushing one body [`BacklinkEntry`] per
-/// occurrence tagged with `doc_ref`, alongside the revision as written —
-/// the commit sibling of [`collect_item_links`].
-fn collect_commit_links(
-    body: &str,
-    rev: &str,
-    doc_ref: &ReferringDoc,
-    out: &mut Vec<(BacklinkEntry, String)>,
-) {
-    let (links, _diagnostics) = crate::link::extract_links(body);
-    for (range, link) in links {
-        if let Link::Commit { rev: found } = link
-            && revs_match(&found, rev)
-        {
-            out.push((
-                BacklinkEntry {
-                    document: doc_ref.clone(),
-                    reference: BacklinkRef::Body { byte_range: range },
-                },
-                found,
-            ));
+/// The referring document and byte range of an edge written in a markdown
+/// body — a document's ([`Locator::Body`]) or a review comment's
+/// ([`Locator::Part`]) — or `None` for a frontmatter edge, or one whose
+/// source no [`ReferringDoc`] names.
+fn body_link(edge: &Edge) -> Option<(ReferringDoc, Range<usize>)> {
+    match &edge.locator {
+        Locator::Body { byte_range } => {
+            Some((referring_doc(&edge.source, None)?, byte_range.clone()))
         }
+        Locator::Part { number, byte_range } => Some((
+            referring_doc(&edge.source, Some(*number))?,
+            byte_range.clone(),
+        )),
+        Locator::Field { .. } => None,
     }
 }
 
@@ -707,63 +1008,77 @@ fn path_annotations(
     let pinned = rev.map(|rev| resolve_source_rev(source, rev)).transpose()?;
     let mut out = Vec::new();
 
-    // Documents: every body `rdm:src/<path>` link on this path.
+    // Documents: every body `rdm:src/<path>` link on this path — a
+    // document's or a review comment's, never an undeclared frontmatter
+    // value.
     let mut resolved_revs: HashMap<String, Option<String>> = HashMap::new();
-    walk_project_bodies(store, project, |doc_ref, body, containing_commit| {
-        let (links, _diagnostics) = crate::link::extract_links(body);
-        for (range, link) in links {
-            let Link::Code {
-                path: found,
-                rev: found_rev,
-                lines: found_lines,
-            } = link
-            else {
+    let mut stamped: HashMap<DocRef, Option<String>> = HashMap::new();
+    let table = referring_edges(store, project)?;
+    for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
+        let Link::Code {
+            path: found,
+            rev: found_rev,
+            lines: found_lines,
+        } = &edge.target
+        else {
+            continue;
+        };
+        if crate::change::normalize_source_path(found).ok().as_deref() != Some(path) {
+            continue;
+        }
+        let Some((document, range)) = body_link(edge) else {
+            continue;
+        };
+        let found_lines = *found_lines;
+        let effective = match found_rev {
+            Some(found_rev) => Some(found_rev.clone()),
+            None => match stamped.get(&edge.source) {
+                Some(commit) => commit.clone(),
+                None => {
+                    let commit = stamped_commit(store, project, &edge.source)?;
+                    stamped.insert(edge.source.clone(), commit.clone());
+                    commit
+                }
+            },
+        };
+        if let Some(pinned) = &pinned {
+            // A floating link is pinned to nothing.
+            let Some(effective) = &effective else {
                 continue;
             };
-            if crate::change::normalize_source_path(&found).ok().as_deref() != Some(path) {
+            let resolved = match resolved_revs.get(effective) {
+                Some(resolved) => resolved.clone(),
+                None => {
+                    let resolved = match source.rev_parse(effective) {
+                        Ok(resolved) => resolved,
+                        Err(Error::InvalidChangeRevisionInput(_)) => None,
+                        Err(e) => return Err(e),
+                    };
+                    resolved_revs.insert(effective.clone(), resolved.clone());
+                    resolved
+                }
+            };
+            if !resolved.is_some_and(|r| r.eq_ignore_ascii_case(pinned)) {
                 continue;
             }
-            let effective = found_rev.or_else(|| containing_commit.map(String::from));
-            if let Some(pinned) = &pinned {
-                // A floating link is pinned to nothing.
-                let Some(effective) = &effective else {
-                    continue;
-                };
-                let resolved = match resolved_revs.get(effective) {
-                    Some(resolved) => resolved.clone(),
-                    None => {
-                        let resolved = match source.rev_parse(effective) {
-                            Ok(resolved) => resolved,
-                            Err(Error::InvalidChangeRevisionInput(_)) => None,
-                            Err(e) => return Err(e),
-                        };
-                        resolved_revs.insert(effective.clone(), resolved.clone());
-                        resolved
-                    }
-                };
-                if !resolved.is_some_and(|r| r.eq_ignore_ascii_case(pinned)) {
-                    continue;
-                }
-            }
-            out.push(CodeAnnotation {
-                document: doc_ref.clone(),
-                reference: BacklinkRef::Body { byte_range: range },
-                link: Link::Code {
-                    path: path.to_string(),
-                    rev: effective,
-                    lines: found_lines,
-                },
-                level: if found_lines.is_some() {
-                    TargetLevel::Range
-                } else {
-                    TargetLevel::File
-                },
-                reason: None,
-                unverified: false,
-            });
         }
-        Ok(())
-    })?;
+        out.push(CodeAnnotation {
+            document,
+            reference: BacklinkRef::Body { byte_range: range },
+            link: Link::Code {
+                path: path.to_string(),
+                rev: effective,
+                lines: found_lines,
+            },
+            level: if found_lines.is_some() {
+                TargetLevel::Range
+            } else {
+                TargetLevel::File
+            },
+            reason: None,
+            unverified: false,
+        });
+    }
 
     // Comments: range- and file-level anchors of change reviews on this path.
     for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
@@ -918,8 +1233,30 @@ pub fn parse_backlink_target(
     Ok(BacklinkTarget::Item(target.document()?.doc_ref()))
 }
 
-/// [`backlinks`] for a [`BacklinkTarget::Item`] — the item-link and
-/// `implements` scan. Unsorted — [`backlinks`] sorts.
+/// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
+/// [edge table](crate::edge). Unsorted — [`backlinks`] sorts.
+///
+/// Every edge under [`LINKS_TO`] (a body link, a document's or a review
+/// comment's) or [`IMPLEMENTS`] (a plan's or a change review's
+/// `implements`) whose target [normalizes](normalize_item_ref) to `target`
+/// is one entry. Roadmap `phases`/`dependencies`, a plan's `supersedes`, a
+/// review comment's `document` and an undeclared frontmatter link are
+/// edges, but not backlinks.
+///
+/// On top of the direct references, exactly one transitive hop: for each
+/// plan implementing `target`, the change reviews implementing that plan,
+/// tagged with `via`, so the chain is legible rather than looking direct.
+///
+/// **Depth is fixed at one hop and will stay that way.** Following a second
+/// level (a plan superseding a plan, say) would make backlink output depend
+/// on chain length and could revisit a document; one hop is enough to answer
+/// the question this exists for — "what code reviews cover this phase?" —
+/// and is trivially loop-free.
+///
+/// Two approved plans implementing the same phase, or a plan that supersedes
+/// another, can both surface the same review; a frontmatter reference is
+/// emitted once per `(document, field, via)` triple and duplicates are
+/// dropped, so ordering stays deterministic.
 fn item_backlinks(
     store: &impl Store,
     project: &str,
@@ -929,50 +1266,13 @@ fn item_backlinks(
     // so a caller passing a bare-number phase stem matches links written
     // with the canonical stem, and vice versa — see `normalize_item_ref`.
     let target = normalize_item_ref(store, project, target)?;
+    let table = referring_edges(store, project)?;
     let mut entries = Vec::new();
-
-    walk_project_bodies(store, project, |doc_ref, body, _containing_commit| {
-        collect_item_links(store, project, body, &target, doc_ref, &mut entries)
-    })?;
-
-    collect_implements_backlinks(store, project, &target, &mut entries)?;
-
-    Ok(entries)
-}
-
-/// Emits the **structural** backlinks to `target`: references carried in a
-/// document's frontmatter rather than written as `rdm:` links in its body.
-///
-/// Two direct sources, plus exactly one transitive hop:
-///
-/// 1. Every plan whose `implements` names `target`.
-/// 2. Every review whose `implements` names `target` (only a
-///    `change/<sha>` review carries one, and it always names a plan).
-/// 3. For a phase or task target: the change reviews implementing any plan
-///    from (1) — reached through that plan and tagged with `via`, so the
-///    chain is legible rather than looking direct.
-///
-/// **Depth is fixed at one hop and will stay that way.** Following a second
-/// level (a plan superseding a plan, say) would make backlink output depend
-/// on chain length and could revisit a document; one hop is enough to answer
-/// the question this exists for — "what code reviews cover this phase?" —
-/// and is trivially loop-free.
-///
-/// Two approved plans implementing the same phase, or a plan that supersedes
-/// another, can both surface the same review; it is emitted once per
-/// `(document, field, via)` triple and duplicates are dropped, so ordering
-/// stays deterministic.
-fn collect_implements_backlinks(
-    store: &impl Store,
-    project: &str,
-    target: &DocRef,
-    out: &mut Vec<BacklinkEntry>,
-) -> Result<()> {
-    let push = |document: ReferringDoc, via: Option<DocRef>, out: &mut Vec<BacklinkEntry>| {
+    let push_field = |document: ReferringDoc, via: Option<DocRef>, out: &mut Vec<BacklinkEntry>| {
         let entry = BacklinkEntry {
             document,
             reference: BacklinkRef::Field {
-                field: "implements",
+                field: IMPLEMENTS,
                 via,
             },
         };
@@ -981,54 +1281,111 @@ fn collect_implements_backlinks(
         }
     };
 
-    // (1) plans implementing the target, and (3) their change reviews.
     let mut plan_refs: Vec<DocRef> = Vec::new();
-    for (slug, doc) in crate::ops::plan::list_plans(store, project)? {
-        if normalize_item_ref(store, project, &doc.frontmatter.implements.doc_ref())? != *target {
-            continue;
-        }
-        push(ReferringDoc::Plan { slug: slug.clone() }, None, out);
-        plan_refs.push(ItemRef::Plan { slug }.doc_ref());
-    }
-
-    // (2) reviews whose `implements` names the target directly.
-    let reviews = crate::ops::reviews::list_reviews(store, project)?;
-    for (id, doc) in &reviews {
-        let Some(implements) = &doc.frontmatter.implements else {
+    let direct = EdgeFilter::new()
+        .rel(LINKS_TO)
+        .rel(IMPLEMENTS)
+        .target_kind(target.kind());
+    for edge in table.read(&direct) {
+        let Link::Doc(found) = &edge.target else {
             continue;
         };
-        if normalize_item_ref(store, project, &implements.doc_ref())? == *target {
-            push(
-                ReferringDoc::Review {
-                    id: id.clone(),
-                    comment: None,
-                },
-                None,
-                out,
-            );
+        if normalize_item_ref(store, project, found)? != target {
+            continue;
+        }
+        if let Some((document, byte_range)) = body_link(edge) {
+            entries.push(BacklinkEntry {
+                document,
+                reference: BacklinkRef::Body { byte_range },
+            });
+        } else if let Some(document) = referring_doc(&edge.source, edge.part()) {
+            if edge.source.kind() == PLAN && !plan_refs.contains(&edge.source) {
+                plan_refs.push(edge.source.clone());
+            }
+            push_field(document, None, &mut entries);
         }
     }
 
-    // (3) one hop: target → plan → change review.
+    // One hop: target → plan → change review.
     if !plan_refs.is_empty() {
-        for (id, doc) in &reviews {
-            let Some(implements) = &doc.frontmatter.implements else {
+        let through_plans = EdgeFilter::new()
+            .rel(IMPLEMENTS)
+            .source_kind(REVIEW)
+            .target_kind(PLAN);
+        for edge in table.read(&through_plans) {
+            let Link::Doc(plan) = &edge.target else {
                 continue;
             };
-            let implements = implements.doc_ref();
-            if let Some(plan_ref) = plan_refs.iter().find(|p| **p == implements) {
-                push(
-                    ReferringDoc::Review {
-                        id: id.clone(),
-                        comment: None,
-                    },
-                    Some(plan_ref.clone()),
-                    out,
-                );
+            if let Some(plan_ref) = plan_refs.iter().find(|p| *p == plan)
+                && let Some(document) = referring_doc(&edge.source, None)
+            {
+                push_field(document, Some(plan_ref.clone()), &mut entries);
             }
         }
     }
-    Ok(())
+
+    Ok(entries)
+}
+
+/// The kinds a [`ReferringDoc`] can name, whose documents [`backlinks`]
+/// and [`code_annotations`] read. Run records are not among them, so a run
+/// neither appears in nor can break a backlinks answer.
+const REFERRING_KINDS: [&str; 5] = [ROADMAP, PHASE, TASK, PLAN, REVIEW];
+
+/// The edges of `project`'s [`REFERRING_KINDS`] documents.
+///
+/// # Errors
+///
+/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
+/// exist, or whatever [`EdgeTable::build_for`] returns.
+fn referring_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
+    ensure_project(store, project)?;
+    EdgeTable::build_for(
+        crate::builtin_kinds::builtin(),
+        store,
+        project,
+        &REFERRING_KINDS,
+    )
+}
+
+/// The [`ReferringDoc`] an edge from `doc` is reported under: a review's
+/// summary (`part` `None`) or comment `part`, or the roadmap, phase, task or
+/// plan; `None` for any other kind.
+fn referring_doc(doc: &DocRef, part: Option<u32>) -> Option<ReferringDoc> {
+    if doc.kind() == REVIEW {
+        return Some(ReferringDoc::Review {
+            id: doc.id().to_string(),
+            comment: part,
+        });
+    }
+    Some(match ItemRef::from_doc_ref(doc)? {
+        ItemRef::Roadmap { roadmap } => ReferringDoc::Roadmap { roadmap },
+        ItemRef::Phase { roadmap, stem } => ReferringDoc::Phase { roadmap, stem },
+        ItemRef::Task { slug } => ReferringDoc::Task { slug },
+        ItemRef::Plan { slug } => ReferringDoc::Plan { slug },
+    })
+}
+
+/// The commit stamped on the phase or task `doc` — the revision a code link
+/// in its body without an `@rev` resolves at — or `None` for any other
+/// kind, which stamps none.
+///
+/// # Errors
+///
+/// Returns what [`crate::io::load_phase`] or [`crate::io::load_task`]
+/// returns.
+fn stamped_commit(store: &impl Store, project: &str, doc: &DocRef) -> Result<Option<String>> {
+    match ItemRef::from_doc_ref(doc) {
+        Some(ItemRef::Phase { roadmap, stem }) => {
+            Ok(crate::io::load_phase(store, project, &roadmap, &stem)?
+                .frontmatter
+                .commit)
+        }
+        Some(ItemRef::Task { slug }) => Ok(crate::io::load_task(store, project, &slug)?
+            .frontmatter
+            .commit),
+        _ => Ok(None),
+    }
 }
 
 /// Walks every roadmap, phase, task, plan, and review body (and review comment) in
@@ -1037,10 +1394,10 @@ fn collect_implements_backlinks(
 /// `containing_commit` [`resolve_link`] needs to resolve a code link's
 /// revision precedence.
 ///
-/// This is the shared document-walking loop behind both [`backlinks`] (which
-/// filters for links matching one target) and [`check_project`] (which
-/// resolves every link it finds) — factored out so the two scans can never
-/// silently drift in which documents they visit.
+/// Its only caller is [`check_project`], which resolves every link it finds
+/// and reports the ones that do not parse — diagnostics, which are not
+/// edges — in walk order. Backlinks are read from the
+/// [edge table](crate::edge) instead.
 ///
 /// # Errors
 ///
@@ -1160,37 +1517,6 @@ fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result
         }
         Err(e) => Err(e),
     }
-}
-
-/// Finds every `rdm:` item link in `body` that normalizes (via
-/// [`normalize_item_ref`]) to exactly `target`, pushing one
-/// [`BacklinkEntry`] per occurrence tagged with `doc_ref`.
-///
-/// # Errors
-///
-/// Returns an error only for a genuine store failure while normalizing a
-/// numeric phase stem found in a link — see [`normalize_item_ref`].
-fn collect_item_links(
-    store: &impl Store,
-    project: &str,
-    body: &str,
-    target: &DocRef,
-    doc_ref: ReferringDoc,
-    out: &mut Vec<BacklinkEntry>,
-) -> Result<()> {
-    let (links, _diagnostics) = crate::link::extract_links(body);
-    for (range, link) in links {
-        if let Link::Doc(item_ref) = link {
-            let normalized = normalize_item_ref(store, project, &item_ref)?;
-            if normalized == *target {
-                out.push(BacklinkEntry {
-                    document: doc_ref.clone(),
-                    reference: BacklinkRef::Body { byte_range: range },
-                });
-            }
-        }
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1470,6 +1796,40 @@ pub fn load_document_body(
     }
 }
 
+/// The outgoing links of the document `target` refers to, as
+/// [`LINKS_TO`] edges of its markdown body in byte order, with the document
+/// and its stamped commit as [`load_document_body`] returns them.
+///
+/// This is `rdm link list`'s read: a malformed link is not an edge, so it
+/// is not listed.
+///
+/// # Errors
+///
+/// As [`load_document_body`].
+pub fn document_links(
+    store: &impl Store,
+    project: &str,
+    target: &ItemRef,
+) -> Result<(ReferringDoc, Vec<Edge>, Option<String>)> {
+    let (document, body, containing_commit) = load_document_body(store, project, target)?;
+    let source = match &document {
+        ReferringDoc::Roadmap { roadmap } => ItemRef::Roadmap {
+            roadmap: roadmap.clone(),
+        },
+        ReferringDoc::Phase { roadmap, stem } => ItemRef::Phase {
+            roadmap: roadmap.clone(),
+            stem: stem.clone(),
+        },
+        ReferringDoc::Task { slug } => ItemRef::Task { slug: slug.clone() },
+        ReferringDoc::Plan { slug } => ItemRef::Plan { slug: slug.clone() },
+        // `load_document_body` names only the four item kinds.
+        ReferringDoc::Review { .. } => target.clone(),
+    }
+    .doc_ref();
+    let edges = crate::edge::body_edges(crate::builtin_kinds::builtin(), &source, &body);
+    Ok((document, edges, containing_commit))
+}
+
 /// Checks every roadmap, phase, task, plan, and review body in `project`
 /// for broken `rdm:` links: dangling item references, and (as a worklist
 /// for a checkout-aware caller) every code and commit link found — see
@@ -1611,6 +1971,42 @@ mod tests {
         crate::ops::init::init(&mut store).unwrap();
         crate::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
         store
+    }
+
+    // --- BacklinkTarget ---
+
+    #[test]
+    fn backlink_target_label_for_item_and_commit() {
+        let item: BacklinkTarget = DocRef::new("task", "fix-login").into();
+        assert_eq!(item.label(), "task/fix-login");
+        let commit = BacklinkTarget::Commit {
+            rev: "a1b2c3d".to_string(),
+        };
+        assert_eq!(commit.label(), "src@a1b2c3d");
+        let code = BacklinkTarget::Code {
+            path: "src/lib.rs".to_string(),
+            rev: Some("main".to_string()),
+            lines: Some((3, Some(4))),
+        };
+        assert_eq!(code.label(), "src/src/lib.rs@main#L3-L4");
+        let bare = BacklinkTarget::Code {
+            path: "src/lib.rs".to_string(),
+            rev: None,
+            lines: None,
+        };
+        assert_eq!(bare.label(), "src/src/lib.rs");
+    }
+
+    #[test]
+    fn an_anchor_reference_has_no_range_and_sorts_after_body_and_field() {
+        let body = BacklinkRef::Body { byte_range: 9..20 };
+        let field = BacklinkRef::Field {
+            field: "head",
+            via: None,
+        };
+        assert_eq!(BacklinkRef::Anchor.byte_range(), None);
+        assert!(body.sort_key() < field.sort_key());
+        assert!(field.sort_key() < BacklinkRef::Anchor.sort_key());
     }
 
     // --- The edge table over the builtin kinds ---
@@ -1917,6 +2313,25 @@ Summary.
                 "{target}: {found:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_review_with_a_corrupt_target_fails_a_backlinks_read() {
+        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        store
+            .write(
+                &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
+                EDGE_CHANGE_REVIEW.replacen("head: aaaa", "head: zzzz", 1),
+            )
+            .unwrap();
+        let err = backlinks(&store, "p", &BacklinkTarget::Item(doc("task", "fix-it"))).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::InvalidStoredChangeRevision { field: "head", .. }
+            ),
+            "{err:?}"
+        );
     }
 
     #[test]

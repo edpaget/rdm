@@ -12,7 +12,7 @@
 
 use anyhow::{Context, Result};
 use rdm_core::config::Config;
-use rdm_core::link::BacklinkTarget;
+use rdm_core::ops::links::BacklinkTarget;
 use rdm_core::{display, json};
 
 use crate::paths;

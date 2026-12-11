@@ -20,7 +20,8 @@ use std::ops::Range;
 
 use rdm_core::error::Result;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::link::{Link, ReferringDoc, Resolved};
+use rdm_core::link::Link;
+use rdm_core::ops::links::{ReferringDoc, Resolved};
 use rdm_core::store::Store;
 
 use crate::templates::ReferencedByEntry;
@@ -382,7 +383,7 @@ pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<
 pub fn annotators_referenced_by(
     store: &impl Store,
     project: &str,
-    annotations: &[rdm_core::link::CodeAnnotation],
+    annotations: &[rdm_core::ops::links::CodeAnnotation],
 ) -> Vec<ReferencedByEntry> {
     let mut seen: Vec<&ReferringDoc> = Vec::new();
     let mut out = Vec::new();
@@ -457,7 +458,7 @@ pub fn backlink_views(
     let entries = rdm_core::ops::links::backlinks(
         store,
         project,
-        &rdm_core::link::BacklinkTarget::Item(target.doc_ref()),
+        &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
     )?;
     let json = entries
         .iter()
@@ -497,7 +498,7 @@ pub fn referenced_by(
     let entries = rdm_core::ops::links::backlinks(
         store,
         project,
-        &rdm_core::link::BacklinkTarget::Item(target.doc_ref()),
+        &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
     )?;
     let mut seen: Vec<ReferringDoc> = Vec::new();
     let mut out = Vec::new();

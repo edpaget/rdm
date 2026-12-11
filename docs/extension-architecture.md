@@ -528,6 +528,33 @@ independently revertible. The operator has committed to the whole sequence
    `phases`/`dependencies` entries still read through the typed helpers:
    expanding them through the kinds' relative templates is left to
    phase 4, which turns references into edges.
+   *The edge table has landed* (phase 4): `rdm_core::edge` names no kind.
+   An `Edge` runs from a `DocRef` to a `Link` (a document, a source path or
+   a commit) under a relation, with a `Locator` saying where it is written:
+   the markdown body, a declared reference field or other frontmatter value
+   (its `FieldPath`, such as `phases[1]` or `comments[0].document`), or the
+   body of a *part*. A kind declares parts (`kind::Parts`) as a frontmatter
+   list of numbered sub-documents, each with its own markdown body; a
+   review's comments are the only builtin parts, so an edge inside a
+   comment carries the comment's number. Edges come from three sources:
+   body links (`links-to`); declared reference fields, each under its own
+   relation, where a bare entry now expands through the field's `relative`
+   template (a legacy `phases: [phase-1-a]` entry is a `contains` edge to
+   `phase/<roadmap>/phase-1-a`); and any other frontmatter string, at any
+   depth, that parses whole as an `rdm:` link (`refers-to`). `EdgeTable`
+   reads a project's documents in each kind's primary layout, checked
+   through the kind's `view_check`, and answers one filtered read
+   (`EdgeFilter` over source kind, target kind, relation and field).
+   `rdm backlinks` (item, commit and path targets), rdm-server's backlink
+   views and code annotations, and `rdm link list` read it, with unchanged
+   output; the backlink result types moved from `link.rs` to `ops::links`,
+   so `link.rs` is the grammar only. `rdm link check` and the server's body
+   renderer still walk bodies, since they report links that do not parse,
+   which are not edges. Not edges yet: a change review's
+   `head`/`base`/`applied_commit` (raw SHAs, added on top of the edge read),
+   the review `target` mapping, and run-record fields (task
+   `run-record-references-as-links`). There is no edge cache; traversal and
+   cycle detection belong to the graph extension.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
    family at a time without moving them. The clap-derive CLI keeps calling

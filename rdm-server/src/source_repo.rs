@@ -87,7 +87,7 @@ pub fn resolve_review_for_project(
 pub enum AnnotationsOutcome {
     /// The project's source repository was read: every annotation
     /// [`rdm_core::ops::links::code_annotations`] returned, in its order.
-    Found(Vec<rdm_core::link::CodeAnnotation>),
+    Found(Vec<rdm_core::ops::links::CodeAnnotation>),
     /// No readable source repository: the note saying why, prefixed like
     /// every other note in this module.
     SourceUnavailable(String),
@@ -112,7 +112,7 @@ pub enum AnnotationsOutcome {
 pub fn code_annotations_for_project(
     store: &impl rdm_core::store::VersionedStore,
     project: &str,
-    target: &rdm_core::link::BacklinkTarget,
+    target: &rdm_core::ops::links::BacklinkTarget,
 ) -> rdm_core::error::Result<AnnotationsOutcome> {
     // Only an EXISTING project with no readable source fails open: an unknown
     // project, or one whose project.md does not parse, is that error — never
@@ -122,7 +122,7 @@ pub fn code_annotations_for_project(
     // source anything, so its refusal reaches the caller whether or not a
     // source repository is available — never masked as "could not look". The
     // empty repository handed over here is therefore never consulted.
-    if matches!(target, rdm_core::link::BacklinkTarget::Item(_)) {
+    if matches!(target, rdm_core::ops::links::BacklinkTarget::Item(_)) {
         return rdm_core::ops::links::code_annotations(
             store,
             &rdm_core::source::MemorySourceRepo::new(),
