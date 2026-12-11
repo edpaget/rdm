@@ -8,6 +8,9 @@ pub mod agent_config;
 pub mod anchor;
 /// Internal Markdown AST types for structured document generation.
 pub mod ast;
+/// The kinds rdm stores — roadmap, phase, task, plan, review and run —
+/// registered on the kind registry.
+pub mod builtin_kinds;
 /// Cross-repository change review: hunk-restricted anchoring of a review
 /// comment to a quoted span of a source-repository file, and resolving it
 /// again against a later tip.
@@ -40,6 +43,9 @@ mod frontmatter;
 pub mod io;
 /// Serializable JSON output types for CLI and API consumers.
 pub mod json;
+/// The kind registry: where each kind of document lives, how it is
+/// identified, its aliases, presentation roles and reference fields.
+pub mod kind;
 /// The `rdm:` link scheme: parsing item and code references, and
 /// extracting them from markdown bodies.
 pub mod link;

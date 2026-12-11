@@ -1,0 +1,1511 @@
+//! The kind registry: for each kind of document, where its documents live,
+//! how they are identified, which frontmatter field can stand in for part
+//! of an identifier, which fields carry its title and status, and which
+//! fields refer to other documents.
+//!
+//! A kind is declared as data, a [`KindSpec`], and registered on a
+//! [`KindRegistry`]. The registry then locates a document of the kind
+//! ([`KindRegistry::path`]), enumerates the documents of the kind in a store
+//! ([`KindRegistry::enumerate`]), tells which kind a path belongs to
+//! ([`KindRegistry::classify`]) and resolves an alias to the identifier it
+//! stands for ([`KindRegistry::resolve_alias`]). Nothing in this module
+//! knows any particular kind: registering a new kind with its own layout
+//! makes its documents locatable and enumerable without changing it.
+//!
+//! # Templates
+//!
+//! A kind's ID and each of its layouts are templates of `/`-separated
+//! segments. A segment is either a literal (`widgets`), or a single
+//! variable with optional literal text before and after it (`{widget}`,
+//! `{widget}.md`, `w-{widget}.md`). A variable name is made of `a`–`z` and
+//! `_`, and appears at most once in a template.
+//!
+//! Every layout binds the reserved scope variable `{project}` plus exactly
+//! the variables of the ID template; no ID template may use `{project}`.
+//!
+//! A segment matches an entry name that starts with its leading text and
+//! ends with its trailing text; the variable's value is what lies between,
+//! and may be empty. When a path matches layouts of more than one kind, it
+//! belongs to the layout with the most literal bytes, and among equals, to
+//! the one registered first.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use crate::doc::Doc;
+use crate::error::{Error, Result};
+use crate::store::{DirEntryKind, RelPath, Store};
+
+/// The reserved scope variable every layout binds and no ID may use.
+const SCOPE: &str = "project";
+
+/// The variable a reference field's relative template substitutes the
+/// entry's value for.
+const VALUE: &str = "value";
+
+/// Kind names no registration may take.
+const RESERVED_NAMES: &[&str] = &["src"];
+
+/// A check run over a document's stored text before its alias field is
+/// read, so a document the kind's typed view refuses fails the lookup the
+/// way loading it would.
+pub type ViewCheck = fn(&RelPath, &str) -> Result<()>;
+
+/// A kind of document, declared as data.
+#[derive(Clone, Copy, Debug)]
+pub struct KindSpec {
+    /// The kind's name: the first segment of its labels (`<name>/<id>`).
+    pub name: &'static str,
+    /// The ID template, e.g. `{widget}` or `{shelf}/{widget}`.
+    pub id: &'static str,
+    /// Where the kind's documents live, one named template per location.
+    pub layouts: &'static [Layout],
+    /// Frontmatter fields that can stand in for an ID variable.
+    pub aliases: &'static [Alias],
+    /// Which fields present the document.
+    pub roles: Roles,
+    /// Top-level frontmatter fields that refer to other documents.
+    pub references: &'static [ReferenceField],
+    /// Checks a stored document of the kind before [`KindRegistry::resolve_alias`]
+    /// reads its alias field.
+    pub view_check: Option<ViewCheck>,
+}
+
+/// One named location of a kind's documents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// The layout's name, unique within its kind.
+    pub name: &'static str,
+    /// The path template, binding `{project}` and the ID's variables.
+    pub template: &'static str,
+}
+
+/// A frontmatter field whose value can stand in for an ID variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Alias {
+    /// The ID variable the alias stands in for.
+    pub var: &'static str,
+    /// Which spellings are alias values rather than values of `var`.
+    pub form: AliasForm,
+    /// The frontmatter field holding each document's alias value.
+    pub field: &'static str,
+}
+
+/// The spellings an [`Alias`] accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AliasForm {
+    /// Text `str::parse::<u32>` accepts; it matches a field holding that
+    /// number.
+    U32,
+}
+
+impl AliasForm {
+    /// The number `value` spells in this form, or `None` when `value` is not
+    /// in this form.
+    fn number(self, value: &str) -> Option<u32> {
+        match self {
+            AliasForm::U32 => value.parse::<u32>().ok(),
+        }
+    }
+}
+
+/// Which fields present a document of a kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Roles {
+    /// The field holding the document's title, if it has one.
+    pub title: Option<&'static str>,
+    /// The field holding the document's status, if it has one.
+    pub status: Option<&'static str>,
+    /// Whether the kind's documents are searched.
+    pub searchable: bool,
+}
+
+/// A top-level frontmatter field that refers to other documents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReferenceField {
+    /// The frontmatter key.
+    pub field: &'static str,
+    /// The relation the field's entries express.
+    pub rel: &'static str,
+    /// The `<kind>/<id>` a bare entry stands for: a template over `{value}`,
+    /// the entry, and the variables of the referring document's ID.
+    pub relative: &'static str,
+}
+
+impl ReferenceField {
+    /// The `<kind>/<id>` a bare entry `value` stands for, in a document
+    /// whose ID binds `id_bindings`, or `None` when the template needs a
+    /// variable `id_bindings` does not bind.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::ReferenceField;
+    ///
+    /// let parts = ReferenceField { field: "parts", rel: "contains", relative: "part/{shelf}/{value}" };
+    /// assert_eq!(
+    ///     parts.relative_ref(&[("shelf", "top")], "bolt").as_deref(),
+    ///     Some("part/top/bolt")
+    /// );
+    /// assert_eq!(parts.relative_ref(&[], "bolt"), None);
+    /// ```
+    #[must_use]
+    pub fn relative_ref(&self, id_bindings: &[(&str, &str)], value: &str) -> Option<String> {
+        let mut out = String::new();
+        let mut rest = self.relative;
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            let close = open + rest[open..].find('}')?;
+            let var = &rest[open + 1..close];
+            if var == VALUE {
+                out.push_str(value);
+            } else {
+                out.push_str(lookup(id_bindings, var)?);
+            }
+            rest = &rest[close + 1..];
+        }
+        out.push_str(rest);
+        Some(out)
+    }
+}
+
+/// Why a [`KindSpec`] was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KindError {
+    /// The kind's name is reserved.
+    ReservedName(String),
+    /// A kind of this name is already registered.
+    DuplicateKind(String),
+    /// A template does not follow the template grammar.
+    MalformedTemplate {
+        /// The kind declaring the template.
+        kind: String,
+        /// The template.
+        template: String,
+        /// What is wrong with it.
+        problem: &'static str,
+    },
+    /// The ID template uses the reserved scope variable `{project}`.
+    ScopeInId(String),
+    /// A layout's variables are not `{project}` plus the ID's variables.
+    MismatchedVariables {
+        /// The kind declaring the layout.
+        kind: String,
+        /// The layout's name.
+        layout: String,
+    },
+    /// Two layouts of the kind share a name.
+    DuplicateLayoutName {
+        /// The kind declaring the layouts.
+        kind: String,
+        /// The repeated name.
+        layout: String,
+    },
+    /// A layout is identical, up to variable names, to one already
+    /// registered, so no path could tell the two apart.
+    DuplicateLayout {
+        /// The kind declaring the refused layout.
+        kind: String,
+        /// The refused layout's name.
+        layout: String,
+        /// The kind owning the identical layout.
+        existing_kind: String,
+        /// The identical layout's name.
+        existing_layout: String,
+    },
+    /// An alias stands in for a variable the ID does not have.
+    UnknownAliasVariable {
+        /// The kind declaring the alias.
+        kind: String,
+        /// The variable.
+        var: String,
+    },
+    /// A reference field's relative template uses a variable other than
+    /// `{value}` and the ID's variables, or does not use `{value}`.
+    MalformedReference {
+        /// The kind declaring the field.
+        kind: String,
+        /// The field.
+        field: String,
+    },
+}
+
+impl fmt::Display for KindError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            KindError::ReservedName(name) => write!(f, "kind name `{name}` is reserved"),
+            KindError::DuplicateKind(name) => write!(f, "kind `{name}` is already registered"),
+            KindError::MalformedTemplate {
+                kind,
+                template,
+                problem,
+            } => write!(f, "kind `{kind}`: template `{template}`: {problem}"),
+            KindError::ScopeInId(kind) => write!(
+                f,
+                "kind `{kind}`: the ID template must not use the scope variable `{{{SCOPE}}}`"
+            ),
+            KindError::MismatchedVariables { kind, layout } => write!(
+                f,
+                "kind `{kind}`: layout `{layout}` must bind `{{{SCOPE}}}` and exactly the ID's variables"
+            ),
+            KindError::DuplicateLayoutName { kind, layout } => {
+                write!(f, "kind `{kind}`: layout `{layout}` is declared twice")
+            }
+            KindError::DuplicateLayout {
+                kind,
+                layout,
+                existing_kind,
+                existing_layout,
+            } => write!(
+                f,
+                "kind `{kind}`: layout `{layout}` is identical to layout `{existing_layout}` of kind `{existing_kind}`"
+            ),
+            KindError::UnknownAliasVariable { kind, var } => write!(
+                f,
+                "kind `{kind}`: alias for `{{{var}}}`, which the ID does not have"
+            ),
+            KindError::MalformedReference { kind, field } => write!(
+                f,
+                "kind `{kind}`: reference field `{field}` must use `{{{VALUE}}}` and only the ID's variables"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for KindError {}
+
+/// One parsed template segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Segment {
+    /// A literal entry name.
+    Literal(&'static str),
+    /// A variable between literal leading and trailing text.
+    Var {
+        prefix: &'static str,
+        var: &'static str,
+        suffix: &'static str,
+    },
+}
+
+impl Segment {
+    /// The value this segment binds when it matches `name`, `Some("")` for a
+    /// matching literal, or `None` when it does not match.
+    fn matches<'a>(&self, name: &'a str) -> Option<&'a str> {
+        match *self {
+            Segment::Literal(literal) => (name == literal).then_some(""),
+            Segment::Var { prefix, suffix, .. } => name
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(suffix)),
+        }
+    }
+
+    /// The literal bytes this segment fixes.
+    fn literal_len(&self) -> usize {
+        match *self {
+            Segment::Literal(literal) => literal.len(),
+            Segment::Var { prefix, suffix, .. } => prefix.len() + suffix.len(),
+        }
+    }
+
+    /// The segment with its variable named `value`, rendered as an entry
+    /// name.
+    fn render(&self, value: &str) -> String {
+        match *self {
+            Segment::Literal(literal) => literal.to_string(),
+            Segment::Var { prefix, suffix, .. } => format!("{prefix}{value}{suffix}"),
+        }
+    }
+
+    /// The segment with its variable name erased, for comparing templates
+    /// up to variable names.
+    fn shape(&self) -> (&'static str, Option<&'static str>) {
+        match *self {
+            Segment::Literal(literal) => (literal, None),
+            Segment::Var { prefix, suffix, .. } => (prefix, Some(suffix)),
+        }
+    }
+}
+
+/// A parsed template.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Template {
+    segments: Vec<Segment>,
+}
+
+impl Template {
+    /// Parses `template`, refusing anything outside the template grammar.
+    fn parse(template: &'static str) -> std::result::Result<Template, &'static str> {
+        let mut segments = Vec::new();
+        let mut seen: Vec<&str> = Vec::new();
+        for segment in template.split('/') {
+            if segment.is_empty() {
+                return Err("a segment is empty");
+            }
+            let Some(open) = segment.find('{') else {
+                if segment.contains('}') {
+                    return Err("a `}` has no `{`");
+                }
+                segments.push(Segment::Literal(segment));
+                continue;
+            };
+            let Some(close) = segment.find('}') else {
+                return Err("a `{` is not closed");
+            };
+            if close < open {
+                return Err("a `}` has no `{`");
+            }
+            let (prefix, var, suffix) = (
+                &segment[..open],
+                &segment[open + 1..close],
+                &segment[close + 1..],
+            );
+            if suffix.contains(['{', '}']) || var.contains('{') {
+                return Err("a segment holds more than one variable");
+            }
+            if var.is_empty() || !var.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+                return Err("a variable name is not made of `a`-`z` and `_`");
+            }
+            if seen.contains(&var) {
+                return Err("a variable appears more than once");
+            }
+            seen.push(var);
+            segments.push(Segment::Var {
+                prefix,
+                var,
+                suffix,
+            });
+        }
+        Ok(Template { segments })
+    }
+
+    /// The template's variables, in order.
+    fn vars(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.segments.iter().filter_map(|segment| match *segment {
+            Segment::Var { var, .. } => Some(var),
+            Segment::Literal(_) => None,
+        })
+    }
+
+    /// The literal bytes the template fixes.
+    fn literal_len(&self) -> usize {
+        self.segments.iter().map(Segment::literal_len).sum()
+    }
+
+    /// The template with its variable names erased.
+    fn shape(&self) -> Vec<(&'static str, Option<&'static str>)> {
+        self.segments.iter().map(Segment::shape).collect()
+    }
+
+    /// The template rendered with `bindings`, or `None` when a variable is
+    /// unbound.
+    fn render(&self, bindings: &[(&str, &str)]) -> Option<String> {
+        let mut parts = Vec::with_capacity(self.segments.len());
+        for segment in &self.segments {
+            let value = match *segment {
+                Segment::Var { var, .. } => lookup(bindings, var)?,
+                Segment::Literal(_) => "",
+            };
+            parts.push(segment.render(value));
+        }
+        Some(parts.join("/"))
+    }
+
+    /// The bindings `segments` give this template, or `None` when they do
+    /// not match it.
+    fn bind(&self, segments: &[&str]) -> Option<Bindings> {
+        if segments.len() != self.segments.len() {
+            return None;
+        }
+        let mut bindings = Vec::new();
+        for (segment, name) in self.segments.iter().zip(segments) {
+            let value = segment.matches(name)?;
+            if let Segment::Var { var, .. } = *segment {
+                bindings.push((var, value.to_string()));
+            }
+        }
+        Some(bindings)
+    }
+}
+
+/// The values a path binds to a template's variables, in template order.
+type Bindings = Vec<(&'static str, String)>;
+
+/// The value `bindings` gives `var`.
+fn lookup<'a>(bindings: &[(&str, &'a str)], var: &str) -> Option<&'a str> {
+    bindings
+        .iter()
+        .find(|(name, _)| *name == var)
+        .map(|(_, value)| *value)
+}
+
+/// A registered kind: its spec, with its templates parsed.
+#[derive(Clone, Debug)]
+pub struct Kind {
+    spec: KindSpec,
+    id: Template,
+    layouts: Vec<(&'static str, Template)>,
+}
+
+impl Kind {
+    /// The kind's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.spec.name
+    }
+
+    /// The kind's layouts, in declaration order.
+    #[must_use]
+    pub fn layouts(&self) -> &'static [Layout] {
+        self.spec.layouts
+    }
+
+    /// The kind's presentation roles.
+    #[must_use]
+    pub fn roles(&self) -> &Roles {
+        &self.spec.roles
+    }
+
+    /// The kind's reference fields, in declaration order.
+    #[must_use]
+    pub fn references(&self) -> &'static [ReferenceField] {
+        self.spec.references
+    }
+
+    /// The reference field declared for frontmatter key `field`.
+    #[must_use]
+    pub fn reference(&self, field: &str) -> Option<&'static ReferenceField> {
+        self.spec.references.iter().find(|r| r.field == field)
+    }
+
+    /// The alias declared on ID variable `var`, when `value` is in its form.
+    #[must_use]
+    pub fn alias_for(&self, var: &str, value: &str) -> Option<&'static Alias> {
+        self.spec
+            .aliases
+            .iter()
+            .find(|alias| alias.var == var && alias.form.number(value).is_some())
+    }
+
+    /// The parsed template of layout `name`.
+    fn layout(&self, name: &str) -> Option<&Template> {
+        self.layouts
+            .iter()
+            .find(|(layout, _)| *layout == name)
+            .map(|(_, template)| template)
+    }
+}
+
+/// Where a path sits among the registered kinds: the kind and layout it
+/// matches and the values it binds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Located {
+    kind: &'static str,
+    layout: &'static str,
+    bindings: Bindings,
+    id: String,
+}
+
+impl Located {
+    /// The kind's name.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    /// The layout's name.
+    #[must_use]
+    pub fn layout(&self) -> &'static str {
+        self.layout
+    }
+
+    /// The value the path binds to `name`.
+    #[must_use]
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|(var, _)| *var == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// Every value the path binds, in template order.
+    #[must_use]
+    pub fn bindings(&self) -> &[(&'static str, String)] {
+        &self.bindings
+    }
+
+    /// The document's ID: the kind's ID template rendered.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The document's label, `<kind>/<id>`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.kind, self.id)
+    }
+}
+
+/// A document [`KindRegistry::enumerate`] found: its path and where it sits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// The document's path.
+    pub path: RelPath,
+    /// The kind, layout and bindings of the path.
+    pub at: Located,
+}
+
+/// The registered kinds.
+#[derive(Clone, Debug, Default)]
+pub struct KindRegistry {
+    kinds: Vec<Kind>,
+}
+
+impl KindRegistry {
+    /// A registry with no kinds.
+    #[must_use]
+    pub fn new() -> KindRegistry {
+        KindRegistry::default()
+    }
+
+    /// Registers `spec`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`KindError`] when the name is reserved or taken, a
+    /// template is malformed, the ID uses `{project}`, a layout's variables
+    /// are not `{project}` plus the ID's, two layouts of the kind share a
+    /// name, a layout is identical up to variable names to one already
+    /// registered, an alias names a variable the ID lacks, or a reference
+    /// field's relative template uses a variable other than `{value}` and
+    /// the ID's or omits `{value}`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindError, KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let widget = KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// };
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(widget).unwrap();
+    /// assert_eq!(
+    ///     registry.register(widget),
+    ///     Err(KindError::DuplicateKind("widget".to_string()))
+    /// );
+    /// ```
+    pub fn register(&mut self, spec: KindSpec) -> std::result::Result<(), KindError> {
+        let kind_name = || spec.name.to_string();
+        if RESERVED_NAMES.contains(&spec.name) {
+            return Err(KindError::ReservedName(kind_name()));
+        }
+        if self.kind(spec.name).is_some() {
+            return Err(KindError::DuplicateKind(kind_name()));
+        }
+        let parse = |template: &'static str| {
+            Template::parse(template).map_err(|problem| KindError::MalformedTemplate {
+                kind: kind_name(),
+                template: template.to_string(),
+                problem,
+            })
+        };
+        let id = parse(spec.id)?;
+        let mut id_vars: Vec<&str> = id.vars().collect();
+        if id_vars.contains(&SCOPE) {
+            return Err(KindError::ScopeInId(kind_name()));
+        }
+        let mut layout_vars_expected = id_vars.clone();
+        layout_vars_expected.push(SCOPE);
+        layout_vars_expected.sort_unstable();
+
+        let mut layouts: Vec<(&'static str, Template)> = Vec::new();
+        for layout in spec.layouts {
+            let template = parse(layout.template)?;
+            let mut vars: Vec<&str> = template.vars().collect();
+            vars.sort_unstable();
+            if vars != layout_vars_expected {
+                return Err(KindError::MismatchedVariables {
+                    kind: kind_name(),
+                    layout: layout.name.to_string(),
+                });
+            }
+            if layouts.iter().any(|(name, _)| *name == layout.name) {
+                return Err(KindError::DuplicateLayoutName {
+                    kind: kind_name(),
+                    layout: layout.name.to_string(),
+                });
+            }
+            let shape = template.shape();
+            let existing = self
+                .kinds
+                .iter()
+                .flat_map(|kind| {
+                    kind.layouts
+                        .iter()
+                        .map(move |(name, template)| (kind.name(), *name, template))
+                })
+                .chain(layouts.iter().map(|(name, t)| (spec.name, *name, t)))
+                .find(|(_, _, template)| template.shape() == shape);
+            if let Some((existing_kind, existing_layout, _)) = existing {
+                return Err(KindError::DuplicateLayout {
+                    kind: kind_name(),
+                    layout: layout.name.to_string(),
+                    existing_kind: existing_kind.to_string(),
+                    existing_layout: existing_layout.to_string(),
+                });
+            }
+            layouts.push((layout.name, template));
+        }
+        for alias in spec.aliases {
+            if !id_vars.contains(&alias.var) {
+                return Err(KindError::UnknownAliasVariable {
+                    kind: kind_name(),
+                    var: alias.var.to_string(),
+                });
+            }
+        }
+        id_vars.push(VALUE);
+        for reference in spec.references {
+            let refused = || KindError::MalformedReference {
+                kind: kind_name(),
+                field: reference.field.to_string(),
+            };
+            let template = Template::parse(reference.relative).map_err(|_| refused())?;
+            let vars: Vec<&str> = template.vars().collect();
+            if !vars.contains(&VALUE) || vars.iter().any(|var| !id_vars.contains(var)) {
+                return Err(refused());
+            }
+        }
+        self.kinds.push(Kind { spec, id, layouts });
+        Ok(())
+    }
+
+    /// The registered kind named `name`.
+    #[must_use]
+    pub fn kind(&self, name: &str) -> Option<&Kind> {
+        self.kinds.iter().find(|kind| kind.name() == name)
+    }
+
+    /// Every registered kind, in registration order.
+    pub fn kinds(&self) -> impl Iterator<Item = &Kind> {
+        self.kinds.iter()
+    }
+
+    /// The path of the document of `kind` in `layout` whose variables
+    /// `bindings` binds, or `None` when the kind or layout is unknown, a
+    /// variable is unbound, or the result is not a valid [`RelPath`].
+    ///
+    /// A value holding `/` spans several path segments.
+    #[must_use]
+    pub fn path(&self, kind: &str, layout: &str, bindings: &[(&str, &str)]) -> Option<RelPath> {
+        let template = self.kind(kind)?.layout(layout)?;
+        RelPath::new(&template.render(bindings)?).ok()
+    }
+
+    /// Where `path` sits among the registered kinds, or `None` when it
+    /// matches no layout.
+    ///
+    /// Total over any `&str`: it only splits and compares, so an empty,
+    /// `.`, `..` or `\`-holding segment is matched like any other text.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    ///
+    /// let at = registry.classify("projects/p/widgets/a.md").unwrap();
+    /// assert_eq!(at.label(), "widget/a");
+    /// assert_eq!(at.var("project"), Some("p"));
+    /// assert!(registry.classify("projects/p/gadgets/a.md").is_none());
+    /// ```
+    #[must_use]
+    pub fn classify(&self, path: &str) -> Option<Located> {
+        let segments: Vec<&str> = path.split('/').collect();
+        let mut best: Option<(usize, &Kind, &'static str, Bindings)> = None;
+        for kind in &self.kinds {
+            for (layout, template) in &kind.layouts {
+                let Some(bindings) = template.bind(&segments) else {
+                    continue;
+                };
+                let specificity = template.literal_len();
+                if best.as_ref().is_none_or(|(most, ..)| specificity > *most) {
+                    best = Some((specificity, kind, layout, bindings));
+                }
+            }
+        }
+        let (_, kind, layout, bindings) = best?;
+        let id = {
+            let pairs: Vec<(&str, &str)> = bindings.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            kind.id.render(&pairs).unwrap_or_default()
+        };
+        Some(Located {
+            kind: kind.name(),
+            layout,
+            bindings,
+            id,
+        })
+    }
+
+    /// The documents of `kind` in `store`, in layout `layout` or, for
+    /// `None`, every layout of the kind, among those whose variables agree
+    /// with `bound`.
+    ///
+    /// Results come layout by layout in declaration order; within a layout,
+    /// in the order of the directory entries that name them, compared
+    /// segment by segment as whole entry names. A path counts only when
+    /// [`classify`](Self::classify) assigns it to this kind and layout. An
+    /// unknown kind or layout, or a missing directory, yields nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`Store::list`] returns when a directory cannot be read.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_core::store::{MemoryStore, RelPath, Store};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// let mut store = MemoryStore::new();
+    /// for path in ["projects/p/widgets/b.md", "projects/p/widgets/a.md", "projects/p/widgets/x.txt"] {
+    ///     store.write(&RelPath::new(path).unwrap(), "---\n---\n".to_string()).unwrap();
+    /// }
+    ///
+    /// let found = registry.enumerate(&store, "widget", None, &[("project", "p")]).unwrap();
+    /// let ids: Vec<&str> = found.iter().map(|f| f.at.id()).collect();
+    /// assert_eq!(ids, ["a", "b"]);
+    /// ```
+    pub fn enumerate(
+        &self,
+        store: &impl Store,
+        kind: &str,
+        layout: Option<&str>,
+        bound: &[(&str, &str)],
+    ) -> Result<Vec<Found>> {
+        let Some(found_kind) = self.kind(kind) else {
+            return Ok(Vec::new());
+        };
+        let mut found = Vec::new();
+        for (name, template) in &found_kind.layouts {
+            if layout.is_some_and(|wanted| wanted != *name) {
+                continue;
+            }
+            let mut candidates = Vec::new();
+            walk(
+                store,
+                &template.segments,
+                RelPath::root(),
+                bound,
+                &mut candidates,
+            )?;
+            for path in candidates {
+                let Some(at) = self.classify(path.as_str()) else {
+                    continue;
+                };
+                if at.kind == found_kind.name() && at.layout == *name {
+                    found.push(Found { path, at });
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// The value of ID variable `var` that `value` stands for among the
+    /// documents of `kind` in `layout` agreeing with `bound`.
+    ///
+    /// When the kind declares no alias on `var` whose form `value` has,
+    /// `value` stands for itself and is returned unchanged without reading
+    /// the store. Otherwise every such document is read, checked with the
+    /// kind's [`view_check`](KindSpec::view_check) and parsed, and the first,
+    /// in [`enumerate`](Self::enumerate) order, whose alias field holds the
+    /// value gives the answer; `None` when no document does. A document
+    /// without the field, or whose field holds something else, does not
+    /// match.
+    ///
+    /// # Errors
+    ///
+    /// Returns what [`enumerate`](Self::enumerate) or [`Store::read`]
+    /// returns, the first error the view check returns for any of the
+    /// documents, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
+    /// naming the document whose frontmatter does not parse.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_core::store::{MemoryStore, RelPath, Store};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[Alias { var: "widget", form: AliasForm::U32, field: "n" }],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// let mut store = MemoryStore::new();
+    /// store.write(&RelPath::new("projects/p/widgets/bolt.md").unwrap(), "---\nn: 7\n---\n".to_string()).unwrap();
+    ///
+    /// let bound = [("project", "p")];
+    /// let resolve = |value| registry.resolve_alias(&store, "widget", "active", &bound, "widget", value);
+    /// assert_eq!(resolve("7").unwrap().as_deref(), Some("bolt"));
+    /// assert_eq!(resolve("8").unwrap(), None);
+    /// assert_eq!(resolve("nut").unwrap().as_deref(), Some("nut"));
+    /// ```
+    pub fn resolve_alias(
+        &self,
+        store: &impl Store,
+        kind: &str,
+        layout: &str,
+        bound: &[(&str, &str)],
+        var: &str,
+        value: &str,
+    ) -> Result<Option<String>> {
+        let Some(found_kind) = self.kind(kind) else {
+            return Ok(Some(value.to_string()));
+        };
+        let Some(alias) = found_kind.alias_for(var, value) else {
+            return Ok(Some(value.to_string()));
+        };
+        let wanted = alias.form.number(value);
+        let mut resolved = None;
+        // Every document is checked, not only those before the first
+        // match, so a malformed one fails the lookup wherever it sorts.
+        for found in self.enumerate(store, kind, Some(layout), bound)? {
+            let text = store.read(&found.path)?;
+            if let Some(check) = found_kind.spec.view_check {
+                check(&found.path, &text)?;
+            }
+            let doc = Doc::parse(&text).map_err(|err| match err {
+                Error::FrontmatterParse(problem) => {
+                    Error::FrontmatterParse(problem.in_document(found.path.as_str()))
+                }
+                other => other,
+            })?;
+            if resolved.is_some() {
+                continue;
+            }
+            let held = doc.entry(alias.field).and_then(|entry| {
+                crate::frontmatter::from_frontmatter::<BTreeMap<String, u32>>(entry)
+                    .ok()
+                    .and_then(|map| map.get(alias.field).copied())
+            });
+            if held.is_some() && held == wanted {
+                resolved = found.at.var(var).map(str::to_string);
+            }
+        }
+        Ok(resolved)
+    }
+}
+
+/// Collects into `out` the paths under `dir` that `segments` match, binding
+/// variables `bound` names to their values and listing directories for the
+/// rest. Entries are visited in name order.
+fn walk(
+    store: &impl Store,
+    segments: &[Segment],
+    dir: RelPath,
+    bound: &[(&str, &str)],
+    out: &mut Vec<RelPath>,
+) -> Result<()> {
+    let Some((segment, rest)) = segments.split_first() else {
+        return Ok(());
+    };
+    let last = rest.is_empty();
+    let fixed = match *segment {
+        Segment::Literal(literal) => Some(literal.to_string()),
+        Segment::Var { var, .. } => lookup(bound, var).map(|value| segment.render(value)),
+    };
+    if let Some(name) = fixed {
+        let Ok(path) = dir.join(&name) else {
+            return Ok(());
+        };
+        if !last {
+            return walk(store, rest, path, bound, out);
+        }
+        if store.exists(&path) {
+            out.push(path);
+        }
+        return Ok(());
+    }
+    let mut entries = store.list(&dir)?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let wanted = if last {
+        DirEntryKind::File
+    } else {
+        DirEntryKind::Dir
+    };
+    for entry in entries {
+        if entry.kind != wanted || segment.matches(&entry.name).is_none() {
+            continue;
+        }
+        let Ok(path) = dir.join(&entry.name) else {
+            continue;
+        };
+        if last {
+            out.push(path);
+        } else {
+            walk(store, rest, path, bound, out)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::Error;
+    use crate::store::MemoryStore;
+
+    const WIDGET_LAYOUTS: &[Layout] = &[
+        Layout {
+            name: "active",
+            template: "projects/{project}/widgets/{widget}.md",
+        },
+        Layout {
+            name: "archive",
+            template: "projects/{project}/archive/widgets/{widget}.md",
+        },
+    ];
+
+    /// A kind named `name` with ID `id` and `layouts`, and nothing else.
+    fn spec(name: &'static str, id: &'static str, layouts: &'static [Layout]) -> KindSpec {
+        KindSpec {
+            name,
+            id,
+            layouts,
+            aliases: &[],
+            roles: Roles::default(),
+            references: &[],
+            view_check: None,
+        }
+    }
+
+    fn widget() -> KindSpec {
+        spec("widget", "{widget}", WIDGET_LAYOUTS)
+    }
+
+    fn registry_with(specs: &[KindSpec]) -> KindRegistry {
+        let mut registry = KindRegistry::new();
+        for spec in specs {
+            registry.register(*spec).unwrap();
+        }
+        registry
+    }
+
+    fn put(store: &mut MemoryStore, path: &str, content: &str) {
+        store
+            .write(&RelPath::new(path).unwrap(), content.to_string())
+            .unwrap();
+    }
+
+    fn ids(found: &[Found]) -> Vec<&str> {
+        found.iter().map(|found| found.at.id()).collect()
+    }
+
+    #[test]
+    fn a_malformed_template_is_refused() {
+        for template in [
+            "",
+            "a//{widget}",
+            "a/{widget}/",
+            "a/{widget",
+            "a/widget}",
+            "a/}{widget",
+            "a/{widget}{other}",
+            "a/{wid}get}",
+            "a/{}",
+            "a/{Widget}",
+            "a/{wid-get}",
+            "{widget}/{widget}",
+        ] {
+            let layouts: &'static [Layout] = Box::leak(Box::new([Layout {
+                name: "active",
+                template,
+            }]));
+            let mut registry = KindRegistry::new();
+            let result = registry.register(spec("widget", "{widget}", layouts));
+            assert!(
+                matches!(result, Err(KindError::MalformedTemplate { .. })),
+                "{template:?}: {result:?}"
+            );
+        }
+        let mut registry = KindRegistry::new();
+        assert!(matches!(
+            registry.register(spec("widget", "{widget", WIDGET_LAYOUTS)),
+            Err(KindError::MalformedTemplate { .. })
+        ));
+    }
+
+    #[test]
+    fn layout_variables_must_be_the_scope_plus_the_id_variables() {
+        for template in [
+            "widgets/{widget}.md",
+            "projects/{project}/widgets.md",
+            "projects/{project}/{shelf}/{widget}.md",
+        ] {
+            let layouts: &'static [Layout] = Box::leak(Box::new([Layout {
+                name: "active",
+                template,
+            }]));
+            let mut registry = KindRegistry::new();
+            assert_eq!(
+                registry.register(spec("widget", "{widget}", layouts)),
+                Err(KindError::MismatchedVariables {
+                    kind: "widget".to_string(),
+                    layout: "active".to_string()
+                }),
+                "{template}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_id_must_not_use_the_scope() {
+        let mut registry = KindRegistry::new();
+        assert_eq!(
+            registry.register(spec("widget", "{project}/{widget}", WIDGET_LAYOUTS)),
+            Err(KindError::ScopeInId("widget".to_string()))
+        );
+    }
+
+    #[test]
+    fn names_must_be_free_and_unreserved() {
+        let mut registry = registry_with(&[widget()]);
+        assert_eq!(
+            registry.register(widget()),
+            Err(KindError::DuplicateKind("widget".to_string()))
+        );
+        let gadget = &[Layout {
+            name: "active",
+            template: "projects/{project}/gadgets/{src}.md",
+        }];
+        assert_eq!(
+            registry.register(spec("src", "{src}", gadget)),
+            Err(KindError::ReservedName("src".to_string()))
+        );
+    }
+
+    #[test]
+    fn a_layout_identical_up_to_variable_names_is_refused() {
+        let mut registry = registry_with(&[widget()]);
+        let same = &[Layout {
+            name: "main",
+            template: "projects/{project}/widgets/{gadget}.md",
+        }];
+        assert_eq!(
+            registry.register(spec("gadget", "{gadget}", same)),
+            Err(KindError::DuplicateLayout {
+                kind: "gadget".to_string(),
+                layout: "main".to_string(),
+                existing_kind: "widget".to_string(),
+                existing_layout: "active".to_string(),
+            })
+        );
+        let twice = &[
+            Layout {
+                name: "a",
+                template: "projects/{project}/gadgets/{gadget}.md",
+            },
+            Layout {
+                name: "b",
+                template: "projects/{project}/gadgets/{gadget}.md",
+            },
+        ];
+        assert_eq!(
+            registry.register(spec("gadget", "{gadget}", twice)),
+            Err(KindError::DuplicateLayout {
+                kind: "gadget".to_string(),
+                layout: "b".to_string(),
+                existing_kind: "gadget".to_string(),
+                existing_layout: "a".to_string(),
+            })
+        );
+        let named_twice = &[
+            Layout {
+                name: "a",
+                template: "projects/{project}/gadgets/{gadget}.md",
+            },
+            Layout {
+                name: "a",
+                template: "projects/{project}/old-gadgets/{gadget}.md",
+            },
+        ];
+        assert_eq!(
+            registry.register(spec("gadget", "{gadget}", named_twice)),
+            Err(KindError::DuplicateLayoutName {
+                kind: "gadget".to_string(),
+                layout: "a".to_string()
+            })
+        );
+        // A refused registration registers nothing.
+        assert!(registry.kind("gadget").is_none());
+    }
+
+    #[test]
+    fn aliases_and_references_must_name_id_variables() {
+        let mut registry = KindRegistry::new();
+        let mut aliased = widget();
+        aliased.aliases = &[Alias {
+            var: "shelf",
+            form: AliasForm::U32,
+            field: "n",
+        }];
+        assert_eq!(
+            registry.register(aliased),
+            Err(KindError::UnknownAliasVariable {
+                kind: "widget".to_string(),
+                var: "shelf".to_string()
+            })
+        );
+        for relative in ["gadget/{shelf}/{value}", "gadget/{widget}", "{value"] {
+            let references: &'static [ReferenceField] = Box::leak(Box::new([ReferenceField {
+                field: "parts",
+                rel: "contains",
+                relative,
+            }]));
+            let mut referring = widget();
+            referring.references = references;
+            assert_eq!(
+                registry.register(referring),
+                Err(KindError::MalformedReference {
+                    kind: "widget".to_string(),
+                    field: "parts".to_string()
+                }),
+                "{relative}"
+            );
+        }
+        let mut referring = widget();
+        referring.references = &[ReferenceField {
+            field: "parts",
+            rel: "contains",
+            relative: "gadget/{widget}/{value}",
+        }];
+        registry.register(referring).unwrap();
+        let parts = registry.kind("widget").unwrap().reference("parts").unwrap();
+        assert_eq!(
+            parts.relative_ref(&[("widget", "w")], "bolt").as_deref(),
+            Some("gadget/w/bolt")
+        );
+    }
+
+    #[test]
+    fn the_layout_with_the_most_literal_bytes_wins() {
+        let shelf_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/shelf.md",
+        }];
+        let item_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{item}.md",
+        }];
+        // Whichever is registered first, the literal file name wins.
+        for order in [[0, 1], [1, 0]] {
+            let specs = [
+                spec("shelf", "{shelf}", shelf_layouts),
+                spec("item", "{shelf}/{item}", item_layouts),
+            ];
+            let registry = registry_with(&[specs[order[0]], specs[order[1]]]);
+            let shelf = registry
+                .classify("projects/p/shelves/top/shelf.md")
+                .unwrap();
+            assert_eq!(shelf.label(), "shelf/top");
+            let item = registry.classify("projects/p/shelves/top/bolt.md").unwrap();
+            assert_eq!(item.label(), "item/top/bolt");
+            assert_eq!(item.var("item"), Some("bolt"));
+        }
+    }
+
+    #[test]
+    fn a_variable_may_match_empty_text_and_a_suffix_strips_once() {
+        let registry = registry_with(&[widget()]);
+        assert_eq!(
+            registry.classify("projects/p/widgets/.md").unwrap().label(),
+            "widget/"
+        );
+        assert_eq!(
+            registry
+                .classify("projects//widgets/a.md")
+                .unwrap()
+                .var("project"),
+            Some("")
+        );
+        assert_eq!(
+            registry
+                .classify("projects/p/widgets/x.md.md")
+                .unwrap()
+                .label(),
+            "widget/x.md"
+        );
+    }
+
+    #[test]
+    fn classify_is_total() {
+        let registry = registry_with(&[widget()]);
+        let long = "a/".repeat(10_000);
+        for path in [
+            "",
+            "/",
+            "..",
+            ".",
+            "\\",
+            "projects",
+            "projects/p",
+            "projects/p/widgets",
+            "projects/p/widgets/a",
+            "projects/p/widgets/a.md/",
+            "projects/p/widgets/sub/a.md",
+            long.as_str(),
+        ] {
+            assert!(registry.classify(path).is_none(), "{path:?}");
+        }
+        // Text `RelPath` refuses is still matched as text.
+        let odd = registry.classify("projects/../widgets/a\\b.md").unwrap();
+        assert_eq!(odd.var("project"), Some(".."));
+        assert_eq!(odd.id(), "a\\b");
+    }
+
+    #[test]
+    fn path_renders_a_layout_or_answers_none() {
+        let registry = registry_with(&[widget()]);
+        let bindings = [("project", "p"), ("widget", "a")];
+        assert_eq!(
+            registry
+                .path("widget", "archive", &bindings)
+                .unwrap()
+                .as_str(),
+            "projects/p/archive/widgets/a.md"
+        );
+        // A slash in a value spans segments, as text formatting would.
+        assert_eq!(
+            registry
+                .path("widget", "active", &[("project", "p"), ("widget", "a/b")])
+                .unwrap()
+                .as_str(),
+            "projects/p/widgets/a/b.md"
+        );
+        assert_eq!(registry.path("widget", "active", &[("project", "p")]), None);
+        assert_eq!(registry.path("gadget", "active", &bindings), None);
+        assert_eq!(registry.path("widget", "attic", &bindings), None);
+        assert_eq!(
+            registry.path("widget", "active", &[("project", ".."), ("widget", "a")]),
+            None
+        );
+    }
+
+    #[test]
+    fn enumerate_walks_entries_in_name_order() {
+        let registry = registry_with(&[widget()]);
+        let mut store = MemoryStore::new();
+        for path in [
+            "projects/p/widgets/foo.md",
+            "projects/p/widgets/foo-bar.md",
+            "projects/p/widgets/x.md.md",
+            "projects/p/widgets/notes.txt",
+            "projects/p/widgets/sub/deep.md",
+            "projects/q/widgets/a.md",
+            "projects/p/archive/widgets/z.md",
+        ] {
+            put(&mut store, path, "---\n---\n");
+        }
+        let p = [("project", "p")];
+        // Whole entry names order the results: `foo-bar.md` < `foo.md`.
+        assert_eq!(
+            ids(&registry
+                .enumerate(&store, "widget", Some("active"), &p)
+                .unwrap()),
+            ["foo-bar", "foo", "x.md"]
+        );
+        assert_eq!(
+            ids(&registry.enumerate(&store, "widget", None, &p).unwrap()),
+            ["foo-bar", "foo", "x.md", "z"]
+        );
+        let all = registry.enumerate(&store, "widget", None, &[]).unwrap();
+        let labelled: Vec<(String, String)> = all
+            .iter()
+            .map(|f| (f.at.var("project").unwrap().to_string(), f.at.label()))
+            .collect();
+        assert_eq!(
+            labelled,
+            [
+                ("p".to_string(), "widget/foo-bar".to_string()),
+                ("p".to_string(), "widget/foo".to_string()),
+                ("p".to_string(), "widget/x.md".to_string()),
+                ("q".to_string(), "widget/a".to_string()),
+                ("p".to_string(), "widget/z".to_string()),
+            ]
+        );
+        assert!(
+            registry
+                .enumerate(&store, "gadget", None, &p)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            registry
+                .enumerate(&store, "widget", Some("attic"), &p)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            registry
+                .enumerate(&store, "widget", None, &[("project", "none")])
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn enumerate_keeps_only_what_classify_assigns_to_the_kind() {
+        let shelf_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/shelf.md",
+        }];
+        let item_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{item}.md",
+        }];
+        let registry = registry_with(&[
+            spec("shelf", "{shelf}", shelf_layouts),
+            spec("item", "{shelf}/{item}", item_layouts),
+        ]);
+        let mut store = MemoryStore::new();
+        for path in [
+            "projects/p/shelves/top/shelf.md",
+            "projects/p/shelves/top/bolt.md",
+            "projects/p/shelves/bare/nut.md",
+        ] {
+            put(&mut store, path, "---\n---\n");
+        }
+        let bound = [("project", "p"), ("shelf", "top")];
+        assert_eq!(
+            ids(&registry.enumerate(&store, "item", None, &bound).unwrap()),
+            ["top/bolt"]
+        );
+        // A directory without the literal file holds no shelf.
+        assert_eq!(
+            ids(&registry
+                .enumerate(&store, "shelf", None, &[("project", "p")])
+                .unwrap()),
+            ["top"]
+        );
+    }
+
+    fn numbered_widget() -> KindSpec {
+        let mut spec = widget();
+        spec.aliases = &[Alias {
+            var: "widget",
+            form: AliasForm::U32,
+            field: "n",
+        }];
+        spec
+    }
+
+    #[test]
+    fn an_alias_resolves_to_the_first_document_holding_it() {
+        let registry = registry_with(&[numbered_widget()]);
+        let mut store = MemoryStore::new();
+        put(&mut store, "projects/p/widgets/b.md", "---\nn: 7\n---\n");
+        put(&mut store, "projects/p/widgets/a.md", "---\nn: 7\n---\n");
+        put(
+            &mut store,
+            "projects/p/widgets/c.md",
+            "---\nother: 8\n---\n",
+        );
+        put(&mut store, "projects/p/widgets/d.md", "---\nn: nine\n---\n");
+        let bound = [("project", "p")];
+        let resolve = |value: &str| {
+            registry
+                .resolve_alias(&store, "widget", "active", &bound, "widget", value)
+                .unwrap()
+        };
+        assert_eq!(resolve("7").as_deref(), Some("a"));
+        assert_eq!(resolve("+7").as_deref(), Some("a"));
+        assert_eq!(resolve("8"), None);
+        assert_eq!(resolve("bolt").as_deref(), Some("bolt"));
+        assert_eq!(resolve("4294967296").as_deref(), Some("4294967296"));
+        // No alias on the variable, or no such kind: the value stands for
+        // itself.
+        assert_eq!(
+            registry
+                .resolve_alias(&store, "widget", "active", &bound, "project", "7")
+                .unwrap()
+                .as_deref(),
+            Some("7")
+        );
+        assert_eq!(
+            registry
+                .resolve_alias(&store, "gadget", "active", &bound, "widget", "7")
+                .unwrap()
+                .as_deref(),
+            Some("7")
+        );
+    }
+
+    #[test]
+    fn an_alias_lookup_checks_every_document() {
+        fn refuse_bad(path: &RelPath, text: &str) -> Result<()> {
+            if text.contains("bad") {
+                return Err(Error::InvalidPath(path.as_str().to_string()));
+            }
+            Ok(())
+        }
+        let mut spec = numbered_widget();
+        spec.view_check = Some(refuse_bad);
+        let registry = registry_with(&[spec]);
+        let mut store = MemoryStore::new();
+        put(&mut store, "projects/p/widgets/a.md", "---\nn: 1\n---\n");
+        put(
+            &mut store,
+            "projects/p/widgets/b.md",
+            "---\nn: 2\nbad: 1\n---\n",
+        );
+        let bound = [("project", "p")];
+        // The match sorts first; the failing document after it still fails
+        // the lookup.
+        let result = registry.resolve_alias(&store, "widget", "active", &bound, "widget", "1");
+        assert!(
+            matches!(result, Err(Error::InvalidPath(ref path)) if path == "projects/p/widgets/b.md"),
+            "{result:?}"
+        );
+
+        // A frontmatter that does not parse fails it too, naming the file.
+        let registry = registry_with(&[numbered_widget()]);
+        put(&mut store, "projects/p/widgets/b.md", "---\nn: [2\n---\n");
+        let result = registry.resolve_alias(&store, "widget", "active", &bound, "widget", "1");
+        let Err(Error::FrontmatterParse(problem)) = result else {
+            panic!("expected a FrontmatterParse error, got {result:?}");
+        };
+        assert_eq!(problem.document(), Some("projects/p/widgets/b.md"));
+    }
+}

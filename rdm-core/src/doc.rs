@@ -120,68 +120,31 @@ impl Doc {
     }
 }
 
+/// A store holding a document of every kind rdm writes, for tests that walk
+/// every stored document.
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
+pub(crate) mod every_kind_support {
     use chrono::{TimeZone, Utc};
 
-    use super::*;
-    use crate::document::unknown_keys_support::{BLOCK, CANONICAL, with_unknown_keys};
     use crate::model::{ReviewTarget, RunDriver, RunTarget, Verdict};
     use crate::ops::{
         CreatePhase, CreatePlan, CreateReview, CreateRoadmap, CreateRun, CreateTask, ReasonUpdate,
     };
-    use crate::store::{DirEntryKind, MemoryStore, RelPath, Store};
+    use crate::store::MemoryStore;
 
-    /// `content` read into a [`Doc`] and rendered back.
-    fn round_trip(content: &str) -> String {
-        Doc::parse(content)
-            .unwrap_or_else(|err| panic!("{err}\n{content}"))
-            .render()
-            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+    /// The minted ids of the documents [`store_with_every_kind`] writes.
+    pub(crate) struct Ids {
+        /// The review's id.
+        pub(crate) review: String,
+        /// The run's id.
+        pub(crate) run: String,
     }
 
-    /// Every file under `dir` in `store`, recursively.
-    fn files_under(store: &MemoryStore, dir: &RelPath, files: &mut Vec<RelPath>) {
-        for entry in store.list(dir).unwrap() {
-            let path = RelPath::new(&format!("{}/{}", dir.as_str(), entry.name)).unwrap();
-            match entry.kind {
-                DirEntryKind::Dir => files_under(store, &path, files),
-                DirEntryKind::File => files.push(path),
-            }
-        }
-    }
-
-    /// The kind of plan document stored at `path`.
-    fn kind_of(path: &str) -> String {
-        let archived = if path.contains("/archive/") {
-            "archived "
-        } else {
-            ""
-        };
-        let kind = if path.ends_with("/project.md") {
-            "project"
-        } else if path.ends_with("/roadmap.md") {
-            "roadmap"
-        } else if path.contains("/roadmaps/") {
-            "phase"
-        } else if path.contains("/tasks/") {
-            "task"
-        } else if path.contains("/plans/") {
-            "plan"
-        } else if path.contains("/reviews/") {
-            "review"
-        } else if path.contains("/runs/") {
-            "run"
-        } else {
-            "other"
-        };
-        format!("{archived}{kind}")
-    }
-
-    #[test]
-    fn every_document_rdm_writes_renders_back_byte_for_byte() {
+    /// A store holding project `p`; roadmap `live` with phase
+    /// `phase-1-first`; roadmap `old`, with the same phase, archived; task
+    /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
+    /// a run with an ended unit.
+    pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
         use crate::ops::{phase, plan, project, reviews, roadmap, runs, task};
 
         let mut store = MemoryStore::new();
@@ -268,18 +231,18 @@ mod tests {
             },
         )
         .unwrap();
-        let id = review.frontmatter.id;
+        let review_id = review.frontmatter.id;
         reviews::add_comment(
             &mut store,
             crate::ops::reviews::AddComment {
                 project: "p",
-                review_id: &id,
+                review_id: &review_id,
                 body: "Line one.\nLine two.\n",
                 ..Default::default()
             },
         )
         .unwrap();
-        reviews::submit_review(&mut store, "p", &id, Some(Verdict::Comment)).unwrap();
+        reviews::submit_review(&mut store, "p", &review_id, Some(Verdict::Comment)).unwrap();
         let now = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
         let run = runs::create_run(
             &mut store,
@@ -297,6 +260,75 @@ mod tests {
         runs::start_unit(&mut store, "p", &run_id, "phase-1-first", now).unwrap();
         runs::end_unit(&mut store, "p", &run_id, "reviewed\nwith notes", now).unwrap();
         roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
+
+        (
+            store,
+            Ids {
+                review: review_id,
+                run: run_id,
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::every_kind_support::store_with_every_kind;
+    use super::*;
+    use crate::document::unknown_keys_support::{BLOCK, CANONICAL, with_unknown_keys};
+    use crate::store::{DirEntryKind, MemoryStore, RelPath, Store};
+
+    /// `content` read into a [`Doc`] and rendered back.
+    fn round_trip(content: &str) -> String {
+        Doc::parse(content)
+            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+            .render()
+            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+    }
+
+    /// Every file under `dir` in `store`, recursively.
+    fn files_under(store: &MemoryStore, dir: &RelPath, files: &mut Vec<RelPath>) {
+        for entry in store.list(dir).unwrap() {
+            let path = RelPath::new(&format!("{}/{}", dir.as_str(), entry.name)).unwrap();
+            match entry.kind {
+                DirEntryKind::Dir => files_under(store, &path, files),
+                DirEntryKind::File => files.push(path),
+            }
+        }
+    }
+
+    /// The kind of plan document stored at `path`.
+    fn kind_of(path: &str) -> String {
+        let archived = if path.contains("/archive/") {
+            "archived "
+        } else {
+            ""
+        };
+        let kind = if path.ends_with("/project.md") {
+            "project"
+        } else if path.ends_with("/roadmap.md") {
+            "roadmap"
+        } else if path.contains("/roadmaps/") {
+            "phase"
+        } else if path.contains("/tasks/") {
+            "task"
+        } else if path.contains("/plans/") {
+            "plan"
+        } else if path.contains("/reviews/") {
+            "review"
+        } else if path.contains("/runs/") {
+            "run"
+        } else {
+            "other"
+        };
+        format!("{archived}{kind}")
+    }
+
+    #[test]
+    fn every_document_rdm_writes_renders_back_byte_for_byte() {
+        let (store, _) = store_with_every_kind();
 
         let mut files = Vec::new();
         files_under(&store, &RelPath::new("projects").unwrap(), &mut files);
