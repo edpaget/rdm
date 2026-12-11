@@ -12,6 +12,8 @@
 //! | `mine-refuter-corpus` | the refuter-corpus miner script | [`refuter_agreement::miner`] |
 //! | `refuter-agreement` | the refuter-agreement runner script and its library | [`refuter_agreement`] |
 //! | `archive-transcripts` | — (new) | [`archive`] |
+//! | `refuter-agreement` | `scripts/run-refuter-agreement.mjs` + `scripts/lib/refuter-agreement.mjs` | [`refuter_agreement`] |
+//! | `label-refuter-corpus` | — (new) | [`refuter_agreement::labels`], [`refuter_agreement::checkout`] |
 //! | `mine-estimate-corpus` | — (new) | [`estimate_history::miner`] |
 //! | `estimate-eval prompts` / `rate` / `score` | — (new) | [`estimate_history`] |
 //! | `scbench run` | — (new) | [`scbench`] |

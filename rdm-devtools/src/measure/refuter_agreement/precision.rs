@@ -215,10 +215,6 @@ fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     out.status.success().then_some(out.stdout)
 }
 
-fn is_git_checkout(dir: &Path) -> bool {
-    dir.is_dir() && git(dir, &["rev-parse", "--git-dir"]).is_some()
-}
-
 /// The 1-based line holding byte offset `at`.
 fn line_of(blob: &str, at: usize) -> usize {
     blob.as_bytes()[..at]
@@ -579,21 +575,12 @@ impl<'o> Lookups<'o> {
         Ok(self.documents.get(&key).cloned().flatten())
     }
 
-    /// The git checkout for a recorded source: itself, else the main
-    /// checkout of a `<parent>/<repo>__worktrees/<item>` worktree.
+    /// The git checkout for a recorded source (see
+    /// [`super::checkout::resolve_repository`]), memoised.
     fn repository(&mut self, source: &str) -> Option<PathBuf> {
         self.repos
             .entry(source.to_owned())
-            .or_insert_with(|| {
-                let path = Path::new(source);
-                if is_git_checkout(path) {
-                    return Some(path.to_owned());
-                }
-                let parent = path.parent()?;
-                let repo = parent.file_name()?.to_str()?.strip_suffix("__worktrees")?;
-                let main = parent.parent()?.join(repo);
-                is_git_checkout(&main).then_some(main)
-            })
+            .or_insert_with(|| super::checkout::resolve_repository(source))
             .clone()
     }
 

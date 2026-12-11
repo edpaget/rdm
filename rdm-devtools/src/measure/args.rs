@@ -58,6 +58,21 @@ pub fn int_at_least_two(raw: &str) -> Result<u64, String> {
     integer(raw, 2.0, "an integer >= 2")
 }
 
+/// A non-negative integer no larger than 2^53 - 1, so it survives a round
+/// trip through a JSON number (seeds).
+///
+/// # Errors
+///
+/// When the value is not such an integer.
+pub fn safe_non_negative_int(raw: &str) -> Result<u64, String> {
+    const WHAT: &str = "a non-negative integer below 2^53";
+    let n = integer(raw, 0.0, WHAT)?;
+    if n > (1_u64 << 53) - 1 {
+        return Err(format!("must be {WHAT}, got \"{raw}\""));
+    }
+    Ok(n)
+}
+
 /// Splits repeatable comma-separated values, trimming and dropping empties.
 pub fn comma_split(values: &[String]) -> Vec<String> {
     values
@@ -120,6 +135,14 @@ mod tests {
         assert!(positive_int("").is_err());
         assert!(int_at_least_two("1").is_err());
         assert_eq!(int_at_least_two("2"), Ok(2));
+        assert_eq!(safe_non_negative_int("0"), Ok(0));
+        assert_eq!(
+            safe_non_negative_int("9007199254740991"),
+            Ok(9_007_199_254_740_991)
+        );
+        assert!(safe_non_negative_int("9007199254740992").is_err());
+        assert!(safe_non_negative_int("-1").is_err());
+        assert!(safe_non_negative_int("1.5").is_err());
         assert_eq!(
             comma_split(&["a, b".to_owned(), ",c".to_owned()]),
             ["a", "b", "c"]

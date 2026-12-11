@@ -34,7 +34,7 @@ use rdm_devtools::measure::refuter_agreement::corpus::{
     MIN_CORPUS_SIZE, MIN_DIVERGENCE_CLASS_SHARE, MIN_MINED_SHARE, authoritative_evidence,
     load_corpus, summarize_corpus,
 };
-use rdm_devtools::measure::refuter_agreement::dispatch::Dispatcher;
+use rdm_devtools::measure::refuter_agreement::dispatch::{Dispatcher, Profile};
 use rdm_devtools::measure::refuter_agreement::prompt::{
     build_batch_prompt, check_prompt_fidelity, regenerate_prompt,
 };
@@ -1510,17 +1510,22 @@ fn fake_claude_drives_full_path() {
 #[test]
 fn claude_dispatch_ok_fail_garbage_empty_enoent() {
     let prompt = "X".repeat(500);
+    let sonnet = Profile {
+        model: "sonnet".to_owned(),
+        effort: None,
+    };
     let make = |scenario: Value| {
         let (bin, record, tmp) = fake_claude(scenario);
         let d = Dispatcher {
             claude_bin: bin,
             cwd: tmp.path().to_owned(),
             projects_root: tmp.path().join("projects"),
+            extra_args: Vec::new(),
         };
         (d, record, tmp)
     };
     let (d, record, _t1) = make(j!({"default": {"stdout": claude_body("true", 3, None)}}));
-    let ok_out = d.dispatch("sonnet", &prompt).expect("dispatch");
+    let ok_out = d.dispatch(&sonnet, &prompt).expect("dispatch");
     assert_eq!(
         ok_out
             .verdict
@@ -1539,7 +1544,7 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
     assert_eq!(c["promptBytes"], 500, "the prompt arrived on stdin");
     let (d, _, _t2) =
         make(j!({"default": {"stderr": "Invalid API key - please run /login\n", "exit": 3}}));
-    let failed = d.dispatch("sonnet", &prompt).expect("dispatch");
+    let failed = d.dispatch(&sonnet, &prompt).expect("dispatch");
     assert_eq!(
         failed.verdict, None,
         "a failure is ungraded, not refuted:false"
@@ -1551,7 +1556,7 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
     );
     let (d, _, _t3) = make(j!({"default": {"stdout": "Rate limit reached. Try again later.\n"}}));
     assert!(
-        d.dispatch("sonnet", &prompt)
+        d.dispatch(&sonnet, &prompt)
             .expect("dispatch")
             .error
             .unwrap_or_default()
@@ -1559,7 +1564,7 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
     );
     let (d, _, _t4) = make(j!({"default": {"stdout": ""}}));
     assert!(
-        d.dispatch("sonnet", &prompt)
+        d.dispatch(&sonnet, &prompt)
             .expect("dispatch")
             .error
             .unwrap_or_default()
@@ -1569,9 +1574,10 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
         claude_bin: PathBuf::from("/nonexistent/claude"),
         cwd: std::env::temp_dir(),
         projects_root: std::env::temp_dir(),
+        extra_args: Vec::new(),
     };
     let fatal = missing
-        .dispatch("sonnet", &prompt)
+        .dispatch(&sonnet, &prompt)
         .expect_err("a missing binary is fatal");
     assert!(
         fatal.contains("`claude` binary was not found") && fatal.contains("--dry-run"),

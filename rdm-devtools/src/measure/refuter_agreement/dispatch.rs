@@ -84,7 +84,10 @@ fn parse_result_field(body: &Value) -> Option<Value> {
         })
 }
 
-fn usage_of(body: &Value) -> JsValue {
+/// The four token classes of a `claude -p --output-format json` body's
+/// `usage` (`output`, `uncachedInput`, `cacheWrite`, `cacheRead`; 0 when
+/// absent).
+pub(crate) fn usage_of(body: &Value) -> JsValue {
     let u = body.get("usage");
     let n = |k: &str| -> JsValue {
         let v = u.and_then(|u| u.get(k));
@@ -121,7 +124,8 @@ fn verdict_from(input: &Value) -> Option<JsValue> {
     ]))
 }
 
-fn tool_blocks(body: &Value) -> Vec<&Value> {
+/// Every `tool_use` block in a body's `messages`, in order.
+pub(crate) fn tool_blocks(body: &Value) -> Vec<&Value> {
     body.get("messages")
         .and_then(Value::as_array)
         .map(|ms| {
@@ -272,6 +276,24 @@ pub fn parse_claude_batch_result(body: &Value, expected_ids: &[String]) -> Batch
     }
 }
 
+/// The efforts `claude --effort` accepts, lowest first.
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// Whether `effort` is one of [`EFFORTS`].
+pub fn is_legal_effort(effort: &str) -> bool {
+    EFFORTS.contains(&effort)
+}
+
+/// The model profile one dispatch runs on: a model (a tier alias or a
+/// `claude-*` id) and, optionally, an effort.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    /// The `--model` value.
+    pub model: String,
+    /// The `--effort` value; `None` passes no `--effort` (the CLI default).
+    pub effort: Option<String>,
+}
+
 /// How to reach `claude`.
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
@@ -282,6 +304,9 @@ pub struct Dispatcher {
     /// Where finished session transcripts live, for the tool-call recount
     /// (`$HOME/.claude/projects`).
     pub projects_root: PathBuf,
+    /// Caller-supplied flags appended after the model, output format and
+    /// effort (empty for the refuter replay).
+    pub extra_args: Vec<String>,
 }
 
 struct Raw {
@@ -291,9 +316,24 @@ struct Raw {
 }
 
 impl Dispatcher {
-    fn run(&self, tier: &str, prompt: &str) -> Result<Result<Raw, String>, String> {
+    /// The argv after the executable: `-p --model <m> --output-format json`,
+    /// then `--effort <e>` when the profile has one, then [`Self::extra_args`].
+    pub fn argv(&self, profile: &Profile) -> Vec<String> {
+        let mut argv: Vec<String> = ["-p", "--model", &profile.model, "--output-format", "json"]
+            .iter()
+            .map(|a| (*a).to_owned())
+            .collect();
+        if let Some(effort) = &profile.effort {
+            argv.push("--effort".to_owned());
+            argv.push(effort.clone());
+        }
+        argv.extend(self.extra_args.iter().cloned());
+        argv
+    }
+
+    fn run(&self, profile: &Profile, prompt: &str) -> Result<Result<Raw, String>, String> {
         let spawned = Command::new(&self.claude_bin)
-            .args(["-p", "--model", tier, "--output-format", "json"])
+            .args(self.argv(profile))
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -303,7 +343,7 @@ impl Dispatcher {
             Ok(c) => c,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Err(format!(
-                    "the `claude` binary was not found ({}). The refuter-agreement runner dispatches real agents through `claude -p`; install/authenticate the CLI or pass --claude-bin, or use --dry-run / --score-only.",
+                    "the `claude` binary was not found ({}). rdm-measure dispatches real agents through `claude -p`; install/authenticate the CLI or pass --claude-bin, or use --dry-run / --score-only.",
                     self.claude_bin.display()
                 ));
             }
@@ -339,34 +379,67 @@ impl Dispatcher {
         }
     }
 
+    /// Spawns one call and parses its body as JSON: the outer `Err` is fatal
+    /// (the binary is missing), the inner `Err` is a per-call failure (it did
+    /// not start, exited non-zero, or printed no JSON). `stderr_tail` appends
+    /// the first 400 characters of stderr to a non-zero-exit error.
+    fn call_json(
+        &self,
+        profile: &Profile,
+        prompt: &str,
+        stderr_tail: bool,
+    ) -> Result<Result<Value, String>, String> {
+        let raw = match self.run(profile, prompt)? {
+            Ok(raw) => raw,
+            Err(e) => return Ok(Err(e)),
+        };
+        if raw.status != Some(0) {
+            let code = raw
+                .status
+                .map_or_else(|| "null".to_owned(), |c| c.to_string());
+            return Ok(Err(if stderr_tail {
+                let tail: String = raw.stderr.trim().chars().take(400).collect();
+                format!("claude exited {code}: {tail}")
+            } else {
+                format!("claude exited {code}")
+            }));
+        }
+        Ok(serde_json::from_str(&raw.stdout)
+            .map_err(|e| format!("claude returned a non-JSON body: {e}")))
+    }
+
+    /// Dispatches one call and returns its parsed JSON body.
+    ///
+    /// # Errors
+    ///
+    /// The outer `Err` only when the binary cannot be found (fatal); the
+    /// inner `Err` is a per-call failure (a non-zero exit, with the start of
+    /// stderr, or a non-JSON body), to be recorded, never fatal.
+    pub fn dispatch_json(
+        &self,
+        profile: &Profile,
+        prompt: &str,
+    ) -> Result<Result<Value, String>, String> {
+        self.call_json(profile, prompt, true)
+    }
+
     /// Dispatches one per-finding trial.
     ///
     /// # Errors
     ///
     /// Only when the binary cannot be found (fatal); every other failure is an
     /// ungraded outcome.
-    pub fn dispatch(&self, tier: &str, prompt: &str) -> Result<Outcome, String> {
-        let failed = |error: String| Outcome {
-            verdict: None,
-            usage: JsValue::empty_object(),
-            tool_calls: 0.0,
-            error: Some(error),
-        };
-        let raw = match self.run(tier, prompt)? {
-            Ok(raw) => raw,
-            Err(e) => return Ok(failed(e)),
-        };
-        if raw.status != Some(0) {
-            let tail: String = raw.stderr.trim().chars().take(400).collect();
-            return Ok(failed(format!(
-                "claude exited {}: {tail}",
-                raw.status
-                    .map_or_else(|| "null".to_owned(), |c| c.to_string())
-            )));
-        }
-        let body: Value = match serde_json::from_str(&raw.stdout) {
-            Ok(b) => b,
-            Err(e) => return Ok(failed(format!("claude returned a non-JSON body: {e}"))),
+    pub fn dispatch(&self, profile: &Profile, prompt: &str) -> Result<Outcome, String> {
+        let body = match self.dispatch_json(profile, prompt)? {
+            Ok(body) => body,
+            Err(error) => {
+                return Ok(Outcome {
+                    verdict: None,
+                    usage: JsValue::empty_object(),
+                    tool_calls: 0.0,
+                    error: Some(error),
+                });
+            }
         };
         let mut out = parse_claude_result(&body);
         self.recount(&body, &mut out.tool_calls);
@@ -380,31 +453,21 @@ impl Dispatcher {
     /// Only when the binary cannot be found (fatal).
     pub fn dispatch_batch(
         &self,
-        tier: &str,
+        profile: &Profile,
         prompt: &str,
         ids: &[String],
     ) -> Result<BatchOutcome, String> {
-        let failed = |error: String| BatchOutcome {
-            verdicts: None,
-            unknown_verdict_ids: Vec::new(),
-            usage: JsValue::empty_object(),
-            tool_calls: 0.0,
-            error: Some(error),
-        };
-        let raw = match self.run(tier, prompt)? {
-            Ok(raw) => raw,
-            Err(e) => return Ok(failed(e)),
-        };
-        if raw.status != Some(0) {
-            return Ok(failed(format!(
-                "claude exited {}",
-                raw.status
-                    .map_or_else(|| "null".to_owned(), |c| c.to_string())
-            )));
-        }
-        let body: Value = match serde_json::from_str(&raw.stdout) {
-            Ok(b) => b,
-            Err(e) => return Ok(failed(format!("claude returned a non-JSON body: {e}"))),
+        let body = match self.call_json(profile, prompt, false)? {
+            Ok(body) => body,
+            Err(error) => {
+                return Ok(BatchOutcome {
+                    verdicts: None,
+                    unknown_verdict_ids: Vec::new(),
+                    usage: JsValue::empty_object(),
+                    tool_calls: 0.0,
+                    error: Some(error),
+                });
+            }
         };
         let mut out = parse_claude_batch_result(&body, ids);
         self.recount(&body, &mut out.tool_calls);
@@ -578,6 +641,64 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(count_session_tool_uses("s1", "/w", dir.path()), Some(2));
         assert_eq!(count_session_tool_uses("missing", "/w", dir.path()), None);
+    }
+
+    #[test]
+    fn argv_adds_effort_and_extra_args_only_when_given() {
+        let plain = Dispatcher {
+            claude_bin: PathBuf::from("claude"),
+            cwd: PathBuf::from("."),
+            projects_root: PathBuf::from("."),
+            extra_args: Vec::new(),
+        };
+        let bare = Profile {
+            model: "opus".to_owned(),
+            effort: None,
+        };
+        assert_eq!(
+            plain.argv(&bare),
+            ["-p", "--model", "opus", "--output-format", "json"],
+            "no effort and no extras is the replay's argv, byte for byte"
+        );
+        let with_effort = Profile {
+            model: "claude-fable-5-2".to_owned(),
+            effort: Some("high".to_owned()),
+        };
+        assert_eq!(
+            plain.argv(&with_effort),
+            [
+                "-p",
+                "--model",
+                "claude-fable-5-2",
+                "--output-format",
+                "json",
+                "--effort",
+                "high"
+            ]
+        );
+        let extra = Dispatcher {
+            extra_args: vec![
+                "--safe-mode".to_owned(),
+                "--tools".to_owned(),
+                String::new(),
+            ],
+            ..plain
+        };
+        assert_eq!(
+            extra.argv(&with_effort)[5..],
+            ["--effort", "high", "--safe-mode", "--tools", ""]
+        );
+        assert_eq!(
+            extra.argv(&bare)[5..],
+            ["--safe-mode", "--tools", ""],
+            "extras follow the output format when there is no effort"
+        );
+        for e in EFFORTS {
+            assert!(is_legal_effort(e), "{e}");
+        }
+        for bad in ["", "High", "ultra", "medium "] {
+            assert!(!is_legal_effort(bad), "{bad:?}");
+        }
     }
 
     #[test]

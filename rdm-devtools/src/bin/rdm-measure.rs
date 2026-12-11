@@ -23,6 +23,10 @@
 //!                               [--shape per-finding|batched|both] [--batch-power]
 //!                               [--min-batch-group N] [--allow-underpowered]
 //!                               [--review-lib PATH] [--host-timeout-secs N]
+//! rdm-measure label-refuter-corpus --corpus PATH [--out PATH]
+//!     [--judge-model M] [--judge-effort E] [--fraction STRATUM=F]... [--calibration-size N]
+//!     [--seed N] [--concurrency N] [--claude-bin PATH] [--work-dir DIR] [--dry-run]
+//! rdm-measure label-refuter-corpus --report LABELS
 //! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--out PATH]
@@ -51,6 +55,11 @@
 //!
 //! COST WARNING: `refuter-agreement` with `--tiers` and without `--dry-run`
 //! dispatches paid agents (items x tiers x replicates) through `claude -p`.
+//!
+//! COST WARNING: `label-refuter-corpus` without `--dry-run` or `--report`
+//! dispatches one paid judge agent per judged corpus item through
+//! `claude -p`; run `--dry-run` first to see the call count, and narrow it
+//! with `--fraction` and `--calibration-size`.
 //!
 //! COST WARNING: `estimate-eval rate` runs the `--rater-cmd` it is given
 //! once per prompt; with a `claude -p` command that is one paid call each.
@@ -87,7 +96,10 @@ use rdm_devtools::measure::estimate_history::{
     self, corpus as est_corpus, miner as est_miner, prompt as est_prompt, rate as est_rate,
     report as est_report, score as est_score,
 };
-use rdm_devtools::measure::refuter_agreement::{self, RunnerOptions, Shape, miner, precision};
+use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
+use rdm_devtools::measure::refuter_agreement::{
+    self, RunnerOptions, Shape, labels, miner, precision,
+};
 use rdm_devtools::measure::refuter_severity::{
     self, INSTRUMENT, InstrumentReport, MeasureOptions, doc, render,
 };
@@ -134,6 +146,12 @@ enum Cmd {
     /// tiers and score FN/FP separately. COST WARNING: a run with --tiers and
     /// without --dry-run dispatches paid agents.
     RefuterAgreement(AgreementArgs),
+    /// Label the refuter-precision corpus with a stronger judge (one blind
+    /// binary verdict per refuted or undispositioned survived finding),
+    /// calibrated on the `addressed` findings; or print a labels file's
+    /// report. COST WARNING: a run without --dry-run or --report dispatches
+    /// one paid agent per judged item.
+    LabelRefuterCorpus(LabelArgs),
     /// Mine every finished phase and task of a plan repo (read through
     /// rdm-core) into the estimator-history corpus: pre-dispatch body,
     /// recorded difficulty and outcome. No model call.
@@ -167,6 +185,49 @@ struct TaskPageArgs {
     /// How many requests to make for the page as HTML, and again as HAL.
     #[arg(long, value_name = "N", value_parser = int_at_least_two, default_value = "50")]
     requests: u64,
+}
+
+#[derive(clap::Args)]
+struct LabelArgs {
+    /// The schema-2 refuter-precision corpus (mine-refuter-corpus --corpus
+    /// precision).
+    #[arg(long, value_name = "PATH", value_parser = flag_value, required_unless_present = "report")]
+    corpus: Option<String>,
+    /// The labels file (default: the corpus path with `.jsonl` replaced by
+    /// `.labels.jsonl`). Local only; never commit it.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
+    /// The judge's model (a tier alias or a claude-* id).
+    #[arg(long, value_name = "M", value_parser = flag_value, default_value = labels::DEFAULT_JUDGE_MODEL)]
+    judge_model: String,
+    /// The judge's effort (low|medium|high|xhigh|max).
+    #[arg(long, value_name = "E", value_parser = flag_value, default_value = labels::DEFAULT_JUDGE_EFFORT)]
+    judge_effort: String,
+    /// A label stratum's sampling fraction (code:refuted, code:survived,
+    /// plan:refuted, plan:survived; F in [0, 1]; default 1); repeatable.
+    #[arg(long, value_name = "STRATUM=F", value_parser = flag_value)]
+    fraction: Vec<String>,
+    /// Items sampled per calibration stratum (default: every item).
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    calibration_size: Option<u64>,
+    /// The seed of every sampling and answer-order draw.
+    #[arg(long, value_name = "N", value_parser = args::safe_non_negative_int, default_value = "0")]
+    seed: u64,
+    /// Judge N items at a time (output order is unaffected).
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "4")]
+    concurrency: u64,
+    /// The `claude` executable to dispatch through.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, default_value = "claude")]
+    claude_bin: String,
+    /// Where pinned checkouts are extracted (default: the system temp dir).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    work_dir: Option<String>,
+    /// Print the selection and the call count; extract and dispatch nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Print the Markdown report of this labels file; dispatch nothing.
+    #[arg(long, value_name = "LABELS", value_parser = flag_value, conflicts_with_all = ["corpus", "dry_run"])]
+    report: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -1024,6 +1085,35 @@ fn task_page_cmd(a: &TaskPageArgs) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::cast_possible_truncation)]
+fn label_cmd(a: &LabelArgs) -> Result<ExitCode, String> {
+    if let Some(labels_path) = &a.report {
+        let code = labels::report(std::path::Path::new(labels_path), &mut std::io::stdout())?;
+        return Ok(ExitCode::from(code));
+    }
+    let corpus = a
+        .corpus
+        .as_ref()
+        .ok_or("--corpus is required (or pass --report LABELS)")?;
+    let options = labels::LabelOptions {
+        corpus: PathBuf::from(corpus),
+        out: a.out.as_ref().map(PathBuf::from),
+        judge: Profile {
+            model: a.judge_model.clone(),
+            effort: Some(a.judge_effort.clone()),
+        },
+        fractions: labels::parse_fractions(&a.fraction)?,
+        calibration_size: a.calibration_size.map(|n| n as usize),
+        seed: a.seed,
+        concurrency: a.concurrency as usize,
+        claude_bin: PathBuf::from(&a.claude_bin),
+        work_dir: a.work_dir.as_ref().map(PathBuf::from),
+        dry_run: a.dry_run,
+    };
+    let code = labels::run(&options, &mut std::io::stdout(), &mut std::io::stderr())?;
+    Ok(ExitCode::from(code))
+}
+
 fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     let root = match &a.root {
         Some(r) => PathBuf::from(r),
@@ -1241,6 +1331,7 @@ fn main() -> ExitCode {
         Cmd::MineRefuterCorpus(a) => mine_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::ArchiveTranscripts(a) => archive_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterAgreement(a) => agreement_cmd(a),
+        Cmd::LabelRefuterCorpus(a) => label_cmd(a),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::Scbench(a) => scbench_cmd(a),

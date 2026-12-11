@@ -14,6 +14,10 @@ Both the archive and the corpus are local artifacts. They hold other projects'
 code, plans and paths, so they live outside this repository and are never
 committed.
 
+Next step: `label-refuter-corpus` labels the corpus with a stronger judge,
+calibrated on its dispositioned findings; see
+[refuter-precision.md](refuter-precision.md).
+
 ## Procedure
 
 Run from this checkout, with no Workflow running (a session that is still

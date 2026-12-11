@@ -16,10 +16,16 @@
 //!
 //! Nothing under `.claude/workflows/` depends on this; it only calls into it.
 //! Determinism: no clock, no RNG; the run label defaults to the corpus sha.
+//!
+//! [`labels`] is `rdm-measure label-refuter-corpus`, the judge that labels
+//! the refuter-precision corpus [`precision`] mines (its checkouts are
+//! [`checkout`]).
 
 pub mod audit;
+pub mod checkout;
 pub mod corpus;
 pub mod dispatch;
+pub mod labels;
 pub mod miner;
 pub mod precision;
 pub mod prompt;
@@ -34,7 +40,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use corpus::{CorpusItem, GROUND_TRUTH_CLASSES, load_corpus, sha256};
-use dispatch::Dispatcher;
+use dispatch::{Dispatcher, Profile};
 use score::{ScoreOptions, score_anchoring, score_trials};
 use trials::{BatchTrial, Trial, build_batch_trials, build_trials, group_corpus_for_batching};
 
@@ -518,6 +524,7 @@ pub fn run(
         claude_bin: o.claude_bin.clone(),
         cwd: checkout.to_owned(),
         projects_root: crate::measure::sidecar::default_projects_root(),
+        extra_args: Vec::new(),
     };
     // Progress goes straight to stderr as each dispatch finishes.
     let log = |line: String| {
@@ -525,7 +532,11 @@ pub fn run(
     };
     let results: Vec<JsValue> = dispatch::run_pool(trials.len(), o.concurrency, &|i| {
         let t = &trials[i];
-        let out = dispatcher.dispatch(&t.tier, prompt_of(&t.corpus_id))?;
+        let profile = Profile {
+            model: t.tier.clone(),
+            effort: None,
+        };
+        let out = dispatcher.dispatch(&profile, prompt_of(&t.corpus_id))?;
         let graded = out
             .verdict
             .as_ref()
@@ -550,8 +561,15 @@ pub fn run(
     let batch_results: Vec<JsValue> =
         dispatch::run_pool(batch_trials.len(), o.concurrency, &|i| {
             let t = &batch_trials[i];
-            let out =
-                dispatcher.dispatch_batch(&t.tier, batch_prompt_of(&t.group_key), &t.corpus_ids)?;
+            let profile = Profile {
+                model: t.tier.clone(),
+                effort: None,
+            };
+            let out = dispatcher.dispatch_batch(
+                &profile,
+                batch_prompt_of(&t.group_key),
+                &t.corpus_ids,
+            )?;
             let graded = out.verdicts.as_ref().map_or(0, Vec::len);
             log(format!(
                 "batch {}: {graded}/{} graded",
