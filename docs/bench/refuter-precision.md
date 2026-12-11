@@ -203,10 +203,13 @@ The judge's defect rate on `wont-fix` findings, reported apart because `wont-fix
   unlabelled because the judge's usage limit ran out, not at random: they are
   the items the run reached last. Every stratum is still mostly labelled except
   `plan:wont-fix` (11 of 33), which nothing downstream reads.
-- The judge's sensitivity is about 90%, so some of its `not-defect` labels on
-  refuted findings are real defects it missed: the share of refuted findings
-  it labels `defect` is a lower bound on how often the refuter drops a real
-  defect.
+- The share of refuted findings the judge labels `defect` is a biased estimate
+  of how often the refuter drops a real defect, and the direction of the bias
+  is unknown. Two judge errors pull it opposite ways. The judge misses about
+  10% of real defects (its sensitivity is about 90%), which pushes the share
+  down. It may also call some non-defects defects, which pushes the share up,
+  and how often it does so (its specificity) is unmeasured. The share is neither a lower nor
+  an upper bound.
 - Calibration measures the judge's sensitivity only. No disposition measures
   its specificity (how often it calls a non-defect a defect): `wont-fix` mixes
   valid-but-deferred findings with rejected ones. The only adjudicated

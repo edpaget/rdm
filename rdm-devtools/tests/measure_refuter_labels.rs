@@ -82,6 +82,8 @@ struct Spec {
     source: Option<String>,
     review: &'static str,
     refuter_model: &'static str,
+    /// Code: leave the item's `repository` out.
+    no_repository: bool,
 }
 
 impl Spec {
@@ -94,6 +96,7 @@ impl Spec {
             source: None,
             review: "review-1",
             refuter_model: "claude-opus-5-5",
+            no_repository: false,
         }
     }
 }
@@ -123,7 +126,12 @@ fn item_json(spec: &Spec, repo: &Path, base: &str) -> Value {
     });
     let o = item.as_object_mut().expect("object");
     if spec.mode == "code" {
-        o.insert("repository".into(), json!(s(repo)));
+        let repository = if spec.no_repository {
+            Value::Null
+        } else {
+            json!(s(repo))
+        };
+        o.insert("repository".into(), repository);
         o.insert("base".into(), json!(base));
         o.insert("head".into(), json!(spec.head.clone().expect("code head")));
         o.insert(
@@ -678,6 +686,84 @@ fn code_items_run_in_their_head_checkout_and_plan_items_in_their_source_checkout
     );
 }
 
+/// A head that is in no repository (a rebased-away or collected branch head).
+const MISSING_HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// Code items whose checkout cannot be extracted are never dispatched: a
+/// head missing from its repository (two items sharing that head, so the
+/// failed extraction is acquired and released twice) and an item naming no
+/// repository, beside one extractable code item and one document-only plan
+/// item.
+#[test]
+fn code_items_whose_checkout_cannot_be_extracted_are_unlabelled_and_never_dispatched() {
+    let fx = fixture(|h1, _h2, _tmp| {
+        let code = |id: &str, kind, head: &str| Spec {
+            head: Some(head.to_owned()),
+            ..Spec::new(id, "code", kind)
+        };
+        vec![
+            code("c-ref-1", "refuted", h1),
+            code("c-gone-1", "refuted", MISSING_HEAD),
+            code("c-gone-2", "open", MISSING_HEAD),
+            Spec {
+                no_repository: true,
+                ..code("c-norepo-1", "unpersisted", h1)
+            },
+            Spec::new("p-ref-1", "plan", "refuted"),
+        ]
+    });
+    let l = label(&fx, answers(&[], "A"), &["--concurrency", "2"]);
+    ok(&l.output);
+    let by_id = calls_by_id(&fx, &l);
+    assert_eq!(
+        by_id.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["c-ref-1", "p-ref-1"],
+        "only the items with a checkout or a document are dispatched"
+    );
+    assert_eq!(l.calls.len(), 2);
+    for id in ["c-gone-1", "c-gone-2", "c-norepo-1"] {
+        let r = l.record(id);
+        assert_eq!(r["verdict"], Value::Null, "never not-defect: {r}");
+        assert!(r["checkoutError"].is_string(), "{r}");
+        assert!(
+            r["error"]
+                .as_str()
+                .is_some_and(|e| e.starts_with("not dispatched")),
+            "{r}"
+        );
+        assert_eq!(r["context"], "checkout", "{r}");
+        assert_eq!(
+            r["tokens"],
+            json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0})
+        );
+    }
+    assert!(l.record("c-ref-1")["verdict"].is_string());
+    assert_eq!(l.record("c-ref-1")["checkoutError"], Value::Null);
+    let strata = &l.header["strata"];
+    assert_eq!(strata["code:refuted"]["unlabelled"], json!(1));
+    assert_eq!(strata["code:refuted"]["checkoutErrors"], json!(1));
+    assert_eq!(strata["code:survived"]["unlabelled"], json!(2));
+    assert_eq!(strata["code:survived"]["checkoutErrors"], json!(2));
+    assert_eq!(strata["plan:refuted"]["unlabelled"], json!(0));
+    assert_eq!(l.header["tokens"]["total"]["calls"], json!(2));
+    assert_eq!(l.header["tokens"]["label"]["calls"], json!(2));
+    // Each dispatched call reported (1, 2, 3, 4) tokens.
+    assert_eq!(l.header["tokens"]["total"]["input"].as_f64(), Some(2.0));
+    for c in by_id.values() {
+        let dir = c["cwd"].as_str().expect("cwd");
+        assert!(!Path::new(dir).exists(), "{dir} is removed after the run");
+    }
+    let left: Vec<PathBuf> = std::fs::read_dir(fx.path("work"))
+        .expect("work dir")
+        .map(|e| e.expect("entry").path())
+        .collect();
+    assert!(left.is_empty(), "no checkout directory is left: {left:?}");
+    assert!(
+        fx.path("corpus.labels.jsonl.journal").exists(),
+        "kept while items are unlabelled"
+    );
+}
+
 #[test]
 fn failed_judge_calls_record_a_null_verdict_and_count_unlabelled() {
     let fx = standard();
@@ -822,6 +908,86 @@ fn calibration_records_agreement_per_mode_with_a_wilson_interval_and_count() {
         let wf = &l.header["calibration"][mode]["wontFix"];
         assert_eq!((wf["n"].clone(), wf["agree"].clone()), (json!(3), json!(0)));
         assert_ci(&wf["ci95"], 0, 3);
+    }
+}
+
+/// A failed judge call on an `addressed` item leaves calibration's `n`,
+/// `agree`, interval and review count: it is unlabelled, never disagreement.
+#[test]
+fn calibration_leaves_failed_calls_out_of_agreement_and_counts_them_unlabelled() {
+    let fx = standard();
+    // As in the all-success case, defect for c-add-1, c-add-2 and p-add-1 and
+    // not-defect for every other calibration item; c-add-3 (not-defect) and
+    // p-add-3 (not-defect, the only review-3 item) fail instead.
+    let defect: BTreeSet<&str> = BTreeSet::from(["c-add-1", "c-add-2", "p-add-1"]);
+    let ids: Vec<String> = corpus_items(&fx).into_keys().collect();
+    let letters: Vec<(&str, &str)> = ids
+        .iter()
+        .map(|id| {
+            let order = AnswerOrder::drawn(0, id).name();
+            (
+                id.as_str(),
+                letter_meaning(defect.contains(id.as_str()), order),
+            )
+        })
+        .collect();
+    let mut scenario = answers(&letters, "A");
+    let failing = [
+        json!({"match": mark("c-add-3"), "stderr": "overloaded", "exit": 1}),
+        json!({"match": mark("p-add-3"), "stderr": "overloaded", "exit": 1}),
+    ];
+    let responses = scenario["responses"].as_array_mut().expect("responses");
+    responses.splice(0..0, failing);
+    let l = label(&fx, scenario, &[]);
+    ok(&l.output);
+    for id in ["c-add-3", "p-add-3"] {
+        assert_eq!(l.record(id)["verdict"], Value::Null, "{id}");
+    }
+    let assert_ci = |got: &Value, k: usize, n: usize| {
+        let (lo, hi) = wilson(k, n).expect("n > 0");
+        let pair: Vec<f64> = got
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_f64).collect())
+            .unwrap_or_default();
+        assert_eq!(pair.len(), 2, "{got}");
+        assert!(
+            (pair[0] - lo).abs() < 1e-12 && (pair[1] - hi).abs() < 1e-12,
+            "{got} vs wilson({k}, {n}) = [{lo}, {hi}]"
+        );
+    };
+    // (mode, n, agree, reviews): one fewer item than the three selected.
+    let expected = [("code", 2, 2, 2), ("plan", 2, 1, 1)];
+    for (mode, n, k, reviews) in expected {
+        let c = &l.header["calibration"][mode]["addressed"];
+        assert_eq!(c["n"], n, "{mode}: {c}");
+        assert_eq!(c["agree"], k, "{mode}: {c}");
+        assert_eq!(c["unlabelled"], 1, "{mode}: {c}");
+        assert_eq!(c["reviews"], reviews, "{mode}: {c}");
+        #[allow(clippy::cast_precision_loss)]
+        let rate = k as f64 / n as f64;
+        assert!((c["rate"].as_f64().unwrap_or(-1.0) - rate).abs() < 1e-12);
+        assert_ci(&c["ci95"], k, n);
+        let wf = &l.header["calibration"][mode]["wontFix"];
+        assert_eq!(
+            (wf["n"].clone(), wf["unlabelled"].clone()),
+            (json!(3), json!(0))
+        );
+    }
+    let report = ok(&run(&[
+        "label-refuter-corpus",
+        "--report",
+        s(&fx.path("corpus.labels.jsonl")),
+    ]));
+    for (mode, n, k, reviews) in expected {
+        let (lo, hi) = wilson(k, n).expect("n > 0");
+        #[allow(clippy::cast_precision_loss)]
+        let row = format!(
+            "| {mode} | {n} | {k} | {:.1}% | [{:.1}%, {:.1}%] | 1 | {reviews} |",
+            k as f64 / n as f64 * 100.0,
+            lo * 100.0,
+            hi * 100.0
+        );
+        assert!(report.contains(&row), "{row}\n{report}");
     }
 }
 
