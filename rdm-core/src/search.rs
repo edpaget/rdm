@@ -284,18 +284,6 @@ impl SearchFilter {
     }
 }
 
-/// Returns `true` if `item_tags` contains every tag in `required`.
-///
-/// `required` empty → always matches. An item with `None` tags never
-/// matches a non-empty `required`. Matching is exact and case-sensitive —
-/// tags are a hard pre-filter and are never fuzzy-matched like the query.
-///
-/// A thin wrapper over [`crate::tags::matches_all_tags`], the single source
-/// of truth for tag filtering across every rdm surface.
-fn matches_required_tags(item_tags: Option<&[String]>, required: &[String]) -> bool {
-    crate::tags::matches_all_tags(item_tags, required)
-}
-
 /// A single search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchResult {
@@ -366,7 +354,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
         {
             for doc in &roadmaps {
                 let rm = &doc.frontmatter;
-                if !matches_required_tags(rm.tags.as_deref(), required_tags) {
+                if !crate::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
                     continue;
                 }
                 if let Some(result) = score_item(
@@ -403,7 +391,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
                         {
                             continue;
                         }
-                        if !matches_required_tags(
+                        if !crate::tags::matches_all_tags(
                             phase_doc.frontmatter.tags.as_deref(),
                             required_tags,
                         ) {
@@ -444,7 +432,10 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
                 {
                     continue;
                 }
-                if !matches_required_tags(task_doc.frontmatter.tags.as_deref(), required_tags) {
+                if !crate::tags::matches_all_tags(
+                    task_doc.frontmatter.tags.as_deref(),
+                    required_tags,
+                ) {
                     continue;
                 }
                 if let Some(result) = score_item(
@@ -1258,28 +1249,6 @@ mod tests {
         .unwrap();
 
         store
-    }
-
-    #[test]
-    fn matches_required_tags_helper() {
-        let tags = vec!["a".to_string(), "b".to_string(), "c".to_string()];
-        let tags_slice: &[String] = &tags;
-        // Empty required matches anything (including None).
-        assert!(matches_required_tags(None, &[]));
-        assert!(matches_required_tags(Some(tags_slice), &[]));
-        // Non-empty required: None never matches.
-        assert!(!matches_required_tags(None, &["a".to_string()]));
-        // Subset matches.
-        assert!(matches_required_tags(Some(tags_slice), &["a".to_string()]));
-        assert!(matches_required_tags(
-            Some(tags_slice),
-            &["a".to_string(), "c".to_string()]
-        ));
-        // Missing tag fails AND.
-        assert!(!matches_required_tags(
-            Some(tags_slice),
-            &["a".to_string(), "z".to_string()]
-        ));
     }
 
     #[test]

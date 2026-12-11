@@ -134,11 +134,6 @@ pub struct BacklogReport {
     pub archivable_roadmaps: Vec<ArchivableRoadmap>,
 }
 
-/// Returns whether `item_tags` contains `needle`, treating `None` as no tags.
-fn has_tag(item_tags: Option<&[String]>, needle: &str) -> bool {
-    item_tags.is_some_and(|tags| tags.iter().any(|t| t == needle))
-}
-
 /// Builds a read-only backlog grooming report for `project`.
 ///
 /// Combines four independent, side-effect-free scans:
@@ -176,13 +171,27 @@ pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result
     let all_tasks = crate::ops::task::list_tasks(store, project)?;
     let tasks: Vec<_> = all_tasks
         .into_iter()
-        .filter(|(_, doc)| required_tag.is_none_or(|t| has_tag(doc.frontmatter.tags.as_deref(), t)))
+        .filter(|(_, doc)| {
+            opts.tag.as_ref().is_none_or(|t| {
+                crate::tags::matches_all_tags(
+                    doc.frontmatter.tags.as_deref(),
+                    std::slice::from_ref(t),
+                )
+            })
+        })
         .collect();
 
     let all_roadmaps = crate::ops::roadmap::list_roadmaps(store, project, None, None)?;
     let roadmaps: Vec<_> = all_roadmaps
         .into_iter()
-        .filter(|doc| required_tag.is_none_or(|t| has_tag(doc.frontmatter.tags.as_deref(), t)))
+        .filter(|doc| {
+            opts.tag.as_ref().is_none_or(|t| {
+                crate::tags::matches_all_tags(
+                    doc.frontmatter.tags.as_deref(),
+                    std::slice::from_ref(t),
+                )
+            })
+        })
         .collect();
 
     let stale_tasks = stale_tasks(&tasks, opts.older_than_days);

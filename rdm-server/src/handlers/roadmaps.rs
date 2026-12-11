@@ -152,11 +152,10 @@ pub async fn list_roadmaps(
     for roadmap_doc in &roadmaps {
         let slug = &roadmap_doc.frontmatter.roadmap;
         if let Some(ref tag) = filters.tag
-            && !roadmap_doc
-                .frontmatter
-                .tags
-                .as_ref()
-                .is_some_and(|tags| tags.iter().any(|t| t == tag))
+            && !rdm_core::tags::matches_all_tags(
+                roadmap_doc.frontmatter.tags.as_deref(),
+                std::slice::from_ref(tag),
+            )
         {
             continue;
         }
@@ -316,10 +315,10 @@ pub async fn get_roadmap(
 
     if let Some(ref tag) = filters.tag {
         phases.retain(|(_, doc)| {
-            doc.frontmatter
-                .tags
-                .as_ref()
-                .is_some_and(|tags| tags.iter().any(|t| t == tag))
+            rdm_core::tags::matches_all_tags(
+                doc.frontmatter.tags.as_deref(),
+                std::slice::from_ref(tag),
+            )
         });
     }
 

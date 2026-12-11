@@ -75,15 +75,13 @@ pub async fn list_phases(
             {
                 return false;
             }
-            if let Some(ref tag) = filters.tag {
-                let has_tag = doc
-                    .frontmatter
-                    .tags
-                    .as_ref()
-                    .is_some_and(|tags| tags.contains(tag));
-                if !has_tag {
-                    return false;
-                }
+            if let Some(ref tag) = filters.tag
+                && !rdm_core::tags::matches_all_tags(
+                    doc.frontmatter.tags.as_deref(),
+                    std::slice::from_ref(tag),
+                )
+            {
+                return false;
             }
             true
         })

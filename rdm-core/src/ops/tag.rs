@@ -1,14 +1,16 @@
 //! Tag inventory: which tags are in use across a project, and how many items
 //! carry each one.
 //!
-//! This is a read-only sensor over the existing document scans — it never
-//! writes. Scope decisions, made deliberately rather than by accident:
+//! This is a read-only sensor — it never writes. The scan is the kernel's,
+//! [`tags::tag_counts`], over the [`TASK`] and [`ROADMAP`] kinds; this module
+//! chooses those kinds and shapes the result. Scope decisions, made
+//! deliberately rather than by accident:
 //!
-//! - **Roadmaps and tasks only.** Phase tags are *not* counted. A later phase
-//!   could extend the scan to phases behind a flag.
-//! - **Archived roadmaps are excluded**, because
-//!   [`list_roadmaps`](crate::ops::roadmap::list_roadmaps) never walks the
-//!   archive directory.
+//! - **Roadmaps and tasks only.** Phase tags are *not* counted, nor are the
+//!   tags of plans, reviews or runs. A later phase could extend the scan
+//!   behind a flag.
+//! - **Archived roadmaps are excluded**, because the kernel reads only a
+//!   kind's primary layout, never the archive.
 //! - **Every task status is counted**, including terminal (`done`,
 //!   `wont-fix`) and `blocked` ones. This is an inventory of tags in use, not
 //!   an active-work view — a deliberate divergence from
@@ -20,12 +22,12 @@
 //!   `CLI` and `cli` are two distinct tags. Normalizing here would silently
 //!   misreport the user's data.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use serde::Serialize;
 
-use crate::error::Result;
+use crate::builtin_kinds::{ROADMAP, TASK, builtin};
+use crate::error::{Error, Result};
 use crate::store::Store;
+use crate::tags;
 
 /// One tag in use, with the number of items carrying it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -58,44 +60,22 @@ pub struct TagCount {
 /// [`crate::error::Error::FrontmatterParse`] from malformed documents rather
 /// than silently skipping them.
 pub fn tag_list(store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
-    // Tasks first: `list_tasks` raises `ProjectNotFound`, so an unknown
-    // project fails before any roadmap I/O happens.
-    let tasks = crate::ops::task::list_tasks(store, project)?;
-    let roadmaps = crate::ops::roadmap::list_roadmaps(store, project, None, None)?;
-
-    // tag -> (roadmap count, task count)
-    let mut counts: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-
-    for doc in &roadmaps {
-        for tag in unique_tags(doc.frontmatter.tags.as_deref()) {
-            counts.entry(tag.to_string()).or_default().0 += 1;
-        }
+    // An unknown project fails before any document is read.
+    if !store.exists(&crate::paths::project_md_path(project)) {
+        return Err(Error::ProjectNotFound(project.to_string()));
     }
-    for (_, doc) in &tasks {
-        for tag in unique_tags(doc.frontmatter.tags.as_deref()) {
-            counts.entry(tag.to_string()).or_default().1 += 1;
-        }
-    }
-
-    let mut out: Vec<TagCount> = counts
+    // Tasks first, as they always were read, so the first malformed
+    // document reported is the same one.
+    let used = tags::tag_counts(builtin(), store, project, &[TASK, ROADMAP])?;
+    Ok(used
         .into_iter()
-        .map(|(tag, (roadmaps, tasks))| TagCount {
-            tag,
-            count: roadmaps + tasks,
-            roadmaps,
-            tasks,
+        .map(|used| TagCount {
+            count: used.count,
+            roadmaps: used.of_kind(ROADMAP),
+            tasks: used.of_kind(TASK),
+            tag: used.tag,
         })
-        .collect();
-    // BTreeMap already yields tag-ascending; a stable sort by count
-    // descending therefore leaves ties in tag-ascending order.
-    out.sort_by(|a, b| b.count.cmp(&a.count));
-    Ok(out)
-}
-
-/// Returns the distinct tags on one document, deduped so a tag repeated in a
-/// single item's frontmatter is counted once.
-fn unique_tags(tags: Option<&[String]>) -> BTreeSet<&str> {
-    tags.unwrap_or(&[]).iter().map(String::as_str).collect()
+        .collect())
 }
 
 #[cfg(test)]
