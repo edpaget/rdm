@@ -3,7 +3,7 @@
 //! Maps file paths to rdm item types so conflict output can show
 //! rdm-aware context (e.g., "Roadmap: my-roadmap" instead of a raw path).
 
-use crate::paths;
+use crate::builtin_kinds::{ACTIVE, PHASE, ROADMAP, TASK, builtin};
 
 /// The kind of rdm item a conflicted path belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +35,13 @@ pub struct ConflictItem {
 
 /// Classifies a repository-relative file path into an rdm item type.
 ///
+/// The kind comes from the [kind registry](crate::builtin_kinds::builtin):
+/// an active roadmap, phase or task is classified as one only when its
+/// layout renders the path back exactly. Everything else — archived items,
+/// plans, reviews, runs, and any path no layout renders, including one
+/// with a segment [`RelPath`](crate::store::RelPath) refuses — is
+/// [`ConflictItemKind::Other`]. Never panics.
+///
 /// # Examples
 ///
 /// ```
@@ -46,64 +53,42 @@ pub struct ConflictItem {
 /// assert_eq!(item.roadmap.as_deref(), Some("auth"));
 /// ```
 pub fn classify_path(path: &str) -> ConflictItem {
-    let segments: Vec<&str> = path.split('/').collect();
-
-    // Roadmap: projects/<proj>/roadmaps/<roadmap>/roadmap.md
-    //
-    // Tried before Phase: `paths::phase_path(p, r, "roadmap")` reconstructs the
-    // identical `roadmap.md` path, so a roadmap file would otherwise also satisfy
-    // the phase round-trip below.
-    if segments.len() == 5 && segments[4] == "roadmap.md" {
-        let project = segments[1];
-        let roadmap = segments[3];
-        if paths::roadmap_path(project, roadmap).as_str() == path {
-            return ConflictItem {
-                path: path.to_string(),
-                kind: ConflictItemKind::Roadmap,
-                project: Some(project.to_string()),
-                roadmap: Some(roadmap.to_string()),
-                slug: Some(roadmap.to_string()),
-            };
-        }
-    }
-
-    // Phase: projects/<proj>/roadmaps/<roadmap>/<stem>.md
-    if segments.len() == 5 && segments[4].ends_with(".md") && segments[4] != "roadmap.md" {
-        let project = segments[1];
-        let roadmap = segments[3];
-        let stem = segments[4].strip_suffix(".md").unwrap_or(segments[4]);
-        if paths::phase_path(project, roadmap, stem).as_str() == path {
-            return ConflictItem {
-                path: path.to_string(),
-                kind: ConflictItemKind::Phase,
-                project: Some(project.to_string()),
-                roadmap: Some(roadmap.to_string()),
-                slug: Some(stem.to_string()),
-            };
-        }
-    }
-
-    // Task: projects/<proj>/tasks/<slug>.md
-    if segments.len() == 4 && segments[3].ends_with(".md") {
-        let project = segments[1];
-        let slug = segments[3].strip_suffix(".md").unwrap_or(segments[3]);
-        if paths::task_path(project, slug).as_str() == path {
-            return ConflictItem {
-                path: path.to_string(),
-                kind: ConflictItemKind::Task,
-                project: Some(project.to_string()),
-                roadmap: None,
-                slug: Some(slug.to_string()),
-            };
-        }
-    }
-
-    ConflictItem {
+    let other = ConflictItem {
         path: path.to_string(),
         kind: ConflictItemKind::Other,
         project: None,
         roadmap: None,
         slug: None,
+    };
+    let Some(at) = builtin().classify(path) else {
+        return other;
+    };
+    let (kind, slug_var) = match (at.kind(), at.layout()) {
+        (ROADMAP, ACTIVE) => (ConflictItemKind::Roadmap, "roadmap"),
+        (PHASE, ACTIVE) => (ConflictItemKind::Phase, "stem"),
+        (TASK, ACTIVE) => (ConflictItemKind::Task, "task"),
+        _ => return other,
+    };
+    // Only a path rdm would write for the item counts: one the layout
+    // renders back to exactly, so an unnormalized or unrepresentable
+    // spelling (`projects//tasks/x.md`, a `..` segment) stays `Other`.
+    let bindings: Vec<(&str, &str)> = at
+        .bindings()
+        .iter()
+        .map(|(var, value)| (*var, value.as_str()))
+        .collect();
+    let round_trips = builtin()
+        .path(at.kind(), at.layout(), &bindings)
+        .is_some_and(|rendered| rendered.as_str() == path);
+    if !round_trips {
+        return other;
+    }
+    ConflictItem {
+        path: path.to_string(),
+        kind,
+        project: at.var("project").map(str::to_string),
+        roadmap: at.var("roadmap").map(str::to_string),
+        slug: at.var(slug_var).map(str::to_string),
     }
 }
 
@@ -157,6 +142,7 @@ impl std::fmt::Display for ConflictItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths;
 
     #[test]
     fn classify_roadmap_path() {
@@ -225,6 +211,20 @@ mod tests {
         let item = classify_path("projects/myproj/INDEX.md");
         assert_eq!(item.kind, ConflictItemKind::Other);
         assert_eq!(item.project, None);
+    }
+
+    #[test]
+    fn a_path_no_layout_renders_back_is_other_and_never_panics() {
+        for path in [
+            "projects/../roadmaps/r/roadmap.md",
+            "projects/p/roadmaps/../phase-1-a.md",
+            "projects/p/tasks/a\\b.md",
+            "projects//tasks/x.md",
+            "projects/p/roadmaps/./x.md",
+            "",
+        ] {
+            assert_eq!(classify_path(path).kind, ConflictItemKind::Other, "{path}");
+        }
     }
 
     #[test]

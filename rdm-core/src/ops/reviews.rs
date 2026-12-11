@@ -9,6 +9,7 @@
 use chrono::{DateTime, Utc};
 
 use crate::anchor::LineRange;
+use crate::builtin_kinds::{ACTIVE, REVIEW, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -16,7 +17,7 @@ use crate::model::{
     ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, ReviewTargetKind, Verdict,
 };
 use crate::source::SourceRepo;
-use crate::store::{DirEntryKind, Store, VersionedStore};
+use crate::store::{Store, VersionedStore};
 
 /// The branch a `change/` review's merge base is computed against.
 ///
@@ -1429,18 +1430,9 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
-    let dir = crate::paths::reviews_dir(project);
-    let entries = store.list(&dir)?;
-
     let mut reviews: Vec<(String, Document<Review>)> = Vec::new();
-    for entry in entries {
-        if entry.kind != DirEntryKind::File {
-            continue;
-        }
-        if !entry.name.ends_with(".md") {
-            continue;
-        }
-        let id = entry.name.trim_end_matches(".md").to_string();
+    for found in builtin().enumerate(store, REVIEW, Some(ACTIVE), &[("project", project)])? {
+        let id = found.at.id().to_string();
         let doc = crate::io::load_review(store, project, &id)?;
         reviews.push((id, doc));
     }

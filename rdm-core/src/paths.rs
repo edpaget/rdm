@@ -3,8 +3,25 @@
 //! These are pure functions that produce [`RelPath`] values for the
 //! well-known locations inside a plan repo.  They have no dependency on
 //! the store and can be used with any [`Store`] implementation.
+//!
+//! A document's path comes from its kind's layout in the
+//! [kind registry](crate::kind); the builders here are thin wrappers over
+//! [`builtin`](crate::builtin_kinds::builtin). Only the scope paths — `rdm.toml` and a project's directory
+//! and `project.md` — are spelled here, because a project is the scope
+//! documents live in, not a kind.
 
+use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, RUN, TASK, builtin};
 use crate::store::RelPath;
+
+/// The path of the document of `kind` in `layout` that `bindings` names.
+///
+/// # Panics
+///
+/// Panics if the bindings do not make a valid [`RelPath`]: a `.` or `..`
+/// component, a `\\`, or a leading `/`.
+fn document_path(kind: &str, layout: &str, bindings: &[(&str, &str)]) -> RelPath {
+    builtin().path(kind, layout, bindings).expect("valid path")
+}
 
 /// Returns the path to `rdm.toml`.
 pub fn config_path() -> RelPath {
@@ -26,18 +43,19 @@ pub fn project_path(project: &str) -> RelPath {
 ///
 /// The spellings are deliberately identical to
 /// [`ReviewTarget::label`](crate::model::ReviewTarget::label) so the two
-/// surfaces cannot drift into two vocabularies:
+/// surfaces cannot drift into two vocabularies. A path is described by the
+/// kind and layout the [kind registry](crate::builtin_kinds::builtin)
+/// assigns it, as `<kind>/<id>`: `projects/<p>/tasks/<slug>.md` is
+/// `task/<slug>` and `projects/<p>/roadmaps/<r>/<stem>.md` is
+/// `phase/<r>/<stem>`.
 ///
-/// - `projects/<p>/tasks/<slug>.md` → `task/<slug>`
-/// - `projects/<p>/roadmaps/<r>/roadmap.md` → `roadmap/<r>`
-/// - `projects/<p>/roadmaps/<r>/<stem>.md` → `phase/<r>/<stem>`
-/// - `projects/<p>/reviews/<id>.md` → `review/<id>`
-/// - `projects/<p>/runs/<id>.md` → `run/<id>`
-///
-/// Archived variants (`projects/<p>/archive/roadmaps/…`) map to the same
-/// roadmap/phase spellings — an archived roadmap is still that roadmap.
-/// Anything else returns the path unchanged, which is the honest answer for
-/// `rdm.toml` or a file rdm does not own.
+/// Archived roadmaps and phases (`projects/<p>/archive/roadmaps/…`) map to
+/// the same roadmap/phase spellings — an archived roadmap is still that
+/// roadmap. No other kind has an archive layout, so a file under
+/// `projects/<p>/archive/tasks/` (or `plans/`, `reviews/`, `runs/`) is not
+/// one rdm wrote and is described by its path. Anything matching no layout
+/// returns the path unchanged, which is the honest answer for `rdm.toml` or
+/// a file rdm does not own.
 ///
 /// # Panics
 ///
@@ -48,9 +66,11 @@ pub fn project_path(project: &str) -> RelPath {
 /// that [`RelPath`] rejects) — while building the `ChangesetPathOverwritten`,
 /// `ChangesetDeletePathRecreated` and `StaleWrite` error messages, so a panic
 /// here would take out the very commands reporting the problem. It is total
-/// by construction rather than by assertion: it only splits and slices the
-/// input and never routes through an `expect`-ing [`RelPath`] builder, so an
-/// unrecognized shape falls back to the raw path instead of panicking.
+/// by construction rather than by assertion: it only matches the input
+/// against the registry's layouts with
+/// [`KindRegistry::classify`](crate::kind::KindRegistry::classify), which
+/// splits and compares and never builds a [`RelPath`], so an unrecognized
+/// shape falls back to the raw path instead of panicking.
 ///
 /// # Examples
 ///
@@ -67,29 +87,9 @@ pub fn project_path(project: &str) -> RelPath {
 /// ```
 #[must_use]
 pub fn describe_path(path: &str) -> String {
-    let segments: Vec<&str> = path.split('/').collect();
-    // Every recognized shape is `projects/<project>/…`.
-    if segments.len() < 4 || segments[0] != "projects" {
-        return path.to_string();
-    }
-    // Skip an `archive` segment so an archived roadmap keeps its own name.
-    let rest: &[&str] = if segments[2] == "archive" {
-        &segments[3..]
-    } else {
-        &segments[2..]
-    };
-    let described = match rest {
-        ["tasks", file] => file.strip_suffix(".md").map(|s| format!("task/{s}")),
-        ["plans", file] => file.strip_suffix(".md").map(|s| format!("plan/{s}")),
-        ["reviews", file] => file.strip_suffix(".md").map(|s| format!("review/{s}")),
-        ["runs", file] => file.strip_suffix(".md").map(|s| format!("run/{s}")),
-        ["roadmaps", roadmap, "roadmap.md"] => Some(format!("roadmap/{roadmap}")),
-        ["roadmaps", roadmap, file] => file
-            .strip_suffix(".md")
-            .map(|stem| format!("phase/{roadmap}/{stem}")),
-        _ => None,
-    };
-    described.unwrap_or_else(|| path.to_string())
+    builtin()
+        .classify(path)
+        .map_or_else(|| path.to_string(), |at| at.label())
 }
 
 /// Returns the path to a project's `project.md` file.
@@ -97,67 +97,52 @@ pub(crate) fn project_md_path(project: &str) -> RelPath {
     RelPath::new(&format!("projects/{project}/project.md")).expect("valid path")
 }
 
-/// Returns the path to a project's roadmaps directory.
-pub fn roadmaps_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/roadmaps")).expect("valid path")
-}
-
 /// Returns the path to a specific roadmap directory.
 pub fn roadmap_dir(project: &str, roadmap: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/roadmaps/{roadmap}")).expect("valid path")
+    roadmap_path(project, roadmap)
+        .parent()
+        .expect("a roadmap file has a directory")
 }
 
 /// Returns the path to a roadmap's `roadmap.md` file.
 pub fn roadmap_path(project: &str, roadmap: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/roadmaps/{roadmap}/roadmap.md")).expect("valid path")
+    document_path(
+        ROADMAP,
+        ACTIVE,
+        &[("project", project), ("roadmap", roadmap)],
+    )
 }
 
 /// Returns the path to a phase file within a roadmap directory.
 pub fn phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
-    RelPath::new(&format!(
-        "projects/{project}/roadmaps/{roadmap}/{phase_stem}.md"
-    ))
-    .expect("valid path")
-}
-
-/// Returns the path to a project's tasks directory.
-pub fn tasks_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/tasks")).expect("valid path")
+    document_path(
+        PHASE,
+        ACTIVE,
+        &[
+            ("project", project),
+            ("roadmap", roadmap),
+            ("stem", phase_stem),
+        ],
+    )
 }
 
 /// Returns the path to a task file.
 pub fn task_path(project: &str, task_slug: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/tasks/{task_slug}.md")).expect("valid path")
-}
-
-/// Returns the path to a project's implementation-plans directory.
-pub fn plans_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/plans")).expect("valid path")
+    document_path(TASK, ACTIVE, &[("project", project), ("task", task_slug)])
 }
 
 /// Returns the path to an implementation-plan file.
 pub fn plan_path(project: &str, plan_slug: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/plans/{plan_slug}.md")).expect("valid path")
-}
-
-/// Returns the path to a project's reviews directory.
-pub fn reviews_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/reviews")).expect("valid path")
+    document_path(PLAN, ACTIVE, &[("project", project), ("plan", plan_slug)])
 }
 
 /// Returns the path to a review file.
 pub fn review_path(project: &str, review_id: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/reviews/{review_id}.md")).expect("valid path")
-}
-
-/// Returns the path to a project's run-records directory.
-///
-/// # Panics
-///
-/// Panics if `project` contains a `.` or `..` path component or a `\\`, or
-/// starts with `/` — callers pass a resolved project name.
-pub fn runs_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/runs")).expect("valid path")
+    document_path(
+        REVIEW,
+        ACTIVE,
+        &[("project", project), ("review", review_id)],
+    )
 }
 
 /// Returns whether `name` is a single, non-escaping path component — not
@@ -179,33 +164,36 @@ pub(crate) fn is_single_component(name: &str) -> bool {
 /// must be validated first; the public run operations do so and return
 /// [`Error::RunNotFound`](crate::error::Error::RunNotFound) instead.
 pub fn run_path(project: &str, run_id: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/runs/{run_id}.md")).expect("valid path")
-}
-
-/// Returns the path to a project's archived roadmaps directory.
-pub fn archived_roadmaps_dir(project: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/archive/roadmaps")).expect("valid path")
+    document_path(RUN, ACTIVE, &[("project", project), ("run", run_id)])
 }
 
 /// Returns the path to a specific archived roadmap directory.
 pub fn archived_roadmap_dir(project: &str, roadmap: &str) -> RelPath {
-    RelPath::new(&format!("projects/{project}/archive/roadmaps/{roadmap}")).expect("valid path")
+    archived_roadmap_path(project, roadmap)
+        .parent()
+        .expect("a roadmap file has a directory")
 }
 
 /// Returns the path to an archived roadmap's `roadmap.md` file.
 pub fn archived_roadmap_path(project: &str, roadmap: &str) -> RelPath {
-    RelPath::new(&format!(
-        "projects/{project}/archive/roadmaps/{roadmap}/roadmap.md"
-    ))
-    .expect("valid path")
+    document_path(
+        ROADMAP,
+        ARCHIVE,
+        &[("project", project), ("roadmap", roadmap)],
+    )
 }
 
 /// Returns the path to a phase file within an archived roadmap directory.
 pub fn archived_phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
-    RelPath::new(&format!(
-        "projects/{project}/archive/roadmaps/{roadmap}/{phase_stem}.md"
-    ))
-    .expect("valid path")
+    document_path(
+        PHASE,
+        ARCHIVE,
+        &[
+            ("project", project),
+            ("roadmap", roadmap),
+            ("stem", phase_stem),
+        ],
+    )
 }
 
 #[cfg(test)]
@@ -318,13 +306,24 @@ mod tests {
     }
 
     #[test]
-    fn project_md_path_is_correct() {
-        assert_eq!(project_md_path("fbm").as_str(), "projects/fbm/project.md");
+    fn describe_path_describes_files_no_layout_holds_by_their_path() {
+        // Only roadmaps and phases have an archive layout, so a file under
+        // another kind's archive directory is not one rdm wrote.
+        for path in [
+            "projects/rdm/archive/tasks/fix-bug.md",
+            "projects/rdm/archive/plans/impl.md",
+            "projects/rdm/archive/reviews/rv.md",
+            "projects/rdm/archive/runs/r1.md",
+        ] {
+            assert_eq!(describe_path(path), path);
+        }
+        // A layout's `.md` suffix is stripped once.
+        assert_eq!(describe_path("projects/rdm/tasks/x.md.md"), "task/x.md");
     }
 
     #[test]
-    fn roadmaps_dir_is_correct() {
-        assert_eq!(roadmaps_dir("fbm").as_str(), "projects/fbm/roadmaps");
+    fn project_md_path_is_correct() {
+        assert_eq!(project_md_path("fbm").as_str(), "projects/fbm/project.md");
     }
 
     #[test]
@@ -352,21 +351,11 @@ mod tests {
     }
 
     #[test]
-    fn tasks_dir_is_correct() {
-        assert_eq!(tasks_dir("fbm").as_str(), "projects/fbm/tasks");
-    }
-
-    #[test]
     fn task_path_is_correct() {
         assert_eq!(
             task_path("fbm", "fix-barrel-nulls").as_str(),
             "projects/fbm/tasks/fix-barrel-nulls.md"
         );
-    }
-
-    #[test]
-    fn reviews_dir_is_correct() {
-        assert_eq!(reviews_dir("fbm").as_str(), "projects/fbm/reviews");
     }
 
     #[test]
@@ -378,23 +367,10 @@ mod tests {
     }
 
     #[test]
-    fn runs_dir_is_correct() {
-        assert_eq!(runs_dir("fbm").as_str(), "projects/fbm/runs");
-    }
-
-    #[test]
     fn run_path_is_correct() {
         assert_eq!(
             run_path("fbm", "2026-09-24-1530-a1b2").as_str(),
             "projects/fbm/runs/2026-09-24-1530-a1b2.md"
-        );
-    }
-
-    #[test]
-    fn archived_roadmaps_dir_is_correct() {
-        assert_eq!(
-            archived_roadmaps_dir("fbm").as_str(),
-            "projects/fbm/archive/roadmaps"
         );
     }
 

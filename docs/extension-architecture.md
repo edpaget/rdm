@@ -492,6 +492,22 @@ independently revertible. The operator has committed to the whole sequence
    in-place respelling and the archive copy, which stay byte splices. Unknown
    keys nested inside a declared value are still dropped, as in step 1; the
    follow-up task `nested-unknown-frontmatter-keys` records the gap.
+   *The kind registry has landed* (phase 2): `rdm_core::kind` is generic and
+   names no kind; `rdm_core::builtin_kinds` registers roadmap, phase, task,
+   plan, review and run, each with an `active` layout and, for roadmaps and
+   phases, an `archive` layout. Locating, enumerating and classifying a
+   document and resolving a phase number go through the registry, and the
+   per-kind path code is gone. A project is not a kind but the scope every
+   layout binds as `{project}`. A phase's ID is `{roadmap}/{stem}` with the
+   file at `{stem}.md`, and the phase number is a field alias (the
+   frontmatter `phase:` read as a `u32`), not a file-name template, because
+   any `.md` beside `roadmap.md` is a phase and a number lookup matches the
+   frontmatter, not the name. Reference fields (with relation and relative
+   template) and presentation roles are declared but nothing reads them yet:
+   phase 3 resolves bare entries through the relative templates and phase 4
+   extracts edges by relation. A per-kind `view_check`, the typed parse,
+   stands in for a kind's schema so a phase-number lookup still fails on a
+   malformed sibling exactly as before.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
    family at a time without moving them. The clap-derive CLI keeps calling

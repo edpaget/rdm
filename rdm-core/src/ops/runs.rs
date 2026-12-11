@@ -13,11 +13,12 @@
 
 use chrono::{DateTime, Utc};
 
+use crate::builtin_kinds::{ACTIVE, RUN, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 use crate::model_policy::DispatchStep;
-use crate::store::{DirEntryKind, Store};
+use crate::store::Store;
 
 /// Request describing a new run to record.
 #[derive(Debug, Clone)]
@@ -177,15 +178,9 @@ pub fn list_runs(store: &impl Store, project: &str) -> Result<Vec<(String, Docum
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
-    let entries = store.list(&crate::paths::runs_dir(project))?;
     let mut runs = Vec::new();
-    for entry in entries {
-        if entry.kind != DirEntryKind::File {
-            continue;
-        }
-        let Some(id) = entry.name.strip_suffix(".md") else {
-            continue;
-        };
+    for found in builtin().enumerate(store, RUN, Some(ACTIVE), &[("project", project)])? {
+        let id = found.at.id();
         let doc = crate::io::load_run(store, project, id)?;
         runs.push((id.to_string(), doc));
     }

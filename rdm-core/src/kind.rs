@@ -3,12 +3,16 @@
 //! of an identifier, which fields carry its title and status, and which
 //! fields refer to other documents.
 //!
-//! A kind is declared as data, a [`KindSpec`], and registered on a
-//! [`KindRegistry`]. The registry then locates a document of the kind
-//! ([`KindRegistry::path`]), enumerates the documents of the kind in a store
-//! ([`KindRegistry::enumerate`]), tells which kind a path belongs to
-//! ([`KindRegistry::classify`]) and resolves an alias to the identifier it
-//! stands for ([`KindRegistry::resolve_alias`]). Nothing in this module
+//! A kind is declared as data, a [`KindSpec`](crate::kind::KindSpec), and
+//! registered on a [`KindRegistry`](crate::kind::KindRegistry). The registry
+//! then locates a document of the kind
+//! ([`KindRegistry::path`](crate::kind::KindRegistry::path)), enumerates the
+//! documents of the kind in a store
+//! ([`KindRegistry::enumerate`](crate::kind::KindRegistry::enumerate)), tells
+//! which kind a path belongs to
+//! ([`KindRegistry::classify`](crate::kind::KindRegistry::classify)) and
+//! resolves an alias to the identifier it stands for
+//! ([`KindRegistry::resolve_alias`](crate::kind::KindRegistry::resolve_alias)). Nothing in this module
 //! knows any particular kind: registering a new kind with its own layout
 //! makes its documents locatable and enumerable without changing it.
 //!
@@ -739,10 +743,16 @@ impl KindRegistry {
     #[must_use]
     pub fn classify(&self, path: &str) -> Option<Located> {
         let segments: Vec<&str> = path.split('/').collect();
+        self.locate(&segments)
+    }
+
+    /// Where a path made of `segments` sits: the most specific layout they
+    /// match, segment for segment.
+    fn locate(&self, segments: &[&str]) -> Option<Located> {
         let mut best: Option<(usize, &Kind, &'static str, Bindings)> = None;
         for kind in &self.kinds {
             for (layout, template) in &kind.layouts {
-                let Some(bindings) = template.bind(&segments) else {
+                let Some(bindings) = template.bind(segments) else {
                     continue;
                 };
                 let specificity = template.literal_len();
@@ -771,7 +781,8 @@ impl KindRegistry {
     /// Results come layout by layout in declaration order; within a layout,
     /// in the order of the directory entries that name them, compared
     /// segment by segment as whole entry names. A path counts only when
-    /// [`classify`](Self::classify) assigns it to this kind and layout. An
+    /// [`classify`](Self::classify) assigns it to this kind and layout,
+    /// taking a bound value as one segment even when it holds `/`. An
     /// unknown kind or layout, or a missing directory, yields nothing.
     ///
     /// # Errors
@@ -823,11 +834,13 @@ impl KindRegistry {
                 store,
                 &template.segments,
                 RelPath::root(),
+                &mut Vec::new(),
                 bound,
                 &mut candidates,
             )?;
-            for path in candidates {
-                let Some(at) = self.classify(path.as_str()) else {
+            for (path, names) in candidates {
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                let Some(at) = self.locate(&names) else {
                     continue;
                 };
                 if at.kind == found_kind.name() && at.layout == *name {
@@ -928,15 +941,20 @@ impl KindRegistry {
     }
 }
 
-/// Collects into `out` the paths under `dir` that `segments` match, binding
-/// variables `bound` names to their values and listing directories for the
-/// rest. Entries are visited in name order.
+/// Collects into `out` the paths under `dir` that `segments` match, each
+/// with the entry name it gives every template segment, binding variables
+/// `bound` names to their values and listing directories for the rest.
+/// Entries are visited in name order.
+///
+/// A bound value is one name even when it holds `/`, so the names line up
+/// with the template's segments where the joined path would not.
 fn walk(
     store: &impl Store,
     segments: &[Segment],
     dir: RelPath,
+    names: &mut Vec<String>,
     bound: &[(&str, &str)],
-    out: &mut Vec<RelPath>,
+    out: &mut Vec<(RelPath, Vec<String>)>,
 ) -> Result<()> {
     let Some((segment, rest)) = segments.split_first() else {
         return Ok(());
@@ -950,12 +968,13 @@ fn walk(
         let Ok(path) = dir.join(&name) else {
             return Ok(());
         };
+        names.push(name);
         if !last {
-            return walk(store, rest, path, bound, out);
+            walk(store, rest, path, names, bound, out)?;
+        } else if store.exists(&path) {
+            out.push((path, names.clone()));
         }
-        if store.exists(&path) {
-            out.push(path);
-        }
+        names.pop();
         return Ok(());
     }
     let mut entries = store.list(&dir)?;
@@ -972,11 +991,13 @@ fn walk(
         let Ok(path) = dir.join(&entry.name) else {
             continue;
         };
+        names.push(entry.name);
         if last {
-            out.push(path);
+            out.push((path, names.clone()));
         } else {
-            walk(store, rest, path, bound, out)?;
+            walk(store, rest, path, names, bound, out)?;
         }
+        names.pop();
     }
     Ok(())
 }
@@ -1382,6 +1403,39 @@ mod tests {
                 .enumerate(&store, "widget", None, &[("project", "none")])
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_bound_value_holding_a_slash_is_one_segment() {
+        let shelf_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/shelf.md",
+        }];
+        let item_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{item}.md",
+        }];
+        let registry = registry_with(&[
+            spec("shelf", "{shelf}", shelf_layouts),
+            spec("item", "{shelf}/{item}", item_layouts),
+        ]);
+        let mut store = MemoryStore::new();
+        for path in [
+            "projects/a/b/shelves/top/shelf.md",
+            "projects/a/b/shelves/top/bolt.md",
+        ] {
+            put(&mut store, path, "---\n---\n");
+        }
+        let bound = [("project", "a/b"), ("shelf", "top")];
+        let items = registry.enumerate(&store, "item", None, &bound).unwrap();
+        assert_eq!(ids(&items), ["top/bolt"]);
+        assert_eq!(items[0].at.var("project"), Some("a/b"));
+        assert_eq!(
+            ids(&registry
+                .enumerate(&store, "shelf", None, &[("project", "a/b")])
+                .unwrap()),
+            ["top"]
         );
     }
 

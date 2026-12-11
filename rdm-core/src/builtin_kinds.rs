@@ -2,10 +2,11 @@
 //! [kind registry](crate::kind).
 //!
 //! Each kind of plan document — roadmap, phase, task, plan, review and run —
-//! is declared here as a [`KindSpec`]: where its files live (an `active`
+//! is declared here as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
 //! layout, and for roadmaps and their phases an `archive` layout too), its
 //! ID, the phase-number alias, its presentation roles and its reference
-//! fields. [`builtin`] is the registry holding all six.
+//! fields. [`builtin`](crate::builtin_kinds::builtin) is the registry holding
+//! all six.
 //!
 //! A project is not a kind: it is the scope every layout binds as
 //! `{project}`, and `project.md` and `rdm.toml` stay where

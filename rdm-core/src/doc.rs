@@ -299,31 +299,20 @@ mod tests {
         }
     }
 
-    /// The kind of plan document stored at `path`.
+    /// The kind of plan document stored at `path`, as the kind registry
+    /// classifies it: a project's `project.md` is the scope, not a kind.
     fn kind_of(path: &str) -> String {
-        let archived = if path.contains("/archive/") {
-            "archived "
-        } else {
-            ""
+        if path == crate::paths::project_md_path("p").as_str() {
+            return "project".to_string();
+        }
+        let Some(at) = crate::builtin_kinds::builtin().classify(path) else {
+            return "other".to_string();
         };
-        let kind = if path.ends_with("/project.md") {
-            "project"
-        } else if path.ends_with("/roadmap.md") {
-            "roadmap"
-        } else if path.contains("/roadmaps/") {
-            "phase"
-        } else if path.contains("/tasks/") {
-            "task"
-        } else if path.contains("/plans/") {
-            "plan"
-        } else if path.contains("/reviews/") {
-            "review"
-        } else if path.contains("/runs/") {
-            "run"
+        if at.layout() == crate::builtin_kinds::ARCHIVE {
+            format!("archived {}", at.kind())
         } else {
-            "other"
-        };
-        format!("{archived}{kind}")
+            at.kind().to_string()
+        }
     }
 
     #[test]

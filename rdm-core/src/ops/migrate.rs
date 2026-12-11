@@ -26,11 +26,12 @@ use std::ops::Range;
 
 use semver::Version;
 
+use crate::builtin_kinds::{PLAN, REVIEW, ROADMAP, builtin};
 use crate::document::Document;
 use crate::error::Result;
 use crate::frontmatter::{ReferenceScalar, ReferenceStyle, Sharing};
 use crate::model::{Plan, Review, ReviewTarget, Roadmap};
-use crate::store::{DirEntryKind, RelPath, Store};
+use crate::store::{RelPath, Store};
 
 /// The kind of document a [`MigratedDocument`] is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,31 +167,17 @@ pub fn plan_link_migration(store: &impl Store) -> Result<LinkMigration> {
     let mut skipped = Vec::new();
     for project in crate::ops::project::list_projects(store)? {
         let mut found = Vec::new();
-        for slug in dirs(store, &crate::paths::roadmaps_dir(&project))? {
-            let path = crate::paths::roadmap_path(&project, &slug);
-            if store.exists(&path) {
-                found.push((path, MigratedKind::Roadmap, slug));
+        for (kind_name, migrated) in [
+            (ROADMAP, MigratedKind::Roadmap),
+            (PLAN, MigratedKind::Plan),
+            (REVIEW, MigratedKind::Review),
+        ] {
+            // Every layout of the kind: an archived roadmap after the
+            // active ones.
+            for document in builtin().enumerate(store, kind_name, None, &[("project", &project)])? {
+                let id = document.at.id().to_string();
+                found.push((document.path, migrated, id));
             }
-        }
-        for slug in dirs(store, &crate::paths::archived_roadmaps_dir(&project))? {
-            let path = crate::paths::archived_roadmap_path(&project, &slug);
-            if store.exists(&path) {
-                found.push((path, MigratedKind::Roadmap, slug));
-            }
-        }
-        for slug in markdown_files(store, &crate::paths::plans_dir(&project))? {
-            found.push((
-                crate::paths::plan_path(&project, &slug),
-                MigratedKind::Plan,
-                slug,
-            ));
-        }
-        for id in markdown_files(store, &crate::paths::reviews_dir(&project))? {
-            found.push((
-                crate::paths::review_path(&project, &id),
-                MigratedKind::Review,
-                id,
-            ));
         }
         for (path, kind, id) in found {
             let content = store.read(&path)?;
@@ -263,32 +250,6 @@ pub fn migrate_links(store: &mut impl Store) -> Result<LinkMigration> {
         store.write(&doc.path, text.clone())?;
     }
     Ok(migration)
-}
-
-/// The names of the subdirectories of `dir`, sorted; none when it does not
-/// exist.
-fn dirs(store: &impl Store, dir: &RelPath) -> Result<Vec<String>> {
-    entries(store, dir, DirEntryKind::Dir)
-}
-
-/// The stems of the `.md` files in `dir`, sorted; none when it does not
-/// exist.
-fn markdown_files(store: &impl Store, dir: &RelPath) -> Result<Vec<String>> {
-    Ok(entries(store, dir, DirEntryKind::File)?
-        .into_iter()
-        .filter_map(|name| name.strip_suffix(".md").map(str::to_string))
-        .collect())
-}
-
-fn entries(store: &impl Store, dir: &RelPath, kind: DirEntryKind) -> Result<Vec<String>> {
-    let mut names: Vec<String> = store
-        .list(dir)?
-        .into_iter()
-        .filter(|entry| entry.kind == kind)
-        .map(|entry| entry.name)
-        .collect();
-    names.sort();
-    Ok(names)
 }
 
 /// What respelling one document comes to.

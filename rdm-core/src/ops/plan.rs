@@ -2,12 +2,13 @@
 
 use chrono::Local;
 
+use crate::builtin_kinds::{ACTIVE, PLAN, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::link::ItemRef;
 use crate::model::{Plan, PlanStatus};
 use crate::ops::update::{BodyUpdate, TitleUpdate};
-use crate::store::{DirEntryKind, Store};
+use crate::store::Store;
 
 /// Request describing a new implementation plan to create.
 ///
@@ -191,18 +192,9 @@ pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
-    let dir = crate::paths::plans_dir(project);
-    let entries = store.list(&dir)?;
-
     let mut plans: Vec<(String, Document<Plan>)> = Vec::new();
-    for entry in entries {
-        if entry.kind != DirEntryKind::File {
-            continue;
-        }
-        if !entry.name.ends_with(".md") {
-            continue;
-        }
-        let slug = entry.name.trim_end_matches(".md").to_string();
+    for found in builtin().enumerate(store, PLAN, Some(ACTIVE), &[("project", project)])? {
+        let slug = found.at.id().to_string();
         let doc = crate::io::load_plan(store, project, &slug)?;
         plans.push((slug, doc));
     }

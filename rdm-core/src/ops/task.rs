@@ -2,12 +2,13 @@
 
 use chrono::Local;
 
+use crate::builtin_kinds::{ACTIVE, TASK, builtin};
 use crate::document::{DeclaredKeys, Document};
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus, TaskStatusFilter};
 use crate::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
 use crate::ops::update::{BodyUpdate, GateOverrideUpdate, ReasonUpdate, TagsUpdate, TitleUpdate};
-use crate::store::{DirEntryKind, Store};
+use crate::store::Store;
 
 /// Criteria for filtering a list of tasks.
 ///
@@ -175,18 +176,9 @@ pub fn list_tasks(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
-    let dir = crate::paths::tasks_dir(project);
-    let entries = store.list(&dir)?;
-
     let mut tasks: Vec<(String, Document<Task>)> = Vec::new();
-    for entry in entries {
-        if entry.kind != DirEntryKind::File {
-            continue;
-        }
-        if !entry.name.ends_with(".md") {
-            continue;
-        }
-        let slug = entry.name.trim_end_matches(".md").to_string();
+    for found in builtin().enumerate(store, TASK, Some(ACTIVE), &[("project", project)])? {
+        let slug = found.at.id().to_string();
         let doc = crate::io::load_task(store, project, &slug)?;
         tasks.push((slug, doc));
     }

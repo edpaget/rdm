@@ -2,6 +2,7 @@
 
 use chrono::Local;
 
+use crate::builtin_kinds::{ACTIVE, PHASE, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus};
@@ -10,7 +11,7 @@ use crate::ops::update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate,
     TitleUpdate,
 };
-use crate::store::{DirEntryKind, Store};
+use crate::store::Store;
 
 /// Lists all phases in a roadmap, sorted by phase number.
 ///
@@ -32,18 +33,14 @@ pub fn list_phases(
         return Err(Error::RoadmapNotFound(roadmap.to_string()));
     }
 
-    let dir = crate::paths::roadmap_dir(project, roadmap);
-    let entries = store.list(&dir)?;
-
     let mut phases: Vec<(String, Document<Phase>)> = Vec::new();
-    for entry in entries {
-        if entry.kind != DirEntryKind::File {
-            continue;
-        }
-        if entry.name == "roadmap.md" || !entry.name.ends_with(".md") {
-            continue;
-        }
-        let stem = entry.name.trim_end_matches(".md").to_string();
+    for found in builtin().enumerate(
+        store,
+        PHASE,
+        Some(ACTIVE),
+        &[("project", project), ("roadmap", roadmap)],
+    )? {
+        let stem = found.at.var("stem").unwrap_or_default().to_string();
         let doc = crate::io::load_phase(store, project, roadmap, &stem)?;
         phases.push((stem, doc));
     }
@@ -892,16 +889,26 @@ pub fn resolve_phase_stem(
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    if let Ok(num) = identifier.parse::<u32>() {
-        let phases = list_phases(store, project, roadmap)?;
-        for (stem, doc) in phases {
-            if doc.frontmatter.phase == num {
-                return Ok(stem);
-            }
-        }
-        return Err(Error::PhaseNotFound(identifier.to_string()));
+    let aliased = builtin()
+        .kind(PHASE)
+        .and_then(|kind| kind.alias_for("stem", identifier))
+        .is_some();
+    if !aliased {
+        return Ok(identifier.to_string());
     }
-    Ok(identifier.to_string())
+    if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    }
+    builtin()
+        .resolve_alias(
+            store,
+            PHASE,
+            ACTIVE,
+            &[("project", project), ("roadmap", roadmap)],
+            "stem",
+            identifier,
+        )?
+        .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
 }
 
 #[cfg(test)]
