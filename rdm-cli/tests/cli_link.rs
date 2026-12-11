@@ -1669,3 +1669,296 @@ fn review_and_run_links_resolve_and_check_as_documents() {
         .collect();
     assert_eq!(dangling, vec!["review/nope", "run/nope"]);
 }
+
+// --- Pin: backlink and link-listing output before the edge table ---
+
+/// The run record [`edge_corpus_repo`] writes by hand.
+const EDGE_RUN_ID: &str = "2026-01-01-0000-abcd";
+
+/// A plan repo holding every reference source the edge table reads, and
+/// several it must not turn into backlinks:
+///
+/// - roadmap `auth` (body links `rdm:task/t`) with phases `phase-1-design`
+///   (links `rdm:task/t` twice and `rdm:phase/auth/2`) and `phase-2-build`
+///   (links `rdm:phase/auth/1`);
+/// - roadmap `infra`, whose `dependencies` names `auth`;
+/// - task `t` (links `rdm:phase/auth/phase-1-design` and the malformed
+///   `rdm:phase/auth`), and task `u`, carrying an undeclared top-level
+///   `see_also: rdm:phase/auth/1` and a nested `extra: {refs: [rdm:task/t]}`;
+/// - plan `q` (implements `task/t`) and plan `p` (implements `phase/auth/1`,
+///   supersedes `q`, body links `rdm:task/t`);
+/// - a review on `task/t` whose summary links `rdm:phase/auth/1`, comment 1
+///   links `rdm:phase/auth/phase-1-design` and comment 2 links `rdm:task/t`;
+/// - a run record whose body links `rdm:task/t`.
+///
+/// Returns the repo and the review's id.
+fn edge_corpus_repo() -> (TempDir, String) {
+    let plan = init_plan_repo();
+    let p = plan.path();
+    let ok = |args: &[&str]| {
+        rdm_in(p, args).assert().success();
+    };
+    ok(&[
+        "roadmap",
+        "create",
+        "auth",
+        "--title",
+        "Auth",
+        "--body",
+        "Needs [t](rdm:task/t).",
+        "--no-edit",
+    ]);
+    for (number, slug, body) in [
+        (
+            "1",
+            "design",
+            "Do [t](rdm:task/t), then [t again](rdm:task/t), before [build](rdm:phase/auth/2).",
+        ),
+        ("2", "build", "After [design](rdm:phase/auth/1)."),
+    ] {
+        ok(&[
+            "phase",
+            "create",
+            slug,
+            "--title",
+            slug,
+            "--number",
+            number,
+            "--body",
+            body,
+            "--no-edit",
+            "--roadmap",
+            "auth",
+        ]);
+    }
+    ok(&[
+        "roadmap",
+        "create",
+        "infra",
+        "--title",
+        "Infra",
+        "--body",
+        "Infra.",
+        "--no-edit",
+    ]);
+    ok(&["roadmap", "depend", "infra", "--on", "auth"]);
+    create_task(
+        p,
+        "t",
+        "T",
+        "See [design](rdm:phase/auth/phase-1-design) and [bad](rdm:phase/auth).",
+    );
+    create_task(p, "u", "U", "No links.");
+    let task_u = p.join("projects/demo/tasks/u.md");
+    let text = std::fs::read_to_string(&task_u).unwrap();
+    let text = text.replacen(
+        "\n---\n",
+        "\nsee_also: rdm:phase/auth/1\nextra:\n  refs:\n  - rdm:task/t\n---\n",
+        1,
+    );
+    std::fs::write(&task_u, text).unwrap();
+    ok(&[
+        "plan",
+        "create",
+        "q",
+        "--title",
+        "Q",
+        "--implements",
+        "task/t",
+        "--body",
+        "Older.",
+        "--no-edit",
+    ]);
+    ok(&[
+        "plan",
+        "create",
+        "p",
+        "--title",
+        "P",
+        "--implements",
+        "phase/auth/1",
+        "--supersedes",
+        "plan/q",
+        "--body",
+        "Covers [t](rdm:task/t).",
+        "--no-edit",
+    ]);
+    let started = rdm_in(
+        p,
+        &[
+            "review",
+            "start",
+            "--on",
+            "task/t",
+            "--author",
+            "tester",
+            "--body",
+            "Summary: [design](rdm:phase/auth/1).",
+            "--no-edit",
+            "--format",
+            "json",
+        ],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .stdout
+    .clone();
+    let started: Value = serde_json::from_slice(&started).unwrap();
+    let review = started["id"].as_str().unwrap().to_string();
+    for body in [
+        "First: [design](rdm:phase/auth/phase-1-design).",
+        "Second: [t](rdm:task/t).",
+    ] {
+        ok(&["review", "comment", &review, "--body", body, "--no-edit"]);
+    }
+    let runs = p.join("projects/demo/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(
+        runs.join(format!("{EDGE_RUN_ID}.md")),
+        format!("---\nid: {EDGE_RUN_ID}\n---\nFor [t](rdm:task/t).\n"),
+    )
+    .unwrap();
+    (plan, review)
+}
+
+/// `rdm <args>`'s stdout against `plan`, asserting success.
+fn stdout_of(plan: &Path, args: &[&str]) -> String {
+    let out = rdm_in(plan, args)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn backlinks_list_every_referring_document_as_before() {
+    use serde_json::json;
+    let (plan, review) = edge_corpus_repo();
+    let p = plan.path();
+
+    let design = json!([
+        {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+         "range_start": 6, "range_end": 32},
+        {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+        {"kind": "plan", "slug": "p", "field": "implements"},
+        {"kind": "review", "id": review, "comment": null,
+         "range_start": 9, "range_end": 35},
+        {"kind": "review", "id": review, "comment": 1,
+         "range_start": 7, "range_end": 46},
+    ]);
+    let design_text = format!(
+        "phase/auth/phase-1-design: 5 backlink(s)\n  phase/auth/phase-2-build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
+    );
+    let cases = [
+        ("phase/auth/1", design.clone(), design_text.clone()),
+        ("phase/auth/phase-1-design", design, design_text),
+        (
+            "phase/auth/2",
+            json!([
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                 "range_start": 55, "range_end": 80},
+            ]),
+            "phase/auth/phase-2-build: 1 backlink(s)\n  phase/auth/phase-1-design\n".to_string(),
+        ),
+        (
+            "task/t",
+            json!([
+                {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                 "range_start": 3, "range_end": 18},
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                 "range_start": 25, "range_end": 46},
+                {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
+                {"kind": "plan", "slug": "q", "field": "implements"},
+                {"kind": "review", "id": review, "comment": 2,
+                 "range_start": 8, "range_end": 23},
+            ]),
+            format!(
+                "task/t: 6 backlink(s)\n  roadmap/auth\n  phase/auth/phase-1-design\n  phase/auth/phase-1-design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n"
+            ),
+        ),
+        (
+            "plan/q",
+            json!([]),
+            "plan/q: no backlinks found.\n".to_string(),
+        ),
+        (
+            "roadmap/auth",
+            json!([]),
+            "roadmap/auth: no backlinks found.\n".to_string(),
+        ),
+    ];
+    for (target, json, text) in cases {
+        assert_eq!(
+            json_stdout(&mut rdm_in(p, &["backlinks", target, "--format", "json"])),
+            json,
+            "{target}"
+        );
+        assert_eq!(stdout_of(p, &["backlinks", target]), text, "{target}");
+    }
+}
+
+#[test]
+fn list_reports_each_documents_outgoing_links_as_before() {
+    use serde_json::json;
+    let (plan, _review) = edge_corpus_repo();
+    let p = plan.path();
+    let item =
+        |uri: &str, path: &str| json!({"uri": uri, "kind": "item", "path": path, "exists": true});
+    let to_t = || item("rdm:task/t", "projects/demo/tasks/t.md");
+    let t_line = "  rdm:task/t -> projects/demo/tasks/t.md (exists)\n";
+    let cases = [
+        (
+            "roadmap/auth",
+            json!([to_t()]),
+            format!("roadmap/auth: 1 outgoing link(s)\n{t_line}"),
+        ),
+        (
+            "phase/auth/1",
+            json!([
+                to_t(),
+                to_t(),
+                item("rdm:phase/auth/2", "projects/demo/roadmaps/auth/phase-2-build.md"),
+            ]),
+            format!(
+                "phase/auth/phase-1-design: 3 outgoing link(s)\n{t_line}{t_line}  rdm:phase/auth/2 -> projects/demo/roadmaps/auth/phase-2-build.md (exists)\n"
+            ),
+        ),
+        (
+            "task/t",
+            json!([item(
+                "rdm:phase/auth/phase-1-design",
+                "projects/demo/roadmaps/auth/phase-1-design.md"
+            )]),
+            "task/t: 1 outgoing link(s)\n  rdm:phase/auth/phase-1-design -> projects/demo/roadmaps/auth/phase-1-design.md (exists)\n".to_string(),
+        ),
+        (
+            "task/u",
+            json!([]),
+            "task/u: no outgoing links.\n".to_string(),
+        ),
+        (
+            "plan/p",
+            json!([to_t()]),
+            format!("plan/p: 1 outgoing link(s)\n{t_line}"),
+        ),
+    ];
+    for (target, json, text) in cases {
+        assert_eq!(
+            json_stdout(&mut rdm_in(
+                p,
+                &["link", "list", "--on", target, "--format", "json"]
+            )),
+            json,
+            "{target}"
+        );
+        assert_eq!(
+            stdout_of(p, &["link", "list", "--on", target]),
+            text,
+            "{target}"
+        );
+    }
+}

@@ -5879,3 +5879,114 @@ fn a_change_target_is_stored_and_matched_as_before() {
         })
     );
 }
+
+// --- Pin: backlinks through plans and to code, before the edge table ---
+
+/// Item backlinks through a plan, and commit and path backlinks over body
+/// links, review-comment links and change-review fields — while an
+/// undeclared frontmatter `rdm:src@…` or `rdm:src/…` value is never one.
+#[test]
+fn backlinks_through_plans_and_to_code_are_reported_as_before() {
+    use serde_json::json;
+    let src = init_source_repo();
+    let plan = init_plan_repo(src.path());
+    let (p, s) = (plan.path(), src.path());
+    let topic = git_out(s, &["rev-parse", "topic"]);
+    let main = git_out(s, &["rev-parse", "main"]);
+    let id = fixture_change_review(s, p);
+    let out = review_comment(
+        p,
+        s,
+        &id,
+        &["--body", &format!("Head: [h](rdm:src@{topic}).")],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (ok, _, stderr) = run_rdm(
+        p,
+        s,
+        &[
+            "phase",
+            "update",
+            "1",
+            "--status",
+            "done",
+            "--commit",
+            &topic,
+            "--body",
+            "Code: [lib](rdm:src/src/lib.rs).",
+            "--no-edit",
+            "--roadmap",
+            "auth",
+        ],
+    );
+    assert!(ok, "{stderr}");
+    create_task_with_body(
+        p,
+        s,
+        "pinned",
+        &format!("Range: [r](rdm:src/src/lib.rs@{main}#L2-L4), commit: [c](rdm:src@{topic})."),
+    );
+    create_task_with_body(p, s, "undeclared", "No links.");
+    let path = p.join("projects/demo/tasks/undeclared.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replacen(
+            "\n---\n",
+            &format!("\nsee_also: rdm:src@{topic}\ncode: rdm:src/src/lib.rs\n---\n"),
+            1,
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(
+        rdm_json(p, s, &["backlinks", "phase/auth/phase-1-design"]),
+        json!([
+            {"kind": "plan", "slug": "design-plan", "field": "implements"},
+            {"kind": "review", "id": id, "comment": null, "field": "implements",
+             "via": "rdm:plan/design-plan"},
+        ])
+    );
+    assert_eq!(
+        rdm_json(p, s, &["backlinks", "plan/design-plan"]),
+        json!([
+            {"kind": "review", "id": id, "comment": null, "field": "implements"},
+        ])
+    );
+    let at_topic = format!("rdm:src@{topic}");
+    assert_eq!(
+        rdm_json(p, s, &["backlinks", &format!("src@{topic}")]),
+        json!([
+            {"kind": "task", "slug": "pinned", "found_in": "body",
+             "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
+             "level": "commit", "unverified": false},
+            {"kind": "review", "id": id, "comment": null, "found_in": "field",
+             "field": "head", "link": at_topic, "rev": topic, "level": "commit",
+             "unverified": false},
+            {"kind": "review", "id": id, "comment": 1, "found_in": "body",
+             "range_start": 6, "range_end": 59, "link": at_topic, "rev": topic,
+             "level": "commit", "unverified": false},
+            {"kind": "review", "id": id, "comment": 1, "found_in": "anchor",
+             "link": at_topic, "rev": topic, "level": "commit",
+             "reason": "whole-document", "unverified": false},
+        ])
+    );
+    let on_path = json!([
+        {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+         "found_in": "body", "range_start": 6, "range_end": 31,
+         "link": format!("rdm:src/src/lib.rs@{topic}"), "path": "src/lib.rs",
+         "rev": topic, "level": "file", "unverified": false},
+        {"kind": "task", "slug": "pinned", "found_in": "body",
+         "range_start": 7, "range_end": 77,
+         "link": format!("rdm:src/src/lib.rs@{main}#L2-L4"), "path": "src/lib.rs",
+         "rev": main, "lines": {"start": 2, "end": 4}, "level": "range",
+         "unverified": false},
+    ]);
+    for target in ["src/src/lib.rs", "src/src/lib.rs#L3"] {
+        assert_eq!(rdm_json(p, s, &["backlinks", target]), on_path, "{target}");
+    }
+}

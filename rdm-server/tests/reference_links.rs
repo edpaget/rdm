@@ -360,3 +360,257 @@ async fn a_review_link_renders_as_an_item_link() {
         r#"<span class="rdm-link-broken" title="target not found: review/nope">"#
     );
 }
+
+// --- Pin: backlink views render as they did before the edge table ---
+
+/// A plan repo shaped like `rdm-cli`'s `edge_corpus_repo`: roadmap `auth`
+/// (body links `rdm:task/t`) with phases `phase-1-design` (links
+/// `rdm:task/t` twice and `rdm:phase/auth/2`) and `phase-2-build` (links
+/// `rdm:phase/auth/1`); roadmap `infra` depending on `auth`; task `t`
+/// (links `rdm:phase/auth/phase-1-design` and the malformed
+/// `rdm:phase/auth`); task `u` with undeclared `see_also`/`extra` links;
+/// plans `q` (implements `task/t`) and `p` (implements `phase/auth/1`,
+/// supersedes `q`, links `rdm:task/t`); a review on `task/t` whose summary
+/// links `rdm:phase/auth/1` and whose comments 1 and 2 link
+/// `rdm:phase/auth/phase-1-design` and `rdm:task/t`; and a run record
+/// linking `rdm:task/t`. Returns the repo and the review id.
+fn seed_edge_corpus() -> (TempDir, String) {
+    use rdm_core::ops;
+    let dir = TempDir::new().unwrap();
+    let mut store = FsStore::new(dir.path());
+    ops::init::init(&mut store).unwrap();
+    ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    for (slug, body) in [("auth", "Needs [t](rdm:task/t)."), ("infra", "Infra.")] {
+        ops::roadmap::create_roadmap(
+            &mut store,
+            ops::roadmap::CreateRoadmap {
+                project: "demo",
+                slug,
+                title: slug,
+                body: Some(body),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for (number, slug, body) in [
+        (
+            1,
+            "design",
+            "Do [t](rdm:task/t), then [t again](rdm:task/t), before [build](rdm:phase/auth/2).",
+        ),
+        (2, "build", "After [design](rdm:phase/auth/1)."),
+    ] {
+        ops::phase::create_phase(
+            &mut store,
+            ops::phase::CreatePhase {
+                project: "demo",
+                roadmap: "auth",
+                slug,
+                title: slug,
+                number: Some(number),
+                body: Some(body),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    ops::roadmap::add_dependency(&mut store, "demo", "infra", "auth").unwrap();
+    for (slug, body) in [
+        (
+            "t",
+            "See [design](rdm:phase/auth/phase-1-design) and [bad](rdm:phase/auth).",
+        ),
+        ("u", "No links."),
+    ] {
+        ops::task::create_task(
+            &mut store,
+            ops::task::CreateTask {
+                project: "demo",
+                slug,
+                title: slug,
+                priority: rdm_core::model::Priority::Medium,
+                tags: None,
+                body: Some(body),
+            },
+        )
+        .unwrap();
+    }
+    for (slug, implements, supersedes, body) in [
+        ("q", "task/t", None, "Older."),
+        (
+            "p",
+            "phase/auth/1",
+            Some("plan/q"),
+            "Covers [t](rdm:task/t).",
+        ),
+    ] {
+        ops::plan::create_plan(
+            &mut store,
+            ops::plan::CreatePlan {
+                project: "demo",
+                slug,
+                title: slug,
+                implements: implements.parse().unwrap(),
+                supersedes: supersedes.map(|s| s.parse().unwrap()),
+                body: Some(body),
+            },
+        )
+        .unwrap();
+    }
+    let review = ops::reviews::create_review(
+        &mut store,
+        ops::reviews::CreateReview {
+            project: "demo",
+            author: "tester",
+            target: "task/t".parse().unwrap(),
+            body: Some("Summary: [design](rdm:phase/auth/1)."),
+            implements: None,
+            change_branch: None,
+            follows: None,
+        },
+    )
+    .unwrap();
+    let id = review.frontmatter.id;
+    for body in [
+        "First: [design](rdm:phase/auth/phase-1-design).",
+        "Second: [t](rdm:task/t).",
+    ] {
+        ops::reviews::add_comment(
+            &mut store,
+            ops::reviews::AddComment {
+                project: "demo",
+                review_id: &id,
+                body,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    store.commit().unwrap();
+    let task_u = dir.path().join("projects/demo/tasks/u.md");
+    let text = std::fs::read_to_string(&task_u).unwrap();
+    std::fs::write(
+        &task_u,
+        text.replacen(
+            "\n---\n",
+            "\nsee_also: rdm:phase/auth/1\nextra:\n  refs:\n  - rdm:task/t\n---\n",
+            1,
+        ),
+    )
+    .unwrap();
+    let runs = dir.path().join("projects/demo/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(
+        runs.join("2026-01-01-0000-abcd.md"),
+        "---\nid: 2026-01-01-0000-abcd\n---\nFor [t](rdm:task/t).\n",
+    )
+    .unwrap();
+    (dir, id)
+}
+
+/// The `<li>` items of `html`'s "Referenced by" section, in order.
+fn referenced_by_items(html: &str) -> Vec<&str> {
+    let Some(start) = html.find(r#"<section id="referenced-by""#) else {
+        return Vec::new();
+    };
+    let section = &html[start..];
+    let section = &section[..section.find("</section>").unwrap()];
+    section
+        .split("<li>")
+        .skip(1)
+        .map(|item| &item[..item.find("</li>").unwrap()])
+        .collect()
+}
+
+#[tokio::test]
+async fn backlinks_embed_and_referenced_by_render_as_before() {
+    use serde_json::json;
+    let (dir, id) = seed_edge_corpus();
+    let badge = |kind: &str, href: &str, title: &str| {
+        format!(
+            r#"<span class="badge badge-referenced-by-kind">{kind}</span> <a href="{href}">{title}</a>"#
+        )
+    };
+    let review_hash = format!("/projects/demo/tasks/t#review-{id}");
+    let comment = |n: u32| format!("/projects/demo/tasks/t#comment-{id}-c{n}");
+    let cases = [
+        (
+            "/projects/demo/roadmaps/auth",
+            json!([]),
+            Value::Null,
+            Vec::new(),
+        ),
+        (
+            "/projects/demo/roadmaps/auth/phases/phase-1-design",
+            json!([
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+                 "range_start": 6, "range_end": 32},
+                {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
+                {"kind": "plan", "slug": "p", "field": "implements"},
+                {"kind": "review", "id": id, "comment": null,
+                 "range_start": 9, "range_end": 35},
+                {"kind": "review", "id": id, "comment": 1,
+                 "range_start": 7, "range_end": 46},
+            ]),
+            json!([
+                {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
+                {"href": "/projects/demo/tasks/t", "title": "t"},
+                {"href": "/projects/demo", "title": "p"},
+                {"href": review_hash, "title": "Review by tester"},
+                {"href": comment(1), "title": "Review by tester"},
+            ]),
+            vec![
+                badge(
+                    "Phase",
+                    "/projects/demo/roadmaps/auth/phases/phase-2-build",
+                    "Phase 2: build",
+                ),
+                badge("Task", "/projects/demo/tasks/t", "t"),
+                badge("Plan", "/projects/demo", "p"),
+                badge("Review", &review_hash, "Review by tester"),
+                badge("Review", &comment(1), "Review by tester"),
+            ],
+        ),
+        (
+            "/projects/demo/tasks/t",
+            json!([
+                {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                 "range_start": 3, "range_end": 18},
+                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                 "range_start": 25, "range_end": 46},
+                {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
+                {"kind": "plan", "slug": "q", "field": "implements"},
+                {"kind": "review", "id": id, "comment": 2,
+                 "range_start": 8, "range_end": 23},
+            ]),
+            json!([
+                {"href": "/projects/demo/roadmaps/auth", "title": "auth"},
+                {"href": "/projects/demo/roadmaps/auth/phases/phase-1-design", "title": "Phase 1: design"},
+                {"href": "/projects/demo", "title": "p"},
+                {"href": "/projects/demo", "title": "q"},
+                {"href": comment(2), "title": "Review by tester"},
+            ]),
+            vec![
+                badge("Roadmap", "/projects/demo/roadmaps/auth", "auth"),
+                badge(
+                    "Phase",
+                    "/projects/demo/roadmaps/auth/phases/phase-1-design",
+                    "Phase 1: design",
+                ),
+                badge("Plan", "/projects/demo", "p"),
+                badge("Plan", "/projects/demo", "q"),
+                badge("Review", &comment(2), "Review by tester"),
+            ],
+        ),
+    ];
+    for (path, embedded, links, items) in cases {
+        let json: Value =
+            serde_json::from_str(&get(&dir, path, "application/hal+json").await).unwrap();
+        assert_eq!(json["_embedded"]["backlinks"], embedded, "{path}");
+        assert_eq!(json["_links"]["rdm:backlink"], links, "{path}");
+        let html = get(&dir, path, "text/html").await;
+        assert_eq!(referenced_by_items(&html), items, "{path}");
+    }
+}
