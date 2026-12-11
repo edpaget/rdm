@@ -1579,8 +1579,19 @@ Still loads.
         assert_eq!(reread.render().unwrap(), rendered, "{what}");
     }
 
-    #[test]
-    fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
+    /// One frontmatter of every kind rdm stores, each with every field set.
+    struct FullFixtures {
+        project: crate::model::Project,
+        roadmap: crate::model::Roadmap,
+        phase: Phase,
+        task: Task,
+        plan: Plan,
+        review: Review,
+        run: crate::model::Run,
+    }
+
+    /// The fully populated fixture of every kind.
+    fn full_fixtures() -> FullFixtures {
         use crate::model::{
             AnchorState, CommitRepo, Difficulty, Effort, GateOverride, ModelTier, Project, Roadmap,
             Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit, Source,
@@ -1605,7 +1616,6 @@ Still loads.
                 default_branch: Some(s()),
             }),
         };
-        assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
 
         let roadmap = Roadmap {
             project: "p".to_string(),
@@ -1616,11 +1626,6 @@ Still loads.
             priority: Some(Priority::Low),
             tags: Some(vec![s()]),
         };
-        assert_unknown_kept_through_a_rewrite(
-            roadmap,
-            |r| r.priority = Some(Priority::High),
-            "roadmap",
-        );
 
         let phase = Phase {
             phase: 3,
@@ -1637,7 +1642,6 @@ Still loads.
             blocked_reason: Some(s()),
             gate_override: gate(),
         };
-        assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
 
         let task = Task {
             project: "p".to_string(),
@@ -1654,7 +1658,6 @@ Still loads.
             close_reason: Some(s()),
             gate_override: gate(),
         };
-        assert_unknown_kept_through_a_rewrite(task, |t| t.status = TaskStatus::Done, "task");
 
         let plan = Plan {
             project: "p".to_string(),
@@ -1666,7 +1669,6 @@ Still loads.
             created: date,
             updated: date,
         };
-        assert_unknown_kept_through_a_rewrite(plan, |p| p.status = PlanStatus::Approved, "plan");
 
         let review = Review {
             id: "2026-07-01-1430-a1b2".to_string(),
@@ -1704,11 +1706,6 @@ Still loads.
             change_branch: Some(s()),
             follows: Some(s()),
         };
-        assert_unknown_kept_through_a_rewrite(
-            review,
-            |r| r.state = ReviewState::Addressed,
-            "review",
-        );
 
         let run = Run {
             id: "r1".to_string(),
@@ -1736,6 +1733,45 @@ Still loads.
                 }],
             }],
         };
+        FullFixtures {
+            project,
+            roadmap,
+            phase,
+            task,
+            plan,
+            review,
+            run,
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
+        use crate::model::{Run, RunStatus, RunTarget};
+
+        let s = || "s".to_string();
+        let FullFixtures {
+            project,
+            roadmap,
+            phase,
+            task,
+            plan,
+            review,
+            run,
+        } = full_fixtures();
+        assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
+        assert_unknown_kept_through_a_rewrite(
+            roadmap,
+            |r| r.priority = Some(Priority::High),
+            "roadmap",
+        );
+        assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
+        assert_unknown_kept_through_a_rewrite(task, |t| t.status = TaskStatus::Done, "task");
+        assert_unknown_kept_through_a_rewrite(plan, |p| p.status = PlanStatus::Approved, "plan");
+        assert_unknown_kept_through_a_rewrite(
+            review,
+            |r| r.state = ReviewState::Addressed,
+            "review",
+        );
         assert_unknown_kept_through_a_rewrite(
             run.clone(),
             |r| r.status = RunStatus::Closed,
@@ -1750,6 +1786,342 @@ Still loads.
             |r| r.status = RunStatus::Closed,
             "run on a task",
         );
+    }
+
+    // -- what every kind is written as --
+    //
+    // Pinned before documents were read and written through the generic
+    // `Doc`: each text expected here is what rdm wrote before that change.
+
+    /// `full` with the body `Body.\n`, written; when `block` is not empty,
+    /// that text read back with `block` added at the end of its frontmatter
+    /// and written again.
+    fn written_with_block<T>(full: &T, block: &str) -> String
+    where
+        T: Serialize + DeserializeOwned + DeclaredKeys + Clone,
+    {
+        let plain = Document {
+            frontmatter: full.clone(),
+            body: "Body.\n".to_string(),
+            unknown: UnknownKeys::default(),
+        }
+        .render()
+        .unwrap();
+        if block.is_empty() {
+            return plain;
+        }
+        Document::<T>::parse(&with_block(&plain, block))
+            .unwrap()
+            .render()
+            .unwrap()
+    }
+
+    /// The cases of one kind: written as it is, with [`UNKNOWN_BLOCK`], with
+    /// an unknown `|` and `|-` block scalar last, and — when `set_last`
+    /// gives the kind a string as its last value — with a declared `|`,
+    /// `|-` and `|+` block scalar last.
+    fn rendering_cases_of<T>(
+        cases: &mut Vec<(String, String)>,
+        kind: &str,
+        full: &T,
+        set_last: Option<fn(&mut T, String)>,
+    ) where
+        T: Serialize + DeserializeOwned + DeclaredKeys + Clone,
+    {
+        for (case, block) in [
+            ("as it is", ""),
+            ("with the unknown block", UNKNOWN_BLOCK),
+            ("with an unknown | last", "note: |\n  two\n  lines\n"),
+            ("with an unknown |- last", "note: |-\n  two\n  lines\n"),
+        ] {
+            cases.push((format!("{kind} {case}"), written_with_block(full, block)));
+        }
+        let Some(set_last) = set_last else {
+            return;
+        };
+        for (header, value) in [("|", "a\nb\n"), ("|-", "a\nb"), ("|+", "a\nb\n\n")] {
+            let mut full = full.clone();
+            set_last(&mut full, value.to_string());
+            cases.push((
+                format!("{kind} with a declared {header} last"),
+                written_with_block(&full, ""),
+            ));
+        }
+    }
+
+    /// Every case of every kind, named. A plan's last value is a date, so
+    /// it has no declared block scalar case; a phase's and a task's is one
+    /// once their gate override is cleared.
+    fn rendering_cases() -> Vec<(String, String)> {
+        let FullFixtures {
+            project,
+            roadmap,
+            phase,
+            task,
+            plan,
+            review,
+            run,
+        } = full_fixtures();
+        let mut cases = Vec::new();
+        rendering_cases_of(
+            &mut cases,
+            "project",
+            &project,
+            Some(|p, v| p.source.as_mut().unwrap().default_branch = Some(v)),
+        );
+        rendering_cases_of(
+            &mut cases,
+            "roadmap",
+            &roadmap,
+            Some(|r, v| *r.tags.as_mut().unwrap().last_mut().unwrap() = v),
+        );
+        rendering_cases_of(
+            &mut cases,
+            "phase",
+            &phase,
+            Some(|p, v| {
+                p.gate_override = None;
+                p.blocked_reason = Some(v);
+            }),
+        );
+        rendering_cases_of(
+            &mut cases,
+            "task",
+            &task,
+            Some(|t, v| {
+                t.gate_override = None;
+                t.close_reason = Some(v);
+            }),
+        );
+        rendering_cases_of(&mut cases, "plan", &plan, None);
+        rendering_cases_of(
+            &mut cases,
+            "review",
+            &review,
+            Some(|r, v| r.follows = Some(v)),
+        );
+        rendering_cases_of(
+            &mut cases,
+            "run",
+            &run,
+            Some(|r, v| r.units[0].rounds[0].provider = Some(v)),
+        );
+        cases
+    }
+
+    /// What each of [`rendering_cases`] was written as before the generic
+    /// `Doc`, in the same order.
+    const RENDERED: &[(&str, &str)] = &[
+        (
+            "project as it is",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: s\n---\n\nBody.\n",
+        ),
+        (
+            "project with the unknown block",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "project with an unknown | last",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "project with an unknown |- last",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "project with a declared | last",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: |\n    a\n    b\n\n---\n\nBody.\n",
+        ),
+        (
+            "project with a declared |- last",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: |-\n    a\n    b\n---\n\nBody.\n",
+        ),
+        (
+            "project with a declared |+ last",
+            "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: |+\n    a\n    b\n\n\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap as it is",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with the unknown block",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with an unknown | last",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with an unknown |- last",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with a declared | last",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |\n  a\n  b\n\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with a declared |- last",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |-\n  a\n  b\n---\n\nBody.\n",
+        ),
+        (
+            "roadmap with a declared |+ last",
+            "---\nproject: p\nroadmap: r\ntitle: s\nphases:\n- rdm:phase/r/phase-1-a\ndependencies:\n- rdm:roadmap/s\npriority: low\ntags:\n- |+\n  a\n  b\n\n\n---\n\nBody.\n",
+        ),
+        (
+            "phase as it is",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n---\n\nBody.\n",
+        ),
+        (
+            "phase with the unknown block",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "phase with an unknown | last",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "phase with an unknown |- last",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "phase with a declared | last",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |\n  a\n  b\n\n---\n\nBody.\n",
+        ),
+        (
+            "phase with a declared |- last",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |-\n  a\n  b\n---\n\nBody.\n",
+        ),
+        (
+            "phase with a declared |+ last",
+            "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
+        ),
+        (
+            "task as it is",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n---\n\nBody.\n",
+        ),
+        (
+            "task with the unknown block",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "task with an unknown | last",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "task with an unknown |- last",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "task with a declared | last",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |\n  a\n  b\n\n---\n\nBody.\n",
+        ),
+        (
+            "task with a declared |- last",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |-\n  a\n  b\n---\n\nBody.\n",
+        ),
+        (
+            "task with a declared |+ last",
+            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
+        ),
+        (
+            "plan as it is",
+            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\n---\n\nBody.\n",
+        ),
+        (
+            "plan with the unknown block",
+            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "plan with an unknown | last",
+            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "plan with an unknown |- last",
+            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "review as it is",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
+        ),
+        (
+            "review with the unknown block",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "review with an unknown | last",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "review with an unknown |- last",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "review with a declared | last",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |\n  a\n  b\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
+        ),
+        (
+            "review with a declared |- last",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |-\n  a\n  b\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
+        ),
+        (
+            "review with a declared |+ last",
+            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |+\n  a\n  b\n\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
+        ),
+        (
+            "run as it is",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\n---\n\nBody.\n",
+        ),
+        (
+            "run with the unknown block",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
+        ),
+        (
+            "run with an unknown | last",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "run with an unknown |- last",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
+        ),
+        (
+            "run with a declared | last",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |\n      a\n      b\n\n---\n\nBody.\n",
+        ),
+        (
+            "run with a declared |- last",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |-\n      a\n      b\n---\n\nBody.\n",
+        ),
+        (
+            "run with a declared |+ last",
+            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |+\n      a\n      b\n\n\n---\n\nBody.\n",
+        ),
+    ];
+
+    #[test]
+    fn rendering_is_unchanged_for_every_kind_and_every_last_value_shape() {
+        let cases = rendering_cases();
+        assert_eq!(cases.len(), RENDERED.len());
+        for ((name, written), (expected_name, expected)) in cases.iter().zip(RENDERED) {
+            assert_eq!(name, expected_name);
+            assert_eq!(written, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_type_error_before_a_syntax_error_is_reported_as_before() {
+        let content = "---\nproject: p\ntitle: T\nstatus: bogus\npriority: high\n\
+                       created: 2026-03-14\nbroken: [unclosed\n---\n\nBody.\n";
+        let Err(Error::FrontmatterParse(err)) = Document::<Task>::parse(content) else {
+            panic!("expected a FrontmatterParse error");
+        };
+        assert_eq!(
+            err.problem(),
+            "unknown variant `bogus`, expected one of open, in-progress, needs-review, \
+             reviewed, done, blocked, wont-fix"
+        );
+        assert_eq!((err.line(), err.column()), (Some(4), Some(9)));
+        assert_eq!(err.document(), None);
     }
 
     #[test]
