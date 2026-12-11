@@ -18,6 +18,7 @@ use crate::state::AppState;
 use crate::templates::{
     TaskDetailPage, TaskListPage, TaskRow, priority_class, task_status_class, task_status_options,
 };
+use rdm_core::item_ref::ItemRef;
 
 /// Query parameters for filtering the task list.
 #[derive(Debug, Deserialize, Default)]
@@ -217,7 +218,7 @@ pub async fn get_task(
 
     match format {
         ResponseFormat::HalJson => {
-            let target = rdm_core::model::ReviewTarget::Task {
+            let target = ItemRef::Task {
                 slug: task_slug.clone(),
             };
             let body_links = crate::link_render::resolve_body_links(
@@ -264,7 +265,7 @@ pub async fn get_task(
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
-                &rdm_core::model::ReviewTarget::Task {
+                &ItemRef::Task {
                     slug: task_slug.clone(),
                 },
             )
@@ -283,9 +284,9 @@ pub async fn get_task(
                     crate::review_views::draft_panel(
                         &store,
                         &project,
-                        &rdm_core::model::ReviewTarget::Task {
+                        &rdm_core::model::ReviewTarget::Item(ItemRef::Task {
                             slug: task_slug.clone(),
-                        },
+                        }),
                         &[],
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
@@ -531,6 +532,7 @@ pub async fn promote_task(
 mod tests {
     use axum::body::to_bytes;
     use axum::http::Request;
+    use rdm_core::item_ref::ItemRef;
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -1441,9 +1443,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "reviewer",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "bug-fix".to_string(),
-                },
+                }),
                 body: Some("Task review summary."),
                 implements: None,
                 change_branch: None,
@@ -1591,9 +1593,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "reviewer",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "bug-fix".to_string(),
-                },
+                }),
                 body: Some("See [the other task](rdm:task/feature) for context."),
                 implements: None,
                 change_branch: None,
@@ -1647,9 +1649,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "<script>alert(1)</script>",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "bug-fix".to_string(),
-                },
+                }),
                 body: Some("Summary."),
                 implements: None,
                 change_branch: None,

@@ -14,6 +14,7 @@ use crate::error::{error_response, json_rejection_response, validation_error};
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
 use crate::templates::{PhaseDetailPage, phase_status_class, phase_status_options};
+use rdm_core::item_ref::ItemRef;
 
 /// Detail data for a single phase.
 #[derive(Serialize)]
@@ -174,7 +175,7 @@ pub async fn get_phase(
 
     match format {
         ResponseFormat::HalJson => {
-            let target = rdm_core::model::ReviewTarget::Phase {
+            let target = ItemRef::Phase {
                 roadmap: roadmap.clone(),
                 stem: stem.clone(),
             };
@@ -232,7 +233,7 @@ pub async fn get_phase(
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
-                &rdm_core::model::ReviewTarget::Phase {
+                &ItemRef::Phase {
                     roadmap: roadmap.clone(),
                     stem: stem.clone(),
                 },
@@ -256,10 +257,10 @@ pub async fn get_phase(
                     crate::review_views::draft_panel(
                         &store,
                         &project,
-                        &rdm_core::model::ReviewTarget::Phase {
+                        &rdm_core::model::ReviewTarget::Item(ItemRef::Phase {
                             roadmap: roadmap.clone(),
                             stem: stem.clone(),
-                        },
+                        }),
                         &[],
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
@@ -464,6 +465,7 @@ pub async fn update_phase(
 mod tests {
     use axum::body::to_bytes;
     use axum::http::Request;
+    use rdm_core::item_ref::ItemRef;
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -1468,10 +1470,10 @@ mod tests {
         let (_dir, state) = setup();
         let id = author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(
                 Some(tq("Some **bold** text.")),
                 None,
@@ -1514,10 +1516,10 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "Draft-only note.")],
             false,
         );
@@ -1534,10 +1536,10 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(Some(tq("vanished quote text")), None, "About the old text.")],
             true,
         );
@@ -1565,10 +1567,10 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "General note.")],
             true,
         );
@@ -1589,9 +1591,9 @@ mod tests {
         let (_dir, state) = setup();
         let id = author_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[
                 (
                     Some(tq("Some **bold** text.")),
@@ -1623,10 +1625,10 @@ mod tests {
         let (_dir, state) = setup();
         let id = author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "Please fix.")],
             true,
         );
@@ -1691,10 +1693,10 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "Draft-only note.")],
             false,
         );
@@ -1720,10 +1722,10 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "Draft-only note.")],
             false,
         );
@@ -1778,20 +1780,20 @@ mod tests {
         let (_dir, state) = setup();
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(Some(tq("Some **bold** text.")), None, "Tighten this.")],
             true,
         );
         // The viewer's own open draft on the same phase.
         author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[],
             false,
         );
@@ -1816,10 +1818,10 @@ mod tests {
         let (_dir, state) = setup();
         let id = author_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-2-second".to_string(),
-            },
+            }),
             &[(None, None, "Please fix.")],
             true,
         );

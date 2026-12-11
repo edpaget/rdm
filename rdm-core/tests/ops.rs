@@ -2633,9 +2633,9 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
             project: "p",
             slug: "y.md",
             title: "Y",
-            implements: rdm_core::link::ItemRef::Task {
+            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
                 slug: "x.md".to_string(),
-            },
+            }),
             supersedes: None,
             body: None,
         },
@@ -2721,9 +2721,9 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
             project: "p",
             slug: "fix-it-plan",
             title: "Plan",
-            implements: rdm_core::link::ItemRef::Task {
+            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
                 slug: "fix-it".to_string(),
-            },
+            }),
             supersedes: None,
             body: None,
         },
@@ -2734,9 +2734,9 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         rdm_core::ops::CreateReview {
             project: "p",
             author: "ed",
-            target: ReviewTarget::Task {
+            target: ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-it".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7156,10 +7156,10 @@ fn sample_review_doc(id: &str) -> Document<Review> {
         frontmatter: Review {
             id: id.to_string(),
             author: "ed".to_string(),
-            target: ReviewTarget::Phase {
+            target: ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
-            },
+            }),
             state: ReviewState::Submitted,
             verdict: Some(Verdict::RequestChanges),
             created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -7222,6 +7222,7 @@ fn list_reviews_returns_sorted() {
 
 // -- Review operations (ops::reviews) --
 
+use rdm_core::item_ref::ItemRef;
 use rdm_core::ops::reviews::{
     AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewTransition, UpdateComment,
 };
@@ -7264,9 +7265,9 @@ fn add_roadmap_alpha_with_phase(store: &mut MemoryStore) {
 }
 
 fn task_review_target() -> ReviewTarget {
-    ReviewTarget::Task {
+    ReviewTarget::Item(ItemRef::Task {
         slug: "fix-login".to_string(),
-    }
+    })
 }
 
 /// Creates a draft review of the `fix-login` task with a summary body,
@@ -7376,9 +7377,9 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Roadmap {
+            target: ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "ghost".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7395,10 +7396,10 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Phase {
+            target: ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-9-ghost".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7412,9 +7413,9 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Task {
+            target: ReviewTarget::Item(ItemRef::Task {
                 slug: "ghost".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7559,9 +7560,9 @@ fn add_comment_doc_valid_phase_in_roadmap_review() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Roadmap {
+            target: ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7599,9 +7600,9 @@ fn add_comment_doc_out_of_scope_phase_not_in_roadmap() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Roadmap {
+            target: ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7635,10 +7636,10 @@ fn add_comment_doc_rejected_on_phase_review() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Phase {
+            target: ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-1-core".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -7723,9 +7724,9 @@ fn update_comment_body_anchor_doc_while_draft() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Roadmap {
+            target: ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -8115,9 +8116,9 @@ fn update_comment_doc_clear_and_set_validation() {
         CreateReview {
             project: "fbm",
             author: "ed",
-            target: ReviewTarget::Roadmap {
+            target: ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             body: None,
             implements: None,
             change_branch: None,
@@ -8832,30 +8833,30 @@ fn create_review_rejects_implements_on_every_non_change_target() {
             project: "fbm",
             slug: "the-plan",
             title: "The plan",
-            implements: rdm_core::link::ItemRef::Task {
+            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
                 slug: "fix-login".to_string(),
-            },
+            }),
             supersedes: None,
             body: None,
         },
     )
     .unwrap();
-    let existing_plan = rdm_core::link::ItemRef::Plan {
+    let existing_plan = rdm_core::item_ref::ItemRef::Plan {
         slug: "the-plan".to_string(),
     };
 
     for target in [
         task_review_target(),
-        ReviewTarget::Phase {
+        ReviewTarget::Item(ItemRef::Phase {
             roadmap: "alpha".to_string(),
             stem: "phase-1-core".to_string(),
-        },
-        ReviewTarget::Roadmap {
+        }),
+        ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "alpha".to_string(),
-        },
-        ReviewTarget::Plan {
+        }),
+        ReviewTarget::Item(ItemRef::Plan {
             slug: "the-plan".to_string(),
-        },
+        }),
     ] {
         let label = target.label();
         let err = rdm_core::ops::reviews::create_review(
@@ -8865,7 +8866,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
                 author: "ed",
                 target,
                 body: None,
-                implements: Some(existing_plan.clone()),
+                implements: Some(ReviewTarget::from(existing_plan.clone())),
                 change_branch: None,
                 follows: None,
             },
@@ -8885,9 +8886,9 @@ fn create_review_rejects_implements_on_every_non_change_target() {
 // -- Follow-up change reviews (CreateReview::follows) --
 
 fn plan_ref(slug: &str) -> ReviewTarget {
-    ReviewTarget::Plan {
+    ReviewTarget::Item(ItemRef::Plan {
         slug: slug.to_string(),
-    }
+    })
 }
 
 fn change_target(head: char, base: Option<char>) -> ReviewTarget {
@@ -8962,7 +8963,7 @@ fn create_review_records_follows_and_inherits_the_followed_reviews_plan() {
     let review = &doc.frontmatter;
     assert_eq!(review.follows.as_deref(), Some(full.as_str()));
     assert_eq!(review.target, change_target('b', Some('a')));
-    assert_eq!(review.implements, Some(plan_ref("the-plan")));
+    assert_eq!(review.implements.as_ref(), plan_ref("the-plan").item());
     assert_eq!(review.state, ReviewState::Draft);
 
     // What was written is what was returned.
@@ -8987,7 +8988,10 @@ fn create_review_stamps_a_follow_ups_base_from_the_followed_head_whatever_the_ca
 fn create_review_accepts_an_explicit_implements_that_names_the_followed_reviews_plan() {
     let (mut store, full) = store_with_a_full_change_review();
     let doc = start_follow_up(&mut store, &full, None, Some(plan_ref("the-plan"))).unwrap();
-    assert_eq!(doc.frontmatter.implements, Some(plan_ref("the-plan")));
+    assert_eq!(
+        doc.frontmatter.implements.as_ref(),
+        plan_ref("the-plan").item()
+    );
 }
 
 #[test]
@@ -9050,13 +9054,13 @@ fn create_review_refuses_follows_on_every_non_change_target() {
     add_roadmap_alpha_with_phase(&mut store);
     for target in [
         task_review_target(),
-        ReviewTarget::Phase {
+        ReviewTarget::Item(ItemRef::Phase {
             roadmap: "alpha".to_string(),
             stem: "phase-1-core".to_string(),
-        },
-        ReviewTarget::Roadmap {
+        }),
+        ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "alpha".to_string(),
-        },
+        }),
         plan_ref("the-plan"),
     ] {
         let label = target.label();

@@ -35,7 +35,7 @@ are left as written, as evidence.
 - Porting the `Done:` commit-directive machinery. It is retired, and the
   `retire-done-lines` roadmap deletes the leftover code
   (`rdm-core/src/hook.rs`, `rdm hook post-merge|post-commit|done-line`, the
-  Emacs offer). `link::is_reserved_roadmap_slug`, which only exists to keep
+  Emacs offer). `ops::roadmap::is_reserved_roadmap_slug`, which only exists to keep
   `task/<slug>` unambiguous inside a `Done:` line, goes with it.
 
 ## Naming
@@ -508,6 +508,26 @@ independently revertible. The operator has committed to the whole sequence
    extracts edges by relation. A per-kind `view_check`, the typed parse,
    stands in for a kind's schema so a phase-number lookup still fails on a
    malformed sibling exactly as before.
+   *Generic links have landed* (phase 3): `rdm_core::kind::DocRef` is a
+   `<kind>/<id>` pair checked against a registry, and the `rdm:` document
+   link is `Link::Doc(DocRef)`. `link::parse_in` parses over any
+   `KindRegistry`, so every registered kind is linkable as `rdm:<kind>/<id>`
+   (reviews and runs included) and a kind registered after startup is
+   linkable on that registry; `link::parse` is `parse_in` over the builtin
+   registry. The grammar half of `link.rs` names no kind. A registry can
+   reserve a name with a note, and `builtin_kinds` reserves `change` that
+   way, so `rdm:change/<sha>` is refused with the registry's note and no
+   kind can take the name. Domain code that matches on the four plan-item
+   kinds uses `rdm_core::item_ref::ItemRef`, a typed view narrowed from a
+   `DocRef` with `ItemRef::from_doc_ref`. `ReviewTarget` is now
+   `Item(ItemRef) | Change { head, base }`, stored exactly as before; its
+   document half is typed because reviews still target only those four
+   kinds, and a review on an arbitrary kind waits for the extension host.
+   Resolving a `DocRef` goes through the registry's first layout, except a
+   phase, whose numeric stem keeps its lenient lookup. Bare roadmap
+   `phases`/`dependencies` entries still read through the typed helpers:
+   expanding them through the kinds' relative templates is left to
+   phase 4, which turns references into edges.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
    family at a time without moving them. The clap-derive CLI keeps calling

@@ -170,7 +170,7 @@ impl ItemRef {
     }
 
     /// Converts to the kind-prefixed core reference type
-    /// (`rdm_core::link::ItemRef`, an alias for `rdm_core::model::ReviewTarget`)
+    /// (`rdm_core::item_ref::ItemRef`, an alias for `rdm_core::model::ReviewTarget`)
     /// that core policy functions such as
     /// [`rdm_core::worktree::review_worktree_item`] operate on.
     ///
@@ -179,14 +179,14 @@ impl ItemRef {
     /// `verify run --item` and `--implements` inference) should use this
     /// rather than hand-rolling the same three-arm match.
     #[must_use]
-    pub fn as_review_target(&self) -> rdm_core::link::ItemRef {
+    pub fn as_review_target(&self) -> rdm_core::item_ref::ItemRef {
         match self {
-            ItemRef::Phase { roadmap, stem } => rdm_core::link::ItemRef::Phase {
+            ItemRef::Phase { roadmap, stem } => rdm_core::item_ref::ItemRef::Phase {
                 roadmap: roadmap.clone(),
                 stem: stem.clone(),
             },
-            ItemRef::Task { slug } => rdm_core::link::ItemRef::Task { slug: slug.clone() },
-            ItemRef::Roadmap { roadmap } => rdm_core::link::ItemRef::Roadmap {
+            ItemRef::Task { slug } => rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+            ItemRef::Roadmap { roadmap } => rdm_core::item_ref::ItemRef::Roadmap {
                 roadmap: roadmap.clone(),
             },
         }
@@ -1096,7 +1096,7 @@ pub fn discover_distinct_project_repo(cwd: &Path, plan_root: &Path) -> Result<Pa
 #[derive(Debug, Clone)]
 pub struct GitWorktreeProbe {
     repo_root: PathBuf,
-    selected: Option<(rdm_core::link::ItemRef, rdm_core::ReviewSourceRequest)>,
+    selected: Option<(rdm_core::item_ref::ItemRef, rdm_core::ReviewSourceRequest)>,
 }
 
 impl GitWorktreeProbe {
@@ -1113,14 +1113,14 @@ impl GitWorktreeProbe {
     #[must_use]
     pub fn with_source(
         mut self,
-        item: rdm_core::link::ItemRef,
+        item: rdm_core::item_ref::ItemRef,
         request: rdm_core::ReviewSourceRequest,
     ) -> Self {
         self.selected = Some((item, request));
         self
     }
 
-    fn candidates(item: &rdm_core::link::ItemRef) -> Vec<String> {
+    fn candidates(item: &rdm_core::item_ref::ItemRef) -> Vec<String> {
         rdm_core::worktree::review_worktree_item(item)
             .into_iter()
             .collect()
@@ -1156,7 +1156,7 @@ impl GitWorktreeProbe {
 impl rdm_core::worktree::WorktreeProbe for GitWorktreeProbe {
     fn worktree_for(
         &self,
-        item: &rdm_core::link::ItemRef,
+        item: &rdm_core::item_ref::ItemRef,
     ) -> rdm_core::error::Result<Option<rdm_core::worktree::WorktreeCheck>> {
         if let Some((selected_item, request)) = &self.selected {
             if selected_item != item {
@@ -1221,7 +1221,7 @@ impl rdm_core::worktree::WorktreeProbe for GitWorktreeProbe {
 
     fn review_source(
         &self,
-        item: &rdm_core::link::ItemRef,
+        item: &rdm_core::item_ref::ItemRef,
         request: &rdm_core::ReviewSourceRequest,
     ) -> rdm_core::error::Result<rdm_core::ReviewSource> {
         let fail = |message: &str| rdm_core::error::Error::Git(format!("review source: {message}"));
@@ -1238,7 +1238,7 @@ impl rdm_core::worktree::WorktreeProbe for GitWorktreeProbe {
             Some(path) => std::fs::canonicalize(&entry.path).ok().as_ref() == Some(path),
             None => entry.item == wanted,
         }).ok_or_else(|| fail("no matching registered checkout in project source repository; create the intended shared roadmap or task checkout first"))?;
-        if matches!(item, rdm_core::link::ItemRef::Phase { .. }) && info.item != wanted {
+        if matches!(item, rdm_core::item_ref::ItemRef::Phase { .. }) && info.item != wanted {
             return Err(fail("phase requires its shared roadmap checkout"));
         }
         let path = std::fs::canonicalize(&info.path).map_err(|e| fail(&e.to_string()))?;
@@ -1530,7 +1530,7 @@ mod tests {
                 stem: "phase-1-design".to_string(),
             }
             .as_review_target(),
-            rdm_core::link::ItemRef::Phase {
+            rdm_core::item_ref::ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
             }
@@ -1540,7 +1540,7 @@ mod tests {
                 slug: "fix-bug".to_string(),
             }
             .as_review_target(),
-            rdm_core::link::ItemRef::Task {
+            rdm_core::item_ref::ItemRef::Task {
                 slug: "fix-bug".to_string(),
             }
         );
@@ -1549,7 +1549,7 @@ mod tests {
                 roadmap: "auth".to_string(),
             }
             .as_review_target(),
-            rdm_core::link::ItemRef::Roadmap {
+            rdm_core::item_ref::ItemRef::Roadmap {
                 roadmap: "auth".to_string(),
             }
         );
@@ -2203,8 +2203,8 @@ mod tests {
         a == b
     }
 
-    fn core_phase(roadmap: &str, stem: &str) -> rdm_core::link::ItemRef {
-        rdm_core::link::ItemRef::Phase {
+    fn core_phase(roadmap: &str, stem: &str) -> rdm_core::item_ref::ItemRef {
+        rdm_core::item_ref::ItemRef::Phase {
             roadmap: roadmap.to_string(),
             stem: stem.to_string(),
         }
@@ -2227,7 +2227,7 @@ mod tests {
         run_git(&wt.path, &["commit", "-m", "implementation"]);
 
         let item_a = core_phase("my-roadmap", "phase-2-open-phase");
-        let item_b = rdm_core::link::ItemRef::Task {
+        let item_b = rdm_core::item_ref::ItemRef::Task {
             slug: "somewhere-else".into(),
         };
         let request = rdm_core::ReviewSourceRequest {
@@ -2364,7 +2364,7 @@ mod tests {
                 .sha,
             initial
         );
-        let task = rdm_core::link::ItemRef::Task { slug: "fix".into() };
+        let task = rdm_core::item_ref::ItemRef::Task { slug: "fix".into() };
         let explicit = rdm_core::ReviewSourceRequest {
             path: Some(source.path.clone()),
             expected_head: Some(source.head.clone()),
@@ -2731,7 +2731,7 @@ mod tests {
 
         let probe = GitWorktreeProbe::new(repo.clone());
         let check = probe
-            .worktree_for(&rdm_core::link::ItemRef::Task {
+            .worktree_for(&rdm_core::item_ref::ItemRef::Task {
                 slug: "fix-bug".to_string(),
             })
             .unwrap()
@@ -2761,7 +2761,7 @@ mod tests {
         );
         assert!(
             probe
-                .worktree_for(&rdm_core::link::ItemRef::Task {
+                .worktree_for(&rdm_core::item_ref::ItemRef::Task {
                     slug: "nope".to_string()
                 })
                 .unwrap()
@@ -2770,27 +2770,19 @@ mod tests {
     }
 
     #[test]
-    fn probe_names_no_worktree_for_a_plan_or_a_change() {
+    fn probe_names_no_worktree_for_a_plan() {
         if !git_available() {
             return;
         }
         let (_plan, repo, _store, _parent) = prune_fixture();
         let probe = GitWorktreeProbe::new(repo.clone());
-        // The gate is only ever evaluated against a phase or a task, and these
-        // two reference kinds name no checkout of their own.
+        // The gate is only ever evaluated against a phase or a task, and a
+        // plan names no checkout of its own. (A change target cannot reach
+        // the probe: it is not an item reference.)
         assert!(
             probe
-                .worktree_for(&rdm_core::link::ItemRef::Plan {
+                .worktree_for(&rdm_core::item_ref::ItemRef::Plan {
                     slug: "a-plan".to_string()
-                })
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            probe
-                .worktree_for(&rdm_core::link::ItemRef::Change {
-                    head: "a".repeat(40),
-                    base: None,
                 })
                 .unwrap()
                 .is_none()

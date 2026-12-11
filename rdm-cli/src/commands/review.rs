@@ -16,6 +16,7 @@ use super::{commit_mutation, maybe_print_uncommitted_hint, resolve_review_body};
 use crate::paths;
 use crate::table;
 use crate::{AppStore, OutputFormat, ReviewCommand};
+use rdm_core::item_ref::ItemRef;
 
 /// Filters `items` to those in scope for the checkout rooted at `cwd`.
 ///
@@ -78,7 +79,8 @@ pub fn run(
             let project = paths::resolve_project(project, repo_config)?;
             let target = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)?;
             let item = match rdm_core::link::parse(&format!("rdm:{}", target.label()))? {
-                rdm_core::link::Link::Item(item) => item,
+                rdm_core::link::Link::Doc(doc) => rdm_core::item_ref::ItemRef::from_doc_ref(&doc)
+                    .context("review source requires an item")?,
                 _ => bail!("review source requires an item"),
             };
             let (_, identity) = super::resolve_source_args(
@@ -388,7 +390,7 @@ pub fn run(
                         author: &author,
                         target: target.clone(),
                         body: body.as_deref(),
-                        implements: implements_ref.clone(),
+                        implements: implements_ref.clone().map(ReviewTarget::from),
                         change_branch: change_branch.clone(),
                         follows: follows.as_deref(),
                     },
@@ -436,7 +438,7 @@ pub fn run(
             let doc_scope = match &doc {
                 None => None,
                 Some(reference) => match &review_doc.frontmatter.target {
-                    ReviewTarget::Roadmap { roadmap } => Some(
+                    ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(
                         rdm_core::ops::reviews::parse_comment_doc_ref(
                             store, &project, roadmap, reference,
                         )
@@ -939,7 +941,7 @@ fn resolve_implements(
     store: &AppStore,
     project: &str,
     explicit: Option<&str>,
-) -> Result<Option<ReviewTarget>> {
+) -> Result<Option<rdm_core::item_ref::ItemRef>> {
     if let Some(raw) = explicit {
         return Ok(Some(rdm_core::ops::plan::parse_implements_reference(raw)?));
     }

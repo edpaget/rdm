@@ -12,7 +12,7 @@
 
 use rdm_core::comment_target::TargetReason;
 use rdm_core::error::Result;
-use rdm_core::link::{BacklinkRef, CodeAnnotation, DocRef, Link};
+use rdm_core::link::{BacklinkRef, CodeAnnotation, Link, ReferringDoc};
 use rdm_core::store::Store;
 
 use crate::templates::ReferencedByEntry;
@@ -205,7 +205,7 @@ fn short_display(link: &Link) -> String {
             out
         }
         Link::Commit { rev } => format!("commit {}", short(rev)),
-        Link::Item(item) => item.label(),
+        Link::Doc(doc) => doc.label(),
     }
 }
 
@@ -223,12 +223,12 @@ fn escape_markdown(text: &str) -> String {
 }
 
 /// Where in its document an annotation was found.
-fn provenance(document: &DocRef, reference: &BacklinkRef) -> String {
+fn provenance(document: &ReferringDoc, reference: &BacklinkRef) -> String {
     match reference {
         BacklinkRef::Body { .. } => "linked in body".to_string(),
         BacklinkRef::Field { field, .. } => format!("[{field}]"),
         BacklinkRef::Anchor => match document {
-            DocRef::Review {
+            ReferringDoc::Review {
                 comment: Some(n), ..
             } => format!("comment {n}"),
             _ => "anchor".to_string(),
@@ -238,8 +238,8 @@ fn provenance(document: &DocRef, reference: &BacklinkRef) -> String {
 
 /// The stored `intended_path` of the review comment `document` names, when
 /// it is one and it has one.
-fn intended_path(store: &impl Store, project: &str, document: &DocRef) -> Option<String> {
-    let DocRef::Review {
+fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> Option<String> {
+    let ReferringDoc::Review {
         id,
         comment: Some(n),
     } = document
@@ -258,6 +258,7 @@ fn intended_path(store: &impl Store, project: &str, document: &DocRef) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{
         Anchor, AnchorState, Plan, PlanStatus, Review, ReviewComment, ReviewCommentStatus,
         ReviewState, ReviewTarget, Verdict,
@@ -391,7 +392,7 @@ mod tests {
                     project: "demo".to_string(),
                     plan: "p".to_string(),
                     title: "P".to_string(),
-                    implements: ReviewTarget::Task {
+                    implements: ItemRef::Task {
                         slug: "linker".to_string(),
                     },
                     supersedes: None,
@@ -423,7 +424,7 @@ mod tests {
                     created: chrono::Utc::now(),
                     submitted: Some(chrono::Utc::now()),
                     created_commit: None,
-                    implements: Some(ReviewTarget::Plan {
+                    implements: Some(ItemRef::Plan {
                         slug: "p".to_string(),
                     }),
                     change_branch: None,

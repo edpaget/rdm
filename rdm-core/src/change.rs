@@ -1356,6 +1356,7 @@ pub fn normalize_source_path(path: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item_ref::ItemRef;
     use crate::model::{ReviewCommentStatus, ReviewState};
     use crate::source::{MemorySourceRepo, SourceObjectKind};
     use chrono::Utc;
@@ -3079,9 +3080,9 @@ mod tests {
     #[test]
     fn resolve_change_review_passes_a_non_change_review_through_unresolved() {
         let mut review = review_with(None);
-        review.target = ReviewTarget::Task {
+        review.target = ReviewTarget::Item(ItemRef::Task {
             slug: "fix-login".to_string(),
-        };
+        });
         let (resolutions, notes, source_note) =
             resolve_change_review(&MemorySourceRepo::new(), &review);
         assert_eq!(resolutions.len(), 1);

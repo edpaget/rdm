@@ -240,6 +240,7 @@ pub fn build_table_dyn(headers: Vec<&str>, rows: Vec<Vec<String>>) -> String {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{
         Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict,
     };
@@ -328,9 +329,9 @@ mod tests {
             frontmatter: Review {
                 id: "rev-1".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
                 created: chrono::Utc.with_ymd_and_hms(2026, 7, 2, 12, 0, 0).unwrap(),

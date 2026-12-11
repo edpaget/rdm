@@ -3,7 +3,7 @@
 
 use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Run, Verdict};
 use rdm_core::ops::history::HistoryEntry;
 
@@ -95,9 +95,9 @@ pub fn review_outcome(
     reviews: &[(String, Document<Review>)],
     out: &mut Outcome,
 ) {
-    let plan_refs: Vec<ReviewTarget> = plans
+    let plan_refs: Vec<ItemRef> = plans
         .iter()
-        .map(|(slug, _)| ReviewTarget::Plan { slug: slug.clone() })
+        .map(|(slug, _)| ItemRef::Plan { slug: slug.clone() })
         .collect();
     out.superseded_plans = count(
         plans
@@ -110,10 +110,10 @@ pub fn review_outcome(
             continue;
         };
         let changes = verdict == Verdict::RequestChanges;
-        let is_plan_review = plan_refs.contains(&r.target);
+        let is_plan_review = r.target.item().is_some_and(|t| plan_refs.contains(t));
         let is_code_review = matches!(r.target, ReviewTarget::Change { .. })
             && r.implements.as_ref().is_some_and(|p| plan_refs.contains(p));
-        let is_doc_review = plans.is_empty() && r.target == *item;
+        let is_doc_review = plans.is_empty() && r.target.item() == Some(item);
         if is_plan_review {
             out.plan_review_rounds += 1;
             out.plan_changes_requested += u32::from(changes);
@@ -209,7 +209,7 @@ mod tests {
             ops::reviews::CreateReview {
                 project: "p",
                 author: "t",
-                target,
+                target: ReviewTarget::from(target),
                 body: Some("summary"),
                 implements: None,
                 change_branch: None,
@@ -274,7 +274,7 @@ mod tests {
                 project: "p",
                 slug: "chore-plan",
                 title: "Plan",
-                implements: task("chore"),
+                implements: ReviewTarget::from(task("chore")),
                 supersedes: None,
                 body: Some("plan"),
             },
@@ -297,9 +297,11 @@ mod tests {
                     project: "p",
                     slug,
                     title: slug,
-                    implements: task("chore"),
-                    supersedes: supersedes.map(|slug| ItemRef::Plan {
-                        slug: slug.to_owned(),
+                    implements: ReviewTarget::from(task("chore")),
+                    supersedes: supersedes.map(|slug| {
+                        ReviewTarget::from(ItemRef::Plan {
+                            slug: slug.to_owned(),
+                        })
                     }),
                     body: Some("plan"),
                 },

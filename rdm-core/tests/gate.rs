@@ -9,7 +9,7 @@
 use chrono::{NaiveDate, Utc};
 use rdm_core::document::Document;
 use rdm_core::error::Error;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
 use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
@@ -163,7 +163,7 @@ fn add_change_review(
                 created: Utc::now(),
                 submitted: None,
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: plan_slug.to_string(),
                 }),
                 change_branch: None,
@@ -1429,7 +1429,7 @@ fn link(id: &str, head: char, base: Option<char>, follows: Option<&str>) -> Revi
         created: Utc::now(),
         submitted: None,
         created_commit: None,
-        implements: Some(ReviewTarget::Plan {
+        implements: Some(ItemRef::Plan {
             slug: "plan-one".to_string(),
         }),
         change_branch: None,
@@ -1792,7 +1792,7 @@ fn a_chain_cannot_borrow_another_plans_full_review() {
     let mut store = seed_two_link_chain();
     add_plan(&mut store, "plan-two", &phase_item(), PlanStatus::Approved);
     amend(&mut store, ROOT, |r| {
-        r.implements = Some(ReviewTarget::Plan {
+        r.implements = Some(ItemRef::Plan {
             slug: "plan-two".to_string(),
         });
     });
@@ -1832,9 +1832,9 @@ fn a_chain_cannot_borrow_another_plans_full_review() {
 fn a_followed_review_that_is_not_a_change_review_is_refused() {
     let mut store = seed_two_link_chain();
     amend(&mut store, ROOT, |r| {
-        r.target = ReviewTarget::Task {
+        r.target = ReviewTarget::Item(ItemRef::Task {
             slug: "solo".to_string(),
-        };
+        });
     });
     let (_, broken, problem, _) = chain_refusal(gate_at(&store, 'b'));
     assert_eq!(broken, ROOT);

@@ -64,7 +64,7 @@
 use std::collections::HashSet;
 
 use crate::error::{Error, Result};
-use crate::link::ItemRef;
+use crate::item_ref::ItemRef;
 use crate::model::{GateOverride, Review, ReviewState, ReviewTarget, Verdict};
 use crate::store::Store;
 use crate::worktree::WorktreeProbe;

@@ -3,8 +3,10 @@
 Document bodies (roadmaps, phases, tasks, plans, review summaries and
 comments) can carry `rdm:` links, written as ordinary Markdown links:
 `[the auth roadmap](rdm:roadmap/auth)`. The grammar is implemented once, by
-`rdm_core::link::parse`, and every surface (`rdm link check` / `list` /
-`resolve`, `rdm backlinks`, rdm-server's renderer) goes through it.
+`rdm_core::link::parse_in` over a kind registry (`rdm_core::link::parse` is
+the same parser over rdm's builtin registry), and every surface (`rdm link
+check` / `list` / `resolve`, `rdm backlinks`, rdm-server's renderer) goes
+through it.
 
 ## Forms
 
@@ -14,10 +16,24 @@ comments) can carry `rdm:` links, written as ordinary Markdown links:
 | `rdm:phase/<roadmap-slug>/<stem-or-number>` | a phase | `rdm:phase/auth/phase-1-design` |
 | `rdm:task/<slug>` | a task | `rdm:task/fix-login` |
 | `rdm:plan/<slug>` | an implementation plan | `rdm:plan/impl-auth-v2` |
+| `rdm:review/<id>` | a review | `rdm:review/2026-01-01-1200-ab12` |
+| `rdm:run/<id>` | an autopilot or dispatch run record | `rdm:run/2026-01-01-1200-cd34` |
 | `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-core/src/link.rs@a1b2c3d#L42-L58` |
 | `rdm:src@<sha>` | a whole commit in the project's source repo | `rdm:src@a1b2c3d` |
 
-The item forms share their identifiers with `rdm review --on`.
+The document forms are not a fixed list: every kind registered in the kind
+registry is linkable as `rdm:<kind>/<id>`, where `<id>` takes the shape of
+the kind's ID template (`phase/<roadmap>/<stem>` has two segments, the
+others one). A kind registered after startup is linkable through
+`parse_in` on that registry. A reference whose ID does not fit its kind's
+shape is refused with `LinkParseError::InvalidDocRef`, naming the expected
+shape (`expected phase/<roadmap>/<stem>`), and an unknown kind with
+`LinkParseError::UnknownKind`, naming every registered kind.
+
+The roadmap, phase, task and plan forms share their identifiers with
+`rdm review --on`. Reviews and runs are linkable but are not review targets:
+`rdm review --on`, `rdm backlinks <ref>`, `rdm link list <ref>` and `rdm link
+check --on` still refuse `review/…` and `run/…`.
 
 ### The `src` ladder
 
@@ -47,7 +63,9 @@ but never a link. A review target is not a commit: it names the diff under
 review, and the review itself is already reachable as a document. The parser
 rejects `rdm:change/<sha>` (`LinkParseError::NotLinkable`) with a message
 naming both alternatives: `rdm:src@<sha>` for the commit, and
-`rdm:src/<path>@<sha>` for code at it.
+`rdm:src/<path>@<sha>` for code at it. `change` is a reserved kind name in
+the kind registry: no kind can be registered under it, and the registry
+supplies the refusal's note.
 
 ## Resolution
 

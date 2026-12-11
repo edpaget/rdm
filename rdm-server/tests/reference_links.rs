@@ -313,3 +313,50 @@ async fn a_body_renders_every_link_form_as_before() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_review_link_renders_as_an_item_link() {
+    use serde_json::json;
+    let dir = seed_corpus("Links:\n- [R0](rdm:review/REVIEW)\n- [R1](rdm:review/nope)\n");
+    let mut store = FsStore::new(dir.path());
+    let review = rdm_core::ops::reviews::create_review(
+        &mut store,
+        rdm_core::ops::reviews::CreateReview {
+            project: "demo",
+            author: "tester",
+            target: "task/t".parse().unwrap(),
+            body: Some("Summary."),
+            implements: None,
+            change_branch: None,
+            follows: None,
+        },
+    )
+    .unwrap();
+    store.commit().unwrap();
+    let id = review.frontmatter.id;
+    let path = dir.path().join("projects/demo/tasks/linker.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("REVIEW", &id)).unwrap();
+
+    let json: Value = serde_json::from_str(
+        &get(&dir, "/projects/demo/tasks/linker", "application/hal+json").await,
+    )
+    .unwrap();
+    assert_eq!(
+        json["_embedded"]["links"],
+        json!([
+            {"exists": true, "kind": "item", "path": format!("projects/demo/reviews/{id}.md"), "uri": format!("rdm:review/{id}")},
+            {"exists": false, "kind": "item", "path": "projects/demo/reviews/nope.md", "uri": "rdm:review/nope"},
+        ])
+    );
+
+    let html = get(&dir, "/projects/demo/tasks/linker", "text/html").await;
+    assert_eq!(
+        opening_tag(&html, "R0"),
+        r#"<a class="rdm-link-item" href="/projects/demo">"#
+    );
+    assert_eq!(
+        opening_tag(&html, "R1"),
+        r#"<span class="rdm-link-broken" title="target not found: review/nope">"#
+    );
+}

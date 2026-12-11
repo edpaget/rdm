@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use measure_support::{fails, fixture, ok, run, run_with};
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
 };
@@ -129,16 +129,16 @@ fn plan_repo() -> tempfile::TempDir {
             project: "p",
             slug: "bouncy-plan",
             title: "Plan",
-            implements: item,
+            implements: ReviewTarget::from(item),
             supersedes: None,
             body: Some("plan body"),
         },
     )
     .expect("plan");
     land(&mut store, "add plan");
-    let plan_ref = ReviewTarget::Plan {
+    let plan_ref = ReviewTarget::Item(ItemRef::Plan {
         slug: "bouncy-plan".to_owned(),
-    };
+    });
     let review = |store: &mut GitStore, target: ReviewTarget, implements, verdict, comment| {
         let doc = ops::reviews::create_review(
             store,

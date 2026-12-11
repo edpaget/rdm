@@ -356,7 +356,7 @@ pub fn run(
             let plans = rdm_core::ops::plan::plans_implementing(
                 store,
                 &project,
-                &rdm_core::link::ItemRef::Phase {
+                &rdm_core::item_ref::ItemRef::Phase {
                     roadmap: roadmap.clone(),
                     stem: stem.clone(),
                 },
@@ -500,7 +500,7 @@ pub fn run(
                     store,
                     &project,
                     &source,
-                    &rdm_core::link::ItemRef::Phase {
+                    &rdm_core::item_ref::ItemRef::Phase {
                         roadmap: roadmap.clone(),
                         stem: stem.clone(),
                     },

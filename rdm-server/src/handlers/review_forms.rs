@@ -50,6 +50,7 @@ use crate::review_views::target_detail_href;
 use crate::selection::{SelectionOutcome, anchor_from_selection};
 use crate::state::AppState;
 use crate::templates::DraftPanelFragment;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{CommentDoc, CommentDocKind, ReviewState, ReviewTarget, Verdict};
 use rdm_core::ops::BodyUpdate;
 use rdm_core::ops::reviews::{
@@ -159,7 +160,7 @@ fn render_panel_fragment(
     author: Option<&str>,
 ) -> Result<String, rdm_core::error::Error> {
     let phases = match target {
-        ReviewTarget::Roadmap { roadmap } => {
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
             rdm_core::ops::phase::list_phases(store, project, roadmap)?
         }
         _ => Vec::new(),

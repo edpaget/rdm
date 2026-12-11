@@ -2,7 +2,10 @@
 //! locatable and enumerable, with no change to rdm's path-handling code.
 
 use rdm_core::builtin_kinds::{ACTIVE, TASK, builtin};
-use rdm_core::kind::{Alias, AliasForm, Found, KindError, KindRegistry, KindSpec, Layout, Roles};
+use rdm_core::kind::{
+    Alias, AliasForm, DocRef, Found, KindError, KindRegistry, KindSpec, Layout, Roles,
+};
+use rdm_core::link::{self, Link, LinkParseError};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 
 const WIDGET: KindSpec = KindSpec {
@@ -165,5 +168,82 @@ fn a_layout_identical_to_a_registered_one_is_refused() {
     assert!(
         matches!(result, Err(KindError::DuplicateLayout { .. })),
         "{result:?}"
+    );
+}
+
+/// A kind whose documents sit two levels deep, so its ID has two variables.
+const SHELVED_WIDGET: KindSpec = KindSpec {
+    name: "widget",
+    id: "{shelf}/{widget}",
+    layouts: &[Layout {
+        name: "active",
+        template: "projects/{project}/shelves/{shelf}/{widget}.md",
+    }],
+    aliases: &[],
+    roles: Roles {
+        title: Some("title"),
+        status: None,
+        searchable: false,
+    },
+    references: &[],
+    view_check: None,
+};
+
+#[test]
+fn a_kind_registered_after_startup_is_linkable() {
+    let reg = with(SHELVED_WIDGET);
+    let doc = DocRef::new("widget", "top/a");
+
+    assert_eq!(
+        link::parse_in(&reg, "rdm:widget/top/a"),
+        Ok(Link::Doc(doc.clone()))
+    );
+    match link::parse_in(&reg, "rdm:widget/top") {
+        Err(LinkParseError::InvalidDocRef { expected, .. }) => {
+            assert_eq!(expected, "widget/<shelf>/<widget>");
+        }
+        other => panic!("expected InvalidDocRef, got {other:?}"),
+    }
+    // The builtin registry never learned the kind.
+    assert!(matches!(
+        link::parse("rdm:widget/top/a"),
+        Err(LinkParseError::UnknownKind { .. })
+    ));
+
+    let (links, diagnostics) = link::extract_links_in(&reg, "[w](rdm:widget/top/a)");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        links.into_iter().map(|(_, l)| l).collect::<Vec<_>>(),
+        vec![Link::Doc(doc.clone())]
+    );
+
+    assert_eq!(
+        reg.doc_path(&doc, "p").unwrap().as_str(),
+        "projects/p/shelves/top/a.md"
+    );
+
+    // Builtin links still parse on the extended registry.
+    assert_eq!(
+        link::parse_in(&reg, "rdm:task/fix"),
+        Ok(Link::Doc(DocRef::new(TASK, "fix")))
+    );
+}
+
+#[test]
+fn a_reserved_kind_name_is_neither_registrable_nor_linkable() {
+    let mut reg = KindRegistry::new();
+    reg.reserve("gizmo", "a gizmo, not a document").unwrap();
+
+    let gizmo = KindSpec {
+        name: "gizmo",
+        ..WIDGET
+    };
+    assert_eq!(
+        reg.register(gizmo),
+        Err(KindError::ReservedName("gizmo".to_string()))
+    );
+    assert_eq!(
+        link::parse_in(&reg, "rdm:gizmo/x").unwrap_err().to_string(),
+        "'rdm:gizmo/x' names a gizmo, not a document"
     );
 }

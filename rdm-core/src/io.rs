@@ -552,6 +552,7 @@ pub fn write_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item_ref::ItemRef;
     use crate::model::{PhaseStatus, TaskStatus};
     use crate::store::MemoryStore;
 
@@ -856,10 +857,10 @@ mod tests {
             frontmatter: Review {
                 id: id.to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Phase {
+                target: ReviewTarget::Item(ItemRef::Phase {
                     roadmap: "alpha".to_string(),
                     stem: "phase-1-one".to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
                 created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -1247,7 +1248,7 @@ mod tests {
                 project: "test".to_string(),
                 plan: "design".to_string(),
                 title: "Design".to_string(),
-                implements: crate::model::ReviewTarget::Task {
+                implements: ItemRef::Task {
                     slug: "fix".to_string(),
                 },
                 supersedes: None,
@@ -1791,17 +1792,17 @@ units: []
 
     /// What [`PREVIOUS_PLAN`] holds.
     fn previous_plan() -> Document<Plan> {
-        use crate::model::{PlanStatus, ReviewTarget};
+        use crate::model::PlanStatus;
         Document {
             frontmatter: Plan {
                 project: "rdm".to_string(),
                 plan: "impl-parser".to_string(),
                 title: "Ends in a space \nthen goes on".to_string(),
-                implements: ReviewTarget::Phase {
+                implements: ItemRef::Phase {
                     roadmap: "alpha".to_string(),
                     stem: "phase-3-three".to_string(),
                 },
-                supersedes: Some(ReviewTarget::Plan {
+                supersedes: Some(ItemRef::Plan {
                     slug: "impl-parser-v1".to_string(),
                 }),
                 status: PlanStatus::Approved,
@@ -1848,7 +1849,7 @@ units: []
                 created: run_time("2026-09-24T15:30:12Z"),
                 submitted: Some(run_time("2026-09-24T15:31:00Z")),
                 created_commit: Some("abc1234".to_string()),
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: "impl-parser".to_string(),
                 }),
                 change_branch: Some("roadmap/alpha".to_string()),
@@ -1930,9 +1931,9 @@ units: []
             frontmatter: Review {
                 id: "2026-07-01-0900-c3d4".to_string(),
                 author: "@ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: run_time("2026-07-01T09:00:00Z"),

@@ -712,6 +712,7 @@ pub fn format_entity_detail_md(entity: &EntityInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item_ref::ItemRef;
     use std::collections::HashSet;
 
     /// Asserts that the field names returned by `Describe` match the keys
@@ -829,9 +830,9 @@ mod tests {
         let sample = crate::model::Review {
             id: "2026-07-01-1430-a1b2".to_string(),
             author: "ed".to_string(),
-            target: crate::model::ReviewTarget::Task {
+            target: crate::model::ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string(),
-            },
+            }),
             state: crate::model::ReviewState::Submitted,
             verdict: Some(crate::model::Verdict::RequestChanges),
             created: chrono::Utc::now(),

@@ -10,7 +10,7 @@ use serde::Serialize;
 use std::str::FromStr;
 
 use crate::error::Result;
-use crate::link::ItemRef;
+use crate::item_ref::ItemRef;
 use crate::model::{ParseError, PhaseStatus, TaskStatus};
 use crate::store::Store;
 
@@ -1461,9 +1461,9 @@ mod tests {
             crate::ops::reviews::CreateReview {
                 project: "acme",
                 author: "ed",
-                target: crate::model::ReviewTarget::Task {
+                target: crate::model::ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login-bug".to_string(),
-                },
+                }),
                 body: Some("Summary mentions zanzibar explicitly."),
                 implements: None,
                 change_branch: None,

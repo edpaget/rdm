@@ -1435,6 +1435,7 @@ fn describe(err: &serde_saphyr::Error, text: &Rewritten<'_>) -> FrontmatterError
 
 #[cfg(test)]
 mod tests {
+    use crate::item_ref::ItemRef;
     use serde_json::{Value, json};
 
     use super::*;
@@ -1720,10 +1721,10 @@ mod tests {
             let yaml = format!("kind: phase\nroadmap: {word}\nstem: {word}\n");
             assert_eq!(
                 from_str::<ReviewTarget>(&yaml).unwrap(),
-                ReviewTarget::Phase {
+                ReviewTarget::Item(ItemRef::Phase {
                     roadmap: word.to_string(),
                     stem: word.to_string(),
-                }
+                })
             );
         }
     }
@@ -1773,10 +1774,10 @@ mod tests {
     #[test]
     fn a_bare_word_reads_back_as_the_writer_wrote_it() {
         for word in BARE_WORDS {
-            let target = ReviewTarget::Phase {
+            let target = ReviewTarget::Item(ItemRef::Phase {
                 roadmap: word.to_string(),
                 stem: word.to_string(),
-            };
+            });
             let anchor = Anchor::TextQuote {
                 quote: word.to_string(),
                 prefix: word.to_string(),

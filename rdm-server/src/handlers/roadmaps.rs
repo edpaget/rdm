@@ -25,6 +25,7 @@ use crate::templates::{
     PhaseRow, RoadmapDetailPage, RoadmapSummaryView, RoadmapsPage, computed_roadmap_status,
     phase_status_class, priority_class,
 };
+use rdm_core::item_ref::ItemRef;
 
 /// Query parameters for filtering the roadmap list.
 #[derive(Debug, Deserialize, Default)]
@@ -331,7 +332,7 @@ pub async fn get_roadmap(
 
     match format {
         ResponseFormat::HalJson => {
-            let target = rdm_core::model::ReviewTarget::Roadmap {
+            let target = ItemRef::Roadmap {
                 roadmap: roadmap.clone(),
             };
             // A roadmap body carries no stamped commit (only phases/tasks
@@ -398,7 +399,7 @@ pub async fn get_roadmap(
             let referenced_by = crate::link_render::referenced_by(
                 &store,
                 &project,
-                &rdm_core::model::ReviewTarget::Roadmap {
+                &ItemRef::Roadmap {
                     roadmap: roadmap.clone(),
                 },
             )
@@ -424,9 +425,9 @@ pub async fn get_roadmap(
                     crate::review_views::draft_panel(
                         &store,
                         &project,
-                        &rdm_core::model::ReviewTarget::Roadmap {
+                        &rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap {
                             roadmap: roadmap.clone(),
-                        },
+                        }),
                         all_phases,
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
@@ -666,6 +667,7 @@ pub async fn update_roadmap(
 mod tests {
     use axum::body::to_bytes;
     use axum::http::Request;
+    use rdm_core::item_ref::ItemRef;
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -1885,9 +1887,9 @@ mod tests {
         let (_dir, state) = setup_with_roadmap_body();
         let id = author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(Some(tq("roadmap span")), None, "About this span.")],
         );
         let html = get_html(&state, "/projects/demo/roadmaps/alpha").await;
@@ -1903,9 +1905,9 @@ mod tests {
         let (_dir, state) = setup_with_roadmap_body();
         let id = author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(
                 None,
                 Some(CommentDoc {
@@ -1936,17 +1938,17 @@ mod tests {
         // to 2 open reviews / 3 open comments.
         author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(None, None, "Roadmap note.")],
         );
         author_submitted_review(
             &state,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-1-first".to_string(),
-            },
+            }),
             &[(None, None, "First."), (None, None, "Second.")],
         );
 
@@ -1986,9 +1988,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "ed",
-                target: rdm_core::model::ReviewTarget::Roadmap {
+                target: rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap {
                     roadmap: "alpha".to_string(),
-                },
+                }),
                 body: None,
                 implements: None,
                 change_branch: None,
@@ -2071,9 +2073,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "ed",
-                target: ReviewTarget::Roadmap {
+                target: ReviewTarget::Item(ItemRef::Roadmap {
                     roadmap: "alpha".to_string(),
-                },
+                }),
                 body: None,
                 implements: None,
                 change_branch: None,
@@ -2238,9 +2240,9 @@ mod tests {
         let (_dir, state) = setup_with_bodies();
         author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(
                 Some(tq("First phase body")),
                 Some(CommentDoc {
@@ -2273,9 +2275,9 @@ mod tests {
         let (_dir, state) = setup_with_bodies();
         let id = author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(Some(tq("roadmap span")), None, "About this span.")],
         );
         let html = get_html(&state, "/projects/demo/roadmaps/alpha").await;
@@ -2295,9 +2297,9 @@ mod tests {
         let (_dir, state) = setup_with_bodies();
         author_submitted_review(
             &state,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             &[(Some(tq("roadmap span")), None, "About this span.")],
         );
         start_roadmap_draft(&state);

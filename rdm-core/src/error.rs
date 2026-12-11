@@ -539,6 +539,10 @@ pub enum Error {
     /// `change/<sha>` target, which names commits in the project's source
     /// repository and has no document in the plan repo.
     ChangeTargetHasNoDocument(String),
+    /// A document reference names a kind the builtin kind registry does not
+    /// know, so rdm cannot locate it. Only reachable from a reference parsed
+    /// against another registry.
+    UnregisteredKind(String),
     /// A `--path` named a file that does not exist at the revision it was
     /// looked up in (it was added later, or deleted by the change).
     ChangePathNotInRevision {
@@ -683,7 +687,7 @@ pub enum Error {
     /// A slug already exists.
     DuplicateSlug(String),
     /// A roadmap slug collided with a reserved prefix (see
-    /// [`crate::link::is_reserved_roadmap_slug`]).
+    /// [`crate::ops::roadmap::is_reserved_roadmap_slug`]).
     ReservedRoadmapSlug(String),
     /// Adding a dependency would create a cycle.
     CyclicDependency(String),
@@ -1520,6 +1524,9 @@ impl std::fmt::Display for Error {
                     f,
                     "'{label}' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>"
                 )
+            }
+            Error::UnregisteredKind(label) => {
+                write!(f, "'{label}' names a kind of document rdm does not know")
             }
             Error::ChangePathNotInRevision { path, rev } => {
                 write!(

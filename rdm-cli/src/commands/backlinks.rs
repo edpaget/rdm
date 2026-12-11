@@ -35,8 +35,15 @@ pub fn run(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let target = rdm_core::ops::links::parse_backlink_target(store, &project, &reference)
-        .context("failed to resolve reference")?;
+    let target = match rdm_core::ops::links::parse_backlink_target(store, &project, &reference) {
+        Ok(target) => target,
+        // A `change/<sha>` reference is well formed; it names no document
+        // whose backlinks could be found.
+        Err(e @ rdm_core::error::Error::ChangeTargetHasNoDocument(_)) => {
+            return Err(anyhow::Error::new(e).context("failed to find backlinks"));
+        }
+        Err(e) => return Err(anyhow::Error::new(e).context("failed to resolve reference")),
+    };
     if !matches!(target, BacklinkTarget::Item(_)) {
         return run_code(store, &project, format, &target);
     }

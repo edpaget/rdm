@@ -12,6 +12,7 @@ use crate::anchor::LineRange;
 use crate::builtin_kinds::{ACTIVE, REVIEW, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
+use crate::item_ref::ItemRef;
 use crate::model::{
     Anchor, AnchorState, CommentDoc, CommentDocKind, CommitRepo, ParseError, PlanStatus, Review,
     ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, ReviewTargetKind, Verdict,
@@ -77,9 +78,9 @@ pub fn parse_review_target_ref(
         .parse()
         .map_err(|_| Error::InvalidReviewTargetRef(reference.to_string()))?;
     match target {
-        ReviewTarget::Phase { roadmap, stem } => {
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
             let stem = crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)?;
-            Ok(ReviewTarget::Phase { roadmap, stem })
+            Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem }))
         }
         other => Ok(other),
     }
@@ -141,24 +142,24 @@ fn next_available_review_id(
 /// Validates that a review target currently exists in the plan repo.
 fn validate_target_exists(store: &impl Store, project: &str, target: &ReviewTarget) -> Result<()> {
     match target {
-        ReviewTarget::Roadmap { roadmap } => {
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
             if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
                 return Err(Error::ReviewTargetMissing(format!("roadmap '{roadmap}'")));
             }
         }
-        ReviewTarget::Phase { roadmap, stem } => {
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
             if !store.exists(&crate::paths::phase_path(project, roadmap, stem)) {
                 return Err(Error::ReviewTargetMissing(format!(
                     "phase '{stem}' in roadmap '{roadmap}'"
                 )));
             }
         }
-        ReviewTarget::Task { slug } => {
+        ReviewTarget::Item(ItemRef::Task { slug }) => {
             if !store.exists(&crate::paths::task_path(project, slug)) {
                 return Err(Error::ReviewTargetMissing(format!("task '{slug}'")));
             }
         }
-        ReviewTarget::Plan { slug } => {
+        ReviewTarget::Item(ItemRef::Plan { slug }) => {
             if !store.exists(&crate::paths::plan_path(project, slug)) {
                 return Err(Error::ReviewTargetMissing(format!("plan '{slug}'")));
             }
@@ -185,7 +186,7 @@ fn validate_comment_doc(
     doc: &CommentDoc,
 ) -> Result<()> {
     match target {
-        ReviewTarget::Roadmap { roadmap } => match doc.kind {
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => match doc.kind {
             CommentDocKind::Phase => {
                 if !store.exists(&crate::paths::phase_path(project, roadmap, &doc.stem)) {
                     return Err(Error::CommentDocOutOfScope(format!(
@@ -196,9 +197,9 @@ fn validate_comment_doc(
                 Ok(())
             }
         },
-        ReviewTarget::Phase { .. }
-        | ReviewTarget::Task { .. }
-        | ReviewTarget::Plan { .. }
+        ReviewTarget::Item(ItemRef::Phase { .. })
+        | ReviewTarget::Item(ItemRef::Task { .. })
+        | ReviewTarget::Item(ItemRef::Plan { .. })
         | ReviewTarget::Change { .. } => Err(Error::CommentDocNotApplicable),
     }
 }
@@ -221,7 +222,7 @@ pub struct CreateReview<'a> {
     /// non-empty summary by submit time).
     pub body: Option<&'a str>,
     /// The implementation plan the reviewed change implements, as a
-    /// [`ReviewTarget::Plan`] reference.
+    /// `plan/<slug>` reference ([`ItemRef::Plan`]).
     ///
     /// Only accepted on a [`ReviewTarget::Change`] review, and only when
     /// the named plan exists. Restricting it to change targets keeps the
@@ -345,17 +346,21 @@ pub fn create_review(
         return Err(Error::ProjectNotFound(project.to_string()));
     }
     validate_target_exists(store, project, &target)?;
-    if let Some(plan_ref) = &implements {
-        if !matches!(target, ReviewTarget::Change { .. }) {
-            return Err(Error::ReviewImplementsNotApplicable(target.label()));
+    let implements = match implements {
+        None => None,
+        Some(plan_ref) => {
+            if !matches!(target, ReviewTarget::Change { .. }) {
+                return Err(Error::ReviewImplementsNotApplicable(target.label()));
+            }
+            let ReviewTarget::Item(ItemRef::Plan { slug }) = &plan_ref else {
+                return Err(Error::ReviewImplementsInvalidKind(plan_ref.label()));
+            };
+            if !store.exists(&crate::paths::plan_path(project, slug)) {
+                return Err(Error::ReviewImplementsMissing(slug.clone()));
+            }
+            Some(ItemRef::Plan { slug: slug.clone() })
         }
-        let ReviewTarget::Plan { slug } = plan_ref else {
-            return Err(Error::ReviewImplementsInvalidKind(plan_ref.label()));
-        };
-        if !store.exists(&crate::paths::plan_path(project, slug)) {
-            return Err(Error::ReviewImplementsMissing(slug.clone()));
-        }
-    }
+    };
     // A follow-up's base and plan are not the caller's to choose: both come
     // from the review it follows, so no caller can record a follow-up that
     // starts anywhere else or approves on behalf of another plan.
@@ -372,7 +377,7 @@ pub fn create_review(
                 return Err(Error::ReviewFollowsImplementsMismatch {
                     followed: followed_id.to_string(),
                     given: given.label(),
-                    recorded: followed.implements.as_ref().map(ReviewTarget::label),
+                    recorded: followed.implements.as_ref().map(ItemRef::label),
                 });
             }
             (
@@ -537,17 +542,21 @@ fn insert_comment(store: &mut impl Store, req: AddComment<'_>) -> Result<Documen
     if let Some(ref d) = doc {
         validate_comment_doc(store, project, &review_doc.frontmatter.target, d)?;
     }
-    if let Some(ref document) = document {
-        if !matches!(review_doc.frontmatter.target, ReviewTarget::Change { .. }) {
-            return Err(Error::CommentDocumentNotApplicable(
-                review_doc.frontmatter.target.label(),
-            ));
+    let document = match document {
+        None => None,
+        Some(document) => {
+            if !matches!(review_doc.frontmatter.target, ReviewTarget::Change { .. }) {
+                return Err(Error::CommentDocumentNotApplicable(
+                    review_doc.frontmatter.target.label(),
+                ));
+            }
+            let ReviewTarget::Item(item) = &document else {
+                return Err(Error::CommentDocumentIsChange(document.label()));
+            };
+            validate_target_exists(store, project, &document)?;
+            Some(item.clone())
         }
-        if matches!(document, ReviewTarget::Change { .. }) {
-            return Err(Error::CommentDocumentIsChange(document.label()));
-        }
-        validate_target_exists(store, project, document)?;
-    }
+    };
     let intended_path = match intended_path {
         None => None,
         Some(p) => {
@@ -1106,7 +1115,7 @@ pub fn remove_comment(
 ///
 /// # Plan status derivation
 ///
-/// When the review targets a [`ReviewTarget::Plan`], submitting it derives
+/// When the review targets a plan (`plan/<slug>`), submitting it derives
 /// the plan's status from the verdict rather than requiring a second write:
 /// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
 /// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
@@ -1154,7 +1163,7 @@ pub fn submit_review(
 
     // Derive a plan's status from the verdict — see this function's
     // "Plan status derivation" section for the two rules that bound it.
-    if let ReviewTarget::Plan { slug } = &review_doc.frontmatter.target {
+    if let ReviewTarget::Item(ItemRef::Plan { slug }) = &review_doc.frontmatter.target {
         let derived = match verdict {
             Verdict::Approve => Some(PlanStatus::Approved),
             Verdict::RequestChanges => Some(PlanStatus::ChangesRequested),
@@ -1529,13 +1538,13 @@ pub fn count_open_reviews_in(reviews: &[(String, Document<Review>)]) -> OpenRevi
         }
         let open_comments = review.open_comment_count();
         let (map, key) = match &review.target {
-            ReviewTarget::Roadmap { roadmap } => (&mut counts.roadmaps, roadmap),
-            ReviewTarget::Phase { roadmap, .. } => (&mut counts.roadmaps, roadmap),
-            ReviewTarget::Task { slug } => (&mut counts.tasks, slug),
+            ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => (&mut counts.roadmaps, roadmap),
+            ReviewTarget::Item(ItemRef::Phase { roadmap, .. }) => (&mut counts.roadmaps, roadmap),
+            ReviewTarget::Item(ItemRef::Task { slug }) => (&mut counts.tasks, slug),
             // Plans have no counts bucket: `OpenReviewCounts` backs the
             // server's roadmap/task list pages, and plan list pages are out
             // of scope until rdm-server gains real plan support.
-            ReviewTarget::Plan { .. } => continue,
+            ReviewTarget::Item(ItemRef::Plan { .. }) => continue,
             // Likewise: a change review belongs to no roadmap or task page.
             ReviewTarget::Change { .. } => continue,
         };
@@ -1802,9 +1811,9 @@ mod tests {
             frontmatter: Review {
                 id: id.to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: chrono::Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -1980,9 +1989,9 @@ mod tests {
     }
 
     fn plan_target(slug: &str) -> ReviewTarget {
-        ReviewTarget::Plan {
+        ReviewTarget::Item(ItemRef::Plan {
             slug: slug.to_string(),
-        }
+        })
     }
 
     #[test]
@@ -2142,9 +2151,9 @@ mod tests {
     }
 
     fn task_target(slug: &str) -> ReviewTarget {
-        ReviewTarget::Task {
+        ReviewTarget::Item(ItemRef::Task {
             slug: slug.to_string(),
-        }
+        })
     }
 
     #[test]
@@ -2172,9 +2181,9 @@ mod tests {
         let other_task = review_for_filter(task_target("b"), ReviewState::Draft, None, "ed");
         assert!(!review_matches(&other_task, &filter));
         let roadmap = review_for_filter(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "a".to_string(),
-            },
+            }),
             ReviewState::Draft,
             None,
             "ed",
@@ -2195,19 +2204,19 @@ mod tests {
         assert!(review_matches(&task_b, &filter));
         // Other kinds do not.
         let roadmap = review_for_filter(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "a".to_string(),
-            },
+            }),
             ReviewState::Draft,
             None,
             "ed",
         );
         assert!(!review_matches(&roadmap, &filter));
         let phase = review_for_filter(
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "a".to_string(),
                 stem: "phase-1-one".to_string(),
-            },
+            }),
             ReviewState::Draft,
             None,
             "ed",
@@ -2487,9 +2496,9 @@ mod tests {
         let target = parse_review_target_ref(&store, "test", "roadmap/alpha").unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string()
-            }
+            })
         );
     }
 
@@ -2499,9 +2508,9 @@ mod tests {
         let target = parse_review_target_ref(&store, "test", "task/fix-login").unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string()
-            }
+            })
         );
     }
 
@@ -2511,10 +2520,10 @@ mod tests {
         let target = parse_review_target_ref(&store, "test", "phase/alpha/phase-1-one").unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-1-one".to_string(),
-            }
+            })
         );
     }
 
@@ -2524,10 +2533,10 @@ mod tests {
         let target = parse_review_target_ref(&store, "test", "phase/alpha/1").unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-1-one".to_string(),
-            }
+            })
         );
     }
 
@@ -2612,9 +2621,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 body: Some("first draft"),
                 implements: None,
                 change_branch: None,
@@ -2641,9 +2650,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 body: Some("existing summary"),
                 implements: None,
                 change_branch: None,
@@ -2673,9 +2682,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 body: Some("summary"),
                 implements: None,
                 change_branch: None,
@@ -2705,9 +2714,9 @@ mod tests {
                 project: "test",
                 slug,
                 title: "A plan",
-                implements: ReviewTarget::Task {
+                implements: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some("The approach.\n"),
             },
@@ -2728,9 +2737,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Plan {
+                target: ReviewTarget::Item(ItemRef::Plan {
                     slug: plan_slug.to_string(),
-                },
+                }),
                 body: Some("Looks reasonable."),
                 implements: None,
                 change_branch: None,
@@ -2770,9 +2779,9 @@ mod tests {
                 CreateReview {
                     project: "test",
                     author,
-                    target: ReviewTarget::Plan {
+                    target: ReviewTarget::Item(ItemRef::Plan {
                         slug: "impl-login".to_string(),
-                    },
+                    }),
                     body: Some("Looks reasonable."),
                     implements: None,
                     change_branch: None,
@@ -2828,12 +2837,12 @@ mod tests {
                 project: "test",
                 slug: "impl-v2",
                 title: "Second attempt",
-                implements: ReviewTarget::Task {
+                implements: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
-                supersedes: Some(ReviewTarget::Plan {
-                    slug: "impl-v1".to_string(),
                 }),
+                supersedes: Some(ReviewTarget::Item(ItemRef::Plan {
+                    slug: "impl-v1".to_string(),
+                })),
                 body: None,
             },
         )
@@ -2854,9 +2863,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Plan {
+                target: ReviewTarget::Item(ItemRef::Plan {
                     slug: "impl-login".to_string(),
-                },
+                }),
                 body: Some("Looks reasonable."),
                 implements: None,
                 change_branch: None,
@@ -2881,9 +2890,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Plan {
+                target: ReviewTarget::Item(ItemRef::Plan {
                     slug: "no-such-plan".to_string(),
-                },
+                }),
                 body: Some("summary"),
                 implements: None,
                 change_branch: None,
@@ -2906,9 +2915,9 @@ mod tests {
             CreateReview {
                 project: "test",
                 author: "ed",
-                target: ReviewTarget::Plan {
+                target: ReviewTarget::Item(ItemRef::Plan {
                     slug: "impl-login".to_string(),
-                },
+                }),
                 body: Some("summary"),
                 implements: None,
                 change_branch: None,
@@ -2971,33 +2980,33 @@ mod tests {
         let reviews = vec![
             counted_review(
                 "r1",
-                ReviewTarget::Task {
+                ReviewTarget::Item(ItemRef::Task {
                     slug: "fix".to_string(),
-                },
+                }),
                 ReviewState::Submitted,
                 &[Open, Open],
             ),
             counted_review(
                 "r2",
-                ReviewTarget::Task {
+                ReviewTarget::Item(ItemRef::Task {
                     slug: "fix".to_string(),
-                },
+                }),
                 ReviewState::Draft,
                 &[Open],
             ),
             counted_review(
                 "r3",
-                ReviewTarget::Task {
+                ReviewTarget::Item(ItemRef::Task {
                     slug: "fix".to_string(),
-                },
+                }),
                 ReviewState::Addressed,
                 &[Open],
             ),
             counted_review(
                 "r4",
-                ReviewTarget::Task {
+                ReviewTarget::Item(ItemRef::Task {
                     slug: "fix".to_string(),
-                },
+                }),
                 ReviewState::Dismissed,
                 &[Open],
             ),
@@ -3016,9 +3025,9 @@ mod tests {
     fn count_open_reviews_excludes_terminal_comments() {
         let reviews = vec![counted_review(
             "r1",
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix".to_string(),
-            },
+            }),
             ReviewState::Submitted,
             &[
                 ReviewCommentStatus::Open,
@@ -3042,18 +3051,18 @@ mod tests {
         let reviews = vec![
             counted_review(
                 "r1",
-                ReviewTarget::Roadmap {
+                ReviewTarget::Item(ItemRef::Roadmap {
                     roadmap: "alpha".to_string(),
-                },
+                }),
                 ReviewState::Submitted,
                 &[Open],
             ),
             counted_review(
                 "r2",
-                ReviewTarget::Phase {
+                ReviewTarget::Item(ItemRef::Phase {
                     roadmap: "alpha".to_string(),
                     stem: "phase-1-one".to_string(),
-                },
+                }),
                 ReviewState::Submitted,
                 &[Open, Open],
             ),
@@ -3075,17 +3084,17 @@ mod tests {
         let reviews = vec![
             counted_review(
                 "r1",
-                ReviewTarget::Roadmap {
+                ReviewTarget::Item(ItemRef::Roadmap {
                     roadmap: "same".to_string(),
-                },
+                }),
                 ReviewState::Submitted,
                 &[Open],
             ),
             counted_review(
                 "r2",
-                ReviewTarget::Task {
+                ReviewTarget::Item(ItemRef::Task {
                     slug: "same".to_string(),
-                },
+                }),
                 ReviewState::Submitted,
                 &[Open, Open],
             ),
@@ -3109,9 +3118,9 @@ mod tests {
         let mut store = setup_store();
         let (id, doc) = counted_review(
             "2026-07-01-1200-aaaa",
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix".to_string(),
-            },
+            }),
             ReviewState::Submitted,
             &[ReviewCommentStatus::Open],
         );
@@ -3639,10 +3648,10 @@ mod tests {
     }
 
     fn phase_one() -> ReviewTarget {
-        ReviewTarget::Phase {
+        ReviewTarget::Item(ItemRef::Phase {
             roadmap: "alpha".to_string(),
             stem: "phase-1-one".to_string(),
-        }
+        })
     }
 
     fn add_document_comment(
@@ -3666,13 +3675,16 @@ mod tests {
         let mut store = store_with_change_review_and_items("r1");
         let doc = add_document_comment(&mut store, phase_one()).unwrap();
         let c = only_comment(&doc);
-        assert_eq!(c.document, Some(phase_one()));
+        assert_eq!(c.document.as_ref(), phase_one().item());
         assert_eq!(c.anchor, None);
         assert_eq!(c.anchor_state, Some(AnchorState::WholeDocument));
         assert_eq!(c.intended_path, None);
         // It survives a reload from the store.
         let reloaded = get_review(&store, "test", "r1").unwrap();
-        assert_eq!(only_comment(&reloaded).document, Some(phase_one()));
+        assert_eq!(
+            only_comment(&reloaded).document.as_ref(),
+            phase_one().item()
+        );
         assert_eq!(reloaded.frontmatter.degraded_anchor_count(), 0);
     }
 
@@ -3686,16 +3698,16 @@ mod tests {
                 review_id: "r1",
                 body: "b",
                 anchor_state: Some(AnchorState::WholeDocument),
-                document: Some(ReviewTarget::Task {
+                document: Some(ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                }),
+                })),
                 ..Default::default()
             },
         )
         .unwrap();
         assert_eq!(
             only_comment(&doc).document,
-            Some(ReviewTarget::Task {
+            Some(ItemRef::Task {
                 slug: "fix-login".to_string()
             })
         );
@@ -3780,19 +3792,19 @@ mod tests {
     #[test]
     fn add_comment_rejects_a_document_that_does_not_exist() {
         let missing = [
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-9-gone".to_string(),
-            },
-            ReviewTarget::Task {
+            }),
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "gone".to_string(),
-            },
-            ReviewTarget::Plan {
+            }),
+            ReviewTarget::Item(ItemRef::Plan {
                 slug: "gone".to_string(),
-            },
-            ReviewTarget::Roadmap {
+            }),
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "gone".to_string(),
-            },
+            }),
         ];
         for document in missing {
             let mut store = store_with_change_review_and_items("r1");
@@ -3847,7 +3859,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(added.refusal, None);
-        assert_eq!(only_comment(&added.doc).document, Some(phase_one()));
+        assert_eq!(
+            only_comment(&added.doc).document.as_ref(),
+            phase_one().item()
+        );
     }
 
     #[test]
@@ -4607,9 +4622,9 @@ mod resolve_review_tests {
         );
         let body_only = comment(2, None, Some(AnchorState::WholeDocument), None);
         let r = review(
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string(),
-            },
+            }),
             vec![anchored, body_only],
         );
         let reading = resolve_review(&store, "test", &r, none());

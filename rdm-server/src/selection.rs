@@ -151,6 +151,7 @@ fn strip_whitespace(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::item_ref::ItemRef;
 
     /// Byte range of `needle` in `haystack` (first occurrence).
     fn range_of(haystack: &str, needle: &str) -> (usize, usize) {
@@ -461,9 +462,9 @@ mod tests {
         let review = Review {
             id: "2026-07-01-1200-abcd".to_string(),
             author: "reviewer".to_string(),
-            target: ReviewTarget::Task {
+            target: ReviewTarget::Item(ItemRef::Task {
                 slug: "fix".to_string(),
-            },
+            }),
             state: ReviewState::Draft,
             verdict: None,
             created: chrono::Utc::now(),

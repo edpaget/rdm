@@ -336,7 +336,7 @@ fn resolve_task_gate(
     if status != Some(TaskStatus::Reviewed) {
         return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
     }
-    let item = crate::link::ItemRef::Task {
+    let item = crate::item_ref::ItemRef::Task {
         slug: slug.to_string(),
     };
     Ok(match check_reviewed_gate(&*store, project, &item, gate)? {

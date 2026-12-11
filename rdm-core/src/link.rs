@@ -1,40 +1,28 @@
-//! The `rdm:` link scheme: item references (`rdm:roadmap/<slug>`,
-//! `rdm:phase/<roadmap-slug>/<stem>`, `rdm:task/<slug>`,
-//! `rdm:plan/<slug>`), code
-//! references (`rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`), and commit
-//! references (`rdm:src@<sha>`), plus [`extract_links`] to find them inside
-//! a markdown body.
+//! The `rdm:` link scheme: document references (`rdm:<kind>/<id>`, for any
+//! kind registered in a [kind registry](crate::kind)), code references
+//! (`rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`), and commit references
+//! (`rdm:src@<sha>`), plus [`extract_links`] to find them inside a markdown
+//! body.
 //!
-//! Item-reference syntax is shared with
-//! [`ReviewTarget`](crate::model::ReviewTarget) — the same vocabulary used
-//! by `rdm worktree` and `rdm review --on` — via its `FromStr`/`Display`
-//! impls, so links and review targets never drift into separate parsers.
+//! A document reference is checked against a
+//! [`KindRegistry`]: its kind must be registered there and its ID must
+//! match that kind's ID template. [`parse_in`] and [`extract_links_in`] take
+//! the registry; [`parse`] and [`extract_links`] use the
+//! [builtin registry](crate::builtin_kinds::builtin). A name the registry
+//! [reserves](KindRegistry::reserve) is never a link.
 
 use std::ops::Range;
-use std::str::FromStr;
 
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use serde::Serialize;
 
-/// A plan item reference (`roadmap/<slug>`, `phase/<roadmap-slug>/<stem>`,
-/// `task/<slug>`, or `plan/<slug>`) — sharing its *shape* (the same enum and
-/// variants) with [`crate::model::ReviewTarget`] rather than duplicating the
-/// grammar in a second type.
-///
-/// The two are not fully identical, though: `ReviewTarget` additionally
-/// accepts `change/<sha>`, a valid review target that names a
-/// source-repository diff rather than a plan-repo document. [`parse`]
-/// enforces that boundary at the grammar level, not the type level — it
-/// explicitly refuses to treat a `change` reference as linkable
-/// ([`LinkParseError::NotLinkable`]; see `parse`'s own doc comment and its
-/// `"change"` match arm for why).
-pub type ItemRef = crate::model::ReviewTarget;
+use crate::kind::{DocRef, KindRegistry};
 
 /// A parsed `rdm:` link destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
-    /// A reference to a roadmap, phase, task, or implementation plan.
-    Item(ItemRef),
+    /// A reference to a document of a registered kind.
+    Doc(DocRef),
     /// A reference to a location in the source repository.
     Code {
         /// Path to the file, relative to the source repository root.
@@ -60,26 +48,30 @@ pub enum Link {
     },
 }
 
-/// Errors returned by [`parse`] for a malformed `rdm:` URI.
+/// Errors returned by [`parse_in`] for a malformed `rdm:` URI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkParseError {
     /// The URI did not start with the `rdm:` scheme prefix.
     MissingScheme(String),
-    /// The URI's first path segment was not `roadmap`, `phase`, `task`,
-    /// `plan`, or `src`.
+    /// The URI's first path segment is neither `src` nor a registered or
+    /// reserved kind name.
     UnknownKind {
         /// The full URI that failed to parse.
         uri: String,
         /// The unrecognized first path segment.
         kind: String,
+        /// The registered kind names, in registration order.
+        known: Vec<String>,
     },
-    /// The URI's first path segment named a review-target kind that is not
-    /// a linkable document (`change`).
+    /// The URI's first path segment is a name the registry reserves: it
+    /// names something that is not a linkable document.
     NotLinkable {
         /// The full URI that failed to parse.
         uri: String,
-        /// The non-linkable first path segment.
+        /// The reserved first path segment.
         kind: String,
+        /// What the reserved name stands for, as the registry notes it.
+        note: String,
     },
     /// An `rdm:src/` URI had no path after the `src/` prefix.
     EmptyPath(String),
@@ -101,13 +93,15 @@ pub enum LinkParseError {
         /// The offending fragment (the text after `#`).
         fragment: String,
     },
-    /// An `rdm:roadmap/`, `rdm:phase/`, `rdm:task/`, or `rdm:plan/` URI's
-    /// remainder did not match the shared item-reference grammar.
-    InvalidItemRef {
+    /// A document reference whose ID does not match its kind's ID
+    /// template.
+    InvalidDocRef {
         /// The full URI that failed to parse.
         uri: String,
-        /// The underlying item-reference parse error.
-        source: crate::model::ParseError,
+        /// The kind the URI names.
+        kind: String,
+        /// The shape a reference to that kind takes, `<kind>/<id-shape>`.
+        expected: String,
     },
     /// An `rdm:src/` URI's `#`-fragment was not a valid `L<n>` or
     /// `L<n>-L<n>` line range.
@@ -134,17 +128,16 @@ impl std::fmt::Display for LinkParseError {
             LinkParseError::MissingScheme(uri) => {
                 write!(f, "'{uri}' is not an rdm: link — missing the rdm: scheme")
             }
-            LinkParseError::UnknownKind { uri, kind } => {
-                write!(
-                    f,
-                    "unknown link kind '{kind}' in '{uri}' — expected roadmap, phase, task, plan, or src"
-                )
+            LinkParseError::UnknownKind { uri, kind, known } => {
+                write!(f, "unknown link kind '{kind}' in '{uri}' — expected ")?;
+                if known.is_empty() {
+                    write!(f, "src")
+                } else {
+                    write!(f, "{}, or src", known.join(", "))
+                }
             }
-            LinkParseError::NotLinkable { uri, kind } => {
-                write!(
-                    f,
-                    "'{uri}' names a {kind}/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>"
-                )
+            LinkParseError::NotLinkable { uri, note, .. } => {
+                write!(f, "'{uri}' names {note}")
             }
             LinkParseError::EmptyPath(uri) => {
                 write!(f, "'{uri}' has an empty src path")
@@ -161,8 +154,8 @@ impl std::fmt::Display for LinkParseError {
                     "'{uri}' puts a line range '#{fragment}' on a commit link — a line range needs a file: rdm:src/<path>@<rev>#{fragment}"
                 )
             }
-            LinkParseError::InvalidItemRef { uri, source } => {
-                write!(f, "invalid item reference in '{uri}': {source}")
+            LinkParseError::InvalidDocRef { uri, expected, .. } => {
+                write!(f, "invalid item reference in '{uri}': expected {expected}")
             }
             LinkParseError::InvalidLineRange { uri, fragment } => {
                 write!(
@@ -182,10 +175,23 @@ impl std::fmt::Display for LinkParseError {
 
 impl std::error::Error for LinkParseError {}
 
-/// Parses an `rdm:` URI into a [`Link`].
+/// Parses an `rdm:` URI into a [`Link`] against the
+/// [builtin registry](crate::builtin_kinds::builtin) — [`parse_in`] with
+/// that registry.
 ///
-/// Item form: `rdm:<kind>/<ref>` where `<kind>` is `roadmap`, `phase`,
-/// `task`, or `plan` and `<ref>` follows [`ItemRef`]'s grammar.
+/// # Errors
+///
+/// See [`parse_in`].
+pub fn parse(uri: &str) -> Result<Link, LinkParseError> {
+    parse_in(crate::builtin_kinds::builtin(), uri)
+}
+
+/// Parses an `rdm:` URI into a [`Link`], checking a document reference
+/// against `registry`.
+///
+/// Document form: `rdm:<kind>/<id>`, where `<kind>` is registered on
+/// `registry` and `<id>` matches its ID template (see
+/// [`KindRegistry::doc_ref`]).
 ///
 /// Code form: `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`. The split
 /// assumes a source path never itself contains a literal `@` or `#` — the
@@ -197,11 +203,10 @@ impl std::error::Error for LinkParseError {}
 /// # Errors
 ///
 /// Returns [`LinkParseError::MissingScheme`] if `uri` does not start with
-/// `rdm:`, [`LinkParseError::NotLinkable`] if the first path segment is
-/// `change` (a review target, not a document),
-/// [`LinkParseError::UnknownKind`] if the first path segment is not
-/// `roadmap`, `phase`, `task`, `plan`, or `src`, [`LinkParseError::InvalidItemRef`]
-/// if an item form's remainder does not match [`ItemRef`]'s grammar,
+/// `rdm:`, [`LinkParseError::NotLinkable`] if the first path segment is a
+/// name `registry` reserves, [`LinkParseError::UnknownKind`] if it is
+/// neither `src` nor a registered kind, [`LinkParseError::InvalidDocRef`]
+/// if a document form's ID does not match its kind's ID template,
 /// [`LinkParseError::EmptyPath`] if a `src` form has no path,
 /// [`LinkParseError::InvalidLineRange`] if a `src` form's `#`-fragment is
 /// not `L<n>` or `L<n>-L<n>`, or [`LinkParseError::InvertedLineRange`] if
@@ -209,42 +214,67 @@ impl std::error::Error for LinkParseError {}
 /// [`LinkParseError::CommitLineRange`] if it carries any `#`-fragment, or
 /// [`LinkParseError::InvalidCommitRev`] if its revision is not 7–64 hex
 /// characters.
-pub fn parse(uri: &str) -> Result<Link, LinkParseError> {
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_core::link::{Link, parse_in};
+///
+/// let mut registry = KindRegistry::new();
+/// registry.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+/// }).unwrap();
+/// assert_eq!(
+///     parse_in(&registry, "rdm:widget/a"),
+///     Ok(Link::Doc(DocRef::new("widget", "a")))
+/// );
+/// assert!(parse_in(&registry, "rdm:widget/a/b").is_err());
+/// ```
+pub fn parse_in(registry: &KindRegistry, uri: &str) -> Result<Link, LinkParseError> {
     let rest = uri
         .strip_prefix("rdm:")
         .ok_or_else(|| LinkParseError::MissingScheme(uri.to_string()))?;
     // `src@` cannot collide with any other form: every code link has `/`
-    // right after `src`, and item kinds are split on `/`.
+    // right after `src`, and document kinds are split on `/`.
     if let Some(after) = rest.strip_prefix("src@") {
         return parse_commit(uri, after);
     }
     let (kind, remainder) = rest.split_once('/').unwrap_or((rest, ""));
-    match kind {
-        "roadmap" | "phase" | "task" | "plan" => {
-            let item_ref_str = format!("{kind}/{remainder}");
-            let item_ref = ItemRef::from_str(&item_ref_str).map_err(|source| {
-                LinkParseError::InvalidItemRef {
-                    uri: uri.to_string(),
-                    source,
-                }
-            })?;
-            Ok(Link::Item(item_ref))
-        }
-        "src" => parse_code(uri, remainder),
-        // The one deliberate divergence between `ItemRef`'s *link* grammar
-        // and `ReviewTarget`'s *reference* grammar: `change/<sha>` is a
-        // valid review target but never a linkable document, because there
-        // is no plan-repo document at the other end. The commit is linked
-        // with `rdm:src@<sha>`, code at it with `rdm:src/<path>@<sha>`.
-        "change" => Err(LinkParseError::NotLinkable {
-            uri: uri.to_string(),
-            kind: "change".to_string(),
-        }),
-        other => Err(LinkParseError::UnknownKind {
-            uri: uri.to_string(),
-            kind: other.to_string(),
-        }),
+    if kind == "src" {
+        return parse_code(uri, remainder);
     }
+    if let Some(note) = registry.reserved(kind) {
+        return Err(LinkParseError::NotLinkable {
+            uri: uri.to_string(),
+            kind: kind.to_string(),
+            note: note.to_string(),
+        });
+    }
+    let Some(found) = registry.kind(kind) else {
+        return Err(LinkParseError::UnknownKind {
+            uri: uri.to_string(),
+            kind: kind.to_string(),
+            known: registry
+                .kinds()
+                .map(|kind| kind.name().to_string())
+                .collect(),
+        });
+    };
+    registry
+        .doc_ref(kind, remainder)
+        .map(Link::Doc)
+        .ok_or_else(|| LinkParseError::InvalidDocRef {
+            uri: uri.to_string(),
+            kind: kind.to_string(),
+            expected: format!("{kind}/{}", found.id_shape()),
+        })
 }
 
 /// Parses the `<path>[@<rev>][#fragment]` remainder of an `rdm:src/` URI.
@@ -345,7 +375,7 @@ fn parse_line_range(uri: &str, fragment: &str) -> Result<(u32, Option<u32>), Lin
 impl std::fmt::Display for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Link::Item(item_ref) => write!(f, "rdm:{}", item_ref.label()),
+            Link::Doc(doc) => write!(f, "rdm:{}", doc.label()),
             Link::Code { path, rev, lines } => {
                 write!(f, "rdm:src/{path}")?;
                 if let Some(rev) = rev {
@@ -388,8 +418,8 @@ pub struct LinkDiagnostic {
 pub enum Resolved {
     /// A resolved item reference.
     Item {
-        /// The item reference that was resolved.
-        target: ItemRef,
+        /// The document reference that was resolved.
+        target: DocRef,
         /// Whether the target currently exists in the store. `false` for a
         /// dangling reference (never an error — see
         /// [`crate::ops::links::resolve_item_link`]'s doc comment).
@@ -420,9 +450,9 @@ pub enum Resolved {
     },
     /// A link that could not be resolved for a reason other than "the
     /// target doesn't exist" (that case is [`Resolved::Item`] with
-    /// `exists: false`). Reserved for resolution-time failures a future
-    /// phase may distinguish from plain not-found — nothing in this phase
-    /// constructs it.
+    /// `exists: false`): a document reference whose kind the
+    /// [builtin registry](crate::builtin_kinds::builtin) does not know, so
+    /// it has no path to look for.
     Broken {
         /// Why resolution could not proceed.
         reason: String,
@@ -440,8 +470,8 @@ pub enum Resolved {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BacklinkTarget {
-    /// A plan-repo item (`roadmap/…`, `phase/…`, `task/…`, `plan/…`).
-    Item(ItemRef),
+    /// A plan-repo document (`roadmap/…`, `phase/…`, `task/…`, `plan/…`).
+    Item(DocRef),
     /// A source-repository commit, as named by an `rdm:src@<sha>` link —
     /// abbreviated or full, exactly as the caller wrote it.
     Commit {
@@ -465,21 +495,21 @@ pub enum BacklinkTarget {
     },
 }
 
-impl From<ItemRef> for BacklinkTarget {
-    fn from(item: ItemRef) -> Self {
-        BacklinkTarget::Item(item)
+impl From<DocRef> for BacklinkTarget {
+    fn from(doc: DocRef) -> Self {
+        BacklinkTarget::Item(doc)
     }
 }
 
 impl BacklinkTarget {
-    /// A human label for the target: [`ItemRef::label`] for an item
+    /// A human label for the target: [`DocRef::label`] for a document
     /// (`task/<slug>`, …), `src@<rev>` for a commit, and
     /// `src/<path>[@<rev>][#L<a>[-L<b>]]` for a path — each the same
     /// reference syntax `rdm backlinks` accepts.
     #[must_use]
     pub fn label(&self) -> String {
         match self {
-            BacklinkTarget::Item(item) => item.label(),
+            BacklinkTarget::Item(doc) => doc.label(),
             BacklinkTarget::Commit { rev } => format!("src@{rev}"),
             BacklinkTarget::Code { path, rev, lines } => {
                 let link = Link::Code {
@@ -499,7 +529,7 @@ impl BacklinkTarget {
 /// [`crate::ops::links::code_annotations`].
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum DocRef {
+pub enum ReferringDoc {
     /// A roadmap body.
     Roadmap {
         /// Roadmap slug.
@@ -534,7 +564,7 @@ pub enum DocRef {
 
 /// One reference to a target found while scanning a project for backlinks.
 ///
-/// Ordered (via [`DocRef`]'s derived [`Ord`]) by document kind (roadmap <
+/// Ordered (via [`ReferringDoc`]'s derived [`Ord`]) by document kind (roadmap <
 /// phase < task < plan < review), then by the document's own identity (slug/id,
 /// and comment index within a review), then — as a tiebreaker within the
 /// very same document — body links by their byte offset, and frontmatter
@@ -543,7 +573,7 @@ pub enum DocRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BacklinkEntry {
     /// The document the reference was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Where in that document the reference lives, and how it got there.
     pub reference: BacklinkRef,
 }
@@ -574,7 +604,7 @@ pub enum BacklinkRef {
         field: &'static str,
         /// The intermediate document this reference was reached *through*,
         /// for a transitive backlink. `None` for a direct one.
-        via: Option<ItemRef>,
+        via: Option<DocRef>,
     },
     /// The review comment's own anchor, i.e. its coarsest true target (see
     /// [`crate::comment_target::comment_target`]). Only a code annotation
@@ -606,7 +636,7 @@ impl BacklinkRef {
                 1,
                 0,
                 (*field).to_string(),
-                via.as_ref().map(ItemRef::label).unwrap_or_default(),
+                via.as_ref().map(DocRef::label).unwrap_or_default(),
             ),
             BacklinkRef::Anchor => (2, 0, String::new(), String::new()),
         }
@@ -638,7 +668,7 @@ impl BacklinkEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeAnnotation {
     /// The document (or review comment) that annotates the location.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Where in that document: a body link ([`BacklinkRef::Body`]), a
     /// change review's structural commit field ([`BacklinkRef::Field`]), or
     /// a review comment's own anchor ([`BacklinkRef::Anchor`]).
@@ -677,7 +707,16 @@ fn markdown_options() -> Options {
         | Options::ENABLE_GFM
 }
 
-/// Walks a markdown body and finds every `rdm:` link destination.
+/// Walks a markdown body and finds every `rdm:` link destination, parsing
+/// each against the [builtin registry](crate::builtin_kinds::builtin) —
+/// [`extract_links_in`] with that registry.
+#[must_use]
+pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnostic>) {
+    extract_links_in(crate::builtin_kinds::builtin(), body)
+}
+
+/// Walks a markdown body and finds every `rdm:` link destination, parsing
+/// each with [`parse_in`] against `registry`.
 ///
 /// Non-`rdm:` destinations (`https:`, relative paths, etc.) are silently
 /// skipped. Destinations inside inline code spans or fenced/indented code
@@ -689,7 +728,10 @@ fn markdown_options() -> Options {
 /// diagnostics for `rdm:`-prefixed destinations that failed to parse, kept
 /// for a later `link check` feature.
 #[must_use]
-pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnostic>) {
+pub fn extract_links_in(
+    registry: &KindRegistry,
+    body: &str,
+) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnostic>) {
     let mut links = Vec::new();
     let mut diagnostics = Vec::new();
 
@@ -699,7 +741,7 @@ pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnost
             if !dest_url.starts_with("rdm:") {
                 continue;
             }
-            match parse(&dest_url) {
+            match parse_in(registry, &dest_url) {
                 Ok(link) => links.push((range, link)),
                 Err(error) => diagnostics.push(LinkDiagnostic {
                     range,
@@ -713,22 +755,6 @@ pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnost
     (links, diagnostics)
 }
 
-/// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
-///
-/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
-/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
-/// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
-/// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
-/// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
-/// (see [`parse`]). All four are enforced here.
-pub(crate) const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
-
-/// Whether `slug` is reserved and therefore invalid as a roadmap slug.
-#[must_use]
-pub fn is_reserved_roadmap_slug(slug: &str) -> bool {
-    RESERVED_ROADMAP_SLUGS.contains(&slug)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -738,35 +764,19 @@ mod tests {
     #[test]
     fn parse_roadmap_item_ref() {
         let link = parse("rdm:roadmap/auth").unwrap();
-        assert_eq!(
-            link,
-            Link::Item(ItemRef::Roadmap {
-                roadmap: "auth".to_string()
-            })
-        );
+        assert_eq!(link, Link::Doc(DocRef::new("roadmap", "auth")));
     }
 
     #[test]
     fn parse_phase_item_ref_with_stem() {
         let link = parse("rdm:phase/auth/phase-1-design").unwrap();
-        assert_eq!(
-            link,
-            Link::Item(ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            })
-        );
+        assert_eq!(link, Link::Doc(DocRef::new("phase", "auth/phase-1-design")));
     }
 
     #[test]
     fn parse_task_item_ref() {
         let link = parse("rdm:task/fix-login").unwrap();
-        assert_eq!(
-            link,
-            Link::Item(ItemRef::Task {
-                slug: "fix-login".to_string()
-            })
-        );
+        assert_eq!(link, Link::Doc(DocRef::new("task", "fix-login")));
     }
 
     #[test]
@@ -853,9 +863,66 @@ mod tests {
     fn parse_rejects_unknown_kind() {
         let err = parse("rdm:foo/bar").unwrap_err();
         assert!(matches!(err, LinkParseError::UnknownKind { .. }));
-        let msg = err.to_string();
-        assert!(msg.contains("foo"));
-        assert!(msg.contains("rdm:foo/bar"));
+        assert_eq!(
+            err.to_string(),
+            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src"
+        );
+        let empty = parse_in(&KindRegistry::new(), "rdm:foo/bar").unwrap_err();
+        assert_eq!(
+            empty.to_string(),
+            "unknown link kind 'foo' in 'rdm:foo/bar' — expected src"
+        );
+    }
+
+    #[test]
+    fn parse_rejects_an_id_its_kind_does_not_bind() {
+        for (uri, expected) in [
+            ("rdm:roadmap/", "roadmap/<roadmap>"),
+            ("rdm:roadmap/a/b", "roadmap/<roadmap>"),
+            ("rdm:phase/auth", "phase/<roadmap>/<stem>"),
+            ("rdm:phase/auth/", "phase/<roadmap>/<stem>"),
+            ("rdm:task/a/b", "task/<task>"),
+            ("rdm:plan/", "plan/<plan>"),
+        ] {
+            let err = parse(uri).unwrap_err();
+            assert!(
+                matches!(&err, LinkParseError::InvalidDocRef { expected: e, .. } if e == expected),
+                "{uri}: {err:?}"
+            );
+            assert_eq!(
+                err.to_string(),
+                format!("invalid item reference in '{uri}': expected {expected}")
+            );
+        }
+    }
+
+    #[test]
+    fn every_builtin_kind_is_linkable() {
+        let registry = crate::builtin_kinds::builtin();
+        for kind in registry.kinds() {
+            let id = kind
+                .id_template()
+                .split('/')
+                .map(|_| "v")
+                .collect::<Vec<_>>()
+                .join("/");
+            let uri = format!("rdm:{}/{id}", kind.name());
+            let link = parse(&uri).unwrap();
+            assert_eq!(
+                link,
+                Link::Doc(registry.doc_ref(kind.name(), &id).unwrap()),
+                "{uri}"
+            );
+            assert_eq!(link.to_string(), uri);
+        }
+    }
+
+    #[test]
+    fn a_numeric_phase_stem_stays_syntactic() {
+        assert_eq!(
+            parse("rdm:phase/a/2").unwrap(),
+            Link::Doc(DocRef::new("phase", "a/2"))
+        );
     }
 
     #[test]
@@ -902,12 +969,7 @@ mod tests {
         let (links, diagnostics) = extract_links(body);
         assert_eq!(links.len(), 1);
         assert!(diagnostics.is_empty());
-        assert_eq!(
-            links[0].1,
-            Link::Item(ItemRef::Roadmap {
-                roadmap: "auth".to_string()
-            })
-        );
+        assert_eq!(links[0].1, Link::Doc(DocRef::new("roadmap", "auth")));
         assert_eq!(
             &body[links[0].0.clone()],
             "[the auth roadmap](rdm:roadmap/auth)"
@@ -920,12 +982,7 @@ mod tests {
         let (links, diagnostics) = extract_links(body);
         assert_eq!(links.len(), 1);
         assert!(diagnostics.is_empty());
-        assert_eq!(
-            links[0].1,
-            Link::Item(ItemRef::Task {
-                slug: "fix-login".to_string()
-            })
-        );
+        assert_eq!(links[0].1, Link::Doc(DocRef::new("task", "fix-login")));
     }
 
     #[test]
@@ -945,10 +1002,7 @@ mod tests {
         assert!(diagnostics.is_empty());
         assert_eq!(
             links[0].1,
-            Link::Item(ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            })
+            Link::Doc(DocRef::new("phase", "auth/phase-1-design"))
         );
     }
 
@@ -984,40 +1038,11 @@ mod tests {
         ));
     }
 
-    // --- AC5: reserved roadmap slugs ---
-
-    #[test]
-    fn src_is_reserved() {
-        assert!(is_reserved_roadmap_slug("src"));
-    }
-
-    #[test]
-    fn task_is_reserved() {
-        assert!(is_reserved_roadmap_slug("task"));
-    }
-
-    #[test]
-    fn plan_is_reserved() {
-        // A roadmap literally named `plan` would shadow the `plan/<slug>`
-        // reference kind, exactly as `task` would shadow `task/<slug>`.
-        assert!(is_reserved_roadmap_slug("plan"));
-    }
-
     #[test]
     fn parse_plan_item_ref() {
         let link = parse("rdm:plan/impl-auth-v2").unwrap();
-        assert_eq!(
-            link,
-            Link::Item(ItemRef::Plan {
-                slug: "impl-auth-v2".to_string()
-            })
-        );
+        assert_eq!(link, Link::Doc(DocRef::new("plan", "impl-auth-v2")));
         assert_eq!(link.to_string(), "rdm:plan/impl-auth-v2");
-    }
-
-    #[test]
-    fn other_slugs_are_not_reserved() {
-        assert!(!is_reserved_roadmap_slug("auth"));
     }
 
     // --- commit link form: rdm:src@<sha> ---
@@ -1079,9 +1104,10 @@ mod tests {
     fn parse_change_still_not_linkable_and_names_commit_form() {
         let err = parse("rdm:change/abc1234").unwrap_err();
         assert!(matches!(err, LinkParseError::NotLinkable { .. }));
-        let msg = err.to_string();
-        assert!(msg.contains("rdm:src@<sha>"), "{msg}");
-        assert!(msg.contains("rdm:src/<path>@<sha>"), "{msg}");
+        assert_eq!(
+            err.to_string(),
+            "'rdm:change/abc1234' names a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>"
+        );
     }
 
     #[test]
@@ -1102,10 +1128,7 @@ mod tests {
 
     #[test]
     fn backlink_target_label_for_item_and_commit() {
-        let item: BacklinkTarget = ItemRef::Task {
-            slug: "fix-login".to_string(),
-        }
-        .into();
+        let item: BacklinkTarget = DocRef::new("task", "fix-login").into();
         assert_eq!(item.label(), "task/fix-login");
         let commit = BacklinkTarget::Commit {
             rev: "a1b2c3d".to_string(),

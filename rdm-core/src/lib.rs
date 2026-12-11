@@ -41,13 +41,15 @@ pub mod error;
 mod frontmatter;
 /// Document I/O primitives for plan repo data.
 pub mod io;
+/// The typed view of a reference to a roadmap, phase, task or plan.
+pub mod item_ref;
 /// Serializable JSON output types for CLI and API consumers.
 pub mod json;
 /// The kind registry: where each kind of document lives, how it is
 /// identified, its aliases, presentation roles and reference fields.
 pub mod kind;
-/// The `rdm:` link scheme: parsing item and code references, and
-/// extracting them from markdown bodies.
+/// The `rdm:` link scheme: parsing document references over the kind
+/// registry and code references, and extracting them from markdown bodies.
 pub mod link;
 /// A best-effort, age-bounded advisory file lock, shared by the store's flush
 /// precondition and the scoped-commit path.

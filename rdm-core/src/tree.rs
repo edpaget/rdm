@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use crate::document::Document;
+use crate::item_ref::ItemRef;
 use crate::model::{Phase, ReviewTarget, Roadmap, Task};
 use crate::store::Store;
 
@@ -129,10 +130,10 @@ fn build_roadmap_node(doc: &Document<Roadmap>, phases: &[(String, Document<Phase
                 stem.clone(),
                 TreeNodeKind::Phase,
                 Some(pd.frontmatter.status.to_string()),
-                &ReviewTarget::Phase {
+                &ReviewTarget::Item(ItemRef::Phase {
                     roadmap: roadmap.clone(),
                     stem: stem.clone(),
-                },
+                }),
                 Vec::new(),
             )
         })
@@ -142,9 +143,9 @@ fn build_roadmap_node(doc: &Document<Roadmap>, phases: &[(String, Document<Phase
         roadmap.clone(),
         TreeNodeKind::Roadmap,
         None,
-        &ReviewTarget::Roadmap {
+        &ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: roadmap.clone(),
-        },
+        }),
         phase_children,
     )
 }
@@ -154,9 +155,9 @@ fn build_task_node(slug: &str, doc: &Document<Task>) -> TreeNode {
         slug.to_string(),
         TreeNodeKind::Task,
         Some(doc.frontmatter.status.to_string()),
-        &ReviewTarget::Task {
+        &ReviewTarget::Item(ItemRef::Task {
             slug: slug.to_string(),
-        },
+        }),
         Vec::new(),
     )
 }

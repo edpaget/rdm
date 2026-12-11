@@ -1492,20 +1492,20 @@ pub fn format_review_list_md(reviews: &[(String, Document<Review>)]) -> String {
 // Link formatters
 // ---------------------------------------------------------------------------
 
-/// Renders a [`DocRef`](crate::link::DocRef) in the same `<kind>/<id>`
+/// Renders a [`ReferringDoc`](crate::link::ReferringDoc) in the same `<kind>/<id>`
 /// syntax [`ReviewTarget::label`](crate::model::ReviewTarget::label) uses
-/// for the four variants it shares with [`ItemRef`](crate::link::ItemRef),
+/// for the four variants it shares with [`ItemRef`](crate::item_ref::ItemRef),
 /// plus a review-specific rendering distinguishing a whole-review summary
 /// from one of its comments.
-fn format_doc_ref(doc_ref: &crate::link::DocRef) -> String {
-    use crate::link::DocRef;
+fn format_doc_ref(doc_ref: &crate::link::ReferringDoc) -> String {
+    use crate::link::ReferringDoc;
     match doc_ref {
-        DocRef::Roadmap { roadmap } => format!("roadmap/{roadmap}"),
-        DocRef::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
-        DocRef::Task { slug } => format!("task/{slug}"),
-        DocRef::Plan { slug } => format!("plan/{slug}"),
-        DocRef::Review { id, comment: None } => format!("review/{id}"),
-        DocRef::Review {
+        ReferringDoc::Roadmap { roadmap } => format!("roadmap/{roadmap}"),
+        ReferringDoc::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
+        ReferringDoc::Task { slug } => format!("task/{slug}"),
+        ReferringDoc::Plan { slug } => format!("plan/{slug}"),
+        ReferringDoc::Review { id, comment: None } => format!("review/{id}"),
+        ReferringDoc::Review {
             id,
             comment: Some(n),
         } => format!("review/{id}#comment-{n}"),
@@ -1739,7 +1739,7 @@ pub fn format_link_check_report(report: &crate::json::LinkCheckReportJson) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::link::ItemRef;
+    use crate::item_ref::ItemRef;
     use crate::model::{PhaseStatus, PlanStatus, Priority, TaskStatus};
     use chrono::{DateTime, NaiveDate};
 
@@ -2501,9 +2501,9 @@ mod tests {
             frontmatter: Review {
                 id: "2026-07-01-1430-a1b2".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Roadmap {
+                target: ReviewTarget::Item(ItemRef::Roadmap {
                     roadmap: "alpha".to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -2745,7 +2745,7 @@ mod tests {
                     body: "Name reads oddly.".to_string(),
                     reply: None,
                 }],
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: "rename-fns".to_string(),
                 }),
                 change_branch: Some("topic".to_string()),
@@ -2831,7 +2831,7 @@ mod tests {
         about_document.id = 2;
         about_document.anchor = None;
         about_document.anchor_state = Some(crate::model::AnchorState::WholeDocument);
-        about_document.document = Some(ReviewTarget::Phase {
+        about_document.document = Some(ItemRef::Phase {
             roadmap: "alpha".to_string(),
             stem: "phase-2-ops".to_string(),
         });
@@ -2964,7 +2964,7 @@ mod tests {
     #[test]
     fn link_check_report_lists_diagnostics_distinctly() {
         use crate::json::{LinkCheckReportJson, LinkDiagnosticJson};
-        use crate::link::DocRef;
+        use crate::link::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -2972,7 +2972,7 @@ mod tests {
             code_links_checked: 0,
             dangling: Vec::new(),
             diagnostics: vec![LinkDiagnosticJson {
-                document: DocRef::Task {
+                document: ReferringDoc::Task {
                     slug: "malformed".to_string(),
                 },
                 range_start: 5,
@@ -3004,7 +3004,7 @@ mod tests {
     #[test]
     fn link_check_report_reports_unresolved_commits_without_failing() {
         use crate::json::{LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::DocRef;
+        use crate::link::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -3015,7 +3015,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: DocRef::Task {
+                document: ReferringDoc::Task {
                     slug: "landed".to_string(),
                 },
                 range_start: Some(0),
@@ -3037,7 +3037,7 @@ mod tests {
     #[test]
     fn link_check_report_lists_unresolved_commits_alongside_problems_without_counting_them() {
         use crate::json::{DanglingLinkJson, LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::DocRef;
+        use crate::link::ReferringDoc;
 
         let report = LinkCheckReportJson {
             on: None,
@@ -3045,7 +3045,7 @@ mod tests {
             code_links_checked: 0,
             commit_links_checked: 1,
             dangling: vec![DanglingLinkJson {
-                document: DocRef::Task {
+                document: ReferringDoc::Task {
                     slug: "broken".to_string(),
                 },
                 range_start: 0,
@@ -3056,7 +3056,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: DocRef::Task {
+                document: ReferringDoc::Task {
                     slug: "landed".to_string(),
                 },
                 range_start: Some(0),
@@ -3086,7 +3086,7 @@ mod tests {
     #[test]
     fn link_check_report_names_the_field_of_a_structural_commit_ref() {
         use crate::json::{LinkCheckReportJson, UnresolvedCommitJson};
-        use crate::link::DocRef;
+        use crate::link::ReferringDoc;
 
         let sha = "b".repeat(40);
         let report = LinkCheckReportJson {
@@ -3098,7 +3098,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: DocRef::Review {
+                document: ReferringDoc::Review {
                     id: "2026-07-01-1430-a1b2".to_string(),
                     comment: None,
                 },
@@ -3164,9 +3164,9 @@ mod tests {
             frontmatter: Review {
                 id: id.to_string(),
                 author: "reviewer".to_string(),
-                target: ReviewTarget::Plan {
+                target: ReviewTarget::Item(ItemRef::Plan {
                     slug: plan_slug.to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Approve),
                 created: DateTime::from_timestamp(1_770_000_000, 0).unwrap(),
@@ -3586,7 +3586,7 @@ mod tests {
     #[test]
     fn code_annotations_format_empty_anchor_and_field_lines() {
         use crate::comment_target::{TargetLevel, TargetReason};
-        use crate::link::{BacklinkRef, CodeAnnotation, DocRef, Link};
+        use crate::link::{BacklinkRef, CodeAnnotation, Link, ReferringDoc};
         use crate::model::AnchorState;
 
         assert_eq!(
@@ -3595,7 +3595,7 @@ mod tests {
         );
 
         let head = "a".repeat(40);
-        let review = |comment| DocRef::Review {
+        let review = |comment| ReferringDoc::Review {
             id: "r1".to_string(),
             comment,
         };

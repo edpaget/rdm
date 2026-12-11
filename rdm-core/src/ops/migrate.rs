@@ -30,7 +30,8 @@ use crate::builtin_kinds::{PLAN, REVIEW, ROADMAP, builtin};
 use crate::document::Document;
 use crate::error::Result;
 use crate::frontmatter::{ReferenceScalar, ReferenceStyle, Sharing};
-use crate::model::{Plan, Review, ReviewTarget, Roadmap};
+use crate::item_ref::ItemRef;
+use crate::model::{Plan, Review, Roadmap};
 use crate::store::{RelPath, Store};
 
 /// The kind of document a [`MigratedDocument`] is.
@@ -327,7 +328,7 @@ fn respelled(path: &RelPath, kind: MigratedKind, content: &str) -> Result<Respel
 }
 
 /// The `rdm:` link rdm writes for `target`.
-fn link(target: &ReviewTarget) -> String {
+fn link(target: &ItemRef) -> String {
     format!("rdm:{}", target.label())
 }
 

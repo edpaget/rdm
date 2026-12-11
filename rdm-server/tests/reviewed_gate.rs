@@ -15,7 +15,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use rdm_core::document::Document;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     PhaseStatus, Plan, PlanStatus, Priority, Review, ReviewState, ReviewTarget, TaskStatus, Verdict,
 };
@@ -181,7 +181,7 @@ fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
                 created: Utc::now(),
                 submitted: Some(Utc::now()),
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: plan_slug.to_string(),
                 }),
                 change_branch: None,
@@ -635,7 +635,7 @@ fn add_chain_review(
                 created: Utc::now(),
                 submitted: Some(Utc::now()),
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: plan_slug.to_string(),
                 }),
                 change_branch: None,

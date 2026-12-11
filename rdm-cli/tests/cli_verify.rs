@@ -939,7 +939,7 @@ fn verify_run_resolves_a_phase_of_a_roadmap_literally_named_roadmap() {
     // in RESERVED_ROADMAP_SLUGS, only task/plan/src/change are). Before this
     // fix, `roadmap/<stem>` could never address one of ITS OWN phases:
     // `ReviewTarget::from_str` parses `roadmap/<rest>` as
-    // `ReviewTarget::Roadmap { roadmap: rest }` whenever `rest` has no `/`,
+    // `ReviewTarget::Item(ItemRef::Roadmap { roadmap: rest })` whenever `rest` has no `/`,
     // so `normalize_item_grammar` collapsed it to the bare slug `<rest>` and
     // it resolved (or failed to) as an unrelated roadmap named `<rest>`.
     rdm()

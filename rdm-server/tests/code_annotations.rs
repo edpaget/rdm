@@ -27,7 +27,7 @@ use std::process::Command;
 
 use chrono::Utc;
 use rdm_core::document::Document;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     Anchor, AnchorState, Plan, PlanStatus, Priority, Review, ReviewComment, ReviewCommentStatus,
     ReviewState, ReviewTarget, Verdict,
@@ -240,7 +240,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 created: Utc::now(),
                 submitted: Some(Utc::now()),
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: PLAN.to_string(),
                 }),
                 change_branch: Some("topic".to_string()),

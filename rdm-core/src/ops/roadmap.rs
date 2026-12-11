@@ -9,6 +9,22 @@ use crate::model::{Phase, PhaseStatus, Priority, Roadmap, RoadmapSort};
 use crate::ops::update::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
 use crate::store::{DirEntryKind, RelPath, Store};
 
+/// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
+///
+/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
+/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
+/// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
+/// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
+/// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
+/// (see [`crate::builtin_kinds::CHANGE`]). All four are enforced here.
+pub(crate) const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
+
+/// Whether `slug` is reserved and therefore invalid as a roadmap slug.
+#[must_use]
+pub fn is_reserved_roadmap_slug(slug: &str) -> bool {
+    RESERVED_ROADMAP_SLUGS.contains(&slug)
+}
+
 /// Overall status of a roadmap, aggregated from its phase statuses.
 ///
 /// This is a coarser view than [`PhaseStatus`]: a roadmap is `Done` only when
@@ -136,7 +152,7 @@ pub struct CreateRoadmap<'a> {
 ///
 /// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
 /// [`Error::ReservedRoadmapSlug`] if `slug` is a reserved prefix (see
-/// [`crate::link::is_reserved_roadmap_slug`]),
+/// [`is_reserved_roadmap_slug`]),
 /// [`Error::DuplicateSlug`] if the roadmap already exists,
 /// [`Error::Io`] if file creation fails, or
 /// [`Error::FrontmatterParse`] if frontmatter serialization fails.
@@ -158,7 +174,7 @@ pub fn create_roadmap(store: &mut impl Store, req: CreateRoadmap<'_>) -> Result<
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
-    if crate::link::is_reserved_roadmap_slug(slug) {
+    if is_reserved_roadmap_slug(slug) {
         return Err(Error::ReservedRoadmapSlug(slug.to_string()));
     }
     let roadmap_file = crate::paths::roadmap_path(project, slug);
@@ -822,6 +838,28 @@ fn has_cycle(adj: &std::collections::HashMap<&str, Vec<&str>>, start: &str) -> b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn src_is_reserved() {
+        assert!(is_reserved_roadmap_slug("src"));
+    }
+
+    #[test]
+    fn task_is_reserved() {
+        assert!(is_reserved_roadmap_slug("task"));
+    }
+
+    #[test]
+    fn plan_is_reserved() {
+        // A roadmap literally named `plan` would shadow the `plan/<slug>`
+        // reference kind, exactly as `task` would shadow `task/<slug>`.
+        assert!(is_reserved_roadmap_slug("plan"));
+    }
+
+    #[test]
+    fn other_slugs_are_not_reserved() {
+        assert!(!is_reserved_roadmap_slug("auth"));
+    }
 
     fn roadmap_doc(slug: &str, tags: Option<&[&str]>) -> Document<Roadmap> {
         Document {

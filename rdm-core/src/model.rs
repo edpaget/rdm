@@ -6,6 +6,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::document::DeclaredKeys;
+use crate::item_ref::ItemRef;
 
 /// Error returned when a string cannot be parsed into one of the model enums.
 ///
@@ -821,41 +822,43 @@ impl FromStr for PlanStatus {
     }
 }
 
-/// Serde shim serializing a [`ReviewTarget`] as the canonical `rdm:`-prefixed
+/// Serde shim serializing an [`ItemRef`] as the canonical `rdm:`-prefixed
 /// URI string (`rdm:phase/auth/phase-1-design`) rather than as a tagged
 /// mapping.
 ///
 /// Deserialization routes through [`crate::link::parse`], so a plan's
 /// `implements`/`supersedes` frontmatter shares exactly one grammar with
-/// `rdm review --on` and `rdm:` body links. A bare
+/// `rdm:` body links, narrowed to the four plan-item kinds. A bare
 /// `phase/auth/phase-1-design` (no `rdm:` prefix) is also accepted, for
 /// hand-edited files; serialization always emits the `rdm:` form.
 pub(crate) mod plan_ref {
-    use super::ReviewTarget;
+    use crate::item_ref::ItemRef;
+    use crate::link::Link;
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Parses either the canonical `rdm:<kind>/…` form or a bare
     /// `<kind>/…` item reference.
-    pub(crate) fn parse_ref<E: serde::de::Error>(raw: &str) -> Result<ReviewTarget, E> {
+    pub(crate) fn parse_ref<E: serde::de::Error>(raw: &str) -> Result<ItemRef, E> {
         let uri = if raw.starts_with("rdm:") {
             raw.to_string()
         } else {
             format!("rdm:{raw}")
         };
+        let refused = |what: &str| {
+            E::custom(format!(
+                "'{raw}' is a {what} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
+            ))
+        };
         match crate::link::parse(&uri) {
-            Ok(crate::link::Link::Item(item_ref)) => Ok(item_ref),
-            Ok(crate::link::Link::Code { .. } | crate::link::Link::Commit { .. }) => {
-                Err(E::custom(format!(
-                    "'{raw}' is a source-code reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
-                )))
-            }
+            Ok(Link::Doc(doc)) => ItemRef::from_doc_ref(&doc).ok_or_else(|| refused(doc.kind())),
+            Ok(Link::Code { .. } | Link::Commit { .. }) => Err(refused("source-code")),
             Err(e) => Err(E::custom(e.to_string())),
         }
     }
 
     /// Serializes a reference as `rdm:<kind>/…`.
     pub(crate) fn serialize<S: Serializer>(
-        value: &ReviewTarget,
+        value: &ItemRef,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format!("rdm:{}", value.label()))
@@ -864,20 +867,20 @@ pub(crate) mod plan_ref {
     /// Deserializes a reference from either accepted string form.
     pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<ReviewTarget, D::Error> {
+    ) -> Result<ItemRef, D::Error> {
         let raw = String::deserialize(deserializer)?;
         parse_ref(&raw)
     }
 
     /// The `Option` flavor, for the optional `supersedes` field.
     pub(crate) mod option {
-        use super::super::ReviewTarget;
+        use crate::item_ref::ItemRef;
         use serde::{Deserialize, Deserializer, Serializer};
 
         /// Serializes `Some(ref)` as `rdm:<kind>/…`; `None` is skipped by
         /// the field's `skip_serializing_if`.
         pub(crate) fn serialize<S: Serializer>(
-            value: &Option<ReviewTarget>,
+            value: &Option<ItemRef>,
             serializer: S,
         ) -> Result<S::Ok, S::Error> {
             match value {
@@ -889,7 +892,7 @@ pub(crate) mod plan_ref {
         /// Deserializes an optional reference from either accepted string form.
         pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
             deserializer: D,
-        ) -> Result<Option<ReviewTarget>, D::Error> {
+        ) -> Result<Option<ItemRef>, D::Error> {
             let raw: Option<String> = Option::deserialize(deserializer)?;
             match raw {
                 Some(raw) => super::parse_ref(&raw).map(Some),
@@ -923,14 +926,14 @@ pub struct Plan {
     pub title: String,
     /// The phase or task this plan implements. Exactly one target.
     #[serde(with = "crate::model::plan_ref")]
-    pub implements: ReviewTarget,
+    pub implements: ItemRef,
     /// The earlier plan this one replaces, if any.
     #[serde(
         default,
         with = "crate::model::plan_ref::option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub supersedes: Option<ReviewTarget>,
+    pub supersedes: Option<ItemRef>,
     /// Current status, derived from reviews rather than set directly.
     pub status: PlanStatus,
     /// Date the plan was created.
@@ -995,9 +998,10 @@ fn phase_entry_from_disk(roadmap: &str, entry: String) -> String {
         return entry;
     }
     match crate::link::parse(&entry) {
-        Ok(crate::link::Link::Item(ReviewTarget::Phase { roadmap: r, stem })) if r == roadmap => {
-            stem
-        }
+        Ok(crate::link::Link::Doc(doc)) => match ItemRef::from_doc_ref(&doc) {
+            Some(ItemRef::Phase { roadmap: r, stem }) if r == roadmap => stem,
+            _ => entry,
+        },
         _ => entry,
     }
 }
@@ -1009,7 +1013,10 @@ fn dependency_entry_from_disk(entry: String) -> String {
         return entry;
     }
     match crate::link::parse(&entry) {
-        Ok(crate::link::Link::Item(ReviewTarget::Roadmap { roadmap })) => roadmap,
+        Ok(crate::link::Link::Doc(doc)) => match ItemRef::from_doc_ref(&doc) {
+            Some(ItemRef::Roadmap { roadmap }) => roadmap,
+            _ => entry,
+        },
         _ => entry,
     }
 }
@@ -1295,39 +1302,23 @@ impl FromStr for CommitRepo {
     }
 }
 
-/// The plan item a review targets.
+/// What a review targets: a plan item, or a change in the project's source
+/// repository.
 ///
-/// Serialized as a tagged mapping keyed on `kind` (`roadmap` | `phase` |
-/// `task` | `plan`). Target existence is deliberately **not** validated at parse
-/// time — a review whose target has been renamed or deleted (a dangling
-/// target) still loads, so renames never corrupt the review store.
+/// Stored as a tagged mapping keyed on `kind` (`roadmap` | `phase` | `task`
+/// | `plan` | `change`). Target existence is deliberately **not** validated
+/// at parse time — a review whose target has been renamed or deleted (a
+/// dangling target) still loads, so renames never corrupt the review store.
 /// Existence is checked when a review is *created*, by the operations
-/// layer (a later phase).
+/// layer.
+///
+/// A plan item is held as the typed [`ItemRef`]; [`ReviewTarget::doc_ref`]
+/// gives the generic [`DocRef`](crate::kind::DocRef) for it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(from = "TargetRepr", into = "TargetRepr")]
 pub enum ReviewTarget {
-    /// A whole roadmap.
-    Roadmap {
-        /// Roadmap slug.
-        roadmap: String,
-    },
-    /// A single phase within a roadmap.
-    Phase {
-        /// Roadmap slug the phase belongs to.
-        roadmap: String,
-        /// Phase file stem (e.g. `phase-1-design`).
-        stem: String,
-    },
-    /// A standalone task.
-    Task {
-        /// Task slug.
-        slug: String,
-    },
-    /// An implementation plan for a phase or task.
-    Plan {
-        /// Plan slug.
-        slug: String,
-    },
+    /// A roadmap, phase, task or implementation plan.
+    Item(ItemRef),
     /// A set of commits in the project's **source** repository — the code
     /// change itself, rather than any plan-repo document.
     ///
@@ -1345,9 +1336,64 @@ pub enum ReviewTarget {
         /// Full 40-character commit SHA of the reviewed tip.
         head: String,
         /// The base the change is diffed against, when known.
+        base: Option<String>,
+    },
+}
+
+/// [`ReviewTarget`] as it is stored: one flat tagged mapping per kind.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+enum TargetRepr {
+    Roadmap {
+        roadmap: String,
+    },
+    Phase {
+        roadmap: String,
+        stem: String,
+    },
+    Task {
+        slug: String,
+    },
+    Plan {
+        slug: String,
+    },
+    Change {
+        head: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         base: Option<String>,
     },
+}
+
+impl From<TargetRepr> for ReviewTarget {
+    fn from(repr: TargetRepr) -> Self {
+        match repr {
+            TargetRepr::Roadmap { roadmap } => ItemRef::Roadmap { roadmap }.into(),
+            TargetRepr::Phase { roadmap, stem } => ItemRef::Phase { roadmap, stem }.into(),
+            TargetRepr::Task { slug } => ItemRef::Task { slug }.into(),
+            TargetRepr::Plan { slug } => ItemRef::Plan { slug }.into(),
+            TargetRepr::Change { head, base } => ReviewTarget::Change { head, base },
+        }
+    }
+}
+
+impl From<ReviewTarget> for TargetRepr {
+    fn from(target: ReviewTarget) -> Self {
+        match target {
+            ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => TargetRepr::Roadmap { roadmap },
+            ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
+                TargetRepr::Phase { roadmap, stem }
+            }
+            ReviewTarget::Item(ItemRef::Task { slug }) => TargetRepr::Task { slug },
+            ReviewTarget::Item(ItemRef::Plan { slug }) => TargetRepr::Plan { slug },
+            ReviewTarget::Change { head, base } => TargetRepr::Change { head, base },
+        }
+    }
+}
+
+impl From<ItemRef> for ReviewTarget {
+    fn from(item: ItemRef) -> Self {
+        ReviewTarget::Item(item)
+    }
 }
 
 /// Returns `true` when `s` is exactly 40 lowercase ASCII hexadecimal
@@ -1412,19 +1458,17 @@ impl ReviewTarget {
     /// # Examples
     ///
     /// ```
+    /// use rdm_core::item_ref::ItemRef;
     /// use rdm_core::model::{CommitRepo, ReviewTarget};
     ///
-    /// let task = ReviewTarget::Task { slug: "fix-login".into() };
+    /// let task: ReviewTarget = ItemRef::Task { slug: "fix-login".into() }.into();
     /// assert_eq!(task.implied_commit_repo(), CommitRepo::Plan);
     /// ```
     #[must_use]
     pub fn implied_commit_repo(&self) -> CommitRepo {
         match self {
             ReviewTarget::Change { .. } => CommitRepo::Source,
-            ReviewTarget::Roadmap { .. }
-            | ReviewTarget::Phase { .. }
-            | ReviewTarget::Task { .. }
-            | ReviewTarget::Plan { .. } => CommitRepo::Plan,
+            ReviewTarget::Item(_) => CommitRepo::Plan,
         }
     }
 
@@ -1440,10 +1484,7 @@ impl ReviewTarget {
     #[must_use]
     pub fn label(&self) -> String {
         match self {
-            ReviewTarget::Roadmap { roadmap } => format!("roadmap/{roadmap}"),
-            ReviewTarget::Phase { roadmap, stem } => format!("phase/{roadmap}/{stem}"),
-            ReviewTarget::Task { slug } => format!("task/{slug}"),
-            ReviewTarget::Plan { slug } => format!("plan/{slug}"),
+            ReviewTarget::Item(item) => item.label(),
             // Deliberately head-only: `base` is provenance, not identity.
             ReviewTarget::Change { head, .. } => format!("change/{head}"),
         }
@@ -1460,22 +1501,21 @@ impl ReviewTarget {
     /// # Examples
     ///
     /// ```
+    /// use rdm_core::item_ref::ItemRef;
     /// use rdm_core::model::ReviewTarget;
     ///
-    /// let phase = ReviewTarget::Phase {
+    /// let phase = ReviewTarget::Item(ItemRef::Phase {
     ///     roadmap: "alpha".into(),
     ///     stem: "phase-1-setup".into(),
-    /// };
+    /// });
     /// assert_eq!(phase.item_ref().as_deref(), Some("alpha/phase-1-setup"));
     /// assert_eq!(phase.label(), "phase/alpha/phase-1-setup");
     /// ```
     #[must_use]
     pub fn item_ref(&self) -> Option<String> {
         match self {
-            ReviewTarget::Roadmap { roadmap } => Some(roadmap.clone()),
-            ReviewTarget::Phase { roadmap, stem } => Some(format!("{roadmap}/{stem}")),
-            ReviewTarget::Task { slug } => Some(format!("task/{slug}")),
-            ReviewTarget::Plan { .. } | ReviewTarget::Change { .. } => None,
+            ReviewTarget::Item(item) => item.item_ref(),
+            ReviewTarget::Change { .. } => None,
         }
     }
 
@@ -1513,12 +1553,38 @@ impl ReviewTarget {
     #[must_use]
     pub fn kind(&self) -> ReviewTargetKind {
         match self {
-            ReviewTarget::Roadmap { .. } => ReviewTargetKind::Roadmap,
-            ReviewTarget::Phase { .. } => ReviewTargetKind::Phase,
-            ReviewTarget::Task { .. } => ReviewTargetKind::Task,
-            ReviewTarget::Plan { .. } => ReviewTargetKind::Plan,
+            ReviewTarget::Item(item) => item.kind(),
             ReviewTarget::Change { .. } => ReviewTargetKind::Change,
         }
+    }
+
+    /// The plan item the target names, or `None` for a change.
+    #[must_use]
+    pub fn item(&self) -> Option<&ItemRef> {
+        match self {
+            ReviewTarget::Item(item) => Some(item),
+            ReviewTarget::Change { .. } => None,
+        }
+    }
+
+    /// The generic reference to the plan item the target names, or `None`
+    /// for a change.
+    #[must_use]
+    pub fn doc_ref(&self) -> Option<crate::kind::DocRef> {
+        self.item().map(ItemRef::doc_ref)
+    }
+
+    /// The plan item the target names, for a caller that needs a plan-repo
+    /// document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::ChangeTargetHasNoDocument`] for a
+    /// change: it names source-repository commits, not a document in the
+    /// plan repo.
+    pub fn document(&self) -> crate::error::Result<&ItemRef> {
+        self.item()
+            .ok_or_else(|| crate::error::Error::ChangeTargetHasNoDocument(self.label()))
     }
 }
 
@@ -1548,36 +1614,24 @@ impl FromStr for ReviewTarget {
             )
         };
         let (kind, rest) = s.split_once('/').ok_or_else(invalid)?;
-        match kind {
-            "roadmap" if !rest.is_empty() && !rest.contains('/') => Ok(ReviewTarget::Roadmap {
-                roadmap: rest.to_string(),
-            }),
-            "task" if !rest.is_empty() && !rest.contains('/') => Ok(ReviewTarget::Task {
-                slug: rest.to_string(),
-            }),
-            "plan" if !rest.is_empty() && !rest.contains('/') => Ok(ReviewTarget::Plan {
-                slug: rest.to_string(),
-            }),
+        if kind == crate::builtin_kinds::CHANGE {
             // Purely syntactic, like a numeric phase stem: `<rev>` is kept
             // verbatim and the resulting target carries no `base`. The CLI
             // rev-parses the revision against the source repo and fills the
             // merge-base in before anything is stored.
-            "change" if !rest.is_empty() && !rest.contains('/') => Ok(ReviewTarget::Change {
+            if rest.is_empty() || rest.contains('/') {
+                return Err(invalid());
+            }
+            return Ok(ReviewTarget::Change {
                 head: rest.to_string(),
                 base: None,
-            }),
-            "phase" => {
-                let (roadmap, stem) = rest.split_once('/').ok_or_else(invalid)?;
-                if roadmap.is_empty() || stem.is_empty() || stem.contains('/') {
-                    return Err(invalid());
-                }
-                Ok(ReviewTarget::Phase {
-                    roadmap: roadmap.to_string(),
-                    stem: stem.to_string(),
-                })
-            }
-            _ => Err(invalid()),
+            });
         }
+        crate::builtin_kinds::builtin()
+            .doc_ref(kind, rest)
+            .and_then(|doc| ItemRef::from_doc_ref(&doc))
+            .map(ReviewTarget::Item)
+            .ok_or_else(invalid)
     }
 }
 
@@ -2143,7 +2197,7 @@ pub struct ReviewComment {
         with = "crate::model::plan_ref::option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub document: Option<ReviewTarget>,
+    pub document: Option<ItemRef>,
     /// The comment text (Markdown).
     pub body: String,
     /// Agent note set when the comment is addressed or needs clarification.
@@ -2210,7 +2264,7 @@ pub struct Review {
         with = "crate::model::plan_ref::option",
         skip_serializing_if = "Option::is_none"
     )]
-    pub implements: Option<ReviewTarget>,
+    pub implements: Option<ItemRef>,
     /// Source-repository branch the reviewed change was on when the review
     /// started, when the checkout had one (`None` on a detached HEAD, or on
     /// any non-`change` review).
@@ -2749,20 +2803,20 @@ mod tests {
 
     #[test]
     fn same_item_is_plain_equality_for_every_other_kind() {
-        let a = ReviewTarget::Task {
+        let a = ReviewTarget::Item(ItemRef::Task {
             slug: "x".to_string(),
-        };
-        let b = ReviewTarget::Task {
+        });
+        let b = ReviewTarget::Item(ItemRef::Task {
             slug: "x".to_string(),
-        };
-        let c = ReviewTarget::Task {
+        });
+        let c = ReviewTarget::Item(ItemRef::Task {
             slug: "y".to_string(),
-        };
+        });
         assert!(a.same_item(&b));
         assert!(!a.same_item(&c));
-        assert!(!a.same_item(&ReviewTarget::Roadmap {
+        assert!(!a.same_item(&ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "x".to_string()
-        }));
+        })));
     }
 
     #[test]
@@ -2897,7 +2951,7 @@ comments: []
         let comment: ReviewComment = crate::frontmatter::from_str(yaml).unwrap();
         assert_eq!(
             comment.document,
-            Some(ReviewTarget::Phase {
+            Some(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-2-login".to_string(),
             })
@@ -3087,17 +3141,17 @@ comments: []
 
     #[test]
     fn review_target_item_ref_per_kind() {
-        let rm = ReviewTarget::Roadmap {
+        let rm = ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "alpha".into(),
-        };
-        let ph = ReviewTarget::Phase {
+        });
+        let ph = ReviewTarget::Item(ItemRef::Phase {
             roadmap: "alpha".into(),
             stem: "phase-2-impl".into(),
-        };
-        let task = ReviewTarget::Task {
+        });
+        let task = ReviewTarget::Item(ItemRef::Task {
             slug: "fix-bug".into(),
-        };
-        let plan = ReviewTarget::Plan { slug: "p".into() };
+        });
+        let plan = ReviewTarget::Item(ItemRef::Plan { slug: "p".into() });
         let change = ReviewTarget::Change {
             head: "a".repeat(40),
             base: None,
@@ -4083,9 +4137,9 @@ title: Fantasy Baseball Manager
 
     #[test]
     fn review_target_roadmap_round_trip() {
-        let target = ReviewTarget::Roadmap {
+        let target = ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "auth".to_string(),
-        };
+        });
         let yaml = crate::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: roadmap"));
         assert!(yaml.contains("roadmap: auth"));
@@ -4095,10 +4149,10 @@ title: Fantasy Baseball Manager
 
     #[test]
     fn review_target_phase_round_trip() {
-        let target = ReviewTarget::Phase {
+        let target = ReviewTarget::Item(ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-1-design".to_string(),
-        };
+        });
         let yaml = crate::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: phase"));
         assert!(yaml.contains("roadmap: auth"));
@@ -4109,9 +4163,9 @@ title: Fantasy Baseball Manager
 
     #[test]
     fn review_target_task_round_trip() {
-        let target = ReviewTarget::Task {
+        let target = ReviewTarget::Item(ItemRef::Task {
             slug: "fix-login".to_string(),
-        };
+        });
         let yaml = crate::frontmatter::to_string(&target).unwrap();
         assert!(yaml.contains("kind: task"));
         assert!(yaml.contains("slug: fix-login"));
@@ -4124,9 +4178,9 @@ title: Fantasy Baseball Manager
         let target: ReviewTarget = "roadmap/auth".parse().unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "auth".to_string()
-            }
+            })
         );
     }
 
@@ -4135,19 +4189,19 @@ title: Fantasy Baseball Manager
         let target: ReviewTarget = "phase/auth/phase-1-design".parse().unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
-            }
+            })
         );
         // A numeric identifier is kept verbatim — resolution is the caller's job.
         let numeric: ReviewTarget = "phase/auth/2".parse().unwrap();
         assert_eq!(
             numeric,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "2".to_string(),
-            }
+            })
         );
     }
 
@@ -4156,9 +4210,9 @@ title: Fantasy Baseball Manager
         let target: ReviewTarget = "task/fix-login".parse().unwrap();
         assert_eq!(
             target,
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string()
-            }
+            })
         );
     }
 

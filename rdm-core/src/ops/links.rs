@@ -12,21 +12,23 @@ use std::ops::Range;
 
 use crate::comment_target::TargetLevel;
 use crate::error::{Error, Result};
+use crate::item_ref::ItemRef;
+use crate::kind::DocRef;
 use crate::link::{
-    BacklinkEntry, BacklinkRef, BacklinkTarget, CodeAnnotation, DocRef, ItemRef, Link, Resolved,
+    BacklinkEntry, BacklinkRef, BacklinkTarget, CodeAnnotation, Link, ReferringDoc, Resolved,
 };
 use crate::model::{Anchor, Project, ReviewTarget};
 use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
 use crate::store::Store;
 
-/// Resolves an item reference (`rdm:roadmap/...`, `rdm:phase/...`,
-/// `rdm:task/...`) against the store.
+/// Resolves a document reference (`rdm:roadmap/...`, `rdm:phase/...`,
+/// `rdm:task/...`, `rdm:plan/...`, or any other kind the
+/// [builtin registry](crate::builtin_kinds::builtin) knows) against the
+/// store.
 ///
-/// Existence is checked the same way [`crate::io::load_roadmap`],
-/// [`crate::io::load_phase`], and [`crate::io::load_task`] check it for
-/// their own lookups — a direct [`Store::exists`] path check — except for a
-/// [`ItemRef::Phase`] whose `stem` is a bare number, which is first resolved
-/// against the roadmap's real phase stems via
+/// Existence is a direct [`Store::exists`] check of the path
+/// [`item_ref_path`] gives — except that a phase whose `stem` is a bare
+/// number is first resolved against the roadmap's real phase stems via
 /// [`crate::ops::phase::resolve_phase_stem`] (the same list-and-match those
 /// callers use), matching `rdm phase show`/`update`'s own lookup convention.
 ///
@@ -36,7 +38,8 @@ use crate::store::Store;
 /// error. This is a deliberate, permanent contract: a dangling link is
 /// normal (the author renamed or deleted the thing it pointed at), not
 /// exceptional, so callers that want to warn about it inspect `exists`
-/// themselves rather than handling an `Err`.
+/// themselves rather than handling an `Err`. A reference to a kind the
+/// builtin registry does not know resolves to [`Resolved::Broken`].
 ///
 /// # Errors
 ///
@@ -45,27 +48,26 @@ use crate::store::Store;
 /// roadmap's phase directory cannot be listed, or
 /// [`crate::error::Error::FrontmatterParse`]/
 /// [`crate::error::Error::FrontmatterMissing`] if a phase file along the way
-/// has invalid frontmatter. An unresolvable roadmap or phase number itself
-/// is *not* one of these errors — it folds into `exists: false` per the
-/// contract above.
-pub fn resolve_item_link(store: &impl Store, project: &str, target: &ItemRef) -> Result<Resolved> {
-    let exists = match target {
-        ItemRef::Roadmap { roadmap } => store.exists(&crate::paths::roadmap_path(project, roadmap)),
-        ItemRef::Task { slug } => store.exists(&crate::paths::task_path(project, slug)),
-        ItemRef::Plan { slug } => store.exists(&crate::paths::plan_path(project, slug)),
-        ItemRef::Phase { roadmap, stem } => {
-            let (resolved_stem, found) = resolve_phase_stem_lenient(store, project, roadmap, stem)?;
-            found && store.exists(&crate::paths::phase_path(project, roadmap, &resolved_stem))
-        }
-        // A change names source-repo commits, not a plan-repo document, so
-        // there is nothing here to exist. `crate::link::parse` rejects the
-        // `change` kind outright, so this is only reachable from a caller
-        // holding a `ReviewTarget` directly.
-        ItemRef::Change { .. } => {
+/// has invalid frontmatter — or [`crate::error::Error::InvalidPath`] when
+/// the reference's ID makes no valid path. An unresolvable roadmap or phase
+/// number itself is *not* one of these errors — it folds into
+/// `exists: false` per the contract above.
+pub fn resolve_item_link(store: &impl Store, project: &str, target: &DocRef) -> Result<Resolved> {
+    let path = match item_ref_path(store, project, target) {
+        Ok(path) => path,
+        Err(err @ Error::UnregisteredKind(_)) => {
             return Ok(Resolved::Broken {
-                reason: crate::error::Error::ChangeTargetHasNoDocument(target.label()).to_string(),
+                reason: err.to_string(),
             });
         }
+        Err(err) => return Err(err),
+    };
+    let exists = match ItemRef::from_doc_ref(target) {
+        Some(ItemRef::Phase { roadmap, stem }) => {
+            let (_, found) = resolve_phase_stem_lenient(store, project, &roadmap, &stem)?;
+            found && store.exists(&path)
+        }
+        _ => store.exists(&path),
     };
     Ok(Resolved::Item {
         target: target.clone(),
@@ -105,14 +107,20 @@ fn resolve_phase_stem_lenient(
     }
 }
 
-/// Computes the plan-repo-relative path an [`ItemRef`] names — the single
+/// Computes the plan-repo-relative path a [`DocRef`] names — the single
 /// authoritative implementation of "what path does this reference resolve
-/// to", shared by [`resolve_item_link`]'s own existence check (via
-/// [`resolve_phase_stem_lenient`]) and any caller that additionally wants
-/// the path itself (`rdm-cli`'s `link resolve`/`link list`, which pass it
-/// through to [`crate::json::resolved_to_json`] since
+/// to", shared by [`resolve_item_link`]'s own existence check and any
+/// caller that additionally wants the path itself (`rdm-cli`'s `link
+/// resolve`/`link list`, which pass it through to
+/// [`crate::json::resolved_to_json`] since
 /// [`Resolved::Item`](crate::link::Resolved::Item) doesn't carry one — see
 /// that type's doc comment).
+///
+/// A phase resolves a numeric stem against the roadmap's phases first (via
+/// [`resolve_phase_stem_lenient`]); every other kind is the path of its
+/// kind's first-declared layout in the
+/// [builtin registry](crate::builtin_kinds::builtin) (see
+/// [`crate::kind::KindRegistry::doc_path`]).
 ///
 /// This does not check whether the resulting path exists — see
 /// [`resolve_item_link`] for that. A dangling roadmap or unmatched numeric
@@ -124,36 +132,27 @@ fn resolve_phase_stem_lenient(
 ///
 /// Propagates any [`crate::ops::phase::resolve_phase_stem`] error other than
 /// `RoadmapNotFound`/`PhaseNotFound` (e.g. `Io`, `FrontmatterParse`) when
-/// `target` is a [`ItemRef::Phase`] with a numeric stem.
+/// `target` is a phase with a numeric stem.
 ///
-/// Returns [`crate::error::Error::ChangeTargetHasNoDocument`] when `target`
-/// is an [`ItemRef::Change`]: a change names source-repository commits, not
-/// a plan-repo document, so no path exists to return. This is the one case
-/// where the never-errors-on-dangling contract above does not apply — the
-/// reference is well-formed, there is simply nothing in the plan repo it
-/// could name.
+/// Returns [`crate::error::Error::UnregisteredKind`] when `target` names a
+/// kind the builtin registry does not know, and
+/// [`crate::error::Error::InvalidPath`] when its ID makes no valid path.
 pub fn item_ref_path(
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
 ) -> Result<crate::store::RelPath> {
-    Ok(match target {
-        ItemRef::Roadmap { roadmap } => crate::paths::roadmap_path(project, roadmap),
-        ItemRef::Task { slug } => crate::paths::task_path(project, slug),
-        ItemRef::Plan { slug } => crate::paths::plan_path(project, slug),
-        ItemRef::Phase { roadmap, stem } => {
-            let (resolved_stem, _found) =
-                resolve_phase_stem_lenient(store, project, roadmap, stem)?;
-            crate::paths::phase_path(project, roadmap, &resolved_stem)
-        }
-        // No plan-repo path exists for a change target — see
-        // [`resolve_item_link`].
-        ItemRef::Change { .. } => {
-            return Err(crate::error::Error::ChangeTargetHasNoDocument(
-                target.label(),
-            ));
-        }
-    })
+    let registry = crate::builtin_kinds::builtin();
+    if registry.kind(target.kind()).is_none() {
+        return Err(Error::UnregisteredKind(target.label()));
+    }
+    if let Some(ItemRef::Phase { roadmap, stem }) = ItemRef::from_doc_ref(target) {
+        let (resolved_stem, _found) = resolve_phase_stem_lenient(store, project, &roadmap, &stem)?;
+        return Ok(crate::paths::phase_path(project, &roadmap, &resolved_stem));
+    }
+    registry
+        .doc_path(target, project)
+        .ok_or_else(|| Error::InvalidPath(target.label()))
 }
 
 /// Builds a GitHub-style web URL for a source location.
@@ -300,7 +299,7 @@ pub fn resolve_commit_link(project: &Project, rev: &str) -> Result<Resolved> {
 ///
 /// # Errors
 ///
-/// For [`Link::Item`], delegates to [`resolve_item_link`] — see its `#
+/// For [`Link::Doc`], delegates to [`resolve_item_link`] — see its `#
 /// Errors`. For [`Link::Code`], the project's `source` config must be loaded
 /// first (to build a `web_url`) via [`crate::io::load_project`], which can
 /// return [`crate::error::Error::ProjectNotFound`] if `project` doesn't
@@ -318,7 +317,7 @@ pub fn resolve_link(
     link: &Link,
 ) -> Result<Resolved> {
     match link {
-        Link::Item(target) => resolve_item_link(store, project, target),
+        Link::Doc(target) => resolve_item_link(store, project, target),
         Link::Code { path, rev, lines } => {
             let project_doc = crate::io::load_project(store, project)?;
             resolve_code_link(
@@ -375,12 +374,12 @@ pub fn resolve_link(
 /// never an error, so an orphaned review's comments are still scanned
 /// without failing the whole call.
 ///
-/// Results are sorted by [`DocRef`]'s derived order (document kind, then
+/// Results are sorted by [`ReferringDoc`]'s derived order (document kind, then
 /// the document's own identity), then by byte offset within the same
 /// document, so output is deterministic across repeated calls even though
 /// the underlying listing order is not otherwise guaranteed.
 ///
-/// A [`ItemRef::Phase`] whose `stem` is a bare number is normalized to the
+/// A phase reference whose `stem` is a bare number is normalized to the
 /// roadmap's canonical stem before matching (via [`normalize_item_ref`]) —
 /// both `target` itself and every item link found in a scanned body — so a
 /// link written as `rdm:phase/auth/1` and a caller-supplied
@@ -398,17 +397,6 @@ pub fn resolve_link(
 /// [`crate::error::Error::FrontmatterParse`] if any scanned document has
 /// invalid frontmatter — including while normalizing a numeric phase stem
 /// found in a link (see [`normalize_item_ref`]).
-///
-/// Returns [`crate::error::Error::ChangeTargetHasNoDocument`] when `target`
-/// is a [`BacklinkTarget::Item`] holding an [`ItemRef::Change`]: a change
-/// names source-repository commits, not a plan-repo document, so it can
-/// never be the destination of an `rdm:` item link or an `implements` field
-/// — the scan would always report zero backlinks, which silently
-/// misrepresents "nothing references this" as indistinguishable from "this
-/// kind of target can't be referenced at all". Matches the actionable
-/// rejection [`load_document_body`] already gives `link check`/`link list`
-/// for the same target kind. Name the commit with
-/// [`BacklinkTarget::Commit`] instead.
 ///
 /// Returns [`crate::error::Error::InvalidBacklinkTarget`] for a
 /// [`BacklinkTarget::Code`]: a source path is answered by
@@ -479,7 +467,7 @@ fn commit_refs(
             if revs_match(&commit_ref.rev, rev) {
                 entries.push((
                     BacklinkEntry {
-                        document: DocRef::Review {
+                        document: ReferringDoc::Review {
                             id: id.clone(),
                             comment: commit_ref.comment,
                         },
@@ -503,7 +491,7 @@ fn commit_refs(
 fn collect_commit_links(
     body: &str,
     rev: &str,
-    doc_ref: &DocRef,
+    doc_ref: &ReferringDoc,
     out: &mut Vec<(BacklinkEntry, String)>,
 ) {
     let (links, _diagnostics) = crate::link::extract_links(body);
@@ -567,7 +555,7 @@ fn collect_commit_links(
 ///   rest. Existence is checked only for an empty answer, so a path absent
 ///   at `HEAD` but annotated at an older commit still returns its entries.
 ///
-/// Results are sorted like [`backlinks`]: by [`DocRef`], then within one
+/// Results are sorted like [`backlinks`]: by [`ReferringDoc`], then within one
 /// document body links, then fields, then the anchor.
 ///
 /// [`TargetLevel::Commit`]: crate::comment_target::TargetLevel::Commit
@@ -669,7 +657,7 @@ fn anchor_annotation(
     target: crate::comment_target::CommentTarget,
 ) -> CodeAnnotation {
     CodeAnnotation {
-        document: DocRef::Review {
+        document: ReferringDoc::Review {
             id: id.to_string(),
             comment: Some(comment),
         },
@@ -868,7 +856,11 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// revision after `@` is empty. Otherwise returns whatever
 /// [`crate::ops::reviews::parse_review_target_ref`] returns
 /// ([`crate::error::Error::InvalidReviewTargetRef`], or a phase-number
-/// resolution error).
+/// resolution error), or [`crate::error::Error::ChangeTargetHasNoDocument`]
+/// for a `change/<sha>` reference: a change names source-repository
+/// commits, not a plan-repo document, so it can never be the destination of
+/// an `rdm:` link or an `implements` field — name the commit with
+/// `src@<sha>` instead.
 pub fn parse_backlink_target(
     store: &impl Store,
     project: &str,
@@ -890,15 +882,15 @@ pub fn parse_backlink_target(
                     .map_err(|e| invalid(e.to_string()))?;
                 Ok(BacklinkTarget::Code { path, rev, lines })
             }
-            Ok(Link::Item(_)) => Err(invalid(
+            Ok(Link::Doc(_)) => Err(invalid(
                 "not a source-repository reference — expected rdm:src@<sha> or rdm:src/<path>"
                     .to_string(),
             )),
             Err(e) => Err(invalid(e.to_string())),
         };
     }
-    let item = crate::ops::reviews::parse_review_target_ref(store, project, rest)?;
-    Ok(BacklinkTarget::Item(item))
+    let target = crate::ops::reviews::parse_review_target_ref(store, project, rest)?;
+    Ok(BacklinkTarget::Item(target.document()?.doc_ref()))
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Item`] — the item-link and
@@ -906,13 +898,8 @@ pub fn parse_backlink_target(
 fn item_backlinks(
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
 ) -> Result<Vec<BacklinkEntry>> {
-    if let ItemRef::Change { .. } = target {
-        return Err(crate::error::Error::ChangeTargetHasNoDocument(
-            target.label(),
-        ));
-    }
     // Normalize the caller's target the same way `resolve_item_link` would,
     // so a caller passing a bare-number phase stem matches links written
     // with the canonical stem, and vice versa — see `normalize_item_ref`.
@@ -953,10 +940,10 @@ fn item_backlinks(
 fn collect_implements_backlinks(
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
     out: &mut Vec<BacklinkEntry>,
 ) -> Result<()> {
-    let push = |document: DocRef, via: Option<ItemRef>, out: &mut Vec<BacklinkEntry>| {
+    let push = |document: ReferringDoc, via: Option<DocRef>, out: &mut Vec<BacklinkEntry>| {
         let entry = BacklinkEntry {
             document,
             reference: BacklinkRef::Field {
@@ -970,13 +957,13 @@ fn collect_implements_backlinks(
     };
 
     // (1) plans implementing the target, and (3) their change reviews.
-    let mut plan_refs: Vec<ItemRef> = Vec::new();
+    let mut plan_refs: Vec<DocRef> = Vec::new();
     for (slug, doc) in crate::ops::plan::list_plans(store, project)? {
-        if normalize_item_ref(store, project, &doc.frontmatter.implements)? != *target {
+        if normalize_item_ref(store, project, &doc.frontmatter.implements.doc_ref())? != *target {
             continue;
         }
-        push(DocRef::Plan { slug: slug.clone() }, None, out);
-        plan_refs.push(ItemRef::Plan { slug });
+        push(ReferringDoc::Plan { slug: slug.clone() }, None, out);
+        plan_refs.push(ItemRef::Plan { slug }.doc_ref());
     }
 
     // (2) reviews whose `implements` names the target directly.
@@ -985,9 +972,9 @@ fn collect_implements_backlinks(
         let Some(implements) = &doc.frontmatter.implements else {
             continue;
         };
-        if normalize_item_ref(store, project, implements)? == *target {
+        if normalize_item_ref(store, project, &implements.doc_ref())? == *target {
             push(
-                DocRef::Review {
+                ReferringDoc::Review {
                     id: id.clone(),
                     comment: None,
                 },
@@ -1003,9 +990,10 @@ fn collect_implements_backlinks(
             let Some(implements) = &doc.frontmatter.implements else {
                 continue;
             };
-            if let Some(plan_ref) = plan_refs.iter().find(|p| *p == implements) {
+            let implements = implements.doc_ref();
+            if let Some(plan_ref) = plan_refs.iter().find(|p| **p == implements) {
                 push(
-                    DocRef::Review {
+                    ReferringDoc::Review {
                         id: id.clone(),
                         comment: None,
                     },
@@ -1019,7 +1007,7 @@ fn collect_implements_backlinks(
 }
 
 /// Walks every roadmap, phase, task, plan, and review body (and review comment) in
-/// `project`, invoking `f` once per document with its [`DocRef`] identity,
+/// `project`, invoking `f` once per document with its [`ReferringDoc`] identity,
 /// its markdown body, and (for a phase or task) its stamped `commit` — the
 /// `containing_commit` [`resolve_link`] needs to resolve a code link's
 /// revision precedence.
@@ -1040,12 +1028,12 @@ fn collect_implements_backlinks(
 /// invalid frontmatter, or whatever error `f` itself returns.
 fn walk_project_bodies<F>(store: &impl Store, project: &str, mut f: F) -> Result<()>
 where
-    F: FnMut(DocRef, &str, Option<&str>) -> Result<()>,
+    F: FnMut(ReferringDoc, &str, Option<&str>) -> Result<()>,
 {
     for roadmap_doc in crate::ops::roadmap::list_roadmaps(store, project, None, None)? {
         let roadmap = roadmap_doc.frontmatter.roadmap.clone();
         f(
-            DocRef::Roadmap {
+            ReferringDoc::Roadmap {
                 roadmap: roadmap.clone(),
             },
             &roadmap_doc.body,
@@ -1055,7 +1043,7 @@ where
         for (stem, phase_doc) in crate::ops::phase::list_phases(store, project, &roadmap)? {
             let commit = phase_doc.frontmatter.commit.clone();
             f(
-                DocRef::Phase {
+                ReferringDoc::Phase {
                     roadmap: roadmap.clone(),
                     stem,
                 },
@@ -1067,18 +1055,22 @@ where
 
     for (slug, task_doc) in crate::ops::task::list_tasks(store, project)? {
         let commit = task_doc.frontmatter.commit.clone();
-        f(DocRef::Task { slug }, &task_doc.body, commit.as_deref())?;
+        f(
+            ReferringDoc::Task { slug },
+            &task_doc.body,
+            commit.as_deref(),
+        )?;
     }
 
-    // Plans are visited after tasks and before reviews so `DocRef`'s derived
+    // Plans are visited after tasks and before reviews so `ReferringDoc`'s derived
     // `Ord` (roadmap < phase < task < plan < review) matches visit order.
     for (slug, plan_doc) in crate::ops::plan::list_plans(store, project)? {
-        f(DocRef::Plan { slug }, &plan_doc.body, None)?;
+        f(ReferringDoc::Plan { slug }, &plan_doc.body, None)?;
     }
 
     for (id, review_doc) in crate::ops::reviews::list_reviews(store, project)? {
         f(
-            DocRef::Review {
+            ReferringDoc::Review {
                 id: id.clone(),
                 comment: None,
             },
@@ -1087,7 +1079,7 @@ where
         )?;
         for comment in &review_doc.frontmatter.comments {
             f(
-                DocRef::Review {
+                ReferringDoc::Review {
                     id: id.clone(),
                     comment: Some(comment.id),
                 },
@@ -1100,11 +1092,11 @@ where
     Ok(())
 }
 
-/// Normalizes an [`ItemRef`] the same way [`resolve_item_link`] resolves one
-/// before checking existence: a [`ItemRef::Phase`] whose `stem` is a bare
+/// Normalizes a [`DocRef`] the same way [`resolve_item_link`] resolves one
+/// before checking existence: a phase reference whose `stem` is a bare
 /// number is resolved to the roadmap's real phase stem via
-/// [`crate::ops::phase::resolve_phase_stem`]. Every other variant, and a
-/// `Phase` whose `stem` is already non-numeric, passes through unchanged.
+/// [`crate::ops::phase::resolve_phase_stem`]. Every other reference, and a
+/// phase whose `stem` is already non-numeric, passes through unchanged.
 ///
 /// This is what lets [`backlinks`] treat `rdm:phase/auth/1` and
 /// `rdm:phase/auth/phase-1-design` as the same target — the two forms
@@ -1125,24 +1117,23 @@ where
 /// [`crate::error::Error::Io`] or
 /// [`crate::error::Error::FrontmatterParse`]/
 /// [`crate::error::Error::FrontmatterMissing`].
-fn normalize_item_ref(store: &impl Store, project: &str, item_ref: &ItemRef) -> Result<ItemRef> {
-    match item_ref {
-        ItemRef::Phase { roadmap, stem } => {
-            match crate::ops::phase::resolve_phase_stem(store, project, roadmap, stem) {
-                Ok(resolved_stem) => Ok(ItemRef::Phase {
-                    roadmap: roadmap.clone(),
-                    stem: resolved_stem,
-                }),
-                // Unknown roadmap, or a phase number that doesn't match any
-                // phase in it — leave the reference as-is; it simply won't
-                // equal a canonical stem, per this function's contract.
-                Err(
-                    crate::error::Error::RoadmapNotFound(_) | crate::error::Error::PhaseNotFound(_),
-                ) => Ok(item_ref.clone()),
-                Err(e) => Err(e),
-            }
+fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result<DocRef> {
+    let Some(ItemRef::Phase { roadmap, stem }) = ItemRef::from_doc_ref(doc) else {
+        return Ok(doc.clone());
+    };
+    match crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem) {
+        Ok(resolved_stem) => Ok(ItemRef::Phase {
+            roadmap,
+            stem: resolved_stem,
         }
-        other => Ok(other.clone()),
+        .doc_ref()),
+        // Unknown roadmap, or a phase number that doesn't match any
+        // phase in it — leave the reference as-is; it simply won't
+        // equal a canonical stem, per this function's contract.
+        Err(crate::error::Error::RoadmapNotFound(_) | crate::error::Error::PhaseNotFound(_)) => {
+            Ok(doc.clone())
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -1158,13 +1149,13 @@ fn collect_item_links(
     store: &impl Store,
     project: &str,
     body: &str,
-    target: &ItemRef,
-    doc_ref: DocRef,
+    target: &DocRef,
+    doc_ref: ReferringDoc,
     out: &mut Vec<BacklinkEntry>,
 ) -> Result<()> {
     let (links, _diagnostics) = crate::link::extract_links(body);
     for (range, link) in links {
-        if let Link::Item(item_ref) = link {
+        if let Link::Doc(item_ref) = link {
             let normalized = normalize_item_ref(store, project, &item_ref)?;
             if normalized == *target {
                 out.push(BacklinkEntry {
@@ -1192,13 +1183,13 @@ fn collect_item_links(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DanglingLink {
     /// The document the link was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte range of the link within that document's body.
     pub byte_range: Range<usize>,
     /// The raw `rdm:` URI text, as written in the document.
     pub uri: String,
     /// The missing target.
-    pub target: ItemRef,
+    pub target: DocRef,
 }
 
 /// One `rdm:src/` code link found while checking a project or document,
@@ -1209,7 +1200,7 @@ pub struct DanglingLink {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeLinkFinding {
     /// The document the link was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte range of the link within that document's body.
     pub byte_range: Range<usize>,
     /// Path to the file, relative to the source repository root.
@@ -1228,7 +1219,7 @@ pub struct CodeLinkFinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLinkFinding {
     /// The document the link was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Where in that document the reference sits: a body link
     /// ([`BacklinkRef::Body`] with its byte range), or a review's
     /// structural `head`/`base`/`applied_commit` field
@@ -1247,7 +1238,7 @@ pub struct CommitLinkFinding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckDiagnostic {
     /// The document the malformed link was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// The parse diagnostic itself.
     pub diagnostic: crate::link::LinkDiagnostic,
 }
@@ -1259,7 +1250,7 @@ pub struct CheckDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingAtRevFinding {
     /// The document the link was found in.
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte range of the link within that document's body.
     pub byte_range: Range<usize>,
     /// Path to the file, relative to the source repository root.
@@ -1337,7 +1328,7 @@ pub struct LinkCheckReport {
 fn check_body(
     store: &impl Store,
     project: &str,
-    doc_ref: &DocRef,
+    doc_ref: &ReferringDoc,
     body: &str,
     containing_commit: Option<&str>,
     report: &mut LinkCheckReport,
@@ -1355,7 +1346,7 @@ fn check_body(
         let resolved = resolve_link(store, project, containing_commit, &link)?;
         report.links_checked += 1;
         match (&link, resolved) {
-            (Link::Item(target), Resolved::Item { exists: false, .. }) => {
+            (Link::Doc(target), Resolved::Item { exists: false, .. }) => {
                 report.dangling.push(DanglingLink {
                     document: doc_ref.clone(),
                     byte_range: range,
@@ -1380,8 +1371,8 @@ fn check_body(
                 });
             }
             // A resolved item link that exists needs no further action; a
-            // `Resolved::Broken` isn't constructed by anything today (see
-            // `Resolved::Broken`'s doc comment).
+            // `Resolved::Broken` names a kind the builtin registry does not
+            // know, which no link parsed against it can.
             _ => {}
         }
     }
@@ -1408,19 +1399,18 @@ fn check_body(
 /// including while resolving a numeric phase stem via
 /// [`crate::ops::phase::resolve_phase_stem`].
 ///
-/// Returns [`crate::error::Error::ChangeTargetHasNoDocument`] when `target`
-/// is an [`ItemRef::Change`]: a change names source-repository commits
-/// rather than a plan-repo document, so there is no body to load.
+/// A `change/<sha>` review target has no plan-repo body: a caller holding a
+/// [`ReviewTarget`] narrows it with [`ReviewTarget::document`] first.
 pub fn load_document_body(
     store: &impl Store,
     project: &str,
     target: &ItemRef,
-) -> Result<(DocRef, String, Option<String>)> {
+) -> Result<(ReferringDoc, String, Option<String>)> {
     match target {
         ItemRef::Roadmap { roadmap } => {
             let doc = crate::io::load_roadmap(store, project, roadmap)?;
             Ok((
-                DocRef::Roadmap {
+                ReferringDoc::Roadmap {
                     roadmap: roadmap.clone(),
                 },
                 doc.body,
@@ -1433,7 +1423,7 @@ pub fn load_document_body(
             let doc = crate::io::load_phase(store, project, roadmap, &resolved_stem)?;
             let commit = doc.frontmatter.commit.clone();
             Ok((
-                DocRef::Phase {
+                ReferringDoc::Phase {
                     roadmap: roadmap.clone(),
                     stem: resolved_stem,
                 },
@@ -1444,18 +1434,14 @@ pub fn load_document_body(
         ItemRef::Task { slug } => {
             let doc = crate::io::load_task(store, project, slug)?;
             let commit = doc.frontmatter.commit.clone();
-            Ok((DocRef::Task { slug: slug.clone() }, doc.body, commit))
+            Ok((ReferringDoc::Task { slug: slug.clone() }, doc.body, commit))
         }
         ItemRef::Plan { slug } => {
             let doc = crate::io::load_plan(store, project, slug)?;
             // A plan stamps no completing commit, so code links inside a plan
             // body have no containing-commit fallback revision.
-            Ok((DocRef::Plan { slug: slug.clone() }, doc.body, None))
+            Ok((ReferringDoc::Plan { slug: slug.clone() }, doc.body, None))
         }
-        // A change has no plan-repo body to scan for outgoing links.
-        ItemRef::Change { .. } => Err(crate::error::Error::ChangeTargetHasNoDocument(
-            target.label(),
-        )),
     }
 }
 
@@ -1515,7 +1501,7 @@ fn check_review_commit_refs(
             report.links_checked += 1;
             if let Resolved::Commit { rev, .. } = resolved {
                 report.commit_links.push(CommitLinkFinding {
-                    document: DocRef::Review {
+                    document: ReferringDoc::Review {
                         id: id.clone(),
                         comment: commit_ref.comment,
                     },
@@ -1541,7 +1527,7 @@ fn check_review_commit_refs(
 ///
 /// A review's structural commit references are checked only by
 /// [`check_project`]: a review cannot be named as the `target` here, and a
-/// `change/<sha>` target is refused (see [`load_document_body`]).
+/// `change/<sha>` target has no document (see [`load_document_body`]).
 ///
 /// # Errors
 ///
@@ -1588,7 +1574,11 @@ mod tests {
         project: &str,
         target: &ItemRef,
     ) -> Result<Vec<BacklinkEntry>> {
-        backlinks(store, project, &BacklinkTarget::Item(target.clone()))
+        backlinks(
+            store,
+            project,
+            &BacklinkTarget::Item(target.clone().doc_ref()),
+        )
     }
 
     fn setup() -> MemoryStore {
@@ -1618,11 +1608,11 @@ mod tests {
         let target = ItemRef::Task {
             slug: "fix-login".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: true
             }
         );
@@ -1636,11 +1626,11 @@ mod tests {
         };
         // .unwrap() here, not .is_ok() — proves the Ok path is a real
         // Resolved::Item, not merely that no panic occurred.
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: false
             }
         );
@@ -1662,11 +1652,11 @@ mod tests {
         let target = ItemRef::Roadmap {
             roadmap: "auth".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: true
             }
         );
@@ -1678,11 +1668,11 @@ mod tests {
         let target = ItemRef::Roadmap {
             roadmap: "ghost".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: false
             }
         );
@@ -1695,11 +1685,11 @@ mod tests {
             roadmap: "ghost".to_string(),
             stem: "phase-1-design".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: false
             }
         );
@@ -1716,11 +1706,11 @@ mod tests {
             roadmap: "ghost".to_string(),
             stem: "1".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: false
             }
         );
@@ -1762,11 +1752,11 @@ mod tests {
             roadmap: "auth".to_string(),
             stem: "99".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: false
             }
         );
@@ -1820,7 +1810,7 @@ mod tests {
             roadmap: "auth".to_string(),
             stem: "1".to_string(),
         };
-        let err = resolve_item_link(&store, "demo", &target).unwrap_err();
+        let err = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap_err();
         assert!(matches!(err, crate::error::Error::FrontmatterParse(_)));
     }
 
@@ -1865,7 +1855,7 @@ mod tests {
             roadmap: "auth".to_string(),
             stem: "1".to_string(),
         };
-        let err = normalize_item_ref(&store, "demo", &item_ref).unwrap_err();
+        let err = normalize_item_ref(&store, "demo", &item_ref.doc_ref()).unwrap_err();
         assert!(matches!(err, crate::error::Error::FrontmatterParse(_)));
     }
 
@@ -1901,11 +1891,11 @@ mod tests {
             roadmap: "auth".to_string(),
             stem: "phase-1-design".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: true
             }
         );
@@ -1940,17 +1930,17 @@ mod tests {
         )
         .unwrap();
         // The link's raw `stem` field is the bare number, unresolved — the
-        // way `Link::Item`'s `ItemRef::Phase.stem` looks when the author
+        // way a `Link::Doc` phase id looks when the author
         // wrote `rdm:phase/auth/1` rather than the real stem.
         let target = ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "1".to_string(),
         };
-        let resolved = resolve_item_link(&store, "demo", &target).unwrap();
+        let resolved = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(
             resolved,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: true
             }
         );
@@ -1969,6 +1959,7 @@ mod tests {
                 &ItemRef::Roadmap {
                     roadmap: "auth".to_string()
                 }
+                .doc_ref()
             )
             .unwrap()
             .as_str(),
@@ -1981,6 +1972,7 @@ mod tests {
                 &ItemRef::Task {
                     slug: "fix-login".to_string()
                 }
+                .doc_ref()
             )
             .unwrap()
             .as_str(),
@@ -2025,7 +2017,8 @@ mod tests {
             &ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "1".to_string(),
-            },
+            }
+            .doc_ref(),
         )
         .unwrap();
         let by_stem = item_ref_path(
@@ -2034,7 +2027,8 @@ mod tests {
             &ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
-            },
+            }
+            .doc_ref(),
         )
         .unwrap();
         assert_eq!(by_number, by_stem);
@@ -2055,7 +2049,8 @@ mod tests {
             &ItemRef::Phase {
                 roadmap: "ghost".to_string(),
                 stem: "3".to_string(),
-            },
+            }
+            .doc_ref(),
         )
         .unwrap();
         assert_eq!(path.as_str(), "projects/demo/roadmaps/ghost/3.md");
@@ -2082,13 +2077,13 @@ mod tests {
             slug: "fix-login".to_string(),
         };
         let via_resolve_link =
-            resolve_link(&store, "demo", None, &Link::Item(target.clone())).unwrap();
-        let via_resolve_item_link = resolve_item_link(&store, "demo", &target).unwrap();
+            resolve_link(&store, "demo", None, &Link::Doc(target.doc_ref())).unwrap();
+        let via_resolve_item_link = resolve_item_link(&store, "demo", &target.doc_ref()).unwrap();
         assert_eq!(via_resolve_link, via_resolve_item_link);
         assert_eq!(
             via_resolve_link,
             Resolved::Item {
-                target,
+                target: target.doc_ref(),
                 exists: true
             }
         );
@@ -2340,9 +2335,9 @@ mod tests {
             frontmatter: Review {
                 id: id.to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -2438,21 +2433,21 @@ mod tests {
         let first = backlinks_to_item(&store, "demo", &target).unwrap();
         assert_eq!(first.len(), 4);
 
-        let docs: Vec<&DocRef> = first.iter().map(|e| &e.document).collect();
+        let docs: Vec<&ReferringDoc> = first.iter().map(|e| &e.document).collect();
         assert_eq!(
             docs,
             vec![
-                &DocRef::Roadmap {
+                &ReferringDoc::Roadmap {
                     roadmap: "auth".to_string()
                 },
-                &DocRef::Phase {
+                &ReferringDoc::Phase {
                     roadmap: "auth".to_string(),
                     stem: "phase-1-design".to_string(),
                 },
-                &DocRef::Task {
+                &ReferringDoc::Task {
                     slug: "other-task".to_string()
                 },
-                &DocRef::Review {
+                &ReferringDoc::Review {
                     id: "2026-07-01-1430-a1b2".to_string(),
                     comment: Some(1),
                 },
@@ -2521,9 +2516,9 @@ mod tests {
             frontmatter: Review {
                 id: "2026-07-01-0800-cccc".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 8, 0, 0).unwrap(),
@@ -2565,7 +2560,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            DocRef::Review {
+            ReferringDoc::Review {
                 id: "2026-07-01-0800-cccc".to_string(),
                 comment: Some(3),
             }
@@ -2576,7 +2571,7 @@ mod tests {
     fn backlinks_finds_reference_in_review_summary_body() {
         // The doc comment on `backlinks` promises a scan of "every ...
         // review body (and review comment)" — this covers the review's own
-        // top-level body (`DocRef::Review { comment: None, .. }`), which
+        // top-level body (`ReferringDoc::Review { comment: None, .. }`), which
         // every other review fixture in this file leaves link-free in
         // favor of putting the link in a comment.
         let mut store = setup();
@@ -2596,9 +2591,9 @@ mod tests {
             frontmatter: Review {
                 id: "2026-07-01-0900-dddd".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap(),
@@ -2633,7 +2628,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            DocRef::Review {
+            ReferringDoc::Review {
                 id: "2026-07-01-0900-dddd".to_string(),
                 comment: None,
             }
@@ -2694,7 +2689,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            DocRef::Task {
+            ReferringDoc::Task {
                 slug: "references-by-number".to_string(),
             }
         );
@@ -2719,11 +2714,11 @@ mod tests {
         };
         let entries = backlinks_to_item(&store, "demo", &numeric_target).unwrap();
         assert_eq!(entries.len(), 2);
-        let docs: Vec<&DocRef> = entries.iter().map(|e| &e.document).collect();
-        assert!(docs.contains(&&DocRef::Task {
+        let docs: Vec<&ReferringDoc> = entries.iter().map(|e| &e.document).collect();
+        assert!(docs.contains(&&ReferringDoc::Task {
             slug: "references-by-number".to_string(),
         }));
-        assert!(docs.contains(&&DocRef::Task {
+        assert!(docs.contains(&&ReferringDoc::Task {
             slug: "references-by-stem".to_string(),
         }));
     }
@@ -2804,20 +2799,12 @@ mod tests {
     fn backlinks_rejects_a_change_target() {
         // A change/<sha> target names source-repository commits, not a
         // plan-repo document — `crate::link::parse` already refuses to
-        // build a linkable `Link::Item` for one (`NotLinkable`), and the
+        // build a linkable `Link::Doc` for one (`NotLinkable`), and the
         // sibling `link check`/`link list` commands reject it the same
-        // actionable way via `load_document_body`. Before this test,
-        // `backlinks` silently accepted a change target and always
-        // returned an empty result (no body link, `implements` field, or
-        // review can ever name a change), which is a stale-enumeration
-        // mismatch of the same class this phase exists to close — see
-        // `ChangeTargetHasNoDocument`.
+        // actionable way. `backlinks` refuses it at the reference.
         let store = setup();
-        let target = ItemRef::Change {
-            head: "a".repeat(40),
-            base: None,
-        };
-        let err = backlinks_to_item(&store, "demo", &target).unwrap_err();
+        let reference = format!("change/{}", "a".repeat(40));
+        let err = parse_backlink_target(&store, "demo", &reference).unwrap_err();
         assert!(
             matches!(err, crate::error::Error::ChangeTargetHasNoDocument(_)),
             "expected ChangeTargetHasNoDocument, got {err:?}"
@@ -2852,9 +2839,9 @@ mod tests {
                 project: "demo",
                 slug: "plan-one",
                 title: "Plan one",
-                implements: ItemRef::Task {
+                implements: ReviewTarget::from(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some("Plan body."),
             },
@@ -2902,7 +2889,7 @@ mod tests {
         assert_eq!(
             entries,
             vec![BacklinkEntry {
-                document: DocRef::Plan {
+                document: ReferringDoc::Plan {
                     slug: "plan-one".to_string()
                 },
                 reference: BacklinkRef::Field {
@@ -2934,12 +2921,12 @@ mod tests {
                 project: "demo",
                 slug: "plan-two",
                 title: "Plan two",
-                implements: ItemRef::Task {
+                implements: ReviewTarget::from(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
-                supersedes: Some(ItemRef::Plan {
-                    slug: "plan-one".to_string(),
                 }),
+                supersedes: Some(ReviewTarget::from(ItemRef::Plan {
+                    slug: "plan-one".to_string(),
+                })),
                 body: Some("Plan body."),
             },
         )
@@ -2955,7 +2942,7 @@ mod tests {
         .unwrap();
         let review_entries: Vec<_> = entries
             .iter()
-            .filter(|e| matches!(e.document, DocRef::Review { .. }))
+            .filter(|e| matches!(e.document, ReferringDoc::Review { .. }))
             .collect();
         assert_eq!(
             review_entries.len(),
@@ -2966,9 +2953,12 @@ mod tests {
             review_entries[0].reference,
             BacklinkRef::Field {
                 field: "implements",
-                via: Some(ItemRef::Plan {
-                    slug: "plan-one".to_string()
-                }),
+                via: Some(
+                    ItemRef::Plan {
+                        slug: "plan-one".to_string()
+                    }
+                    .doc_ref()
+                ),
             }
         );
     }
@@ -2996,7 +2986,7 @@ mod tests {
         assert_eq!(
             entries,
             vec![BacklinkEntry {
-                document: DocRef::Review {
+                document: ReferringDoc::Review {
                     id: "2026-07-01-1200-aaaa".to_string(),
                     comment: None,
                 },
@@ -3020,9 +3010,9 @@ mod tests {
                 project: "demo",
                 slug: "plan-two",
                 title: "Plan two",
-                implements: ItemRef::Task {
+                implements: ReviewTarget::from(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some("Plan body."),
             },
@@ -3045,7 +3035,7 @@ mod tests {
         .unwrap();
         let reviews = entries
             .iter()
-            .filter(|e| matches!(e.document, DocRef::Review { .. }))
+            .filter(|e| matches!(e.document, ReferringDoc::Review { .. }))
             .count();
         assert_eq!(
             reviews, 1,
@@ -3081,22 +3071,27 @@ mod tests {
 
     #[test]
     fn a_change_target_has_no_plan_repo_document() {
-        let store = setup();
-        let target = ItemRef::Change {
+        let target = crate::model::ReviewTarget::Change {
             head: "a".repeat(40),
             base: None,
         };
+        assert!(matches!(
+            target.document().unwrap_err(),
+            crate::error::Error::ChangeTargetHasNoDocument(_)
+        ));
+    }
+
+    #[test]
+    fn a_doc_ref_of_an_unregistered_kind_resolves_broken() {
+        let store = setup();
+        let target = DocRef::new("change", "a".repeat(40));
         assert!(matches!(
             resolve_item_link(&store, "demo", &target).unwrap(),
             Resolved::Broken { .. }
         ));
         assert!(matches!(
             item_ref_path(&store, "demo", &target).unwrap_err(),
-            crate::error::Error::ChangeTargetHasNoDocument(_)
-        ));
-        assert!(matches!(
-            load_document_body(&store, "demo", &target).unwrap_err(),
-            crate::error::Error::ChangeTargetHasNoDocument(_)
+            crate::error::Error::UnregisteredKind(label) if label == target.label()
         ));
     }
 
@@ -3196,7 +3191,7 @@ mod tests {
         assert_eq!(finding.rev, "a1b2c3d");
         assert_eq!(
             finding.document,
-            DocRef::Task {
+            ReferringDoc::Task {
                 slug: "has-commit".to_string()
             }
         );
@@ -3296,9 +3291,9 @@ mod tests {
         write_review_with(
             store,
             "2026-07-01-1431-task",
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string(),
-            },
+            }),
             vec![comment(1, Some(FIX_SHA), "Plan-repo fix.")],
         );
     }
@@ -3307,8 +3302,8 @@ mod tests {
         BacklinkRef::Field { field, via: None }
     }
 
-    fn review_doc(id: &str, comment: Option<u32>) -> DocRef {
-        DocRef::Review {
+    fn review_doc(id: &str, comment: Option<u32>) -> ReferringDoc {
+        ReferringDoc::Review {
             id: id.to_string(),
             comment,
         }
@@ -3319,7 +3314,7 @@ mod tests {
         let mut store = setup();
         seed_commit_reviews(&mut store);
         let report = check_project(&store, "demo").unwrap();
-        let found: Vec<(DocRef, BacklinkRef, String, String)> = report
+        let found: Vec<(ReferringDoc, BacklinkRef, String, String)> = report
             .commit_links
             .iter()
             .map(|f| {
@@ -3370,7 +3365,7 @@ mod tests {
             report
                 .commit_links
                 .iter()
-                .all(|f| !matches!(&f.document, DocRef::Review { id, .. } if id == "2026-07-01-1431-task")),
+                .all(|f| !matches!(&f.document, ReferringDoc::Review { id, .. } if id == "2026-07-01-1431-task")),
             "{:?}",
             report.commit_links
         );
@@ -3383,9 +3378,9 @@ mod tests {
         write_review_with(
             store,
             "2026-07-01-1431-task",
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-login".to_string(),
-            },
+            }),
             vec![ReviewComment {
                 applied_commit_repo: Some(crate::model::CommitRepo::Source),
                 ..comment(1, Some(FIX_SHA), "Source fix.")
@@ -3477,7 +3472,7 @@ mod tests {
         assert_eq!(entries.len(), 2, "{entries:?}");
         assert_eq!(
             entries[0].document,
-            DocRef::Task {
+            ReferringDoc::Task {
                 slug: "abbrev".to_string()
             }
         );
@@ -3507,17 +3502,17 @@ mod tests {
         write_review_with(
             &mut store,
             "2026-07-01-1432-body",
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "landed".to_string(),
-            },
+            }),
             vec![comment(1, None, "See [c](rdm:src@a1b2c3d4).")],
         );
         let entries = backlinks(&store, "demo", &commit_target("a1b2c3d")).unwrap();
-        let docs: Vec<&DocRef> = entries.iter().map(|e| &e.document).collect();
+        let docs: Vec<&ReferringDoc> = entries.iter().map(|e| &e.document).collect();
         assert_eq!(
             docs,
             vec![
-                &DocRef::Task {
+                &ReferringDoc::Task {
                     slug: "landed".to_string()
                 },
                 &review_doc("2026-07-01-1432-body", Some(1)),
@@ -3538,7 +3533,7 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .all(|e| !matches!(&e.document, DocRef::Review { id, .. } if id == "2026-07-01-1431-task")),
+                .all(|e| !matches!(&e.document, ReferringDoc::Review { id, .. } if id == "2026-07-01-1431-task")),
             "{entries:?}"
         );
     }
@@ -3575,9 +3570,12 @@ mod tests {
         for reference in ["task/x", "rdm:task/x"] {
             assert_eq!(
                 parse_backlink_target(&store, "demo", reference).unwrap(),
-                BacklinkTarget::Item(ItemRef::Task {
-                    slug: "x".to_string()
-                }),
+                BacklinkTarget::Item(
+                    ItemRef::Task {
+                        slug: "x".to_string()
+                    }
+                    .doc_ref()
+                ),
                 "{reference}"
             );
         }
@@ -3766,21 +3764,21 @@ mod tests {
         }
     }
 
-    fn phase_doc() -> DocRef {
-        DocRef::Phase {
+    fn phase_doc() -> ReferringDoc {
+        ReferringDoc::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-1-design".to_string(),
         }
     }
 
-    fn floating_doc() -> DocRef {
-        DocRef::Task {
+    fn floating_doc() -> ReferringDoc {
+        ReferringDoc::Task {
             slug: "floating".to_string(),
         }
     }
 
     /// `(document, level, link)` of each entry, for compact assertions.
-    fn summarize(entries: &[CodeAnnotation]) -> Vec<(DocRef, TargetLevel, String)> {
+    fn summarize(entries: &[CodeAnnotation]) -> Vec<(ReferringDoc, TargetLevel, String)> {
         entries
             .iter()
             .map(|e| (e.document.clone(), e.level, e.link.to_string()))
@@ -3896,7 +3894,7 @@ mod tests {
     fn commit_query_does_not_list_a_comment_about_a_plan_document() {
         let mut store = setup();
         let mut about_document = anchorless_comment(1, AnchorState::WholeDocument, None);
-        about_document.document = Some(ReviewTarget::Task {
+        about_document.document = Some(ItemRef::Task {
             slug: "floating".to_string(),
         });
         write_review_with(
@@ -3915,7 +3913,7 @@ mod tests {
         let comments: Vec<Option<u32>> = entries
             .iter()
             .filter_map(|e| match &e.document {
-                DocRef::Review { comment, .. } => Some(*comment),
+                ReferringDoc::Review { comment, .. } => Some(*comment),
                 _ => None,
             })
             .collect();
@@ -4017,7 +4015,7 @@ mod tests {
     fn line_narrowing() {
         let mut store = setup();
         seed_code_annotations(&mut store);
-        let docs = |lines| -> Vec<DocRef> {
+        let docs = |lines| -> Vec<ReferringDoc> {
             code_annotations(
                 &store,
                 &code_source(),
@@ -4170,8 +4168,8 @@ mod tests {
         .unwrap();
     }
 
-    fn task_doc(slug: &str) -> DocRef {
-        DocRef::Task {
+    fn task_doc(slug: &str) -> ReferringDoc {
+        ReferringDoc::Task {
             slug: slug.to_string(),
         }
     }
@@ -4209,7 +4207,7 @@ mod tests {
     }
 
     /// The comments a path query at `H1` returns from the shared seed.
-    fn lib_comments_at_h1() -> Vec<DocRef> {
+    fn lib_comments_at_h1() -> Vec<ReferringDoc> {
         vec![
             review_doc(REVIEW_H1, Some(1)),
             review_doc(REVIEW_H1, Some(2)),
@@ -4231,7 +4229,7 @@ mod tests {
             &code_target(LIB, Some(H1), None),
         )
         .unwrap();
-        let docs: Vec<DocRef> = entries.into_iter().map(|e| e.document).collect();
+        let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
         let mut expected = vec![task_doc("on-main")];
         expected.extend(lib_comments_at_h1());
         assert_eq!(docs, expected);
@@ -4250,7 +4248,7 @@ mod tests {
             &code_target(LIB, Some(H1), None),
         )
         .unwrap();
-        let docs: Vec<DocRef> = entries.into_iter().map(|e| e.document).collect();
+        let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
         let mut expected = vec![task_doc("on-main")];
         expected.extend(lib_comments_at_h1());
         assert_eq!(docs, expected);
@@ -4275,9 +4273,12 @@ mod tests {
             matches!(err, crate::error::Error::InvalidBacklinkTarget { .. }),
             "{err:?}"
         );
-        let item = BacklinkTarget::Item(ItemRef::Task {
-            slug: "x".to_string(),
-        });
+        let item = BacklinkTarget::Item(
+            ItemRef::Task {
+                slug: "x".to_string(),
+            }
+            .doc_ref(),
+        );
         let err = code_annotations(&store, &code_source(), "demo", &item).unwrap_err();
         assert!(
             matches!(err, crate::error::Error::InvalidBacklinkTarget { .. }),
@@ -4339,7 +4340,7 @@ mod tests {
         let dangling = &report.dangling[0];
         assert_eq!(
             dangling.document,
-            DocRef::Task {
+            ReferringDoc::Task {
                 slug: "has-dangling".to_string()
             }
         );
@@ -4349,6 +4350,7 @@ mod tests {
             ItemRef::Task {
                 slug: "does-not-exist".to_string()
             }
+            .doc_ref()
         );
         assert_eq!(report.links_checked, 1);
     }
@@ -4476,7 +4478,7 @@ mod tests {
         assert_eq!(report.dangling.len(), 1);
         assert_eq!(
             report.dangling[0].document,
-            DocRef::Phase {
+            ReferringDoc::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
             }
@@ -4603,7 +4605,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             doc_ref,
-            DocRef::Phase {
+            ReferringDoc::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string(),
             }

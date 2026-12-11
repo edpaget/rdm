@@ -57,7 +57,9 @@ fn check(
     };
 
     let mut report = match &target {
-        Some(t) => rdm_core::ops::links::check_document(store, &project, t)
+        Some(t) => t
+            .document()
+            .and_then(|item| rdm_core::ops::links::check_document(store, &project, item))
             .context("failed to check document links")?,
         None => rdm_core::ops::links::check_project(store, &project)
             .context("failed to check project links")?,
@@ -65,7 +67,7 @@ fn check(
 
     verify_paths_at_pinned_rev(store, &project, &mut report);
 
-    let on_label = target.as_ref().map(rdm_core::link::ItemRef::label);
+    let on_label = target.as_ref().map(rdm_core::model::ReviewTarget::label);
     let report_json = json::link_check_report_to_json(&report, on_label.as_deref());
     // `unresolved_commits` is deliberately absent: an unresolvable commit
     // link is reported but fails open (roadmap Intent decision, 2026-09-25).
@@ -241,9 +243,10 @@ fn list(
     let project = paths::resolve_project(project, repo_config)?;
     let target = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)
         .context("failed to resolve --on target")?;
-    let (_doc_ref, body, containing_commit) =
-        rdm_core::ops::links::load_document_body(store, &project, &target)
-            .context("failed to load document")?;
+    let (_doc_ref, body, containing_commit) = target
+        .document()
+        .and_then(|item| rdm_core::ops::links::load_document_body(store, &project, item))
+        .context("failed to load document")?;
     let (links, _diagnostics) = rdm_core::link::extract_links(&body);
 
     let mut entries = Vec::with_capacity(links.len());
@@ -320,7 +323,7 @@ fn resolve(
 /// `None` for a code or commit link (neither names a plan-repo document).
 fn item_path_for(store: &AppStore, project: &str, link: &Link) -> Result<Option<String>> {
     let target = match link {
-        Link::Item(target) => target,
+        Link::Doc(target) => target,
         Link::Code { .. } | Link::Commit { .. } => return Ok(None),
     };
     let path = rdm_core::ops::links::item_ref_path(store, project, target)

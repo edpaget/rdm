@@ -19,7 +19,8 @@
 use std::ops::Range;
 
 use rdm_core::error::Result;
-use rdm_core::link::{DocRef, ItemRef, Link, Resolved};
+use rdm_core::item_ref::ItemRef;
+use rdm_core::link::{Link, ReferringDoc, Resolved};
 use rdm_core::store::Store;
 
 use crate::templates::ReferencedByEntry;
@@ -115,7 +116,7 @@ pub fn resolve_body_links(
     for (range, link) in links {
         let uri = link.to_string();
         let (item_path, resolved, action) = match &link {
-            Link::Item(target) => {
+            Link::Doc(target) => {
                 let key = target.label();
                 if let Some(cached) = item_cache.get(&key) {
                     cached.clone()
@@ -179,12 +180,12 @@ pub fn resolve_body_links(
 /// A dangling target (`exists: false`) is always [`RenderAction::Broken`].
 /// An existing target gets an [`RenderAction::ItemLink`] whose class
 /// carries the target's status (`rdm-status-<status>`) for a phase or task;
-/// a roadmap target has no status field, so its class is the bare
-/// `rdm-link-item`.
+/// a roadmap target has no status field, and a plan, review or run target
+/// has no detail route, so their class is the bare `rdm-link-item`.
 fn classify_item(store: &impl Store, project: &str, resolved: &Resolved) -> RenderAction {
     let Resolved::Item { target, exists } = resolved else {
         // `resolve_link` only ever returns `Resolved::Item` for a
-        // `Link::Item` — see its doc comment.
+        // `Link::Doc` — see its doc comment.
         return RenderAction::Broken {
             reason: "internal error: expected an item resolution".to_string(),
         };
@@ -194,28 +195,26 @@ fn classify_item(store: &impl Store, project: &str, resolved: &Resolved) -> Rend
             reason: format!("target not found: {}", target.label()),
         };
     }
-    let href = crate::review_views::target_detail_href(project, target);
-    let class = match target {
-        ItemRef::Roadmap { .. } => "rdm-link-item".to_string(),
-        ItemRef::Phase { roadmap, stem } => item_status_class(
-            rdm_core::ops::phase::resolve_phase_stem(store, project, roadmap, stem)
+    let href = crate::review_views::doc_detail_href(project, target);
+    let class = match ItemRef::from_doc_ref(target) {
+        Some(ItemRef::Roadmap { .. }) => "rdm-link-item".to_string(),
+        Some(ItemRef::Phase { roadmap, stem }) => item_status_class(
+            rdm_core::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)
                 .ok()
                 .and_then(|resolved_stem| {
-                    rdm_core::io::load_phase(store, project, roadmap, &resolved_stem).ok()
+                    rdm_core::io::load_phase(store, project, &roadmap, &resolved_stem).ok()
                 })
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
-        ItemRef::Task { slug } => item_status_class(
-            rdm_core::io::load_task(store, project, slug)
+        Some(ItemRef::Task { slug }) => item_status_class(
+            rdm_core::io::load_task(store, project, &slug)
                 .ok()
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
         // A plan has a status, but no rdm-server detail route yet, so it
-        // renders with the bare item class until plan support lands.
-        ItemRef::Plan { .. } => "rdm-link-item".to_string(),
-        // Unreachable from a parsed body link (`rdm:change/…` is rejected by
-        // `rdm_core::link::parse`), but the match must be total.
-        ItemRef::Change { .. } => "rdm-link-item".to_string(),
+        // renders with the bare item class until plan support lands; a
+        // review or a run has no detail route either.
+        Some(ItemRef::Plan { .. }) | None => "rdm-link-item".to_string(),
     };
     RenderAction::ItemLink { href, class }
 }
@@ -385,7 +384,7 @@ pub fn annotators_referenced_by(
     project: &str,
     annotations: &[rdm_core::link::CodeAnnotation],
 ) -> Vec<ReferencedByEntry> {
-    let mut seen: Vec<&DocRef> = Vec::new();
+    let mut seen: Vec<&ReferringDoc> = Vec::new();
     let mut out = Vec::new();
     for annotation in annotations {
         if seen.contains(&&annotation.document) {
@@ -458,7 +457,7 @@ pub fn backlink_views(
     let entries = rdm_core::ops::links::backlinks(
         store,
         project,
-        &rdm_core::link::BacklinkTarget::Item(target.clone()),
+        &rdm_core::link::BacklinkTarget::Item(target.doc_ref()),
     )?;
     let json = entries
         .iter()
@@ -479,7 +478,7 @@ pub fn backlink_views(
 }
 
 /// Loads, resolves, and shapes every distinct document referencing `target`
-/// into a "Referenced by" entry, in [`DocRef`]'s canonical order.
+/// into a "Referenced by" entry, in [`ReferringDoc`]'s canonical order.
 ///
 /// Occurrences are deduplicated by referencing document, so a document
 /// linking `target` more than once appears once. A referencing document
@@ -498,9 +497,9 @@ pub fn referenced_by(
     let entries = rdm_core::ops::links::backlinks(
         store,
         project,
-        &rdm_core::link::BacklinkTarget::Item(target.clone()),
+        &rdm_core::link::BacklinkTarget::Item(target.doc_ref()),
     )?;
-    let mut seen: Vec<DocRef> = Vec::new();
+    let mut seen: Vec<ReferringDoc> = Vec::new();
     let mut out = Vec::new();
     for entry in entries {
         if seen.contains(&entry.document) {
@@ -519,13 +518,13 @@ pub fn referenced_by(
 pub(crate) fn doc_ref_view(
     store: &impl Store,
     project: &str,
-    doc: &DocRef,
+    doc: &ReferringDoc,
 ) -> Option<ReferencedByEntry> {
     match doc {
-        DocRef::Roadmap { roadmap } => {
+        ReferringDoc::Roadmap { roadmap } => {
             let d = rdm_core::io::load_roadmap(store, project, roadmap).ok()?;
             Some(ReferencedByEntry {
-                href: crate::review_views::target_detail_href(
+                href: crate::review_views::item_detail_href(
                     project,
                     &ItemRef::Roadmap {
                         roadmap: roadmap.clone(),
@@ -535,10 +534,10 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Roadmap".to_string(),
             })
         }
-        DocRef::Phase { roadmap, stem } => {
+        ReferringDoc::Phase { roadmap, stem } => {
             let d = rdm_core::io::load_phase(store, project, roadmap, stem).ok()?;
             Some(ReferencedByEntry {
-                href: crate::review_views::target_detail_href(
+                href: crate::review_views::item_detail_href(
                     project,
                     &ItemRef::Phase {
                         roadmap: roadmap.clone(),
@@ -549,10 +548,10 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Phase".to_string(),
             })
         }
-        DocRef::Task { slug } => {
+        ReferringDoc::Task { slug } => {
             let d = rdm_core::io::load_task(store, project, slug).ok()?;
             Some(ReferencedByEntry {
-                href: crate::review_views::target_detail_href(
+                href: crate::review_views::item_detail_href(
                     project,
                     &ItemRef::Task { slug: slug.clone() },
                 ),
@@ -560,10 +559,10 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Task".to_string(),
             })
         }
-        DocRef::Plan { slug } => {
+        ReferringDoc::Plan { slug } => {
             let d = rdm_core::io::load_plan(store, project, slug).ok()?;
             Some(ReferencedByEntry {
-                href: crate::review_views::target_detail_href(
+                href: crate::review_views::item_detail_href(
                     project,
                     &ItemRef::Plan { slug: slug.clone() },
                 ),
@@ -571,7 +570,7 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Plan".to_string(),
             })
         }
-        DocRef::Review { id, comment } => {
+        ReferringDoc::Review { id, comment } => {
             let d = rdm_core::io::load_review(store, project, id).ok()?;
             // Reviews render inline on their *target*'s detail page (see
             // `review_views::cross_link`), never at a standalone HTML
@@ -606,6 +605,7 @@ pub(crate) fn doc_ref_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::item_ref::ItemRef;
     use rdm_core::model::Priority;
     use rdm_store_fs::FsStore;
 
@@ -672,9 +672,9 @@ mod tests {
                 project: "demo",
                 slug,
                 title,
-                implements: ItemRef::Task {
+                implements: rdm_core::model::ReviewTarget::from(ItemRef::Task {
                     slug: implements_task.to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some(body),
             },
@@ -1010,9 +1010,9 @@ mod tests {
             rdm_core::ops::reviews::CreateReview {
                 project: "demo",
                 author: "ed",
-                target: ItemRef::Task {
+                target: rdm_core::model::ReviewTarget::from(ItemRef::Task {
                     slug: "reviewed-task".to_string(),
-                },
+                }),
                 body: None,
                 implements: None,
                 change_branch: None,

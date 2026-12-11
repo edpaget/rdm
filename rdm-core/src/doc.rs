@@ -208,9 +208,9 @@ pub(crate) mod every_kind_support {
                 project: "p",
                 slug: "fix-it-plan",
                 title: "Plan",
-                implements: crate::link::ItemRef::Task {
+                implements: ReviewTarget::from(crate::item_ref::ItemRef::Task {
                     slug: "fix-it".to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some("## Approach\n\nSteps.\n"),
             },
@@ -221,9 +221,9 @@ pub(crate) mod every_kind_support {
             CreateReview {
                 project: "p",
                 author: "ed",
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(crate::item_ref::ItemRef::Task {
                     slug: "fix-it".to_string(),
-                },
+                }),
                 body: Some("Summary.\n"),
                 implements: None,
                 change_branch: None,

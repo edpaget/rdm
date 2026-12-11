@@ -1,0 +1,238 @@
+//! [`ItemRef`]: rdm's typed view of a reference to a roadmap, phase, task or
+//! implementation plan.
+//!
+//! An `rdm:` link names any registered kind of document as a generic
+//! [`DocRef`]; domain code that only deals with the four plan-item kinds
+//! narrows one to an `ItemRef` with [`ItemRef::from_doc_ref`] and matches on
+//! it, and turns it back into a `DocRef` with [`ItemRef::doc_ref`]. A review
+//! target is an `ItemRef` or a code change
+//! ([`ReviewTarget`](crate::model::ReviewTarget)).
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::builtin_kinds::{PHASE, PLAN, ROADMAP, TASK, builtin};
+use crate::kind::DocRef;
+use crate::model::ReviewTargetKind;
+
+/// A reference to a roadmap, phase, task or implementation plan.
+///
+/// Serialized as a tagged mapping keyed on `kind` (`roadmap` | `phase` |
+/// `task` | `plan`), the same mapping a review stores as its `target`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ItemRef {
+    /// A whole roadmap.
+    Roadmap {
+        /// Roadmap slug.
+        roadmap: String,
+    },
+    /// A single phase within a roadmap.
+    Phase {
+        /// Roadmap slug the phase belongs to.
+        roadmap: String,
+        /// Phase file stem (e.g. `phase-1-design`), or a phase number not
+        /// yet resolved against the roadmap's phases.
+        stem: String,
+    },
+    /// A standalone task.
+    Task {
+        /// Task slug.
+        slug: String,
+    },
+    /// An implementation plan for a phase or task.
+    Plan {
+        /// Plan slug.
+        slug: String,
+    },
+}
+
+impl ItemRef {
+    /// Renders the reference in the CLI's `<kind>/<id>` syntax:
+    /// `roadmap/<slug>`, `phase/<roadmap-slug>/<stem>`, `task/<slug>` or
+    /// `plan/<slug>`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::item_ref::ItemRef;
+    ///
+    /// let task = ItemRef::Task { slug: "fix-login".into() };
+    /// assert_eq!(task.label(), "task/fix-login");
+    /// assert_eq!(task.to_string(), "task/fix-login");
+    /// ```
+    #[must_use]
+    pub fn label(&self) -> String {
+        match self {
+            ItemRef::Roadmap { roadmap } => format!("{ROADMAP}/{roadmap}"),
+            ItemRef::Phase { roadmap, stem } => format!("{PHASE}/{roadmap}/{stem}"),
+            ItemRef::Task { slug } => format!("{TASK}/{slug}"),
+            ItemRef::Plan { slug } => format!("{PLAN}/{slug}"),
+        }
+    }
+
+    /// Renders a roadmap, phase, or task in the item-reference grammar: a
+    /// bare `<roadmap>`, `<roadmap>/<stem>`, or `task/<slug>`.
+    ///
+    /// This is the grammar `rdm worktree` accepts and the `ref` field of
+    /// item JSON, as distinct from [`Self::label`]'s kind-prefixed grammar.
+    /// A plan is not an item and returns `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::item_ref::ItemRef;
+    ///
+    /// let phase = ItemRef::Phase {
+    ///     roadmap: "alpha".into(),
+    ///     stem: "phase-1-setup".into(),
+    /// };
+    /// assert_eq!(phase.item_ref().as_deref(), Some("alpha/phase-1-setup"));
+    /// assert_eq!(ItemRef::Plan { slug: "p".into() }.item_ref(), None);
+    /// ```
+    #[must_use]
+    pub fn item_ref(&self) -> Option<String> {
+        match self {
+            ItemRef::Roadmap { roadmap } => Some(roadmap.clone()),
+            ItemRef::Phase { roadmap, stem } => Some(format!("{roadmap}/{stem}")),
+            ItemRef::Task { slug } => Some(format!("task/{slug}")),
+            ItemRef::Plan { .. } => None,
+        }
+    }
+
+    /// The reference's kind discriminant.
+    #[must_use]
+    pub fn kind(&self) -> ReviewTargetKind {
+        match self {
+            ItemRef::Roadmap { .. } => ReviewTargetKind::Roadmap,
+            ItemRef::Phase { .. } => ReviewTargetKind::Phase,
+            ItemRef::Task { .. } => ReviewTargetKind::Task,
+            ItemRef::Plan { .. } => ReviewTargetKind::Plan,
+        }
+    }
+
+    /// The generic reference to the same document.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::item_ref::ItemRef;
+    /// use rdm_core::kind::DocRef;
+    ///
+    /// let phase = ItemRef::Phase { roadmap: "a".into(), stem: "phase-1-x".into() };
+    /// assert_eq!(phase.doc_ref(), DocRef::new("phase", "a/phase-1-x"));
+    /// assert_eq!(ItemRef::from_doc_ref(&phase.doc_ref()), Some(phase));
+    /// ```
+    #[must_use]
+    pub fn doc_ref(&self) -> DocRef {
+        match self {
+            ItemRef::Roadmap { roadmap } => DocRef::new(ROADMAP, roadmap.clone()),
+            ItemRef::Phase { roadmap, stem } => DocRef::new(PHASE, format!("{roadmap}/{stem}")),
+            ItemRef::Task { slug } => DocRef::new(TASK, slug.clone()),
+            ItemRef::Plan { slug } => DocRef::new(PLAN, slug.clone()),
+        }
+    }
+
+    /// The typed view of `doc`, or `None` when it names a kind other than
+    /// roadmap, phase, task or plan, or an ID that kind's ID template does
+    /// not bind.
+    #[must_use]
+    pub fn from_doc_ref(doc: &DocRef) -> Option<ItemRef> {
+        let bindings = builtin().id_bindings(doc)?;
+        let var = |name: &str| {
+            bindings
+                .iter()
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| value.clone())
+        };
+        Some(match doc.kind() {
+            ROADMAP => ItemRef::Roadmap {
+                roadmap: var("roadmap")?,
+            },
+            PHASE => ItemRef::Phase {
+                roadmap: var("roadmap")?,
+                stem: var("stem")?,
+            },
+            TASK => ItemRef::Task { slug: var("task")? },
+            PLAN => ItemRef::Plan { slug: var("plan")? },
+            _ => return None,
+        })
+    }
+}
+
+impl fmt::Display for ItemRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.label())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn every_variant() -> [ItemRef; 4] {
+        [
+            ItemRef::Roadmap {
+                roadmap: "auth".to_string(),
+            },
+            ItemRef::Phase {
+                roadmap: "auth".to_string(),
+                stem: "phase-1-design".to_string(),
+            },
+            ItemRef::Task {
+                slug: "fix".to_string(),
+            },
+            ItemRef::Plan {
+                slug: "p".to_string(),
+            },
+        ]
+    }
+
+    #[test]
+    fn doc_ref_and_from_doc_ref_round_trip() {
+        for item in every_variant() {
+            let doc = item.doc_ref();
+            assert_eq!(doc.label(), item.label());
+            assert_eq!(ItemRef::from_doc_ref(&doc), Some(item));
+        }
+    }
+
+    #[test]
+    fn from_doc_ref_refuses_every_other_kind_and_a_malformed_id() {
+        for doc in [
+            DocRef::new("review", "2026-12-11-1200-abcd"),
+            DocRef::new("run", "2026-12-11-1200-abcd"),
+            DocRef::new("widget", "a"),
+            DocRef::new("change", "a"),
+            DocRef::new("task", "a/b"),
+            DocRef::new("phase", "a"),
+            DocRef::new("roadmap", ""),
+        ] {
+            assert_eq!(ItemRef::from_doc_ref(&doc), None, "{doc}");
+        }
+    }
+
+    #[test]
+    fn serializes_as_the_tagged_target_mapping() {
+        let yaml: Vec<String> = every_variant()
+            .iter()
+            .map(|item| crate::frontmatter::to_string(item).unwrap())
+            .collect();
+        assert_eq!(
+            yaml,
+            [
+                "kind: roadmap\nroadmap: auth\n",
+                "kind: phase\nroadmap: auth\nstem: phase-1-design\n",
+                "kind: task\nslug: fix\n",
+                "kind: plan\nslug: p\n",
+            ]
+        );
+        for (item, text) in every_variant().iter().zip(&yaml) {
+            assert_eq!(
+                &crate::frontmatter::from_str::<ItemRef>(text).unwrap(),
+                item
+            );
+        }
+    }
+}

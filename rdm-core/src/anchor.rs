@@ -73,6 +73,7 @@ use std::str::FromStr;
 
 use crate::error::{Error, Result};
 use crate::io;
+use crate::item_ref::ItemRef;
 use crate::model::{
     Anchor, CommentDoc, CommentDocKind, ParseError, Review, ReviewComment, ReviewTarget,
 };
@@ -805,16 +806,18 @@ fn doc_selector_for<'a>(
             kind: CommentDocKind::Phase,
             stem,
         }),
-        ReviewTarget::Roadmap { roadmap },
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }),
     ) = (doc, target)
     {
         return Some(DocSelector::Phase { roadmap, stem });
     }
     Some(match target {
-        ReviewTarget::Roadmap { roadmap } => DocSelector::Roadmap { roadmap },
-        ReviewTarget::Phase { roadmap, stem } => DocSelector::Phase { roadmap, stem },
-        ReviewTarget::Task { slug } => DocSelector::Task { slug },
-        ReviewTarget::Plan { slug } => DocSelector::Plan { slug },
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => DocSelector::Roadmap { roadmap },
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
+            DocSelector::Phase { roadmap, stem }
+        }
+        ReviewTarget::Item(ItemRef::Task { slug }) => DocSelector::Task { slug },
+        ReviewTarget::Item(ItemRef::Plan { slug }) => DocSelector::Plan { slug },
         ReviewTarget::Change { .. } => return None,
     })
 }
@@ -1409,7 +1412,7 @@ mod tests {
                 project: "test".to_string(),
                 plan: "impl-fix".to_string(),
                 title: "Fix implementation plan".to_string(),
-                implements: ReviewTarget::Task {
+                implements: ItemRef::Task {
                     slug: "fix".to_string(),
                 },
                 supersedes: None,
@@ -1424,9 +1427,9 @@ mod tests {
     }
 
     fn plan_target() -> ReviewTarget {
-        ReviewTarget::Plan {
+        ReviewTarget::Item(ItemRef::Plan {
             slug: "impl-fix".to_string(),
-        }
+        })
     }
 
     fn comment(anchor: Option<Anchor>, doc: Option<CommentDoc>) -> ReviewComment {
@@ -1463,9 +1466,9 @@ mod tests {
     }
 
     fn task_target() -> ReviewTarget {
-        ReviewTarget::Task {
+        ReviewTarget::Item(ItemRef::Task {
             slug: "fix".to_string(),
-        }
+        })
     }
 
     #[test]
@@ -1670,9 +1673,9 @@ mod tests {
         let sha = store.head_sha().unwrap();
 
         let rev = review(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             Some(&sha),
         );
         let c = comment(
@@ -1733,9 +1736,9 @@ mod tests {
         let sha = store.head_sha().unwrap();
 
         let rev = review(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             Some(&sha),
         );
         let c = comment(
@@ -2150,9 +2153,9 @@ mod tests {
         let sha = store.head_sha().unwrap();
 
         let rev = review(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             Some(&sha),
         );
         let doc = CommentDoc {
@@ -2524,9 +2527,9 @@ mod tests {
         let sha = store.head_sha().unwrap();
 
         let rev = review(
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".to_string(),
-            },
+            }),
             Some(&sha),
         );
         let doc = CommentDoc {

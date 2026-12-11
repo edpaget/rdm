@@ -185,12 +185,14 @@ To intentionally empty an existing body on `phase update`, `task update`, or `ro
 
 ## Linking
 
-Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[the auth roadmap](rdm:roadmap/auth)`. There are four item-link forms, using the same identifiers as `review --on` (a review target additionally accepts `change/<head-sha>`, but a change is a source-repo diff, not a plan-repo document, so it is not a linkable item form — link the commit with `rdm:src@<sha>`, or code at it with `rdm:src/<path>@<sha>`, instead):
+Bodies can carry `rdm:` links — write them as ordinary Markdown links, e.g. `[the auth roadmap](rdm:roadmap/auth)`. There are six item-link forms; the first four use the same identifiers as `review --on` (a review target additionally accepts `change/<head-sha>`, but a change is a source-repo diff, not a plan-repo document, so it is not a linkable item form — link the commit with `rdm:src@<sha>`, or code at it with `rdm:src/<path>@<sha>`, instead):
 
 - `rdm:roadmap/<slug>`
 - `rdm:phase/<roadmap-slug>/<stem-or-number>`
 - `rdm:task/<slug>`
 - `rdm:plan/<slug>`
+- `rdm:review/<id>`
+- `rdm:run/<id>`
 
 And one pinned code-link form, for pointing at a specific file (and optionally a revision and line range) in the project's source repository:
 

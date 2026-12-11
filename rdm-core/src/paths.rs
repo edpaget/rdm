@@ -199,6 +199,7 @@ pub fn archived_phase_path(project: &str, roadmap: &str, phase_stem: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::item_ref::ItemRef;
 
     #[test]
     fn config_path_is_correct() {
@@ -243,31 +244,31 @@ mod tests {
         // ends up with two vocabularies for the same items.
         assert_eq!(
             describe_path(task_path("rdm", "fix-bug").as_str()),
-            ReviewTarget::Task {
+            ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-bug".to_string()
-            }
+            })
             .label()
         );
         assert_eq!(
             describe_path(roadmap_path("rdm", "auth").as_str()),
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "auth".to_string()
-            }
+            })
             .label()
         );
         assert_eq!(
             describe_path(phase_path("rdm", "auth", "phase-1-design").as_str()),
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string()
-            }
+            })
             .label()
         );
         assert_eq!(
             describe_path(plan_path("rdm", "impl-auth-v2").as_str()),
-            ReviewTarget::Plan {
+            ReviewTarget::Item(ItemRef::Plan {
                 slug: "impl-auth-v2".to_string()
-            }
+            })
             .label()
         );
     }

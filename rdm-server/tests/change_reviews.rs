@@ -32,7 +32,7 @@ use std::process::Command;
 
 use chrono::Utc;
 use rdm_core::document::Document;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     Anchor, AnchorState, Plan, PlanStatus, Priority, Review, ReviewComment, ReviewCommentStatus,
     ReviewState, ReviewTarget, Verdict,
@@ -291,7 +291,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
                 created: Utc::now(),
                 submitted: Some(Utc::now()),
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: PLAN.to_string(),
                 }),
                 change_branch: Some("topic".to_string()),
@@ -600,10 +600,10 @@ async fn rest_plan_repo_review_still_resolves_against_the_plan_store() {
             frontmatter: Review {
                 id: id.to_string(),
                 author: "reviewer".to_string(),
-                target: ReviewTarget::Phase {
+                target: ReviewTarget::Item(ItemRef::Phase {
                     roadmap: ROADMAP.to_string(),
                     stem: STEM.to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::Comment),
                 created: Utc::now(),
@@ -861,9 +861,9 @@ async fn applied_commit_document_review_records_the_source_repo_for_a_source_sha
                 frontmatter: Review {
                     id: DOC_REVIEW_ID.to_string(),
                     author: "reviewer".to_string(),
-                    target: ReviewTarget::Task {
+                    target: ReviewTarget::Item(ItemRef::Task {
                         slug: "solo".to_string(),
-                    },
+                    }),
                     state: ReviewState::Submitted,
                     verdict: Some(Verdict::RequestChanges),
                     created: Utc::now(),
@@ -943,7 +943,7 @@ fn seed_follow_up_review(plan: &Path, followed_head: &str) {
                 created: Utc::now(),
                 submitted: None,
                 created_commit: None,
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: PLAN.to_string(),
                 }),
                 change_branch: Some("topic".to_string()),

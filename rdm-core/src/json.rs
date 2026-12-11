@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use crate::anchor::{Resolution, ResolvedComment};
 use crate::document::Document;
-use crate::link::{BacklinkEntry, DocRef, Resolved};
+use crate::item_ref::ItemRef;
+use crate::link::{BacklinkEntry, ReferringDoc, Resolved};
 use crate::model::{
     Anchor, AnchorState, CommentDoc, CommitRepo, Difficulty, GateOverride, ModelTier, Phase,
     PhaseStatus, Plan, PlanStatus, Priority, Project, Review, ReviewComment, ReviewCommentStatus,
@@ -588,9 +589,9 @@ pub fn roadmap_to_json(
     revision: Option<&str>,
 ) -> RoadmapJson {
     let rm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Roadmap {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Roadmap {
         roadmap: rm.roadmap.clone(),
-    });
+    }));
     let progress = PhaseProgress::of(phases);
     RoadmapJson {
         kind: ItemKind::Roadmap,
@@ -628,10 +629,10 @@ pub fn phase_to_json(
     revision: Option<&str>,
 ) -> PhaseJson {
     let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Phase {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Phase {
         roadmap: roadmap.to_string(),
         stem: stem.to_string(),
-    });
+    }));
     PhaseJson {
         kind: ItemKind::Phase,
         stem: stem.to_string(),
@@ -663,9 +664,9 @@ pub fn phase_to_json(
 /// SHA in the `revision` field.
 pub fn task_to_json(slug: &str, doc: &Document<Task>, revision: Option<&str>) -> TaskJson {
     let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Task {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Task {
         slug: slug.to_string(),
-    });
+    }));
     TaskJson {
         kind: ItemKind::Task,
         slug: slug.to_string(),
@@ -694,9 +695,9 @@ pub fn roadmap_summary_to_json(
     phases: &[(String, Document<Phase>)],
 ) -> RoadmapSummaryJson {
     let rm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Roadmap {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Roadmap {
         roadmap: rm.roadmap.clone(),
-    });
+    }));
     let progress = PhaseProgress::of(phases);
     RoadmapSummaryJson {
         slug: rm.roadmap.clone(),
@@ -715,10 +716,10 @@ pub fn roadmap_summary_to_json(
 /// parent roadmap's slug.
 pub fn phase_summary_to_json(roadmap: &str, stem: &str, doc: &Document<Phase>) -> PhaseSummaryJson {
     let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Phase {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Phase {
         roadmap: roadmap.to_string(),
         stem: stem.to_string(),
-    });
+    }));
     PhaseSummaryJson {
         number: fm.phase,
         stem: stem.to_string(),
@@ -735,9 +736,9 @@ pub fn phase_summary_to_json(roadmap: &str, stem: &str, doc: &Document<Phase>) -
 /// Build a [`TaskSummaryJson`] from a task document and slug.
 pub fn task_summary_to_json(slug: &str, doc: &Document<Task>) -> TaskSummaryJson {
     let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Task {
+    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Task {
         slug: slug.to_string(),
-    });
+    }));
     TaskSummaryJson {
         slug: slug.to_string(),
         item_ref,
@@ -949,11 +950,9 @@ pub fn project_to_json(doc: &Document<Project>) -> ProjectJson {
 /// pair come from [`SearchResult::item`]; a review hit carries none of them.
 pub fn search_result_to_json(result: &SearchResult) -> SearchResultJson {
     let (roadmap, stem, slug) = match &result.item {
-        Some(ReviewTarget::Roadmap { roadmap }) => (Some(roadmap.clone()), None, None),
-        Some(ReviewTarget::Phase { roadmap, stem }) => {
-            (Some(roadmap.clone()), Some(stem.clone()), None)
-        }
-        Some(ReviewTarget::Task { slug }) => (None, None, Some(slug.clone())),
+        Some(ItemRef::Roadmap { roadmap }) => (Some(roadmap.clone()), None, None),
+        Some(ItemRef::Phase { roadmap, stem }) => (Some(roadmap.clone()), Some(stem.clone()), None),
+        Some(ItemRef::Task { slug }) => (None, None, Some(slug.clone())),
         _ => (None, None, None),
     };
     SearchResultJson {
@@ -968,8 +967,8 @@ pub fn search_result_to_json(result: &SearchResult) -> SearchResultJson {
         roadmap,
         stem,
         slug,
-        item_ref: result.item.as_ref().and_then(ReviewTarget::item_ref),
-        review_ref: result.item.as_ref().map(ReviewTarget::label),
+        item_ref: result.item.as_ref().and_then(ItemRef::item_ref),
+        review_ref: result.item.as_ref().map(ItemRef::label),
     }
 }
 
@@ -1249,17 +1248,18 @@ pub fn comment_target_to_json(target: &crate::comment_target::CommentTarget) -> 
 /// start --on` / `review list --on` without rebuilding it.
 ///
 /// ```
+/// use rdm_core::item_ref::ItemRef;
 /// use rdm_core::json::ReviewTargetJson;
 /// use rdm_core::model::ReviewTarget;
 ///
-/// let json = ReviewTargetJson::from(ReviewTarget::Task { slug: "fix".into() });
+/// let json = ReviewTargetJson::from(ReviewTarget::Item(ItemRef::Task { slug: "fix".into() }));
 /// let value = serde_json::to_value(&json).unwrap();
 /// assert_eq!(value["kind"], "task");
 /// assert_eq!(value["slug"], "fix");
 /// assert_eq!(value["ref"], "task/fix");
 /// assert_eq!(value["item_ref"], "task/fix");
 ///
-/// let plan = ReviewTargetJson::from(ReviewTarget::Plan { slug: "p".into() });
+/// let plan = ReviewTargetJson::from(ReviewTarget::Item(ItemRef::Plan { slug: "p".into() }));
 /// let value = serde_json::to_value(&plan).unwrap();
 /// assert!(value.get("item_ref").is_none());
 /// ```
@@ -1716,7 +1716,7 @@ pub fn outgoing_link_to_json(uri: &str, resolved: ResolvedLinkJson) -> OutgoingL
 pub struct BacklinkEntryJson {
     /// The referencing document.
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte offset of the link's start within that document's body.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range_start: Option<usize>,
@@ -1787,7 +1787,7 @@ pub struct CodeAnnotationJson {
     /// The annotating document (`kind` plus its identity; a review comment
     /// carries `id` and `comment`).
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Where in that document the annotation was found: `body` (an
     /// `rdm:src` link in its markdown), `field` (a change review's
     /// `head`/`base`/`applied_commit`) or `anchor` (a review comment's own
@@ -1864,7 +1864,7 @@ pub fn code_annotation_to_json(annotation: &crate::link::CodeAnnotation) -> Code
             }),
         ),
         crate::link::Link::Commit { rev } => (None, Some(rev.clone()), None),
-        crate::link::Link::Item(_) => (None, None, None),
+        crate::link::Link::Doc(_) => (None, None, None),
     };
     let (reason, reason_note) = target_reason_json(annotation.reason.as_ref());
     CodeAnnotationJson {
@@ -1908,7 +1908,7 @@ pub fn backlink_entry_to_json(entry: &BacklinkEntry) -> BacklinkEntryJson {
 pub struct DanglingLinkJson {
     /// The document the link was found in.
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte offset of the link's start within that document's body.
     pub range_start: usize,
     /// Byte offset of the link's end within that document's body.
@@ -1924,7 +1924,7 @@ pub struct DanglingLinkJson {
 pub struct LinkDiagnosticJson {
     /// The document the malformed link was found in.
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte offset of the link's start within that document's body.
     pub range_start: usize,
     /// Byte offset of the link's end within that document's body.
@@ -1940,7 +1940,7 @@ pub struct LinkDiagnosticJson {
 pub struct MissingAtRevJson {
     /// The document the link was found in.
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte offset of the link's start within that document's body.
     pub range_start: usize,
     /// Byte offset of the link's end within that document's body.
@@ -1961,7 +1961,7 @@ pub struct MissingAtRevJson {
 pub struct UnresolvedCommitJson {
     /// The document the link was found in.
     #[serde(flatten)]
-    pub document: DocRef,
+    pub document: ReferringDoc,
     /// Byte offset of the link's start within that document's body, for a
     /// body link.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2196,13 +2196,14 @@ pub struct DiscardJson {
 /// # Examples
 ///
 /// ```
+/// use rdm_core::item_ref::ItemRef;
 /// use rdm_core::json::ItemRefJson;
 /// use rdm_core::model::ReviewTarget;
 ///
-/// let json = ItemRefJson::new(ReviewTarget::Phase {
+/// let json = ItemRefJson::new(ReviewTarget::Item(ItemRef::Phase {
 ///     roadmap: "alpha".into(),
 ///     stem: "phase-1-setup".into(),
-/// })
+/// }))
 /// .unwrap();
 /// let value = serde_json::to_value(&json).unwrap();
 /// assert_eq!(value["kind"], "phase");
@@ -2230,7 +2231,7 @@ impl ItemRefJson {
     #[must_use]
     pub fn new(target: ReviewTarget) -> Option<Self> {
         match target {
-            ReviewTarget::Plan { .. } | ReviewTarget::Change { .. } => None,
+            ReviewTarget::Item(ItemRef::Plan { .. }) | ReviewTarget::Change { .. } => None,
             _ => {
                 let (item_ref, review_ref) = refs(&target);
                 Some(ItemRefJson {
@@ -2282,17 +2283,17 @@ pub fn item_state_json(
     target: &ReviewTarget,
 ) -> crate::error::Result<Option<ItemStateJson>> {
     Ok(match target {
-        ReviewTarget::Phase { roadmap, stem } => Some(ItemStateJson::Phase {
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => Some(ItemStateJson::Phase {
             status: crate::io::load_phase(store, project, roadmap, stem)?
                 .frontmatter
                 .status,
         }),
-        ReviewTarget::Task { slug } => Some(ItemStateJson::Task {
+        ReviewTarget::Item(ItemRef::Task { slug }) => Some(ItemStateJson::Task {
             status: crate::io::load_task(store, project, slug)?
                 .frontmatter
                 .status,
         }),
-        ReviewTarget::Roadmap { roadmap } => {
+        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
             let phases = crate::ops::phase::list_phases(store, project, roadmap)?;
             let progress = PhaseProgress::of(&phases);
             Some(ItemStateJson::Roadmap {
@@ -2301,7 +2302,7 @@ pub fn item_state_json(
                 progress: progress.label,
             })
         }
-        ReviewTarget::Plan { .. } | ReviewTarget::Change { .. } => None,
+        ReviewTarget::Item(ItemRef::Plan { .. }) | ReviewTarget::Change { .. } => None,
     })
 }
 
@@ -2725,7 +2726,7 @@ mod tests {
             score: 42,
             tags: Some(vec!["bug".to_string()]),
             status: Some("open".to_string()),
-            item: Some(ReviewTarget::Task {
+            item: Some(ItemRef::Task {
                 slug: "fix-bug".to_string(),
             }),
         };
@@ -2755,7 +2756,7 @@ mod tests {
             score: 1,
             tags: None,
             status: Some("in-progress".to_string()),
-            item: Some(ReviewTarget::Phase {
+            item: Some(ItemRef::Phase {
                 roadmap: "alpha".to_string(),
                 stem: "phase-1-setup".to_string(),
             }),
@@ -2862,9 +2863,9 @@ mod tests {
             frontmatter: Review {
                 id: "2026-07-01-1430-a1b2".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -3028,7 +3029,7 @@ mod tests {
         let comment = &mut doc.frontmatter.comments[0];
         comment.anchor = None;
         comment.anchor_state = Some(crate::model::AnchorState::WholeDocument);
-        comment.document = Some(ReviewTarget::Phase {
+        comment.document = Some(ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-2-login".to_string(),
         });
@@ -3205,10 +3206,10 @@ mod tests {
     #[test]
     fn review_json_target_ref_for_a_phase() {
         let mut doc = make_review_doc();
-        doc.frontmatter.target = ReviewTarget::Phase {
+        doc.frontmatter.target = ReviewTarget::Item(ItemRef::Phase {
             roadmap: "alpha".to_string(),
             stem: "phase-1-setup".to_string(),
-        };
+        });
         let v = serde_json::to_value(review_to_json("id", &doc, &[], &[], &[])).unwrap();
         assert_eq!(v["target"]["kind"], "phase");
         assert_eq!(v["target"]["roadmap"], "alpha");
@@ -3437,7 +3438,7 @@ mod tests {
             dangling: Vec::new(),
             code_links: Vec::new(),
             diagnostics: vec![CheckDiagnostic {
-                document: DocRef::Task {
+                document: ReferringDoc::Task {
                     slug: "malformed".to_string(),
                 },
                 diagnostic: crate::link::LinkDiagnostic {
@@ -3446,6 +3447,7 @@ mod tests {
                     error: LinkParseError::UnknownKind {
                         uri: "rdm:foo/bar".to_string(),
                         kind: "foo".to_string(),
+                        known: vec!["task".to_string()],
                     },
                 },
             }],
@@ -3480,7 +3482,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: DocRef::Task {
+            document: ReferringDoc::Task {
                 slug: "landed".to_string(),
             },
             reference: crate::link::BacklinkRef::Body { byte_range: 3..30 },
@@ -3511,7 +3513,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: DocRef::Review {
+            document: ReferringDoc::Review {
                 id: "2026-07-01-1430-a1b2".to_string(),
                 comment: None,
             },
@@ -3566,7 +3568,7 @@ mod tests {
         reason: Option<crate::comment_target::TargetReason>,
     ) -> crate::link::CodeAnnotation {
         crate::link::CodeAnnotation {
-            document: DocRef::Review {
+            document: ReferringDoc::Review {
                 id: "r1".to_string(),
                 comment: Some(2),
             },
@@ -3658,7 +3660,7 @@ mod tests {
     #[test]
     fn code_annotation_to_json_marks_a_body_entry_with_its_range() {
         let body = crate::link::CodeAnnotation {
-            document: DocRef::Task {
+            document: ReferringDoc::Task {
                 slug: "t".to_string(),
             },
             reference: crate::link::BacklinkRef::Body { byte_range: 4..30 },
@@ -3771,9 +3773,9 @@ mod tests {
     #[test]
     fn item_ref_json_serializes_roadmap_phase_and_task() {
         let v = serde_json::to_value(
-            ItemRefJson::new(ReviewTarget::Roadmap {
+            ItemRefJson::new(ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".into(),
-            })
+            }))
             .unwrap(),
         )
         .unwrap();
@@ -3787,10 +3789,10 @@ mod tests {
             })
         );
         let v = serde_json::to_value(
-            ItemRefJson::new(ReviewTarget::Phase {
+            ItemRefJson::new(ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "alpha".into(),
                 stem: "phase-1-setup".into(),
-            })
+            }))
             .unwrap(),
         )
         .unwrap();
@@ -3805,7 +3807,7 @@ mod tests {
             })
         );
         let v = serde_json::to_value(
-            ItemRefJson::new(ReviewTarget::Task { slug: "fix".into() }).unwrap(),
+            ItemRefJson::new(ReviewTarget::Item(ItemRef::Task { slug: "fix".into() })).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -3821,7 +3823,7 @@ mod tests {
 
     #[test]
     fn item_ref_json_is_none_for_plan_and_change() {
-        assert!(ItemRefJson::new(ReviewTarget::Plan { slug: "p".into() }).is_none());
+        assert!(ItemRefJson::new(ReviewTarget::Item(ItemRef::Plan { slug: "p".into() })).is_none());
         assert!(
             ItemRefJson::new(ReviewTarget::Change {
                 head: "a".repeat(40),
@@ -3844,7 +3846,7 @@ mod tests {
                 "task/fix",
                 "task/fix",
                 std::path::Path::new("/w"),
-                Some(ReviewTarget::Task { slug: "fix".into() }),
+                Some(ReviewTarget::Item(ItemRef::Task { slug: "fix".into() })),
             )
         };
         assert_eq!(
@@ -3900,10 +3902,10 @@ mod tests {
             item_state_json(
                 &store,
                 "acme",
-                &ReviewTarget::Phase {
+                &ReviewTarget::Item(ItemRef::Phase {
                     roadmap: "alpha".into(),
                     stem: "phase-3-c".into(),
-                }
+                })
             )
             .unwrap(),
             Some(ItemStateJson::Phase {
@@ -3911,7 +3913,12 @@ mod tests {
             })
         );
         assert_eq!(
-            item_state_json(&store, "acme", &ReviewTarget::Task { slug: "fix".into() }).unwrap(),
+            item_state_json(
+                &store,
+                "acme",
+                &ReviewTarget::Item(ItemRef::Task { slug: "fix".into() })
+            )
+            .unwrap(),
             Some(ItemStateJson::Task {
                 status: TaskStatus::Open
             })
@@ -3919,9 +3926,9 @@ mod tests {
         let roadmap = item_state_json(
             &store,
             "acme",
-            &ReviewTarget::Roadmap {
+            &ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "alpha".into(),
-            },
+            }),
         )
         .unwrap()
         .unwrap();
@@ -3939,14 +3946,19 @@ mod tests {
             item_state_json(
                 &store,
                 "acme",
-                &ReviewTarget::Task {
+                &ReviewTarget::Item(ItemRef::Task {
                     slug: "nope".into()
-                }
+                })
             )
             .is_err()
         );
         assert_eq!(
-            item_state_json(&store, "acme", &ReviewTarget::Plan { slug: "p".into() }).unwrap(),
+            item_state_json(
+                &store,
+                "acme",
+                &ReviewTarget::Item(ItemRef::Plan { slug: "p".into() })
+            )
+            .unwrap(),
             None
         );
     }

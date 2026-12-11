@@ -123,7 +123,7 @@ pub fn run(
             let plans = rdm_core::ops::plan::plans_implementing(
                 store,
                 &project,
-                &rdm_core::link::ItemRef::Task { slug: slug.clone() },
+                &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
             )
             .context("failed to list plans implementing this task")?;
 
@@ -228,7 +228,7 @@ pub fn run(
                     store,
                     &project,
                     &source,
-                    &rdm_core::link::ItemRef::Task { slug: slug.clone() },
+                    &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
                     &default_branch,
                     Some(root),
                     // A status write always refuses a moved head.

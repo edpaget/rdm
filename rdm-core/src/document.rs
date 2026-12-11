@@ -237,6 +237,7 @@ pub(crate) mod unknown_keys_support {
 mod tests {
     use super::unknown_keys_support::CANONICAL;
     use super::*;
+    use crate::item_ref::ItemRef;
     use crate::model::{
         Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget, Task, TaskStatus,
     };
@@ -330,11 +331,11 @@ mod tests {
                 project: "rdm".to_string(),
                 plan: "impl-auth-v2".to_string(),
                 title: "Auth implementation, second attempt".to_string(),
-                implements: ReviewTarget::Phase {
+                implements: ItemRef::Phase {
                     roadmap: "auth".to_string(),
                     stem: "phase-1-design".to_string(),
                 },
-                supersedes: Some(ReviewTarget::Plan {
+                supersedes: Some(ItemRef::Plan {
                     slug: "impl-auth-v1".to_string(),
                 }),
                 status: PlanStatus::ChangesRequested,
@@ -362,7 +363,7 @@ mod tests {
         let doc: Document<Plan> = Document::parse(content).unwrap();
         assert_eq!(
             doc.frontmatter.implements,
-            ReviewTarget::Task {
+            ItemRef::Task {
                 slug: "fix-login".to_string()
             }
         );
@@ -431,10 +432,10 @@ Overall review summary markdown goes here.
         assert_eq!(review.author, "ed.paget@gmail.com");
         assert_eq!(
             review.target,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "comments-and-llm-edits".to_string(),
                 stem: "core-review-model".to_string(),
-            }
+            })
         );
         assert_eq!(review.state, ReviewState::Submitted);
         assert_eq!(review.verdict, Some(Verdict::RequestChanges));
@@ -525,9 +526,9 @@ Roadmap-level review.
         let doc: Document<Review> = Document::parse(content).unwrap();
         assert_eq!(
             doc.frontmatter.target,
-            ReviewTarget::Roadmap {
+            ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "comments-and-llm-edits".to_string()
-            }
+            })
         );
         let first = &doc.frontmatter.comments[0];
         assert_eq!(
@@ -727,10 +728,10 @@ Still loads.
         let doc: Document<Review> = Document::parse(content).unwrap();
         assert_eq!(
             doc.frontmatter.target,
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "renamed-away".to_string(),
                 stem: "phase-9-gone".to_string(),
-            }
+            })
         );
     }
 
@@ -740,10 +741,10 @@ Still loads.
             frontmatter: Review {
                 id: "2026-07-01-1430-a1b2".to_string(),
                 author: "ed.paget@gmail.com".to_string(),
-                target: ReviewTarget::Phase {
+                target: ReviewTarget::Item(ItemRef::Phase {
                     roadmap: "comments-and-llm-edits".to_string(),
                     stem: "core-review-model".to_string(),
-                },
+                }),
                 state: ReviewState::Submitted,
                 verdict: Some(Verdict::RequestChanges),
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
@@ -770,7 +771,7 @@ Still loads.
                     ReviewComment {
                         anchor_state: None,
                         intended_path: None,
-                        document: Some(ReviewTarget::Plan {
+                        document: Some(ItemRef::Plan {
                             slug: "review-model-plan".to_string(),
                         }),
                         id: 2,
@@ -819,9 +820,9 @@ Still loads.
             frontmatter: Review {
                 id: "2026-07-01-0900-c3d4".to_string(),
                 author: "ed".to_string(),
-                target: ReviewTarget::Task {
+                target: ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 state: ReviewState::Draft,
                 verdict: None,
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap(),
@@ -1283,11 +1284,11 @@ Still loads.
                 project: "p".to_string(),
                 plan: "impl".to_string(),
                 title: s.clone(),
-                implements: ReviewTarget::Phase {
+                implements: ItemRef::Phase {
                     roadmap: "r".to_string(),
                     stem: "phase-1-a".to_string(),
                 },
-                supersedes: Some(ReviewTarget::Plan {
+                supersedes: Some(ItemRef::Plan {
                     slug: "old".to_string(),
                 }),
                 status: PlanStatus::Approved,
@@ -1348,7 +1349,7 @@ Still loads.
                     anchor: Some(anchor),
                     anchor_state: Some(AnchorState::Unknown(s.clone())),
                     intended_path: Some(s.clone()),
-                    document: Some(ReviewTarget::Phase {
+                    document: Some(ItemRef::Phase {
                         roadmap: "r".to_string(),
                         stem: "phase-1-a".to_string(),
                     }),
@@ -1368,7 +1369,7 @@ Still loads.
                 created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
                 submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
                 created_commit: Some(s.clone()),
-                implements: Some(ReviewTarget::Plan {
+                implements: Some(ItemRef::Plan {
                     slug: "impl".to_string(),
                 }),
                 change_branch: Some(s.clone()),
@@ -1724,8 +1725,8 @@ Still loads.
             project: "p".to_string(),
             plan: "impl".to_string(),
             title: s(),
-            implements: ReviewTarget::Task { slug: s() },
-            supersedes: Some(ReviewTarget::Plan { slug: s() }),
+            implements: ItemRef::Task { slug: s() },
+            supersedes: Some(ItemRef::Plan { slug: s() }),
             status: PlanStatus::Draft,
             created: date,
             updated: date,
@@ -1759,11 +1760,11 @@ Still loads.
                 }),
                 anchor_state: Some(AnchorState::Unknown(s())),
                 intended_path: Some(s()),
-                document: Some(ReviewTarget::Task { slug: s() }),
+                document: Some(ItemRef::Task { slug: s() }),
                 body: s(),
                 reply: Some(s()),
             }],
-            implements: Some(ReviewTarget::Plan { slug: s() }),
+            implements: Some(ItemRef::Plan { slug: s() }),
             change_branch: Some(s()),
             follows: Some(s()),
         };

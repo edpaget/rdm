@@ -5,8 +5,8 @@ use chrono::Local;
 use crate::builtin_kinds::{ACTIVE, PLAN, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::link::ItemRef;
-use crate::model::{Plan, PlanStatus};
+use crate::item_ref::ItemRef;
+use crate::model::{Plan, PlanStatus, ReviewTarget};
 use crate::ops::update::{BodyUpdate, TitleUpdate};
 use crate::store::Store;
 
@@ -23,13 +23,15 @@ pub struct CreatePlan<'a> {
     pub slug: &'a str,
     /// Human-readable title.
     pub title: &'a str,
-    /// The phase or task this plan implements. Must exist at creation time,
-    /// and must be an [`ItemRef::Phase`] or [`ItemRef::Task`].
-    pub implements: ItemRef,
-    /// The earlier plan this one replaces. Must exist at creation time, and
-    /// must be an [`ItemRef::Plan`] naming a different plan. Creating the new
-    /// plan flips the named one to [`PlanStatus::Superseded`].
-    pub supersedes: Option<ItemRef>,
+    /// The phase or task this plan implements, as the CLI's reference
+    /// grammar names it. Must exist at creation time, and must be an
+    /// [`ItemRef::Phase`] or [`ItemRef::Task`].
+    pub implements: ReviewTarget,
+    /// The earlier plan this one replaces, as the CLI's reference grammar
+    /// names it. Must exist at creation time, and must be an
+    /// [`ItemRef::Plan`] naming a different plan. Creating the new plan
+    /// flips the named one to [`PlanStatus::Superseded`].
+    pub supersedes: Option<ReviewTarget>,
     /// Markdown body below the frontmatter. `None` yields an empty body.
     pub body: Option<&'a str>,
 }
@@ -41,10 +43,11 @@ pub struct CreatePlan<'a> {
 /// keeps every plan.
 #[derive(Debug, Clone, Default)]
 pub struct PlanFilter {
-    /// Implemented-item criterion. `None` keeps plans implementing anything;
-    /// `Some(r)` keeps only plans whose `implements` equals `r` after
-    /// numeric-phase-stem normalization.
-    pub implements: Option<ItemRef>,
+    /// Implemented-item criterion, as the CLI's reference grammar names it.
+    /// `None` keeps plans implementing anything; `Some(r)` keeps only plans
+    /// whose `implements` equals `r` after numeric-phase-stem normalization,
+    /// so a `change/<sha>` criterion keeps none.
+    pub implements: Option<ReviewTarget>,
     /// Status criterion. `None` keeps plans of any status; `Some(s)` keeps
     /// only plans with exactly status `s`.
     pub status: Option<PlanStatus>,
@@ -124,7 +127,9 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
     // (iii) `implements` must be a phase or a task, (iv) normalized, and
     // (v) present on disk.
     let implements = match implements {
-        ItemRef::Phase { .. } | ItemRef::Task { .. } => normalize(store, project, &implements)?,
+        ReviewTarget::Item(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. })) => {
+            normalize(store, project, &item)?
+        }
         other => return Err(Error::PlanImplementsInvalidKind(other.label())),
     };
     let implements_path = match &implements {
@@ -138,23 +143,22 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
     }
 
     // `supersedes` must name a different, existing plan.
-    if let Some(target) = &supersedes {
-        let ItemRef::Plan {
-            slug: predecessor, ..
-        } = target
-        else {
-            return Err(Error::PlanSupersedesInvalidKind(target.label()));
-        };
-        if predecessor == slug {
-            return Err(Error::PlanSupersedesSelf(slug.to_string()));
+    let supersedes = match supersedes {
+        None => None,
+        Some(ReviewTarget::Item(ItemRef::Plan { slug: predecessor })) => {
+            if predecessor == slug {
+                return Err(Error::PlanSupersedesSelf(slug.to_string()));
+            }
+            if !store.exists(&crate::paths::plan_path(project, &predecessor)) {
+                return Err(Error::PlanSupersedesMissing(predecessor));
+            }
+            // Predecessor first: every validation above has passed, so this
+            // write can no longer be followed by a rejection.
+            set_plan_status(store, project, &predecessor, PlanStatus::Superseded)?;
+            Some(ItemRef::Plan { slug: predecessor })
         }
-        if !store.exists(&crate::paths::plan_path(project, predecessor)) {
-            return Err(Error::PlanSupersedesMissing(predecessor.clone()));
-        }
-        // Predecessor first: every validation above has passed, so this
-        // write can no longer be followed by a rejection.
-        set_plan_status(store, project, predecessor, PlanStatus::Superseded)?;
-    }
+        Some(other) => return Err(Error::PlanSupersedesInvalidKind(other.label())),
+    };
 
     let today = Local::now().date_naive();
     let doc = Document {
@@ -224,7 +228,9 @@ pub fn plan_matches(
     }
     match &filter.implements {
         None => Ok(true),
-        Some(target) => {
+        // A plan implements a phase or task, never a change.
+        Some(ReviewTarget::Change { .. }) => Ok(false),
+        Some(ReviewTarget::Item(target)) => {
             let wanted = normalize(store, project, target)?;
             let actual = normalize(store, project, &plan.implements)?;
             Ok(wanted == actual)
@@ -278,7 +284,7 @@ pub fn plans_implementing(
         project,
         list_plans(store, project)?,
         &PlanFilter {
-            implements: Some(target.clone()),
+            implements: Some(target.clone().into()),
             status: None,
         },
     )
@@ -355,13 +361,13 @@ pub fn infer_implemented_plan(
 /// as a reference at all, or parses as any kind other than a plan.
 pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
     let stripped = raw.strip_prefix("rdm:").unwrap_or(raw);
-    let parsed: ItemRef = stripped
+    let parsed: ReviewTarget = stripped
         .parse()
         .map_err(|_| Error::ReviewImplementsInvalidKind(raw.to_string()))?;
-    if !matches!(parsed, ItemRef::Plan { .. }) {
-        return Err(Error::ReviewImplementsInvalidKind(parsed.label()));
+    match parsed {
+        ReviewTarget::Item(plan @ ItemRef::Plan { .. }) => Ok(plan),
+        other => Err(Error::ReviewImplementsInvalidKind(other.label())),
     }
-    Ok(parsed)
 }
 
 /// Lists the `change/<sha>` reviews whose `implements` names `plan/<slug>`,
@@ -391,7 +397,7 @@ pub fn change_reviews_for_plan(
         crate::ops::reviews::list_reviews(store, project)?
             .into_iter()
             .filter(|(_, doc)| {
-                matches!(doc.frontmatter.target, ItemRef::Change { .. })
+                matches!(doc.frontmatter.target, ReviewTarget::Change { .. })
                     && doc
                         .frontmatter
                         .implements
@@ -641,7 +647,7 @@ mod tests {
                 project: "test",
                 slug,
                 title: "A plan",
-                implements,
+                implements: ReviewTarget::from(implements),
                 supersedes: None,
                 body: Some("## Approach\n\nDetails.\n"),
             },
@@ -858,10 +864,10 @@ mod tests {
                 project: "test",
                 slug: "plan-c",
                 title: "Third attempt",
-                implements: task_ref(),
-                supersedes: Some(ItemRef::Plan {
+                implements: ReviewTarget::from(task_ref()),
+                supersedes: Some(ReviewTarget::from(ItemRef::Plan {
                     slug: "plan-b".to_string(),
-                }),
+                })),
                 body: None,
             },
         )
@@ -884,10 +890,10 @@ mod tests {
                 project: "test",
                 slug: "plan-a",
                 title: "A",
-                implements: task_ref(),
-                supersedes: Some(ItemRef::Plan {
+                implements: ReviewTarget::from(task_ref()),
+                supersedes: Some(ReviewTarget::from(ItemRef::Plan {
                     slug: "plan-a".to_string(),
-                }),
+                })),
                 body: None,
             },
         )
@@ -905,10 +911,10 @@ mod tests {
                 project: "test",
                 slug: "plan-b",
                 title: "B",
-                implements: task_ref(),
-                supersedes: Some(ItemRef::Plan {
+                implements: ReviewTarget::from(task_ref()),
+                supersedes: Some(ReviewTarget::from(ItemRef::Plan {
                     slug: "no-such-plan".to_string(),
-                }),
+                })),
                 body: None,
             },
         )
@@ -926,8 +932,8 @@ mod tests {
                 project: "test",
                 slug: "plan-b",
                 title: "B",
-                implements: task_ref(),
-                supersedes: Some(task_ref()),
+                implements: ReviewTarget::from(task_ref()),
+                supersedes: Some(ReviewTarget::from(task_ref())),
                 body: None,
             },
         )
@@ -1150,9 +1156,9 @@ mod tests {
                 project: "test",
                 slug: "impl",
                 title: "Impl",
-                implements: crate::model::ReviewTarget::Task {
+                implements: crate::model::ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login".to_string(),
-                },
+                }),
                 supersedes: None,
                 body: Some("The approach.\n"),
             },

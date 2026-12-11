@@ -170,7 +170,9 @@ fn current(
     match format {
         OutputFormat::Json => {
             let json = current.as_ref().map(|c| {
-                let target = c.item_ref().map(|i| i.as_review_target());
+                let target = c
+                    .item_ref()
+                    .map(|i| rdm_core::model::ReviewTarget::from(i.as_review_target()));
                 // Best-effort: no project, no plan repo, or an unreadable
                 // item leaves the state out rather than failing the command.
                 let state = target.as_ref().and_then(|t| {
@@ -365,7 +367,8 @@ fn info_json(info: &WorktreeInfo) -> WorktreeJson {
         &info.item,
         &info.branch,
         &info.path,
-        info.item_ref().map(|i| i.as_review_target()),
+        info.item_ref()
+            .map(|i| rdm_core::model::ReviewTarget::from(i.as_review_target())),
     )
 }
 

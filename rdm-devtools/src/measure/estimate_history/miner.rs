@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
-use rdm_core::link::ItemRef;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{PhaseStatus, Plan, Review, Run, TaskStatus};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;

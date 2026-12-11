@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 
 use crate::error::Result;
-use crate::link::ItemRef;
+use crate::item_ref::ItemRef;
 
 /// How many uncommitted paths a refusal names before it truncates.
 ///

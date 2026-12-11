@@ -447,7 +447,7 @@ pub fn resolve_source_args(
     store: &AppStore,
     project: &str,
     args: &crate::cli::ReviewSourceArgs,
-    item: &rdm_core::link::ItemRef,
+    item: &rdm_core::item_ref::ItemRef,
     default_branch: &str,
     root: Option<&Path>,
     report_moved_head: bool,
@@ -460,12 +460,12 @@ pub fn resolve_source_args(
         None => selected,
     };
     let started_head = match item {
-        rdm_core::link::ItemRef::Phase { roadmap, stem } => {
+        rdm_core::item_ref::ItemRef::Phase { roadmap, stem } => {
             rdm_core::io::load_phase(store, project, roadmap, stem)
                 .ok()
                 .and_then(|doc| doc.frontmatter.started_head)
         }
-        rdm_core::link::ItemRef::Task { slug } => rdm_core::io::load_task(store, project, slug)
+        rdm_core::item_ref::ItemRef::Task { slug } => rdm_core::io::load_task(store, project, slug)
             .ok()
             .and_then(|doc| doc.frontmatter.started_head),
         _ => None,

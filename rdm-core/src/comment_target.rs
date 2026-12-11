@@ -39,6 +39,7 @@
 //! cases, so no surface builds its own fallback.
 
 use crate::change::{ineligibility_note, permalink_for};
+use crate::item_ref::ItemRef;
 use crate::link::Link;
 use crate::model::{Anchor, AnchorState, CommentDocKind, Review, ReviewComment, ReviewTarget};
 use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
@@ -189,8 +190,9 @@ pub fn comment_target(
     review: &Review,
     comment: &ReviewComment,
 ) -> CommentTarget {
-    let ReviewTarget::Change { head, .. } = &review.target else {
-        return plan_item_target(review, comment);
+    let head = match &review.target {
+        ReviewTarget::Item(item) => return plan_item_target(item, comment),
+        ReviewTarget::Change { head, .. } => head,
     };
     if review.target.validate_stored_identity().is_err() {
         return change_target(head, comment, |_| Existence::Unknown);
@@ -225,7 +227,7 @@ pub(crate) fn comment_targets(
             (None, ReviewTarget::Change { head, .. }) => {
                 change_target(head, c, |_| Existence::Unknown)
             }
-            (None, _) => plan_item_target(review, c),
+            (None, ReviewTarget::Item(item)) => plan_item_target(item, c),
         })
         .collect()
 }
@@ -257,7 +259,7 @@ fn change_target(
     // a deliberate target, not a fallback, and no path existence bears on it.
     if let Some(document) = &comment.document {
         return CommentTarget {
-            link: Link::Item(document.clone()),
+            link: Link::Doc(document.doc_ref()),
             level: TargetLevel::PlanItem,
             reason: Some(stored_reason(comment)),
             unverified: false,
@@ -303,10 +305,10 @@ fn change_target(
 /// The plan-item rung: the document the comment is about — a roadmap
 /// review's phase when the comment is scoped to one, otherwise the review's
 /// own target.
-fn plan_item_target(review: &Review, comment: &ReviewComment) -> CommentTarget {
-    let item = match (&review.target, &comment.doc) {
-        (ReviewTarget::Roadmap { roadmap }, Some(doc)) if doc.kind == CommentDocKind::Phase => {
-            ReviewTarget::Phase {
+fn plan_item_target(target: &ItemRef, comment: &ReviewComment) -> CommentTarget {
+    let item = match (target, &comment.doc) {
+        (ItemRef::Roadmap { roadmap }, Some(doc)) if doc.kind == CommentDocKind::Phase => {
+            ItemRef::Phase {
                 roadmap: roadmap.clone(),
                 stem: doc.stem.clone(),
             }
@@ -314,7 +316,7 @@ fn plan_item_target(review: &Review, comment: &ReviewComment) -> CommentTarget {
         (target, _) => target.clone(),
     };
     CommentTarget {
-        link: Link::Item(item),
+        link: Link::Doc(item.doc_ref()),
         level: TargetLevel::PlanItem,
         reason: if comment.anchor.is_some() {
             None
@@ -377,14 +379,14 @@ mod tests {
         }
     }
 
-    fn document_comment(document: ReviewTarget) -> ReviewComment {
+    fn document_comment(document: ItemRef) -> ReviewComment {
         let mut c = comment(None, Some(AnchorState::WholeDocument), None);
         c.document = Some(document);
         c
     }
 
-    fn phase_document() -> ReviewTarget {
-        ReviewTarget::Phase {
+    fn phase_document() -> ItemRef {
+        ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-2-login".to_string(),
         }
@@ -395,7 +397,7 @@ mod tests {
         let c = document_comment(phase_document());
         let t = comment_target(&seeded(), &change_review(), &c);
         assert_eq!(t.level, TargetLevel::PlanItem);
-        assert_eq!(t.link, Link::Item(phase_document()));
+        assert_eq!(t.link, Link::Doc(phase_document().doc_ref()));
         assert_eq!(t.link.to_string(), "rdm:phase/auth/phase-2-login");
         assert_eq!(
             t.reason,
@@ -407,7 +409,7 @@ mod tests {
     #[test]
     fn a_change_comment_about_a_document_targets_it_without_a_source_repository() {
         let mut review = change_review();
-        review.comments = vec![document_comment(ReviewTarget::Plan {
+        review.comments = vec![document_comment(ItemRef::Plan {
             slug: "impl-login".to_string(),
         })];
         let targets = comment_targets(None::<&MemorySourceRepo>, &review);
@@ -593,9 +595,9 @@ mod tests {
 
     #[test]
     fn a_task_review_targets_the_task() {
-        let task = review(ReviewTarget::Task {
+        let task = review(ReviewTarget::Item(ItemRef::Task {
             slug: "fix-login".to_string(),
-        });
+        }));
         let c = comment(None, Some(AnchorState::WholeDocument), None);
         let t = comment_target(&MemorySourceRepo::new(), &task, &c);
         assert_eq!(t.level, TargetLevel::PlanItem);
@@ -621,9 +623,9 @@ mod tests {
 
     #[test]
     fn a_roadmap_review_comment_scoped_to_a_phase_targets_the_phase() {
-        let roadmap = review(ReviewTarget::Roadmap {
+        let roadmap = review(ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "auth".to_string(),
-        });
+        }));
         let mut c = comment(None, None, None);
         c.doc = Some(CommentDoc {
             kind: CommentDocKind::Phase,
@@ -645,9 +647,9 @@ mod tests {
 
     #[test]
     fn a_line_anchored_plan_comment_targets_the_plan_at_plan_item_level() {
-        let plan = review(ReviewTarget::Plan {
+        let plan = review(ReviewTarget::Item(ItemRef::Plan {
             slug: "impl-fix".to_string(),
-        });
+        }));
         let c = comment(Some(line_range()), None, None);
         let t = comment_target(&MemorySourceRepo::new(), &plan, &c);
         assert_eq!(t.level, TargetLevel::PlanItem);
@@ -658,9 +660,9 @@ mod tests {
 
     #[test]
     fn a_line_anchored_roadmap_comment_scoped_to_a_phase_targets_the_phase() {
-        let roadmap = review(ReviewTarget::Roadmap {
+        let roadmap = review(ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "auth".to_string(),
-        });
+        }));
         let mut c = comment(Some(line_range()), None, None);
         c.doc = Some(CommentDoc {
             kind: CommentDocKind::Phase,

@@ -1585,3 +1585,87 @@ fn backlinks_find_every_reference_form_as_before() {
         )
     );
 }
+
+#[test]
+fn review_and_run_links_resolve_and_check_as_documents() {
+    use serde_json::json;
+    let plan = link_corpus_repo();
+    let p = plan.path();
+    let review = rdm_in(
+        p,
+        &[
+            "review",
+            "start",
+            "--on",
+            "task/t",
+            "--author",
+            "tester",
+            "--no-edit",
+            "--format",
+            "json",
+        ],
+    )
+    .assert()
+    .success()
+    .get_output()
+    .stdout
+    .clone();
+    let review: Value = serde_json::from_slice(&review).unwrap();
+    let review_id = review["id"].as_str().unwrap().to_string();
+    let run_id = "2026-01-01-0000-abcd";
+    let runs = p.join("projects/demo/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(
+        runs.join(format!("{run_id}.md")),
+        "---\nid: 2026-01-01-0000-abcd\n---\n",
+    )
+    .unwrap();
+
+    let item = |path: String, exists: bool| json!({"kind": "item", "path": path, "exists": exists});
+    for (uri, expected) in [
+        (
+            format!("rdm:review/{review_id}"),
+            item(format!("projects/demo/reviews/{review_id}.md"), true),
+        ),
+        (
+            "rdm:review/nope".to_string(),
+            item("projects/demo/reviews/nope.md".to_string(), false),
+        ),
+        (
+            format!("rdm:run/{run_id}"),
+            item(format!("projects/demo/runs/{run_id}.md"), true),
+        ),
+        (
+            "rdm:run/nope".to_string(),
+            item("projects/demo/runs/nope.md".to_string(), false),
+        ),
+    ] {
+        let json = json_stdout(&mut rdm_in(
+            p,
+            &["link", "resolve", &uri, "--format", "json"],
+        ));
+        assert_eq!(json, expected, "{uri}");
+    }
+
+    let body = format!(
+        "Links:\n- [r](rdm:review/{review_id})\n- [x](rdm:review/nope)\n- [u](rdm:run/{run_id})\n- [y](rdm:run/nope)\n"
+    );
+    create_task(p, "linker", "Linker", &body);
+    let nongit = TempDir::new().unwrap();
+    let mut cmd = rdm_in(
+        p,
+        &["link", "check", "--on", "task/linker", "--format", "json"],
+    );
+    cmd.current_dir(nongit.path());
+    let json = json_stdout(&mut cmd);
+    cmd.assert().failure().code(1);
+    assert_eq!(json["links_checked"], 4);
+    assert_eq!(json["diagnostics"], json!([]));
+    let dangling: Vec<&str> = json["dangling"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["target"].as_str().unwrap())
+        .collect();
+    assert_eq!(dangling, vec!["review/nope", "run/nope"]);
+}

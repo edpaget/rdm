@@ -7,8 +7,8 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
 use rdm_core::display;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::json;
-use rdm_core::link::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::reviews::ReviewFilter;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
@@ -21,8 +21,8 @@ use crate::{AppStore, OutputFormat, PlanCommand};
 /// Parses an item reference (`phase/<roadmap>/<stem-or-number>`,
 /// `task/<slug>`, `plan/<slug>`) given on the command line, with an
 /// actionable error naming the accepted forms.
-fn parse_item_ref(raw: &str, flag: &str) -> Result<ItemRef> {
-    raw.parse::<ItemRef>().map_err(|e| {
+fn parse_item_ref(raw: &str, flag: &str) -> Result<ReviewTarget> {
+    raw.parse::<ReviewTarget>().map_err(|e| {
         anyhow::anyhow!(
             "{flag} '{raw}' is not a valid item reference ({e}) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>"
         )
@@ -45,9 +45,9 @@ fn reviews_on_plan(
     Ok(rdm_core::ops::reviews::filter_reviews(
         all,
         &ReviewFilter {
-            target: Some(ReviewTarget::Plan {
+            target: Some(ReviewTarget::Item(ItemRef::Plan {
                 slug: slug.to_string(),
-            }),
+            })),
             ..Default::default()
         },
     ))

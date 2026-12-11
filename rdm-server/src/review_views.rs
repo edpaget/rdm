@@ -16,6 +16,7 @@ use crate::templates::{
 };
 use rdm_core::anchor::Resolution;
 use rdm_core::document::Document;
+use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     Anchor, CommentDoc, CommentDocKind, Phase, Review, ReviewComment, ReviewState, ReviewTarget,
 };
@@ -28,22 +29,40 @@ use rdm_core::model::{
 #[must_use]
 pub fn target_detail_href(project: &str, target: &ReviewTarget) -> String {
     match target {
-        ReviewTarget::Roadmap { roadmap } => format!("/projects/{project}/roadmaps/{roadmap}"),
-        ReviewTarget::Phase { roadmap, stem } => {
-            format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}")
-        }
-        ReviewTarget::Task { slug } => format!("/projects/{project}/tasks/{slug}"),
-        // Plans have no detail route yet — real rdm-server support for the
-        // `plan/<slug>` kind (routes, detail views, review forms) is
-        // deliberately deferred to separately planned rdm-server work. Point
-        // at the project page so a review list containing a plan-targeted
-        // review still renders an inert, well-formed link instead of a 500.
-        ReviewTarget::Plan { .. } => format!("/projects/{project}"),
+        ReviewTarget::Item(item) => item_detail_href(project, item),
         // A change names commits in the project's *source* repository, so
         // there is no in-app document to link to at all (not merely no
         // route yet, as with a plan). Point at the project page so a review
         // list containing one still renders.
         ReviewTarget::Change { .. } => format!("/projects/{project}"),
+    }
+}
+
+/// Detail-page path for a plan item.
+#[must_use]
+pub fn item_detail_href(project: &str, item: &ItemRef) -> String {
+    match item {
+        ItemRef::Roadmap { roadmap } => format!("/projects/{project}/roadmaps/{roadmap}"),
+        ItemRef::Phase { roadmap, stem } => {
+            format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}")
+        }
+        ItemRef::Task { slug } => format!("/projects/{project}/tasks/{slug}"),
+        // Plans have no detail route yet — real rdm-server support for the
+        // `plan/<slug>` kind (routes, detail views, review forms) is
+        // deliberately deferred to separately planned rdm-server work. Point
+        // at the project page so a review list containing a plan-targeted
+        // review still renders an inert, well-formed link instead of a 500.
+        ItemRef::Plan { .. } => format!("/projects/{project}"),
+    }
+}
+
+/// Detail-page path for a linked document: its item's page, or the project
+/// page for a kind with no detail route (a review or a run).
+#[must_use]
+pub fn doc_detail_href(project: &str, doc: &rdm_core::kind::DocRef) -> String {
+    match ItemRef::from_doc_ref(doc) {
+        Some(item) => item_detail_href(project, &item),
+        None => format!("/projects/{project}"),
     }
 }
 
@@ -444,12 +463,12 @@ pub(crate) fn implemented_item(
     project: &str,
     review: &Review,
 ) -> Option<ReviewTarget> {
-    let ReviewTarget::Plan { slug } = review.implements.as_ref()? else {
+    let ItemRef::Plan { slug } = review.implements.as_ref()? else {
         return None;
     };
     let plan = rdm_core::io::load_plan(store, project, slug).ok()?;
     match plan.frontmatter.implements {
-        item @ (ReviewTarget::Phase { .. } | ReviewTarget::Task { .. }) => Some(item),
+        item @ (ItemRef::Phase { .. } | ItemRef::Task { .. }) => Some(item.into()),
         _ => None,
     }
 }
@@ -468,28 +487,30 @@ fn review_applies(
     review: &Review,
 ) -> bool {
     match (page, &review.target) {
-        (PageDoc::Roadmap { roadmap, .. }, ReviewTarget::Roadmap { roadmap: r }) => r == roadmap,
+        (PageDoc::Roadmap { roadmap, .. }, ReviewTarget::Item(ItemRef::Roadmap { roadmap: r })) => {
+            r == roadmap
+        }
         (
             PageDoc::Phase { roadmap, stem },
-            ReviewTarget::Phase {
+            ReviewTarget::Item(ItemRef::Phase {
                 roadmap: r,
                 stem: s,
-            },
+            }),
         ) => r == roadmap && s == stem,
         // A roadmap review reaches a phase page when at least one of its
         // comments is doc-scoped into that phase.
-        (PageDoc::Phase { roadmap, stem }, ReviewTarget::Roadmap { roadmap: r }) => {
+        (PageDoc::Phase { roadmap, stem }, ReviewTarget::Item(ItemRef::Roadmap { roadmap: r })) => {
             r == roadmap && review.comments.iter().any(|c| doc_scoped_to_stem(c, stem))
         }
-        (PageDoc::Task { slug }, ReviewTarget::Task { slug: s }) => s == slug,
+        (PageDoc::Task { slug }, ReviewTarget::Item(ItemRef::Task { slug: s })) => s == slug,
         // A change review reaches the page of the item its plan implements.
         (PageDoc::Phase { roadmap, stem }, ReviewTarget::Change { .. }) => matches!(
             implemented_item(store, project, review),
-            Some(ReviewTarget::Phase { roadmap: r, stem: t }) if r == *roadmap && t == *stem
+            Some(ReviewTarget::Item(ItemRef::Phase { roadmap: r, stem: t })) if r == *roadmap && t == *stem
         ),
         (PageDoc::Task { slug }, ReviewTarget::Change { .. }) => matches!(
             implemented_item(store, project, review),
-            Some(ReviewTarget::Task { slug: s }) if s == *slug
+            Some(ReviewTarget::Item(ItemRef::Task { slug: s })) if s == *slug
         ),
         _ => false,
     }
@@ -501,7 +522,7 @@ fn review_applies(
 /// just the comments doc-scoped into that phase.
 fn comment_shown(page: &PageDoc<'_>, review: &Review, comment: &ReviewComment) -> bool {
     match (page, &review.target) {
-        (PageDoc::Phase { stem, .. }, ReviewTarget::Roadmap { .. }) => {
+        (PageDoc::Phase { stem, .. }, ReviewTarget::Item(ItemRef::Roadmap { .. })) => {
             doc_scoped_to_stem(comment, stem)
         }
         _ => true,
@@ -518,7 +539,7 @@ fn comment_targets_page_body(page: &PageDoc<'_>, review: &Review, comment: &Revi
         // phase-review comments directly, roadmap-review comments via the
         // doc filter in `comment_shown`.
         PageDoc::Phase { .. } => match &review.target {
-            ReviewTarget::Roadmap { .. } => comment.doc.is_some(),
+            ReviewTarget::Item(ItemRef::Roadmap { .. }) => comment.doc.is_some(),
             _ => true,
         },
         PageDoc::Task { .. } => true,
@@ -571,7 +592,7 @@ fn cross_link(
             })
         }
         PageDoc::Phase { roadmap, .. } => match &review.target {
-            ReviewTarget::Roadmap { .. } => Some(DocLink {
+            ReviewTarget::Item(ItemRef::Roadmap { .. }) => Some(DocLink {
                 label: format!("From roadmap review by {}", review.author),
                 href: format!("/projects/{project}/roadmaps/{roadmap}#review-{review_id}"),
             }),
@@ -685,9 +706,9 @@ mod tests {
         let sha = "0123456789abcdef0123456789abcdef01234567";
 
         let mut task_review = change_review(sha);
-        task_review.target = ReviewTarget::Task {
+        task_review.target = ReviewTarget::Item(ItemRef::Task {
             slug: "fix-login".to_string(),
-        };
+        });
         task_review.comments[0].applied_commit_repo = Some(CommitRepo::Source);
         let refs = rdm_core::ops::reviews::review_commit_refs(&task_review);
         let (inert, html) =
@@ -716,9 +737,9 @@ mod tests {
     fn target_detail_href_handles_plan_target() {
         let href = target_detail_href(
             "rdm",
-            &ReviewTarget::Plan {
+            &ReviewTarget::Item(ItemRef::Plan {
                 slug: "impl-auth-v2".to_string(),
-            },
+            }),
         );
         assert!(!href.is_empty());
         assert!(

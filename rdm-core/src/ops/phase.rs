@@ -400,7 +400,7 @@ fn resolve_phase_gate(
     if status != Some(PhaseStatus::Reviewed) {
         return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
     }
-    let item = crate::link::ItemRef::Phase {
+    let item = crate::item_ref::ItemRef::Phase {
         roadmap: roadmap.to_string(),
         stem: phase_stem.to_string(),
     };
