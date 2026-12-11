@@ -29,18 +29,12 @@ pub mod cost_report;
 pub mod describe;
 /// Display formatting functions for roadmaps, phases, and projects.
 pub mod display;
-/// The generic plan document: top-level frontmatter entries as source text
-/// plus a markdown body.
-pub mod doc;
 /// Generic document wrapper combining frontmatter with a markdown body.
 pub mod document;
-/// The edge table: every link from a document, or from a place inside it,
-/// to its target, read in bulk over the registered kinds and filtered.
-pub mod edge;
 /// Error types for rdm-core.
 pub mod error;
-/// The YAML frontmatter reader and writer every document read and write
-/// goes through.
+/// The kernel's YAML frontmatter reader and writer, which every document
+/// read and write goes through, plus its tests over rdm's own document types.
 mod frontmatter;
 /// Document I/O primitives for plan repo data.
 pub mod io;
@@ -48,15 +42,9 @@ pub mod io;
 pub mod item_ref;
 /// Serializable JSON output types for CLI and API consumers.
 pub mod json;
-/// The kind registry: where each kind of document lives, how it is
-/// identified, its aliases, presentation roles and reference fields.
-pub mod kind;
-/// The `rdm:` link scheme: parsing document references over the kind
-/// registry and code references, and extracting them from markdown bodies.
+/// The `rdm:` link scheme: the kernel's grammar, re-exported, plus parsing
+/// and extraction over the builtin kind registry.
 pub mod link;
-
-/// Markdown frontmatter splitting and joining utilities.
-pub mod markdown;
 /// Data model types for roadmaps, phases, and tasks.
 pub mod model;
 /// Model-tier sizing policy: resolves a dispatch step (plus an optional
@@ -78,8 +66,6 @@ pub mod source;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
-/// Tag primitives: the shared tag-filter predicate and tag normalization.
-pub mod tags;
 /// Locating a Claude Code session on disk and building its anchored token
 /// ledger, behind the read-only `TranscriptSource` port.
 pub mod transcript;
@@ -96,9 +82,10 @@ pub mod worktree;
 /// The document kernel this crate builds on, for naming its items (such as
 /// [`kernel::Error`]) without a direct dependency on `rdm-kernel`.
 pub use rdm_kernel as kernel;
-/// The store, session and lock machinery, re-exported from `rdm-kernel` at
-/// the paths they had in this crate.
-pub use rdm_kernel::{lock, session, store};
+/// Generic documents, the kind registry, the edge table, tags, and the store,
+/// session and lock machinery, re-exported from `rdm-kernel` at the paths
+/// they had in this crate.
+pub use rdm_kernel::{doc, edge, kind, lock, markdown, session, store, tags};
 
 pub use transcript::{
     EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,

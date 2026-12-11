@@ -1,24 +1,53 @@
 #![warn(missing_docs)]
 //! rdm-kernel: the document kernel rdm is built on.
 //!
-//! The kernel holds mechanism, never domain: the storage traits and their
-//! in-memory backend, the per-session changeset journal and lease
-//! machinery, and the advisory file lock. It names no domain kind and
-//! depends on no other rdm crate; the kinds rdm ships, and every rule about
-//! them, live in `rdm-core`, which builds on this crate.
+//! The kernel holds mechanism, never domain: generic documents (top-level
+//! frontmatter entries plus a markdown body) and the frontmatter reader and
+//! writer, the kind registry that says where each kind of document lives
+//! and how it is identified, `rdm:` link parsing over a registry, the edge
+//! table, tags, the storage traits and their in-memory backend, the
+//! per-session changeset journal and lease machinery, and the advisory file
+//! lock. It names no domain kind and depends on no other rdm crate; the
+//! kinds rdm ships, and every rule about them, live in `rdm-core`, which
+//! registers its kinds on this crate's registry.
 
+/// The generic document: top-level frontmatter entries as source text plus
+/// a markdown body.
+pub mod doc;
+/// The edge table: every link from a document, or from a place inside it,
+/// to its target, read in bulk over the registered kinds and filtered.
+pub mod edge;
 /// The kernel's error type.
 pub mod error;
+/// The YAML frontmatter reader and writer every document read and write
+/// goes through.
+pub mod frontmatter;
+/// The kind registry: where each kind of document lives, how it is
+/// identified, its aliases, presentation roles and reference fields.
+pub mod kind;
+/// The `rdm:` link scheme: parsing document references over a kind
+/// registry and code references, and extracting them from markdown bodies.
+pub mod link;
 /// A best-effort, age-bounded advisory file lock, shared by the store's flush
 /// precondition and the scoped-commit path.
 pub mod lock;
+/// Markdown frontmatter splitting and joining utilities.
+pub mod markdown;
 /// Session identity and the per-session changeset journal.
 pub mod session;
 /// Storage abstraction: the store traits, store-relative paths and an
 /// in-memory backend.
 pub mod store;
+/// Tags over documents of any registered kind: reading, writing, filtering,
+/// counting and renaming them, plus the shared tag-filter predicate and tag
+/// normalization.
+pub mod tags;
 
-pub use error::{Error, Result};
+pub use doc::Doc;
+pub use edge::{Edge, EdgeFilter, EdgeTable};
+pub use error::{Error, FrontmatterError, Result, ViewError};
+pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
+pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;
 pub use session::{SessionId, SessionPaths};
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};

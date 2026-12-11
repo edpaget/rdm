@@ -5,6 +5,166 @@
 //! consumer that keeps its own error type converts each variant into its
 //! own; the messages are written so that conversion can keep them verbatim.
 
+/// Why a document's YAML frontmatter could not be read or written.
+///
+/// Carried by [`Error::FrontmatterParse`]. It names the document the
+/// frontmatter came from when the caller knew it — every document loaded
+/// from a store does; a bare string handed to
+/// [`Doc::parse`](crate::doc::Doc::parse) does not — together
+/// with the problem and, when the YAML reader reported one, the position it
+/// was found at. A document read as it stood at a historical revision names
+/// that revision too, because the file as it stands now may be fine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrontmatterError {
+    document: Option<String>,
+    revision: Option<String>,
+    problem: String,
+    position: Option<(u64, u64)>,
+}
+
+impl FrontmatterError {
+    /// Builds an error from the reader's (or writer's) description of the
+    /// problem and the 1-based `(line, column)` it reported, if any.
+    pub fn new(problem: impl Into<String>, position: Option<(u64, u64)>) -> Self {
+        FrontmatterError {
+            document: None,
+            revision: None,
+            problem: problem.into(),
+            position,
+        }
+    }
+
+    /// Names the document the frontmatter came from.
+    pub fn in_document(mut self, document: impl Into<String>) -> Self {
+        self.document = Some(document.into());
+        self
+    }
+
+    /// Names the revision the document was read at, when it was not read as
+    /// it stands now.
+    pub fn at_revision(mut self, revision: impl Into<String>) -> Self {
+        self.revision = Some(revision.into());
+        self
+    }
+
+    /// Shifts the reported line down by `lines`, the number of lines that
+    /// precede the frontmatter text in the file it was cut from, so the
+    /// line counts from the top of that file.
+    pub fn after_lines(mut self, lines: u64) -> Self {
+        if let Some((line, _)) = &mut self.position {
+            *line = line.saturating_add(lines);
+        }
+        self
+    }
+
+    /// The plan-repo-relative path of the document the frontmatter came
+    /// from, or `None` when a bare string was parsed.
+    pub fn document(&self) -> Option<&str> {
+        self.document.as_deref()
+    }
+
+    /// The revision the document was read at, as the caller gave it, or
+    /// `None` when the document was read as it stands now. When it is set,
+    /// the problem is in the content at that revision, not necessarily in
+    /// the current file.
+    pub fn revision(&self) -> Option<&str> {
+        self.revision.as_deref()
+    }
+
+    /// Writes the document and, when it was read at one, the revision: where
+    /// the frontmatter came from. Writes nothing when no document is known.
+    fn fmt_origin(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(document) = &self.document {
+            f.write_str(document)?;
+            if let Some(revision) = &self.revision {
+                write!(f, " at {revision}")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What is wrong, in the YAML reader's words, without the position.
+    pub fn problem(&self) -> &str {
+        &self.problem
+    }
+
+    /// The 1-based line the problem was found at, when the reader reported
+    /// one. It counts from the top of the parsed text — the whole file for a
+    /// document, delimiters included.
+    pub fn line(&self) -> Option<u64> {
+        self.position.map(|(line, _)| line)
+    }
+
+    /// The 1-based column the problem was found at, when the reader
+    /// reported one.
+    pub fn column(&self) -> Option<u64> {
+        self.position.map(|(_, column)| column)
+    }
+
+    /// Writes the problem followed by its position, the part of the message
+    /// that does not depend on the document.
+    fn fmt_problem(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.problem)?;
+        if let Some((line, column)) = self.position {
+            write!(f, " at line {line}, column {column}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for FrontmatterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.document.is_some() {
+            self.fmt_origin(f)?;
+            f.write_str(": ")?;
+        }
+        self.fmt_problem(f)
+    }
+}
+
+impl std::error::Error for FrontmatterError {}
+
+/// A refusal raised by a kind's view check
+/// ([`KindSpec::view_check`](crate::kind::KindSpec::view_check)).
+///
+/// The kernel cannot name the error a registrant's check raises, so it
+/// carries it opaquely: its message is the check's, and the registrant
+/// recovers the exact error it raised with [`ViewError::into_inner`] and a
+/// downcast.
+#[derive(Debug)]
+pub struct ViewError(Box<dyn std::error::Error + Send + Sync + 'static>);
+
+impl ViewError {
+    /// Wraps the error a view check raised.
+    pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync + 'static>>) -> Self {
+        ViewError(error.into())
+    }
+
+    /// The error the view check raised.
+    #[must_use]
+    pub fn get_ref(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+        &*self.0
+    }
+
+    /// Unwraps the error the view check raised.
+    #[must_use]
+    pub fn into_inner(self) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+        self.0
+    }
+}
+
+impl std::fmt::Display for ViewError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for ViewError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
 /// Errors the kernel raises, and that a store backend raises through the
 /// kernel's [`Store`](crate::store::Store) and
 /// [`VersionedStore`](crate::store::VersionedStore) traits.
@@ -78,6 +238,19 @@ pub enum Error {
         /// The store-relative path.
         path: String,
     },
+    /// A document's YAML frontmatter could not be read, or could not be
+    /// written. The payload names the document when one is known, the
+    /// problem, and where in the file it was found.
+    FrontmatterParse(FrontmatterError),
+    /// The document is missing a frontmatter block.
+    FrontmatterMissing,
+    /// A tag that trims to nothing was given where a tag is required, such
+    /// as the new name of a [`tags::rename`](crate::tags::rename). Holds the
+    /// tag as given.
+    InvalidTag(String),
+    /// A kind's view check refused a stored document. The payload is the
+    /// check's own error, and the message is its message.
+    ViewRefused(ViewError),
 }
 
 impl std::fmt::Display for Error {
@@ -127,6 +300,20 @@ impl std::fmt::Display for Error {
                      Path: {path}"
                 )
             }
+            Error::FrontmatterParse(e) => {
+                if e.document().is_some() {
+                    write!(f, "failed to parse frontmatter in {e}")
+                } else {
+                    write!(f, "failed to parse frontmatter: {e}")
+                }
+            }
+            Error::FrontmatterMissing => {
+                write!(f, "document is missing frontmatter delimiters (---)")
+            }
+            Error::InvalidTag(tag) => {
+                write!(f, "invalid tag '{tag}': a tag cannot be empty")
+            }
+            Error::ViewRefused(e) => e.fmt(f),
         }
     }
 }
@@ -135,6 +322,9 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(e) => Some(e),
+            // `Display` already writes the whole of a frontmatter error and
+            // of a view check's refusal, so handing either payload on as a
+            // source would make a chain print it twice.
             _ => None,
         }
     }
@@ -143,6 +333,12 @@ impl std::error::Error for Error {
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Self {
         Error::Io(e)
+    }
+}
+
+impl From<ViewError> for Error {
+    fn from(e: ViewError) -> Self {
+        Error::ViewRefused(e)
     }
 }
 

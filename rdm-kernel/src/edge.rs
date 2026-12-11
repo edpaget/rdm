@@ -120,7 +120,7 @@ pub enum Locator {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::edge::{FieldPath, PathSegment};
+/// use rdm_kernel::edge::{FieldPath, PathSegment};
 ///
 /// let path = FieldPath::new(vec![
 ///     PathSegment::Key("notes".to_string()),
@@ -186,9 +186,9 @@ impl fmt::Display for FieldPath {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::edge::{Locator, LINKS_TO, body_edges};
-/// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
-/// use rdm_core::link::Link;
+/// use rdm_kernel::edge::{Locator, LINKS_TO, body_edges};
+/// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::link::Link;
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -455,9 +455,9 @@ impl EdgeTable {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::edge::{Edge, EdgeFilter, Locator, LINKS_TO, REFERS_TO};
-/// use rdm_core::kind::DocRef;
-/// use rdm_core::link::Link;
+/// use rdm_kernel::edge::{Edge, EdgeFilter, Locator, LINKS_TO, REFERS_TO};
+/// use rdm_kernel::kind::DocRef;
+/// use rdm_kernel::link::Link;
 ///
 /// let edge = Edge {
 ///     source: DocRef::new("widget", "a"),

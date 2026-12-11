@@ -4,14 +4,14 @@
 
 use std::ops::Range;
 
-use rdm_core::edge::{
+use rdm_kernel::edge::{
     Edge, EdgeFilter, EdgeTable, FieldPath, LINKS_TO, Locator, PathSegment, REFERS_TO,
     document_edges,
 };
-use rdm_core::error::{Error, Result};
-use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles};
-use rdm_core::link::Link;
-use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_kernel::error::{Error, Result, ViewError};
+use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles};
+use rdm_kernel::link::Link;
+use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
 const WIDGET: KindSpec = KindSpec {
     name: "widget",
@@ -360,9 +360,11 @@ fn build_for_reads_only_the_named_kinds() -> Result<()> {
 }
 
 /// Refuses a document whose text mentions `refuse`.
-fn refuse_marked(path: &RelPath, text: &str) -> Result<()> {
+fn refuse_marked(path: &RelPath, text: &str) -> std::result::Result<(), ViewError> {
     if text.contains("refuse") {
-        Err(Error::TaskNotFound(path.as_str().to_string()))
+        Err(ViewError::new(Error::InvalidPath(
+            path.as_str().to_string(),
+        )))
     } else {
         Ok(())
     }
@@ -381,7 +383,11 @@ fn a_document_its_kind_refuses_fails_the_read() {
     );
     assert!(matches!(
         EdgeTable::build(&refusing, &store, "p"),
-        Err(Error::TaskNotFound(path)) if path == "projects/p/gadgets/top/bad.md"
+        Err(Error::ViewRefused(refusal))
+            if matches!(
+                refusal.get_ref().downcast_ref::<Error>(),
+                Some(Error::InvalidPath(path)) if path == "projects/p/gadgets/top/bad.md"
+            )
     ));
 
     let mut store = self::store();

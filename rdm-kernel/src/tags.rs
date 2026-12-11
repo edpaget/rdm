@@ -47,7 +47,7 @@ pub const TAGS: &str = "tags";
 /// # Examples
 ///
 /// ```
-/// use rdm_core::tags::matches_all_tags;
+/// use rdm_kernel::tags::matches_all_tags;
 ///
 /// let item = vec!["bug".to_string(), "ui".to_string()];
 /// assert!(matches_all_tags(Some(&item), &[]));
@@ -85,7 +85,7 @@ pub fn matches_all_tags(item_tags: Option<&[String]>, required: &[String]) -> bo
 /// # Examples
 ///
 /// ```
-/// use rdm_core::tags::normalize_tags;
+/// use rdm_kernel::tags::normalize_tags;
 ///
 /// let raw = vec![" a".to_string(), " ".to_string(), "b".to_string(), "a".to_string()];
 /// assert_eq!(normalize_tags(raw), vec!["a".to_string(), "b".to_string()]);
@@ -105,7 +105,7 @@ pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
 /// Normalizes an optional tag list with [`normalize_tags`], mapping a list
 /// that normalizes to empty to `None` (the empty-is-`None` storage
 /// convention).
-pub(crate) fn normalize_optional_tags(tags: Option<Vec<String>>) -> Option<Vec<String>> {
+pub fn normalize_optional_tags(tags: Option<Vec<String>>) -> Option<Vec<String>> {
     tags.map(normalize_tags).filter(|t| !t.is_empty())
 }
 
@@ -138,8 +138,8 @@ struct TagsEntry<'a> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::doc::Doc;
-/// use rdm_core::tags;
+/// use rdm_kernel::doc::Doc;
+/// use rdm_kernel::tags;
 ///
 /// let doc = Doc::parse("---\ntitle: W\ntags: [b, a, b]\n---\n").unwrap();
 /// assert_eq!(tags::read(&doc).unwrap(), Some(vec!["b".into(), "a".into(), "b".into()]));
@@ -168,8 +168,8 @@ pub fn read(doc: &Doc) -> Result<Option<Vec<String>>> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::doc::Doc;
-/// use rdm_core::tags;
+/// use rdm_kernel::doc::Doc;
+/// use rdm_kernel::tags;
 ///
 /// let mut doc = Doc::parse("---\ntitle: W\n---\n").unwrap();
 /// tags::write(&mut doc, Some(vec![" a".into(), "b".into(), "a".into()])).unwrap();
@@ -226,9 +226,9 @@ pub struct TaggedDoc {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
-/// use rdm_core::store::{MemoryStore, RelPath, Store};
-/// use rdm_core::tags;
+/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store};
+/// use rdm_kernel::tags;
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -355,9 +355,9 @@ impl TagUse {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
-/// use rdm_core::store::{MemoryStore, RelPath, Store};
-/// use rdm_core::tags;
+/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store};
+/// use rdm_kernel::tags;
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -444,9 +444,9 @@ pub fn tag_counts(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
-/// use rdm_core::store::{MemoryStore, RelPath, Store};
-/// use rdm_core::tags;
+/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::store::{MemoryStore, RelPath, Store};
+/// use rdm_kernel::tags;
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -599,13 +599,14 @@ mod tests {
 
     // --- The kernel facility, over kinds registered here ---
 
+    use crate::error::ViewError;
     use crate::kind::{KindSpec, Layout, Roles};
     use crate::store::MemoryStore;
 
     /// Refuses a document whose text mentions `refused`.
-    fn refuse_marked(path: &RelPath, text: &str) -> Result<()> {
+    fn refuse_marked(path: &RelPath, text: &str) -> std::result::Result<(), ViewError> {
         if text.contains("refused") {
-            return Err(Error::InvalidTag(path.as_str().to_string()));
+            return Err(ViewError::new(Error::InvalidTag(path.as_str().to_string())));
         }
         Ok(())
     }
@@ -792,7 +793,14 @@ mod tests {
         ]);
         let err = list(&registry(), &store, "p", &[], &[]).unwrap_err();
         assert!(
-            matches!(&err, Error::InvalidTag(path) if path == "projects/p/widgets/b.md"),
+            matches!(
+                &err,
+                Error::ViewRefused(refusal)
+                    if matches!(
+                        refusal.get_ref().downcast_ref::<Error>(),
+                        Some(Error::InvalidTag(path)) if path == "projects/p/widgets/b.md"
+                    )
+            ),
             "{err}"
         );
     }

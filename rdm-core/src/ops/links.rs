@@ -729,7 +729,11 @@ pub fn backlinks(
 /// document its kind's typed view refuses.
 pub fn project_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
     ensure_project(store, project)?;
-    EdgeTable::build(crate::builtin_kinds::builtin(), store, project)
+    Ok(EdgeTable::build(
+        crate::builtin_kinds::builtin(),
+        store,
+        project,
+    )?)
 }
 
 /// [`crate::error::Error::ProjectNotFound`] unless `project` has a
@@ -1342,12 +1346,12 @@ const REFERRING_KINDS: [&str; 5] = [ROADMAP, PHASE, TASK, PLAN, REVIEW];
 /// exist, or whatever [`EdgeTable::build_for`] returns.
 fn referring_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
     ensure_project(store, project)?;
-    EdgeTable::build_for(
+    Ok(EdgeTable::build_for(
         crate::builtin_kinds::builtin(),
         store,
         project,
         &REFERRING_KINDS,
-    )
+    )?)
 }
 
 /// The [`ReferringDoc`] an edge from `doc` is reported under: a review's
@@ -2136,14 +2140,14 @@ Summary.
         DocRef::new(kind, id)
     }
 
-    /// [`store_with_every_kind`](crate::doc::every_kind_support) plus roadmap
+    /// [`store_with_every_kind`](crate::builtin_kinds::every_kind_support) plus roadmap
     /// `next` (phase `phase-1-second`, depending on `live`), plan
     /// `second-plan` superseding `fix-it-plan`, a hand-written change review,
     /// `live`'s `phases` and `next`'s `dependencies` respelled bare, and a
     /// link to `task/fix-it` appended to every body.
     fn store_with_every_reference() -> (MemoryStore, String, String) {
         use crate::ops::{phase, plan, roadmap};
-        let (mut store, ids) = crate::doc::every_kind_support::store_with_every_kind();
+        let (mut store, ids) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
         roadmap::create_roadmap(
             &mut store,
             crate::ops::CreateRoadmap {
@@ -2339,7 +2343,7 @@ Summary.
     #[test]
     fn an_undeclared_link_on_a_builtin_task_is_an_edge() {
         use crate::edge::{Edge, EdgeFilter, Locator, REFERS_TO};
-        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        let (mut store, _) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
         edit_file(&mut store, "projects/p/tasks/fix-it.md", |t| {
             t.replacen(
                 "\n---\n",
@@ -2383,7 +2387,7 @@ Summary.
 
     #[test]
     fn a_review_with_a_corrupt_target_fails_a_backlinks_read() {
-        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        let (mut store, _) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
         store
             .write(
                 &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
@@ -2403,7 +2407,7 @@ Summary.
     #[test]
     fn review_comment_edges_carry_the_comment_number() {
         use crate::edge::EdgeFilter;
-        let (mut store, _) = crate::doc::every_kind_support::store_with_every_kind();
+        let (mut store, _) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
         store
             .write(
                 &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),

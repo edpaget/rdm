@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::doc::Doc;
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, ViewError};
 use crate::store::{DirEntryKind, RelPath, Store};
 
 /// The reserved scope variable every layout binds and no ID may use.
@@ -66,7 +66,10 @@ const RESERVED_NAMES: &[&str] = &[SRC];
 /// A check run over a document's stored text before its alias field is
 /// read, so a document the kind's typed view refuses fails the lookup the
 /// way loading it would.
-pub type ViewCheck = fn(&RelPath, &str) -> Result<()>;
+///
+/// A refusal is a [`ViewError`] carrying the registrant's own error; the
+/// kernel raises it as [`Error::ViewRefused`].
+pub type ViewCheck = fn(&RelPath, &str) -> std::result::Result<(), ViewError>;
 
 /// A kind of document, declared as data.
 #[derive(Clone, Copy, Debug)]
@@ -100,7 +103,7 @@ pub struct KindSpec {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Parts, Roles};
+/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Parts, Roles};
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -194,7 +197,7 @@ impl ReferenceField {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::ReferenceField;
+    /// use rdm_kernel::kind::ReferenceField;
     ///
     /// let parts = ReferenceField { field: "parts", rel: "contains", relative: "part/{shelf}/{value}" };
     /// assert_eq!(
@@ -544,7 +547,8 @@ impl Kind {
     }
 
     /// The check run over a stored document of the kind before it is read.
-    pub(crate) fn view_check(&self) -> Option<ViewCheck> {
+    #[must_use]
+    pub fn view_check(&self) -> Option<ViewCheck> {
         self.spec.view_check
     }
 
@@ -575,7 +579,7 @@ impl Kind {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -616,7 +620,7 @@ impl Kind {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -723,7 +727,7 @@ impl Located {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::kind::DocRef;
+/// use rdm_kernel::kind::DocRef;
 ///
 /// let doc = DocRef::new("widget", "top/bolt");
 /// assert_eq!(doc.kind(), "widget");
@@ -814,7 +818,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindError, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindError, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let widget = KindSpec {
     ///     name: "widget",
@@ -953,7 +957,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindError, KindRegistry};
+    /// use rdm_kernel::kind::{KindError, KindRegistry};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.reserve("gizmo", "a gizmo, not a document").unwrap();
@@ -995,7 +999,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1035,7 +1039,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1084,7 +1088,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1155,8 +1159,8 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
-    /// use rdm_core::store::{MemoryStore, RelPath, Store};
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1237,8 +1241,8 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
-    /// use rdm_core::store::{MemoryStore, RelPath, Store};
+    /// use rdm_kernel::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -2103,9 +2107,11 @@ mod tests {
 
     #[test]
     fn an_alias_lookup_checks_every_document() {
-        fn refuse_bad(path: &RelPath, text: &str) -> Result<()> {
+        fn refuse_bad(path: &RelPath, text: &str) -> std::result::Result<(), ViewError> {
             if text.contains("bad") {
-                return Err(Error::InvalidPath(path.as_str().to_string()));
+                return Err(ViewError::new(Error::InvalidPath(
+                    path.as_str().to_string(),
+                )));
             }
             Ok(())
         }
@@ -2124,7 +2130,14 @@ mod tests {
         // the lookup.
         let result = registry.resolve_alias(&store, "widget", "active", &bound, "widget", "1");
         assert!(
-            matches!(result, Err(Error::InvalidPath(ref path)) if path == "projects/p/widgets/b.md"),
+            matches!(
+                result,
+                Err(Error::ViewRefused(ref refusal))
+                    if matches!(
+                        refusal.get_ref().downcast_ref::<Error>(),
+                        Some(Error::InvalidPath(path)) if path == "projects/p/widgets/b.md"
+                    )
+            ),
             "{result:?}"
         );
 

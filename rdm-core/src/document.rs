@@ -7,7 +7,7 @@ use crate::error::{Error, Result};
 use crate::frontmatter;
 use crate::markdown::{self, lines_before};
 
-pub use crate::frontmatter::UnknownKeys;
+pub use rdm_kernel::frontmatter::UnknownKeys;
 
 /// A frontmatter type that names the top-level keys it reads.
 ///
@@ -144,7 +144,7 @@ where
     /// serialized to YAML, or if an unknown key's value is an alias of an
     /// anchor on one of `T`'s keys, which rdm writes without its anchor.
     pub fn render(&self) -> Result<String> {
-        self.to_doc()?.render()
+        Ok(self.to_doc()?.render()?)
     }
 
     /// Writes the document into a [`Doc`]: `T`'s keys as rdm writes them,

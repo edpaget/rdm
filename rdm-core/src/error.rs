@@ -1,123 +1,6 @@
 use crate::model::{ReviewState, RunStatus};
 
-/// Why a document's YAML frontmatter could not be read or written.
-///
-/// Carried by [`Error::FrontmatterParse`]. It names the document the
-/// frontmatter came from when the caller knew it — every document loaded
-/// from a store does; a bare string handed to
-/// [`Document::parse`](crate::document::Document::parse) does not — together
-/// with the problem and, when the YAML reader reported one, the position it
-/// was found at. A document read as it stood at a historical revision names
-/// that revision too, because the file as it stands now may be fine.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FrontmatterError {
-    document: Option<String>,
-    revision: Option<String>,
-    problem: String,
-    position: Option<(u64, u64)>,
-}
-
-impl FrontmatterError {
-    /// Builds an error from the reader's (or writer's) description of the
-    /// problem and the 1-based `(line, column)` it reported, if any.
-    pub(crate) fn new(problem: impl Into<String>, position: Option<(u64, u64)>) -> Self {
-        FrontmatterError {
-            document: None,
-            revision: None,
-            problem: problem.into(),
-            position,
-        }
-    }
-
-    /// Names the document the frontmatter came from.
-    pub(crate) fn in_document(mut self, document: impl Into<String>) -> Self {
-        self.document = Some(document.into());
-        self
-    }
-
-    /// Names the revision the document was read at, when it was not read as
-    /// it stands now.
-    pub(crate) fn at_revision(mut self, revision: impl Into<String>) -> Self {
-        self.revision = Some(revision.into());
-        self
-    }
-
-    /// Shifts the reported line down by `lines`, the number of lines that
-    /// precede the frontmatter text in the file it was cut from, so the
-    /// line counts from the top of that file.
-    pub(crate) fn after_lines(mut self, lines: u64) -> Self {
-        if let Some((line, _)) = &mut self.position {
-            *line = line.saturating_add(lines);
-        }
-        self
-    }
-
-    /// The plan-repo-relative path of the document the frontmatter came
-    /// from, or `None` when a bare string was parsed.
-    pub fn document(&self) -> Option<&str> {
-        self.document.as_deref()
-    }
-
-    /// The revision the document was read at, as the caller gave it, or
-    /// `None` when the document was read as it stands now. When it is set,
-    /// the problem is in the content at that revision, not necessarily in
-    /// the current file.
-    pub fn revision(&self) -> Option<&str> {
-        self.revision.as_deref()
-    }
-
-    /// Writes the document and, when it was read at one, the revision: where
-    /// the frontmatter came from. Writes nothing when no document is known.
-    fn fmt_origin(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(document) = &self.document {
-            f.write_str(document)?;
-            if let Some(revision) = &self.revision {
-                write!(f, " at {revision}")?;
-            }
-        }
-        Ok(())
-    }
-
-    /// What is wrong, in the YAML reader's words, without the position.
-    pub fn problem(&self) -> &str {
-        &self.problem
-    }
-
-    /// The 1-based line the problem was found at, when the reader reported
-    /// one. It counts from the top of the parsed text — the whole file for a
-    /// document, delimiters included.
-    pub fn line(&self) -> Option<u64> {
-        self.position.map(|(line, _)| line)
-    }
-
-    /// The 1-based column the problem was found at, when the reader
-    /// reported one.
-    pub fn column(&self) -> Option<u64> {
-        self.position.map(|(_, column)| column)
-    }
-
-    /// Writes the problem followed by its position, the part of the message
-    /// that does not depend on the document.
-    fn fmt_problem(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.problem)?;
-        if let Some((line, column)) = self.position {
-            write!(f, " at line {line}, column {column}")?;
-        }
-        Ok(())
-    }
-}
-
-impl std::fmt::Display for FrontmatterError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.document.is_some() {
-            self.fmt_origin(f)?;
-            f.write_str(": ")?;
-        }
-        self.fmt_problem(f)
-    }
-}
-
-impl std::error::Error for FrontmatterError {}
+pub use rdm_kernel::error::FrontmatterError;
 
 /// Errors that can occur in rdm-core operations.
 #[derive(Debug)]
@@ -908,13 +791,11 @@ impl std::fmt::Display for Error {
                 "invalid change revision {value:?}: a revision must not start with '-'"
             ),
             Error::FrontmatterParse(e) => {
-                f.write_str("failed to parse frontmatter")?;
                 if e.document().is_some() {
-                    f.write_str(" in ")?;
-                    e.fmt_origin(f)?;
+                    write!(f, "failed to parse frontmatter in {e}")
+                } else {
+                    write!(f, "failed to parse frontmatter: {e}")
                 }
-                f.write_str(": ")?;
-                e.fmt_problem(f)
             }
             Error::FrontmatterMissing => {
                 write!(f, "document is missing frontmatter delimiters (---)")
@@ -1872,7 +1753,8 @@ impl From<toml::ser::Error> for Error {
 
 impl From<rdm_kernel::Error> for Error {
     /// Converts a kernel error into its like-named variant, with the same
-    /// payload and the same message.
+    /// payload and the same message. A view check's refusal converts back
+    /// into the error the check raised.
     fn from(e: rdm_kernel::Error) -> Self {
         use rdm_kernel::Error as K;
         match e {
@@ -1889,6 +1771,17 @@ impl From<rdm_kernel::Error> for Error {
             K::ChangesetDeletePathRecreated { item, path } => {
                 Error::ChangesetDeletePathRecreated { item, path }
             }
+            K::FrontmatterParse(e) => Error::FrontmatterParse(e),
+            K::FrontmatterMissing => Error::FrontmatterMissing,
+            K::InvalidTag(tag) => Error::InvalidTag(tag),
+            // A view check rdm-core registered raised one of rdm-core's own
+            // errors: hand back exactly that error. A check registered by
+            // anything else — nothing does today — has no core variant of
+            // its own, so it surfaces as an I/O error carrying it.
+            K::ViewRefused(refusal) => match refusal.into_inner().downcast::<Error>() {
+                Ok(own) => *own,
+                Err(other) => Error::Io(std::io::Error::other(other)),
+            },
         }
     }
 }
@@ -1999,6 +1892,29 @@ mod tests {
                 },
                 |e| matches!(e, Error::ChangesetDeletePathRecreated { .. }),
             ),
+            (
+                K::FrontmatterParse(
+                    FrontmatterError::new("unknown variant `nearly`", Some((4, 9)))
+                        .in_document(TASK_FILE),
+                ),
+                |e| matches!(e, Error::FrontmatterParse(_)),
+            ),
+            (
+                K::FrontmatterParse(FrontmatterError::new("bad", None)),
+                |e| matches!(e, Error::FrontmatterParse(_)),
+            ),
+            (K::FrontmatterMissing, |e| {
+                matches!(e, Error::FrontmatterMissing)
+            }),
+            (K::InvalidTag(" ".to_string()), |e| {
+                matches!(e, Error::InvalidTag(_))
+            }),
+            (
+                K::ViewRefused(rdm_kernel::ViewError::new(Error::TaskNotFound(
+                    "fix-login".to_string(),
+                ))),
+                |e| matches!(e, Error::TaskNotFound(slug) if slug == "fix-login"),
+            ),
         ];
         for (kernel, is_like_named) in cases {
             let kernel_text = kernel.to_string();
@@ -2006,6 +1922,18 @@ mod tests {
             assert!(is_like_named(&core), "{kernel_text} converted to {core:?}");
             assert_eq!(core.to_string(), kernel_text);
         }
+
+        // A refusal from a view check rdm-core did not register carries an
+        // error rdm-core has no variant for: it crosses as an I/O error
+        // holding that error.
+        let foreign = K::ViewRefused(rdm_kernel::ViewError::new("refused by another check"));
+        let Error::Io(io) = Error::from(foreign) else {
+            panic!("a foreign refusal converts to Error::Io");
+        };
+        assert_eq!(
+            io.get_ref().map(ToString::to_string).as_deref(),
+            Some("refused by another check")
+        );
     }
 
     /// The refusal is a user-facing message on the `rdm commit` path, so its

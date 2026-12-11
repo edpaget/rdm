@@ -45,7 +45,7 @@ pub fn split_frontmatter(content: &str) -> Result<(&str, &str)> {
 /// `part` is expected to borrow from `content`, as the `yaml` slice
 /// [`split_frontmatter`] returns does; a slice from elsewhere counts as
 /// starting at line 0.
-pub(crate) fn lines_before(content: &str, part: &str) -> u64 {
+pub fn lines_before(content: &str, part: &str) -> u64 {
     let offset = part.as_ptr().addr().saturating_sub(content.as_ptr().addr());
     content
         .get(..offset)

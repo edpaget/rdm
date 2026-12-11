@@ -2239,11 +2239,9 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "nucleo-matcher",
- "pulldown-cmark",
  "rdm-kernel",
  "semver",
  "serde",
- "serde-saphyr",
  "serde_json",
  "sha2",
  "tempfile",
@@ -2288,7 +2286,9 @@ name = "rdm-kernel"
 version = "0.25.0"
 dependencies = [
  "chrono",
+ "pulldown-cmark",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "sha2",
  "tempfile",
