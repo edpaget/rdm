@@ -1129,3 +1129,199 @@ async fn roadmap_show_without_at_omits_revision_field() {
         "revision field must not appear without ?at=, got: {json}"
     );
 }
+
+// ── Pin: tag filters before the kernel tag facility ──────────────────────────
+
+/// A served plan repo whose items carry case-distinct and multi-tag lists:
+/// roadmaps `r1` (`bug, ui`), `r2` (`Bug`) and `r3` (untagged); `r1`'s
+/// phases `phase-1-a` (`ui, bug`), `phase-2-b` (`Bug`) and `phase-3-c`
+/// (untagged); tasks `t1` (`bug, ui`), `t2` (`Bug`), `t3` (`ui`) and `t4`
+/// (untagged), every task's `created` rewritten to `2026-01-01`.
+async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
+    let dir = TempDir::new().unwrap();
+    let mut store = FsStore::new(dir.path());
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
+    let tags = |list: &[&str]| -> Option<Vec<String>> {
+        (!list.is_empty()).then(|| list.iter().map(|t| (*t).to_string()).collect())
+    };
+    for (slug, list) in [("r1", &["bug", "ui"][..]), ("r2", &["Bug"]), ("r3", &[])] {
+        rdm_core::ops::roadmap::create_roadmap(
+            &mut store,
+            rdm_core::ops::roadmap::CreateRoadmap {
+                project: "demo",
+                slug,
+                title: slug,
+                tags: tags(list),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for (number, slug, list) in [
+        (1, "a", &["ui", "bug"][..]),
+        (2, "b", &["Bug"]),
+        (3, "c", &[]),
+    ] {
+        rdm_core::ops::phase::create_phase(
+            &mut store,
+            rdm_core::ops::phase::CreatePhase {
+                project: "demo",
+                roadmap: "r1",
+                slug,
+                title: slug,
+                number: Some(number),
+                tags: tags(list),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for (slug, list) in [
+        ("t1", &["bug", "ui"][..]),
+        ("t2", &["Bug"]),
+        ("t3", &["ui"]),
+        ("t4", &[]),
+    ] {
+        rdm_core::ops::task::create_task(
+            &mut store,
+            rdm_core::ops::task::CreateTask {
+                project: "demo",
+                slug,
+                title: slug,
+                priority: Priority::Medium,
+                tags: tags(list),
+                body: None,
+            },
+        )
+        .unwrap();
+    }
+    rdm_core::store::Store::commit(&mut store).unwrap();
+    for slug in ["t1", "t2", "t3", "t4"] {
+        let path = dir.path().join(format!("projects/demo/tasks/{slug}.md"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (head, rest) = text.split_once("created: ").unwrap();
+        let rest = &rest[rest.find('\n').unwrap()..];
+        std::fs::write(&path, format!("{head}created: 2026-01-01{rest}")).unwrap();
+    }
+
+    let state = rdm_server::state::AppState {
+        plan_root: dir.path().to_path_buf(),
+        quick_filters: Vec::new(),
+        ..Default::default()
+    };
+    let app = rdm_server::router::build_router(state);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (dir, addr, Client::new())
+}
+
+#[tokio::test]
+async fn tag_filtered_resources_are_as_before() {
+    use serde_json::json;
+    let (_dir, addr, client) = spawn_tag_server().await;
+    let get = |path: &'static str| {
+        let client = client.clone();
+        async move {
+            let resp = client
+                .get(url(addr, path))
+                .header("accept", "application/hal+json")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), 200, "{path}");
+            resp.json::<serde_json::Value>().await.unwrap()
+        }
+    };
+    let task = |slug: &str, tags: &[&str]| {
+        json!({
+            "_links": {"project": {"href": "/projects/demo"},
+                       "self": {"href": format!("/projects/demo/tasks/{slug}")}},
+            "created": "2026-01-01", "priority": "medium", "project": "demo",
+            "status": "open", "tags": tags, "title": slug,
+        })
+    };
+    let tasks = |items: Vec<serde_json::Value>| {
+        json!({
+            "_embedded": {"tasks": items},
+            "_links": {"project": {"href": "/projects/demo"},
+                       "self": {"href": "/projects/demo/tasks"}},
+        })
+    };
+    assert_eq!(
+        get("/projects/demo/tasks?tag=bug").await,
+        tasks(vec![task("t1", &["bug", "ui"])])
+    );
+    assert_eq!(
+        get("/projects/demo/tasks?tag=ui").await,
+        tasks(vec![task("t1", &["bug", "ui"]), task("t3", &["ui"])])
+    );
+    assert_eq!(
+        get("/projects/demo/tasks?tag=Bug").await,
+        tasks(vec![task("t2", &["Bug"])])
+    );
+    assert_eq!(get("/projects/demo/tasks?tag=nope").await, tasks(vec![]));
+
+    // A roadmap's `last_changed` moves with the clock; the rest is pinned.
+    let roadmaps = |path: &'static str| {
+        let get = &get;
+        async move {
+            let mut value = get(path).await;
+            for roadmap in value["_embedded"]["roadmaps"].as_array_mut().unwrap() {
+                assert!(roadmap["last_changed"].is_string(), "{roadmap}");
+                roadmap["last_changed"] = json!("<date>");
+            }
+            value
+        }
+    };
+    let roadmap = |slug: &str, tags: &[&str], total: u32| {
+        json!({
+            "_links": {"project": {"href": "/projects/demo"},
+                       "self": {"href": format!("/projects/demo/roadmaps/{slug}")}},
+            "done_phases": 0, "last_changed": "<date>", "slug": slug,
+            "status": "not-started", "tags": tags, "title": slug, "total_phases": total,
+        })
+    };
+    let roadmap_list = |items: Vec<serde_json::Value>| {
+        json!({
+            "_embedded": {"roadmaps": items},
+            "_links": {"project": {"href": "/projects/demo"},
+                       "self": {"href": "/projects/demo/roadmaps"}},
+        })
+    };
+    assert_eq!(
+        roadmaps("/projects/demo/roadmaps?tag=bug").await,
+        roadmap_list(vec![roadmap("r1", &["bug", "ui"], 3)])
+    );
+    assert_eq!(
+        roadmaps("/projects/demo/roadmaps?tag=Bug").await,
+        roadmap_list(vec![roadmap("r2", &["Bug"], 0)])
+    );
+
+    let phase = |number: u32, stem: &str, title: &str, tags: &[&str]| {
+        json!({
+            "_links": {"roadmap": {"href": "/projects/demo/roadmaps/r1"},
+                       "self": {"href": format!("/projects/demo/roadmaps/r1/phases/{stem}")}},
+            "body": "", "phase": number, "status": "not-started", "stem": stem,
+            "tags": tags, "title": title,
+        })
+    };
+    let phases = |items: Vec<serde_json::Value>| {
+        json!({
+            "_embedded": {"phases": items},
+            "_links": {"roadmap": {"href": "/projects/demo/roadmaps/r1"},
+                       "self": {"href": "/projects/demo/roadmaps/r1/phases"}},
+        })
+    };
+    assert_eq!(
+        get("/projects/demo/roadmaps/r1/phases?tag=bug").await,
+        phases(vec![phase(1, "phase-1-a", "a", &["ui", "bug"])])
+    );
+    assert_eq!(
+        get("/projects/demo/roadmaps/r1/phases?tag=Bug").await,
+        phases(vec![phase(2, "phase-2-b", "b", &["Bug"])])
+    );
+}
