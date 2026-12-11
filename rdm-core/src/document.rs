@@ -5,19 +5,9 @@ use serde::de::DeserializeOwned;
 use crate::doc::Doc;
 use crate::error::{Error, Result};
 use crate::frontmatter;
-use crate::markdown;
+use crate::markdown::{self, lines_before};
 
 pub use crate::frontmatter::UnknownKeys;
-
-/// The number of lines of `content` that precede `part`, a slice cut out of
-/// it — what turns a line counted within the frontmatter into a line of the
-/// file.
-pub(crate) fn lines_before(content: &str, part: &str) -> u64 {
-    let offset = part.as_ptr().addr().saturating_sub(content.as_ptr().addr());
-    content
-        .get(..offset)
-        .map_or(0, |head| head.matches('\n').count() as u64)
-}
 
 /// A frontmatter type that names the top-level keys it reads.
 ///

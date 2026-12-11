@@ -7,10 +7,9 @@
 //! typing happens only in a view, [`Document<T>`](crate::document::Document),
 //! which is read from a [`Doc`] and rendered back into one.
 
-use crate::document::lines_before;
 use crate::error::{Error, FrontmatterError, Result};
 use crate::frontmatter::{self, Entry};
-use crate::markdown;
+use crate::markdown::{self, lines_before};
 
 /// A plan document seen generically: its top-level frontmatter entries in
 /// file order, each kept as its source text, and its markdown body.

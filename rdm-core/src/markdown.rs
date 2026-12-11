@@ -38,6 +38,20 @@ pub fn split_frontmatter(content: &str) -> Result<(&str, &str)> {
     Ok((yaml, body))
 }
 
+/// The number of lines of `content` that precede `part`, a slice cut out of
+/// it — what turns a line counted within the frontmatter into a line of the
+/// file.
+///
+/// `part` is expected to borrow from `content`, as the `yaml` slice
+/// [`split_frontmatter`] returns does; a slice from elsewhere counts as
+/// starting at line 0.
+pub(crate) fn lines_before(content: &str, part: &str) -> u64 {
+    let offset = part.as_ptr().addr().saturating_sub(content.as_ptr().addr());
+    content
+        .get(..offset)
+        .map_or(0, |head| head.matches('\n').count() as u64)
+}
+
 /// Joins YAML frontmatter and a markdown body into a complete document.
 pub fn join_frontmatter(yaml: &str, body: &str) -> String {
     let mut out = String::new();
