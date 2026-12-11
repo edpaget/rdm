@@ -4,11 +4,11 @@
 //! reference the same way `rdm review --on` does (via
 //! `ops::reviews::parse_review_target_ref`), call the core op, and format
 //! via `rdm_core::display`/`rdm_core::json`. The one piece that lives here
-//! rather than in core is `check`'s checkout-aware code-link path
-//! verification (behind the `git` feature), mirroring `phase.rs`'s
-//! `needs_review_warning` pattern of a feature-gated block calling
-//! `rdm_git`/`rdm_git::worktree::discover_project_repo` from the invoking
-//! CWD.
+//! rather than in core is the environmental half of `check`'s code-link
+//! verification (behind the `git` feature): choosing which source
+//! repository to read and building a `GitSourceRepo` on the invoking CWD.
+//! The verification itself is `rdm_core::ops::links::verify_source_links`,
+//! which reads that repository only through the read-only source port.
 
 use std::process;
 
@@ -95,9 +95,11 @@ fn check(
 /// Fills in `report.missing_at_rev`/`unresolved_commits`/
 /// `path_verification_skipped` — the one
 /// enrichment [`rdm_core::ops::links::check_project`]/`check_document`
-/// deliberately leave to the caller, since core has no source-repo checkout
-/// to verify a code link's path against (see
-/// [`rdm_core::ops::links::LinkCheckReport`]'s doc comment).
+/// leave to the caller, since only the caller knows which source repository,
+/// if any, to verify against (see
+/// [`rdm_core::ops::links::LinkCheckReport`]'s doc comment). This function
+/// chooses that repository and hands it to
+/// [`rdm_core::ops::links::verify_source_links`], which does the verifying.
 ///
 /// Which repository to read is classified by
 /// [`rdm_core::source_select::select_source`] under
@@ -118,25 +120,20 @@ fn check(
 ///   rather than silently verifying against an unrelated repository. This
 ///   fail-open skip is deliberate and is *not* shared with change review,
 ///   which must name a source or refuse.
-/// - Inside the *matching* checkout, each code link's path is checked at its
-///   pinned revision (falling back to the project's configured default
-///   branch, then `"main"`, when the link itself carries no resolved rev —
-///   mirroring `resolve_code_link`'s own `web_url` fallback). The read is
-///   rooted at the **cwd**, not the checkout's identity root, so a linked
-///   worktree reads as itself; every revision involved is a shared ref or
-///   SHA, so this is behavior-preserving (pinned by
-///   `cli_link.rs::check_from_a_linked_worktree_of_the_configured_source_still_verifies`).
-/// - A single failed lookup — a spawn error, or a pinned revision this
-///   checkout cannot resolve (e.g. a shallow clone missing the commit) — is
-///   treated as inconclusive and fail-open, never a false "missing", and
-///   never aborts the rest of the report.
-/// - Inside the matching checkout, each commit link (`rdm:src@<sha>`) is
-///   checked with [`rdm_git::commit_exists_at`]; a rev that does not resolve
-///   (dangling, or absent from a shallow clone — the same observation) is
-///   recorded in `report.unresolved_commits`, which is reported but never
-///   fails the check. A spawn failure is skipped, fail-open. Outside the
-///   matching checkout commit links are not verified; the skipped note
-///   above covers them too.
+/// - Inside the *matching* checkout, a [`rdm_git::GitSourceRepo`] rooted at
+///   the **cwd** (not the checkout's identity root, so a linked worktree
+///   reads as itself; every revision involved is a shared ref or SHA, so
+///   this is behavior-preserving — pinned by
+///   `cli_link.rs::check_from_a_linked_worktree_of_the_configured_source_still_verifies`)
+///   is handed to [`rdm_core::ops::links::verify_source_links`], with the
+///   project's configured default branch, else `"main"`, as the revision for
+///   a link that carries none — mirroring `resolve_code_link`'s own
+///   `web_url` fallback. It checks each code link's path at its revision
+///   and each commit link (`rdm:src@<sha>`) for existence; an inconclusive
+///   answer (a spawn error, or a revision this checkout cannot resolve) is
+///   fail-open, never a false "missing". An unresolved commit is reported
+///   but never fails the check. Outside the matching checkout neither is
+///   verified; the skipped note above covers both.
 fn verify_paths_at_pinned_rev(store: &AppStore, project: &str, report: &mut LinkCheckReport) {
     #[cfg(feature = "git")]
     {
@@ -200,31 +197,11 @@ fn verify_paths_at_pinned_rev(store: &AppStore, project: &str, report: &mut Link
         // `ReadCwdCheckout` is only reachable with a configured source.
         let source = source.expect("a matching checkout implies a configured source");
         let default_rev = source.default_branch.unwrap_or_else(|| "main".to_string());
-        for link in report.code_links.clone() {
-            let rev = link.rev.clone().unwrap_or_else(|| default_rev.clone());
-            // `Ok(None)` (the pinned rev doesn't resolve in this checkout —
-            // e.g. a shallow clone) and `Err` (a spawn failure) are both
-            // inconclusive: fail open rather than report a false "missing".
-            let exists = rdm_git::path_exists_at_rev(&cwd, &rev, &link.path)
-                .unwrap_or(Some(true))
-                .unwrap_or(true);
-            if !exists {
-                report
-                    .missing_at_rev
-                    .push(rdm_core::ops::links::MissingAtRevFinding {
-                        document: link.document,
-                        byte_range: link.byte_range,
-                        path: link.path,
-                        rev,
-                    });
-            }
-        }
-        for link in report.commit_links.clone() {
-            // `Err` (a spawn failure) is inconclusive: skip, fail open.
-            if let Ok(false) = rdm_git::commit_exists_at(&cwd, &link.rev) {
-                report.unresolved_commits.push(link);
-            }
-        }
+        rdm_core::ops::links::verify_source_links(
+            &rdm_git::GitSourceRepo::new(&cwd),
+            &default_rev,
+            report,
+        );
     }
     #[cfg(not(feature = "git"))]
     {

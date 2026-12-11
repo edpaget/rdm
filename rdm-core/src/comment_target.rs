@@ -198,7 +198,7 @@ pub fn comment_target(
         return change_target(head, comment, |_| Existence::Unknown);
     }
     change_target(head, comment, |path| {
-        let lookup = source.object_kind_at(head, path);
+        let lookup = source.read_at(head, path).map(|entry| entry.lookup());
         match &lookup {
             Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob)) => Existence::Exists,
             Ok(SourceObjectLookup::RevMissing) | Err(_) => Existence::Unknown,

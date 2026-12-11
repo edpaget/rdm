@@ -116,14 +116,16 @@ impl SourceEntry {
     }
 }
 
-/// A read-only view of a git-like source repository.
+/// A read-only view of a git-like source repository: resolve a revision
+/// ([`Self::rev_parse`]), read what a path holds at a revision
+/// ([`Self::read_at`]), and diff a path between two revisions
+/// ([`Self::unified_diff`]).
 ///
 /// Every method distinguishes a *benign* miss — an unknown revision, a path
-/// absent at that revision, two histories with no common ancestor — from a
-/// genuine failure: the miss is `Ok(None)` (or, for
-/// [`Self::object_kind_at`], whichever [`SourceObjectLookup`] miss occurred),
-/// and [`Err`] is reserved for a genuine tool failure (git missing,
-/// the path not being a repository, non-UTF-8 content) or unsafe revision input.
+/// absent at that revision — from a genuine failure: the miss is `Ok(None)`
+/// (or, for [`Self::read_at`], whichever [`SourceEntry`] miss occurred), and
+/// [`Err`] is reserved for a genuine tool failure (git missing, the path not
+/// being a repository) or unsafe revision input.
 /// Production adapters reject option-shaped operands before spawning and peel
 /// revisions to commits for file/diff reads; missing/noncommit objects are benign
 /// misses. Identity syntax alone does not prove that an object is a commit.
@@ -179,29 +181,6 @@ pub trait SourceRepo {
     /// ```
     fn read_at(&self, rev: &str, path: &str) -> Result<SourceEntry>;
 
-    /// The best common ancestor of `a` and `b`, as a full commit SHA.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidChangeRevisionInput`]
-    /// for option-shaped input, before any subprocess.
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>>;
-
-    /// The complete content of `path` as of `rev`.
-    ///
-    /// Read from the object database (`git show <rev>:<path>`), never from
-    /// the working tree, so a dirty or differently line-ending-normalized
-    /// checkout can never change what an anchor resolves against.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried, or when the
-    /// content is not valid UTF-8 (a binary file cannot be quoted), or
-    /// [`crate::error::Error::InvalidChangeRevisionInput`] for option-shaped input
-    /// before any subprocess. Missing or noncommit revisions return `Ok(None)`.
-    fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>>;
-
     /// A zero-context unified diff of `path` between `base` and `head`.
     ///
     /// `Ok(None)` means the change does not touch `path` at all, which is
@@ -213,47 +192,6 @@ pub trait SourceRepo {
     /// Also returns [`crate::error::Error::InvalidChangeRevisionInput`]
     /// for option-shaped input, before any subprocess.
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>>;
-
-    /// The full SHA currently at `HEAD`, or `None` on an unborn HEAD.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all.
-    fn head(&self) -> Result<Option<String>>;
-
-    /// The currently checked-out branch name, or `None` on a detached HEAD.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all.
-    fn current_branch(&self) -> Result<Option<String>>;
-
-    /// The kind of Git object `path` names at `rev` — a blob, a tree
-    /// (directory), or a gitlink (submodule) — or which of the two *misses*
-    /// occurred.
-    ///
-    /// Answers via git's own object typing rather than by inspecting
-    /// content, so a text blob whose bytes happen to resemble a directory
-    /// listing is still correctly reported as [`SourceObjectKind::Blob`].
-    ///
-    /// The result is a [`SourceObjectLookup`] tri-state precisely because an
-    /// unresolvable `rev` and a `path` absent at a resolvable one demand
-    /// different messages and different remedies: the first is an
-    /// environmental skip (fetch the branch, or point `source.repo` at the
-    /// right checkout), the second is a genuine statement about the path. An
-    /// implementation must never report the one as the other.
-    ///
-    /// An entry whose recorded type is unrecognizable is reported as
-    /// [`SourceObjectLookup::PathMissing`], deliberately: git records only
-    /// `blob`/`tree`/`commit`, so nothing can produce it, and folding it into
-    /// the ineligible-anchor arm is the fail-safe choice.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all, or
-    /// [`crate::error::Error::InvalidChangeRevisionInput`] for option-shaped
-    /// input, before any subprocess.
-    fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup>;
 
     /// The human-readable place this repository was read from, for an
     /// operator-facing message.
@@ -361,20 +299,23 @@ pub struct MemorySourceRepo {
     diffs: HashMap<(String, String, String), String>,
     /// `(a, b)` → merge base, in both orders as seeded.
     merge_bases: HashMap<(String, String), String>,
-    /// What [`SourceRepo::head`] returns.
+    /// What [`SourceRepo::rev_parse`] answers for `HEAD` without an explicit
+    /// seed.
     head: Option<String>,
-    /// What [`SourceRepo::current_branch`] returns.
+    /// What [`ChangeSource::current_branch`](crate::change::ChangeSource::current_branch)
+    /// returns.
     branch: Option<String>,
     /// `(rev, path)` → explicitly seeded object kind, for
-    /// [`SourceRepo::object_kind_at`].
+    /// [`SourceRepo::read_at`].
     object_kinds: HashMap<(String, String), SourceObjectKind>,
     /// Revisions [`SourceRepo::rev_parse`] must fail on rather than miss.
     failing_rev_parses: HashSet<String>,
-    /// Whether [`SourceRepo::head`] must fail rather than answer.
+    /// Whether [`SourceRepo::rev_parse`] of `HEAD` must fail rather than
+    /// answer.
     failing_head: bool,
     /// What [`SourceRepo::location`] reports.
     location: Option<String>,
-    /// Revisions [`SourceRepo::object_kind_at`] must report as
+    /// Revisions [`SourceRepo::read_at`] must report as
     /// [`SourceObjectLookup::RevMissing`] even though content is seeded for
     /// them — see [`Self::with_missing_rev`].
     missing_revs: HashSet<String>,
@@ -434,9 +375,8 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Seeds what [`SourceRepo::head`] reports, and what
-    /// [`SourceRepo::rev_parse`] answers for `HEAD` unless an explicit
-    /// [`Self::with_rev`]`("HEAD", …)` seed says otherwise.
+    /// Seeds what [`SourceRepo::rev_parse`] answers for `HEAD`, unless an
+    /// explicit [`Self::with_rev`]`("HEAD", …)` seed says otherwise.
     ///
     /// It does not seed `sha` as resolving to itself.
     #[must_use]
@@ -445,7 +385,8 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Seeds what [`SourceRepo::current_branch`] reports.
+    /// Seeds what [`ChangeSource::current_branch`](crate::change::ChangeSource::current_branch)
+    /// reports.
     #[must_use]
     pub fn with_branch(mut self, branch: &str) -> Self {
         self.branch = Some(branch.to_string());
@@ -466,8 +407,8 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Makes [`SourceRepo::head`], and [`SourceRepo::rev_parse`] of `HEAD`
-    /// without an explicit seed, return [`Err`] rather than answering.
+    /// Makes [`SourceRepo::rev_parse`] of `HEAD`, without an explicit seed,
+    /// return [`Err`] rather than answering.
     ///
     /// The companion to [`Self::with_failing_rev_parse`]; see its note on
     /// why failure injection is needed at all.
@@ -490,8 +431,8 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Makes [`SourceRepo::object_kind_at`] report `rev` as
-    /// [`SourceObjectLookup::RevMissing`], the way a real checkout that does
+    /// Makes [`SourceRepo::read_at`] report `rev` as
+    /// [`SourceEntry::RevMissing`], the way a real checkout that does
     /// not contain the commit does.
     ///
     /// A rev with no [`Self::with_rev`] seed is already `RevMissing`; this
@@ -510,11 +451,11 @@ impl MemorySourceRepo {
     }
 
     /// Seeds the [`SourceObjectKind`] of `path` at `rev`, for
-    /// [`SourceRepo::object_kind_at`].
+    /// [`SourceRepo::read_at`].
     ///
     /// Tests that only need a directory or submodule at a path (never its
     /// content) use this alone. A path seeded via [`Self::with_file`] does
-    /// not need this too — [`SourceRepo::object_kind_at`] infers
+    /// not need this too — [`SourceRepo::read_at`] infers
     /// [`SourceObjectKind::Blob`] for any `(rev, path)` with seeded content
     /// and no explicit kind, so the ~dozen pre-existing `with_file`-only call
     /// sites keep compiling and passing unmodified.
@@ -527,6 +468,18 @@ impl MemorySourceRepo {
 }
 
 impl MemorySourceRepo {
+    /// The merge base [`Self::with_merge_base`] seeded for `a` and `b`.
+    pub(crate) fn merge_base_seed(&self, a: &str, b: &str) -> Option<String> {
+        self.merge_bases
+            .get(&(a.to_string(), b.to_string()))
+            .cloned()
+    }
+
+    /// The branch [`Self::with_branch`] seeded.
+    pub(crate) fn branch_seed(&self) -> Option<String> {
+        self.branch.clone()
+    }
+
     /// What the `HEAD` seed answers: [`Self::with_failing_head`]'s failure,
     /// else [`Self::with_head`]'s SHA.
     fn head_seed(&self) -> Result<Option<String>> {
@@ -611,44 +564,11 @@ impl SourceRepo for MemorySourceRepo {
         })
     }
 
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
-        Ok(self
-            .merge_bases
-            .get(&(a.to_string(), b.to_string()))
-            .cloned())
-    }
-
-    fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>> {
-        self.files
-            .get(&(rev.to_string(), path.to_string()))
-            .cloned()
-            .map(|bytes| {
-                String::from_utf8(bytes).map_err(|_| {
-                    crate::error::Error::Git(format!(
-                        "{rev}:{path} is not valid UTF-8 — a change review can only anchor comments in text files"
-                    ))
-                })
-            })
-            .transpose()
-    }
-
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
         Ok(self
             .diffs
             .get(&(base.to_string(), head.to_string(), path.to_string()))
             .cloned())
-    }
-
-    fn head(&self) -> Result<Option<String>> {
-        self.head_seed()
-    }
-
-    fn current_branch(&self) -> Result<Option<String>> {
-        Ok(self.branch.clone())
-    }
-
-    fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup> {
-        Ok(self.object_lookup(rev, path))
     }
 
     fn location(&self) -> Option<String> {
@@ -757,22 +677,7 @@ mod tests {
         fn read_at(&self, _: &str, _: &str) -> Result<SourceEntry> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
-        fn merge_base(&self, _: &str, _: &str) -> Result<Option<String>> {
-            Err(crate::error::Error::Git("broken".to_string()))
-        }
-        fn file_at(&self, _: &str, _: &str) -> Result<Option<String>> {
-            Err(crate::error::Error::Git("broken".to_string()))
-        }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
-            Err(crate::error::Error::Git("broken".to_string()))
-        }
-        fn head(&self) -> Result<Option<String>> {
-            Err(crate::error::Error::Git("broken".to_string()))
-        }
-        fn current_branch(&self) -> Result<Option<String>> {
-            Err(crate::error::Error::Git("broken".to_string()))
-        }
-        fn object_kind_at(&self, _: &str, _: &str) -> Result<SourceObjectLookup> {
             Err(crate::error::Error::Git("broken".to_string()))
         }
     }

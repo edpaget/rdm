@@ -86,6 +86,15 @@ repository.
 dangling item link, a parse error (including a malformed commit link), or a
 code link whose path does not exist at its pinned revision.
 
+Path verification reads the source repository through the read-only source
+port (`rdm_core::ops::links::verify_source_links`). A path resolves from the
+repository root, except that a `./` or `../` prefix resolves against the
+current directory, as in git's `<rev>:<path>`. A file or a directory is
+present. A submodule path reports missing, since its commit belongs to
+another repository, and so does a trailing-slash directory path whose first
+entry is a submodule. A revision the checkout cannot resolve is inconclusive
+and never reported.
+
 Commit links are verified only when the command runs inside the project's
 configured source checkout (the same condition as code-link path
 verification; elsewhere the `path_verification_skipped` note covers both).

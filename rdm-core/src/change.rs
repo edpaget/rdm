@@ -66,7 +66,7 @@
 //!
 //! # Line endings and content source
 //!
-//! Both derivation and resolution read through [`SourceRepo::file_at`],
+//! Both derivation and resolution read through [`SourceRepo::read_at`],
 //! which is contractually the object-database content (`git show
 //! <rev>:<path>`), never the working tree. A checkout with
 //! `core.autocrlf`, a dirty file, or a different trailing newline therefore
@@ -78,7 +78,7 @@ use crate::anchor::{QuoteSelector, Resolution, ResolvedComment, select_occurrenc
 use crate::error::{Error, Result};
 use crate::link::Link;
 use crate::model::{Anchor, Review, ReviewComment, ReviewTarget};
-use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
+use crate::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
 
 /// A contiguous run of head-side lines a change touches, 1-based and
 /// inclusive on both ends.
@@ -283,6 +283,53 @@ pub fn derive_file_quote(
     })
 }
 
+/// The change-review extension of the source port: the two read-only
+/// queries a `change/<sha>` review needs that resolving a revision, reading a
+/// path and diffing a path cannot answer.
+///
+/// - [`Self::merge_base`] derives a review's default `base` (the merge base of
+///   the head and the default branch) and proves a follow-up review's
+///   ancestry (the merge base of an ancestor and its descendant is the
+///   ancestor).
+/// - [`Self::current_branch`] is the branch a change review records — the
+///   name `HEAD` points at, whatever revision was given. A revision resolves
+///   to a SHA, not to a branch name, and on an unborn orphan branch the name
+///   exists while `HEAD` does not resolve.
+///
+/// They live here, with change reviews, rather than on [`SourceRepo`] so the
+/// kernel port stays the three operations every source reader needs. Only
+/// [`resolve_change_target`] and [`resolve_follow_up_target`] bound on it;
+/// every other reader takes a plain [`SourceRepo`]. Like the port, both
+/// queries take `&self` and return data: neither writes.
+pub trait ChangeSource: SourceRepo {
+    /// The best common ancestor of `a` and `b`, as a full commit SHA, or
+    /// `None` when the two histories share none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all.
+    /// Also returns [`Error::InvalidChangeRevisionInput`] for option-shaped
+    /// input, before any subprocess.
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>>;
+
+    /// The currently checked-out branch name, or `None` on a detached HEAD.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all.
+    fn current_branch(&self) -> Result<Option<String>>;
+}
+
+impl ChangeSource for crate::source::MemorySourceRepo {
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+        Ok(self.merge_base_seed(a, b))
+    }
+
+    fn current_branch(&self) -> Result<Option<String>> {
+        Ok(self.branch_seed())
+    }
+}
+
 /// Pins a `change/<rev>` review target against the source repository.
 ///
 /// This is the *construction* half of the change-review target, the mirror
@@ -360,7 +407,7 @@ pub fn derive_file_quote(
 /// assert_eq!(branch.as_deref(), Some("phase/auth/phase-1-design"));
 /// ```
 pub fn resolve_change_target(
-    source: &impl SourceRepo,
+    source: &impl ChangeSource,
     rev: &str,
     base_override: Option<&str>,
     default_branch: &str,
@@ -414,7 +461,7 @@ pub fn resolve_change_target(
 /// `followed_head`, so the follow-up's range is `followed_head..head`. That
 /// range is only a range of *this* change when `followed_head` is an
 /// ancestor of the head, which is proven here, through
-/// [`SourceRepo::merge_base`]: the merge base of an ancestor and its
+/// [`ChangeSource::merge_base`]: the merge base of an ancestor and its
 /// descendant is the ancestor itself. No merge base at all (unrelated
 /// history, a shallow clone, a followed head this checkout does not contain)
 /// and any other commit both refuse.
@@ -458,7 +505,7 @@ pub fn resolve_change_target(
 /// assert_eq!(target, ReviewTarget::Change { head, base: Some(reviewed) });
 /// ```
 pub fn resolve_follow_up_target(
-    source: &impl SourceRepo,
+    source: &impl ChangeSource,
     rev: &str,
     followed_id: &str,
     followed_head: &str,
@@ -545,39 +592,41 @@ pub fn derive_change_anchor(
         return Err(Error::ChangeQuoteNeedsPath);
     };
     let path = normalize_source_path(path)?;
-    // Check git's own object type before reading any content: a directory
-    // or submodule is rejected loudly here rather than being read (or, for
-    // a directory, silently returning `git show`'s tree-listing text) and
+    // One read classifies the path and, for a file, returns its content: a
+    // directory or submodule is rejected loudly here rather than being
     // anchored as if it were a file.
     //
-    // A head this checkout does not have is reported as exactly that. Falling
-    // through to the `file_at` read below would report it as a missing PATH,
-    // which is false about every path in the commit.
-    match source.object_kind_at(head, &path)? {
-        SourceObjectLookup::RevMissing => {
+    // A head this checkout does not have is reported as exactly that, never
+    // as a missing PATH, which would be false about every path in the commit.
+    let content = match source.read_at(head, &path)? {
+        SourceEntry::RevMissing => {
             return Err(Error::ChangeHeadNotInSource {
                 head: head.to_string(),
                 location: source.location(),
             });
         }
-        // Not a lookup failure in itself: the path really is absent at a
-        // resolvable head, which the `file_at` read below reports as
-        // `ChangePathNotInRevision` with the path-shaped remedy.
-        SourceObjectLookup::PathMissing | SourceObjectLookup::Kind(SourceObjectKind::Blob) => {}
-        SourceObjectLookup::Kind(found) => {
+        SourceEntry::PathMissing => {
+            return Err(Error::ChangePathNotInRevision {
+                path,
+                rev: head.to_string(),
+            });
+        }
+        SourceEntry::Tree => {
             return Err(Error::ChangePathNotAFile {
                 path,
                 rev: head.to_string(),
-                found,
+                found: SourceObjectKind::Tree,
             });
         }
-    }
-    let content = source
-        .file_at(head, &path)?
-        .ok_or_else(|| Error::ChangePathNotInRevision {
-            path: path.clone(),
-            rev: head.to_string(),
-        })?;
+        SourceEntry::Gitlink => {
+            return Err(Error::ChangePathNotAFile {
+                path,
+                rev: head.to_string(),
+                found: SourceObjectKind::Gitlink,
+            });
+        }
+        SourceEntry::Blob(bytes) => blob_text(head, &path, bytes)?,
+    };
     let (hunks, range_label) = match base {
         Some(base) => {
             let diff = source.unified_diff(base, head, &path)?.unwrap_or_default();
@@ -589,6 +638,28 @@ pub fn derive_change_anchor(
         None => (Vec::new(), "this change".to_string()),
     };
     derive_file_quote(&content, &path, quote, selector, &hunks, &range_label).map(Some)
+}
+
+/// Decodes a blob read at `rev:path` as text.
+///
+/// A binary or otherwise non-UTF-8 blob cannot be quoted; it is refused
+/// rather than lossily converted (which would let an anchor "match"
+/// replacement characters).
+fn blob_text(rev: &str, path: &str, bytes: Vec<u8>) -> Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
+        Error::Git(format!(
+            "{rev}:{path} is not valid UTF-8 — a change review can only anchor comments in text files"
+        ))
+    })
+}
+
+/// The text of `path` at `rev` when it is a readable text file, else `None`
+/// — every miss, non-file kind, non-UTF-8 blob and read failure alike.
+fn text_at(source: &impl SourceRepo, rev: &str, path: &str) -> Option<String> {
+    match source.read_at(rev, path) {
+        Ok(SourceEntry::Blob(bytes)) => String::from_utf8(bytes).ok(),
+        _ => None,
+    }
 }
 
 /// The first twelve characters of a revision, for an error message.
@@ -776,7 +847,7 @@ pub struct DriftTip {
 ///
 /// A [`SourceRepo`] failure is **propagated, never swallowed**. This is one
 /// intentional behavior change from the CLI chain it replaces, which read
-/// `.and_then(|b| source.rev_parse(b).ok().flatten()).or_else(|| source.head().ok().flatten())`
+/// `.and_then(|b| source.rev_parse(b).ok().flatten()).or_else(|| <HEAD>.ok().flatten())`
 /// and so laundered a genuine source failure — git missing, or the
 /// adapter's option-shaped-operand guard
 /// ([`Error::InvalidChangeRevisionInput`]) firing before any subprocess —
@@ -789,8 +860,8 @@ pub struct DriftTip {
 /// - [`Error::ChangeTipUnresolvable`] when no revision can be chosen at
 ///   all: no branch resolves *and* `HEAD` is unborn (`Ok(None)`), or the
 ///   path is not a usable repository.
-/// - Any error [`SourceRepo::rev_parse`] or [`SourceRepo::head`] returns is
-///   propagated unchanged — notably [`Error::Git`] and
+/// - Any error [`SourceRepo::rev_parse`] returns, for the branch or for
+///   `HEAD`, is propagated unchanged — notably [`Error::Git`] and
 ///   [`Error::InvalidChangeRevisionInput`].
 ///
 /// # Examples
@@ -842,7 +913,7 @@ pub fn resolve_drift_tip(
     } else {
         TipOrigin::NoBranchStamp
     };
-    match source.head()? {
+    match source.rev_parse("HEAD")? {
         Some(rev) => Ok(DriftTip {
             rev,
             branch,
@@ -912,36 +983,23 @@ pub fn resolve_change_comment(
     else {
         return unresolved;
     };
-    // A path that is not (or no longer) a plain file at head can never
+    // A path that is not (or no longer) a plain text file at head can never
     // resolve — treated exactly like a path missing at head, so a
     // pre-existing bad anchor (from before this check existed, or a
     // hand-edited review file) degrades to unresolved rather than being
     // read as though its content were quotable.
-    if !matches!(
-        source.object_kind_at(head, path),
-        Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob))
-    ) {
-        return unresolved;
-    }
-    let Ok(Some(head_content)) = source.file_at(head, path) else {
+    let Some(head_content) = text_at(source, head, path) else {
         return unresolved;
     };
     let Some(range) = head_range(&head_content, quote, *occurrence) else {
         return unresolved;
     };
     // Path gone, or turned into a directory/submodule, at the tip: the
-    // anchor has nowhere to live any more.
-    if !matches!(
-        source.object_kind_at(tip, path),
-        Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob))
-    ) {
+    // anchor has nowhere to live any more. An unreadable tip is not evidence
+    // the anchor survived, but it is also not evidence it was deleted —
+    // degrade, never guess.
+    let Some(tip_content) = text_at(source, tip, path) else {
         return unresolved;
-    }
-    let tip_content = match source.file_at(tip, path) {
-        Ok(Some(c)) => c,
-        // An unreadable tip is not evidence the anchor survived, but it is
-        // also not evidence it was deleted — degrade, never guess.
-        Ok(None) | Err(_) => return unresolved,
     };
     // Occurrence *identity*, not a bare count. The count clause comes first
     // and is retained verbatim, so nothing that reports drift today can
@@ -992,7 +1050,7 @@ pub fn resolve_change_comments(
 /// A human-readable reason an [`Anchor::FileQuote`] cannot resolve because
 /// the path it names is not (or no longer) a plain file at `head`.
 ///
-/// Re-derives the object kind fresh via [`SourceRepo::object_kind_at`] rather
+/// Re-derives the object kind fresh via [`SourceRepo::read_at`] rather
 /// than trusting anything cached in `anchor`, so it reflects the real reason
 /// even for an anchor written before this check existed (a hand-edited
 /// review file, or one written by a pre-fix build).
@@ -1020,11 +1078,16 @@ pub fn change_anchor_ineligibility(
     let Anchor::FileQuote { path, .. } = anchor else {
         return None;
     };
-    ineligibility_note(path, head, &source.object_kind_at(head, path))
+    ineligibility_note(
+        path,
+        head,
+        &source.read_at(head, path).map(|entry| entry.lookup()),
+    )
 }
 
 /// The note [`change_anchor_ineligibility`] reports for `path` at `head`,
-/// given the [`SourceRepo::object_kind_at`] answer already in hand — shared
+/// given the [`SourceRepo::read_at`] answer (as its
+/// [`SourceEntry::lookup`]) already in hand — shared
 /// with [`crate::comment_target`] so one lookup yields both the rung and the
 /// reason.
 pub(crate) fn ineligibility_note(
@@ -2740,6 +2803,31 @@ mod tests {
     // --- object-kind eligibility (directory/submodule anchors) ---
 
     #[test]
+    fn derive_change_anchor_refuses_a_non_utf8_file_with_todays_message() {
+        let head = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let source =
+            MemorySourceRepo::new()
+                .with_rev(head, head)
+                .with_bytes(head, "bin.dat", &[0x00, 0xff]);
+        let err = derive_change_anchor(
+            &source,
+            head,
+            Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            Some("x"),
+            Some("bin.dat"),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(err, Error::Git(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "git error: {head}:bin.dat is not valid UTF-8 — a change review can only anchor comments in text files"
+            )
+        );
+    }
+
+    #[test]
     fn derive_change_anchor_rejects_a_tree_path() {
         let source = MemorySourceRepo::new().with_object_kind(
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -2895,7 +2983,7 @@ mod tests {
     fn resolve_change_comment_reports_unresolved_when_the_tip_path_becomes_a_tree_or_gitlink() {
         // The head-side anchor is fully valid (a blob whose quote resolves
         // there); only the *tip*-side object kind changes, from Blob to
-        // Tree/Gitlink. This exercises the second `object_kind_at` guard —
+        // Tree/Gitlink. This exercises the tip-side `read_at` guard —
         // distinct from the pre-existing-bad-anchor test above, which only
         // ever seeds a non-Blob kind at `head` and returns via the first
         // guard.
@@ -3292,23 +3380,8 @@ mod tests {
         fn read_at(&self, _: &str, _: &str) -> Result<crate::source::SourceEntry> {
             panic!("unexpected read_at")
         }
-        fn merge_base(&self, _: &str, _: &str) -> Result<Option<String>> {
-            panic!("unexpected merge_base")
-        }
-        fn file_at(&self, _: &str, _: &str) -> Result<Option<String>> {
-            panic!("unexpected file_at")
-        }
         fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
             panic!("unexpected diff")
-        }
-        fn head(&self) -> Result<Option<String>> {
-            panic!("unexpected head")
-        }
-        fn current_branch(&self) -> Result<Option<String>> {
-            panic!("unexpected branch")
-        }
-        fn object_kind_at(&self, _: &str, _: &str) -> Result<SourceObjectLookup> {
-            panic!("unexpected object_kind_at")
         }
     }
 

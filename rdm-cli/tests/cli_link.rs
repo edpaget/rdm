@@ -2246,3 +2246,40 @@ fn check_reads_non_canonical_link_paths_as_before() {
         );
     }
 }
+
+/// Deviation 2 of the source-port phase: a trailing-slash directory link
+/// whose first entry is a submodule reads as the submodule it lists, and so
+/// reports missing — where `cat-file` found the directory present.
+#[test]
+fn check_reports_a_directory_link_whose_first_entry_is_a_submodule_missing() {
+    use serde_json::json;
+    let src = entry_kinds_source();
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    create_list_task(plan.path(), "vendored", "- [v](rdm:src/vendor/@HEAD)");
+    for cwd in [src.path().to_path_buf(), src.path().join("src")] {
+        let (code, json, text) = link_check_both(plan.path(), &cwd, Some("task/vendored"));
+        assert_eq!(code, 1, "{}", cwd.display());
+        assert_eq!(
+            json,
+            json!({
+                "on": "task/vendored",
+                "links_checked": 1,
+                "code_links_checked": 1,
+                "commit_links_checked": 0,
+                "dangling": [],
+                "diagnostics": [],
+                "missing_at_rev": [missing_finding("vendored", 2, 27, "vendor/", "HEAD")],
+                "unresolved_commits": []
+            }),
+            "{}",
+            cwd.display()
+        );
+        assert_eq!(
+            text,
+            "missing at rev in task/vendored: vendor/@HEAD does not exist at that revision\n1 problem(s) found.\n",
+            "{}",
+            cwd.display()
+        );
+    }
+}

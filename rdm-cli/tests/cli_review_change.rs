@@ -6344,3 +6344,62 @@ fn backlinks_on_binary_directory_and_submodule_paths_as_before() {
         }
     }
 }
+
+/// Deviation 2 of the source-port phase: a path spelled with an empty or `.`
+/// segment cannot be read at that spelling, so a query nothing annotates now
+/// reports it not found — where `ls-tree` normalised it into a file.
+#[test]
+fn backlinks_on_an_empty_or_dot_segment_path_reports_it_not_found() {
+    let src = entry_kinds_source();
+    let plan = init_plan_repo(src.path());
+    let head = git_out(src.path(), &["rev-parse", "HEAD"]);
+    for (reference, path) in [
+        ("src/src//lib.rs", "src//lib.rs"),
+        ("src/src/./lib.rs", "src/./lib.rs"),
+    ] {
+        for format in [None, Some("json")] {
+            let mut args = vec!["backlinks", reference];
+            if let Some(format) = format {
+                args.extend(["--format", format]);
+            }
+            let out = rdm()
+                .arg("--root")
+                .arg(plan.path())
+                .args(&args)
+                .args(["--project", "demo"])
+                .current_dir(src.path())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{reference} {format:?}");
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "", "{reference}");
+            assert_eq!(
+                String::from_utf8(out.stderr).unwrap(),
+                format!(
+                    "error: failed to find code annotations: '{path}' does not exist at {head} in the source repository — check the path (it is relative to the source repository root)\n"
+                ),
+                "{reference} {format:?}"
+            );
+        }
+    }
+}
+
+/// Deviation 2 of the source-port phase: a missing path containing a glob
+/// character is refused as a missing path, like any other — where `git show`
+/// read the spelling as a pathspec and the quote was reported not found.
+#[test]
+fn change_comment_on_a_missing_glob_path_reports_the_path() {
+    let (src, plan, id, topic) = entry_kinds_review();
+    let out = review_comment(
+        plan.path(),
+        src.path(),
+        &id,
+        &["--path", "nope*.rs", "--quote", "x", "--body", "b"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!(
+            "error: failed to add comment: 'nope*.rs' does not exist at {topic} — check the path (it is relative to the source repository root), or omit --path/--quote for a whole-change comment\n"
+        )
+    );
+}

@@ -21,7 +21,9 @@ use crate::item_ref::ItemRef;
 use crate::kind::{DocRef, SRC};
 use crate::link::Link;
 use crate::model::{Anchor, Project, ReviewTarget};
-use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
+use crate::source::{
+    Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
+};
 use crate::store::Store;
 use serde::Serialize;
 
@@ -503,10 +505,10 @@ pub fn build_web_url(
 ///
 /// # Errors
 ///
-/// Does not fail today — path/rev validity is intentionally out of scope
-/// for core (see the phase body: core has no source-repo checkout to
-/// validate against, and layering that on top is `link check`'s job in a
-/// later phase). Returns [`Result`] for API symmetry with
+/// Does not fail today — path/rev validity is out of scope here: this
+/// resolves from `project.source` alone and reads no repository. Verifying a
+/// path against a source repository is [`verify_source_links`]'s job, when a
+/// caller hands it a [`SourceRepo`]. Returns [`Result`] for API symmetry with
 /// [`resolve_item_link`]/[`resolve_link`] and so a future validating
 /// variant is a non-breaking change.
 #[allow(clippy::unnecessary_wraps)]
@@ -555,9 +557,9 @@ pub fn build_commit_web_url(repo: &str, rev: &str) -> String {
 /// [`build_commit_web_url`] over `project.source.repo`, or `None` when the
 /// project has no `source` configured.
 ///
-/// Like [`resolve_code_link`], core reads no repository here: whether the
-/// commit actually exists is verified only by a checkout-aware caller
-/// (`rdm-cli`'s `link check`), which records a miss in
+/// Like [`resolve_code_link`], this reads no repository: whether the commit
+/// actually exists is verified by [`verify_source_links`] when a caller hands
+/// it a [`SourceRepo`], which records a miss in
 /// [`LinkCheckReport::unresolved_commits`].
 ///
 /// # Errors
@@ -1150,13 +1152,13 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
     let rev = match pinned {
         Some(pinned) => pinned,
         None => source
-            .head()?
+            .rev_parse("HEAD")?
             .ok_or_else(|| Error::SourceRevisionNotFound {
                 rev: "HEAD".to_string(),
                 location: source.location(),
             })?,
     };
-    match source.object_kind_at(&rev, path)? {
+    match source.read_at(&rev, path)?.lookup() {
         SourceObjectLookup::Kind(SourceObjectKind::Blob) => Ok(()),
         SourceObjectLookup::Kind(found) => Err(Error::SourcePathNotAFile {
             path: path.to_string(),
@@ -1529,8 +1531,8 @@ fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result
 /// dangling *item* reference is a normal, expected outcome (the author
 /// renamed or deleted the thing it pointed at), which is exactly what
 /// `link check` exists to surface; a code link's path/rev validity is a
-/// separate concern (see [`MissingAtRevFinding`]), since core has no
-/// source-repo checkout to validate against.
+/// separate concern (see [`MissingAtRevFinding`]), answered only against a
+/// source repository (see [`verify_source_links`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DanglingLink {
     /// The document the link was found in.
@@ -1544,10 +1546,9 @@ pub struct DanglingLink {
 }
 
 /// One `rdm:src/` code link found while checking a project or document,
-/// carried forward so a caller with a source-repo checkout (`rdm-cli`'s
-/// `link check`, behind the `git` feature) can additionally verify the path
-/// exists at the pinned revision — a check core itself cannot perform, since
-/// it has no checkout to look in.
+/// carried forward so [`verify_source_links`] can additionally verify the
+/// path exists at the pinned revision, when the caller has a source
+/// repository to hand it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeLinkFinding {
     /// The document the link was found in.
@@ -1564,7 +1565,7 @@ pub struct CodeLinkFinding {
 
 /// One `rdm:src@<sha>` commit link found while checking a project or
 /// document — the commit counterpart of [`CodeLinkFinding`], carried forward
-/// so a checkout-aware caller can verify the commit exists. Covers both
+/// so [`verify_source_links`] can verify the commit exists. Covers both
 /// links written in a body and a change review's structural commit
 /// references (see [`crate::ops::reviews::review_commit_refs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1594,8 +1595,8 @@ pub struct CheckDiagnostic {
     pub diagnostic: crate::link::LinkDiagnostic,
 }
 
-/// A code link whose path does not exist at its pinned revision, found by a
-/// caller's checkout-aware path-verification pass (never constructed by
+/// A code link whose path does not exist at its pinned revision, found by
+/// [`verify_source_links`] (never constructed by
 /// [`check_project`]/[`check_document`] themselves — see [`LinkCheckReport`]'s
 /// doc comment).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1616,13 +1617,13 @@ pub struct MissingAtRevFinding {
 ///
 /// `missing_at_rev`, `unresolved_commits`, and `path_verification_skipped`
 /// are never populated by
-/// [`check_project`]/[`check_document`] themselves: core has no source-repo
-/// checkout to verify a code link's path against (see
-/// [`crate::ops::links::resolve_code_link`]'s doc comment on why that
-/// validation is deliberately out of scope here). A caller that does have a
-/// checkout — `rdm-cli`'s `link check`, behind the `git` feature — fills
-/// these fields in after the fact, using [`code_links`](Self::code_links)
-/// and [`commit_links`](Self::commit_links) as its worklists, before handing the report to a formatter. This keeps one
+/// [`check_project`]/[`check_document`] themselves: they read the plan repo
+/// only. A caller with a source repository — `rdm-cli`'s `link check`,
+/// behind the `git` feature — hands it to [`verify_source_links`], which
+/// fills in `missing_at_rev` and `unresolved_commits` from
+/// [`code_links`](Self::code_links) and [`commit_links`](Self::commit_links)
+/// through the read-only [`SourceRepo`] port; a caller with none sets
+/// `path_verification_skipped` instead. This keeps one
 /// report shape and one pair of formatters
 /// ([`crate::display::format_link_check_report`] /
 /// [`crate::json::link_check_report_to_json`]) serving both the
@@ -1667,6 +1668,71 @@ pub struct LinkCheckReport {
     /// can say so explicitly rather than silently omitting `missing_at_rev`.
     /// Always `None` from [`check_project`]/[`check_document`] themselves.
     pub path_verification_skipped: Option<String>,
+}
+
+/// Verifies a report's code and commit links against a source repository,
+/// read only through the [`SourceRepo`] port, filling in
+/// [`LinkCheckReport::missing_at_rev`] and
+/// [`LinkCheckReport::unresolved_commits`].
+///
+/// Each code link is checked at its own revision, or at `default_rev` when
+/// it carries none, with [`path_presence`]: a missing path, or a submodule,
+/// is recorded in `missing_at_rev`. Each commit link is checked with
+/// [`commit_presence`]: a revision that does not resolve is recorded in
+/// `unresolved_commits`. An inconclusive answer — a revision this repository
+/// cannot resolve, or a read that fails — is skipped, fail-open, never
+/// reported as missing. Findings keep report order: code links first, then
+/// commit links.
+///
+/// Infallible: a source failure is an inconclusive answer, never an error.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::ops::links::{
+///     CodeLinkFinding, LinkCheckReport, ReferringDoc, verify_source_links,
+/// };
+/// use rdm_core::source::MemorySourceRepo;
+///
+/// let source = MemorySourceRepo::new()
+///     .with_rev("main", &"a".repeat(40))
+///     .with_file("main", "src/lib.rs", "fn main() {}\n");
+/// let link = |path: &str| CodeLinkFinding {
+///     document: ReferringDoc::Task { slug: "t".to_string() },
+///     byte_range: 0..1,
+///     path: path.to_string(),
+///     rev: None,
+/// };
+/// let mut report = LinkCheckReport {
+///     code_links: vec![link("src/lib.rs"), link("gone.rs")],
+///     ..LinkCheckReport::default()
+/// };
+/// verify_source_links(&source, "main", &mut report);
+/// assert_eq!(report.missing_at_rev.len(), 1);
+/// assert_eq!(report.missing_at_rev[0].path, "gone.rs");
+/// assert_eq!(report.missing_at_rev[0].rev, "main");
+/// ```
+pub fn verify_source_links(
+    source: &impl SourceRepo,
+    default_rev: &str,
+    report: &mut LinkCheckReport,
+) {
+    for link in &report.code_links {
+        let rev = link.rev.clone().unwrap_or_else(|| default_rev.to_string());
+        if path_presence(source, &rev, &link.path) == Presence::Missing {
+            report.missing_at_rev.push(MissingAtRevFinding {
+                document: link.document.clone(),
+                byte_range: link.byte_range.clone(),
+                path: link.path.clone(),
+                rev,
+            });
+        }
+    }
+    for link in &report.commit_links {
+        if commit_presence(source, &link.rev) == Presence::Missing {
+            report.unresolved_commits.push(link.clone());
+        }
+    }
 }
 
 /// Resolves every `rdm:` link in `body` and folds the outcome into `report`.
@@ -4980,6 +5046,124 @@ Summary.
         }
     }
 
+    // --- verify_source_links: link check's verification over the port ---
+
+    /// The code-link finding for `path` in `report`, by path and revision.
+    fn code_link<'a>(
+        report: &'a LinkCheckReport,
+        path: &str,
+        rev: Option<&str>,
+    ) -> &'a CodeLinkFinding {
+        report
+            .code_links
+            .iter()
+            .find(|l| l.path == path && l.rev.as_deref() == rev)
+            .unwrap_or_else(|| panic!("no code link {path}@{rev:?}"))
+    }
+
+    fn missing(link: &CodeLinkFinding, rev: &str) -> MissingAtRevFinding {
+        MissingAtRevFinding {
+            document: link.document.clone(),
+            byte_range: link.byte_range.clone(),
+            path: link.path.clone(),
+            rev: rev.to_string(),
+        }
+    }
+
+    #[test]
+    fn verify_source_links_records_missing_paths_and_unresolved_commits() {
+        let mut store = setup();
+        let good = "1".repeat(40);
+        let unknown = "2".repeat(40);
+        let failing = "3".repeat(40);
+        let body = format!(
+            "[a](rdm:src/src/lib.rs@main) [b](rdm:src/src@main) \
+             [c](rdm:src/vendor/lib@main) [d](rdm:src/gone.rs@main) \
+             [e](rdm:src/src/lib.rs@gone-branch) \
+             [f](rdm:src@{good}) [g](rdm:src@{unknown}) [h](rdm:src@{failing})"
+        );
+        crate::ops::task::create_task(
+            &mut store,
+            CreateTask {
+                project: "demo",
+                slug: "kinds",
+                title: "Kinds",
+                priority: Priority::Medium,
+                tags: None,
+                body: Some(&body),
+            },
+        )
+        .unwrap();
+        let source = MemorySourceRepo::new()
+            .with_rev("main", &good)
+            .with_file("main", "src/lib.rs", "fn main() {}\n")
+            .with_object_kind("main", "src", SourceObjectKind::Tree)
+            .with_object_kind("main", "vendor/lib", SourceObjectKind::Gitlink)
+            .with_failing_rev_parse(&failing);
+
+        let mut report = check_project(&store, "demo").unwrap();
+        assert!(report.missing_at_rev.is_empty());
+        assert!(report.unresolved_commits.is_empty());
+        verify_source_links(&source, "main", &mut report);
+
+        assert_eq!(
+            report.missing_at_rev,
+            vec![
+                missing(code_link(&report, "vendor/lib", Some("main")), "main"),
+                missing(code_link(&report, "gone.rs", Some("main")), "main"),
+            ],
+            "a file and a directory are present, an unresolvable rev is skipped"
+        );
+        let unknown_link = report
+            .commit_links
+            .iter()
+            .find(|l| l.rev == unknown)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            report.unresolved_commits,
+            vec![unknown_link],
+            "a resolvable commit verifies and a failing lookup is skipped"
+        );
+    }
+
+    #[test]
+    fn verify_source_links_uses_the_default_rev_only_for_unpinned_links() {
+        let mut store = setup();
+        crate::ops::task::create_task(
+            &mut store,
+            CreateTask {
+                project: "demo",
+                slug: "unpinned",
+                title: "Unpinned",
+                priority: Priority::Medium,
+                tags: None,
+                body: Some("[a](rdm:src/gone.rs) [b](rdm:src/gone.rs@main)"),
+            },
+        )
+        .unwrap();
+        let source = MemorySourceRepo::new()
+            .with_rev("main", &"1".repeat(40))
+            .with_rev("topic", &"2".repeat(40))
+            .with_file("main", "gone.rs", "gone\n");
+
+        let mut report = check_project(&store, "demo").unwrap();
+        verify_source_links(&source, "main", &mut report);
+        assert!(
+            report.missing_at_rev.is_empty(),
+            "{:?}",
+            report.missing_at_rev
+        );
+
+        let mut report = check_project(&store, "demo").unwrap();
+        verify_source_links(&source, "topic", &mut report);
+        assert_eq!(
+            report.missing_at_rev,
+            vec![missing(code_link(&report, "gone.rs", None), "topic")],
+            "only the unpinned link is read at the default revision"
+        );
+    }
+
     /// A [`MemorySourceRepo`] whose `rev_parse` rejects option-shaped input
     /// with [`Error::InvalidChangeRevisionInput`], the way the real git
     /// adapter does before any subprocess.
@@ -4998,23 +5182,8 @@ Summary.
             }
             self.0.read_at(rev, path)
         }
-        fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
-            self.0.merge_base(a, b)
-        }
-        fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>> {
-            self.0.file_at(rev, path)
-        }
         fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
             self.0.unified_diff(base, head, path)
-        }
-        fn head(&self) -> Result<Option<String>> {
-            self.0.head()
-        }
-        fn current_branch(&self) -> Result<Option<String>> {
-            self.0.current_branch()
-        }
-        fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup> {
-            self.0.object_kind_at(rev, path)
         }
     }
 

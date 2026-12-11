@@ -1,6 +1,5 @@
 //! [`GitSourceRepo`]: the git-backed implementation of rdm-core's read-only
-//! [`SourceRepo`] port, used to derive and resolve a `change/<sha>` review's
-//! comment anchors against the project's source repository.
+//! [`SourceRepo`] port, and of its change-review extension [`ChangeSource`].
 //!
 //! Every method here spawns `git` with a **read-only** subcommand —
 //! `rev-parse`, `merge-base`, `ls-tree`, `show`, or `diff` — but that list is only the
@@ -10,8 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
+use rdm_core::change::ChangeSource;
 use rdm_core::error::{Error, Result};
-use rdm_core::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
+use rdm_core::source::{SourceEntry, SourceObjectKind, SourceRepo};
 
 use crate::run_git_at;
 
@@ -53,7 +53,7 @@ pub fn rev_parse_argv(rev: &str) -> Vec<String> {
     ]
 }
 
-/// The argv [`GitSourceRepo::merge_base`] builds.
+/// The argv [`GitSourceRepo`]'s [`ChangeSource::merge_base`] builds.
 #[must_use]
 pub fn merge_base_argv(a: &str, b: &str) -> Vec<String> {
     vec![
@@ -61,16 +61,6 @@ pub fn merge_base_argv(a: &str, b: &str) -> Vec<String> {
         "--".to_string(),
         a.to_string(),
         b.to_string(),
-    ]
-}
-
-/// The argv [`GitSourceRepo::file_at`] builds after resolving `rev` to a commit.
-#[must_use]
-pub fn file_at_argv(rev: &str, path: &str) -> Vec<String> {
-    vec![
-        "show".to_string(),
-        "--end-of-options".to_string(),
-        format!("{rev}:{path}"),
     ]
 }
 
@@ -104,8 +94,8 @@ fn is_dot_relative(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../")
 }
 
-/// The argv [`GitSourceRepo::object_kind_at`] builds after resolving `rev` to
-/// a commit.
+/// The argv [`GitSourceRepo::read_at`] builds to classify `path`, after
+/// resolving `rev` to a commit.
 ///
 /// `git ls-tree <tree> -- <path>` reports a tree entry's recorded mode/type
 /// directly from the tree object, with **no need for the entry's own object
@@ -142,8 +132,8 @@ pub fn ls_tree_kind_argv(rev: &str, path: &str) -> Vec<String> {
 /// its [`SourceObjectKind`], returning `None` for an empty result (the path
 /// does not exist in the tree) or an unrecognized type.
 ///
-/// Both `None` cases are folded into [`SourceObjectLookup::PathMissing`] by
-/// [`GitSourceRepo::object_kind_at`]: git emits only `blob`/`tree`/`commit`,
+/// Both `None` cases are folded into [`SourceEntry::PathMissing`] by
+/// [`GitSourceRepo::read_at`]: git emits only `blob`/`tree`/`commit`,
 /// so an unrecognized type is unreachable, and treating it as an ineligible
 /// path is the fail-safe reading.
 fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
@@ -160,7 +150,7 @@ fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
 
 /// The argv [`GitSourceRepo::unified_diff`] builds after resolving both commits.
 ///
-/// FOUR guards make this agree with [`file_at_argv`] about what `path` means,
+/// FOUR guards make this agree with [`blob_at_argv`] about what `path` means,
 /// and every one of them is required. The first two defend against the
 /// invoking *directory*, the last two against the invoking *configuration* —
 /// and in both pairs a missing guard produces the same confidently false
@@ -201,7 +191,7 @@ fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
 ///   `diff.<driver>.textconv` program rewrites the blob before diffing. Same
 ///   two failures — a script rdm executes on the operator's behalf, and hunk
 ///   line numbers that index the *converted* text rather than the file
-///   [`file_at_argv`] reads, so an anchor's `start_line`/`end_line` and its
+///   [`blob_at_argv`] reads, so an anchor's `start_line`/`end_line` and its
 ///   `rdm:src/` permalink would point at lines that do not exist in the file.
 ///
 /// The pathspec is additionally `literal`, not merely `top`: `git show
@@ -278,30 +268,6 @@ impl SourceRepo for GitSourceRepo {
         })
     }
 
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
-        validate_revision_input(a)?;
-        validate_revision_input(b)?;
-        Ok(run_ok(&self.root, &merge_base_argv(a, b))?.and_then(single_line))
-    }
-
-    fn file_at(&self, rev: &str, path: &str) -> Result<Option<String>> {
-        validate_revision_input(rev)?;
-        let Some(commit) = self.rev_parse(rev)? else {
-            return Ok(None);
-        };
-        let Some(bytes) = run_ok(&self.root, &file_at_argv(&commit, path))? else {
-            return Ok(None);
-        };
-        // A binary or otherwise non-UTF-8 blob cannot be quoted; surface it
-        // rather than lossily converting (which would let an anchor "match"
-        // replacement characters).
-        String::from_utf8(bytes).map(Some).map_err(|_| {
-            Error::Git(format!(
-                "{rev}:{path} is not valid UTF-8 — a change review can only anchor comments in text files"
-            ))
-        })
-    }
-
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
         validate_revision_input(base)?;
         validate_revision_input(head)?;
@@ -323,31 +289,20 @@ impl SourceRepo for GitSourceRepo {
         Ok(Some(text))
     }
 
-    fn head(&self) -> Result<Option<String>> {
-        self.rev_parse("HEAD")
+    fn location(&self) -> Option<String> {
+        Some(self.root.display().to_string())
+    }
+}
+
+impl ChangeSource for GitSourceRepo {
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+        validate_revision_input(a)?;
+        validate_revision_input(b)?;
+        Ok(run_ok(&self.root, &merge_base_argv(a, b))?.and_then(single_line))
     }
 
     fn current_branch(&self) -> Result<Option<String>> {
         crate::current_branch_at(&self.root)
-    }
-
-    fn object_kind_at(&self, rev: &str, path: &str) -> Result<SourceObjectLookup> {
-        validate_revision_input(rev)?;
-        // The two misses are reported apart: a rev this checkout cannot
-        // resolve is an environmental skip, while a resolvable rev holding
-        // nothing at the path is a statement about the path.
-        let Some(commit) = self.rev_parse(rev)? else {
-            return Ok(SourceObjectLookup::RevMissing);
-        };
-        let Some(bytes) = run_ok(&self.root, &ls_tree_kind_argv(&commit, path))? else {
-            return Ok(SourceObjectLookup::PathMissing);
-        };
-        Ok(parse_ls_tree_kind(&bytes)
-            .map_or(SourceObjectLookup::PathMissing, SourceObjectLookup::Kind))
-    }
-
-    fn location(&self) -> Option<String> {
-        Some(self.root.display().to_string())
     }
 }
 
@@ -355,6 +310,7 @@ impl SourceRepo for GitSourceRepo {
 mod tests {
     use super::*;
     use crate::git_test_support;
+    use rdm_core::source::SourceObjectLookup;
     use tempfile::TempDir;
 
     /// The complete set of git subcommands this module is permitted to run.
@@ -367,13 +323,12 @@ mod tests {
         let argvs = vec![
             rev_parse_argv("HEAD"),
             merge_base_argv("main", "topic"),
-            file_at_argv("abc123", "src/lib.rs"),
             blob_at_argv("abc123", "src/lib.rs"),
             unified_diff_argv("base", "head", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "src/lib.rs"),
             ls_tree_kind_argv("abc123", "./src/lib.rs"),
         ];
-        assert_eq!(argvs.len(), 7);
+        assert_eq!(argvs.len(), 6);
         let mut diff_argvs = 0;
         for argv in &argvs {
             let subcommand = argv.first().map(String::as_str).unwrap_or_default();
@@ -409,7 +364,6 @@ mod tests {
         let joined = [
             rev_parse_argv("HEAD"),
             merge_base_argv("a", "b"),
-            file_at_argv("a", "p"),
             blob_at_argv("a", "p"),
             unified_diff_argv("a", "b", "p"),
             ls_tree_kind_argv("a", "p"),
@@ -453,7 +407,6 @@ mod tests {
         assert_eq!(head.len(), 40);
         assert_eq!(repo.rev_parse(&head[..7]).unwrap().unwrap(), head);
         assert_eq!(repo.rev_parse("topic").unwrap().unwrap(), head);
-        assert_eq!(repo.head().unwrap().unwrap(), head);
         assert_eq!(repo.current_branch().unwrap().unwrap(), "topic");
     }
 
@@ -471,12 +424,12 @@ mod tests {
         let base = repo.merge_base("main", "topic").unwrap().unwrap();
         let head = repo.rev_parse("topic").unwrap().unwrap();
         assert_eq!(
-            repo.file_at(&head, "a.txt").unwrap().unwrap(),
-            "one\nTWO\nthree\n"
+            repo.read_at(&head, "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\nTWO\nthree\n".to_vec())
         );
         assert_eq!(
-            repo.file_at(&base, "a.txt").unwrap().unwrap(),
-            "one\ntwo\nthree\n"
+            repo.read_at(&base, "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\ntwo\nthree\n".to_vec())
         );
         let diff = repo.unified_diff(&base, &head, "a.txt").unwrap().unwrap();
         assert!(diff.contains("@@"), "expected hunk headers in {diff}");
@@ -490,7 +443,7 @@ mod tests {
     /// `GitSourceRepo` is rooted at the invoking cwd (so a linked worktree's own
     /// HEAD is what `change/HEAD` pins), which means the root is very often a
     /// SUBDIRECTORY of the checkout rather than its top level. `git show
-    /// <rev>:<path>` resolves its path from the repository root, so `file_at`
+    /// <rev>:<path>` resolves its path from the repository root, so `read_at`
     /// works from anywhere; a bare `git diff -- <path>` pathspec is resolved
     /// relative to the CWD instead. Unless the two agree, a comment anchored
     /// from a subdirectory reads the file fine but sees an empty hunk set and
@@ -543,9 +496,9 @@ mod tests {
 
         // The control: reading the file at head already works from here.
         assert_eq!(
-            from_sub.file_at(&head, "a.txt").unwrap().unwrap(),
-            "one\nTWO\nthree\n",
-            "file_at resolves from the repo root, so this half always worked"
+            from_sub.read_at(&head, "a.txt").unwrap(),
+            SourceEntry::Blob(b"one\nTWO\nthree\n".to_vec()),
+            "read_at resolves from the repo root, so this half always worked"
         );
 
         // Exercise the production diff path itself with the hostile setting
@@ -583,34 +536,18 @@ mod tests {
     }
 
     #[test]
-    fn file_at_returns_none_for_a_missing_path() {
+    fn read_at_returns_path_missing_for_a_missing_path() {
         let dir = seed();
         let repo = GitSourceRepo::new(dir.path());
         let head = repo.rev_parse("HEAD").unwrap().unwrap();
-        assert_eq!(repo.file_at(&head, "nope.txt").unwrap(), None);
-    }
-
-    #[test]
-    fn file_at_errors_on_non_utf8_content() {
-        let dir = seed();
-        let p = dir.path();
-        std::fs::write(p.join("bin.dat"), [0xff_u8, 0xfe, 0x00, 0x01]).unwrap();
-        git(p, &["add", "."]);
-        git(p, &["commit", "-m", "binary"]);
-        let repo = GitSourceRepo::new(p);
-        let head = repo.rev_parse("HEAD").unwrap().unwrap();
-        assert!(repo.file_at(&head, "bin.dat").is_err());
-        // The binary-content rejection is a UTF-8-validation concern reached
-        // only after the object-kind check has already confirmed Blob — not
-        // folded into the kind gate itself.
         assert_eq!(
-            repo.object_kind_at(&head, "bin.dat").unwrap(),
-            SourceObjectLookup::Kind(SourceObjectKind::Blob)
+            repo.read_at(&head, "nope.txt").unwrap(),
+            SourceEntry::PathMissing
         );
     }
 
     #[test]
-    fn object_kind_at_distinguishes_blob_and_tree() {
+    fn read_at_distinguishes_blob_and_tree() {
         let dir = seed();
         let p = dir.path();
         std::fs::create_dir_all(p.join("sub")).unwrap();
@@ -620,27 +557,24 @@ mod tests {
         let repo = GitSourceRepo::new(p);
         let head = repo.rev_parse("HEAD").unwrap().unwrap();
         assert_eq!(
-            repo.object_kind_at(&head, "a.txt").unwrap(),
+            repo.read_at(&head, "a.txt").unwrap().lookup(),
             SourceObjectLookup::Kind(SourceObjectKind::Blob)
         );
-        assert_eq!(
-            repo.object_kind_at(&head, "sub").unwrap(),
-            SourceObjectLookup::Kind(SourceObjectKind::Tree)
-        );
+        assert_eq!(repo.read_at(&head, "sub").unwrap(), SourceEntry::Tree);
         // A resolvable head holding nothing at the path is a missing PATH,
         // never a missing commit — the tri-state distinction defect 5 closes.
         assert_eq!(
-            repo.object_kind_at(&head, "nope.txt").unwrap(),
-            SourceObjectLookup::PathMissing
+            repo.read_at(&head, "nope.txt").unwrap(),
+            SourceEntry::PathMissing
         );
     }
 
     /// `git ls-tree`'s pathspec is matched relative to the invoking cwd by
     /// default — exactly the same trap [`unified_diff_argv`] works around —
-    /// so `object_kind_at` must keep working when `GitSourceRepo` is rooted
+    /// so `read_at` must keep working when `GitSourceRepo` is rooted
     /// at a subdirectory of the checkout rather than its top level.
     #[test]
-    fn object_kind_at_resolves_from_a_subdirectory_of_the_checkout() {
+    fn read_at_resolves_from_a_subdirectory_of_the_checkout() {
         let dir = seed();
         let top = dir.path();
         std::fs::create_dir_all(top.join("sub")).unwrap();
@@ -652,13 +586,10 @@ mod tests {
         let repo = GitSourceRepo::new(top.join("other"));
         let head = repo.rev_parse("HEAD").unwrap().unwrap();
         assert_eq!(
-            repo.object_kind_at(&head, "a.txt").unwrap(),
+            repo.read_at(&head, "a.txt").unwrap().lookup(),
             SourceObjectLookup::Kind(SourceObjectKind::Blob)
         );
-        assert_eq!(
-            repo.object_kind_at(&head, "sub").unwrap(),
-            SourceObjectLookup::Kind(SourceObjectKind::Tree)
-        );
+        assert_eq!(repo.read_at(&head, "sub").unwrap(), SourceEntry::Tree);
     }
 
     /// A gitlink (mode 160000) is a tree entry recording another
@@ -670,7 +601,7 @@ mod tests {
     /// entry's recorded type (`commit`) straight from the tree object,
     /// without dereferencing into the submodule to look it up.
     #[test]
-    fn object_kind_at_reports_a_gitlink() {
+    fn read_at_reports_a_gitlink() {
         let dir = seed();
         let p = dir.path();
         let fake_submodule_sha = "a".repeat(40);
@@ -687,8 +618,8 @@ mod tests {
         let repo = GitSourceRepo::new(p);
         let head = repo.rev_parse("HEAD").unwrap().unwrap();
         assert_eq!(
-            repo.object_kind_at(&head, "vendor/lib").unwrap(),
-            SourceObjectLookup::Kind(SourceObjectKind::Gitlink)
+            repo.read_at(&head, "vendor/lib").unwrap(),
+            SourceEntry::Gitlink
         );
     }
 
@@ -832,7 +763,7 @@ mod tests {
     /// and a path absent at a resolvable revision are DIFFERENT answers. Both
     /// used to be `Ok(None)`, so every caller reported the path as missing.
     #[test]
-    fn object_kind_at_distinguishes_a_missing_rev_from_a_missing_path() {
+    fn read_at_distinguishes_a_missing_rev_from_a_missing_path() {
         let dir = seed();
         let repo = GitSourceRepo::new(dir.path());
         let head = repo.rev_parse("HEAD").unwrap().unwrap();
@@ -840,17 +771,17 @@ mod tests {
         assert_eq!(repo.rev_parse(&absent).unwrap(), None, "fixture sanity");
 
         assert_eq!(
-            repo.object_kind_at(&absent, "a.txt").unwrap(),
-            SourceObjectLookup::RevMissing,
+            repo.read_at(&absent, "a.txt").unwrap(),
+            SourceEntry::RevMissing,
             "a commit this checkout does not have is a missing COMMIT"
         );
         assert_eq!(
-            repo.object_kind_at(&head, "nope.txt").unwrap(),
-            SourceObjectLookup::PathMissing,
+            repo.read_at(&head, "nope.txt").unwrap(),
+            SourceEntry::PathMissing,
             "a resolvable commit holding nothing at the path is a missing PATH"
         );
         assert_eq!(
-            repo.object_kind_at(&head, "a.txt").unwrap(),
+            repo.read_at(&head, "a.txt").unwrap().lookup(),
             SourceObjectLookup::Kind(SourceObjectKind::Blob)
         );
     }
@@ -873,12 +804,9 @@ mod tests {
         let status_before = porcelain(dir.path());
 
         let base = repo.merge_base("main", "topic").unwrap().unwrap();
-        let _ = repo.file_at(&before_head, "a.txt").unwrap();
         let _ = repo.read_at(&before_head, "a.txt").unwrap();
         let _ = repo.read_at("main", ".").unwrap();
-        let _ = repo.object_kind_at(&before_head, "a.txt").unwrap();
         let _ = repo.unified_diff(&base, &before_head, "a.txt").unwrap();
-        let _ = repo.head().unwrap();
         let _ = repo.current_branch().unwrap();
         let _ = repo.location();
 
@@ -901,10 +829,6 @@ mod tests {
         assert_eq!(
             merge_base_argv("main", "topic"),
             ["merge-base", "--", "main", "topic"]
-        );
-        assert_eq!(
-            file_at_argv("head", "a.txt"),
-            ["show", "--end-of-options", "head:a.txt"]
         );
         assert_eq!(
             unified_diff_argv("base", "head", "a.txt"),
@@ -970,7 +894,6 @@ mod tests {
                     repo.rev_parse(operand),
                     repo.merge_base(operand, "HEAD"),
                     repo.merge_base("HEAD", operand),
-                    repo.file_at(operand, "a.txt"),
                     repo.unified_diff(operand, "HEAD", "a.txt"),
                     repo.unified_diff("HEAD", operand, "a.txt"),
                 ];
@@ -986,10 +909,6 @@ mod tests {
                         matches!(result, Err(Error::InvalidChangeRevisionInput(value)) if value == operand)
                     );
                 }
-                assert!(matches!(
-                    repo.object_kind_at(operand, "a.txt"),
-                    Err(Error::InvalidChangeRevisionInput(value)) if value == operand
-                ));
                 assert!(matches!(
                     repo.read_at(operand, "a.txt"),
                     Err(Error::InvalidChangeRevisionInput(value)) if value == operand
@@ -1017,11 +936,11 @@ mod tests {
             dir.path(),
             &["tag", "-a", "release", "-m", "release", "HEAD"],
         );
-        let head = repo.head().unwrap().unwrap();
+        let head = repo.rev_parse("HEAD").unwrap().unwrap();
         assert_eq!(repo.rev_parse("release").unwrap(), Some(head.clone()));
         assert_eq!(
-            repo.file_at("release", "a.txt").unwrap(),
-            repo.file_at(&head, "a.txt").unwrap()
+            repo.read_at("release", "a.txt").unwrap(),
+            repo.read_at(&head, "a.txt").unwrap()
         );
         assert!(
             repo.unified_diff("main", "release", "a.txt")
@@ -1038,7 +957,7 @@ mod tests {
                 "ffffffffffffffffffffffffffffffffffffffff",
             ] {
                 assert_eq!(repo.rev_parse(rev).unwrap(), None);
-                assert_eq!(repo.file_at(rev, "a.txt").unwrap(), None);
+                assert_eq!(repo.read_at(rev, "a.txt").unwrap(), SourceEntry::RevMissing);
                 assert_eq!(repo.unified_diff(rev, "HEAD", "a.txt").unwrap(), None);
                 assert_eq!(repo.unified_diff("main", rev, "a.txt").unwrap(), None);
             }
@@ -1049,7 +968,7 @@ mod tests {
             };
             git(dir.path(), &["tag", "-a", tag, "-m", tag, &oid]);
             assert_eq!(repo.rev_parse(tag).unwrap(), None);
-            assert_eq!(repo.file_at(tag, "a.txt").unwrap(), None);
+            assert_eq!(repo.read_at(tag, "a.txt").unwrap(), SourceEntry::RevMissing);
         }
     }
 
@@ -1174,107 +1093,5 @@ mod tests {
             repo.read_at("main", "src/a?.rs").unwrap(),
             SourceEntry::PathMissing
         );
-    }
-
-    /// Equivalence at this commit: on canonical paths, `read_at` answers
-    /// what `object_kind_at` and `file_at` answer together.
-    #[test]
-    fn read_at_agrees_with_object_kind_at_and_file_at() {
-        let dir = entry_kinds();
-        let absent = "0".repeat(40);
-        let paths = [
-            "src/lib.rs",
-            "src/dir",
-            "src/dir/a.rs",
-            "src",
-            "vendor/lib",
-            "vendor",
-            "bin.dat",
-            "src/a*.rs",
-            "never.rs",
-            "gone.rs",
-            "turned",
-            "turned/inner",
-        ];
-        for root in [dir.path().to_path_buf(), dir.path().join("src")] {
-            let repo = GitSourceRepo::new(&root);
-            for rev in ["main", "topic", "HEAD", absent.as_str()] {
-                for path in paths {
-                    let entry = repo.read_at(rev, path).unwrap();
-                    assert_eq!(
-                        entry.lookup(),
-                        repo.object_kind_at(rev, path).unwrap(),
-                        "{rev}:{path} from {}",
-                        root.display()
-                    );
-                    if let SourceEntry::Blob(bytes) = &entry
-                        && let Ok(text) = String::from_utf8(bytes.clone())
-                    {
-                        assert_eq!(repo.file_at(rev, path).unwrap(), Some(text), "{rev}:{path}");
-                    }
-                }
-            }
-        }
-    }
-
-    /// Equivalence at this commit: the kernel's presence answers, read
-    /// through the port, equal `link check`'s `cat-file` answers — on every
-    /// canonical and non-canonical spelling `link check` is pinned on, but
-    /// `vendor/` (a directory link whose first entry is a submodule).
-    #[test]
-    fn path_and_commit_presence_agree_with_cat_file() {
-        use rdm_core::source::{Presence, commit_presence, path_presence};
-        let dir = entry_kinds();
-        let full = git_test_support::git(dir.path(), &["rev-parse", "main"]).stdout;
-        let full = String::from_utf8(full).unwrap().trim().to_string();
-        let absent = "0".repeat(40);
-        let paths = [
-            "src/lib.rs",
-            "src/dir",
-            "src/dir/",
-            "vendor/lib",
-            "bin.dat",
-            "src/a*.rs",
-            "never.rs",
-            "gone.rs",
-            "turned",
-            "src//lib.rs",
-            "src/./lib.rs",
-            "src//a*.rs",
-            "./src/lib.rs",
-            "./dir/a.rs",
-            "../src/lib.rs",
-        ];
-        for root in [dir.path().to_path_buf(), dir.path().join("src")] {
-            let repo = GitSourceRepo::new(&root);
-            for rev in ["main", "topic", "HEAD", &full[..7], absent.as_str()] {
-                for path in paths {
-                    let expected = match crate::path_exists_at_rev(&root, rev, path).unwrap() {
-                        Some(true) => Presence::Present,
-                        Some(false) => Presence::Missing,
-                        None => Presence::Inconclusive,
-                    };
-                    assert_eq!(
-                        path_presence(&repo, rev, path),
-                        expected,
-                        "{rev}:{path} from {}",
-                        root.display()
-                    );
-                }
-            }
-            for rev in [
-                full.as_str(),
-                &full[..7],
-                "deadbeefdeadbeefdeadbeef",
-                "topic",
-            ] {
-                let expected = if crate::commit_exists_at(&root, rev).unwrap() {
-                    Presence::Present
-                } else {
-                    Presence::Missing
-                };
-                assert_eq!(commit_presence(&repo, rev), expected, "{rev}");
-            }
-        }
     }
 }

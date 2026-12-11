@@ -273,9 +273,7 @@ pub fn is_ancestor_at(path: &Path, ancestor_sha: &str, descendant_sha: &str) -> 
 
 /// Whether `sha` resolves to a real commit object in the repository at `path`.
 ///
-/// Shells out to `git cat-file -e <sha>^{commit}`, the same existence check
-/// [`path_exists_at_rev`] uses to confirm a revision resolves before trusting
-/// it. Used to validate a `--start-commit` value before it is stamped onto a
+/// Shells out to `git cat-file -e <sha>^{commit}`. Used to validate a `--start-commit` value before it is stamped onto a
 /// phase or task's `started_head`: this checks only that the object exists
 /// and is a commit, not that it is reachable from any particular branch —
 /// ancestry is `review source`'s concern at read time, not this write's.
@@ -287,42 +285,6 @@ pub fn is_ancestor_at(path: &Path, ancestor_sha: &str, descendant_sha: &str) -> 
 pub fn commit_exists_at(path: &Path, sha: &str) -> Result<bool> {
     let output = run_git_at(path, &["cat-file", "-e", &format!("{sha}^{{commit}}")])?;
     Ok(output.status.success())
-}
-
-/// Whether `file_path` exists at `rev` in the repository at `repo_path`.
-///
-/// Shells out to `git cat-file -e <rev>:<file_path>`, but first confirms
-/// `rev` itself resolves in this checkout (`git cat-file -e <rev>^{commit}`)
-/// — a shallow or partial clone (e.g. `actions/checkout` with
-/// `fetch-depth: 1`) can lack a historical commit entirely, which must not
-/// be misreported as "the path was deleted". When `rev` doesn't resolve,
-/// returns `Ok(None)` ("inconclusive" — the caller should treat this like a
-/// transient git hiccup, not a genuine missing-path finding) rather than
-/// folding it into `Ok(Some(false))`.
-///
-/// Once `rev` is confirmed to resolve, *any* nonzero exit from the
-/// path-level `cat-file -e` is treated as "not found" (`Ok(Some(false))`)
-/// rather than an error — it exits nonzero uniformly whether `file_path`
-/// doesn't exist at `rev` or `rev:file_path` names something other than a
-/// blob, and neither is a tool failure worth distinguishing from plain
-/// not-found for this function's caller (`rdm link check`'s path
-/// verification). Only a spawn failure (git not installed, or `repo_path`
-/// not inside a git repository) is an [`Err`].
-///
-/// # Errors
-///
-/// Returns [`Error::Git`] if git is not installed or `repo_path` is not
-/// inside a git repository.
-pub fn path_exists_at_rev(repo_path: &Path, rev: &str, file_path: &str) -> Result<Option<bool>> {
-    let rev_check = run_git_at(repo_path, &["cat-file", "-e", &format!("{rev}^{{commit}}")])?;
-    if !rev_check.status.success() {
-        return Ok(None);
-    }
-    let output = run_git_at(
-        repo_path,
-        &["cat-file", "-e", &format!("{rev}:{file_path}")],
-    )?;
-    Ok(Some(output.status.success()))
 }
 
 /// The URL configured for `remote` in the repository at `repo_path`, or
@@ -535,53 +497,6 @@ mod tests {
         let info = head_commit_info_at(dir.path()).unwrap().unwrap();
         assert!(!info.sha.is_empty());
         assert!(!info.message.is_empty());
-    }
-
-    #[test]
-    fn path_exists_at_rev_true_for_committed_path() {
-        let dir = init_repo();
-        std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        let sha = commit_file(dir.path(), "src/a.rs", "fn main() {}");
-        assert_eq!(
-            path_exists_at_rev(dir.path(), &sha, "src/a.rs").unwrap(),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn path_exists_at_rev_false_for_missing_path() {
-        let dir = init_repo();
-        std::fs::create_dir_all(dir.path().join("src")).unwrap();
-        let sha = commit_file(dir.path(), "src/a.rs", "fn main() {}");
-        assert_eq!(
-            path_exists_at_rev(dir.path(), &sha, "src/does-not-exist.rs").unwrap(),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn path_exists_at_rev_false_when_path_added_after_rev() {
-        let dir = init_repo();
-        let base_sha = commit_file(dir.path(), "base.md", "base");
-        commit_file(dir.path(), "later.md", "later");
-        assert_eq!(
-            path_exists_at_rev(dir.path(), &base_sha, "later.md").unwrap(),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn path_exists_at_rev_none_for_unresolvable_rev() {
-        let dir = init_repo();
-        commit_file(dir.path(), "init.md", "init");
-        // An unresolvable rev is inconclusive, not "missing" — distinct
-        // from a rev that resolves but lacks the path (see
-        // `path_exists_at_rev_false_for_missing_path`), so a shallow clone
-        // missing the pinned commit is never misreported as a deleted file.
-        assert_eq!(
-            path_exists_at_rev(dir.path(), "not-a-rev", "init.md").unwrap(),
-            None
-        );
     }
 
     #[test]

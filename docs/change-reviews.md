@@ -737,18 +737,25 @@ see [`autonomous-loop.md`](autonomous-loop.md).
 
 ## The never-write-the-source-repo invariant
 
-Every source-repo interaction routes through `rdm_core::source::SourceRepo`, a
-port with **reads only** — `rev_parse`, `merge_base`, `file_at`,
-`unified_diff`, `head`, `current_branch`. There is no write method, and there
-never should be: the invariant is enforced by the port's shape, not by
-discipline at each call site.
+Every source-repo read routes through `rdm_core::source::SourceRepo`, a port
+with **reads only**: `rev_parse` (resolve a revision — `HEAD` included),
+`read_at` (what a path holds at a revision: a file with its bytes, a
+directory, a submodule, or which miss occurred), `unified_diff`, and
+`location`, a label for error messages rather than a read. Change reviews
+need two further read-only queries the port cannot express, so they live on
+`rdm_core::change::ChangeSource`, the change-review extension of the port:
+`merge_base` (a review's default base, and a follow-up's ancestry) and
+`current_branch` (the branch a review records). Only `review start` reaches
+for them. There is no write method on either, and there never should be: the
+invariant is enforced by the ports' shape, not by discipline at each call
+site.
 
-`rdm-git`'s `GitSourceRepo` is the production implementation and spawns only
-`rev-parse`, `merge-base`, `show` and `diff`; that allow-list is asserted
-directly over the argv each method builds. `rdm-core`'s own
-`MemorySourceRepo` is the in-memory double the pure anchoring logic in
-`rdm_core::change` is unit-tested against, so every correctness-critical rule
-is testable with no process spawned.
+`rdm-git`'s `GitSourceRepo` is the production implementation of both and
+spawns only `rev-parse`, `merge-base`, `ls-tree`, `show` and `diff`; that
+allow-list is asserted directly over the argv each method builds.
+`rdm-core`'s own `MemorySourceRepo` is the in-memory implementation the pure
+anchoring logic in `rdm_core::change` is unit-tested against, so every
+correctness-critical rule is testable with no process spawned.
 
 ## Source discovery
 
