@@ -2610,6 +2610,68 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
 }
 
 #[test]
+fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
+    use rdm_core::ops::{plan, project, task};
+
+    // Before the kind registry, listing these failed: the lister stripped
+    // every `.md` off `x.md.md` and then could not load task `x`.
+    let mut store = MemoryStore::new();
+    project::create_project(&mut store, "p", "P").unwrap();
+    task::create_task(
+        &mut store,
+        rdm_core::ops::CreateTask {
+            project: "p",
+            slug: "x.md",
+            title: "X",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan::create_plan(
+        &mut store,
+        rdm_core::ops::CreatePlan {
+            project: "p",
+            slug: "y.md",
+            title: "Y",
+            implements: rdm_core::link::ItemRef::Task {
+                slug: "x.md".to_string(),
+            },
+            supersedes: None,
+            body: None,
+        },
+    )
+    .unwrap();
+
+    let tasks: Vec<(String, String)> = task::list_tasks(&store, "p")
+        .unwrap()
+        .into_iter()
+        .map(|(slug, doc)| (slug, doc.frontmatter.title))
+        .collect();
+    assert_eq!(tasks, [("x.md".to_string(), "X".to_string())]);
+    assert_eq!(
+        rdm_core::io::load_task(&store, "p", "x.md")
+            .unwrap()
+            .frontmatter
+            .title,
+        "X"
+    );
+
+    let plans: Vec<(String, String)> = plan::list_plans(&store, "p")
+        .unwrap()
+        .into_iter()
+        .map(|(slug, doc)| (slug, doc.frontmatter.title))
+        .collect();
+    assert_eq!(plans, [("y.md".to_string(), "Y".to_string())]);
+    assert_eq!(
+        rdm_core::io::load_plan(&store, "p", "y.md")
+            .unwrap()
+            .frontmatter
+            .title,
+        "Y"
+    );
+}
+
+#[test]
 fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
     use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
