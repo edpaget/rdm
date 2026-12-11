@@ -430,8 +430,16 @@ pub fn tag_counts(
 /// # Errors
 ///
 /// Returns [`Error::InvalidTag`] if `to` trims to nothing, before anything
-/// is read or written; otherwise what [`list`] returns, or what
-/// [`Doc::render`] or [`Store::write`] returns.
+/// is read or written; otherwise what [`list`] or [`Store::read`] returns,
+/// [`Error::FrontmatterParse`] naming the path of a document whose
+/// rewritten frontmatter cannot be rendered (for instance, an entry
+/// elsewhere in it refers by alias to an anchor on its [`TAGS`] entry), or
+/// what [`Store::write`] returns.
+///
+/// Every carrying document is rewritten and rendered before any is staged,
+/// so a failure while reading, parsing, rewriting or rendering any of them
+/// leaves `store` unchanged: the rename is all-or-nothing up to staging.
+/// Only a [`Store::write`] failure can leave some rewrites staged.
 ///
 /// # Examples
 ///
@@ -476,17 +484,33 @@ pub fn rename(
         return Ok(Vec::new());
     }
     let carrying = list(registry, &*store, project, kinds, &[from.to_string()])?;
-    let mut changed = Vec::with_capacity(carrying.len());
+    // Every rewrite is rendered before any is staged, so a document that
+    // cannot be rewritten leaves the store unchanged.
+    let mut rewrites = Vec::with_capacity(carrying.len());
     for tagged in carrying {
-        let mut doc = Doc::parse(&store.read(&tagged.path)?)?;
         let renamed = tagged
             .tags
             .into_iter()
             .map(|tag| if tag == from { to.to_string() } else { tag })
             .collect();
-        write(&mut doc, Some(renamed))?;
-        store.write(&tagged.path, doc.render()?)?;
-        changed.push(tagged.doc);
+        let text = store.read(&tagged.path)?;
+        let rendered = Doc::parse(&text)
+            .and_then(|mut doc| {
+                write(&mut doc, Some(renamed))?;
+                doc.render()
+            })
+            .map_err(|err| match err {
+                Error::FrontmatterParse(problem) => {
+                    Error::FrontmatterParse(problem.in_document(tagged.path.as_str()))
+                }
+                other => other,
+            })?;
+        rewrites.push((tagged.doc, tagged.path, rendered));
+    }
+    let mut changed = Vec::with_capacity(rewrites.len());
+    for (doc, path, rendered) in rewrites {
+        store.write(&path, rendered)?;
+        changed.push(doc);
     }
     Ok(changed)
 }
@@ -839,6 +863,32 @@ mod tests {
             store.read(&at("widgets/b.md")).unwrap(),
             "---\ntags: [bug]\n---\n"
         );
+    }
+
+    /// A `tags` entry carrying an anchor another entry refers to by alias.
+    const ANCHORED_TAGS: &str = "---\ntags: &t [ui]\nrelated: *t\n---\n";
+
+    #[test]
+    fn write_over_an_aliased_tags_anchor_fails_to_render() {
+        for tags in [Some(tags(&["x"])), None] {
+            let mut doc = Doc::parse(ANCHORED_TAGS).unwrap();
+            write(&mut doc, tags.clone()).unwrap();
+            assert!(
+                matches!(doc.render(), Err(Error::FrontmatterParse(_))),
+                "{tags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rename_is_all_or_nothing_and_names_the_failing_document() {
+        let first = "---\ntags: [ui]\n---\n";
+        let mut store = store_of(&[("widgets/a.md", first), ("widgets/b.md", ANCHORED_TAGS)]);
+        let err = rename(&registry(), &mut store, "p", &[], "ui", "frontend").unwrap_err();
+        assert!(matches!(err, Error::FrontmatterParse(_)), "{err}");
+        assert!(err.to_string().contains("projects/p/widgets/b.md"), "{err}");
+        assert_eq!(store.read(&at("widgets/a.md")).unwrap(), first);
+        assert_eq!(store.read(&at("widgets/b.md")).unwrap(), ANCHORED_TAGS);
     }
 
     #[test]
