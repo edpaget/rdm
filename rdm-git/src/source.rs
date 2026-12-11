@@ -334,7 +334,7 @@ impl ChangeSource for GitSourceRepo {
     }
 
     fn current_branch(&self) -> Result<Option<String>> {
-        crate::current_branch_at(&self.root)
+        Ok(crate::current_branch_at(&self.root)?)
     }
 }
 

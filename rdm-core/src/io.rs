@@ -72,7 +72,7 @@ pub fn load_config(store: &impl Store) -> Result<Config> {
 pub fn save_config(store: &mut impl Store, config: &Config) -> Result<()> {
     let toml_str = config.to_toml()?;
     store.write(&crate::paths::config_path(), toml_str)?;
-    store.commit()
+    Ok(store.commit()?)
 }
 
 /// Loads and parses a project document from the store.
@@ -2064,7 +2064,7 @@ units: []
             Quotes::Single,
             &previous_project(),
             |store| Document::parse(&store.read(&project)?),
-            |store, doc| store.write(&project, doc.render()?),
+            |store, doc| Ok(store.write(&project, doc.render()?)?),
         );
         assert_previous_file_keeps_its_document(
             &crate::paths::roadmap_path("rdm", "alpha"),

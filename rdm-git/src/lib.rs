@@ -12,7 +12,7 @@
 //!
 //! All process spawning routes through a single private `git_command` spawner;
 //! the path-taking [`run_git`]/[`run_git_at`] wrappers map the raw
-//! [`std::io::Result`] into [`rdm_core::error::Error`].
+//! [`std::io::Result`] into [`rdm_kernel::error::Error`].
 //!
 //! Every child `git` process spawned here is hardened to be strictly
 //! non-interactive (see `process::git_command`'s doc comment for the full
@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rdm_core::error::{Error, Result};
+use rdm_kernel::error::{Error, Result};
 
 pub use commit_lookup::{
     CandidateMiss, CommitCandidate, CommitLookup, is_commit_shaped, resolve_commit_in_candidates,

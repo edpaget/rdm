@@ -14,7 +14,7 @@
 //! such underlayer, so `journal::compact` needs exclusion the kernel enforces
 //! rather than a bound on how long a stale file may stand, and it takes a
 //! `File::lock` on a lock file of its own instead (see
-//! `rdm_core::session::journal`).
+//! `crate::session::journal`).
 //!
 //! Age-bounded takeover has one consequence a guard has to account for on
 //! its own: a holder whose critical section outruns `stale_after` can be

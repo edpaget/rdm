@@ -1862,11 +1862,13 @@ struct ReadsRunOutStore {
 }
 
 impl rdm_core::store::Store for ReadsRunOutStore {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::error::Result<String> {
+    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
         if path.as_str() == self.path {
             self.reads.set(self.reads.get() + 1);
             if self.reads.get() > self.allowed {
-                return Err(Error::Io(std::io::Error::other("seeded read failure")));
+                return Err(rdm_core::kernel::Error::Io(std::io::Error::other(
+                    "seeded read failure",
+                )));
             }
         }
         self.inner.read(path)
@@ -1879,7 +1881,7 @@ impl rdm_core::store::Store for ReadsRunOutStore {
     fn list(
         &self,
         path: &rdm_core::store::RelPath,
-    ) -> rdm_core::error::Result<Vec<rdm_core::store::DirEntry>> {
+    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
         self.inner.list(path)
     }
 
@@ -1887,15 +1889,15 @@ impl rdm_core::store::Store for ReadsRunOutStore {
         &mut self,
         path: &rdm_core::store::RelPath,
         content: String,
-    ) -> rdm_core::error::Result<()> {
+    ) -> rdm_core::kernel::Result<()> {
         self.inner.write(path, content)
     }
 
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::error::Result<()> {
+    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
         self.inner.delete(path)
     }
 
-    fn commit(&mut self) -> rdm_core::error::Result<()> {
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
         self.inner.commit()
     }
 

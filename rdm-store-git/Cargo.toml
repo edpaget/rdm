@@ -9,6 +9,7 @@ description = "Git-backed Store implementation for rdm with automatic commits vi
 [dependencies]
 chrono = { workspace = true }
 rdm-core = { path = "../rdm-core" }
+rdm-kernel = { path = "../rdm-kernel" }
 rdm-git = { path = "../rdm-git" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 gix = { version = "0.87", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }

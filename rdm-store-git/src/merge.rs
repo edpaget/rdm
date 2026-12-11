@@ -1,7 +1,7 @@
 //! [`GitRepo`] merge porcelain: listing unmerged files, detecting an
 //! in-progress merge, aborting, and resolving individual conflicts.
 
-use rdm_core::error::{Error, Result};
+use rdm_kernel::error::{Error, Result};
 
 use crate::ResolveResult;
 use crate::error::{self, GitError};

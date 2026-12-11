@@ -6697,7 +6697,7 @@ impl CountingStore {
 }
 
 impl Store for CountingStore {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::error::Result<String> {
+    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
         self.inner.read(path)
     }
 
@@ -6708,7 +6708,7 @@ impl Store for CountingStore {
     fn list(
         &self,
         path: &rdm_core::store::RelPath,
-    ) -> rdm_core::error::Result<Vec<rdm_core::store::DirEntry>> {
+    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
         self.inner.list(path)
     }
 
@@ -6716,16 +6716,16 @@ impl Store for CountingStore {
         &mut self,
         path: &rdm_core::store::RelPath,
         content: String,
-    ) -> rdm_core::error::Result<()> {
+    ) -> rdm_core::kernel::Result<()> {
         self.writes.push(path.as_str().to_string());
         self.inner.write(path, content)
     }
 
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::error::Result<()> {
+    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
         self.inner.delete(path)
     }
 
-    fn commit(&mut self) -> rdm_core::error::Result<()> {
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
         self.inner.commit()
     }
 

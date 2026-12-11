@@ -40,10 +40,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use rdm_core::conflict::ConflictItem;
-use rdm_core::error::{Error, Result};
 use rdm_core::session::journal::{JournalEntry, JournalKind};
 use rdm_core::session::{self, ResolvedSession, SessionPaths};
 use rdm_core::store::{DirEntry, RelPath, Store, VersionedStore};
+use rdm_kernel::error::{Error, Result};
 use rdm_store_fs::FsStore;
 
 pub mod error;
@@ -5126,7 +5126,7 @@ with its new content identity: {after:?}"
         make_task(&mut mine, "deleted-then-recreated");
         mine.commit_changeset(Some("seed"), &[]).unwrap();
         let task_path = rdm_core::paths::task_path("demo", "deleted-then-recreated");
-        rdm_core::ops::mutate(&mut mine, |s| s.delete(&task_path)).unwrap();
+        rdm_core::ops::mutate(&mut mine, |s| Ok(s.delete(&task_path)?)).unwrap();
         drop(mine);
 
         // B recreates a task at the same slug/path, with content that

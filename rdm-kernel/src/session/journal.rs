@@ -5,7 +5,7 @@
 //! [`Store::commit`](crate::store::Store::commit) batch:
 //!
 //! ```text
-//! {"paths":[{"path":"projects/demo/tasks/a.md","kind":"write","digest":"<sha256-hex>"}]}
+//! {"paths":[{"path":"docs/a.md","kind":"write","digest":"<sha256-hex>"}]}
 //! ```
 //!
 //! The `digest` is the content identity of the bytes that batch flushed. It is
@@ -16,7 +16,7 @@
 //! the entries it proved are now reflected at HEAD:
 //!
 //! ```text
-//! {"landed":[{"path":"projects/demo/tasks/a.md","kind":"write","digest":"<sha256-hex>"}]}
+//! {"landed":[{"path":"docs/a.md","kind":"write","digest":"<sha256-hex>"}]}
 //! ```
 //!
 //! [`read_journal`] is the ordered fold that gives the file its meaning: a
@@ -907,7 +907,7 @@ pub fn list_changeset_ids(paths: &SessionPaths) -> Result<Vec<SessionId>> {
 /// This is orphan recovery: after adopting, the caller's shell resolves `id`
 /// and its subsequent mutations append to that changeset's journal. Adoption
 /// works by repointing the caller's *parent-lease* state (rung 2) — since
-/// phase 10 reordered the identity chain ([`super::resolve_session`]) to check a harness variable
+/// the identity chain ([`super::resolve_session`]) checks a harness variable
 /// (rung 3) before that lease, adoption is refused up front when a harness
 /// variable is present, rather than silently repointing a lease the caller's
 /// own next resolution will never reach.

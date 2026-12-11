@@ -54,9 +54,6 @@ pub mod kind;
 /// The `rdm:` link scheme: parsing document references over the kind
 /// registry and code references, and extracting them from markdown bodies.
 pub mod link;
-/// A best-effort, age-bounded advisory file lock, shared by the store's flush
-/// precondition and the scoped-commit path.
-pub mod lock;
 
 /// Markdown frontmatter splitting and joining utilities.
 pub mod markdown;
@@ -74,8 +71,6 @@ pub mod paths;
 pub mod root;
 /// Fuzzy search across plan repo content (roadmaps, phases, and tasks).
 pub mod search;
-/// Session identity and the per-session changeset journal.
-pub mod session;
 /// The read-only source-repository port — resolve a revision, read what a
 /// path holds at a revision, diff a path between two revisions — plus an
 /// in-memory implementation.
@@ -83,8 +78,6 @@ pub mod source;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
-/// Storage abstraction layer for plan repo data.
-pub mod store;
 /// Tag primitives: the shared tag-filter predicate and tag normalization.
 pub mod tags;
 /// Locating a Claude Code session on disk and building its anchored token
@@ -99,6 +92,13 @@ pub mod usage;
 /// precondition reads through, plus a fail-closed `git status --porcelain`
 /// parser and an in-memory double for tests.
 pub mod worktree;
+
+/// The document kernel this crate builds on, for naming its items (such as
+/// [`kernel::Error`]) without a direct dependency on `rdm-kernel`.
+pub use rdm_kernel as kernel;
+/// The store, session and lock machinery, re-exported from `rdm-kernel` at
+/// the paths they had in this crate.
+pub use rdm_kernel::{lock, session, store};
 
 pub use transcript::{
     EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,

@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rdm_core::error::{Error, Result};
+use rdm_kernel::error::{Error, Result};
 
 /// The git capability: a gix handle paired with the repository root.
 ///

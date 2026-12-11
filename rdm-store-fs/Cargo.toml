@@ -8,6 +8,7 @@ description = "Filesystem-backed Store implementation for rdm with staging seman
 
 [dependencies]
 rdm-core = { path = "../rdm-core" }
+rdm-kernel = { path = "../rdm-kernel" }
 tempfile = { workspace = true }
 
 [dev-dependencies]

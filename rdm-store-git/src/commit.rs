@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use gix::object::tree::EntryKind;
 use gix::objs::tree::EntryMode;
-use rdm_core::error::{Error, Result};
 use rdm_core::lock::AdvisoryLock;
 use rdm_core::store::{RelPath, Revision};
+use rdm_kernel::error::{Error, Result};
 
 use crate::repo::GitRepo;
 use crate::{FileChange, FileStatus, HeadCommitInfo, StatusReport};

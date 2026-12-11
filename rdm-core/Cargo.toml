@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Core library for rdm: data model, parsing, file I/O, and index generation"
 
 [dependencies]
+rdm-kernel = { path = "../rdm-kernel" }
 serde = { workspace = true }
 serde-saphyr = { workspace = true }
 chrono = { workspace = true }

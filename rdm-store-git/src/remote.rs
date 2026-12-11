@@ -2,7 +2,7 @@
 //! push, pull, and ahead/behind sync status.
 
 use rdm_core::conflict;
-use rdm_core::error::{Error, Result};
+use rdm_kernel::error::{Error, Result};
 
 use crate::error::{self, GitError};
 use crate::repo::GitRepo;

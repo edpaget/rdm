@@ -1870,6 +1870,29 @@ impl From<toml::ser::Error> for Error {
     }
 }
 
+impl From<rdm_kernel::Error> for Error {
+    /// Converts a kernel error into its like-named variant, with the same
+    /// payload and the same message.
+    fn from(e: rdm_kernel::Error) -> Self {
+        use rdm_kernel::Error as K;
+        match e {
+            K::Io(e) => Error::Io(e),
+            K::InvalidPath(msg) => Error::InvalidPath(msg),
+            K::Git(msg) => Error::Git(msg),
+            K::BodyAtRevisionMissing { path, sha } => Error::BodyAtRevisionMissing { path, sha },
+            K::RevisionUnknown { sha } => Error::RevisionUnknown { sha },
+            K::HistoryUnavailable => Error::HistoryUnavailable,
+            K::StaleWrite { item, path } => Error::StaleWrite { item, path },
+            K::ChangesetPathOverwritten { item, path } => {
+                Error::ChangesetPathOverwritten { item, path }
+            }
+            K::ChangesetDeletePathRecreated { item, path } => {
+                Error::ChangesetDeletePathRecreated { item, path }
+            }
+        }
+    }
+}
+
 /// A convenient `Result` type for rdm-core.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -1922,6 +1945,67 @@ mod tests {
                  column 9"
             )
         );
+    }
+
+    /// Every kernel error crosses into rdm-core as the like-named variant and
+    /// prints exactly what it printed as a kernel error.
+    #[test]
+    fn every_kernel_error_converts_to_its_like_named_variant_with_the_same_message() {
+        use rdm_kernel::Error as K;
+        let label = || ("task/a".to_string(), "projects/p/tasks/a.md".to_string());
+        type IsLikeNamed = fn(&Error) -> bool;
+        let cases: Vec<(K, IsLikeNamed)> = vec![
+            (K::Io(std::io::Error::other("disk")), |e| {
+                matches!(e, Error::Io(_))
+            }),
+            (K::InvalidPath("bad".to_string()), |e| {
+                matches!(e, Error::InvalidPath(_))
+            }),
+            (K::Git("boom".to_string()), |e| matches!(e, Error::Git(_))),
+            (
+                K::BodyAtRevisionMissing {
+                    path: "a.md".to_string(),
+                    sha: "abc".to_string(),
+                },
+                |e| matches!(e, Error::BodyAtRevisionMissing { .. }),
+            ),
+            (
+                K::RevisionUnknown {
+                    sha: "abc".to_string(),
+                },
+                |e| matches!(e, Error::RevisionUnknown { .. }),
+            ),
+            (K::HistoryUnavailable, |e| {
+                matches!(e, Error::HistoryUnavailable)
+            }),
+            (
+                {
+                    let (item, path) = label();
+                    K::StaleWrite { item, path }
+                },
+                |e| matches!(e, Error::StaleWrite { .. }),
+            ),
+            (
+                {
+                    let (item, path) = label();
+                    K::ChangesetPathOverwritten { item, path }
+                },
+                |e| matches!(e, Error::ChangesetPathOverwritten { .. }),
+            ),
+            (
+                {
+                    let (item, path) = label();
+                    K::ChangesetDeletePathRecreated { item, path }
+                },
+                |e| matches!(e, Error::ChangesetDeletePathRecreated { .. }),
+            ),
+        ];
+        for (kernel, is_like_named) in cases {
+            let kernel_text = kernel.to_string();
+            let core = Error::from(kernel);
+            assert!(is_like_named(&core), "{kernel_text} converted to {core:?}");
+            assert_eq!(core.to_string(), kernel_text);
+        }
     }
 
     /// The refusal is a user-facing message on the `rdm commit` path, so its

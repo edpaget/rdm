@@ -2240,6 +2240,7 @@ dependencies = [
  "chrono",
  "nucleo-matcher",
  "pulldown-cmark",
+ "rdm-kernel",
  "semver",
  "serde",
  "serde-saphyr",
@@ -2277,7 +2278,19 @@ version = "0.1.0"
 dependencies = [
  "gix",
  "rdm-core",
+ "rdm-kernel",
  "rdm-store-fs",
+ "tempfile",
+]
+
+[[package]]
+name = "rdm-kernel"
+version = "0.25.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
 ]
 
@@ -2311,6 +2324,7 @@ name = "rdm-store-fs"
 version = "0.1.0"
 dependencies = [
  "rdm-core",
+ "rdm-kernel",
  "tempfile",
 ]
 
@@ -2322,6 +2336,7 @@ dependencies = [
  "gix",
  "rdm-core",
  "rdm-git",
+ "rdm-kernel",
  "rdm-store-fs",
  "serde_json",
  "static_assertions",

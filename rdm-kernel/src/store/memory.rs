@@ -128,7 +128,7 @@ impl MemoryStore {
     ///
     /// ```
     /// use chrono::{TimeZone, Utc};
-    /// use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+    /// use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
     ///
     /// let mut store = MemoryStore::new();
     /// let at = Utc.with_ymd_and_hms(2026, 6, 1, 12, 0, 0).unwrap();

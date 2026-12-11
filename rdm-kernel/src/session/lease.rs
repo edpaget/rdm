@@ -4,11 +4,11 @@
 //!
 //! # The shipped stopping rule
 //!
-//! Phase 3 fixed the failure asymmetry and left the exact rule to phase 4:
-//! stopping too **high** merges two concurrent sessions into one identity
-//! (which is the very bug this roadmap exists to remove), while stopping too
-//! **low** merely fragments one session's batch. The rule shipped here errs
-//! low, in two halves that are deliberately asymmetric:
+//! The failure modes are asymmetric: stopping too **high** merges two
+//! concurrent sessions into one identity (the very bug session identity
+//! exists to prevent), while stopping too **low** merely fragments one
+//! session's batch. The rule shipped here errs low, in two halves that are
+//! deliberately asymmetric:
 //!
 //! - **Adoption** ascends up to [`MAX_ANCESTOR_DEPTH`] ancestors looking for an
 //!   *existing* valid lease, taking the first (lowest) match.
@@ -22,13 +22,13 @@
 //! leased and each invocation fragments into its own changeset — the safe
 //! direction.
 //!
-//! # Why creation still stops at depth 1 (phase 11)
+//! # Why creation stops at depth 1
 //!
-//! Phase 11 evaluated raising creation to the nearest *non-shell* ancestor, so
-//! that an agent harness spawning a fresh wrapper shell per tool call would
-//! mint one lease at the agent process instead of one per invocation. It was
-//! **rejected on measurement**, and creation is unchanged. Two findings, both
-//! recorded with their evidence in `docs/session-identity.md`:
+//! Raising creation to the nearest *non-shell* ancestor, so that an agent
+//! harness spawning a fresh wrapper shell per tool call would mint one lease
+//! at the agent process instead of one per invocation, was evaluated and
+//! **rejected on measurement**. Two findings, both recorded with their
+//! evidence in `docs/session-identity.md`:
 //!
 //! - The guard that would have made such an ascent safe — stopping at a
 //!   session boundary — needs a per-process session id. macOS exposes none to
@@ -39,8 +39,8 @@
 //!   apart: two `rdm`-using scripts backgrounded from one shell under an agent
 //!   harness share an unbroken *shell* path up to a single non-shell agent
 //!   process, which a shell-crossing ascent would select as one common anchor
-//!   for both. That is the "stopping too high" direction phase 3 declared
-//!   unacceptable, and no finite deny-list of anchor command names can
+//!   for both. That is the "stopping too high" direction the asymmetry above
+//!   rules out, and no finite deny-list of anchor command names can
 //!   enumerate every agent, editor, or runner that may sit there.
 //!
 //! What ships instead is honesty plus hygiene: [`create_at_parent`] sweeps
@@ -193,7 +193,7 @@ fn create_exclusive(paths: &SessionPaths, pid: u32, lease: &Lease) -> Option<Lea
 ///
 /// A bounded [`gc`] pass runs immediately before minting. This is what keeps
 /// the *fragmenting* topology from also being a *leaking* one: under an agent
-/// harness that spawns a fresh wrapper shell per tool call (phase 11), every
+/// harness that spawns a fresh wrapper shell per tool call, every
 /// invocation reaches this function and mints a lease at a parent that is dead
 /// moments later. Sweeping first means the lease directory stays bounded at
 /// roughly one entry instead of growing without limit, so the fragmentation

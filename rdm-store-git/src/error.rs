@@ -94,5 +94,17 @@ impl From<rdm_core::error::Error> for GitError {
     }
 }
 
+impl From<rdm_kernel::Error> for GitError {
+    /// Bridges the kernel errors raised by internal git plumbing (e.g.
+    /// `run_git`) into [`GitError::Git`], preserving the message of a kernel
+    /// [`Error::Git`](rdm_kernel::Error::Git) without double-prefixing.
+    fn from(err: rdm_kernel::Error) -> Self {
+        match err {
+            rdm_kernel::Error::Git(msg) => GitError::Git(msg),
+            other => GitError::Git(other.to_string()),
+        }
+    }
+}
+
 /// A convenience `Result` type for git-porcelain operations.
 pub type Result<T> = std::result::Result<T, GitError>;

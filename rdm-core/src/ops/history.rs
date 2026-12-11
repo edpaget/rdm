@@ -81,8 +81,10 @@ where
                 Ok(document) => HistoryEntry::Parsed { revision, document },
                 Err(error) => HistoryEntry::Unparseable { revision, error },
             },
-            Err(Error::BodyAtRevisionMissing { .. }) => HistoryEntry::Removed { revision },
-            Err(other) => return Err(other),
+            Err(rdm_kernel::Error::BodyAtRevisionMissing { .. }) => {
+                HistoryEntry::Removed { revision }
+            }
+            Err(other) => return Err(other.into()),
         };
         entries.push(entry);
     }

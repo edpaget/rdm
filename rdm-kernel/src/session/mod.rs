@@ -3,8 +3,7 @@
 //! Two concurrent `rdm` sessions sharing one `$RDM_ROOT` must be able to tell
 //! their work apart. This module supplies the *identity* half of that: a
 //! stable, distinct, automatically-resolved changeset id, plus a journal
-//! recording exactly which paths each session flushed. It changes no commit
-//! behavior — routing committers through the journal is a later phase.
+//! recording exactly which paths each session flushed.
 //!
 //! # The four-rung chain
 //!
@@ -14,7 +13,7 @@
 //! bounded git-hook deadline. The rung *labels* below (`Rung::Lease == 2`,
 //! `Rung::Harness == 3`, matching [`Rung::number`] and every doc/CLI
 //! reference to "rung 2"/"rung 3") are fixed, binding identifiers — only the
-//! *order* [`resolve_id`] checks them has changed, as of phase 10:
+//! *order* [`resolve_id`] checks them differs from their numbering:
 //!
 //! 1. **Explicit** — [`RDM_SESSION_ENV`]. Wins outright: no lease is read, no
 //!    ancestry is walked, no harness variable is consulted.
@@ -29,16 +28,16 @@
 //!    once both explicit and harness have been ruled out.
 //! 4. **Per-process** — a fresh id derived from this process. Always resolves.
 //!
-//! Phase 3 originally checked the inherited lease (rung 2) before the
-//! harness variable (rung 3). Phase 10 reordered this: an explicit harness
-//! statement of session membership must outrank an inherited on-disk lease.
-//! Under the old order, a parent shell that ran one bare (harness-less) `rdm`
-//! invocation minted a lease at that parent, and every child launched under
-//! it — regardless of its own distinct harness session id — silently
-//! inherited that lease and merged onto one changeset. Checking the harness
-//! variable first removes that merging bug while leaving the no-harness case
-//! (phases 3-4's bare-shell lease sharing) unchanged, since lease bootstrap
-//! is still reached only once neither explicit nor harness applies.
+//! The harness variable (rung 3) is checked before the inherited lease
+//! (rung 2): an explicit harness statement of session membership must
+//! outrank an inherited on-disk lease. In the other order, a parent shell
+//! that ran one bare (harness-less) `rdm` invocation would mint a lease at
+//! that parent, and every child launched under it — regardless of its own
+//! distinct harness session id — would silently inherit that lease and merge
+//! onto one changeset. Checking the harness variable first rules that out
+//! while leaving the no-harness case (bare-shell lease sharing) unchanged,
+//! since lease bootstrap is still reached only once neither explicit nor
+//! harness applies.
 //!
 //! # Where the state lives
 //!
@@ -77,7 +76,7 @@ pub const HARNESS_ADOPTION_VAR: &str = "RDM_HARNESS_SESSION_ID";
 ///
 /// This list is the extension point for tools that already track a session of
 /// their own: adding an entry wires that harness in without any on-disk state.
-/// `CLAUDE_CODE_SESSION_ID` is the reference entry named by phase 3;
+/// `CLAUDE_CODE_SESSION_ID` is the reference entry;
 /// [`HARNESS_ADOPTION_VAR`] is the tool-agnostic entry any other harness can
 /// use without a code change here.
 pub const HARNESS_SESSION_VARS: &[&str] = &[
@@ -406,8 +405,7 @@ fn resolve_id(
     // outrank an inherited on-disk lease: without this, two sessions
     // launched under one already-leased ancestor shell (e.g. a parent
     // terminal that ran a bare, harness-less `rdm` once) would both adopt
-    // that ancestor's lease and silently share a changeset. See phase 10 of
-    // the plan-repo-concurrency roadmap.
+    // that ancestor's lease and silently share a changeset.
     if let Some((var, raw)) = active_harness_var(env) {
         let digest = hex16(&[var, &raw]);
         if let Some(id) = SessionId::new(&format!("h-{digest}")) {
@@ -438,8 +436,8 @@ fn resolve_id(
 ///
 /// Exposed beyond `resolve_id` so [`journal::adopt_changeset`] can detect,
 /// before repointing an ancestor lease (rung 2 state), that a harness
-/// variable is present and would make the repoint unreachable: since phase
-/// 10, rung 3 is checked before rung 2, so a caller with a harness variable
+/// variable is present and would make the repoint unreachable: rung 3 is
+/// checked before rung 2, so a caller with a harness variable
 /// set never falls through to an inherited or repointed lease.
 pub(crate) fn active_harness_var(env: &dyn EnvSource) -> Option<(&'static str, String)> {
     for var in HARNESS_SESSION_VARS {
@@ -479,7 +477,7 @@ pub(crate) fn active_harness_var(env: &dyn EnvSource) -> Option<(&'static str, S
 ///
 /// # Why it is advisory and not an error
 ///
-/// Fragmentation is the safe direction (phase 3's binding asymmetry: stopping
+/// Fragmentation is the safe direction (the binding asymmetry: stopping
 /// too high merges concurrent sessions, stopping too low merely splits one).
 /// The remedy is one exported variable, so the right response is to say so —
 /// not to refuse the command.

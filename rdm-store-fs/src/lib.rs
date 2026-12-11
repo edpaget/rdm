@@ -37,7 +37,6 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rdm_core::error::{Error, Result};
 use rdm_core::lock::AdvisoryLock;
 use rdm_core::paths::describe_path;
 use rdm_core::session::journal::JournalKind;
@@ -45,6 +44,7 @@ use rdm_core::store::{
     Baseline, DirEntry, DirEntryKind, RelPath, StagedEntry, StagedOverlay, Store, VersionedStore,
     content_digest,
 };
+use rdm_kernel::error::{Error, Result};
 
 /// How long a flush waits for the advisory lock before proceeding unlocked.
 ///

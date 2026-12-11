@@ -86,19 +86,19 @@ impl Family {
         match self {
             Self::Session => vec![
                 Edit::Replace {
-                    file: "rdm-core/src/session/mod.rs",
+                    file: "rdm-kernel/src/session/mod.rs",
                     name: "harness check skipped (phase-10 merge bug)",
                     from: "if let Some((var, raw)) = active_harness_var(env) {",
                     to: "if let Some((var, raw)) = active_harness_var(env) && false {",
                 },
                 Edit::Replace {
-                    file: "rdm-core/src/session/mod.rs",
+                    file: "rdm-kernel/src/session/mod.rs",
                     name: "continuity advisory silenced",
                     from: "    Some(lines.join(\"\\n\"))\n",
                     to: "    let _ = lines;\n    None\n",
                 },
                 Edit::Replace {
-                    file: "rdm-core/src/session/lease.rs",
+                    file: "rdm-kernel/src/session/lease.rs",
                     name: "create-path lease sweep removed",
                     from: "    gc(paths, procs);\n    let lease = Lease {",
                     to: "    let lease = Lease {",
@@ -106,25 +106,25 @@ impl Family {
             ],
             Self::Journal => vec![
                 Edit::FnBody {
-                    file: "rdm-core/src/session/journal.rs",
+                    file: "rdm-kernel/src/session/journal.rs",
                     name: "read-modify-write truncate",
                     sig: "pub fn truncate(",
                     body: RMW_TRUNCATE,
                 },
                 Edit::Replace {
-                    file: "rdm-core/src/session/journal.rs",
+                    file: "rdm-kernel/src/session/journal.rs",
                     name: "append lock stripped",
                     from: "LockMode::Shared => file.try_lock_shared(),",
                     to: "LockMode::Shared => Ok(()),",
                 },
                 Edit::Replace {
-                    file: "rdm-core/src/session/journal.rs",
+                    file: "rdm-kernel/src/session/journal.rs",
                     name: "compaction lock stripped",
                     from: "LockMode::Exclusive => file.try_lock(),",
                     to: "LockMode::Exclusive => Ok(()),",
                 },
                 Edit::FnBody {
-                    file: "rdm-core/src/session/journal.rs",
+                    file: "rdm-kernel/src/session/journal.rs",
                     name: "unlinking discard",
                     sig: "pub fn discard_changeset(",
                     body: UNLINK_DISCARD,

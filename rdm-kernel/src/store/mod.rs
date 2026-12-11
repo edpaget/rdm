@@ -1,7 +1,8 @@
 //! Storage abstraction layer for plan repo data.
 //!
-//! This module provides a [`Store`] trait that decouples rdm-core from the
-//! filesystem, enabling in-memory backends for testing and future git backends.
+//! This module provides a [`Store`] trait that decouples document handling
+//! from the filesystem, enabling in-memory backends for testing and
+//! filesystem and git backends in their own crates.
 
 mod memory;
 mod overlay;
@@ -25,7 +26,7 @@ use crate::error::{Error, Result};
 /// # Examples
 ///
 /// ```
-/// use rdm_core::store::content_digest;
+/// use rdm_kernel::store::content_digest;
 ///
 /// assert_eq!(content_digest("a"), content_digest("a"));
 /// assert_ne!(content_digest("a"), content_digest("b"));
@@ -287,9 +288,8 @@ pub trait Store {
 /// Version-control-backed stores (such as the git store) and the in-memory
 /// test store implement this in addition to [`Store`]; a minimal,
 /// history-less backend can implement just [`Store`]. Functions that read a
-/// document as of a specific revision — [`crate::io::load_roadmap_at`],
-/// [`crate::io::load_phase_at`], [`crate::io::load_task_at`] — are bounded by
-/// `VersionedStore` rather than the base [`Store`].
+/// document as of a specific revision are bounded by `VersionedStore` rather
+/// than the base [`Store`].
 pub trait VersionedStore: Store {
     /// Returns an opaque identifier for the current committed state.
     ///

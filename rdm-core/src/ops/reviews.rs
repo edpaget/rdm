@@ -392,8 +392,8 @@ pub fn create_review(
 
     let created_commit = match store.head_sha() {
         Ok(sha) => Some(sha),
-        Err(Error::HistoryUnavailable) => None,
-        Err(e) => return Err(e),
+        Err(rdm_kernel::Error::HistoryUnavailable) => None,
+        Err(e) => return Err(e.into()),
     };
     let now = Utc::now();
     let id = next_available_review_id(store, project, || generate_review_id(now))?;
@@ -3283,22 +3283,25 @@ mod tests {
 
     struct NoPlanAccess;
     impl Store for NoPlanAccess {
-        fn read(&self, _: &crate::store::RelPath) -> Result<String> {
+        fn read(&self, _: &crate::store::RelPath) -> rdm_kernel::Result<String> {
             panic!("unexpected read")
         }
         fn exists(&self, _: &crate::store::RelPath) -> bool {
             panic!("unexpected exists")
         }
-        fn list(&self, _: &crate::store::RelPath) -> Result<Vec<crate::store::DirEntry>> {
+        fn list(
+            &self,
+            _: &crate::store::RelPath,
+        ) -> rdm_kernel::Result<Vec<crate::store::DirEntry>> {
             panic!("unexpected list")
         }
-        fn write(&mut self, _: &crate::store::RelPath, _: String) -> Result<()> {
+        fn write(&mut self, _: &crate::store::RelPath, _: String) -> rdm_kernel::Result<()> {
             panic!("unexpected write")
         }
-        fn delete(&mut self, _: &crate::store::RelPath) -> Result<()> {
+        fn delete(&mut self, _: &crate::store::RelPath) -> rdm_kernel::Result<()> {
             panic!("unexpected delete")
         }
-        fn commit(&mut self) -> Result<()> {
+        fn commit(&mut self) -> rdm_kernel::Result<()> {
             panic!("unexpected commit")
         }
         fn discard(&mut self) {
@@ -3306,13 +3309,16 @@ mod tests {
         }
     }
     impl VersionedStore for NoPlanAccess {
-        fn head_sha(&self) -> Result<String> {
+        fn head_sha(&self) -> rdm_kernel::Result<String> {
             panic!("unexpected plan Git inspection")
         }
-        fn fetch_body_at(&self, _: &crate::store::RelPath, _: &str) -> Result<String> {
+        fn fetch_body_at(&self, _: &crate::store::RelPath, _: &str) -> rdm_kernel::Result<String> {
             panic!("unexpected history")
         }
-        fn revisions_of(&self, _: &crate::store::RelPath) -> Result<Vec<crate::store::Revision>> {
+        fn revisions_of(
+            &self,
+            _: &crate::store::RelPath,
+        ) -> rdm_kernel::Result<Vec<crate::store::Revision>> {
             panic!("unexpected history")
         }
     }
