@@ -96,6 +96,27 @@ pub trait ReviewRules {
         finding: &JsValue,
         target: &str,
     ) -> Result<String, String>;
+
+    /// `refutePrompt(mode, dim, finding, context)` with a whole context
+    /// object (`target` plus any `*Command` keys), as a live review passes it.
+    ///
+    /// # Errors
+    ///
+    /// When the canonical function throws or cannot be reached.
+    fn refute_prompt_with_context(
+        &mut self,
+        mode: &str,
+        dim: &JsValue,
+        finding: &JsValue,
+        context: &JsValue,
+    ) -> Result<String, String>;
+
+    /// `VERDICT_SCHEMA`, the JSON schema a refuter is forced to satisfy.
+    ///
+    /// # Errors
+    ///
+    /// When the canonical source cannot be reached.
+    fn verdict_schema(&mut self) -> Result<JsValue, String>;
 }
 
 /// [`ReviewRules`] over the real `review.mjs`, executed by Node.
@@ -252,18 +273,37 @@ impl ReviewRules for NodeReviewRules {
     ) -> Result<String, String> {
         let mut context = super::jsjson::JsObject::new();
         context.insert("target", JsValue::String(target.to_owned()));
+        self.refute_prompt_with_context(mode, dim, finding, &JsValue::Object(context))
+    }
+
+    fn refute_prompt_with_context(
+        &mut self,
+        mode: &str,
+        dim: &JsValue,
+        finding: &JsValue,
+        context: &JsValue,
+    ) -> Result<String, String> {
         let v = self.call_json(
             "refutePrompt",
             &[
                 JsValue::String(mode.to_owned()),
                 dim.clone(),
                 finding.clone(),
-                JsValue::Object(context),
+                context.clone(),
             ],
         )?;
         v.as_str()
             .map(str::to_owned)
             .ok_or_else(|| format!("refutePrompt returned a non-string: {v}"))
+    }
+
+    fn verdict_schema(&mut self) -> Result<JsValue, String> {
+        let v = self.export("VERDICT_SCHEMA")?;
+        if v.is_object() {
+            Ok(JsValue::from_json(&v))
+        } else {
+            Err(format!("VERDICT_SCHEMA is not an object: {v}"))
+        }
     }
 }
 
@@ -324,6 +364,41 @@ mod tests {
         let ranked = [a.to_json(), a.to_json(), b.to_json()];
         assert_eq!(permutation_of(&input, &ranked), Ok(vec![1, 2, 0]));
         assert!(permutation_of(&input, &ranked[..2]).is_err());
+    }
+
+    #[test]
+    fn refute_prompt_with_a_target_only_context_equals_refute_prompt() {
+        let mut rules = NodeReviewRules::start_default().unwrap_or_else(|e| panic!("{e}"));
+        let dim = JsValue::parse(r#"{"key":"correctness"}"#).unwrap_or(JsValue::Null);
+        let finding =
+            JsValue::parse(r#"{"id":"f-1","severity":"concern","confidence":80,"what_fails":"x"}"#)
+                .unwrap_or(JsValue::Null);
+        let context = JsValue::parse(r#"{"target":"task/demo"}"#).unwrap_or(JsValue::Null);
+        for mode in ["code", "plan"] {
+            let by_target = rules
+                .refute_prompt(mode, &dim, &finding, "task/demo")
+                .unwrap_or_else(|e| panic!("{e}"));
+            let by_context = rules
+                .refute_prompt_with_context(mode, &dim, &finding, &context)
+                .unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(by_target, by_context, "{mode}");
+        }
+        let with_plan = JsValue::parse(
+            r#"{"target":"task/demo","itemCommand":"rdm task show demo","planCommand":"rdm plan show p"}"#,
+        )
+        .unwrap_or(JsValue::Null);
+        let richer = rules
+            .refute_prompt_with_context("code", &dim, &finding, &with_plan)
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert!(richer.contains("rdm plan show p"), "{richer}");
+        let schema = rules.verdict_schema().unwrap_or_else(|e| panic!("{e}"));
+        let required = schema
+            .get("required")
+            .and_then(JsValue::as_array)
+            .map(|a| a.iter().filter_map(JsValue::as_str).collect::<Vec<_>>())
+            .unwrap_or_default();
+        assert_eq!(required, ["refuted", "confidence"]);
+        let _ = rules.shutdown();
     }
 
     #[test]

@@ -15,6 +15,10 @@
 //!     `phase show <stem> --roadmap <r> --at <c> --format json` print
 //!     `documents["<ref>@<c>"]` (exit 1 when absent).
 //!
+//! - The refuter replay's preset arms: `model resolve review-verify --format
+//!   json --preset <P>` (or `--no-preset`) prints `modelResolve[<P>]`
+//!   (`modelResolve["none"]` for `--no-preset`; exit 1 when absent).
+//!
 //! Anything else is an unsupported invocation (exit 2).
 
 use std::process::ExitCode;
@@ -102,10 +106,32 @@ fn miner_read(scenario: &Value, args: &[String]) -> Option<ExitCode> {
     }
 }
 
+/// `model resolve <step> --format json (--preset P | --no-preset)`, or
+/// `None` when `args` is not one.
+fn model_resolve(scenario: &Value, args: &[String]) -> Option<ExitCode> {
+    if args.first().map(String::as_str) != Some("model")
+        || args.get(1).map(String::as_str) != Some("resolve")
+    {
+        return None;
+    }
+    let preset = if args.iter().any(|a| a == "--no-preset") {
+        "none"
+    } else {
+        flag(args, "--preset")?
+    };
+    Some(print_or_missing(
+        scenario.get("modelResolve").and_then(|m| m.get(preset)),
+        &format!("preset {preset}"),
+    ))
+}
+
 pub fn run() -> ExitCode {
     let scenario = scenario::load("rdm");
     scenario::record(&scenario, "rdm", json!({}));
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = model_resolve(&scenario, &args) {
+        return code;
+    }
     if let Some(code) = miner_read(&scenario, &args) {
         return code;
     }

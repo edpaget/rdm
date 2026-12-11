@@ -34,8 +34,9 @@ pub fn load(role: &str) -> Value {
 }
 
 /// Appends one JSON line describing this call (role, argv, cwd, the names of
-/// the environment variables it saw, plus `extra`) to the scenario's `record`
-/// file, when one is named.
+/// the environment variables it saw, the values of a few of them — the home
+/// and git-config variables, `RDM_ROOT` and `RDM_PROJECT` — plus `extra`) to
+/// the scenario's `record` file, when one is named.
 pub fn record(scenario: &Value, role: &str, extra: Value) {
     let Some(path) = scenario.get("record").and_then(Value::as_str) else {
         return;
@@ -56,6 +57,8 @@ pub fn record(scenario: &Value, role: &str, extra: Value) {
             "XDG_CONFIG_HOME": pick("XDG_CONFIG_HOME"),
             "GIT_CONFIG_GLOBAL": pick("GIT_CONFIG_GLOBAL"),
             "GIT_CONFIG_SYSTEM": pick("GIT_CONFIG_SYSTEM"),
+            "RDM_ROOT": pick("RDM_ROOT"),
+            "RDM_PROJECT": pick("RDM_PROJECT"),
         },
     });
     if let (Some(obj), Value::Object(more)) = (line.as_object_mut(), extra) {

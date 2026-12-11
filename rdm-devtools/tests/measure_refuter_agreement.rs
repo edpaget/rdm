@@ -1520,7 +1520,7 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
             claude_bin: bin,
             cwd: tmp.path().to_owned(),
             projects_root: tmp.path().join("projects"),
-            extra_args: Vec::new(),
+            ..Dispatcher::default()
         };
         (d, record, tmp)
     };
@@ -1574,7 +1574,7 @@ fn claude_dispatch_ok_fail_garbage_empty_enoent() {
         claude_bin: PathBuf::from("/nonexistent/claude"),
         cwd: std::env::temp_dir(),
         projects_root: std::env::temp_dir(),
-        extra_args: Vec::new(),
+        ..Dispatcher::default()
     };
     let fatal = missing
         .dispatch(&sonnet, &prompt)

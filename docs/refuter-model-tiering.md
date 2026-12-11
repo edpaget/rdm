@@ -169,6 +169,10 @@ A response with no boolean `refuted` is recorded as `verdict: null` and bucketed
 **`ungraded`** — never coerced to `false`, which would silently inflate the
 false-positive rate.
 
+`rdm-measure replay-refuter-corpus` generalises this harness from tiers to
+`{model, effort}` profiles, with each item's context pinned and paired,
+review-clustered scoring; see [bench/refuter-replay.md](bench/refuter-replay.md).
+
 ## Decision rule
 
 **Stated before the numbers, so it cannot be fitted to them.**

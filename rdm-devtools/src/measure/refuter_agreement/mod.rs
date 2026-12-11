@@ -27,8 +27,11 @@ pub mod corpus;
 pub mod dispatch;
 pub mod labels;
 pub mod miner;
+pub mod paired;
 pub mod precision;
 pub mod prompt;
+pub mod replay;
+pub mod replay_score;
 pub mod report;
 pub mod score;
 pub mod trials;
@@ -524,7 +527,7 @@ pub fn run(
         claude_bin: o.claude_bin.clone(),
         cwd: checkout.to_owned(),
         projects_root: crate::measure::sidecar::default_projects_root(),
-        extra_args: Vec::new(),
+        ..Dispatcher::default()
     };
     // Progress goes straight to stderr as each dispatch finishes.
     let log = |line: String| {

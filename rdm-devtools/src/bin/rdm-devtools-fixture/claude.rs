@@ -2,8 +2,9 @@
 //! call, and answers from the scenario.
 //!
 //! Scenario keys: `record` (call log path), `responses` (an array tried in
-//! order; each may carry `match` — a substring the prompt must contain — and
-//! `model` — the `--model` value), `default` (used when nothing matches).
+//! order; each may carry `match` — a substring the prompt must contain —,
+//! `model` — the `--model` value — and `effort` — the `--effort` value),
+//! `default` (used when nothing matches).
 //! A response is `{ "stdout": "...", "stderr": "...", "exit": 0, "sleepMs": 0 }`.
 
 use std::io::{Read, Write};
@@ -19,12 +20,15 @@ pub fn run() -> ExitCode {
     let _ = std::io::stdin().read_to_string(&mut prompt);
     let scenario = scenario::load("claude");
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let model = args
-        .iter()
-        .position(|a| a == "--model")
-        .and_then(|i| args.get(i + 1))
-        .cloned()
-        .unwrap_or_default();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let model = flag("--model");
+    let effort = flag("--effort");
     let sha: String = Sha256::digest(prompt.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -45,6 +49,9 @@ pub fn run() -> ExitCode {
                     && r.get("model")
                         .and_then(Value::as_str)
                         .is_none_or(|m| m == model)
+                    && r.get("effort")
+                        .and_then(Value::as_str)
+                        .is_none_or(|e| e == effort)
             })
         })
         .or_else(|| scenario.get("default"))

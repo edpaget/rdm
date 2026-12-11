@@ -62,7 +62,7 @@ use sha2::{Digest, Sha256};
 use super::checkout::{CheckoutCache, CheckoutKey, resolve_repository};
 use super::corpus::sha256;
 use super::dispatch::{
-    Dispatcher, Profile, is_legal_effort, run_pool, tool_blocks, try_parse_embedded_json, usage_of,
+    Dispatcher, Profile, is_legal_effort, run_pool, structured_payload, tokens_of,
 };
 use super::is_legal_tier;
 use crate::measure::jsjson::{JsValue, obj};
@@ -152,7 +152,7 @@ pub fn stratum_of(item: &JsValue) -> Option<String> {
 /// `sha256("{seed}\0{domain}\0{id}")` as a big-endian integer over 2^64
 /// (kept to the top 53 bits, so it is exact in an `f64` and below 1). No RNG
 /// state: it depends only on its arguments.
-fn draw(seed: u64, domain: &str, id: &str) -> f64 {
+pub(crate) fn draw(seed: u64, domain: &str, id: &str) -> f64 {
     let digest = Sha256::digest(format!("{seed}\0{domain}\0{id}").as_bytes());
     let mut bytes = [0_u8; 8];
     bytes.copy_from_slice(&digest[..8]);
@@ -341,34 +341,8 @@ fn has_answer(v: &Value) -> bool {
 /// `result` string (bare, fenced or in prose) that carries an `answer`.
 /// Anything but `"A"`/`"B"` leaves the item ungraded.
 pub fn parse_judge_result(body: &Value) -> JudgeOutcome {
-    let structured = body
-        .get("structured_output")
-        .filter(|v| has_answer(v))
-        .cloned();
-    let tool = || {
-        tool_blocks(body)
-            .into_iter()
-            .filter(|b| b.get("name").and_then(Value::as_str) == Some("StructuredOutput"))
-            .filter_map(|b| b.get("input"))
-            .rfind(|i| has_answer(i))
-            .cloned()
-    };
-    let result = || {
-        let text = body.get("result")?.as_str()?;
-        serde_json::from_str::<Value>(text)
-            .ok()
-            .filter(has_answer)
-            .or_else(|| try_parse_embedded_json(text).filter(has_answer))
-    };
-    let found = structured.or_else(tool).or_else(result);
-    let usage = usage_of(body);
-    let class = |k: &str| usage.get(k).cloned().unwrap_or(JsValue::Number(0.0));
-    let tokens = obj([
-        ("input", class("uncachedInput")),
-        ("output", class("output")),
-        ("cacheRead", class("cacheRead")),
-        ("cacheWrite", class("cacheWrite")),
-    ]);
+    let found = structured_payload(body, &has_answer);
+    let tokens = tokens_of(body);
     let cost_usd = body.get("total_cost_usd").and_then(Value::as_f64);
     let rationale = found
         .as_ref()
@@ -1421,6 +1395,7 @@ pub fn run(o: &LabelOptions, stdout: &mut dyn Write, stderr: &mut dyn Write) -> 
                 cwd,
                 projects_root: PathBuf::new(),
                 extra_args: judge_args(has_checkout),
+                ..Dispatcher::default()
             };
             let prompt = judge_prompt(item, sel.answer_order, has_checkout);
             let called = dispatcher.dispatch_json(&o.judge, &prompt);

@@ -15,6 +15,9 @@ The labels file is a local artifact, like the corpus. It carries the judge's
 rationales, which quote other projects' code and plans, so it is never
 committed. This page carries aggregates only.
 
+The next step, scoring a refuter profile against these labels, is
+[refuter-replay.md](refuter-replay.md).
+
 ## Method
 
 **Strata.** Every corpus item falls into exactly one stratum, per mode (`code`

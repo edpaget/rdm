@@ -27,6 +27,12 @@
 //!     [--judge-model M] [--judge-effort E] [--fraction STRATUM=F]... [--calibration-size N]
 //!     [--seed N] [--concurrency N] [--claude-bin PATH] [--work-dir DIR] [--dry-run]
 //! rdm-measure label-refuter-corpus --report LABELS
+//! rdm-measure replay-refuter-corpus --corpus PATH [--labels PATH] [--out PATH]
+//!     --arm MODEL:EFFORT|preset:NAME --arm MODEL:EFFORT|preset:NAME [--replicates N]
+//!     [--fraction CLASS=F]... [--below-floor F] [--seed N]
+//!     (--max-calls N | --dry-run | --report [--format markdown|json] [--bootstrap N])
+//!     [--max-consecutive-failures N] [--concurrency N] [--claude-bin PATH]
+//!     --rdm-bin PATH [--rdm-root DIR] [--review-lib PATH] [--work-dir DIR]
 //! rdm-measure mine-estimate-corpus [--root DIR] [--project P] [--with-tokens]
 //!                                   [--exclude-window FROM..TO]... [--exclusions PATH]
 //!                                   [--out PATH]
@@ -60,6 +66,13 @@
 //! dispatches one paid judge agent per judged corpus item through
 //! `claude -p`; run `--dry-run` first to see the call count, and narrow it
 //! with `--fraction` and `--calibration-size`.
+//!
+//! COST WARNING: `replay-refuter-corpus` with `--max-calls N` dispatches up
+//! to N paid refuter agents through `claude -p` (the full plan is items x 2
+//! arms x replicates); a run needs `--max-calls`, so a bare command never
+//! starts the whole corpus. Run `--dry-run` first: it prints the planned,
+//! done and pending calls and projects the pending tokens from the replay
+//! file's measured calls. `--report` dispatches nothing.
 //!
 //! COST WARNING: `estimate-eval rate` runs the `--rater-cmd` it is given
 //! once per prompt; with a `claude -p` command that is one paid call each.
@@ -98,7 +111,7 @@ use rdm_devtools::measure::estimate_history::{
 };
 use rdm_devtools::measure::refuter_agreement::dispatch::Profile;
 use rdm_devtools::measure::refuter_agreement::{
-    self, RunnerOptions, Shape, labels, miner, precision,
+    self, RunnerOptions, Shape, labels, miner, precision, replay,
 };
 use rdm_devtools::measure::refuter_severity::{
     self, INSTRUMENT, InstrumentReport, MeasureOptions, doc, render,
@@ -152,6 +165,11 @@ enum Cmd {
     /// report. COST WARNING: a run without --dry-run or --report dispatches
     /// one paid agent per judged item.
     LabelRefuterCorpus(LabelArgs),
+    /// Replay the refuter-precision corpus through the refuter at two
+    /// {model, effort} profiles with replicates, pinned to each item's
+    /// recorded context, and score the paired decisions (needs Node). COST
+    /// WARNING: a run with --max-calls N dispatches up to N paid agents.
+    ReplayRefuterCorpus(ReplayArgs),
     /// Mine every finished phase and task of a plan repo (read through
     /// rdm-core) into the estimator-history corpus: pre-dispatch body,
     /// recorded difficulty and outcome. No model call.
@@ -228,6 +246,81 @@ struct LabelArgs {
     /// Print the Markdown report of this labels file; dispatch nothing.
     #[arg(long, value_name = "LABELS", value_parser = flag_value, conflicts_with_all = ["corpus", "dry_run"])]
     report: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ReplayArgs {
+    /// The schema-2 refuter-precision corpus.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    corpus: String,
+    /// The labels file (default: the corpus path with `.jsonl` replaced by
+    /// `.labels.jsonl`, when it exists).
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    labels: Option<String>,
+    /// The replay file, appended to and resumed (default: the corpus path
+    /// with `.jsonl` replaced by `.replay.jsonl`). Local only; never commit
+    /// it.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    out: Option<String>,
+    /// An arm: MODEL:EFFORT (a tier alias or claude-* id, and
+    /// low|medium|high|xhigh|max), or preset:NAME resolved through
+    /// `rdm model resolve review-verify` (preset:none for no preset). Give
+    /// exactly two; the first is the baseline A.
+    #[arg(long = "arm", value_name = "MODEL:EFFORT|preset:NAME", value_parser = flag_value)]
+    arm: Vec<String>,
+    /// Replicates per item and arm (at least 3).
+    #[arg(long, value_name = "N", value_parser = args::safe_non_negative_int, default_value = "3")]
+    replicates: u64,
+    /// A class's replay fraction, MODE:CLASS=F with MODE code|plan and CLASS
+    /// addressed|refuted|survived|wont-fix|unlabelled (default 1); repeatable.
+    #[arg(long, value_name = "CLASS=F", value_parser = flag_value)]
+    fraction: Vec<String>,
+    /// Multiplies the fraction of an item below the finder-confidence floor.
+    #[arg(long, value_name = "F", default_value = "1")]
+    below_floor: f64,
+    /// The seed of every selection, order and bootstrap draw.
+    #[arg(long, value_name = "N", value_parser = args::safe_non_negative_int, default_value = "0")]
+    seed: u64,
+    /// The most paid calls this invocation may dispatch (required for a run).
+    #[arg(long, value_name = "N", value_parser = positive_int, conflicts_with_all = ["dry_run", "report"])]
+    max_calls: Option<u64>,
+    /// Print the planned, done and pending calls; dispatch nothing.
+    #[arg(long, conflicts_with = "report")]
+    dry_run: bool,
+    /// Print the report of the replay file; dispatch nothing.
+    #[arg(long)]
+    report: bool,
+    /// The report format.
+    #[arg(long, value_enum, default_value = "markdown")]
+    format: MarkdownOrJson,
+    /// Cluster-bootstrap resamples for the report.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "2000")]
+    bootstrap: u64,
+    /// Stop starting calls after this many failed calls in a row (exit 3).
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "8")]
+    max_consecutive_failures: u64,
+    /// Calls in flight at once.
+    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "4")]
+    concurrency: u64,
+    /// The `claude` executable to dispatch through.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, default_value = "claude")]
+    claude_bin: String,
+    /// The rdm build every pinned `show` and `review show` runs through.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    rdm_bin: String,
+    /// The plan repo (default: $RDM_ROOT).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    rdm_root: Option<String>,
+    /// Canonical review.mjs the prompt, schema and floor come from.
+    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    review_lib: Option<String>,
+    /// Review host deadline in seconds.
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    host_timeout_secs: Option<u64>,
+    /// Where clones and source reports live (default: the replay file's
+    /// path with `.jsonl` replaced by `.work`).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    work_dir: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -1114,6 +1207,58 @@ fn label_cmd(a: &LabelArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
+#[allow(clippy::cast_possible_truncation)]
+fn replay_cmd(a: &ReplayArgs) -> Result<ExitCode, String> {
+    let action = if a.report {
+        Some(replay::Action::Report {
+            json: a.format == MarkdownOrJson::Json,
+            bootstrap: a.bootstrap as usize,
+        })
+    } else if a.dry_run {
+        Some(replay::Action::DryRun)
+    } else {
+        a.max_calls.map(|n| replay::Action::Run {
+            max_calls: n as usize,
+        })
+    };
+    let options = replay::ReplayOptions {
+        corpus: PathBuf::from(&a.corpus),
+        labels: a.labels.as_ref().map(PathBuf::from),
+        out: a.out.as_ref().map(PathBuf::from),
+        arms: a.arm.clone(),
+        replicates: a.replicates as usize,
+        fractions: a.fraction.clone(),
+        below_floor: a.below_floor,
+        seed: a.seed,
+        action,
+        max_consecutive_failures: a.max_consecutive_failures as usize,
+        concurrency: a.concurrency as usize,
+        claude_bin: PathBuf::from(&a.claude_bin),
+        rdm_bin: PathBuf::from(&a.rdm_bin),
+        rdm_root: a.rdm_root.as_ref().map(PathBuf::from),
+        work_dir: a.work_dir.as_ref().map(PathBuf::from),
+    };
+    replay::validate(&options)?;
+    let lib = a
+        .review_lib
+        .as_ref()
+        .map_or_else(default_review_lib, PathBuf::from);
+    let timeout = a
+        .host_timeout_secs
+        .map_or(DEFAULT_HOST_TIMEOUT, Duration::from_secs);
+    let mut rules = NodeReviewRules::start(&lib, timeout)?;
+    let code = replay::run(
+        &options,
+        &mut rules,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    );
+    // The host is only used before the first dispatch; its deadline may have
+    // passed during a long run.
+    let _ = rules.shutdown();
+    Ok(ExitCode::from(code?))
+}
+
 fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
     let root = match &a.root {
         Some(r) => PathBuf::from(r),
@@ -1332,6 +1477,7 @@ fn main() -> ExitCode {
         Cmd::ArchiveTranscripts(a) => archive_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::RefuterAgreement(a) => agreement_cmd(a),
         Cmd::LabelRefuterCorpus(a) => label_cmd(a),
+        Cmd::ReplayRefuterCorpus(a) => replay_cmd(a),
         Cmd::MineEstimateCorpus(a) => mine_estimate_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::EstimateEval(a) => estimate_eval_cmd(a).map(|()| ExitCode::SUCCESS),
         Cmd::Scbench(a) => scbench_cmd(a),

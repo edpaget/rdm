@@ -142,6 +142,138 @@ pub(crate) fn tool_blocks(body: &Value) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
+/// The answer object of a `claude -p --output-format json` body run under
+/// `--json-schema`: the first of the body's `structured_output`, the LAST
+/// `StructuredOutput` `tool_use` input, and the `result` string (bare,
+/// fenced or in prose) that `accept` admits.
+pub(crate) fn structured_payload(body: &Value, accept: &dyn Fn(&Value) -> bool) -> Option<Value> {
+    let structured = body.get("structured_output").filter(|v| accept(v)).cloned();
+    let tool = || {
+        tool_blocks(body)
+            .into_iter()
+            .filter(|b| b.get("name").and_then(Value::as_str) == Some("StructuredOutput"))
+            .filter_map(|b| b.get("input"))
+            .rfind(|i| accept(i))
+            .cloned()
+    };
+    let result = || {
+        let text = body.get("result")?.as_str()?;
+        serde_json::from_str::<Value>(text)
+            .ok()
+            .filter(|v| accept(v))
+            .or_else(|| try_parse_embedded_json(text).filter(|v| accept(v)))
+    };
+    structured.or_else(tool).or_else(result)
+}
+
+/// `{input, output, cacheRead, cacheWrite}` from a body's `usage` (0 when
+/// absent).
+pub(crate) fn tokens_of(body: &Value) -> JsValue {
+    let usage = usage_of(body);
+    let class = |k: &str| usage.get(k).cloned().unwrap_or(JsValue::Number(0.0));
+    obj([
+        ("input", class("uncachedInput")),
+        ("output", class("output")),
+        ("cacheRead", class("cacheRead")),
+        ("cacheWrite", class("cacheWrite")),
+    ])
+}
+
+/// A refuter's decision: the production validity rule (`review.mjs`'s
+/// "invalid refuter verdict") requires a boolean `refuted` and a numeric
+/// `confidence`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RefuterDecision {
+    /// Whether the finding was refuted.
+    pub refuted: bool,
+    /// `inScope`, kept only when it is a boolean.
+    pub in_scope: Option<bool>,
+    /// The refuter's confidence.
+    pub confidence: f64,
+}
+
+/// One replayed refuter call, parsed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefuterOutcome {
+    /// The decision, or `None` when the body held no valid verdict.
+    pub decision: Option<RefuterDecision>,
+    /// The refuter's rationale, when given.
+    pub rationale: Option<String>,
+    /// `{input, output, cacheRead, cacheWrite}`.
+    pub tokens: JsValue,
+    /// The body's `total_cost_usd`.
+    pub cost_usd: Option<f64>,
+    /// How many tool uses the CLI denied (`permission_denials`).
+    pub permission_denials: usize,
+    /// The body's `num_turns`.
+    pub num_turns: Option<f64>,
+    /// The body's `duration_ms`.
+    pub duration_ms: Option<f64>,
+    /// Why there is no decision.
+    pub error: Option<String>,
+}
+
+/// Parses a replayed refuter's body. The verdict object is
+/// [`structured_payload`]'s first object carrying `refuted`; anything but a
+/// boolean `refuted` with a numeric `confidence` is no decision plus an
+/// error, never coerced.
+pub fn parse_refuter_result(body: &Value) -> RefuterOutcome {
+    let found = structured_payload(body, &|v| v.get("refuted").is_some());
+    let rationale = found
+        .as_ref()
+        .and_then(|f| f.get("rationale"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let (decision, error) = match &found {
+        None => (
+            None,
+            Some("no verdict with `refuted` in the response".to_owned()),
+        ),
+        Some(f) => match (
+            f.get("refuted").and_then(Value::as_bool),
+            f.get("confidence").and_then(Value::as_f64),
+        ) {
+            (Some(refuted), Some(confidence)) => (
+                Some(RefuterDecision {
+                    refuted,
+                    in_scope: f.get("inScope").and_then(Value::as_bool),
+                    confidence,
+                }),
+                None,
+            ),
+            (None, _) => (
+                None,
+                Some(format!(
+                    "`refuted` is {}, not a boolean",
+                    f.get("refuted")
+                        .map_or_else(|| "absent".to_owned(), Value::to_string)
+                )),
+            ),
+            (Some(_), None) => (
+                None,
+                Some(format!(
+                    "`confidence` is {}, not a number",
+                    f.get("confidence")
+                        .map_or_else(|| "absent".to_owned(), Value::to_string)
+                )),
+            ),
+        },
+    };
+    RefuterOutcome {
+        decision,
+        rationale,
+        tokens: tokens_of(body),
+        cost_usd: body.get("total_cost_usd").and_then(Value::as_f64),
+        permission_denials: body
+            .get("permission_denials")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len),
+        num_turns: body.get("num_turns").and_then(Value::as_f64),
+        duration_ms: body.get("duration_ms").and_then(Value::as_f64),
+        error,
+    }
+}
+
 /// One per-finding dispatch outcome.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
@@ -294,7 +426,8 @@ pub struct Profile {
     pub effort: Option<String>,
 }
 
-/// How to reach `claude`.
+/// How to reach `claude`. Build it with struct-update syntax over
+/// [`Dispatcher::default`] so a new field never breaks a call site.
 #[derive(Debug, Clone)]
 pub struct Dispatcher {
     /// The executable (default `claude` on `PATH`).
@@ -307,6 +440,25 @@ pub struct Dispatcher {
     /// Caller-supplied flags appended after the model, output format and
     /// effort (empty for the refuter replay).
     pub extra_args: Vec<String>,
+    /// Variables set on the child, after [`Self::env_remove`].
+    pub env: Vec<(String, String)>,
+    /// Variables removed from the child's inherited environment.
+    pub env_remove: Vec<String>,
+}
+
+impl Default for Dispatcher {
+    /// `claude` on `PATH`, run in the current directory, with no extra flags
+    /// and the inherited environment unchanged.
+    fn default() -> Self {
+        Self {
+            claude_bin: PathBuf::from("claude"),
+            cwd: PathBuf::from("."),
+            projects_root: PathBuf::new(),
+            extra_args: Vec::new(),
+            env: Vec::new(),
+            env_remove: Vec::new(),
+        }
+    }
 }
 
 struct Raw {
@@ -332,7 +484,14 @@ impl Dispatcher {
     }
 
     fn run(&self, profile: &Profile, prompt: &str) -> Result<Result<Raw, String>, String> {
-        let spawned = Command::new(&self.claude_bin)
+        let mut cmd = Command::new(&self.claude_bin);
+        for k in &self.env_remove {
+            cmd.env_remove(k);
+        }
+        for (k, v) in &self.env {
+            cmd.env(k, v);
+        }
+        let spawned = cmd
             .args(self.argv(profile))
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
@@ -625,6 +784,76 @@ mod tests {
     }
 
     #[test]
+    fn parse_refuter_result_reads_structured_output_tool_use_and_result_and_never_coerces() {
+        let usage = json!({"input_tokens": 3, "output_tokens": 4, "cache_read_input_tokens": 5, "cache_creation_input_tokens": 6});
+        let structured = parse_refuter_result(&json!({
+            "structured_output": {"refuted": true, "confidence": 85, "inScope": false, "rationale": "r1"},
+            "result": "{\"refuted\": false, \"confidence\": 10}",
+            "usage": usage, "total_cost_usd": 0.5, "num_turns": 7, "duration_ms": 1200,
+            "permission_denials": [{"tool_name": "Bash"}, {"tool_name": "Edit"}]
+        }));
+        assert_eq!(
+            structured.decision,
+            Some(RefuterDecision {
+                refuted: true,
+                in_scope: Some(false),
+                confidence: 85.0
+            }),
+            "structured_output wins"
+        );
+        assert_eq!(structured.rationale.as_deref(), Some("r1"));
+        assert_eq!(
+            structured.tokens.stringify(),
+            r#"{"input":3,"output":4,"cacheRead":5,"cacheWrite":6}"#
+        );
+        assert_eq!(structured.cost_usd, Some(0.5));
+        assert_eq!(structured.permission_denials, 2);
+        assert_eq!(structured.num_turns, Some(7.0));
+        assert_eq!(structured.duration_ms, Some(1200.0));
+        assert_eq!(structured.error, None);
+        let tool = parse_refuter_result(&json!({"messages": [
+            {"message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": {"refuted": true, "confidence": 1}}]}},
+            {"message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": {"refuted": false, "confidence": 60, "inScope": "no"}}]}}
+        ]}));
+        assert_eq!(
+            tool.decision,
+            Some(RefuterDecision {
+                refuted: false,
+                in_scope: None,
+                confidence: 60.0
+            }),
+            "the last StructuredOutput wins and a non-boolean inScope is null"
+        );
+        let prose = parse_refuter_result(
+            &json!({"result": "Verdict:\n```json\n{\"refuted\": true, \"confidence\": 70}\n```"}),
+        );
+        assert_eq!(prose.decision.map(|d| d.refuted), Some(true));
+        let non_bool = parse_refuter_result(
+            &json!({"structured_output": {"refuted": "yes", "confidence": 90}}),
+        );
+        assert_eq!(non_bool.decision, None, "never coerced");
+        assert!(
+            non_bool
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("not a boolean"))
+        );
+        let no_conf = parse_refuter_result(&json!({"structured_output": {"refuted": false}}));
+        assert_eq!(no_conf.decision, None, "confidence is required");
+        assert!(
+            no_conf
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("`confidence` is absent"))
+        );
+        let nothing = parse_refuter_result(&json!({"result": "I think it is fine."}));
+        assert_eq!(nothing.decision, None);
+        assert!(nothing.error.is_some());
+        assert_eq!(nothing.permission_denials, 0);
+        assert_eq!(nothing.num_turns, None);
+    }
+
+    #[test]
     fn slug_and_tool_recount() {
         assert_eq!(
             project_slug_for("/Users/me/Projects/rdm"),
@@ -646,10 +875,8 @@ mod tests {
     #[test]
     fn argv_adds_effort_and_extra_args_only_when_given() {
         let plain = Dispatcher {
-            claude_bin: PathBuf::from("claude"),
-            cwd: PathBuf::from("."),
             projects_root: PathBuf::from("."),
-            extra_args: Vec::new(),
+            ..Dispatcher::default()
         };
         let bare = Profile {
             model: "opus".to_owned(),
