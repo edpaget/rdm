@@ -1359,3 +1359,104 @@ fn plan_references_are_stored_and_refused_as_before() {
         serde_json::json!([])
     );
 }
+
+#[test]
+fn review_and_run_references_are_refused_as_plan_and_review_links() {
+    let dir = init_repo();
+    let run = |args: &[&str]| {
+        let mut cmd = rdm();
+        cmd.arg("--root")
+            .arg(dir.path())
+            .args(args)
+            .args(["--project", "fbm"]);
+        cmd
+    };
+    let stderr_of = |args: &[&str]| {
+        let out = run(args)
+            .assert()
+            .failure()
+            .code(1)
+            .get_output()
+            .stderr
+            .clone();
+        String::from_utf8(out).unwrap()
+    };
+    let review_id = "2026-12-11-1200-abcd";
+    let review_ref = format!("rdm:review/{review_id}");
+    let run_ref = format!("rdm:run/{review_id}");
+
+    // `plan create` reads its references with the command-line grammar, which
+    // has no review or run kind, so neither can be written into a plan.
+    let invalid_ref = |flag: &str, raw: &str| {
+        format!(
+            "error: --{flag} '{raw}' is not a valid item reference (invalid item reference: '{raw}' (expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<sha>)) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>\n"
+        )
+    };
+    for raw in [&review_ref, &run_ref] {
+        let base = [
+            "plan",
+            "create",
+            "p",
+            "--title",
+            "P",
+            "--body",
+            "x",
+            "--no-edit",
+        ];
+        let mut args = base.to_vec();
+        args.extend(["--implements", raw.as_str()]);
+        assert_eq!(stderr_of(&args), invalid_ref("implements", raw), "{raw}");
+        let mut args = base.to_vec();
+        args.extend([
+            "--implements",
+            "task/fix-login",
+            "--supersedes",
+            raw.as_str(),
+        ]);
+        assert_eq!(stderr_of(&args), invalid_ref("supersedes", raw), "{raw}");
+    }
+
+    // A hand-edited file on disk that names one is refused when it is loaded.
+    let refused = |context: &str, path: &str, line: u64, raw: &str, kind: &str| {
+        format!(
+            "error: {context}: failed to parse frontmatter in {path}: '{raw}' is a {kind} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug> at line {line}, column 13\n"
+        )
+    };
+    let plans = dir.path().join("projects/fbm/plans");
+    fs::create_dir_all(&plans).unwrap();
+    let plan_path = "projects/fbm/plans/p.md";
+    let plan = |implements: &str, supersedes: &str| {
+        format!(
+            "---\nproject: fbm\nplan: p\ntitle: P\nimplements: {implements}\nsupersedes: {supersedes}\nstatus: draft\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\nPlan.\n"
+        )
+    };
+    let reviews = dir.path().join("projects/fbm/reviews");
+    fs::create_dir_all(&reviews).unwrap();
+    let review_path = format!("projects/fbm/reviews/{review_id}.md");
+    let review = |implements: &str, document: &str| {
+        format!(
+            "---\nid: {review_id}\nauthor: tester\ntarget:\n  kind: change\n  head: {head}\nstate: draft\ncreated: 2026-12-11T12:00:00Z\nimplements: {implements}\ncomments:\n- id: 1\n  status: open\n  anchor_state: whole-document\n  document: {document}\n  body: About the plan.\n---\n\nSummary.\n",
+            head = "a".repeat(40)
+        )
+    };
+    for (raw, kind) in [(&review_ref, "review"), (&run_ref, "run")] {
+        for (text, line) in [(plan(raw, "plan/q"), 5), (plan("task/fix-login", raw), 6)] {
+            fs::write(dir.path().join(plan_path), text).unwrap();
+            assert_eq!(
+                stderr_of(&["plan", "show", "p"]),
+                refused("failed to load plan", plan_path, line, raw, kind),
+                "{raw}"
+            );
+        }
+        fs::remove_file(dir.path().join(plan_path)).unwrap();
+        for (text, line) in [(review(raw, "plan/q"), 9), (review("plan/q", raw), 14)] {
+            fs::write(dir.path().join(&review_path), text).unwrap();
+            assert_eq!(
+                stderr_of(&["review", "show", review_id]),
+                refused("failed to load review", &review_path, line, raw, kind),
+                "{raw}"
+            );
+        }
+        fs::remove_file(dir.path().join(&review_path)).unwrap();
+    }
+}

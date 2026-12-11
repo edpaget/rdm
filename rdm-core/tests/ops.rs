@@ -9449,3 +9449,49 @@ fn review_and_plan_reference_frontmatter_renders_back_byte_for_byte() {
         assert_eq!(doc.render().unwrap(), canonical);
     }
 }
+
+#[test]
+fn review_and_run_references_are_refused_in_plan_and_review_frontmatter() {
+    let head = "a".repeat(40);
+    let plan = |implements: &str, supersedes: &str| {
+        format!(
+            "---\nproject: demo\nplan: p2\ntitle: P2\nimplements: {implements}\nsupersedes: {supersedes}\nstatus: draft\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\nPlan.\n"
+        )
+    };
+    let review = |implements: &str, document: &str| {
+        format!(
+            "---\nid: 2026-12-11-1200-abcd\nauthor: tester\ntarget:\n  kind: change\n  head: {head}\nstate: draft\ncreated: 2026-12-11T12:00:00Z\nimplements: {implements}\ncomments:\n- id: 1\n  status: open\n  anchor_state: whole-document\n  document: {document}\n  body: About the plan.\n---\n\nSummary.\n"
+        )
+    };
+    let refused = |raw: &str, kind: &str| {
+        format!(
+            "'{raw}' is a {kind} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
+        )
+    };
+    let problem = |err: Error| match err {
+        Error::FrontmatterParse(e) => e.problem().to_string(),
+        other => panic!("expected a frontmatter parse error, got {other:?}"),
+    };
+    for (raw, kind) in [
+        ("rdm:review/2026-12-11-1200-abcd", "review"),
+        ("review/2026-12-11-1200-abcd", "review"),
+        ("rdm:run/2026-12-11-1200-abcd", "run"),
+        ("run/2026-12-11-1200-abcd", "run"),
+    ] {
+        let expected = refused(raw, kind);
+        for (field, text) in [
+            ("plan implements", plan(raw, "plan/p")),
+            ("plan supersedes", plan("task/t", raw)),
+        ] {
+            let err = Document::<Plan>::parse(&text).unwrap_err();
+            assert_eq!(problem(err), expected, "{field}: {raw}");
+        }
+        for (field, text) in [
+            ("review implements", review(raw, "plan/p")),
+            ("comment document", review("plan/p", raw)),
+        ] {
+            let err = Document::<Review>::parse(&text).unwrap_err();
+            assert_eq!(problem(err), expected, "{field}: {raw}");
+        }
+    }
+}

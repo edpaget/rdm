@@ -170,8 +170,8 @@ impl ItemRef {
     }
 
     /// Converts to the kind-prefixed core reference type
-    /// (`rdm_core::item_ref::ItemRef`, an alias for `rdm_core::model::ReviewTarget`)
-    /// that core policy functions such as
+    /// (`rdm_core::item_ref::ItemRef`, which a review target wraps as
+    /// `rdm_core::model::ReviewTarget::Item`) that core policy functions such as
     /// [`rdm_core::worktree::review_worktree_item`] operate on.
     ///
     /// This is the one conversion between the two "item reference" grammars
