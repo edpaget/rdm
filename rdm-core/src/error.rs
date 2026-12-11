@@ -1771,6 +1771,7 @@ impl From<rdm_kernel::Error> for Error {
             K::ChangesetDeletePathRecreated { item, path } => {
                 Error::ChangesetDeletePathRecreated { item, path }
             }
+            K::InvalidRevisionInput(value) => Error::InvalidChangeRevisionInput(value),
             K::FrontmatterParse(e) => Error::FrontmatterParse(e),
             K::FrontmatterMissing => Error::FrontmatterMissing,
             K::InvalidTag(tag) => Error::InvalidTag(tag),
@@ -1903,6 +1904,9 @@ mod tests {
                 K::FrontmatterParse(FrontmatterError::new("bad", None)),
                 |e| matches!(e, Error::FrontmatterParse(_)),
             ),
+            (K::InvalidRevisionInput("--output=x".to_string()), |e| {
+                matches!(e, Error::InvalidChangeRevisionInput(_))
+            }),
             (K::FrontmatterMissing, |e| {
                 matches!(e, Error::FrontmatterMissing)
             }),

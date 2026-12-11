@@ -96,7 +96,7 @@ impl SourceEntry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::source::{SourceEntry, SourceObjectKind, SourceObjectLookup};
+    /// use rdm_kernel::source::{SourceEntry, SourceObjectKind, SourceObjectLookup};
     ///
     /// assert_eq!(
     ///     SourceEntry::Blob(b"text".to_vec()).lookup(),
@@ -139,7 +139,7 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidChangeRevisionInput`]
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`]
     /// for option-shaped input, before any subprocess.
     fn rev_parse(&self, rev: &str) -> Result<Option<String>>;
 
@@ -160,13 +160,13 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all, or
-    /// [`crate::error::Error::InvalidChangeRevisionInput`] for option-shaped
+    /// [`crate::error::Error::InvalidRevisionInput`] for option-shaped
     /// input, before any subprocess.
     ///
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::source::{MemorySourceRepo, SourceEntry, SourceRepo};
+    /// use rdm_kernel::source::{MemorySourceRepo, SourceEntry, SourceRepo};
     ///
     /// let sha = "a".repeat(40);
     /// let repo = MemorySourceRepo::new()
@@ -189,7 +189,7 @@ pub trait SourceRepo {
     /// # Errors
     ///
     /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`crate::error::Error::InvalidChangeRevisionInput`]
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`]
     /// for option-shaped input, before any subprocess.
     fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>>;
 
@@ -233,7 +233,7 @@ pub enum Presence {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::source::{MemorySourceRepo, Presence, SourceObjectKind, path_presence};
+/// use rdm_kernel::source::{MemorySourceRepo, Presence, SourceObjectKind, path_presence};
 ///
 /// let sha = "a".repeat(40);
 /// let repo = MemorySourceRepo::new()
@@ -264,7 +264,7 @@ pub fn path_presence(source: &impl SourceRepo, rev: &str, path: &str) -> Presenc
 /// # Examples
 ///
 /// ```
-/// use rdm_core::source::{MemorySourceRepo, Presence, commit_presence};
+/// use rdm_kernel::source::{MemorySourceRepo, Presence, commit_presence};
 ///
 /// let sha = "a".repeat(40);
 /// let repo = MemorySourceRepo::new()
@@ -297,14 +297,9 @@ pub struct MemorySourceRepo {
     files: HashMap<(String, String), Vec<u8>>,
     /// `(base, head, path)` → unified diff.
     diffs: HashMap<(String, String, String), String>,
-    /// `(a, b)` → merge base, in both orders as seeded.
-    merge_bases: HashMap<(String, String), String>,
     /// What [`SourceRepo::rev_parse`] answers for `HEAD` without an explicit
     /// seed.
     head: Option<String>,
-    /// What [`ChangeSource::current_branch`](crate::change::ChangeSource::current_branch)
-    /// returns.
-    branch: Option<String>,
     /// `(rev, path)` → explicitly seeded object kind, for
     /// [`SourceRepo::read_at`].
     object_kinds: HashMap<(String, String), SourceObjectKind>,
@@ -365,16 +360,6 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Seeds the merge base of `a` and `b` (symmetrically).
-    #[must_use]
-    pub fn with_merge_base(mut self, a: &str, b: &str, base: &str) -> Self {
-        self.merge_bases
-            .insert((a.to_string(), b.to_string()), base.to_string());
-        self.merge_bases
-            .insert((b.to_string(), a.to_string()), base.to_string());
-        self
-    }
-
     /// Seeds what [`SourceRepo::rev_parse`] answers for `HEAD`, unless an
     /// explicit [`Self::with_rev`]`("HEAD", …)` seed says otherwise.
     ///
@@ -385,21 +370,12 @@ impl MemorySourceRepo {
         self
     }
 
-    /// Seeds what [`ChangeSource::current_branch`](crate::change::ChangeSource::current_branch)
-    /// reports.
-    #[must_use]
-    pub fn with_branch(mut self, branch: &str) -> Self {
-        self.branch = Some(branch.to_string());
-        self
-    }
-
     /// Makes [`SourceRepo::rev_parse`] return [`Err`] for `rev`, rather
     /// than the benign `Ok(None)` miss every other seed produces.
     ///
     /// Every `MemorySourceRepo` method is otherwise infallible, which makes
     /// the *genuine tool failure* arm of the [`SourceRepo`] contract —
-    /// distinct from a miss, and the arm
-    /// [`crate::change::resolve_drift_tip`] must propagate rather than
+    /// distinct from a miss, and the arm a caller must propagate rather than
     /// swallow — untestable without spawning real git. This is the seam.
     #[must_use]
     pub fn with_failing_rev_parse(mut self, rev: &str) -> Self {
@@ -467,18 +443,6 @@ impl MemorySourceRepo {
 }
 
 impl MemorySourceRepo {
-    /// The merge base [`Self::with_merge_base`] seeded for `a` and `b`.
-    pub(crate) fn merge_base_seed(&self, a: &str, b: &str) -> Option<String> {
-        self.merge_bases
-            .get(&(a.to_string(), b.to_string()))
-            .cloned()
-    }
-
-    /// The branch [`Self::with_branch`] seeded.
-    pub(crate) fn branch_seed(&self) -> Option<String> {
-        self.branch.clone()
-    }
-
     /// What the `HEAD` seed answers: [`Self::with_failing_head`]'s failure,
     /// else [`Self::with_head`]'s SHA.
     fn head_seed(&self) -> Result<Option<String>> {
@@ -494,8 +458,8 @@ impl MemorySourceRepo {
     /// an explicit kind, a seeded file, or else which miss occurred.
     fn object_lookup(&self, rev: &str, path: &str) -> SourceObjectLookup {
         // An explicitly missing rev answers before anything else, so a test
-        // can hold a fully-seeded review and still express "this checkout
-        // does not contain the reviewed commit".
+        // can seed content at a revision and still express "this checkout
+        // does not contain that commit".
         if self.missing_revs.contains(rev) {
             return SourceObjectLookup::RevMissing;
         }
@@ -733,6 +697,9 @@ mod tests {
             .with_object_kind("main", "src", SourceObjectKind::Tree)
             .with_object_kind("main", "vendor/lib", SourceObjectKind::Gitlink);
         let default_rev = "main";
+        // `rdm:src/…` and `rdm:src@…` name no kind, so a registry with none
+        // parses them.
+        let registry = crate::kind::KindRegistry::new();
         for (uri, presence) in [
             ("rdm:src/src/lib.rs", Presence::Present),
             ("rdm:src/src/lib.rs@topic#L1", Presence::Present),
@@ -748,7 +715,7 @@ mod tests {
             (&format!("rdm:src@{topic}"), Presence::Present),
             ("rdm:src@deadbeefdeadbeefdeadbeef", Presence::Missing),
         ] {
-            let answer = match crate::link::parse(uri).unwrap() {
+            let answer = match crate::link::parse_in(&registry, uri).unwrap() {
                 crate::link::Link::Code { path, rev, .. } => {
                     path_presence(&repo, rev.as_deref().unwrap_or(default_rev), &path)
                 }

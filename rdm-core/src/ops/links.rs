@@ -1057,8 +1057,8 @@ fn path_annotations(
                 None => {
                     let resolved = match source.rev_parse(effective) {
                         Ok(resolved) => resolved,
-                        Err(Error::InvalidChangeRevisionInput(_)) => None,
-                        Err(e) => return Err(e),
+                        Err(rdm_kernel::Error::InvalidRevisionInput(_)) => None,
+                        Err(e) => return Err(e.into()),
                     };
                     resolved_revs.insert(effective.clone(), resolved.clone());
                     resolved
@@ -5174,19 +5174,24 @@ Summary.
     struct RejectsOptionShaped(MemorySourceRepo);
 
     impl SourceRepo for RejectsOptionShaped {
-        fn rev_parse(&self, rev: &str) -> Result<Option<String>> {
+        fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
             if rev.starts_with('-') {
-                return Err(Error::InvalidChangeRevisionInput(rev.to_string()));
+                return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
             }
             self.0.rev_parse(rev)
         }
-        fn read_at(&self, rev: &str, path: &str) -> Result<crate::source::SourceEntry> {
+        fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<crate::source::SourceEntry> {
             if rev.starts_with('-') {
-                return Err(Error::InvalidChangeRevisionInput(rev.to_string()));
+                return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
             }
             self.0.read_at(rev, path)
         }
-        fn unified_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
+        fn unified_diff(
+            &self,
+            base: &str,
+            head: &str,
+            path: &str,
+        ) -> rdm_kernel::Result<Option<String>> {
             self.0.unified_diff(base, head, path)
         }
     }

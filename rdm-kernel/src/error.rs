@@ -165,9 +165,10 @@ impl std::error::Error for ViewError {
     }
 }
 
-/// Errors the kernel raises, and that a store backend raises through the
-/// kernel's [`Store`](crate::store::Store) and
-/// [`VersionedStore`](crate::store::VersionedStore) traits.
+/// Errors the kernel raises, and that a backend raises through the kernel's
+/// [`Store`](crate::store::Store),
+/// [`VersionedStore`](crate::store::VersionedStore) and
+/// [`SourceRepo`](crate::source::SourceRepo) traits.
 #[derive(Debug)]
 pub enum Error {
     /// An I/O error occurred.
@@ -251,6 +252,9 @@ pub enum Error {
     /// A kind's view check refused a stored document. The payload is the
     /// check's own error, and the message is its message.
     ViewRefused(ViewError),
+    /// A source revision operand starts with a dash and could be taken for a
+    /// command-line option by the tool that reads the source repository.
+    InvalidRevisionInput(String),
 }
 
 impl std::fmt::Display for Error {
@@ -314,6 +318,10 @@ impl std::fmt::Display for Error {
                 write!(f, "invalid tag '{tag}': a tag cannot be empty")
             }
             Error::ViewRefused(e) => e.fmt(f),
+            Error::InvalidRevisionInput(value) => write!(
+                f,
+                "invalid change revision {value:?}: a revision must not start with '-'"
+            ),
         }
     }
 }

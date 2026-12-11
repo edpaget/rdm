@@ -1,5 +1,6 @@
-//! [`GitSourceRepo`]: the git-backed implementation of rdm-core's read-only
-//! [`SourceRepo`] port, and of its change-review extension [`ChangeSource`].
+//! [`GitSourceRepo`]: the git-backed implementation of the kernel's
+//! read-only [`SourceRepo`] port, and of rdm-core's change-review extension
+//! [`ChangeSource`].
 //!
 //! Every method here spawns `git` with a **read-only** subcommand —
 //! `rev-parse`, `merge-base`, `ls-tree`, `show`, or `diff` — but that list is only the
@@ -10,8 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use rdm_core::change::ChangeSource;
-use rdm_core::error::{Error, Result};
 use rdm_core::source::{SourceEntry, SourceObjectKind, SourceRepo};
+use rdm_kernel::error::{Error, Result};
 
 use crate::run_git_at;
 
@@ -260,7 +261,7 @@ fn single_line(bytes: Vec<u8>) -> Option<String> {
 // Reject before any subprocess, including before resolving the other operand.
 fn validate_revision_input(rev: &str) -> Result<()> {
     if rev.starts_with('-') {
-        return Err(Error::InvalidChangeRevisionInput(rev.to_string()));
+        return Err(Error::InvalidRevisionInput(rev.to_string()));
     }
     Ok(())
 }
@@ -327,13 +328,13 @@ impl SourceRepo for GitSourceRepo {
 }
 
 impl ChangeSource for GitSourceRepo {
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+    fn merge_base(&self, a: &str, b: &str) -> rdm_core::error::Result<Option<String>> {
         validate_revision_input(a)?;
         validate_revision_input(b)?;
         Ok(run_ok(&self.root, &merge_base_argv(a, b))?.and_then(single_line))
     }
 
-    fn current_branch(&self) -> Result<Option<String>> {
+    fn current_branch(&self) -> rdm_core::error::Result<Option<String>> {
         Ok(crate::current_branch_at(&self.root)?)
     }
 }
@@ -934,12 +935,14 @@ mod tests {
             }
             let attack = format!("--output={}", output.display());
             for operand in [attack.as_str(), "--all", "--help", "-p", "--"] {
-                let results = [
-                    repo.rev_parse(operand),
+                let results: [rdm_core::error::Result<Option<String>>; 5] = [
+                    repo.rev_parse(operand).map_err(Into::into),
                     repo.merge_base(operand, "HEAD"),
                     repo.merge_base("HEAD", operand),
-                    repo.unified_diff(operand, "HEAD", "a.txt"),
-                    repo.unified_diff("HEAD", operand, "a.txt"),
+                    repo.unified_diff(operand, "HEAD", "a.txt")
+                        .map_err(Into::into),
+                    repo.unified_diff("HEAD", operand, "a.txt")
+                        .map_err(Into::into),
                 ];
                 for path in &sentinels {
                     if preexisting {
@@ -950,12 +953,12 @@ mod tests {
                 }
                 for result in results {
                     assert!(
-                        matches!(result, Err(Error::InvalidChangeRevisionInput(value)) if value == operand)
+                        matches!(result, Err(rdm_core::error::Error::InvalidChangeRevisionInput(value)) if value == operand)
                     );
                 }
                 assert!(matches!(
                     repo.read_at(operand, "a.txt"),
-                    Err(Error::InvalidChangeRevisionInput(value)) if value == operand
+                    Err(Error::InvalidRevisionInput(value)) if value == operand
                 ));
             }
         }
@@ -964,11 +967,11 @@ mod tests {
         let missing = GitSourceRepo::new(outside.path().join("absent"));
         assert!(matches!(
             missing.unified_diff("HEAD", "--output=x", "a.txt"),
-            Err(Error::InvalidChangeRevisionInput(_))
+            Err(Error::InvalidRevisionInput(_))
         ));
         assert!(matches!(
             missing.merge_base("HEAD", "--all"),
-            Err(Error::InvalidChangeRevisionInput(_))
+            Err(rdm_core::error::Error::InvalidChangeRevisionInput(_))
         ));
     }
 
@@ -1083,7 +1086,7 @@ mod tests {
             assert_eq!(at("no-such-branch", "src/lib.rs"), SourceEntry::RevMissing);
             assert!(matches!(
                 repo.read_at("--output=x", "src/lib.rs"),
-                Err(Error::InvalidChangeRevisionInput(value)) if value == "--output=x"
+                Err(Error::InvalidRevisionInput(value)) if value == "--output=x"
             ));
         }
     }

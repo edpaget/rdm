@@ -320,13 +320,103 @@ pub trait ChangeSource: SourceRepo {
     fn current_branch(&self) -> Result<Option<String>>;
 }
 
-impl ChangeSource for crate::source::MemorySourceRepo {
+/// An in-memory [`ChangeSource`] for tests: a
+/// [`MemorySourceRepo`](crate::source::MemorySourceRepo) plus the merge bases
+/// and the checked-out branch a change review asks for.
+///
+/// Every [`SourceRepo`] read is the wrapped repository's; only
+/// [`ChangeSource::merge_base`] and [`ChangeSource::current_branch`] answer
+/// from the seeds held here. Unseeded, a merge base is `None` (the histories
+/// share none) and the branch is `None` (a detached `HEAD`).
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::change::{ChangeSource, MemoryChangeSource};
+/// use rdm_core::source::{MemorySourceRepo, SourceRepo};
+///
+/// let head = "a".repeat(40);
+/// let base = "b".repeat(40);
+/// let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
+///     .with_merge_base(&head, "main", &base)
+///     .with_branch("topic");
+///
+/// assert_eq!(source.rev_parse("HEAD").unwrap(), Some(head.clone()));
+/// assert_eq!(source.merge_base("main", &head).unwrap(), Some(base));
+/// assert_eq!(source.current_branch().unwrap().as_deref(), Some("topic"));
+/// ```
+#[derive(Debug, Default, Clone)]
+pub struct MemoryChangeSource {
+    /// The repository every [`SourceRepo`] read goes to.
+    source: crate::source::MemorySourceRepo,
+    /// `(a, b)` → merge base, in both orders as seeded.
+    merge_bases: std::collections::HashMap<(String, String), String>,
+    /// What [`ChangeSource::current_branch`] returns.
+    branch: Option<String>,
+}
+
+impl MemoryChangeSource {
+    /// Wraps `source`, with no merge base and no branch seeded.
+    #[must_use]
+    pub fn new(source: crate::source::MemorySourceRepo) -> Self {
+        MemoryChangeSource {
+            source,
+            merge_bases: std::collections::HashMap::new(),
+            branch: None,
+        }
+    }
+
+    /// Seeds the merge base of `a` and `b` (symmetrically).
+    #[must_use]
+    pub fn with_merge_base(mut self, a: &str, b: &str, base: &str) -> Self {
+        self.merge_bases
+            .insert((a.to_string(), b.to_string()), base.to_string());
+        self.merge_bases
+            .insert((b.to_string(), a.to_string()), base.to_string());
+        self
+    }
+
+    /// Seeds what [`ChangeSource::current_branch`] reports.
+    #[must_use]
+    pub fn with_branch(mut self, branch: &str) -> Self {
+        self.branch = Some(branch.to_string());
+        self
+    }
+}
+
+impl SourceRepo for MemoryChangeSource {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        self.source.rev_parse(rev)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
+        self.source.read_at(rev, path)
+    }
+
+    fn unified_diff(
+        &self,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> rdm_kernel::Result<Option<String>> {
+        self.source.unified_diff(base, head, path)
+    }
+
+    fn location(&self) -> Option<String> {
+        self.source.location()
+    }
+}
+
+impl ChangeSource for MemoryChangeSource {
     fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
-        Ok(self.merge_base_seed(a, b))
+        Ok(self
+            .merge_bases
+            .get(&(a.to_string(), b.to_string()))
+            .cloned())
     }
 
     fn current_branch(&self) -> Result<Option<String>> {
-        Ok(self.branch_seed())
+        Ok(self.branch.clone())
     }
 }
 
@@ -391,14 +481,13 @@ impl ChangeSource for crate::source::MemorySourceRepo {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::change::resolve_change_target;
+/// use rdm_core::change::{MemoryChangeSource, resolve_change_target};
 /// use rdm_core::model::ReviewTarget;
 /// use rdm_core::source::MemorySourceRepo;
 ///
 /// let head = "a".repeat(40);
 /// let base = "b".repeat(40);
-/// let source = MemorySourceRepo::new()
-///     .with_rev("HEAD", &head)
+/// let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
 ///     .with_merge_base(&head, "main", &base)
 ///     .with_branch("phase/auth/phase-1-design");
 ///
@@ -490,14 +579,13 @@ pub fn resolve_change_target(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::change::resolve_follow_up_target;
+/// use rdm_core::change::{MemoryChangeSource, resolve_follow_up_target};
 /// use rdm_core::model::ReviewTarget;
 /// use rdm_core::source::MemorySourceRepo;
 ///
 /// let reviewed = "a".repeat(40);
 /// let head = "b".repeat(40);
-/// let source = MemorySourceRepo::new()
-///     .with_rev("HEAD", &head)
+/// let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
 ///     .with_merge_base(&reviewed, &head, &reviewed);
 ///
 /// let (target, _) =
@@ -1095,7 +1183,7 @@ pub fn change_anchor_ineligibility(
 pub(crate) fn ineligibility_note(
     path: &str,
     head: &str,
-    lookup: &Result<SourceObjectLookup>,
+    lookup: &rdm_kernel::Result<SourceObjectLookup>,
 ) -> Option<String> {
     match lookup {
         Ok(SourceObjectLookup::Kind(SourceObjectKind::Blob)) | Err(_) => None,
@@ -2264,17 +2352,30 @@ mod tests {
     // ---- resolve_change_target -------------------------------------------
 
     /// Head sha, base sha, and a diff the two share, for target tests.
-    fn target_repo() -> (String, String, MemorySourceRepo) {
+    fn target_repo() -> (String, String, MemoryChangeSource) {
+        let (head, base, source) = target_revs();
+        let source = with_target_seeds(source, &head, &base);
+        (head, base, source)
+    }
+
+    /// The revisions [`target_repo`] resolves, before its change-review
+    /// seeds, so a test can add a revision to them.
+    fn target_revs() -> (String, String, MemorySourceRepo) {
         let head = "a".repeat(40);
         let base = "b".repeat(40);
         let source = MemorySourceRepo::new()
             .with_rev("HEAD", &head)
             .with_rev("aaaaaaa", &head)
             .with_rev("topic", &head)
-            .with_rev("main", &base)
-            .with_merge_base(&head, "main", &base)
-            .with_branch("phase/auth/phase-1-design");
+            .with_rev("main", &base);
         (head, base, source)
+    }
+
+    /// `source` with [`target_repo`]'s merge base and branch.
+    fn with_target_seeds(source: MemorySourceRepo, head: &str, base: &str) -> MemoryChangeSource {
+        MemoryChangeSource::new(source)
+            .with_merge_base(head, "main", base)
+            .with_branch("phase/auth/phase-1-design")
     }
 
     #[test]
@@ -2296,9 +2397,9 @@ mod tests {
 
     #[test]
     fn resolve_change_target_prefers_an_explicit_base_over_the_merge_base() {
-        let (head, _, source) = target_repo();
+        let (head, base, source) = target_revs();
         let other = "c".repeat(40);
-        let source = source.with_rev("v1.0", &other);
+        let source = with_target_seeds(source.with_rev("v1.0", &other), &head, &base);
         let (target, _) = resolve_change_target(&source, "HEAD", Some("v1.0"), "main").unwrap();
         assert_eq!(
             target,
@@ -2326,7 +2427,7 @@ mod tests {
     fn resolve_change_target_names_base_when_there_is_no_merge_base() {
         // Unrelated histories: the head resolves, the merge base does not.
         let head = "a".repeat(40);
-        let source = MemorySourceRepo::new().with_rev("HEAD", &head);
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head));
         let err = resolve_change_target(&source, "HEAD", None, "main").unwrap_err();
         assert!(matches!(err, Error::ChangeNoMergeBase { .. }));
         let text = err.to_string();
@@ -2340,8 +2441,7 @@ mod tests {
     fn resolve_change_target_reports_no_branch_on_a_detached_head() {
         let head = "a".repeat(40);
         let base = "b".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&head, "main", &base);
         let (_, branch) = resolve_change_target(&source, "HEAD", None, "main").unwrap();
         assert_eq!(branch, None, "a detached HEAD must not stamp a branch");
@@ -2351,8 +2451,7 @@ mod tests {
     fn resolve_change_target_honors_a_non_default_default_branch() {
         let head = "a".repeat(40);
         let base = "b".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&head, "develop", &base);
         assert!(resolve_change_target(&source, "HEAD", None, "main").is_err());
         let (target, _) = resolve_change_target(&source, "HEAD", None, "develop").unwrap();
@@ -2371,8 +2470,7 @@ mod tests {
     #[test]
     fn resolve_change_target_refuses_a_derived_empty_reviewed_range() {
         let head = "a".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             // merge_base(HEAD, main) == HEAD: HEAD is ON main.
             .with_merge_base(&head, "main", &head);
         let err = resolve_change_target(&source, "HEAD", None, "main").unwrap_err();
@@ -2395,8 +2493,7 @@ mod tests {
     #[test]
     fn resolve_change_target_allows_an_explicit_base_equal_to_the_head() {
         let head = "a".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&head, "main", &head);
         let (target, _) = resolve_change_target(&source, "HEAD", Some(&head), "main").unwrap();
         assert_eq!(
@@ -2417,15 +2514,13 @@ mod tests {
         let base = "b".repeat(40);
         // Spelled differently, resolving identically: `merge-base` answers with
         // the full sha, and the guard compares that, never the operand.
-        let same = MemorySourceRepo::new()
-            .with_rev("v1.0", &head)
+        let same = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("v1.0", &head))
             .with_merge_base(&head, "main", &head);
         assert!(matches!(
             resolve_change_target(&same, "v1.0", None, "main"),
             Err(Error::ChangeEmptyReviewedRange { .. })
         ));
-        let real = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let real = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&head, "main", &base);
         assert!(resolve_change_target(&real, "HEAD", None, "main").is_ok());
     }
@@ -2436,14 +2531,16 @@ mod tests {
 
     /// A repository where `HEAD` (`b…`) descends from the followed review's
     /// head (`a…`).
-    fn follow_up_repo() -> (String, String, MemorySourceRepo) {
+    fn follow_up_repo() -> (String, String, MemoryChangeSource) {
         let followed_head = "a".repeat(40);
         let head = "b".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
-            .with_rev("topic", &head)
-            .with_merge_base(&followed_head, &head, &followed_head)
-            .with_branch("roadmap/auth");
+        let source = MemoryChangeSource::new(
+            MemorySourceRepo::new()
+                .with_rev("HEAD", &head)
+                .with_rev("topic", &head),
+        )
+        .with_merge_base(&followed_head, &head, &followed_head)
+        .with_branch("roadmap/auth");
         (followed_head, head, source)
     }
 
@@ -2470,8 +2567,7 @@ mod tests {
         let head = "b".repeat(40);
         let fork_point = "c".repeat(40);
         // The two heads forked from a common commit: related, not ancestral.
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&followed_head, &head, &fork_point);
         let err = resolve_follow_up_target(&source, "HEAD", FOLLOWED, &followed_head).unwrap_err();
         assert!(
@@ -2500,8 +2596,7 @@ mod tests {
         // head (the branch was reset back), so the merge base is the new head.
         let followed_head = "a".repeat(40);
         let head = "b".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &head))
             .with_merge_base(&followed_head, &head, &head);
         assert!(matches!(
             resolve_follow_up_target(&source, "HEAD", FOLLOWED, &followed_head),
@@ -2514,7 +2609,8 @@ mod tests {
         // Unrelated history, a shallow clone, or a followed head this
         // checkout does not contain: ancestry is unproven, so it refuses.
         let followed_head = "a".repeat(40);
-        let source = MemorySourceRepo::new().with_rev("HEAD", &"b".repeat(40));
+        let source =
+            MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &"b".repeat(40)));
         assert!(matches!(
             resolve_follow_up_target(&source, "HEAD", FOLLOWED, &followed_head),
             Err(Error::ChangeFollowUpNotAncestor { .. })
@@ -2524,9 +2620,9 @@ mod tests {
     #[test]
     fn resolve_follow_up_target_refuses_an_empty_follow_up_range() {
         let followed_head = "a".repeat(40);
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &followed_head)
-            .with_merge_base(&followed_head, &followed_head, &followed_head);
+        let source =
+            MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", &followed_head))
+                .with_merge_base(&followed_head, &followed_head, &followed_head);
         let err = resolve_follow_up_target(&source, "HEAD", FOLLOWED, &followed_head).unwrap_err();
         assert!(
             matches!(
@@ -3376,13 +3472,13 @@ mod tests {
 
     struct NoSourceAccess;
     impl SourceRepo for NoSourceAccess {
-        fn rev_parse(&self, _: &str) -> Result<Option<String>> {
+        fn rev_parse(&self, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected rev_parse")
         }
-        fn read_at(&self, _: &str, _: &str) -> Result<crate::source::SourceEntry> {
+        fn read_at(&self, _: &str, _: &str) -> rdm_kernel::Result<crate::source::SourceEntry> {
             panic!("unexpected read_at")
         }
-        fn unified_diff(&self, _: &str, _: &str, _: &str) -> Result<Option<String>> {
+        fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_kernel::Result<Option<String>> {
             panic!("unexpected diff")
         }
     }
@@ -3444,15 +3540,17 @@ mod tests {
     #[test]
     fn resolving_a_target_rejects_malformed_adapter_identities() {
         let head = "a".repeat(40);
-        let source = MemorySourceRepo::new().with_rev("HEAD", "short");
+        let source = MemoryChangeSource::new(MemorySourceRepo::new().with_rev("HEAD", "short"));
         assert!(matches!(
             resolve_change_target(&source, "HEAD", None, "main"),
             Err(Error::InvalidStoredChangeRevision { field: "head", .. })
         ));
-        let source = MemorySourceRepo::new()
-            .with_rev("HEAD", &head)
-            .with_rev("main", "short")
-            .with_merge_base(&head, "main", "short");
+        let source = MemoryChangeSource::new(
+            MemorySourceRepo::new()
+                .with_rev("HEAD", &head)
+                .with_rev("main", "short"),
+        )
+        .with_merge_base(&head, "main", "short");
         for explicit in [None, Some("main")] {
             assert!(matches!(
                 resolve_change_target(&source, "HEAD", explicit, "main"),

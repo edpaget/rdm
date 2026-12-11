@@ -5,11 +5,12 @@
 //! frontmatter entries plus a markdown body) and the frontmatter reader and
 //! writer, the kind registry that says where each kind of document lives
 //! and how it is identified, `rdm:` link parsing over a registry, the edge
-//! table, tags, the storage traits and their in-memory backend, the
-//! per-session changeset journal and lease machinery, and the advisory file
-//! lock. It names no domain kind and depends on no other rdm crate; the
-//! kinds rdm ships, and every rule about them, live in `rdm-core`, which
-//! registers its kinds on this crate's registry.
+//! table, tags, the read-only source-repository port, the storage traits
+//! and their in-memory backends, the per-session changeset journal and
+//! lease machinery, and the advisory file lock. It names no domain kind and
+//! depends on no other rdm crate; the kinds rdm ships, and every rule about
+//! them, live in `rdm-core`, which registers its kinds on this crate's
+//! registry.
 
 /// The generic document: top-level frontmatter entries as source text plus
 /// a markdown body.
@@ -35,6 +36,10 @@ pub mod lock;
 pub mod markdown;
 /// Session identity and the per-session changeset journal.
 pub mod session;
+/// The read-only source-repository port — resolve a revision, read what a
+/// path holds at a revision, diff a path between two revisions — plus an
+/// in-memory implementation.
+pub mod source;
 /// Storage abstraction: the store traits, store-relative paths and an
 /// in-memory backend.
 pub mod store;
@@ -50,4 +55,5 @@ pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
 pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;
 pub use session::{SessionId, SessionPaths};
+pub use source::{MemorySourceRepo, SourceEntry, SourceRepo};
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};

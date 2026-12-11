@@ -59,10 +59,6 @@ pub mod paths;
 pub mod root;
 /// Fuzzy search across plan repo content (roadmaps, phases, and tasks).
 pub mod search;
-/// The read-only source-repository port — resolve a revision, read what a
-/// path holds at a revision, diff a path between two revisions — plus an
-/// in-memory implementation.
-pub mod source;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
@@ -82,10 +78,10 @@ pub mod worktree;
 /// The document kernel this crate builds on, for naming its items (such as
 /// [`kernel::Error`]) without a direct dependency on `rdm-kernel`.
 pub use rdm_kernel as kernel;
-/// Generic documents, the kind registry, the edge table, tags, and the store,
-/// session and lock machinery, re-exported from `rdm-kernel` at the paths
-/// they had in this crate.
-pub use rdm_kernel::{doc, edge, kind, lock, markdown, session, store, tags};
+/// Generic documents, the kind registry, the edge table, tags, the source
+/// port, and the store, session and lock machinery, re-exported from
+/// `rdm-kernel` at the paths they had in this crate.
+pub use rdm_kernel::{doc, edge, kind, lock, markdown, session, source, store, tags};
 
 pub use transcript::{
     EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,
