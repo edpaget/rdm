@@ -2365,6 +2365,484 @@ fn resolve_number_not_found() {
     assert!(matches!(result, Err(Error::PhaseNotFound(ref s)) if s == "99"));
 }
 
+// -- Pins: locating, listing and resolving by number --
+
+/// A phase file's text whose frontmatter says `phase: number`.
+fn phase_text(number: u32, status: &str) -> String {
+    format!("---\nphase: {number}\ntitle: Phase {number}\nstatus: {status}\n---\n")
+}
+
+/// Writes `content` at `path` in `store`.
+fn put(store: &mut MemoryStore, path: &str, content: &str) {
+    store
+        .write(
+            &rdm_core::store::RelPath::new(path).unwrap(),
+            content.to_string(),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_phase_number_resolves_by_its_frontmatter_number() {
+    use rdm_core::ops::phase::resolve_phase_stem;
+
+    let mut store = setup_with_roadmap();
+    let dir = "projects/fbm/roadmaps/two-way";
+    // The file name says 1, the frontmatter says 2: the frontmatter wins.
+    put(
+        &mut store,
+        &format!("{dir}/phase-1-a.md"),
+        &phase_text(2, "done"),
+    );
+    // Two phases share a number, one stem a prefix of the other. Today the
+    // first in file-name order wins, and `phase-3-x-y.md` sorts before
+    // `phase-3-x.md` ('-' < '.'), although the stem `phase-3-x` sorts first.
+    put(
+        &mut store,
+        &format!("{dir}/phase-3-x.md"),
+        &phase_text(3, "done"),
+    );
+    put(
+        &mut store,
+        &format!("{dir}/phase-3-x-y.md"),
+        &phase_text(3, "done"),
+    );
+
+    assert_eq!(
+        resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap(),
+        "phase-1-a"
+    );
+    assert!(matches!(
+        resolve_phase_stem(&store, "fbm", "two-way", "1"),
+        Err(Error::PhaseNotFound(ref s)) if s == "1"
+    ));
+    assert_eq!(
+        resolve_phase_stem(&store, "fbm", "two-way", "3").unwrap(),
+        "phase-3-x-y"
+    );
+    assert_eq!(
+        resolve_phase_stem(&store, "fbm", "two-way", "+2").unwrap(),
+        "phase-1-a"
+    );
+    for passthrough in ["4294967296", "phase-9-nope"] {
+        assert_eq!(
+            resolve_phase_stem(&store, "fbm", "two-way", passthrough).unwrap(),
+            passthrough
+        );
+    }
+    assert!(matches!(
+        resolve_phase_stem(&store, "fbm", "two-way", "99"),
+        Err(Error::PhaseNotFound(ref s)) if s == "99"
+    ));
+}
+
+#[test]
+fn a_phase_number_on_a_missing_roadmap_is_roadmap_not_found() {
+    use rdm_core::ops::phase::resolve_phase_stem;
+
+    let mut store = setup_with_roadmap();
+    assert!(matches!(
+        resolve_phase_stem(&store, "fbm", "nope", "1"),
+        Err(Error::RoadmapNotFound(ref s)) if s == "nope"
+    ));
+    // A directory of phase files with no `roadmap.md` is not a roadmap.
+    put(
+        &mut store,
+        "projects/fbm/roadmaps/orphan/phase-1-a.md",
+        &phase_text(1, "done"),
+    );
+    assert!(matches!(
+        resolve_phase_stem(&store, "fbm", "orphan", "1"),
+        Err(Error::RoadmapNotFound(ref s)) if s == "orphan"
+    ));
+    // A stem is passed through without looking at the roadmap at all.
+    assert_eq!(
+        resolve_phase_stem(&store, "fbm", "nope", "phase-1-a").unwrap(),
+        "phase-1-a"
+    );
+}
+
+#[test]
+fn a_malformed_sibling_phase_fails_a_number_lookup_naming_that_file() {
+    let mut store = setup_with_roadmap();
+    let dir = "projects/fbm/roadmaps/two-way";
+    // A valid phase satisfies the lookup and sorts before the malformed one:
+    // the lookup still reads every sibling, so it still fails.
+    put(
+        &mut store,
+        &format!("{dir}/phase-1-a.md"),
+        &phase_text(1, "done"),
+    );
+    put(
+        &mut store,
+        &format!("{dir}/phase-3-bad.md"),
+        &phase_text(3, "bogus"),
+    );
+
+    let result = rdm_core::ops::phase::resolve_phase_stem(&store, "fbm", "two-way", "1");
+    let Err(Error::FrontmatterParse(problem)) = result else {
+        panic!("expected a FrontmatterParse error, got {result:?}");
+    };
+    assert_eq!(
+        problem.document(),
+        Some("projects/fbm/roadmaps/two-way/phase-3-bad.md")
+    );
+}
+
+const TASK_TEXT: &str =
+    "---\nproject: fbm\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n---\n";
+const PLAN_TEXT: &str = "---\nproject: fbm\nplan: x\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n";
+const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments: []\n---\n";
+const RUN_TEXT: &str = "---\nid: r1\nproject: fbm\ndriver: autopilot\nroadmap: two-way\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n";
+
+#[test]
+fn listing_skips_what_is_not_a_document_of_the_kind() {
+    use rdm_core::ops::{phase, plan, reviews, roadmap, runs, task};
+
+    let mut store = setup_with_roadmap();
+    let p = "projects/fbm";
+
+    // A roadmap directory without `roadmap.md` is not a roadmap.
+    put(
+        &mut store,
+        &format!("{p}/roadmaps/orphan/phase-1-a.md"),
+        &phase_text(1, "done"),
+    );
+    put(&mut store, &format!("{p}/roadmaps/notes.md"), TASK_TEXT);
+    let roadmaps: Vec<String> = roadmap::list_roadmaps(&store, "fbm", None, None)
+        .unwrap()
+        .into_iter()
+        .map(|doc| doc.frontmatter.roadmap)
+        .collect();
+    assert_eq!(roadmaps, ["two-way"]);
+
+    // Slugs sort byte-wise by slug, so `foo` comes before `foo-bar` (whose
+    // file name sorts first) and `B` before `a`.
+    for (dir, text) in [
+        ("tasks", TASK_TEXT),
+        ("plans", PLAN_TEXT),
+        ("reviews", REVIEW_TEXT),
+        ("runs", RUN_TEXT),
+    ] {
+        for slug in ["foo-bar", "foo", "a", "B"] {
+            put(&mut store, &format!("{p}/{dir}/{slug}.md"), text);
+        }
+        put(
+            &mut store,
+            &format!("{p}/{dir}/notes.txt"),
+            "not a document",
+        );
+        put(&mut store, &format!("{p}/{dir}/sub/nested.md"), text);
+    }
+    let expected = ["B", "a", "foo", "foo-bar"];
+    let listed: Vec<String> = task::list_tasks(&store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|(slug, _)| slug)
+        .collect();
+    assert_eq!(listed, expected, "task::list_tasks");
+    let listed: Vec<String> = plan::list_plans(&store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|(slug, _)| slug)
+        .collect();
+    assert_eq!(listed, expected, "plan::list_plans");
+    let listed: Vec<String> = reviews::list_reviews(&store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(listed, expected, "reviews::list_reviews");
+    let listed: Vec<String> = runs::list_runs(&store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(listed, expected, "runs::list_runs");
+
+    // Phases: `roadmap.md`, non-`.md` files and subdirectories are not
+    // phases, and phases sort by their frontmatter number.
+    for (dir, roadmap) in [
+        (format!("{p}/roadmaps/two-way"), "two-way"),
+        (format!("{p}/archive/roadmaps/old"), "old"),
+    ] {
+        if roadmap == "old" {
+            put(
+                &mut store,
+                &format!("{dir}/roadmap.md"),
+                "---\nproject: fbm\nroadmap: old\ntitle: Old\nphases: []\n---\n",
+            );
+        }
+        put(
+            &mut store,
+            &format!("{dir}/phase-10-ten.md"),
+            &phase_text(10, "done"),
+        );
+        put(
+            &mut store,
+            &format!("{dir}/phase-2-two.md"),
+            &phase_text(2, "done"),
+        );
+        put(&mut store, &format!("{dir}/notes.txt"), "not a document");
+        put(
+            &mut store,
+            &format!("{dir}/sub/phase-1-deep.md"),
+            &phase_text(1, "done"),
+        );
+    }
+    let stems = |list: Vec<(String, Document<Phase>)>| -> Vec<String> {
+        list.into_iter().map(|(stem, _)| stem).collect()
+    };
+    assert_eq!(
+        stems(phase::list_phases(&store, "fbm", "two-way").unwrap()),
+        ["phase-2-two", "phase-10-ten"]
+    );
+    assert_eq!(
+        stems(roadmap::list_archived_phases(&store, "fbm", "old").unwrap()),
+        ["phase-2-two", "phase-10-ten"]
+    );
+    let archived: Vec<String> = roadmap::list_archived_roadmaps(&store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|doc| doc.frontmatter.roadmap)
+        .collect();
+    assert_eq!(archived, ["old"]);
+}
+
+#[test]
+fn describe_path_and_classify_path_for_every_path_rdm_writes() {
+    use chrono::{TimeZone, Utc};
+    use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
+    use rdm_core::ops::{phase, plan, project, reviews, roadmap, runs, task};
+    use rdm_core::paths::describe_path;
+    use rdm_core::store::{DirEntryKind, RelPath};
+
+    let mut store = MemoryStore::new();
+    project::create_project(&mut store, "p", "P").unwrap();
+    for slug in ["live", "old"] {
+        roadmap::create_roadmap(
+            &mut store,
+            rdm_core::ops::CreateRoadmap {
+                project: "p",
+                slug,
+                title: "A roadmap",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        phase::create_phase(
+            &mut store,
+            rdm_core::ops::CreatePhase {
+                project: "p",
+                roadmap: slug,
+                slug: "first",
+                title: "First",
+                number: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    task::create_task(
+        &mut store,
+        rdm_core::ops::CreateTask {
+            project: "p",
+            slug: "fix-it",
+            title: "Fix it",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    plan::create_plan(
+        &mut store,
+        rdm_core::ops::CreatePlan {
+            project: "p",
+            slug: "fix-it-plan",
+            title: "Plan",
+            implements: rdm_core::link::ItemRef::Task {
+                slug: "fix-it".to_string(),
+            },
+            supersedes: None,
+            body: None,
+        },
+    )
+    .unwrap();
+    let review = reviews::create_review(
+        &mut store,
+        rdm_core::ops::CreateReview {
+            project: "p",
+            author: "ed",
+            target: ReviewTarget::Task {
+                slug: "fix-it".to_string(),
+            },
+            body: None,
+            implements: None,
+            change_branch: None,
+            follows: None,
+        },
+    )
+    .unwrap();
+    let review_id = review.frontmatter.id;
+    let run = runs::create_run(
+        &mut store,
+        rdm_core::ops::CreateRun {
+            project: "p",
+            driver: RunDriver::Autopilot,
+            target: RunTarget::Roadmap("live".to_string()),
+            session_uuid: None,
+            args: None,
+            now: Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap(),
+        },
+    )
+    .unwrap();
+    let run_id = run.frontmatter.id;
+    roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
+
+    let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {
+        ConflictItem {
+            path: path.to_string(),
+            project: (kind != ConflictItemKind::Other).then(|| "p".to_string()),
+            kind,
+            roadmap: roadmap.map(str::to_string),
+            slug: slug.map(str::to_string),
+        }
+    };
+    let other = |path: &str| item(path, ConflictItemKind::Other, None, None);
+    let expected: Vec<(String, String, ConflictItem)> = vec![
+        (
+            "projects/p/project.md".to_string(),
+            "projects/p/project.md".to_string(),
+            other("projects/p/project.md"),
+        ),
+        (
+            "projects/p/roadmaps/live/roadmap.md".to_string(),
+            "roadmap/live".to_string(),
+            item(
+                "projects/p/roadmaps/live/roadmap.md",
+                ConflictItemKind::Roadmap,
+                Some("live"),
+                Some("live"),
+            ),
+        ),
+        (
+            "projects/p/roadmaps/live/phase-1-first.md".to_string(),
+            "phase/live/phase-1-first".to_string(),
+            item(
+                "projects/p/roadmaps/live/phase-1-first.md",
+                ConflictItemKind::Phase,
+                Some("live"),
+                Some("phase-1-first"),
+            ),
+        ),
+        (
+            "projects/p/archive/roadmaps/old/roadmap.md".to_string(),
+            "roadmap/old".to_string(),
+            other("projects/p/archive/roadmaps/old/roadmap.md"),
+        ),
+        (
+            "projects/p/archive/roadmaps/old/phase-1-first.md".to_string(),
+            "phase/old/phase-1-first".to_string(),
+            other("projects/p/archive/roadmaps/old/phase-1-first.md"),
+        ),
+        (
+            "projects/p/tasks/fix-it.md".to_string(),
+            "task/fix-it".to_string(),
+            item(
+                "projects/p/tasks/fix-it.md",
+                ConflictItemKind::Task,
+                None,
+                Some("fix-it"),
+            ),
+        ),
+        (
+            "projects/p/plans/fix-it-plan.md".to_string(),
+            "plan/fix-it-plan".to_string(),
+            other("projects/p/plans/fix-it-plan.md"),
+        ),
+        (
+            format!("projects/p/reviews/{review_id}.md"),
+            format!("review/{review_id}"),
+            other(&format!("projects/p/reviews/{review_id}.md")),
+        ),
+        (
+            format!("projects/p/runs/{run_id}.md"),
+            format!("run/{run_id}"),
+            other(&format!("projects/p/runs/{run_id}.md")),
+        ),
+    ];
+
+    fn files_under(store: &MemoryStore, dir: &RelPath, files: &mut Vec<String>) {
+        for entry in store.list(dir).unwrap() {
+            let path = dir.join(&entry.name).unwrap();
+            match entry.kind {
+                DirEntryKind::Dir => files_under(store, &path, files),
+                DirEntryKind::File => files.push(path.as_str().to_string()),
+            }
+        }
+    }
+    let mut written = Vec::new();
+    files_under(&store, &RelPath::new("projects").unwrap(), &mut written);
+    written.retain(|path| path.ends_with(".md"));
+    written.sort();
+    let mut expected_paths: Vec<String> = expected.iter().map(|(path, ..)| path.clone()).collect();
+    expected_paths.sort();
+    assert_eq!(written, expected_paths);
+
+    for (path, label, conflict) in expected {
+        assert_eq!(describe_path(&path), label, "{path}");
+        assert_eq!(classify_path(&path), conflict, "{path}");
+    }
+}
+
+#[test]
+fn migrate_links_lists_documents_in_file_name_order() {
+    let mut store = setup_with_roadmap();
+    let plan = |slug: &str| {
+        format!(
+            "---\nproject: fbm\nplan: {slug}\ntitle: Plan\nimplements: task/x\nstatus: draft\ncreated: 2026-07-01\nupdated: 2026-07-01\n---\n"
+        )
+    };
+    let roadmap = |slug: &str| {
+        format!("---\nproject: fbm\nroadmap: {slug}\ntitle: R\nphases:\n- phase-1-a\n---\n")
+    };
+    // `foo-bar.md` sorts before `foo.md` ('-' < '.'), although the slug
+    // `foo` sorts before `foo-bar`.
+    for slug in ["foo", "foo-bar"] {
+        put(
+            &mut store,
+            &format!("projects/fbm/plans/{slug}.md"),
+            &plan(slug),
+        );
+        put(
+            &mut store,
+            &format!("projects/fbm/archive/roadmaps/{slug}/roadmap.md"),
+            &roadmap(slug),
+        );
+    }
+    put(
+        &mut store,
+        "projects/fbm/roadmaps/two-way/roadmap.md",
+        &roadmap("two-way"),
+    );
+
+    let migration = rdm_core::ops::migrate::plan_link_migration(&store).unwrap();
+    let documents: Vec<String> = migration
+        .documents
+        .iter()
+        .map(|doc| doc.path.as_str().to_string())
+        .collect();
+    assert_eq!(
+        documents,
+        [
+            "projects/fbm/roadmaps/two-way/roadmap.md",
+            "projects/fbm/archive/roadmaps/foo/roadmap.md",
+            "projects/fbm/archive/roadmaps/foo-bar/roadmap.md",
+            "projects/fbm/plans/foo-bar.md",
+            "projects/fbm/plans/foo.md",
+        ]
+    );
+}
+
 // -- Remove phase tests --
 
 #[test]
