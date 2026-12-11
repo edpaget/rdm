@@ -5990,3 +5990,357 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
         assert_eq!(rdm_json(p, s, &["backlinks", target]), on_path, "{target}");
     }
 }
+
+// --- source port pins (document-kernel phase 6): anchoring, drift
+// resolution and path classification, recorded by entry kind before change
+// reviews read the source only through the narrowed port ---
+
+/// A source repository holding one of every entry kind anchoring and path
+/// classification tell apart, with `main` checked out.
+///
+/// `main`'s commit holds `src/lib.rs`, `src/dir/a.rs`, a non-UTF-8 `bin.dat`,
+/// a file literally named `src/a*.rs`, `gone.rs`, a file `turned`, and a
+/// gitlink `vendor/lib` (whose commit is never in this repository). `topic`
+/// is one commit off `main` that edits `src/lib.rs`, deletes `gone.rs`, and
+/// turns `turned` into a directory.
+fn entry_kinds_source() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    std::fs::create_dir_all(p.join("src/dir")).unwrap();
+    std::fs::write(p.join("src/lib.rs"), BASE_FILE).unwrap();
+    std::fs::write(p.join("src/dir/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(p.join("bin.dat"), [0x00_u8, 0xff]).unwrap();
+    std::fs::write(p.join("src/a*.rs"), "glob\n").unwrap();
+    std::fs::write(p.join("gone.rs"), "gone\n").unwrap();
+    std::fs::write(p.join("turned"), "turned\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(
+        p,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},vendor/lib", "a".repeat(40)),
+        ],
+    );
+    git(p, &["commit", "-m", "base"]);
+    git(p, &["checkout", "-b", "topic"]);
+    std::fs::write(p.join("src/lib.rs"), HEAD_FILE).unwrap();
+    git(p, &["rm", "-q", "gone.rs", "turned"]);
+    std::fs::create_dir_all(p.join("turned")).unwrap();
+    std::fs::write(p.join("turned/inner"), "inner\n").unwrap();
+    git(p, &["add", "src/lib.rs", "turned/inner"]);
+    git(p, &["commit", "-m", "topic"]);
+    git(p, &["checkout", "main"]);
+    dir
+}
+
+/// The entry-kinds source, its plan repo, and a change review on `topic`
+/// (started with `main` checked out). Returns `(src, plan, id, topic sha)`.
+fn entry_kinds_review() -> (TempDir, TempDir, String, String) {
+    let src = entry_kinds_source();
+    let plan = init_plan_repo(src.path());
+    create_plan(plan.path(), "design-plan", true);
+    let id = start_change_review(
+        plan.path(),
+        src.path(),
+        "change/topic",
+        &["--implements", "rdm:plan/design-plan"],
+    );
+    let topic = git_out(src.path(), &["rev-parse", "topic"]);
+    (src, plan, id, topic)
+}
+
+#[test]
+fn change_comment_refuses_a_binary_file_as_before() {
+    let (src, plan, id, topic) = entry_kinds_review();
+    let out = review_comment(
+        plan.path(),
+        src.path(),
+        &id,
+        &["--path", "bin.dat", "--quote", "x", "--body", "b"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!(
+            "error: failed to add comment: git error: {topic}:bin.dat is not valid UTF-8 — a change review can only anchor comments in text files\n"
+        )
+    );
+    assert!(
+        review_json(plan.path(), src.path(), &id)["comments"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn change_comment_refuses_a_submodule_path_as_before() {
+    let (src, plan, id, topic) = entry_kinds_review();
+    let out = review_comment(
+        plan.path(),
+        src.path(),
+        &id,
+        &["--path", "vendor/lib", "--quote", "x", "--body", "b"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!(
+            "error: failed to add comment: 'vendor/lib' is a submodule at {topic} — anchor a comment to a file, or omit --path/--quote for a whole-change comment\n"
+        )
+    );
+}
+
+#[test]
+fn change_review_show_reports_every_anchor_state_as_before() {
+    use serde_json::json;
+    let src = entry_kinds_source();
+    let p = src.path();
+    let plan = init_plan_repo(p);
+    create_plan(plan.path(), "design-plan", true);
+
+    git(p, &["checkout", "-b", "feature", "main"]);
+    std::fs::write(
+        p.join("src/lib.rs"),
+        "fn one_feature() {}\nfn two() {}\nfn three_feature() {}\n",
+    )
+    .unwrap();
+    std::fs::write(p.join("gone.rs"), "gone\nmore gone\n").unwrap();
+    std::fs::write(p.join("turned"), "turned\nmore turned\n").unwrap();
+    git(p, &["commit", "-qam", "feature one"]);
+    let head = git_out(p, &["rev-parse", "HEAD"]);
+    let base = git_out(p, &["rev-parse", "main"]);
+
+    let id = start_change_review(
+        plan.path(),
+        p,
+        "change/feature",
+        &[
+            "--implements",
+            "rdm:plan/design-plan",
+            "--author",
+            "reviewer",
+        ],
+    );
+    let comments: [&[&str]; 5] = [
+        &[
+            "--path",
+            "src/lib.rs",
+            "--quote",
+            "fn one_feature() {}",
+            "--body",
+            "One.",
+        ],
+        &[
+            "--path",
+            "src/lib.rs",
+            "--quote",
+            "fn three_feature() {}",
+            "--body",
+            "Three.",
+        ],
+        &[
+            "--path",
+            "gone.rs",
+            "--quote",
+            "more gone",
+            "--body",
+            "Gone.",
+        ],
+        &[
+            "--path",
+            "turned",
+            "--quote",
+            "more turned",
+            "--body",
+            "Turned.",
+        ],
+        &["--body", "Whole."],
+    ];
+    for args in comments {
+        add_comment_ok(plan.path(), p, &id, args);
+    }
+
+    std::fs::write(
+        p.join("src/lib.rs"),
+        "fn one_feature() {}\nfn two() {}\nfn three_changed() {}\n",
+    )
+    .unwrap();
+    git(p, &["rm", "-q", "gone.rs", "turned"]);
+    std::fs::create_dir_all(p.join("turned")).unwrap();
+    std::fs::write(p.join("turned/inner"), "inner\n").unwrap();
+    git(p, &["add", "src/lib.rs", "turned/inner"]);
+    git(p, &["commit", "-m", "feature two"]);
+
+    let mut j = review_json(plan.path(), p, &id);
+    assert!(j["created"].is_string(), "{j}");
+    j["created"] = json!("<created>");
+    let file_comment =
+        |n: u32, path: &str, quote: &str, line: u32, body: &str, resolution: Value| {
+            let link = format!("rdm:src/{path}@{head}#L{line}");
+            json!({
+                "id": n, "status": "open", "closed": false,
+                "anchor": {"anchor_type": "file-quote", "path": path, "quote": quote,
+                           "occurrence": 1, "start_line": line, "end_line": line},
+                "body": body,
+                "resolution": resolution,
+                "source_link": link,
+                "target": {"link": link, "level": "range", "unverified": false}
+            })
+        };
+    let unresolved = json!({"state": "unresolved", "current": null});
+    assert_eq!(
+        j,
+        json!({
+            "id": id,
+            "author": "reviewer",
+            "target": {"kind": "change", "head": head, "base": base,
+                       "ref": format!("change/{head}")},
+            "head_link": format!("rdm:src@{head}"),
+            "base_link": format!("rdm:src@{base}"),
+            "state": "draft",
+            "created": "<created>",
+            "implements": "rdm:plan/design-plan",
+            "change_branch": "feature",
+            "anchors_degraded": 0,
+            "body": "",
+            "comments": [
+                file_comment(1, "src/lib.rs", "fn one_feature() {}", 1, "One.",
+                    json!({"state": "resolved", "quote": "fn one_feature() {}",
+                           "range_start": 0, "range_end": 19, "body": "original",
+                           "current": null})),
+                file_comment(2, "src/lib.rs", "fn three_feature() {}", 3, "Three.",
+                    json!({"state": "drifted", "quote": "fn three_feature() {}",
+                           "range_start": 32, "range_end": 53, "body": "original",
+                           "current": null})),
+                file_comment(3, "gone.rs", "more gone", 2, "Gone.", unresolved.clone()),
+                file_comment(4, "turned", "more turned", 2, "Turned.", unresolved.clone()),
+                {
+                    "id": 5, "status": "open", "closed": false,
+                    "anchor_state": "whole-document",
+                    "body": "Whole.",
+                    "resolution": unresolved,
+                    "target": {"link": format!("rdm:src@{head}"), "level": "commit",
+                               "reason": "whole-document", "unverified": false}
+                }
+            ]
+        })
+    );
+
+    let (ok, stdout, stderr) = run_rdm(plan.path(), p, &["review", "show", &id]);
+    assert!(ok, "{stderr}");
+    let stdout: String = stdout
+        .lines()
+        .map(|l| {
+            if l.starts_with("Created: ") {
+                "Created: <created>"
+            } else {
+                l
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        stdout,
+        format!(
+            "# Review {id}
+
+Target: change/{head}
+State: draft
+Author: reviewer
+Created: <created>
+Base: {base}
+Branch: feature
+Implements: rdm:plan/design-plan
+
+Comments:
+
+Comment 1 — open (resolved)
+  > fn one_feature() {{}}
+One.
+Source: rdm:src/src/lib.rs@{head}#L1
+
+Comment 2 — open (drifted)
+  > fn three_feature() {{}}
+Three.
+Source: rdm:src/src/lib.rs@{head}#L3
+
+Comment 3 — open (unresolved)
+Gone.
+Source: rdm:src/gone.rs@{head}#L2
+
+Comment 4 — open (unresolved)
+Turned.
+Source: rdm:src/turned@{head}#L2
+
+Comment 5 — open (unresolved)
+Whole."
+        )
+    );
+}
+
+#[test]
+fn backlinks_on_binary_directory_and_submodule_paths_as_before() {
+    let src = entry_kinds_source();
+    let plan = init_plan_repo(src.path());
+    let head = git_out(src.path(), &["rev-parse", "HEAD"]);
+    let topic = git_out(src.path(), &["rev-parse", "topic"]);
+    let location = src.path().canonicalize().unwrap().display().to_string();
+    let zeros = "0".repeat(40);
+
+    let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &["backlinks", "src/bin.dat"]);
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "src/bin.dat: no annotations found.\n");
+    assert_eq!(
+        rdm_json(plan.path(), src.path(), &["backlinks", "src/bin.dat"]),
+        serde_json::json!([])
+    );
+
+    for (reference, message) in [
+        (
+            "src/src/dir".to_string(),
+            format!("'src/dir' is a directory at {head} — name a file"),
+        ),
+        (
+            "src/vendor/lib".to_string(),
+            format!("'vendor/lib' is a submodule at {head} — name a file"),
+        ),
+        (
+            "src/gone.rs@topic".to_string(),
+            format!(
+                "'gone.rs' does not exist at {topic} in the source repository — check the path (it is relative to the source repository root)"
+            ),
+        ),
+        (
+            format!("src/src/lib.rs@{zeros}"),
+            format!(
+                "'{zeros}' does not name a commit in the source repository (read from {location}) — fetch it, or name a revision this checkout has"
+            ),
+        ),
+    ] {
+        for format in [None, Some("json")] {
+            let mut args = vec!["backlinks", reference.as_str()];
+            if let Some(format) = format {
+                args.extend(["--format", format]);
+            }
+            let out = rdm()
+                .arg("--root")
+                .arg(plan.path())
+                .args(&args)
+                .args(["--project", "demo"])
+                .current_dir(src.path())
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1), "{reference} {format:?}");
+            assert_eq!(String::from_utf8(out.stdout).unwrap(), "", "{reference}");
+            assert_eq!(
+                String::from_utf8(out.stderr).unwrap(),
+                format!("error: failed to find code annotations: {message}\n"),
+                "{reference} {format:?}"
+            );
+        }
+    }
+}

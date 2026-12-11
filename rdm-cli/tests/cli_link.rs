@@ -1962,3 +1962,287 @@ fn list_reports_each_documents_outgoing_links_as_before() {
         );
     }
 }
+
+// --- source port pins (document-kernel phase 6): `link check`'s path and
+// commit verification answers, by entry kind, recorded before the
+// verification moves onto the read-only source port ---
+
+/// A source repository holding one of every entry kind `link check` and
+/// change-review anchoring tell apart, with `main` checked out.
+///
+/// `main`'s commit holds `src/lib.rs`, `src/dir/a.rs`, a non-UTF-8 `bin.dat`,
+/// a file literally named `src/a*.rs`, `gone.rs`, a file `turned`, and a
+/// gitlink `vendor/lib` (whose commit is never in this repository). `topic`
+/// is one commit off `main` that edits `src/lib.rs`, deletes `gone.rs`, and
+/// turns `turned` into a directory.
+fn entry_kinds_source() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    std::fs::create_dir_all(p.join("src/dir")).unwrap();
+    std::fs::write(
+        p.join("src/lib.rs"),
+        "fn one() {}\nfn two() {}\nfn three() {}\n",
+    )
+    .unwrap();
+    std::fs::write(p.join("src/dir/a.rs"), "fn a() {}\n").unwrap();
+    std::fs::write(p.join("bin.dat"), [0x00_u8, 0xff]).unwrap();
+    std::fs::write(p.join("src/a*.rs"), "glob\n").unwrap();
+    std::fs::write(p.join("gone.rs"), "gone\n").unwrap();
+    std::fs::write(p.join("turned"), "turned\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(
+        p,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},vendor/lib", "a".repeat(40)),
+        ],
+    );
+    git(p, &["commit", "-m", "base"]);
+    git(p, &["checkout", "-b", "topic"]);
+    std::fs::write(
+        p.join("src/lib.rs"),
+        "fn one() {}\nfn two_renamed() {}\nfn three() {}\n",
+    )
+    .unwrap();
+    git(p, &["rm", "-q", "gone.rs", "turned"]);
+    std::fs::create_dir_all(p.join("turned")).unwrap();
+    std::fs::write(p.join("turned/inner"), "inner\n").unwrap();
+    git(p, &["add", "src/lib.rs", "turned/inner"]);
+    git(p, &["commit", "-m", "topic"]);
+    git(p, &["checkout", "main"]);
+    dir
+}
+
+/// Creates task `slug` whose body is a Markdown list — passed as `--body=…`,
+/// since a body starting with `- ` would otherwise parse as a flag.
+fn create_list_task(plan: &Path, slug: &str, body: &str) {
+    rdm_in(
+        plan,
+        &[
+            "task",
+            "create",
+            slug,
+            "--title",
+            slug,
+            &format!("--body={body}"),
+            "--no-edit",
+        ],
+    )
+    .assert()
+    .success();
+}
+
+/// Runs `rdm link check` from `cwd` in `--format json` and the default
+/// format, returning `(exit code, json, text)`.
+fn link_check_both(plan: &Path, cwd: &Path, on: Option<&str>) -> (i32, Value, String) {
+    let mut args = vec!["link", "check"];
+    if let Some(on) = on {
+        args.extend(["--on", on]);
+    }
+    let mut json_args = args.clone();
+    json_args.extend(["--format", "json"]);
+    let json_out = rdm_in(plan, &json_args).current_dir(cwd).output().unwrap();
+    let text_out = rdm_in(plan, &args).current_dir(cwd).output().unwrap();
+    assert_eq!(json_out.status.code(), text_out.status.code());
+    let json: Value = serde_json::from_slice(&json_out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&json_out.stdout)));
+    (
+        json_out.status.code().unwrap(),
+        json,
+        String::from_utf8(text_out.stdout).unwrap(),
+    )
+}
+
+fn missing_finding(slug: &str, start: usize, end: usize, path: &str, rev: &str) -> Value {
+    serde_json::json!({"kind": "task", "slug": slug, "range_start": start,
+                       "range_end": end, "path": path, "rev": rev})
+}
+
+#[test]
+fn check_verifies_code_and_commit_links_by_entry_kind_as_before() {
+    use serde_json::json;
+    let src = entry_kinds_source();
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    let full = String::from_utf8(git(src.path(), &["rev-parse", "main"]).stdout)
+        .unwrap()
+        .trim()
+        .to_string();
+    let zeros = "0".repeat(40);
+    let body = format!(
+        "- [a](rdm:src/src/lib.rs)\n\
+         - [b](rdm:src/src/lib.rs@HEAD)\n\
+         - [c](rdm:src/src/dir@HEAD)\n\
+         - [d](rdm:src/src/dir/@HEAD)\n\
+         - [e](rdm:src/vendor/lib@HEAD)\n\
+         - [f](rdm:src/bin.dat@HEAD)\n\
+         - [g](rdm:src/src/a*.rs@HEAD)\n\
+         - [h](rdm:src/never.rs@HEAD)\n\
+         - [i](rdm:src/gone.rs@topic)\n\
+         - [j](rdm:src/src/lib.rs@{zeros})\n\
+         - [k](rdm:src@{full})\n\
+         - [l](rdm:src@{short})\n\
+         - [m](rdm:src@deadbeefdeadbeefdeadbeef)",
+        short = &full[..7]
+    );
+    create_list_task(plan.path(), "kinds", &body);
+
+    let expected = json!({
+        "links_checked": 13,
+        "code_links_checked": 10,
+        "commit_links_checked": 3,
+        "dangling": [],
+        "diagnostics": [],
+        "missing_at_rev": [
+            missing_finding("kinds", 116, 144, "vendor/lib", "HEAD"),
+            missing_finding("kinds", 205, 231, "never.rs", "HEAD"),
+            missing_finding("kinds", 234, 260, "gone.rs", "topic"),
+        ],
+        "unresolved_commits": [
+            {"kind": "task", "slug": "kinds", "range_start": 409, "range_end": 446,
+             "uri": "rdm:src@deadbeefdeadbeefdeadbeef", "rev": "deadbeefdeadbeefdeadbeef"}
+        ]
+    });
+    let expected_text = "missing at rev in task/kinds: vendor/lib@HEAD does not exist at that revision\n\
+missing at rev in task/kinds: never.rs@HEAD does not exist at that revision\n\
+missing at rev in task/kinds: gone.rs@topic does not exist at that revision\n\
+unresolved commit link in task/kinds: rdm:src@deadbeefdeadbeefdeadbeef — commit deadbeefdeadbeefdeadbeef not found in this checkout (reported, not failing)\n\
+3 problem(s) found.\n";
+    for cwd in [src.path().to_path_buf(), src.path().join("src")] {
+        let (code, json, text) = link_check_both(plan.path(), &cwd, None);
+        assert_eq!(code, 1, "{}", cwd.display());
+        assert_eq!(json, expected, "{}", cwd.display());
+        assert_eq!(text, expected_text, "{}", cwd.display());
+    }
+}
+
+/// Writes `source: { repo, default_branch }` into `project.md`, replacing any
+/// `source:` block [`set_project_source`] wrote.
+fn set_project_source_with_default_branch(plan: &Path, repo: &str, branch: &str) {
+    let path = plan.join("projects").join("demo").join("project.md");
+    let content = std::fs::read_to_string(&path).unwrap();
+    let kept: Vec<&str> = content
+        .lines()
+        .filter(|l| !l.starts_with("source:") && !l.starts_with("  repo:"))
+        .collect();
+    std::fs::write(&path, format!("{}\n", kept.join("\n"))).unwrap();
+    let content = std::fs::read_to_string(&path).unwrap();
+    let rest = content.strip_prefix("---\n").expect("frontmatter open");
+    let end = rest.find("\n---").expect("frontmatter close");
+    let (frontmatter, tail) = rest.split_at(end);
+    std::fs::write(
+        &path,
+        format!(
+            "---\n{frontmatter}\nsource:\n  repo: \"{repo}\"\n  default_branch: \"{branch}\"{tail}"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn check_with_a_project_default_branch_verifies_unpinned_links_there_as_before() {
+    use serde_json::json;
+    let src = entry_kinds_source();
+    let plan = init_plan_repo();
+    let repo = src.path().to_string_lossy().to_string();
+    set_project_source(plan.path(), "demo", &repo);
+    create_list_task(plan.path(), "unpinned", "- [g](rdm:src/gone.rs)");
+
+    let (code, json, text) = link_check_both(plan.path(), src.path(), None);
+    assert_eq!(code, 0);
+    assert_eq!(
+        json,
+        json!({
+            "links_checked": 1,
+            "code_links_checked": 1,
+            "commit_links_checked": 0,
+            "dangling": [],
+            "diagnostics": [],
+            "missing_at_rev": [],
+            "unresolved_commits": []
+        })
+    );
+    assert_eq!(
+        text,
+        "project: all links resolve cleanly (1 link(s) checked, 1 code link(s)).\n"
+    );
+
+    set_project_source_with_default_branch(plan.path(), &repo, "topic");
+    let (code, json, text) = link_check_both(plan.path(), src.path(), None);
+    assert_eq!(code, 1);
+    assert_eq!(
+        json,
+        json!({
+            "links_checked": 1,
+            "code_links_checked": 1,
+            "commit_links_checked": 0,
+            "dangling": [],
+            "diagnostics": [],
+            "missing_at_rev": [missing_finding("unpinned", 2, 22, "gone.rs", "topic")],
+            "unresolved_commits": []
+        })
+    );
+    assert_eq!(
+        text,
+        "missing at rev in task/unpinned: gone.rs@topic does not exist at that revision\n1 problem(s) found.\n"
+    );
+}
+
+#[test]
+fn check_reads_non_canonical_link_paths_as_before() {
+    use serde_json::json;
+    let src = entry_kinds_source();
+    let plan = init_plan_repo();
+    set_project_source(plan.path(), "demo", &src.path().to_string_lossy());
+    create_list_task(
+        plan.path(),
+        "noncanon",
+        "- [a](rdm:src/src//lib.rs@HEAD)\n\
+         - [b](rdm:src/src/./lib.rs@HEAD)\n\
+         - [c](rdm:src/src//a*.rs@HEAD)\n\
+         - [d](rdm:src/./src/lib.rs@HEAD)\n\
+         - [e](rdm:src/./dir/a.rs@HEAD)\n\
+         - [f](rdm:src/../src/lib.rs@HEAD)",
+    );
+    let common = [
+        missing_finding("noncanon", 2, 31, "src//lib.rs", "HEAD"),
+        missing_finding("noncanon", 34, 64, "src/./lib.rs", "HEAD"),
+        missing_finding("noncanon", 67, 95, "src//a*.rs", "HEAD"),
+    ];
+    let mut from_root = common.to_vec();
+    from_root.push(missing_finding("noncanon", 131, 159, "./dir/a.rs", "HEAD"));
+    from_root.push(missing_finding(
+        "noncanon",
+        162,
+        193,
+        "../src/lib.rs",
+        "HEAD",
+    ));
+    let mut from_src = common.to_vec();
+    from_src.push(missing_finding("noncanon", 98, 128, "./src/lib.rs", "HEAD"));
+    for (cwd, missing) in [
+        (src.path().to_path_buf(), from_root),
+        (src.path().join("src"), from_src),
+    ] {
+        let (code, json, _) = link_check_both(plan.path(), &cwd, Some("task/noncanon"));
+        assert_eq!(code, 1, "{}", cwd.display());
+        assert_eq!(
+            json,
+            json!({
+                "on": "task/noncanon",
+                "links_checked": 6,
+                "code_links_checked": 6,
+                "commit_links_checked": 0,
+                "dangling": [],
+                "diagnostics": [],
+                "missing_at_rev": missing,
+                "unresolved_commits": []
+            }),
+            "{}",
+            cwd.display()
+        );
+    }
+}

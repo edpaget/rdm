@@ -809,3 +809,77 @@ async fn no_route_serves_source_file_contents() {
         }
     }
 }
+
+/// A source repository holding a non-UTF-8 `bin.dat` and a gitlink
+/// `vendor/lib` (whose commit is never in this repository), next to
+/// `src/lib.rs`.
+#[cfg(feature = "git")]
+fn entry_kinds_source() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    std::fs::create_dir_all(p.join("src")).unwrap();
+    std::fs::write(p.join("src/lib.rs"), "fn one() {}\n").unwrap();
+    std::fs::write(p.join("bin.dat"), [0x00_u8, 0xff]).unwrap();
+    git(p, &["add", "-A"]);
+    git(
+        p,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{},vendor/lib", "a".repeat(40)),
+        ],
+    );
+    git(p, &["commit", "-m", "base"]);
+    dir
+}
+
+/// Source port pin (document-kernel phase 6): the annotations resource on a
+/// binary file nothing annotates is an empty 200, and on a submodule path is
+/// the same Problem Details as before.
+#[cfg(feature = "git")]
+#[tokio::test]
+async fn annotations_for_binary_and_submodule_paths_as_before() {
+    let src = entry_kinds_source();
+    let head = git_out(src.path(), &["rev-parse", "HEAD"]);
+    let plan = TempDir::new().unwrap();
+    let mut store = FsStore::new(plan.path());
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    rdm_core::store::Store::commit(&mut store).unwrap();
+    set_project_source(plan.path(), Some(&src.path().to_string_lossy()));
+    let (addr, client) = spawn(plan.path()).await;
+
+    let path = annotations_path("rdm:src/bin.dat");
+    let (status, content_type, body) = get(addr, &client, &path, "application/hal+json").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(content_type, "application/hal+json");
+    let hal: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        hal,
+        serde_json::json!({
+            "_embedded": {"annotations": []},
+            "_links": {
+                "project": {"href": "/projects/demo"},
+                "self": {"href": "/projects/demo/annotations?target=rdm%3Asrc/bin.dat"}
+            },
+            "target": "src/bin.dat"
+        })
+    );
+
+    let path = annotations_path("rdm:src/vendor/lib");
+    let (status, content_type, body) = get(addr, &client, &path, "application/hal+json").await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(content_type, "application/problem+json");
+    let problem: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        problem,
+        serde_json::json!({
+            "detail": format!("'vendor/lib' is a submodule at {head} — name a file"),
+            "status": 422,
+            "title": "Unprocessable Content",
+            "type": "about:blank"
+        })
+    );
+}
