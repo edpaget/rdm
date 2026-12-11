@@ -16,6 +16,15 @@
 //! knows any particular kind: registering a new kind with its own layout
 //! makes its documents locatable and enumerable without changing it.
 //!
+//! A reference to one document is a [`DocRef`](crate::kind::DocRef), its
+//! kind's name and its ID;
+//! [`KindRegistry::doc_ref`](crate::kind::KindRegistry::doc_ref) checks one
+//! against the registered kinds and
+//! [`KindRegistry::doc_path`](crate::kind::KindRegistry::doc_path) locates
+//! it. A registry can also reserve a name
+//! ([`KindRegistry::reserve`](crate::kind::KindRegistry::reserve)) so that no
+//! kind takes it.
+//!
 //! # Templates
 //!
 //! A kind's ID and each of its layouts are templates of `/`-separated
@@ -490,6 +499,88 @@ impl Kind {
             .find(|alias| alias.var == var && alias.form.number(value).is_some())
     }
 
+    /// The kind's ID template, as declared.
+    #[must_use]
+    pub fn id_template(&self) -> &'static str {
+        self.spec.id
+    }
+
+    /// The kind's ID template with each `{var}` written `<var>`: the shape
+    /// an ID of the kind takes, for messages.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{shelf}/{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/shelves/{shelf}/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// assert_eq!(registry.kind("widget").unwrap().id_shape(), "<shelf>/<widget>");
+    /// ```
+    #[must_use]
+    pub fn id_shape(&self) -> String {
+        self.id
+            .segments
+            .iter()
+            .map(|segment| match *segment {
+                Segment::Literal(literal) => literal.to_string(),
+                Segment::Var {
+                    prefix,
+                    var,
+                    suffix,
+                } => format!("{prefix}<{var}>{suffix}"),
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// The values `id` binds to the kind's ID variables, in template order,
+    /// or `None` when `id` does not match the ID template segment for
+    /// segment or binds any variable to empty text.
+    ///
+    /// `id` is split on `/`, so no bound value holds one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{shelf}/{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/shelves/{shelf}/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// let widget = registry.kind("widget").unwrap();
+    /// assert_eq!(
+    ///     widget.bind_id("top/bolt"),
+    ///     Some(vec![("shelf", "top".to_string()), ("widget", "bolt".to_string())])
+    /// );
+    /// assert_eq!(widget.bind_id("top"), None);
+    /// assert_eq!(widget.bind_id("top/"), None);
+    /// ```
+    #[must_use]
+    pub fn bind_id(&self, id: &str) -> Option<Vec<(&'static str, String)>> {
+        let segments: Vec<&str> = id.split('/').collect();
+        let bindings = self.id.bind(&segments)?;
+        if bindings.iter().any(|(_, value)| value.is_empty()) {
+            return None;
+        }
+        Some(bindings)
+    }
+
     /// The parsed template of layout `name`.
     fn layout(&self, name: &str) -> Option<&Template> {
         self.layouts
@@ -548,6 +639,71 @@ impl Located {
     pub fn label(&self) -> String {
         format!("{}/{}", self.kind, self.id)
     }
+
+    /// The reference to the document: its kind and ID.
+    #[must_use]
+    pub fn doc_ref(&self) -> DocRef {
+        DocRef::new(self.kind, self.id.clone())
+    }
+}
+
+/// A reference to one document: its kind's name and its ID, as an `rdm:`
+/// link (`rdm:<kind>/<id>`) names it.
+///
+/// [`DocRef::new`] is structural and checks nothing;
+/// [`KindRegistry::doc_ref`] builds one only for a registered kind and an ID
+/// matching that kind's ID template.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::kind::DocRef;
+///
+/// let doc = DocRef::new("widget", "top/bolt");
+/// assert_eq!(doc.kind(), "widget");
+/// assert_eq!(doc.id(), "top/bolt");
+/// assert_eq!(doc.label(), "widget/top/bolt");
+/// assert_eq!(doc.to_string(), "widget/top/bolt");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct DocRef {
+    kind: String,
+    id: String,
+}
+
+impl DocRef {
+    /// A reference to the document of `kind` with ID `id`, unchecked.
+    #[must_use]
+    pub fn new(kind: impl Into<String>, id: impl Into<String>) -> DocRef {
+        DocRef {
+            kind: kind.into(),
+            id: id.into(),
+        }
+    }
+
+    /// The kind's name.
+    #[must_use]
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
+    /// The document's ID.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The reference's label, `<kind>/<id>`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        format!("{}/{}", self.kind, self.id)
+    }
+}
+
+impl fmt::Display for DocRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}", self.kind, self.id)
+    }
 }
 
 /// A document [`KindRegistry::enumerate`] found: its path and where it sits.
@@ -559,10 +715,12 @@ pub struct Found {
     pub at: Located,
 }
 
-/// The registered kinds.
+/// The registered kinds, and the names reserved against registration.
 #[derive(Clone, Debug, Default)]
 pub struct KindRegistry {
     kinds: Vec<Kind>,
+    /// Names no kind may take, each with the note saying what it names.
+    reserved: Vec<(&'static str, &'static str)>,
 }
 
 impl KindRegistry {
@@ -576,7 +734,8 @@ impl KindRegistry {
     ///
     /// # Errors
     ///
-    /// Returns a [`KindError`] when the name is reserved or taken, a
+    /// Returns a [`KindError`] when the name is reserved (always `src`, plus
+    /// any name [`reserve`](Self::reserve)d on this registry) or taken, a
     /// template is malformed, the ID uses `{project}`, a layout's variables
     /// are not `{project}` plus the ID's, two layouts of the kind share a
     /// name, a layout is identical up to variable names to one already
@@ -607,7 +766,7 @@ impl KindRegistry {
     /// ```
     pub fn register(&mut self, spec: KindSpec) -> std::result::Result<(), KindError> {
         let kind_name = || spec.name.to_string();
-        if RESERVED_NAMES.contains(&spec.name) {
+        if RESERVED_NAMES.contains(&spec.name) || self.reserved(spec.name).is_some() {
             return Err(KindError::ReservedName(kind_name()));
         }
         if self.kind(spec.name).is_some() {
@@ -700,6 +859,127 @@ impl KindRegistry {
     /// Every registered kind, in registration order.
     pub fn kinds(&self) -> impl Iterator<Item = &Kind> {
         self.kinds.iter()
+    }
+
+    /// Reserves `name` so no kind may be registered under it; `note` says
+    /// what the name stands for instead, for a link that names it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KindError::ReservedName`] when `name` is `src` or already
+    /// reserved, or [`KindError::DuplicateKind`] when a kind of that name is
+    /// registered.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{KindError, KindRegistry};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.reserve("gizmo", "a gizmo, not a document").unwrap();
+    /// assert_eq!(registry.reserved("gizmo"), Some("a gizmo, not a document"));
+    /// assert_eq!(
+    ///     registry.reserve("gizmo", "again"),
+    ///     Err(KindError::ReservedName("gizmo".to_string()))
+    /// );
+    /// ```
+    pub fn reserve(
+        &mut self,
+        name: &'static str,
+        note: &'static str,
+    ) -> std::result::Result<(), KindError> {
+        if RESERVED_NAMES.contains(&name) || self.reserved(name).is_some() {
+            return Err(KindError::ReservedName(name.to_string()));
+        }
+        if self.kind(name).is_some() {
+            return Err(KindError::DuplicateKind(name.to_string()));
+        }
+        self.reserved.push((name, note));
+        Ok(())
+    }
+
+    /// The note `name` was [`reserve`](Self::reserve)d with, or `None` when
+    /// this registry has not reserved it.
+    #[must_use]
+    pub fn reserved(&self, name: &str) -> Option<&'static str> {
+        self.reserved
+            .iter()
+            .find(|(reserved, _)| *reserved == name)
+            .map(|(_, note)| *note)
+    }
+
+    /// A reference to the document of `kind` with ID `id`, or `None` when no
+    /// such kind is registered or `id` does not match its ID template (see
+    /// [`Kind::bind_id`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// assert_eq!(registry.doc_ref("widget", "a"), Some(DocRef::new("widget", "a")));
+    /// assert_eq!(registry.doc_ref("widget", "a/b"), None);
+    /// assert_eq!(registry.doc_ref("gadget", "a"), None);
+    /// ```
+    #[must_use]
+    pub fn doc_ref(&self, kind: &str, id: &str) -> Option<DocRef> {
+        let found = self.kind(kind)?;
+        found.bind_id(id)?;
+        Some(DocRef::new(found.name(), id))
+    }
+
+    /// The values `doc`'s ID binds to its kind's ID variables, or `None` when
+    /// its kind is not registered or its ID does not match the kind's ID
+    /// template.
+    #[must_use]
+    pub fn id_bindings(&self, doc: &DocRef) -> Option<Vec<(&'static str, String)>> {
+        self.kind(doc.kind())?.bind_id(doc.id())
+    }
+
+    /// The path of `doc` in project `project`, in its kind's first-declared
+    /// layout — a kind declares its primary layout first — or `None` when
+    /// its kind is not registered, its ID does not match the kind's ID
+    /// template, or the result is not a valid [`RelPath`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[
+    ///         Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" },
+    ///         Layout { name: "archive", template: "projects/{project}/old/{widget}.md" },
+    ///     ],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    /// }).unwrap();
+    /// let path = registry.doc_path(&DocRef::new("widget", "a"), "p").unwrap();
+    /// assert_eq!(path.as_str(), "projects/p/widgets/a.md");
+    /// ```
+    #[must_use]
+    pub fn doc_path(&self, doc: &DocRef, project: &str) -> Option<RelPath> {
+        let kind = self.kind(doc.kind())?;
+        let bindings = kind.bind_id(doc.id())?;
+        let (_, template) = kind.layouts.first()?;
+        let mut pairs: Vec<(&str, &str)> = vec![(SCOPE, project)];
+        pairs.extend(bindings.iter().map(|(var, value)| (*var, value.as_str())));
+        RelPath::new(&template.render(&pairs)?).ok()
     }
 
     /// The path of the document of `kind` in `layout` whose variables
@@ -1512,6 +1792,129 @@ mod tests {
                 .unwrap()),
             ["top"]
         );
+    }
+
+    const SHELVED_LAYOUTS: &[Layout] = &[
+        Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{widget}.md",
+        },
+        Layout {
+            name: "archive",
+            template: "projects/{project}/archive/shelves/{shelf}/{widget}.md",
+        },
+    ];
+
+    /// A kind whose ID has two segments, `{shelf}/{widget}`.
+    fn shelved_widget() -> KindSpec {
+        spec("widget", "{shelf}/{widget}", SHELVED_LAYOUTS)
+    }
+
+    #[test]
+    fn doc_ref_accepts_exactly_the_ids_the_template_binds() {
+        let registry = registry_with(&[shelved_widget()]);
+        assert_eq!(
+            registry.doc_ref("widget", "top/bolt"),
+            Some(DocRef::new("widget", "top/bolt"))
+        );
+        for id in ["", "top", "top/", "/bolt", "top/bolt/nut", "top//bolt"] {
+            assert_eq!(registry.doc_ref("widget", id), None, "{id:?}");
+        }
+        assert_eq!(registry.doc_ref("gadget", "top/bolt"), None);
+    }
+
+    #[test]
+    fn bind_id_and_id_bindings_round_trip() {
+        let registry = registry_with(&[shelved_widget()]);
+        let kind = registry.kind("widget").unwrap();
+        let bindings = kind.bind_id("top/bolt").unwrap();
+        assert_eq!(
+            bindings,
+            [("shelf", "top".to_string()), ("widget", "bolt".to_string())]
+        );
+        let doc = registry.doc_ref("widget", "top/bolt").unwrap();
+        assert_eq!(registry.id_bindings(&doc), Some(bindings.clone()));
+        let pairs: Vec<(&str, &str)> = bindings.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        assert_eq!(kind.id.render(&pairs).as_deref(), Some("top/bolt"));
+        assert_eq!(registry.id_bindings(&DocRef::new("gadget", "a")), None);
+        assert_eq!(registry.id_bindings(&DocRef::new("widget", "a")), None);
+    }
+
+    #[test]
+    fn id_shape_writes_each_variable_in_angle_brackets() {
+        let registry = registry_with(&[shelved_widget()]);
+        let kind = registry.kind("widget").unwrap();
+        assert_eq!(kind.id_template(), "{shelf}/{widget}");
+        assert_eq!(kind.id_shape(), "<shelf>/<widget>");
+        let decorated = registry_with(&[spec(
+            "gadget",
+            "g-{gadget}.x",
+            &[Layout {
+                name: "active",
+                template: "projects/{project}/gadgets/{gadget}.md",
+            }],
+        )]);
+        assert_eq!(decorated.kind("gadget").unwrap().id_shape(), "g-<gadget>.x");
+    }
+
+    #[test]
+    fn doc_path_uses_the_first_declared_layout() {
+        let registry = registry_with(&[shelved_widget()]);
+        let doc = DocRef::new("widget", "top/bolt");
+        assert_eq!(
+            registry.doc_path(&doc, "p").unwrap().as_str(),
+            "projects/p/shelves/top/bolt.md"
+        );
+        assert_eq!(registry.doc_path(&DocRef::new("widget", "top"), "p"), None);
+        assert_eq!(registry.doc_path(&DocRef::new("gadget", "a"), "p"), None);
+        assert_eq!(registry.doc_path(&doc, ".."), None);
+    }
+
+    #[test]
+    fn reserve_refuses_src_a_registered_name_and_a_repeat() {
+        let mut registry = registry_with(&[widget()]);
+        assert_eq!(
+            registry.reserve("src", "source"),
+            Err(KindError::ReservedName("src".to_string()))
+        );
+        assert_eq!(
+            registry.reserve("widget", "a widget"),
+            Err(KindError::DuplicateKind("widget".to_string()))
+        );
+        registry.reserve("gadget", "a gadget").unwrap();
+        assert_eq!(
+            registry.reserve("gadget", "again"),
+            Err(KindError::ReservedName("gadget".to_string()))
+        );
+        assert_eq!(registry.reserved("gadget"), Some("a gadget"));
+        assert_eq!(registry.reserved("widget"), None);
+        assert_eq!(registry.reserved("src"), None);
+    }
+
+    #[test]
+    fn a_reserved_name_refuses_registration() {
+        let mut registry = KindRegistry::new();
+        registry.reserve("widget", "a widget").unwrap();
+        assert_eq!(
+            registry.register(widget()),
+            Err(KindError::ReservedName("widget".to_string()))
+        );
+        assert!(registry.kind("widget").is_none());
+    }
+
+    #[test]
+    fn a_located_document_refers_to_its_bound_doc_ref() {
+        let registry = registry_with(&[shelved_widget()]);
+        let bindings = [("project", "p"), ("shelf", "top"), ("widget", "bolt")];
+        for layout in ["active", "archive"] {
+            let path = registry.path("widget", layout, &bindings).unwrap();
+            let at = registry.classify(path.as_str()).unwrap();
+            assert_eq!(
+                Some(at.doc_ref()),
+                registry.doc_ref("widget", "top/bolt"),
+                "{layout}"
+            );
+        }
     }
 
     fn numbered_widget() -> KindSpec {

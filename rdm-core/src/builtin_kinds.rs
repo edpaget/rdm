@@ -33,6 +33,13 @@ pub const REVIEW: &str = "review";
 /// The run-record kind's name.
 pub const RUN: &str = "run";
 
+/// The name reserved for code-change review targets (`change/<sha>`): never
+/// a kind, so never a link.
+pub const CHANGE: &str = "change";
+
+/// What [`CHANGE`] names, for a link that names it.
+const CHANGE_NOTE: &str = "a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>";
+
 /// The layout of every kind's live documents.
 pub const ACTIVE: &str = "active";
 /// The layout of archived roadmaps and their phases.
@@ -206,9 +213,13 @@ static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
             .expect("every builtin kind spec is well formed");
     }
     registry
+        .reserve(CHANGE, CHANGE_NOTE)
+        .expect("no builtin kind is named change");
+    registry
 });
 
-/// The registry of the kinds rdm stores, built once per process.
+/// The registry of the kinds rdm stores, built once per process, with
+/// [`CHANGE`] reserved.
 ///
 /// To register another kind alongside them, register it on a clone.
 ///
@@ -379,6 +390,31 @@ mod tests {
     /// The ids of a typed list.
     fn ids<T>(list: Vec<(String, T)>) -> Vec<String> {
         list.into_iter().map(|(id, _)| id).collect()
+    }
+
+    #[test]
+    fn every_builtin_document_classifies_to_a_doc_ref_its_kind_accepts() {
+        let (store, _) = store_with_every_kind();
+        let mut seen = 0;
+        for kind in builtin().kinds() {
+            for found in builtin().enumerate(&store, kind.name(), None, &[]).unwrap() {
+                let at = &found.at;
+                let doc = at.doc_ref();
+                assert_eq!(builtin().doc_ref(at.kind(), at.id()), Some(doc.clone()));
+                if at.layout() == kind.layouts()[0].name {
+                    let project = at.var("project").unwrap();
+                    assert_eq!(builtin().doc_path(&doc, project), Some(found.path.clone()));
+                }
+                seen += 1;
+            }
+        }
+        assert!(seen >= 8, "{seen}");
+    }
+
+    #[test]
+    fn change_is_reserved_and_never_a_kind() {
+        assert!(builtin().kind(CHANGE).is_none());
+        assert_eq!(builtin().reserved(CHANGE), Some(CHANGE_NOTE));
     }
 
     #[test]
