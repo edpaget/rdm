@@ -40,8 +40,11 @@ pub fn run(
     match format {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&outcome.to_json(advisory.as_deref()))
-                .context("failed to serialize commit")?
+            serde_json::to_string_pretty(&commands::report_json::commit(
+                &outcome,
+                advisory.as_deref()
+            ))
+            .context("failed to serialize commit")?
         ),
         _ => render_human(&outcome, all, advisory.as_deref()),
     }

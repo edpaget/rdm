@@ -2338,7 +2338,6 @@ dependencies = [
  "rdm-git",
  "rdm-kernel",
  "rdm-store-fs",
- "serde_json",
  "static_assertions",
  "tempfile",
 ]

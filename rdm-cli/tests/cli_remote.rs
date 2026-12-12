@@ -623,6 +623,77 @@ fn pull_conflicting_shows_items() {
 }
 
 #[test]
+fn pull_conflicting_on_a_task_names_it_by_kind() {
+    let dir = TempDir::new().unwrap();
+    init_repo(&dir);
+
+    let task = "projects/p/tasks/t.md";
+    let write_task = |root: &std::path::Path, body: &str| {
+        let path = root.join(task);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    let commit_all = |root: &std::path::Path, message: &str| {
+        git_cmd()
+            .args(["add", "."])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        git_cmd()
+            .args(["commit", "-m", message])
+            .current_dir(root)
+            .output()
+            .unwrap();
+    };
+
+    write_task(dir.path(), "original");
+    commit_all(dir.path(), "add task");
+
+    let bare_dir = setup_bare_remote(&dir, "origin");
+
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("remote")
+        .arg("fetch")
+        .arg("origin")
+        .assert()
+        .success();
+
+    let clone_dir = tempfile::TempDir::new().unwrap();
+    git_cmd()
+        .args(["clone"])
+        .arg(bare_dir.path())
+        .arg(clone_dir.path())
+        .output()
+        .unwrap();
+    write_task(clone_dir.path(), "remote change");
+    commit_all(clone_dir.path(), "remote conflict");
+    git_cmd()
+        .args(["push"])
+        .current_dir(clone_dir.path())
+        .output()
+        .unwrap();
+
+    write_task(dir.path(), "local change");
+    commit_all(dir.path(), "local conflict");
+
+    rdm()
+        .arg("--root")
+        .arg(dir.path())
+        .arg("remote")
+        .arg("pull")
+        .arg("origin")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "conflict: projects/p/tasks/t.md — Task (project: p, task: t)",
+        ));
+
+    let _ = bare_dir;
+}
+
+#[test]
 fn conflicts_command_lists_unresolved() {
     let dir = TempDir::new().unwrap();
     init_repo(&dir);

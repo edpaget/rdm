@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rdm_kernel::KindRegistry;
 use rdm_kernel::error::{Error, Result};
 
 /// The git capability: a gix handle paired with the repository root.
@@ -21,12 +22,26 @@ use rdm_kernel::error::{Error, Result};
 pub struct GitRepo {
     pub(crate) root: PathBuf,
     pub(crate) repo: gix::ThreadSafeRepository,
+    /// The registry that names paths in error messages, if one is attached;
+    /// see [`GitStore::with_kinds`](crate::GitStore::with_kinds).
+    pub(crate) kinds: Option<&'static KindRegistry>,
 }
 
 impl GitRepo {
     /// Creates a `GitRepo` from a repository root and an opened gix handle.
     pub(crate) fn new(root: PathBuf, repo: gix::ThreadSafeRepository) -> Self {
-        Self { root, repo }
+        Self {
+            root,
+            repo,
+            kinds: None,
+        }
+    }
+
+    /// Names `path` for an error message: `<kind>/<id>` through the attached
+    /// registry when one is attached and holds the path, `path` otherwise.
+    pub(crate) fn label(&self, path: &str) -> String {
+        self.kinds
+            .map_or_else(|| path.to_string(), |kinds| kinds.label_path(path))
     }
 
     /// Returns the root path of the repository.

@@ -208,7 +208,9 @@ fn default_store_factory(
 ) -> Box<dyn VersionedStore + Send + Sync> {
     #[cfg(feature = "git")]
     {
-        if let Ok(store) = rdm_store_git::GitStore::new(root) {
+        if let Ok(store) = rdm_store_git::GitStore::new(root)
+            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        {
             return match changeset {
                 Some(id) => Box::new(store.with_session_id(id.clone())),
                 None => Box::new(store),
@@ -288,7 +290,9 @@ impl AppState {
 
     #[cfg(feature = "git")]
     fn resolve_changeset(&self) -> Option<String> {
-        let store = rdm_store_git::GitStore::new(&self.plan_root).ok()?;
+        let store = rdm_store_git::GitStore::new(&self.plan_root)
+            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .ok()?;
         store.session().map(|s| s.id.to_string())
     }
 
@@ -409,7 +413,9 @@ impl AppState {
     /// Commits this session's changeset and reports what happened.
     #[cfg(feature = "git")]
     fn autocommit_notices(&self) -> Vec<String> {
-        match rdm_store_git::GitStore::new(&self.plan_root) {
+        match rdm_store_git::GitStore::new(&self.plan_root)
+            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        {
             Ok(store) => {
                 // Commit the changeset this server resolved at startup and
                 // advertises on every response — not whatever the ambient

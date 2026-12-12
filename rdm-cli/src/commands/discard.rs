@@ -31,7 +31,7 @@ pub fn run(root: &Path, format: OutputFormat, force: bool, all: bool) -> Result<
     match format {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&outcome.to_json(merge_aborted))
+            serde_json::to_string_pretty(&commands::report_json::discard(&outcome, merge_aborted))
                 .context("failed to serialize discard")?
         ),
         _ => render_human(&outcome, merge_aborted, all),

@@ -18,7 +18,7 @@
 //!   committed path is one the changeset authored.
 //!
 //! The `ChangesetScope` a `GitStore` passes here comes from
-//! [`rdm_core::session::journal`], which records exactly which paths each
+//! [`rdm_kernel::session::journal`], which records exactly which paths each
 //! session flushed. This module does not resolve session identity itself: it
 //! takes the path list it is given, so it stays testable without any ambient
 //! process state.
@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use gix::object::tree::EntryKind;
 use gix::objs::tree::EntryMode;
-use rdm_core::lock::AdvisoryLock;
-use rdm_core::store::{RelPath, Revision};
 use rdm_kernel::error::{Error, Result};
+use rdm_kernel::lock::AdvisoryLock;
+use rdm_kernel::store::{RelPath, Revision};
 
 use crate::repo::GitRepo;
 use crate::{FileChange, FileStatus, HeadCommitInfo, StatusReport};
@@ -222,7 +222,7 @@ fn fire_pre_ref_update() {}
 /// avoid a wasted rebuild.
 ///
 /// The wait/staleness state machine itself lives in
-/// [`rdm_core::lock::AdvisoryLock`], shared with the filesystem store's flush
+/// [`rdm_kernel::lock::AdvisoryLock`], shared with the filesystem store's flush
 /// precondition so the repo cannot carry two divergent lock implementations.
 /// The *durations* stay here, because this path shortens them under
 /// `cfg(test)` and that one does not.
@@ -718,10 +718,10 @@ impl GitRepo {
             // describe.
             if let Some(journaled) = changeset.digests.get(path)
                 && let Ok(text) = std::str::from_utf8(&content)
-                && &rdm_core::store::content_digest(text) != journaled
+                && &rdm_kernel::store::content_digest(text) != journaled
             {
                 return Err(Error::ChangesetPathOverwritten {
-                    item: rdm_core::paths::describe_path(path),
+                    item: self.label(path),
                     path: path.clone(),
                 });
             }
@@ -773,7 +773,7 @@ impl GitRepo {
         for path in &changeset.deletes {
             if self.root.join(path).exists() {
                 return Err(Error::ChangesetDeletePathRecreated {
-                    item: rdm_core::paths::describe_path(path),
+                    item: self.label(path),
                     path: path.clone(),
                 });
             }
@@ -828,7 +828,7 @@ impl GitRepo {
     ///
     /// Returns `Error::Git` if the commit cannot be created.
     ///
-    /// [`Store::commit`]: rdm_core::store::Store::commit
+    /// [`Store::commit`]: rdm_kernel::store::Store::commit
     /// [`GitStore::commit_changeset`]: crate::GitStore::commit_changeset
     /// [`GitStore::commit_whole_tree`]: crate::GitStore::commit_whole_tree
     pub(crate) fn git_commit(&self, message: &str) -> Result<CommitReport> {
@@ -1178,7 +1178,7 @@ impl GitRepo {
             } else if let Some(journaled) = digests.get(&fs.path)
                 && let Ok(content) = std::fs::read(root.join(&fs.path))
                 && let Ok(text) = std::str::from_utf8(&content)
-                && &rdm_core::store::content_digest(text) != journaled
+                && &rdm_kernel::store::content_digest(text) != journaled
             {
                 // Overwritten by someone else since this session wrote it.
                 skipped.push(fs.path.clone());

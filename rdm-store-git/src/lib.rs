@@ -8,7 +8,7 @@
 //!
 //! [`Store::commit`] flushes a batch to disk **and journals exactly which
 //! paths it wrote** to the calling session's changeset (see
-//! [`rdm_core::session`]). Two commands in two shells sharing one `$RDM_ROOT`
+//! [`rdm_kernel::session`]). Two commands in two shells sharing one `$RDM_ROOT`
 //! therefore accumulate two disjoint changesets on one working tree.
 //!
 //! Two entry points turn a changeset into a git commit, and they mean
@@ -39,11 +39,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use rdm_core::conflict::ConflictItem;
-use rdm_core::session::journal::{JournalEntry, JournalKind};
-use rdm_core::session::{self, ResolvedSession, SessionPaths};
-use rdm_core::store::{DirEntry, RelPath, Store, VersionedStore};
+use rdm_kernel::KindRegistry;
 use rdm_kernel::error::{Error, Result};
+use rdm_kernel::session::journal::{JournalEntry, JournalKind};
+use rdm_kernel::session::{self, ResolvedSession, SessionPaths};
+use rdm_kernel::store::{DirEntry, RelPath, Store, VersionedStore};
 use rdm_store_fs::FsStore;
 
 pub mod error;
@@ -310,8 +310,9 @@ pub struct MergeConflictResult {
     pub remote: String,
     /// The branch that was merged.
     pub branch: String,
-    /// Files with merge conflicts, classified by rdm item type.
-    pub conflicted_files: Vec<ConflictItem>,
+    /// Repository-relative paths with unresolved merge conflicts, as git
+    /// lists them. Callers classify them (e.g. `rdm_core::conflict::classify_path`).
+    pub conflicted_files: Vec<String>,
 }
 
 /// Outcome of a `git_pull` operation.
@@ -395,6 +396,9 @@ impl GitStore {
     /// authored here, and nothing is written to `.git/config` either; a plan
     /// repo opened by rdm gains no rdm-authored dirt.
     ///
+    /// No kind registry is attached, so error messages name paths verbatim;
+    /// see [`GitStore::with_kinds`].
+    ///
     /// # Errors
     ///
     /// Returns `Error::Git` if the path is not inside a git repository.
@@ -404,15 +408,15 @@ impl GitStore {
             .map_err(|e| Error::Git(e.to_string()))?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
-        Ok(Self::compose(
-            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
-            git,
-        ))
+        Ok(Self::compose(FsStore::new(&root), git))
     }
 
     /// Initializes a new git repository and opens a `GitStore` for it.
     ///
     /// If the directory is already a git repository, opens it instead.
+    ///
+    /// No kind registry is attached, so error messages name paths verbatim;
+    /// see [`GitStore::with_kinds`].
     ///
     /// # Errors
     ///
@@ -443,10 +447,7 @@ impl GitStore {
         }
 
         let git = GitRepo::new(root.clone(), repo.into_sync());
-        Ok(Self::compose(
-            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
-            git,
-        ))
+        Ok(Self::compose(FsStore::new(&root), git))
     }
 
     /// Clones a remote git repository and opens a `GitStore` for it.
@@ -462,6 +463,9 @@ impl GitStore {
     /// the now-inert `merge=rdm-index` lines) is left exactly as cloned, and
     /// the stale `[merge "rdm-index"]` config section is swept best-effort —
     /// a failure warns rather than failing the clone.
+    ///
+    /// No kind registry is attached, so error messages name paths verbatim;
+    /// see [`GitStore::with_kinds`].
     ///
     /// # Errors
     ///
@@ -507,10 +511,31 @@ impl GitStore {
             .map_err(|e| Error::Git(format!("failed to open cloned repo: {e}")))?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
-        Ok(Self::compose(
-            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
+        Ok(Self::compose(FsStore::new(&root), git))
+    }
+
+    /// Labels paths in this store's error messages through `kinds`.
+    ///
+    /// Attaches `kinds` to both the inner [`FsStore`] (stale-write refusals)
+    /// and the composed [`GitRepo`] (changeset-commit refusals), so a path in
+    /// one of the registry's layouts is named `<kind>/<id>` (`task/fix-bug`);
+    /// without a registry, or for a path no layout holds, the message names
+    /// the raw store-relative path.
+    #[must_use]
+    pub fn with_kinds(self, kinds: &'static KindRegistry) -> Self {
+        let Self {
+            inner,
+            mut git,
+            session,
+            session_paths,
+        } = self;
+        git.kinds = Some(kinds);
+        Self {
+            inner: inner.with_kinds(kinds),
             git,
-        ))
+            session,
+            session_paths,
+        }
     }
 
     /// Composes a store from its two collaborators, resolving where session
@@ -535,7 +560,7 @@ impl GitStore {
     /// Returns this process's resolved session identity for this repo.
     ///
     /// Resolved at most once per store and never fails; see
-    /// [`rdm_core::session::resolve_session`] for the rung chain and its
+    /// [`rdm_kernel::session::resolve_session`] for the rung chain and its
     /// degradation guarantee. `None` only when no state directory could be
     /// determined at all.
     pub fn session(&self) -> Option<&ResolvedSession> {
@@ -569,7 +594,7 @@ impl GitStore {
     /// process-global environment state (which is both `unsafe` to mutate on
     /// a running server and inherently racy). Writes journal to `id`, and
     /// [`session`](Self::session) reports it at
-    /// [`Rung::Explicit`](rdm_core::session::Rung::Explicit).
+    /// [`Rung::Explicit`](rdm_kernel::session::Rung::Explicit).
     ///
     /// The motivating caller is a long-lived server told `--changeset <id>`:
     /// it advertises that id on every response, so its writes had better
@@ -737,7 +762,7 @@ impl GitStore {
     /// journal — including a no-op write-back whose content already equalled
     /// HEAD — and this happens even when the commit itself is a no-op
     /// (`sha: None`). That is correctness, not hygiene: see
-    /// [`journal::truncate`](rdm_core::session::journal::truncate). A
+    /// [`journal::truncate`](rdm_kernel::session::journal::truncate). A
     /// vanished (skipped) path stays journaled regardless — and so does a path another
     /// process re-recorded, under the same session id, while this commit was
     /// running: the tombstone names the exact entries that landed, so a newer
@@ -1266,7 +1291,7 @@ impl VersionedStore for GitStore {
         self.git.fetch_body_at(path, sha)
     }
 
-    fn revisions_of(&self, path: &RelPath) -> Result<Vec<rdm_core::store::Revision>> {
+    fn revisions_of(&self, path: &RelPath) -> Result<Vec<rdm_kernel::store::Revision>> {
         self.git.revisions_of(path)
     }
 }
@@ -2793,12 +2818,7 @@ mod tests {
             PullOutcome::Conflict(conflict) => {
                 assert_eq!(conflict.remote, "origin");
                 assert!(!conflict.conflicted_files.is_empty());
-                assert!(
-                    conflict
-                        .conflicted_files
-                        .iter()
-                        .any(|f| f.path == "shared.md")
-                );
+                assert!(conflict.conflicted_files.iter().any(|f| f == "shared.md"));
             }
             PullOutcome::Success(_) => panic!("expected conflict, got success"),
         }
@@ -3019,7 +3039,9 @@ mod tests {
     /// commit assertion built on this helper.
     fn store_on_fresh_repo(dir: &TempDir) -> GitStore {
         gix::init(dir.path()).unwrap();
-        GitStore::new(dir.path()).unwrap()
+        GitStore::new(dir.path())
+            .unwrap()
+            .with_kinds(rdm_core::builtin_kinds::builtin())
     }
 
     /// Reads `path` through `store`, stages an edit, lets another session
@@ -3047,8 +3069,19 @@ mod tests {
         assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
 
         let dir = TempDir::new().unwrap();
-        let mut store = GitStore::init(dir.path()).unwrap();
+        let mut store = GitStore::init(dir.path())
+            .unwrap()
+            .with_kinds(rdm_core::builtin_kinds::builtin());
         assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
+    }
+
+    #[test]
+    fn a_store_without_a_registry_names_a_stale_path_verbatim() {
+        let task = "projects/demo/tasks/fix-bug.md";
+        let dir = TempDir::new().unwrap();
+        gix::init(dir.path()).unwrap();
+        let mut store = GitStore::new(dir.path()).unwrap();
+        assert_eq!(stale_write_item(&dir, &mut store, task), task);
     }
 
     #[test]
@@ -3059,7 +3092,7 @@ mod tests {
 
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
-        let entries = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let entries = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         let names: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(names, vec!["a.md"], "not a superset, not empty");
         assert_eq!(entries[0].kind, JournalKind::Write);
@@ -3069,7 +3102,7 @@ mod tests {
         let path = RelPath::new("a.md").unwrap();
         store.delete(&path).unwrap();
         store.commit().unwrap();
-        let entries = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let entries = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert_eq!(entries[0].kind, JournalKind::Delete);
     }
 
@@ -3102,13 +3135,13 @@ mod tests {
         body: &str,
     ) {
         std::fs::write(root.join(name), body).unwrap();
-        rdm_core::session::journal::record(
+        rdm_kernel::session::journal::record(
             paths,
             id,
             &[JournalEntry {
                 path: name.to_string(),
                 kind: JournalKind::Write,
-                digest: Some(rdm_core::store::content_digest(body)),
+                digest: Some(rdm_kernel::store::content_digest(body)),
             }],
         )
         .unwrap();
@@ -3157,7 +3190,7 @@ mod tests {
             root.join("b.md").exists(),
             "the sibling's file is left alone"
         );
-        let after = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let after = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert!(
             after.iter().any(|e| e.path == "b.md"),
             "the record appended inside the window keeps its claim: {after:?}"
@@ -3204,13 +3237,13 @@ mod tests {
             store.commit_whole_tree("whole tree").unwrap();
         }
 
-        let after = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let after = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert_eq!(
             after
                 .iter()
                 .find(|e| e.path == "a.md")
                 .and_then(|e| e.digest.as_deref()),
-            Some(rdm_core::store::content_digest("a, rewritten").as_str()),
+            Some(rdm_kernel::store::content_digest("a, rewritten").as_str()),
             "the record appended after the snapshot must survive the tombstone \
 with its new content identity: {after:?}"
         );
@@ -3242,34 +3275,34 @@ with its new content identity: {after:?}"
         let id = store.session().unwrap().id.clone();
 
         // (1) the committer's read.
-        let read = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let read = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert_eq!(read.len(), 1, "only a.md is journaled so far");
 
         // (2) the other process, mid-commit: a brand-new path, and a rewrite
         //     of the very path the commit is about to land — the regenerated
         //     INDEX.md case that made the reported run leave a dirty tree.
-        rdm_core::session::journal::record(
+        rdm_kernel::session::journal::record(
             &paths,
             &id,
             &[
-                rdm_core::session::journal::JournalEntry {
+                rdm_kernel::session::journal::JournalEntry {
                     path: "b.md".to_string(),
                     kind: JournalKind::Write,
-                    digest: Some(rdm_core::store::content_digest("b")),
+                    digest: Some(rdm_kernel::store::content_digest("b")),
                 },
-                rdm_core::session::journal::JournalEntry {
+                rdm_kernel::session::journal::JournalEntry {
                     path: "a.md".to_string(),
                     kind: JournalKind::Write,
-                    digest: Some(rdm_core::store::content_digest("a, rewritten")),
+                    digest: Some(rdm_kernel::store::content_digest("a, rewritten")),
                 },
             ],
         )
         .unwrap();
 
         // (3) the committer's truncation, against exactly what it read.
-        rdm_core::session::journal::truncate(&paths, &id, &read).unwrap();
+        rdm_kernel::session::journal::truncate(&paths, &id, &read).unwrap();
 
-        let after = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let after = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         let names: Vec<&str> = after.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(
             names,
@@ -3281,7 +3314,7 @@ with its new content identity: {after:?}"
                 .iter()
                 .find(|e| e.path == "a.md")
                 .and_then(|e| e.digest.as_deref()),
-            Some(rdm_core::store::content_digest("a, rewritten").as_str()),
+            Some(rdm_kernel::store::content_digest("a, rewritten").as_str()),
             "the surviving record carries the NEW content identity"
         );
 
@@ -3317,7 +3350,7 @@ with its new content identity: {after:?}"
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
         assert!(
-            rdm_core::session::journal::read_journal(&paths, &id)
+            rdm_kernel::session::journal::read_journal(&paths, &id)
                 .unwrap()
                 .is_empty(),
             "a fully-landed changeset claims nothing"
@@ -3335,17 +3368,17 @@ with its new content identity: {after:?}"
 
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
-        let entries = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let entries = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert_eq!(
             entries[0].digest.as_deref(),
-            Some(rdm_core::store::content_digest("body").as_str())
+            Some(rdm_kernel::store::content_digest("body").as_str())
         );
 
         // A delete carries no digest — there are no bytes to identify.
         let path = RelPath::new("a.md").unwrap();
         store.delete(&path).unwrap();
         store.commit().unwrap();
-        let entries = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let entries = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert_eq!(entries[0].kind, JournalKind::Delete);
         assert_eq!(entries[0].digest, None);
     }
@@ -3367,6 +3400,35 @@ with its new content identity: {after:?}"
             Error::ChangesetPathOverwritten { item, .. } => assert_eq!(item, "task/fix-bug"),
             other => panic!("expected ChangesetPathOverwritten, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn with_kinds_labels_a_changeset_commit_refusal() {
+        let task = "projects/demo/tasks/fix-bug.md";
+        // Same race as the test above: this changeset flushes `task`, then
+        // another session overwrites it before the commit.
+        let refused_item = |store: &mut GitStore, dir: &TempDir| {
+            let path = RelPath::new(task).unwrap();
+            store.write(&path, "mine".to_string()).unwrap();
+            store.commit().unwrap();
+            std::fs::write(dir.path().join(task), "theirs").unwrap();
+            match store.commit_changeset(Some("mine"), &[]).unwrap_err() {
+                Error::ChangesetPathOverwritten { item, .. } => item,
+                other => panic!("expected ChangesetPathOverwritten, got {other:?}"),
+            }
+        };
+
+        let dir = TempDir::new().unwrap();
+        gix::init(dir.path()).unwrap();
+        let mut bare = GitStore::new(dir.path()).unwrap();
+        assert_eq!(refused_item(&mut bare, &dir), task);
+
+        let dir = TempDir::new().unwrap();
+        gix::init(dir.path()).unwrap();
+        let mut labelled = GitStore::new(dir.path())
+            .unwrap()
+            .with_kinds(rdm_core::builtin_kinds::builtin());
+        assert_eq!(refused_item(&mut labelled, &dir), "task/fix-bug");
     }
 
     /// The delete-side mirror of the write guard above.
@@ -3608,11 +3670,11 @@ with its new content identity: {after:?}"
 
         // Another session's changeset lands the very same deletion first.
         let paths = store.session_paths().unwrap().clone();
-        let other = rdm_core::session::SessionId::new("other-session").unwrap();
-        rdm_core::session::journal::record(
+        let other = rdm_kernel::session::SessionId::new("other-session").unwrap();
+        rdm_kernel::session::journal::record(
             &paths,
             &other,
-            &[rdm_core::session::journal::JournalEntry {
+            &[rdm_kernel::session::journal::JournalEntry {
                 path: path.as_str().to_string(),
                 kind: JournalKind::Delete,
                 digest: None,
@@ -3703,7 +3765,7 @@ with its new content identity: {after:?}"
             path.as_str()
         );
         std::fs::write(
-            rdm_core::session::journal::changeset_path(&paths, &id),
+            rdm_kernel::session::journal::changeset_path(&paths, &id),
             line,
         )
         .unwrap();
@@ -3723,7 +3785,7 @@ with its new content identity: {after:?}"
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
         assert!(
-            !rdm_core::session::journal::changeset_path(&paths, &id).exists(),
+            !rdm_kernel::session::journal::changeset_path(&paths, &id).exists(),
             "an empty batch must not leave a journal claiming it happened"
         );
     }
@@ -4078,7 +4140,7 @@ with its new content identity: {after:?}"
         .unwrap();
         store.commit_whole_tree("seed").unwrap();
         drop(store);
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, id) };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, id) };
         GitStore::new(dir.path()).unwrap()
     }
 
@@ -4155,7 +4217,7 @@ with its new content identity: {after:?}"
     /// be re-done rather than reusing the previous handle — otherwise the two
     /// "sessions" silently merge and the test proves nothing.
     fn switch_session(dir: &TempDir, id: &str) -> GitStore {
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, id) };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, id) };
         GitStore::new(dir.path()).unwrap()
     }
 
@@ -4238,7 +4300,7 @@ with its new content identity: {after:?}"
 
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
-        let left = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert!(
             left.is_empty(),
             "landed paths must be truncated out of the journal, got {left:?}"
@@ -4297,7 +4359,7 @@ with its new content identity: {after:?}"
 
         let paths = store_a.session_paths().unwrap().clone();
         let id_a = store_a.session().unwrap().id.clone();
-        let left = rdm_core::session::journal::read_journal(&paths, &id_a).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id_a).unwrap();
         assert!(
             !left.iter().any(|e| e.path == path.as_str()),
             "the no-op path must be truncated out of the journal even though \
@@ -4377,7 +4439,7 @@ with its new content identity: {after:?}"
 
         let paths = store_a.session_paths().unwrap().clone();
         let id_a = store_a.session().unwrap().id.clone();
-        let left = rdm_core::session::journal::read_journal(&paths, &id_a).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id_a).unwrap();
         assert!(
             left.is_empty(),
             "commit_whole_tree must clear the acting session's journal: {left:?}"
@@ -4438,11 +4500,11 @@ with its new content identity: {after:?}"
         // Another session's changeset lands the very same deletion first —
         // A's own delete is a no-op by the time A commits.
         let paths = store_a.session_paths().unwrap().clone();
-        let other = rdm_core::session::SessionId::new("unit-noop-del-other").unwrap();
-        rdm_core::session::journal::record(
+        let other = rdm_kernel::session::SessionId::new("unit-noop-del-other").unwrap();
+        rdm_kernel::session::journal::record(
             &paths,
             &other,
-            &[rdm_core::session::journal::JournalEntry {
+            &[rdm_kernel::session::journal::JournalEntry {
                 path: path.as_str().to_string(),
                 kind: JournalKind::Delete,
                 digest: None,
@@ -4466,7 +4528,7 @@ with its new content identity: {after:?}"
              commit it; committed: {:?}",
             mine.committed
         );
-        let left = rdm_core::session::journal::read_journal(&paths, &id_a).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id_a).unwrap();
         assert!(
             !left.iter().any(|e| e.path == path.as_str()),
             "the no-op delete must be truncated out of the journal even \
@@ -4716,7 +4778,7 @@ with its new content identity: {after:?}"
 
         store_b.commit_changeset(Some("land b"), &[]).unwrap();
 
-        let after_b = rdm_core::session::journal::read_journal(&b_paths, &b_id).unwrap();
+        let after_b = rdm_kernel::session::journal::read_journal(&b_paths, &b_id).unwrap();
         assert!(
             after_b.is_empty(),
             "B's commit landed every path it claimed, indexes included, so \
@@ -4870,7 +4932,7 @@ with its new content identity: {after:?}"
         );
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
-        let left = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert!(
             left.iter()
                 .any(|e| e.path == "projects/demo/tasks/starved.md"),
@@ -4973,7 +5035,7 @@ with its new content identity: {after:?}"
 
         let paths = store.session_paths().unwrap().clone();
         let id = store.session().unwrap().id.clone();
-        let left = rdm_core::session::journal::read_journal(&paths, &id).unwrap();
+        let left = rdm_kernel::session::journal::read_journal(&paths, &id).unwrap();
         assert!(
             left.iter()
                 .any(|e| e.path == "projects/demo/tasks/vanishing.md"),
@@ -4997,12 +5059,12 @@ with its new content identity: {after:?}"
         make_task(&mut mine, "discarded");
         drop(mine);
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-b") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         make_task(&mut theirs, "survivor");
         drop(theirs);
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-a") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-a") };
         let mut mine = GitStore::new(dir.path()).unwrap();
         mine.discard_changeset().unwrap();
 
@@ -5114,7 +5176,12 @@ with its new content identity: {after:?}"
         drop(mine);
 
         // B overwrites the same never-committed path with different content.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-overwrite-b") };
+        unsafe {
+            std::env::set_var(
+                rdm_kernel::session::RDM_SESSION_ENV,
+                "unit-disc-overwrite-b",
+            )
+        };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         rdm_core::ops::mutate(&mut theirs, |s| {
             rdm_core::ops::task::update_task(
@@ -5137,7 +5204,12 @@ with its new content identity: {after:?}"
         drop(theirs);
 
         // A discards — must leave B's content on disk and report it skipped.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-overwrite-a") };
+        unsafe {
+            std::env::set_var(
+                rdm_kernel::session::RDM_SESSION_ENV,
+                "unit-disc-overwrite-a",
+            )
+        };
         let mut mine = GitStore::new(dir.path()).unwrap();
         let outcome = mine.discard_changeset().unwrap();
 
@@ -5171,7 +5243,7 @@ with its new content identity: {after:?}"
         // differs from what HEAD originally held there — an exact
         // coincidental match would leave nothing for git status to report,
         // which is a real (and harmless) edge case but not this one.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-recreate-b") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-recreate-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         make_task(&mut theirs, "deleted-then-recreated");
         rdm_core::ops::mutate(&mut theirs, |s| {
@@ -5195,7 +5267,7 @@ with its new content identity: {after:?}"
         drop(theirs);
 
         // A discards — must leave B's recreated file on disk, reported skipped.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-recreate-a") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-recreate-a") };
         let mut mine = GitStore::new(dir.path()).unwrap();
         let outcome = mine.discard_changeset().unwrap();
 
@@ -5257,14 +5329,14 @@ with its new content identity: {after:?}"
             task_path.as_str()
         );
         std::fs::write(
-            rdm_core::session::journal::changeset_path(&paths, &id),
+            rdm_kernel::session::journal::changeset_path(&paths, &id),
             line,
         )
         .unwrap();
         drop(mine);
 
         // B overwrites the same never-committed path with different content.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-legacy-b") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-legacy-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         rdm_core::ops::mutate(&mut theirs, |s| {
             rdm_core::ops::task::update_task(
@@ -5291,7 +5363,7 @@ with its new content identity: {after:?}"
         // with `discard_leaves_a_path_another_changeset_overwrote_since`,
         // where the identical scenario WITH a digest protects B's content
         // instead.
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-disc-legacy-a") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-legacy-a") };
         let mut mine = GitStore::new(dir.path()).unwrap();
         let outcome = mine.discard_changeset().unwrap();
 
@@ -5379,12 +5451,12 @@ with its new content identity: {after:?}"
         make_task(&mut mine, "mine-status");
         drop(mine);
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-status-b") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-status-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         make_task(&mut theirs, "theirs-status");
         drop(theirs);
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-status-a") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-status-a") };
         let mine = GitStore::new(dir.path()).unwrap();
         let report = mine.status_report_scoped().unwrap();
 
@@ -5423,7 +5495,7 @@ with its new content identity: {after:?}"
         make_task(&mut mine, "mine-mix");
         drop(mine);
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-status-mix-b") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-status-mix-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         make_task(&mut theirs, "theirs-mix");
         drop(theirs);
@@ -5435,7 +5507,7 @@ with its new content identity: {after:?}"
         )
         .unwrap();
 
-        unsafe { std::env::set_var(rdm_core::session::RDM_SESSION_ENV, "unit-status-mix-a") };
+        unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-status-mix-a") };
         let mine = GitStore::new(dir.path()).unwrap();
         let report = mine.status_report_scoped().unwrap();
 

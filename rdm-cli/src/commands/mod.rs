@@ -45,6 +45,8 @@ pub mod hook;
 #[cfg(feature = "git")]
 pub mod remote;
 #[cfg(feature = "git")]
+pub(crate) mod report_json;
+#[cfg(feature = "git")]
 pub mod resolve;
 #[cfg(feature = "git")]
 pub mod review;
@@ -71,7 +73,9 @@ pub const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 pub fn make_store(root: &Path) -> Result<AppStore> {
     #[cfg(feature = "git")]
     {
-        rdm_store_git::GitStore::new(root).context("failed to open git repository")
+        rdm_store_git::GitStore::new(root)
+            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .context("failed to open git repository")
     }
     #[cfg(not(feature = "git"))]
     {
@@ -83,7 +87,9 @@ pub fn make_store(root: &Path) -> Result<AppStore> {
 pub fn make_init_store(root: &Path) -> Result<AppStore> {
     #[cfg(feature = "git")]
     {
-        rdm_store_git::GitStore::init(root).context("failed to initialize git repository")
+        rdm_store_git::GitStore::init(root)
+            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .context("failed to initialize git repository")
     }
     #[cfg(not(feature = "git"))]
     {

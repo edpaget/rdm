@@ -34,7 +34,8 @@ pub fn run(
     match format {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&view.to_json()).context("failed to serialize status")?
+            serde_json::to_string_pretty(&commands::report_json::status(&view))
+                .context("failed to serialize status")?
         ),
         _ => render_human(&view),
     }

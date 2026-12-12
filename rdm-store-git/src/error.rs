@@ -4,7 +4,7 @@
 //! [`GitStore`](crate::GitStore) (`git_remote_add`, `git_push`, `git_pull`,
 //! `git_resolve_conflict`, …). They are deliberately self-contained in
 //! `rdm-store-git`, mirroring `rdm-git`'s `WorktreeError`:
-//! the porcelain methods are not part of the [`Store`](rdm_core::store::Store)
+//! the porcelain methods are not part of the [`Store`](rdm_kernel::store::Store)
 //! trait, so they do not belong in `rdm-core`'s error enum, which a
 //! filesystem-only build would otherwise compile in but never produce.
 
@@ -81,18 +81,6 @@ impl std::fmt::Display for GitError {
 }
 
 impl std::error::Error for GitError {}
-
-impl From<rdm_core::error::Error> for GitError {
-    /// Bridges the generic `rdm-core` errors raised by internal git plumbing
-    /// (e.g. `run_git`) into [`GitError::Git`], preserving the message of a
-    /// core [`Error::Git`](rdm_core::error::Error::Git) without double-prefixing.
-    fn from(err: rdm_core::error::Error) -> Self {
-        match err {
-            rdm_core::error::Error::Git(msg) => GitError::Git(msg),
-            other => GitError::Git(other.to_string()),
-        }
-    }
-}
 
 impl From<rdm_kernel::Error> for GitError {
     /// Bridges the kernel errors raised by internal git plumbing (e.g.

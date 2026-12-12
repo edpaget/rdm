@@ -75,8 +75,9 @@ pub fn run(command: RemoteCommand, store: &mut AppStore, repo_config: &Config) -
                         conflict.conflicted_files.len()
                     );
                     eprintln!();
-                    for item in &conflict.conflicted_files {
-                        eprintln!("  conflict: {} — {item}", item.path);
+                    for path in &conflict.conflicted_files {
+                        let item = rdm_core::conflict::classify_path(path);
+                        eprintln!("  conflict: {path} — {item}");
                     }
                     eprintln!();
                     eprintln!("Edit the conflicted files, then run `rdm resolve <file>` for each.");

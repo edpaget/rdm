@@ -2,6 +2,10 @@
 //!
 //! Maps file paths to rdm item types so conflict output can show
 //! rdm-aware context (e.g., "Roadmap: my-roadmap" instead of a raw path).
+//!
+//! The git backend reports conflicts as raw repository-relative paths
+//! (`MergeConflictResult::conflicted_files` from `GitRepo::git_pull`, and
+//! `GitRepo::git_list_unmerged`); callers apply [`classify_path`] to them.
 
 use crate::builtin_kinds::{ACTIVE, PHASE, ROADMAP, TASK, builtin};
 

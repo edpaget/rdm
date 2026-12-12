@@ -36,12 +36,12 @@ rdm-kernel            (no rdm dependency)
 rdm-core          -> rdm-kernel
 rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-core, rdm-kernel
-rdm-store-git     -> rdm-core, rdm-kernel, rdm-git, rdm-store-fs
+rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    -> rdm-core
 rdm-cli, rdm-server, rdm-devtools -> rdm-core and the backends
 ```
 
-`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-git` and `rdm-store-git` still keep `rdm-core` for domain helpers such as `paths::describe_path`.
+`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that `rdm_core::conflict` classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` still keeps `rdm-core` for domain helpers such as `paths::describe_path`, so `rdm-store-git` reaches `rdm-core` transitively until `rdm-git` is split.
 
 **Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
 

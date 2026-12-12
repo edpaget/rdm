@@ -1,7 +1,6 @@
 //! [`GitRepo`] remote porcelain: listing/adding/removing remotes, fetch,
 //! push, pull, and ahead/behind sync status.
 
-use rdm_core::conflict;
 use rdm_kernel::error::{Error, Result};
 
 use crate::error::{self, GitError};
@@ -335,14 +334,10 @@ impl GitRepo {
                 // Check if this is a merge conflict
                 let unmerged = self.git_list_unmerged()?;
                 if !unmerged.is_empty() {
-                    let conflicted_files = unmerged
-                        .iter()
-                        .map(|p| conflict::classify_path(p))
-                        .collect();
                     return Ok(PullOutcome::Conflict(MergeConflictResult {
                         remote: remote_name.to_string(),
                         branch,
-                        conflicted_files,
+                        conflicted_files: unmerged,
                     }));
                 }
                 // Not a conflict — some other merge failure
