@@ -598,7 +598,7 @@ independently revertible. The operator has committed to the whole sequence
    (`rdm_kernel::query`), plus a path-level store port that `HostStore`
    turns back into a `Store`, so `rdm_core`'s functions run inside an
    operation unmoved. The kernel's queries are the built-in `kernel`
-   extension's operations (`doc.list`, `doc.get`, `edge.list`, `tag.list`).
+   extension's operations (`doc.list`, `doc.get`, `edge.list`, `doc.tags`).
    The first family wrapped is tasks' JSON commands (`task.list`,
    `task.show`, `task.history`, `task.create`) in the `rdm-ext-tasks`
    crate, compiled into `rdm` behind the default `ext-tasks` feature and

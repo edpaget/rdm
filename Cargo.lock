@@ -2277,6 +2277,17 @@ name = "rdm-ext-tasks"
 version = "0.25.0"
 dependencies = [
  "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rdm-extkit"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
  "rdm-host",
  "serde",
  "serde_json",

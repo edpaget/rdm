@@ -170,7 +170,7 @@ fn op_list_includes_builtin_operations() {
         ("doc.list", "kernel", false),
         ("doc.get", "kernel", false),
         ("edge.list", "kernel", false),
-        ("tag.list", "kernel", false),
+        ("doc.tags", "kernel", false),
         ("task.list", "tasks", false),
         ("task.show", "tasks", false),
         ("task.history", "tasks", false),

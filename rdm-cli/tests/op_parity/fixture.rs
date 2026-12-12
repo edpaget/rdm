@@ -1,0 +1,449 @@
+//! The template plan repo every parity row copies.
+//!
+//! It is built once, through the CLI, on [`SeededPlan`]'s sandbox (a fixed
+//! `RDM_SESSION` and git identity), and committed in two commits — the
+//! seed, then a body edit — so `--at` and `history` have something to show.
+//! nextest runs every test in its own process, so the built template is
+//! cached under `$CARGO_TARGET_TMPDIR/op_parity/<key>`, keyed by this test
+//! binary and the `rdm` binary, and guarded by a file lock: the first
+//! process to need it builds it and every other one reuses it. The code
+//! repo inside it is shared read-only by every copy.
+//!
+//! What it holds, in project [`PROJECT`]:
+//!
+//! - the configured local source: [`code`], a git repo on `main`;
+//! - `sample-roadmap` (phases done, in-progress, not-started) and
+//!   `second-roadmap` (phases of the remaining statuses, with difficulty,
+//!   model tier, tags and bodies), which depends on `sample-roadmap`, and
+//!   the archived `old-roadmap`;
+//! - tasks of every status, priority and several tags, with bodies that
+//!   link items, one link dangling;
+//! - a draft plan implementing a task;
+//! - `min_rdm_version` set to this rdm's version.
+//!
+//! [`meta`] names the values a row needs that the template minted: the
+//! `seed` commit (before the body edit) and `head`.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::fs::{File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use serde_json::{Value, json};
+
+use crate::seeded_plan::SeededPlan;
+use crate::workflow_support::{Failure, infra};
+
+/// The project every row uses.
+pub const PROJECT: &str = "fbm";
+
+/// A built template.
+pub struct Template {
+    /// The fixture root: `plan`, `code` and the sandbox directories.
+    pub root: PathBuf,
+    /// `<root>/plan`.
+    pub plan: PathBuf,
+    /// `<root>/code`, project [`PROJECT`]'s configured source.
+    pub code: PathBuf,
+    meta: BTreeMap<String, String>,
+}
+
+static TEMPLATE: OnceLock<Template> = OnceLock::new();
+
+/// The template, built on first use (by this process or another).
+pub fn template() -> &'static Template {
+    TEMPLATE.get_or_init(|| load_or_build().unwrap_or_else(|f| panic!("op_parity fixture: {f}")))
+}
+
+/// The code repo every copy shares.
+pub fn code() -> PathBuf {
+    template().code.clone()
+}
+
+/// A value the template minted, by name.
+pub fn meta(key: &str) -> String {
+    template()
+        .meta
+        .get(key)
+        .unwrap_or_else(|| panic!("the op_parity fixture records no `{key}`"))
+        .clone()
+}
+
+fn cache_dir() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("op_parity")
+}
+
+/// A key naming this test binary and the `rdm` binary, so a rebuild of
+/// either rebuilds the template.
+fn key() -> Result<String, Failure> {
+    let mut hasher = DefaultHasher::new();
+    for path in [
+        std::env::current_exe().map_err(infra)?,
+        PathBuf::from(crate::plan_fixture::rdm_bin()),
+    ] {
+        let meta = std::fs::metadata(&path).map_err(infra)?;
+        path.hash(&mut hasher);
+        meta.len().hash(&mut hasher);
+        meta.modified().map_err(infra)?.hash(&mut hasher);
+    }
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+fn lock(path: &Path) -> Result<File, Failure> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .map_err(infra)
+}
+
+fn load_or_build() -> Result<Template, Failure> {
+    let cache = cache_dir();
+    std::fs::create_dir_all(&cache).map_err(infra)?;
+    let key = key()?;
+    let dir = cache.join(&key);
+    let guard = lock(&cache.join(format!("{key}.lock")))?;
+    guard.lock().map_err(infra)?;
+    let manifest = dir.join("template.json");
+    if let Ok(text) = std::fs::read_to_string(&manifest) {
+        return parse(&text);
+    }
+    prune(&cache, &key);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).map_err(infra)?;
+    }
+    std::fs::create_dir_all(&dir).map_err(infra)?;
+    let template = build(&dir)?;
+    let text = json!({
+        "root": template.root,
+        "meta": template.meta,
+    })
+    .to_string();
+    std::fs::write(&manifest, text).map_err(infra)?;
+    Ok(template)
+}
+
+/// Removes the templates of other builds no process is using.
+fn prune(cache: &Path, key: &str) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(other) = name.strip_suffix(".lock") else {
+            continue;
+        };
+        if other == key {
+            continue;
+        }
+        if let Ok(file) = lock(&entry.path())
+            && file.try_lock().is_ok()
+        {
+            let _ = std::fs::remove_dir_all(cache.join(other));
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn parse(text: &str) -> Result<Template, Failure> {
+    let value: Value = serde_json::from_str(text).map_err(infra)?;
+    let root = PathBuf::from(
+        value["root"]
+            .as_str()
+            .ok_or_else(|| infra("template.json has no root"))?,
+    );
+    let meta = serde_json::from_value(value["meta"].clone()).map_err(infra)?;
+    Ok(Template {
+        plan: root.join("plan"),
+        code: root.join("code"),
+        root,
+        meta,
+    })
+}
+
+/// Runs each command, requiring success.
+fn steps(fixture: &SeededPlan, commands: &[&[&str]]) -> Result<(), Failure> {
+    for args in commands {
+        fixture.ok(args)?;
+    }
+    Ok(())
+}
+
+fn head(fixture: &SeededPlan) -> Result<String, Failure> {
+    Ok(fixture
+        .sandbox
+        .git(&fixture.plan, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string())
+}
+
+fn build(parent: &Path) -> Result<Template, Failure> {
+    let fixture = SeededPlan::new_in(parent, PROJECT)?.with_code_repo()?;
+    let code = fixture.code()?.to_path_buf();
+    let code_arg = code.to_string_lossy().into_owned();
+    let p = PROJECT;
+    steps(
+        &fixture,
+        &[
+            &[
+                "config",
+                "set",
+                "min_rdm_version",
+                env!("CARGO_PKG_VERSION"),
+            ],
+            &["project", "update", p, "--source-repo", &code_arg],
+            &[
+                "roadmap",
+                "create",
+                "second-roadmap",
+                "--title",
+                "Second Roadmap",
+                "--priority",
+                "high",
+                "--tags",
+                "core,ui",
+                "--body",
+                "Builds on rdm:roadmap/sample-roadmap.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "roadmap",
+                "depend",
+                "second-roadmap",
+                "--on",
+                "sample-roadmap",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    for (n, slug, difficulty, model, tags, status) in [
+        ("1", "alpha", "easy", "small", "core", "done"),
+        ("2", "beta", "moderate", "medium", "ui", "needs-review"),
+        ("3", "gamma", "hard", "large", "core,ui", "reviewed"),
+        ("4", "delta", "trivial", "small", "", "blocked"),
+        ("5", "epsilon", "hard", "frontier", "core", "wont-fix"),
+        ("6", "zeta", "moderate", "medium", "", "not-started"),
+    ] {
+        let title = format!("Phase {slug}");
+        let body = format!("Phase {slug} body. See rdm:task/fixture-task-open.");
+        let mut create = vec![
+            "phase",
+            "create",
+            slug,
+            "--title",
+            &title,
+            "--number",
+            n,
+            "--difficulty",
+            difficulty,
+            "--model",
+            model,
+            "--body",
+            &body,
+            "--no-edit",
+            "--roadmap",
+            "second-roadmap",
+            "--project",
+            p,
+        ];
+        if !tags.is_empty() {
+            create.extend(["--tags", tags]);
+        }
+        fixture.ok(&create)?;
+        let mut update = vec![
+            "phase",
+            "update",
+            n,
+            "--status",
+            status,
+            "--no-edit",
+            "--roadmap",
+            "second-roadmap",
+            "--project",
+            p,
+        ];
+        if status == "blocked" {
+            update.extend(["--reason", "waiting on upstream"]);
+        }
+        if status != "not-started" {
+            fixture.ok(&update)?;
+        }
+    }
+    steps(
+        &fixture,
+        &[
+            &[
+                "roadmap",
+                "create",
+                "old-roadmap",
+                "--title",
+                "Old Roadmap",
+                "--body",
+                "Finished long ago.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "phase",
+                "create",
+                "only",
+                "--title",
+                "Only Phase",
+                "--number",
+                "1",
+                "--body",
+                "The only phase.",
+                "--no-edit",
+                "--roadmap",
+                "old-roadmap",
+                "--project",
+                p,
+            ],
+            &[
+                "phase",
+                "update",
+                "1",
+                "--status",
+                "done",
+                "--no-edit",
+                "--roadmap",
+                "old-roadmap",
+                "--project",
+                p,
+            ],
+            &["roadmap", "archive", "old-roadmap", "--project", p],
+        ],
+    )?;
+    for (slug, priority, tags, status, body) in [
+        (
+            "review-task",
+            "high",
+            "core,bug",
+            "needs-review",
+            "Awaiting review. Relates to rdm:roadmap/second-roadmap.",
+        ),
+        (
+            "reviewed-task",
+            "critical",
+            "core",
+            "reviewed",
+            "Reviewed. Dangling: rdm:task/no-such-task.",
+        ),
+        ("dropped-task", "low", "", "wont-fix", "Dropped."),
+        ("plain-task", "medium", "ui", "open", "Plain."),
+    ] {
+        let mut create = vec![
+            "task",
+            "create",
+            slug,
+            "--title",
+            slug,
+            "--priority",
+            priority,
+            "--body",
+            body,
+            "--no-edit",
+            "--project",
+            p,
+        ];
+        if !tags.is_empty() {
+            create.extend(["--tags", tags]);
+        }
+        fixture.ok(&create)?;
+        if status != "open" {
+            fixture.ok(&[
+                "task",
+                "update",
+                slug,
+                "--status",
+                status,
+                "--no-edit",
+                "--project",
+                p,
+            ])?;
+        }
+    }
+    steps(
+        &fixture,
+        &[&[
+            "plan",
+            "create",
+            "plain-task-plan",
+            "--title",
+            "Plain task plan",
+            "--implements",
+            "task/plain-task",
+            "--body",
+            "Do the plain thing.",
+            "--no-edit",
+            "--project",
+            p,
+        ]],
+    )?;
+    fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
+    let seed = head(&fixture)?;
+    steps(
+        &fixture,
+        &[
+            &[
+                "task",
+                "update",
+                "fixture-task-open",
+                "--body",
+                "An open task tagged bug, edited.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "phase",
+                "update",
+                "2",
+                "--body",
+                "Phase beta body, edited.",
+                "--no-edit",
+                "--roadmap",
+                "second-roadmap",
+                "--project",
+                p,
+            ],
+            &[
+                "roadmap",
+                "update",
+                "second-roadmap",
+                "--body",
+                "Builds on rdm:roadmap/sample-roadmap. Edited.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "plan",
+                "update",
+                "plain-task-plan",
+                "--body",
+                "Do the plain thing, edited.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    fixture.ok(&["commit", "-m", "seed: op_parity body edits"])?;
+    let head = head(&fixture)?;
+    let root = fixture.dir.keep();
+    Ok(Template {
+        plan: root.join("plan"),
+        code,
+        root,
+        meta: BTreeMap::from([("seed".to_string(), seed), ("head".to_string(), head)]),
+    })
+}

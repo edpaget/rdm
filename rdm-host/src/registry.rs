@@ -191,7 +191,7 @@ pub(crate) enum Slot {
 /// that calls them (see [`ExtensionHost::call`]).
 ///
 /// The built-in `kernel` extension (`doc.list`, `doc.get`, `edge.list`,
-/// `tag.list`) is always registered first.
+/// `doc.tags`) is always registered first.
 pub struct ExtensionHost<'k> {
     pub(crate) kinds: &'k KindRegistry,
     pub(crate) manifests: Vec<Manifest>,

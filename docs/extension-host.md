@@ -301,7 +301,7 @@ read-only, written only against `Host`:
 | `doc.list` | `{project, kinds?, tags?, where?: [{field, equals}]}` | `[{kind, id, path, tags, entries: [{key, text}], body}]` |
 | `doc.get` | `{project, kind, id, at?}` | that document object, or `null` |
 | `edge.list` | `{project, source_kind?, target_kind?, rel?, field?, from?, to?}` | `[{source, target, rel, locator}]` |
-| `tag.list` | `{project, kinds?}` | `[{tag, count, kinds: {kind: n}}]` |
+| `doc.tags` | `{project, kinds?}` | `[{tag, count, kinds: {kind: n}}]` |
 
 Entries stay source text. `where` compares a top-level field's value when it
 is a single YAML scalar, quoting removed. `from`/`to` and `source` are

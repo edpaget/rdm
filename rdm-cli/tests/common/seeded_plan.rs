@@ -59,7 +59,16 @@ impl SeededPlan {
     /// Initializes `<TempDir>/plan` with `project` as its default project,
     /// seeds it and commits the seed.
     pub fn new(project: &str) -> Result<Self, Failure> {
-        let dir = TempDir::new().map_err(infra)?;
+        Self::seeded(TempDir::new().map_err(infra)?, project)
+    }
+
+    /// [`SeededPlan::new`], with the fixture root a fresh directory inside
+    /// `parent` rather than the system temp directory.
+    pub fn new_in(parent: &Path, project: &str) -> Result<Self, Failure> {
+        Self::seeded(TempDir::new_in(parent).map_err(infra)?, project)
+    }
+
+    fn seeded(dir: TempDir, project: &str) -> Result<Self, Failure> {
         let plan = dir.path().join("plan");
         std::fs::create_dir_all(&plan).map_err(infra)?;
         let sandbox = Sandbox::new(dir.path())?;

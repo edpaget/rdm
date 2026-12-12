@@ -19,7 +19,7 @@ use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
 
 /// The built-in `kernel` extension, always registered first: `doc.list`,
-/// `doc.get`, `edge.list` and `tag.list`, all read-only.
+/// `doc.get`, `edge.list` and `doc.tags`, all read-only.
 #[derive(Debug, Default)]
 pub struct KernelExtension;
 
@@ -162,7 +162,7 @@ fn operations() -> Vec<OperationSpec> {
             hints: project_hints(),
         },
         OperationSpec {
-            name: "tag.list".to_string(),
+            name: "doc.tags".to_string(),
             summary: "List the tags in use with how many documents carry each".to_string(),
             input: json!({
                 "type": "object",
@@ -403,7 +403,7 @@ impl Extension for KernelExtension {
                 let edges = host.edges(&project, &query)?;
                 Ok(Value::Array(edges.iter().map(edge_json).collect()))
             }
-            "tag.list" => {
+            "doc.tags" => {
                 let TagsInput { project, kinds } = input(raw)?;
                 let used = host.tag_counts(&project, &kinds)?;
                 output(

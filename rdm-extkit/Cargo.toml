@@ -1,0 +1,14 @@
+[package]
+name = "rdm-extkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The glue rdm's built-in extensions share: input decoding, output serialisation, core-error mapping and schema fragments"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }

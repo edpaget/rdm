@@ -268,7 +268,7 @@ fn edge_list_and_tag_list() {
     assert_eq!(none, json!([]));
 
     let tags = host
-        .call(ports(&mut store), "tag.list", json!({ "project": "p" }))
+        .call(ports(&mut store), "doc.tags", json!({ "project": "p" }))
         .unwrap()
         .output;
     assert_eq!(

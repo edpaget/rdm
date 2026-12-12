@@ -8,22 +8,18 @@
 //! write goes through the host, and returns the same `rdm_core::json`
 //! value the matching `rdm task … --format json` command prints.
 //!
-//! The crate depends on `rdm-host` and `rdm-core`, and on no other
+//! The crate depends on `rdm-host`, `rdm-core` and the shared
+//! `rdm-extkit`, and on no other
 //! extension crate. The `rdm` binary compiles it in behind its default
 //! `ext-tasks` cargo feature.
 
-use std::collections::BTreeMap;
-use std::str::FromStr;
-
-use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json;
 use rdm_core::model::{Priority, TaskStatusFilter};
 use rdm_core::ops::task::{CreateTask, TaskFilter};
-use rdm_host::semver::{Version, VersionReq};
-use rdm_host::{
-    AdapterHints, ErrorClass, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec,
-};
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{project, string, strings};
+use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -54,17 +50,7 @@ const STATUSES: &[&str] = &[
 
 const PRIORITIES: &[&str] = &["low", "medium", "high", "critical"];
 
-fn string() -> Value {
-    json!({ "type": "string" })
-}
-
-fn strings() -> Value {
-    json!({ "type": "array", "items": { "type": "string" } })
-}
-
-fn project() -> Value {
-    json!({ "type": "string", "minLength": 1 })
-}
+const KIT: Kit = Kit::new(TasksExtension::NAME);
 
 /// The keys every task summary (`task list --format json`) carries.
 fn summary_schema() -> Value {
@@ -141,15 +127,7 @@ fn history_schema() -> Value {
 /// `slug`, when the operation takes one, is positional, and `body`, when
 /// it takes one, is the document body.
 fn hints(slug: bool, body: bool) -> AdapterHints {
-    AdapterHints {
-        positional: if slug {
-            vec!["slug".to_string()]
-        } else {
-            Vec::new()
-        },
-        env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
-        body: body.then(|| "body".to_string()),
-    }
+    rdm_extkit::hints(if slug { &["slug"] } else { &[] }, body.then_some("body"))
 }
 
 fn operations() -> Vec<OperationSpec> {
@@ -275,81 +253,9 @@ struct CreateInput {
     body: Option<String>,
 }
 
-fn invalid_input(message: impl Into<String>) -> ExtensionError {
-    ExtensionError::new("tasks.invalid-input", message, ErrorClass::InvalidInput)
-}
-
-fn input<T: for<'de> Deserialize<'de>>(raw: Value) -> Result<T, ExtensionError> {
-    serde_json::from_value(raw).map_err(|err| invalid_input(err.to_string()))
-}
-
-fn parse<T: FromStr>(value: Option<String>) -> Result<Option<T>, ExtensionError>
-where
-    T::Err: std::fmt::Display,
-{
-    value
-        .map(|value| {
-            value
-                .parse::<T>()
-                .map_err(|err| invalid_input(err.to_string()))
-        })
-        .transpose()
-}
-
-fn output(value: impl serde::Serialize) -> Result<Value, ExtensionError> {
-    serde_json::to_value(value).map_err(|err| {
-        ExtensionError::new("tasks.serialize", err.to_string(), ErrorClass::Internal)
-    })
-}
-
-/// `CamelCase` as `kebab-case`.
-fn kebab(name: &str) -> String {
-    let mut out = String::with_capacity(name.len() + 4);
-    for (i, c) in name.chars().enumerate() {
-        if c.is_ascii_uppercase() {
-            if i > 0 {
-                out.push('-');
-            }
-            out.push(c.to_ascii_lowercase());
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-/// A core error as this extension reports it: its message is the core
-/// error's, its code `tasks.<variant>` in kebab-case, and its class
-/// `not-found` for a missing task or project, `conflict` for a duplicate
-/// slug, `internal` otherwise.
-fn core_error(err: CoreError) -> ExtensionError {
-    let debug = format!("{err:?}");
-    let variant: String = debug
-        .chars()
-        .take_while(char::is_ascii_alphanumeric)
-        .collect();
-    let class = match err {
-        CoreError::TaskNotFound(_) | CoreError::ProjectNotFound(_) => ErrorClass::NotFound,
-        CoreError::DuplicateSlug(_) => ErrorClass::Conflict,
-        CoreError::WriteRefused { .. } => ErrorClass::Refused,
-        _ => ErrorClass::Internal,
-    };
-    ExtensionError::new(format!("tasks.{}", kebab(&variant)), err.to_string(), class)
-}
-
 impl Extension for TasksExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
-        let internal =
-            |err: String| ExtensionError::new("tasks.manifest", err, ErrorClass::Internal);
-        Ok(Manifest {
-            name: TasksExtension::NAME.to_string(),
-            version: Version::parse(env!("CARGO_PKG_VERSION"))
-                .map_err(|err| internal(err.to_string()))?,
-            api: VersionReq::parse("^0.1").map_err(|err| internal(err.to_string()))?,
-            requires: BTreeMap::new(),
-            operations: operations(),
-            subscriptions: Vec::new(),
-        })
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
@@ -362,17 +268,17 @@ impl Extension for TasksExtension {
                     active,
                     priority,
                     tags,
-                } = input(raw)?;
+                } = KIT.input(raw)?;
                 let filter = TaskFilter {
-                    status: parse::<TaskStatusFilter>(status)?,
-                    priority: parse::<Priority>(priority)?,
+                    status: KIT.parse::<TaskStatusFilter>(status)?,
+                    priority: KIT.parse::<Priority>(priority)?,
                     tags,
                     active,
                 };
                 let tasks =
-                    rdm_core::ops::task::list_tasks(&store, &project).map_err(core_error)?;
+                    rdm_core::ops::task::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
                 let filtered = rdm_core::ops::task::filter_tasks(tasks, &filter);
-                output(
+                KIT.output(
                     filtered
                         .iter()
                         .map(|(slug, doc)| json::task_summary_to_json(slug, doc))
@@ -385,12 +291,12 @@ impl Extension for TasksExtension {
                     slug,
                     no_body,
                     at,
-                } = input(raw)?;
+                } = KIT.input(raw)?;
                 let mut doc = match at.as_deref() {
                     Some(sha) => rdm_core::io::load_task_at(&store, &project, &slug, sha),
                     None => rdm_core::io::load_task(&store, &project, &slug),
                 }
-                .map_err(core_error)?;
+                .map_err(|e| KIT.core(e))?;
                 if no_body {
                     doc.body = String::new();
                 }
@@ -401,8 +307,8 @@ impl Extension for TasksExtension {
                     &project,
                     &ItemRef::Task { slug: slug.clone() },
                 )
-                .map_err(core_error)?;
-                output(
+                .map_err(|e| KIT.core(e))?;
+                KIT.output(
                     json::task_to_json(&slug, &doc, at.as_deref()).with_plans(
                         plans
                             .iter()
@@ -412,15 +318,15 @@ impl Extension for TasksExtension {
                 )
             }
             "task.history" => {
-                let HistoryInput { project, slug } = input(raw)?;
+                let HistoryInput { project, slug } = KIT.input(raw)?;
                 let history = rdm_core::ops::history::task_history(&store, &project, &slug)
-                    .map_err(core_error)?;
+                    .map_err(|e| KIT.core(e))?;
                 if history.is_empty() {
                     // No committed revision: the task is staged-only (an
                     // honest empty history) or does not exist at all.
-                    rdm_core::io::load_task(&store, &project, &slug).map_err(core_error)?;
+                    rdm_core::io::load_task(&store, &project, &slug).map_err(|e| KIT.core(e))?;
                 }
-                output(
+                KIT.output(
                     history
                         .iter()
                         .map(json::history_entry_to_json)
@@ -435,8 +341,8 @@ impl Extension for TasksExtension {
                     priority,
                     tags,
                     body,
-                } = input(raw)?;
-                let priority = parse::<Priority>(priority)?.unwrap_or(Priority::Medium);
+                } = KIT.input(raw)?;
+                let priority = KIT.parse::<Priority>(priority)?.unwrap_or(Priority::Medium);
                 let title = title.as_deref().unwrap_or(&slug);
                 let doc = rdm_core::ops::task::create_task(
                     &mut store,
@@ -449,14 +355,10 @@ impl Extension for TasksExtension {
                         body: body.as_deref(),
                     },
                 )
-                .map_err(core_error)?;
-                output(json::task_to_json(&slug, &doc, None))
+                .map_err(|e| KIT.core(e))?;
+                KIT.output(json::task_to_json(&slug, &doc, None))
             }
-            other => Err(ExtensionError::new(
-                "tasks.unknown-operation",
-                format!("the tasks extension has no operation `{other}`"),
-                ErrorClass::NotFound,
-            )),
+            other => Err(KIT.unknown_operation(other)),
         }
     }
 }
@@ -464,20 +366,6 @@ impl Extension for TasksExtension {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_core_error_keeps_its_message_and_gets_a_kebab_code() {
-        let err = core_error(CoreError::TaskNotFound("x".to_string()));
-        assert_eq!(err.code, "tasks.task-not-found");
-        assert_eq!(err.class, ErrorClass::NotFound);
-        assert_eq!(
-            err.message,
-            CoreError::TaskNotFound("x".to_string()).to_string()
-        );
-        let dup = core_error(CoreError::DuplicateSlug("x".to_string()));
-        assert_eq!(dup.code, "tasks.duplicate-slug");
-        assert_eq!(dup.class, ErrorClass::Conflict);
-    }
 
     #[test]
     fn the_manifest_registers() {
