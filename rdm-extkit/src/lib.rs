@@ -213,7 +213,8 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::SourcePathNotFound { .. }
         | E::BodyAtRevisionMissing { .. }
         | E::RevisionUnknown { .. }
-        | E::ProjectSourceRepoMissing(_) => ErrorClass::NotFound,
+        | E::ProjectSourceRepoMissing(_)
+        | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
         | E::PlanExists(_)
@@ -310,6 +311,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::InvalidPath(_)
         | E::InvalidPhaseSelection(_)
         | E::InvalidConfigValue { .. }
+        | E::RepoExtensionKeyNotAllowed { .. }
         | E::UnknownModelPreset { .. }
         | E::StepDoesNotEscalate { .. }
         | E::ItemTierNotApplicable { .. }

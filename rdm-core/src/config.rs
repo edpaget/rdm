@@ -582,6 +582,45 @@ pub struct GlobalConfig {
     /// [`resolve_max_refutations`] for the full resolution rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_refutations: Option<u64>,
+
+    /// The executable extensions this user trusts (`[extensions.trusted]`).
+    ///
+    /// Global-only: a plan repo can require an extension
+    /// ([`Config::extensions`]) but never make one runnable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<GlobalExtensionsConfig>,
+}
+
+/// The global config's `[extensions]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct GlobalExtensionsConfig {
+    /// The trusted executable extensions, by name
+    /// (`[extensions.trusted.<name>]`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub trusted: BTreeMap<String, TrustedExtension>,
+}
+
+/// One trusted executable extension: `[extensions.trusted.<name>]`.
+///
+/// Trust is pinned to the path as given, not to the file's contents or the
+/// target of a symlink at it: whatever executable is at the path when rdm
+/// runs is the extension, so replacing it there needs no re-trust.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrustedExtension {
+    /// The executable's absolute path.
+    pub path: PathBuf,
+}
+
+/// A plan repo's `[extensions]` table in `rdm.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct RepoExtensionsConfig {
+    /// The extensions the repo requires, by name, each with a semantic
+    /// version range (`[extensions.required] <name> = "<range>"`).
+    #[serde(default)]
+    pub required: BTreeMap<String, String>,
 }
 
 impl GlobalConfig {
@@ -615,10 +654,210 @@ impl GlobalConfig {
     /// unrecognized value, or if a `[models.profiles.<host>.<tier>]` effort
     /// or a `[models.presets.<name>.<host>]` tier or step override effort is
     /// not one the host accepts (see [`Host::valid_efforts`]).
+    ///
+    /// Also returns [`Error::InvalidConfigValue`] if a trusted extension's
+    /// name is not lowercase kebab-case or its `path` is not absolute — a
+    /// relative path would be looked up on `PATH`, which never makes an
+    /// executable trusted.
     pub fn validate(&self) -> Result<()> {
         validate_format(&self.default_format)?;
+        for (name, path) in self.trusted_extensions() {
+            validate_trusted(name, path)?;
+        }
         validate_models(&self.models)
     }
+
+    /// The trusted executable extensions, by name, with their paths.
+    pub fn trusted_extensions(&self) -> impl Iterator<Item = (&str, &Path)> {
+        self.extensions.iter().flat_map(|extensions| {
+            extensions
+                .trusted
+                .iter()
+                .map(|(name, trusted)| (name.as_str(), trusted.path.as_path()))
+        })
+    }
+
+    /// Trusts the executable at `path` as extension `name`, returning the
+    /// path it replaces when `name` was already trusted.
+    ///
+    /// ```
+    /// use rdm_core::config::GlobalConfig;
+    /// use std::path::Path;
+    ///
+    /// let mut global = GlobalConfig::default();
+    /// assert_eq!(global.trust("acme", Path::new("/opt/acme")).unwrap(), None);
+    /// let replaced = global.trust("acme", Path::new("/usr/bin/acme")).unwrap();
+    /// assert_eq!(replaced.as_deref(), Some(Path::new("/opt/acme")));
+    /// assert!(global.trust("acme", Path::new("acme")).is_err());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidConfigValue`] if `name` is not lowercase
+    /// kebab-case or `path` is not absolute.
+    pub fn trust(&mut self, name: &str, path: &Path) -> Result<Option<PathBuf>> {
+        validate_trusted(name, path)?;
+        let replaced = self
+            .extensions
+            .get_or_insert_with(GlobalExtensionsConfig::default)
+            .trusted
+            .insert(
+                name.to_string(),
+                TrustedExtension {
+                    path: path.to_path_buf(),
+                },
+            );
+        Ok(replaced.map(|trusted| trusted.path))
+    }
+
+    /// Stops trusting extension `name`, returning the path it was trusted
+    /// at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ExtensionNotTrusted`] if `name` is not trusted.
+    pub fn untrust(&mut self, name: &str) -> Result<PathBuf> {
+        let removed = self
+            .extensions
+            .as_mut()
+            .and_then(|extensions| extensions.trusted.remove(name))
+            .ok_or_else(|| Error::ExtensionNotTrusted {
+                name: name.to_string(),
+            })?;
+        if self
+            .extensions
+            .as_ref()
+            .is_some_and(|extensions| extensions.trusted.is_empty())
+        {
+            self.extensions = None;
+        }
+        Ok(removed.path)
+    }
+}
+
+/// Whether `name` is an extension name: lowercase kebab-case, the rule
+/// `rdm_host::manifest::is_kebab_case` applies to a manifest's name.
+fn is_extension_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+}
+
+/// Refuses an extension name that is not lowercase kebab-case; `key` names
+/// where it was given.
+fn validate_extension_name(key: &str, name: &str) -> Result<()> {
+    if is_extension_name(name) {
+        return Ok(());
+    }
+    Err(Error::InvalidConfigValue {
+        key: key.to_string(),
+        value: name.to_string(),
+        valid: "a lowercase kebab-case extension name such as acme-lint".to_string(),
+    })
+}
+
+/// Refuses a trust entry whose name is not kebab-case or whose path is not
+/// absolute.
+fn validate_trusted(name: &str, path: &Path) -> Result<()> {
+    let key = format!("extensions.trusted.{name}");
+    validate_extension_name(&key, name)?;
+    if !path.is_absolute() {
+        return Err(Error::InvalidConfigValue {
+            key: format!("{key}.path"),
+            value: path.display().to_string(),
+            valid: "an absolute path to the executable — a relative path would be looked up \
+                    on PATH, which never makes an executable trusted"
+                .to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Parses one `[extensions.required]` entry: `name` must be kebab-case and
+/// `range` a semantic version range.
+fn parse_required(name: &str, range: &str) -> Result<semver::VersionReq> {
+    let key = format!("extensions.required.{name}");
+    validate_extension_name(&key, name)?;
+    semver::VersionReq::parse(range).map_err(|_| Error::InvalidConfigValue {
+        key,
+        value: range.to_string(),
+        valid: "a semantic version range such as \"^1.2\"".to_string(),
+    })
+}
+
+/// The extensions a plan repo's `rdm.toml` requires, by name, each with
+/// its version range.
+///
+/// Reads only the `[extensions]` table from the raw TOML, so it runs before
+/// (and independently of) [`Config::from_toml`], like
+/// [`check_min_rdm_version`]. TOML that does not parse at all, or has no
+/// `extensions` key, requires nothing: the existing config loaders report
+/// it.
+///
+/// ```
+/// use rdm_core::config::required_extensions;
+///
+/// let required = required_extensions("[extensions.required]\nacme = \"^1.2\"\n").unwrap();
+/// assert!(required["acme"].matches(&semver::Version::new(1, 4, 0)));
+/// assert!(required_extensions("[extensions.trusted.acme]\npath = \"/opt/acme\"\n").is_err());
+/// ```
+///
+/// # Errors
+///
+/// Returns [`Error::RepoExtensionKeyNotAllowed`] for any key under
+/// `[extensions]` other than `required`, and [`Error::InvalidConfigValue`]
+/// when `extensions` or `extensions.required` is not a table, or an entry's
+/// name is not kebab-case or its value is not a string holding a version
+/// range — a repo can never name a path or a command.
+pub fn required_extensions(rdm_toml: &str) -> Result<BTreeMap<String, semver::VersionReq>> {
+    let Ok(table) = rdm_toml.parse::<toml::Table>() else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(extensions) = table.get("extensions") else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(extensions) = extensions.as_table() else {
+        return Err(Error::InvalidConfigValue {
+            key: "extensions".to_string(),
+            value: extensions.to_string(),
+            valid: "a table holding only [extensions.required]".to_string(),
+        });
+    };
+    if let Some(key) = extensions.keys().find(|key| *key != "required") {
+        return Err(Error::RepoExtensionKeyNotAllowed {
+            key: format!("extensions.{key}"),
+        });
+    }
+    let Some(required) = extensions.get("required") else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(required) = required.as_table() else {
+        return Err(Error::InvalidConfigValue {
+            key: "extensions.required".to_string(),
+            value: required.to_string(),
+            valid: "a table of <name> = \"<version range>\" entries".to_string(),
+        });
+    };
+    required
+        .iter()
+        .map(|(name, value)| {
+            let Some(range) = value.as_str() else {
+                return Err(Error::InvalidConfigValue {
+                    key: format!("extensions.required.{name}"),
+                    value: value.to_string(),
+                    valid: "a version range string such as \"^1\" — rdm.toml cannot name an \
+                            extension's path or command; trust an executable with \
+                            `rdm ext trust <name> --path <executable>`"
+                        .to_string(),
+                });
+            };
+            Ok((name.clone(), parse_required(name, range)?))
+        })
+        .collect()
 }
 
 /// Configuration stored in `rdm.toml` at the plan repo root.
@@ -695,6 +934,16 @@ pub struct Config {
     /// config round trips preserve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_rdm_version: Option<String>,
+
+    /// The extensions this repo requires (`[extensions.required]`).
+    ///
+    /// Repo-only — the global config's `[extensions]` table says which
+    /// executables are trusted, a different thing — and carried through
+    /// [`Config::with_global_defaults`] unchanged. Enforced from the raw
+    /// TOML by [`required_extensions`] before any command runs; kept here
+    /// so config round trips preserve it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<RepoExtensionsConfig>,
 }
 
 impl Config {
@@ -729,11 +978,18 @@ impl Config {
     /// or a `[models.presets.<name>.<host>]` tier or step override effort is
     /// not one the host accepts (see [`Host::valid_efforts`]), or if
     /// `min_rdm_version` is set but is not a strict semantic version (see
-    /// [`parse_min_rdm_version`]).
+    /// [`parse_min_rdm_version`]), or if an `[extensions.required]` entry's
+    /// name is not lowercase kebab-case or its range is not a semantic
+    /// version range.
     pub fn validate(&self) -> Result<()> {
         validate_format(&self.default_format)?;
         if let Some(v) = &self.min_rdm_version {
             parse_min_rdm_version(v)?;
+        }
+        if let Some(extensions) = &self.extensions {
+            for (name, range) in &extensions.required {
+                parse_required(name, range)?;
+            }
         }
         validate_models(&self.models)
     }
@@ -768,6 +1024,8 @@ impl Config {
             projects: self.projects.clone(),
             // Repo-only: a format floor describes the repo, not the machine.
             min_rdm_version: self.min_rdm_version.clone(),
+            // Repo-only: what the repo requires, not what the machine trusts.
+            extensions: self.extensions.clone(),
         }
     }
 
@@ -4095,5 +4353,169 @@ reviewed = true
                 "the rejection must say how to remove the setting: {msg}"
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Extensions: trusted executables (global) and required extensions
+    // (repo).
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn required_extensions_round_trip_through_repo_config() {
+        let toml = "[extensions.required]\nacme = \"^1.2\"\nlint = \">=0.3, <0.5\"\n";
+        let config = Config::from_toml(toml).unwrap();
+        let required = &config.extensions.as_ref().unwrap().required;
+        assert_eq!(required["acme"], "^1.2");
+        assert_eq!(required["lint"], ">=0.3, <0.5");
+        let again = Config::from_toml(&config.to_toml().unwrap()).unwrap();
+        assert_eq!(again, config);
+        let merged = config.with_global_defaults(&GlobalConfig::default());
+        assert_eq!(merged.extensions, config.extensions);
+    }
+
+    #[test]
+    fn repo_config_validates_required_extensions() {
+        for toml in [
+            "[extensions.required]\nacme = \"latest\"\n",
+            "[extensions.required]\nAcme = \"^1\"\n",
+        ] {
+            assert!(
+                matches!(
+                    Config::from_toml(toml),
+                    Err(Error::InvalidConfigValue { .. })
+                ),
+                "{toml}"
+            );
+        }
+        assert!(Config::from_toml("[extensions.trusted.acme]\npath = \"/x\"\n").is_err());
+    }
+
+    #[test]
+    fn trusted_extensions_round_trip_through_global_config() {
+        let toml = "[extensions.trusted.acme]\npath = \"/opt/acme/bin/rdm-ext-acme\"\n";
+        let global = GlobalConfig::from_toml(toml).unwrap();
+        let trusted: Vec<_> = global.trusted_extensions().collect();
+        assert_eq!(
+            trusted,
+            vec![("acme", Path::new("/opt/acme/bin/rdm-ext-acme"))]
+        );
+        let again = GlobalConfig::from_toml(&global.to_toml().unwrap()).unwrap();
+        assert_eq!(again, global);
+    }
+
+    #[test]
+    fn global_config_refuses_a_relative_or_misnamed_trust_entry() {
+        for (toml, key) in [
+            (
+                "[extensions.trusted.acme]\npath = \"rdm-ext-acme\"\n",
+                "extensions.trusted.acme.path",
+            ),
+            (
+                "[extensions.trusted.Acme]\npath = \"/opt/acme\"\n",
+                "extensions.trusted.Acme",
+            ),
+        ] {
+            match GlobalConfig::from_toml(toml) {
+                Err(Error::InvalidConfigValue { key: got, .. }) => assert_eq!(got, key),
+                other => panic!("{toml}: {other:?}"),
+            }
+        }
+        assert!(
+            GlobalConfig::from_toml("[extensions.trusted.acme]\npath = \"/x\"\nenabled = 1\n")
+                .is_err()
+        );
+        assert!(GlobalConfig::from_toml("[extensions]\nrequired = {}\n").is_err());
+    }
+
+    #[test]
+    fn trust_replaces_an_entry_and_returns_the_old_path() {
+        let mut global = GlobalConfig::default();
+        assert_eq!(global.trust("acme", Path::new("/a/acme")).unwrap(), None);
+        assert_eq!(
+            global.trust("acme", Path::new("/b/acme")).unwrap(),
+            Some(PathBuf::from("/a/acme"))
+        );
+        assert_eq!(
+            global.trusted_extensions().collect::<Vec<_>>(),
+            vec![("acme", Path::new("/b/acme"))]
+        );
+        assert!(matches!(
+            global.trust("acme", Path::new("acme")),
+            Err(Error::InvalidConfigValue { .. })
+        ));
+        assert!(matches!(
+            global.trust("not kebab", Path::new("/a")),
+            Err(Error::InvalidConfigValue { .. })
+        ));
+    }
+
+    #[test]
+    fn untrust_removes_an_entry_and_refuses_an_unknown_one() {
+        let mut global = GlobalConfig::default();
+        global.trust("acme", Path::new("/a/acme")).unwrap();
+        assert_eq!(global.untrust("acme").unwrap(), PathBuf::from("/a/acme"));
+        assert_eq!(global.extensions, None, "an empty table is dropped");
+        match global.untrust("acme") {
+            Err(err @ Error::ExtensionNotTrusted { .. }) => {
+                assert!(err.to_string().contains("acme"), "{err}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn required_extensions_reads_the_ranges() {
+        let required = required_extensions(
+            "default_format = \"json\"\n[extensions.required]\nacme = \"^1.2\"\nlint = \"=0.3.0\"\n",
+        )
+        .unwrap();
+        assert_eq!(required.len(), 2);
+        assert!(required["acme"].matches(&v("1.9.0")));
+        assert!(!required["acme"].matches(&v("2.0.0")));
+        assert!(required["lint"].matches(&v("0.3.0")));
+        assert!(required_extensions("[extensions]\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn required_extensions_is_empty_when_absent_or_unparseable() {
+        for toml in ["", "default_format = \"json\"\n", "this is [not toml"] {
+            assert!(required_extensions(toml).unwrap().is_empty(), "{toml}");
+        }
+    }
+
+    #[test]
+    fn required_extensions_refuses_every_other_key_and_shape() {
+        match required_extensions("[extensions.trusted.acme]\npath = \"/opt/acme\"\n") {
+            Err(err @ Error::RepoExtensionKeyNotAllowed { .. }) => {
+                let message = err.to_string();
+                assert!(message.contains("extensions.trusted"), "{message}");
+                assert!(message.contains("rdm ext trust"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let invalid = |toml: &str| match required_extensions(toml) {
+            Err(err @ Error::InvalidConfigValue { .. }) => err,
+            other => panic!("{toml}: {other:?}"),
+        };
+        let err = invalid("[extensions.required]\nacme = { path = \"/opt/acme\" }\n");
+        assert!(
+            err.to_string().contains("extensions.required.acme"),
+            "{err}"
+        );
+        assert!(err.to_string().contains("cannot name"), "{err}");
+        let err = invalid("[extensions.required]\nacme = \"latest\"\n");
+        assert!(
+            err.to_string().contains("extensions.required.acme"),
+            "{err}"
+        );
+        let err = invalid("[extensions.required]\nAcme = \"^1\"\n");
+        assert!(
+            err.to_string().contains("extensions.required.Acme"),
+            "{err}"
+        );
+        let err = invalid("[extensions]\nrequired = \"acme\"\n");
+        assert!(err.to_string().contains("'extensions.required'"), "{err}");
+        let err = invalid("extensions = 3\n");
+        assert!(err.to_string().contains("'extensions'"), "{err}");
     }
 }

@@ -699,6 +699,19 @@ pub enum Error {
         /// The running rdm's version.
         running: String,
     },
+    /// `rdm ext untrust` named an extension the global config does not
+    /// trust.
+    ExtensionNotTrusted {
+        /// The extension's name.
+        name: String,
+    },
+    /// A plan repo's `rdm.toml` declares a key under `[extensions]` other
+    /// than `required`: a repo may require an extension, but never name the
+    /// path or command that runs one.
+    RepoExtensionKeyNotAllowed {
+        /// The key, spelled `extensions.<key>`.
+        key: String,
+    },
     /// A git operation failed.
     Git(String),
     /// The revision exists, but the requested path is not present in that
@@ -1735,6 +1748,18 @@ impl std::fmt::Display for Error {
                 "refusing to set min_rdm_version to {value}: it is newer than this rdm \
                  ({running}), which would then refuse every command on this repo; \
                  check the value, or run a newer rdm to set it"
+            ),
+            Error::ExtensionNotTrusted { name } => write!(
+                f,
+                "extension '{name}' is not trusted — list the trusted extensions with \
+                 `rdm ext list`"
+            ),
+            Error::RepoExtensionKeyNotAllowed { key } => write!(
+                f,
+                "'{key}' is not allowed in rdm.toml: a plan repo may only declare \
+                 [extensions.required] <name> = \"<version range>\", never the path or \
+                 command that runs an extension; trust an executable in your own config \
+                 with `rdm ext trust <name> --path <executable>`"
             ),
             Error::Git(msg) => write!(f, "git error: {msg}"),
             Error::BodyAtRevisionMissing { path, sha } => {

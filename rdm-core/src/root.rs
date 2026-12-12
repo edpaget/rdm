@@ -6,6 +6,7 @@
 //! repo is located identically no matter how rdm is invoked. Binary crates
 //! cannot import each other, so this logic lives in the core library.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::config::GlobalConfig;
@@ -39,6 +40,25 @@ pub fn default_data_dir() -> Option<PathBuf> {
         std::env::var("HOME")
             .ok()
             .map(|home| PathBuf::from(home).join(".local").join("share").join("rdm"))
+    }
+}
+
+/// Returns the directory executable extensions' manifests are cached in.
+///
+/// Resolution: `$XDG_CACHE_HOME/rdm/extensions` or
+/// `~/.cache/rdm/extensions`. Returns `None` if neither `$XDG_CACHE_HOME`
+/// nor `$HOME` is set: there is then no cache. It only computes the path;
+/// nothing is created.
+pub fn extension_cache_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CACHE_HOME") {
+        Some(PathBuf::from(xdg).join("rdm").join("extensions"))
+    } else {
+        std::env::var("HOME").ok().map(|home| {
+            PathBuf::from(home)
+                .join(".cache")
+                .join("rdm")
+                .join("extensions")
+        })
     }
 }
 
@@ -183,6 +203,25 @@ pub fn ensure_supported_repo(plan_root: &Path) -> Result<()> {
     }
 }
 
+/// The extensions a plan repo requires: the `[extensions.required]` table
+/// of `<plan_root>/rdm.toml`, by name, each with its version range.
+///
+/// Applies [`required_extensions`](crate::config::required_extensions). A
+/// missing or unreadable file requires nothing, as in
+/// [`ensure_supported_repo`].
+///
+/// # Errors
+///
+/// Returns [`Error::RepoExtensionKeyNotAllowed`] or
+/// [`Error::InvalidConfigValue`] as
+/// [`required_extensions`](crate::config::required_extensions) does.
+pub fn required_extensions(plan_root: &Path) -> Result<BTreeMap<String, semver::VersionReq>> {
+    match std::fs::read_to_string(plan_root.join("rdm.toml")) {
+        Ok(contents) => crate::config::required_extensions(&contents),
+        Err(_) => Ok(BTreeMap::new()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +273,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn required_extensions_reads_rdm_toml() {
+        let dir = tempfile::TempDir::new().unwrap();
+        assert!(required_extensions(dir.path()).unwrap().is_empty());
+        std::fs::write(
+            dir.path().join("rdm.toml"),
+            "[extensions.required]\nacme = \"^1\"\n",
+        )
+        .unwrap();
+        let required = required_extensions(dir.path()).unwrap();
+        assert_eq!(required.keys().collect::<Vec<_>>(), ["acme"]);
+        std::fs::write(
+            dir.path().join("rdm.toml"),
+            "[extensions.trusted.acme]\npath = \"/opt/acme\"\n",
+        )
+        .unwrap();
+        assert!(matches!(
+            required_extensions(dir.path()),
+            Err(Error::RepoExtensionKeyNotAllowed { .. })
+        ));
+    }
+
+    #[test]
+    fn extension_cache_dir_follows_xdg_then_home() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _restore = EnvGuard::capture(&["HOME", "XDG_CACHE_HOME"]);
+        // SAFETY: ENV_LOCK is held above, so no other thread reads or writes
+        // these vars while they are changed; the guard restores them.
+        unsafe {
+            std::env::set_var("XDG_CACHE_HOME", "/xdg/cache");
+            std::env::set_var("HOME", "/home/me");
+        }
+        assert_eq!(
+            extension_cache_dir(),
+            Some(PathBuf::from("/xdg/cache/rdm/extensions"))
+        );
+        // SAFETY: as above.
+        unsafe {
+            std::env::remove_var("XDG_CACHE_HOME");
+        }
+        assert_eq!(
+            extension_cache_dir(),
+            Some(PathBuf::from("/home/me/.cache/rdm/extensions"))
+        );
+        // SAFETY: as above.
+        unsafe {
+            std::env::remove_var("HOME");
+        }
+        assert_eq!(extension_cache_dir(), None);
     }
 
     #[test]
