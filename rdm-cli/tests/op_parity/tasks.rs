@@ -14,10 +14,10 @@ read_rows! {
 write_rows! {
     task_create_full(output): [
         "task", "create", "new-task", "--title", "New Task", "--priority", "high",
-        "--tags", "core,ui", "--body", "A new task linking rdm:task/plain-task.",
+        "--tags", "core,ui", "--body", "A new task linking [plain](rdm:task/plain-task).",
         "--no-edit", "--project", "fbm"
     ] => "task.create" {
         "project": "fbm", "slug": "new-task", "title": "New Task", "priority": "high",
-        "tags": ["core", "ui"], "body": "A new task linking rdm:task/plain-task."
+        "tags": ["core", "ui"], "body": "A new task linking [plain](rdm:task/plain-task)."
     },
 }

@@ -1,0 +1,290 @@
+#![warn(missing_docs)]
+//! rdm-ext-links: rdm's built-in `links` extension.
+//!
+//! It offers the link commands as host operations — `link.check`,
+//! `link.list`, `link.resolve` (`rdm link …`), `link.backlinks` (`rdm
+//! backlinks`) and `migrate.links` (`rdm migrate links`) — by wrapping the
+//! same `rdm_core` functions the commands call, and returns what each
+//! prints with `--format json`. Documents are read and written through a
+//! [`HostStore`]; a source-repository backlinks target reads the source the
+//! caller attached through a [`HostSource`].
+//!
+//! `link.check` returns its report whatever it finds; the command's nonzero
+//! exit on a broken link is the adapter's. Its code-link verification reads
+//! the invoking checkout only when that checkout is the project's
+//! configured source; with no checkout attached it records that
+//! verification was skipped, as the command does outside a checkout.
+//!
+//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! and on no other extension crate. The `rdm` binary compiles it in behind
+//! its default `ext-links` cargo feature.
+
+use rdm_core::json;
+use rdm_core::json::MigrateLinksJson;
+use rdm_core::ops::links::BacklinkTarget;
+use rdm_core::source_select::{ConfiguredSource, SourceEnvironment};
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{array_of, boolean, object, object_with, project, slug};
+use rdm_host::{Extension, ExtensionError, Host, HostSource, HostStore, Manifest, OperationSpec};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The built-in `links` extension.
+#[derive(Debug, Default)]
+pub struct LinksExtension;
+
+impl LinksExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "links";
+
+    /// The extension.
+    #[must_use]
+    pub fn new() -> LinksExtension {
+        LinksExtension
+    }
+}
+
+const KIT: Kit = Kit::new(LinksExtension::NAME);
+
+fn operations() -> Vec<OperationSpec> {
+    vec![
+        OperationSpec {
+            name: "link.check".to_string(),
+            summary: "Check a project's (or one document's) links for dangling targets".to_string(),
+            input: object(&["project"], json!({ "project": project(), "on": slug() })),
+            output: object_with(&["dangling", "diagnostics"]),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        OperationSpec {
+            name: "link.list".to_string(),
+            summary: "List a document's outgoing links, each resolved".to_string(),
+            input: object(
+                &["project", "on"],
+                json!({ "project": project(), "on": slug() }),
+            ),
+            output: array_of(object_with(&["uri"])),
+            mutates: false,
+            hints: rdm_extkit::hints(&[], None),
+        },
+        OperationSpec {
+            name: "link.resolve".to_string(),
+            summary: "Resolve one rdm: link".to_string(),
+            input: object(
+                &["project", "uri"],
+                json!({ "project": project(), "uri": slug() }),
+            ),
+            output: object_with(&["kind"]),
+            mutates: false,
+            hints: rdm_extkit::hints(&["uri"], None),
+        },
+        OperationSpec {
+            name: "link.backlinks".to_string(),
+            summary: "List what references a plan item, or annotates a source commit or path"
+                .to_string(),
+            input: object(
+                &["project", "reference"],
+                json!({ "project": project(), "reference": slug() }),
+            ),
+            output: array_of(json!({ "type": "object" })),
+            mutates: false,
+            hints: rdm_extkit::hints(&["reference"], None),
+        },
+        OperationSpec {
+            name: "migrate.links".to_string(),
+            summary: "Respell the plan repo's bare references as rdm: links".to_string(),
+            input: object(&[], json!({ "dry_run": boolean() })),
+            output: object_with(&["dry_run"]),
+            mutates: true,
+            hints: rdm_host::AdapterHints::default(),
+        },
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CheckInput {
+    project: String,
+    on: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListInput {
+    project: String,
+    on: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveInput {
+    project: String,
+    uri: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BacklinksInput {
+    project: String,
+    reference: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrateInput {
+    #[serde(default)]
+    dry_run: bool,
+}
+
+impl Extension for LinksExtension {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        let mut store = HostStore::new(host);
+        let core = |e| KIT.core(e);
+        match op {
+            "link.check" => {
+                let CheckInput { project, on } = KIT.input(raw)?;
+                let target = on
+                    .as_deref()
+                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .transpose()
+                    .map_err(core)?;
+                let mut report = match &target {
+                    Some(t) => t
+                        .document()
+                        .and_then(|item| {
+                            rdm_core::ops::links::check_document(&store, &project, item)
+                        })
+                        .map_err(core)?,
+                    None => rdm_core::ops::links::check_project(&store, &project).map_err(core)?,
+                };
+                let source = rdm_core::io::load_project(&store, &project)
+                    .ok()
+                    .and_then(|doc| doc.frontmatter.source);
+                // No checkout is attached to an operation yet: the invoking
+                // checkout is never read, as outside one.
+                let env = SourceEnvironment {
+                    in_checkout: false,
+                    checkout_matches_configured: false,
+                    checkout_is_plan_repo: false,
+                    configured: source.as_ref().map(|src| ConfiguredSource {
+                        locator: src.repo.as_str(),
+                        is_local_dir: false,
+                    }),
+                };
+                rdm_core::ops::links::verify_links_in_environment(
+                    &mut report,
+                    &env,
+                    None,
+                    source.as_ref(),
+                );
+                let on_label = target.as_ref().map(rdm_core::model::ReviewTarget::label);
+                KIT.output(json::link_check_report_to_json(
+                    &report,
+                    on_label.as_deref(),
+                ))
+            }
+            "link.list" => {
+                let ListInput { project, on } = KIT.input(raw)?;
+                let target = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
+                    .map_err(core)?;
+                let (_doc_ref, edges, containing_commit) = target
+                    .document()
+                    .and_then(|item| rdm_core::ops::links::document_links(&store, &project, item))
+                    .map_err(core)?;
+                let mut out = Vec::with_capacity(edges.len());
+                for edge in &edges {
+                    let link = &edge.target;
+                    let resolved = rdm_core::ops::links::resolve_link(
+                        &store,
+                        &project,
+                        containing_commit.as_deref(),
+                        link,
+                    )
+                    .map_err(core)?;
+                    let item_path = rdm_core::ops::links::item_path_for(&store, &project, link)
+                        .map_err(core)?;
+                    out.push(json::outgoing_link_to_json(
+                        &link.to_string(),
+                        json::resolved_to_json(&resolved, item_path.as_deref()),
+                    ));
+                }
+                KIT.output(out)
+            }
+            "link.resolve" => {
+                let ResolveInput { project, uri } = KIT.input(raw)?;
+                let link = rdm_core::link::parse(&uri).map_err(|e| {
+                    KIT.invalid_input(format!("'{uri}' is not a valid rdm: link: {e}"))
+                })?;
+                let resolved = rdm_core::ops::links::resolve_link(&store, &project, None, &link)
+                    .map_err(core)?;
+                let item_path =
+                    rdm_core::ops::links::item_path_for(&store, &project, &link).map_err(core)?;
+                KIT.output(json::resolved_to_json(&resolved, item_path.as_deref()))
+            }
+            "link.backlinks" => {
+                let BacklinksInput { project, reference } = KIT.input(raw)?;
+                let target =
+                    rdm_core::ops::links::parse_backlink_target(&store, &project, &reference)
+                        .map_err(core)?;
+                if matches!(target, BacklinkTarget::Item(_)) {
+                    let entries =
+                        rdm_core::ops::links::backlinks(&store, &project, &target).map_err(core)?;
+                    return KIT.output(
+                        entries
+                            .iter()
+                            .map(json::backlink_entry_to_json)
+                            .collect::<Vec<_>>(),
+                    );
+                }
+                let source = HostSource::new(store.host_ref());
+                let annotations =
+                    rdm_core::ops::links::code_annotations(&store, &source, &project, &target)
+                        .map_err(core)?;
+                KIT.output(
+                    annotations
+                        .iter()
+                        .map(json::code_annotation_to_json)
+                        .collect::<Vec<_>>(),
+                )
+            }
+            "migrate.links" => {
+                let MigrateInput { dry_run } = KIT.input(raw)?;
+                let planned = rdm_core::ops::migrate::plan_link_migration(&store).map_err(core)?;
+                let migration = if dry_run || planned.is_empty() {
+                    planned
+                } else {
+                    rdm_core::ops::migrate::migrate_links(&mut store).map_err(core)?
+                };
+                KIT.output(MigrateLinksJson::new(&migration, dry_run))
+            }
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_registers() {
+        let kinds = rdm_core::builtin_kinds::builtin();
+        let host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(LinksExtension::new()))
+            .build();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        for op in [
+            "link.check",
+            "link.list",
+            "link.resolve",
+            "link.backlinks",
+            "migrate.links",
+        ] {
+            assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("links"));
+        }
+    }
+}

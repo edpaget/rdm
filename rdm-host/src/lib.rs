@@ -67,4 +67,4 @@ pub use kernel_ops::KernelExtension;
 pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};
 pub use registry::{ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason};
 pub use schema::{Schema, SchemaError, Violation};
-pub use store_port::HostStore;
+pub use store_port::{HostSource, HostStore};

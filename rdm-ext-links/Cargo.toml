@@ -1,0 +1,15 @@
+[package]
+name = "rdm-ext-links"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in links extension: link check, list, resolve, backlinks and the link migration as host operations"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+rdm-extkit = { path = "../rdm-extkit" }
+serde = { workspace = true }
+serde_json = { workspace = true }

@@ -77,6 +77,9 @@ pub struct Opts {
     pub context: Vec<(String, String)>,
     /// Extra environment for both sides.
     pub env: Vec<(String, String)>,
+    /// Whether the command may exit nonzero after printing its JSON, as
+    /// `rdm link check` does on a broken link (the exit is the adapter's).
+    pub cli_may_fail: bool,
 }
 
 impl Opts {
@@ -89,6 +92,12 @@ impl Opts {
     /// Adds the context entry `key=value` to the operation's call.
     pub fn context(mut self, key: &str, value: &str) -> Opts {
         self.context.push((key.to_string(), value.to_string()));
+        self
+    }
+
+    /// Lets the command exit nonzero after printing its JSON.
+    pub fn cli_may_fail(mut self) -> Opts {
+        self.cli_may_fail = true;
         self
     }
 
@@ -132,6 +141,10 @@ impl Repo {
     pub fn cli_json(&self, cli: &[String], opts: &Opts) -> String {
         let mut args = vec!["--format".to_string(), "json".to_string()];
         args.extend(cli.iter().cloned());
+        if opts.cli_may_fail {
+            let out = self.run(&args, opts);
+            return String::from_utf8(out.stdout).expect("utf-8 stdout");
+        }
         self.ok(&args, opts)
     }
 

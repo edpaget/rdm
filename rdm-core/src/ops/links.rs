@@ -1674,6 +1674,107 @@ pub struct LinkCheckReport {
     pub path_verification_skipped: Option<String>,
 }
 
+/// Fills in `report`'s source verification the way `rdm link check` does:
+/// which repository, if any, to verify the report's code and commit links
+/// against is decided by [`crate::source_select::select_source`] under
+/// [`SourceFallback::CwdOnly`](crate::source_select::SourceFallback::CwdOnly)
+/// over `env`, the caller's classification of where it stands. Link check
+/// verifies only inside a checkout that is provably the project's configured
+/// source (`cwd_checkout`, the repository the caller reads that checkout
+/// through); every other environment records why verification was skipped
+/// in `report.path_verification_skipped`.
+///
+/// A link that carries no revision is checked at the configured source's
+/// default branch, else `main`, as [`verify_source_links`] is told.
+pub fn verify_links_in_environment(
+    report: &mut LinkCheckReport,
+    env: &crate::source_select::SourceEnvironment<'_>,
+    cwd_checkout: Option<&dyn SourceRepo>,
+    source: Option<&crate::model::Source>,
+) {
+    use crate::source_select::{SourceFallback, SourceSelection, SourceUnavailable, select_source};
+
+    match select_source(env, SourceFallback::CwdOnly) {
+        // The only cell link check verifies in: the cwd checkout is
+        // provably the project's configured source.
+        SourceSelection::ReadCwdCheckout => {}
+        SourceSelection::Unavailable(SourceUnavailable::NoSourceConfigured) => {
+            report.path_verification_skipped = Some(
+                "project has no configured source repo — skipping path verification".to_string(),
+            );
+            return;
+        }
+        SourceSelection::Unavailable(SourceUnavailable::CheckoutIsNotConfiguredSource {
+            locator,
+        }) => {
+            report.path_verification_skipped = Some(format!(
+                "cwd is inside a git checkout, but not the project's configured source ({locator}) — skipping path verification"
+            ));
+            return;
+        }
+        // `NotInCheckout` and `NoCheckoutAndNoSource` are distinct causes
+        // that share one message: there is no checkout to verify against
+        // either way. `ReadConfiguredLocal` and `ConfiguredSourceNotLocal`
+        // are `ConfiguredLocal`-only outcomes and never reach here.
+        SourceSelection::ReadConfiguredLocal | SourceSelection::Unavailable(_) => {
+            report.path_verification_skipped =
+                Some("not inside a source-repo checkout".to_string());
+            return;
+        }
+    }
+    let (Some(checkout), Some(source)) = (cwd_checkout, source) else {
+        report.path_verification_skipped = Some("not inside a source-repo checkout".to_string());
+        return;
+    };
+    let default_rev = source
+        .default_branch
+        .clone()
+        .unwrap_or_else(|| "main".to_string());
+    verify_source_links(&ByRef(checkout), &default_rev, report);
+}
+
+/// A [`SourceRepo`] trait object as a sized [`SourceRepo`].
+struct ByRef<'a>(&'a dyn SourceRepo);
+
+impl SourceRepo for ByRef<'_> {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        self.0.rev_parse(rev)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<crate::source::SourceEntry> {
+        self.0.read_at(rev, path)
+    }
+
+    fn unified_diff(
+        &self,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> rdm_kernel::Result<Option<String>> {
+        self.0.unified_diff(base, head, path)
+    }
+
+    fn location(&self) -> Option<String> {
+        self.0.location()
+    }
+}
+
+/// For an item link, the plan-repo-relative path of the document it names
+/// — [`Resolved::Item`] carries none — through [`item_ref_path`]; `None` for
+/// a code or commit link, which names no plan-repo document.
+///
+/// # Errors
+///
+/// As [`item_ref_path`].
+pub fn item_path_for(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
+    let target = match link {
+        Link::Doc(target) => target,
+        Link::Code { .. } | Link::Commit { .. } => return Ok(None),
+    };
+    let path = item_ref_path(store, project, target)?;
+    Ok(Some(path.as_str().to_string()))
+}
+
 /// Verifies a report's code and commit links against a source repository,
 /// read only through the [`SourceRepo`] port, filling in
 /// [`LinkCheckReport::missing_at_rev`] and

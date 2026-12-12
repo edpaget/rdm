@@ -1,5 +1,6 @@
 //! [`HostStore`]: a `Store` that runs only through a [`Host`].
 
+use rdm_kernel::source::{SourceEntry, SourceRepo};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::{Store, VersionedStore};
 
@@ -27,6 +28,56 @@ impl<'a> HostStore<'a> {
     /// The host underneath.
     pub fn host(&mut self) -> &mut dyn Host {
         &mut *self.0
+    }
+
+    /// The host underneath, shared: for reading through it, for instance
+    /// with a [`HostSource`], while the store is in use.
+    pub fn host_ref(&self) -> &dyn Host {
+        &*self.0
+    }
+}
+
+/// A [`SourceRepo`] over a [`Host`]'s source-port methods, for running code
+/// written against the source port inside an operation.
+///
+/// Every read goes through the host, so it answers with whatever source
+/// repository the caller attached, and fails with
+/// [`crate::Error::NoSourceRepo`] (as a kernel error) when it attached none.
+pub struct HostSource<'a>(&'a dyn Host);
+
+impl<'a> HostSource<'a> {
+    /// A source repository over `host`.
+    pub fn new(host: &'a dyn Host) -> HostSource<'a> {
+        HostSource(host)
+    }
+}
+
+/// A host error as the kernel's error, for the [`SourceRepo`] methods: a
+/// kernel error stays itself, any other becomes a `Git` error carrying the
+/// host error's message.
+fn kernel_error(err: crate::Error) -> rdm_kernel::Error {
+    match err {
+        crate::Error::Kernel(err) => err,
+        other => rdm_kernel::Error::Git(other.to_string()),
+    }
+}
+
+impl SourceRepo for HostSource<'_> {
+    fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        self.0.source_rev_parse(rev).map_err(kernel_error)
+    }
+
+    fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<SourceEntry> {
+        self.0.source_read(rev, path).map_err(kernel_error)
+    }
+
+    fn unified_diff(
+        &self,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> rdm_kernel::Result<Option<String>> {
+        self.0.source_diff(base, head, path).map_err(kernel_error)
     }
 }
 

@@ -137,10 +137,7 @@ fn check(
 fn verify_paths_at_pinned_rev(store: &AppStore, project: &str, report: &mut LinkCheckReport) {
     #[cfg(feature = "git")]
     {
-        use rdm_core::source_select::{
-            ConfiguredSource, SourceEnvironment, SourceFallback, SourceSelection,
-            SourceUnavailable, select_source,
-        };
+        use rdm_core::source_select::{ConfiguredSource, SourceEnvironment};
 
         let gathered = match crate::source_repo::gather_source_environment(store, project) {
             Ok(gathered) => gathered,
@@ -150,7 +147,6 @@ fn verify_paths_at_pinned_rev(store: &AppStore, project: &str, report: &mut Link
                 return;
             }
         };
-        let cwd = gathered.read_root;
         let source = gathered.source;
         let env = SourceEnvironment {
             in_checkout: gathered.in_checkout,
@@ -164,43 +160,12 @@ fn verify_paths_at_pinned_rev(store: &AppStore, project: &str, report: &mut Link
                 is_local_dir: std::path::Path::new(&src.repo).is_dir(),
             }),
         };
-        match select_source(&env, SourceFallback::CwdOnly) {
-            // The only cell link check verifies in: the cwd checkout is
-            // provably the project's configured source.
-            SourceSelection::ReadCwdCheckout => {}
-            SourceSelection::Unavailable(SourceUnavailable::NoSourceConfigured) => {
-                report.path_verification_skipped = Some(
-                    "project has no configured source repo — skipping path verification"
-                        .to_string(),
-                );
-                return;
-            }
-            SourceSelection::Unavailable(SourceUnavailable::CheckoutIsNotConfiguredSource {
-                locator,
-            }) => {
-                report.path_verification_skipped = Some(format!(
-                    "cwd is inside a git checkout, but not the project's configured source ({locator}) — skipping path verification"
-                ));
-                return;
-            }
-            // `NotInCheckout` and `NoCheckoutAndNoSource` are distinct
-            // causes that share one message: there is no checkout to
-            // verify against either way. `ReadConfiguredLocal` and
-            // `ConfiguredSourceNotLocal` are `ConfiguredLocal`-only
-            // outcomes and never reach here.
-            SourceSelection::ReadConfiguredLocal | SourceSelection::Unavailable(_) => {
-                report.path_verification_skipped =
-                    Some("not inside a source-repo checkout".to_string());
-                return;
-            }
-        }
-        // `ReadCwdCheckout` is only reachable with a configured source.
-        let source = source.expect("a matching checkout implies a configured source");
-        let default_rev = source.default_branch.unwrap_or_else(|| "main".to_string());
-        rdm_core::ops::links::verify_source_links(
-            &rdm_git::GitSourceRepo::new(&cwd),
-            &default_rev,
+        let cwd = rdm_git::GitSourceRepo::new(&gathered.read_root);
+        rdm_core::ops::links::verify_links_in_environment(
             report,
+            &env,
+            Some(&cwd),
+            source.as_ref(),
         );
     }
     #[cfg(not(feature = "git"))]
@@ -292,18 +257,10 @@ fn resolve(
     Ok(())
 }
 
-/// For an item link, computes the plan-repo-relative path to the target
-/// document — [`rdm_core::ops::links::Resolved::Item`] doesn't carry one (see its
-/// doc comment) — via [`rdm_core::ops::links::item_ref_path`], the single
-/// authoritative implementation numeric-phase-stem resolution also backs
-/// for [`rdm_core::ops::links::resolve_item_link`]'s own existence check.
-/// `None` for a code or commit link (neither names a plan-repo document).
+/// For an item link, the plan-repo-relative path to the target document,
+/// via [`rdm_core::ops::links::item_path_for`]; `None` for a code or commit
+/// link.
 fn item_path_for(store: &AppStore, project: &str, link: &Link) -> Result<Option<String>> {
-    let target = match link {
-        Link::Doc(target) => target,
-        Link::Code { .. } | Link::Commit { .. } => return Ok(None),
-    };
-    let path = rdm_core::ops::links::item_ref_path(store, project, target)
-        .context("failed to resolve item link path")?;
-    Ok(Some(path.as_str().to_string()))
+    rdm_core::ops::links::item_path_for(store, project, link)
+        .context("failed to resolve item link path")
 }

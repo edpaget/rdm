@@ -17,7 +17,8 @@
 //!   model tier, tags and bodies), which depends on `sample-roadmap`, and
 //!   the archived `old-roadmap`;
 //! - tasks of every status, priority and several tags, with bodies that
-//!   link items, one link dangling;
+//!   link items (markdown `[text](rdm:…)` links), one dangling, and a
+//!   task (`code-task`) with code and commit links into [`code`];
 //! - a draft plan implementing a task;
 //! - `dispatch.verify` set for [`PROJECT`] only (`[projects.fbm]`);
 //! - `min_rdm_version` set to this rdm's version.
@@ -190,6 +191,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
     let code = fixture.code()?.to_path_buf();
     let code_arg = code.to_string_lossy().into_owned();
     cost_project(&fixture)?;
+    let code_sha = code_commit(&fixture, &code)?;
     let p = PROJECT;
     steps(
         &fixture,
@@ -221,7 +223,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
                 "--tags",
                 "core,ui",
                 "--body",
-                "Builds on rdm:roadmap/sample-roadmap.",
+                "Builds on [sample](rdm:roadmap/sample-roadmap).",
                 "--no-edit",
                 "--project",
                 p,
@@ -246,7 +248,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
         ("6", "zeta", "moderate", "medium", "", "not-started"),
     ] {
         let title = format!("Phase {slug}");
-        let body = format!("Phase {slug} body. See rdm:task/fixture-task-open.");
+        let body = format!("Phase {slug} body. See [open](rdm:task/fixture-task-open).");
         let mut create = vec![
             "phase",
             "create",
@@ -342,14 +344,14 @@ fn build(parent: &Path) -> Result<Template, Failure> {
             "high",
             "core,bug",
             "needs-review",
-            "Awaiting review. Relates to rdm:roadmap/second-roadmap.",
+            "Awaiting review. Relates to [second](rdm:roadmap/second-roadmap).",
         ),
         (
             "reviewed-task",
             "critical",
             "core",
             "reviewed",
-            "Reviewed. Dangling: rdm:task/no-such-task.",
+            "Reviewed. Dangling: [ghost](rdm:task/no-such-task).",
         ),
         ("dropped-task", "low", "", "wont-fix", "Dropped."),
         ("plain-task", "medium", "ui", "open", "Plain."),
@@ -403,6 +405,23 @@ fn build(parent: &Path) -> Result<Template, Failure> {
         ]],
     )?;
     let mut meta = BTreeMap::new();
+    let code_body = format!(
+        "Touches [lib](rdm:src/src/lib.rs) and [gone](rdm:src/src/gone.rs), landed in \
+         [the commit](rdm:src@{code_sha}). See [open](rdm:task/fixture-task-open)."
+    );
+    fixture.ok(&[
+        "task",
+        "create",
+        "code-task",
+        "--title",
+        "Code task",
+        "--body",
+        &code_body,
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    meta.insert("code_sha".to_string(), code_sha);
     plans(&fixture, &mut meta)?;
     runs(&fixture, &mut meta)?;
     fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
@@ -437,7 +456,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
                 "update",
                 "second-roadmap",
                 "--body",
-                "Builds on rdm:roadmap/sample-roadmap. Edited.",
+                "Builds on [sample](rdm:roadmap/sample-roadmap). Edited.",
                 "--no-edit",
                 "--project",
                 p,
@@ -455,6 +474,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
         ],
     )?;
     fixture.ok(&["commit", "-m", "seed: op_parity body edits"])?;
+    bare_reference(&fixture)?;
     let head = head(&fixture)?;
     let root = fixture.dir.keep();
     Ok(Template {
@@ -707,5 +727,51 @@ fn runs(fixture: &SeededPlan, meta: &mut BTreeMap<String, String>) -> Result<(),
     meta.insert("run_closed".to_string(), closed);
     meta.insert("run_open".to_string(), open);
     meta.insert("run_active".to_string(), active);
+    Ok(())
+}
+
+/// Commits `src/lib.rs` to the code repo; returns the commit's SHA.
+fn code_commit(fixture: &SeededPlan, code: &Path) -> Result<String, Failure> {
+    std::fs::create_dir_all(code.join("src")).map_err(infra)?;
+    std::fs::write(
+        code.join("src/lib.rs"),
+        "pub fn answer() -> u32 {\n    42\n}\n",
+    )
+    .map_err(infra)?;
+    fixture.sandbox.git(code, &["add", "src/lib.rs"])?;
+    fixture
+        .sandbox
+        .git(code, &["commit", "--quiet", "-m", "feat: the answer"])?;
+    Ok(fixture
+        .sandbox
+        .git(code, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_string())
+}
+
+/// Respells `plain-task-plan-v2`'s references bare, as an old rdm wrote
+/// them, and commits that with git, so `migrate links` has work to do.
+fn bare_reference(fixture: &SeededPlan) -> Result<(), Failure> {
+    let rel = "projects/fbm/plans/plain-task-plan-v2.md";
+    let path = fixture.plan.join(rel);
+    let text = std::fs::read_to_string(&path).map_err(infra)?;
+    let bare = text
+        .replace(
+            "implements: rdm:task/plain-task",
+            "implements: task/plain-task",
+        )
+        .replace(
+            "supersedes: rdm:plan/plain-task-plan",
+            "supersedes: plan/plain-task-plan",
+        );
+    if bare == text {
+        return Err(infra(format!("{rel} holds no rdm: reference to respell")));
+    }
+    std::fs::write(&path, bare).map_err(infra)?;
+    fixture.sandbox.git(&fixture.plan, &["add", rel])?;
+    fixture.sandbox.git(
+        &fixture.plan,
+        &["commit", "--quiet", "-m", "seed: a bare reference"],
+    )?;
     Ok(())
 }
