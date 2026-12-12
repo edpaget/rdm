@@ -4,12 +4,12 @@ use anyhow::{Context, Result, bail};
 use rdm_core::anchor::QuoteSelector;
 use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::document::Document;
-use rdm_core::model::{PhaseStatus, Review, ReviewState, ReviewTarget, TaskStatus};
+use rdm_core::model::{Review, ReviewState, ReviewTarget};
+use rdm_core::ops::BodyUpdate;
 use rdm_core::ops::review::{PendingReviewItem, PendingReviewKind};
 use rdm_core::ops::reviews::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, UpdateComment,
 };
-use rdm_core::ops::{BodyUpdate, TagsUpdate};
 use rdm_core::{display, json};
 
 use super::{commit_mutation, maybe_print_uncommitted_hint, resolve_review_body};
@@ -18,49 +18,16 @@ use crate::table;
 use crate::{AppStore, OutputFormat, ReviewCommand};
 use rdm_core::item_ref::ItemRef;
 
-/// Filters `items` to those in scope for the checkout rooted at `cwd`.
-///
-/// Scope is decided by branch identity first (an item's stamped `review_branch`
-/// must equal the checkout's current branch), falling back to SHA reachability
-/// for items with no branch stamp or when the checkout's branch is unresolvable.
-/// Any git error fails open so work is never silently hidden. This is the single
-/// scoping rule shared by `review pending` and `review restamp`.
+/// The pending items in scope of the checkout at `cwd`, through
+/// [`rdm_core::ops::review::filter_in_scope`]: identity by branch, else
+/// reachability of the stamped SHA from `HEAD`, failing open.
 fn filter_in_scope(items: Vec<PendingReviewItem>, cwd: &Path) -> Vec<PendingReviewItem> {
     let current_branch = rdm_git::current_branch_at(cwd).ok().flatten();
-    // SHA-reachability fallback: keep an item whose stamped sha is reachable
-    // from HEAD, keep unstamped items, and fail open on any git error — a
-    // transient git state must never hide work from review.
-    let sha_reachable = |item: &PendingReviewItem| match &item.review_sha {
-        None => true,
-        Some(sha) => rdm_git::is_ancestor_of_head_at(cwd, sha).unwrap_or(true),
-    };
-    items
-        .into_iter()
-        .filter(
-            |item| match (&item.review_branch, current_branch.as_deref()) {
-                // A branch is checked out and the item is branch-stamped:
-                // exact identity match keeps roadmaps perfectly isolated.
-                (Some(branch), Some(cur)) => cur == branch.as_str(),
-                // Branch-stamped, but the firing checkout has no resolvable
-                // branch (detached HEAD, a non-repo cwd, or git unavailable):
-                // identity can't be compared, so fall back to SHA reachability
-                // and fail open rather than hiding stamped work.
-                (Some(_), None) => sha_reachable(item),
-                // Legacy item with no stamped branch: SHA-reachability fallback
-                // so nothing pre-stamp is ever dropped.
-                (None, _) => sha_reachable(item),
-            },
-        )
-        .collect()
+    rdm_core::ops::review::filter_in_scope(items, current_branch.as_deref(), &|sha| {
+        rdm_git::is_ancestor_of_head_at(cwd, sha).unwrap_or(true)
+    })
 }
 
-/// Runs `rdm review` subcommands.
-///
-/// # Errors
-///
-/// Returns an error if the project cannot be resolved, the pending-review
-/// listing fails, the current directory cannot be read, a restamp mutation
-/// fails, or serialization fails.
 pub fn run(
     command: ReviewCommand,
     store: &mut AppStore,
@@ -83,17 +50,23 @@ pub fn run(
                     .context("review source requires an item")?,
                 _ => bail!("review source requires an item"),
             };
-            let (_, identity) = super::resolve_source_args(
+            let default_branch = project_default_branch(&project, raw_repo_config, global_config)?;
+            let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
+            let (_, identity) = rdm_core::ops::status_write::bind_source(
                 store,
                 &project,
-                &source,
                 &item,
-                &project_default_branch(&project, raw_repo_config, global_config)?,
-                None,
-                // A no-code report reviews no committed range, so a moved
-                // head is reported (`headMovedFrom`) rather than refused.
+                &super::source_binding(&source),
+                &default_branch,
                 source.no_code,
-            )?;
+                &workspace.source_worktrees(),
+            )
+            .map_err(|err| match err {
+                rdm_core::ops::status_write::StatusWriteError::Core(err) => anyhow::Error::new(err),
+                rdm_core::ops::status_write::StatusWriteError::Refused(message) => {
+                    anyhow::anyhow!("{message}")
+                }
+            })?;
             println!("{}", serde_json::to_string_pretty(&identity)?);
         }
         ReviewCommand::Pending { project } => {
@@ -108,16 +81,7 @@ pub fn run(
                 OutputFormat::Json => {
                     let arr: Vec<_> = in_scope
                         .iter()
-                        .map(|item| {
-                            serde_json::json!({
-                                "kind": kind_str(item.kind),
-                                "identifier": item.identifier,
-                                "project": item.project,
-                                "title": item.title,
-                                "branch": item.review_branch,
-                                "review_sha": item.review_sha,
-                            })
-                        })
+                        .map(rdm_core::ops::review::pending_item_json)
                         .collect();
                     println!(
                         "{}",
@@ -130,12 +94,7 @@ pub fn run(
                         println!("No items pending review.");
                     } else {
                         for item in &in_scope {
-                            println!(
-                                "{} {}  {}",
-                                kind_str(item.kind),
-                                item.identifier,
-                                item.title
-                            );
+                            println!("{} {}  {}", item.kind.as_str(), item.identifier, item.title);
                         }
                     }
                 }
@@ -168,100 +127,23 @@ pub fn run(
             // Each entry records the kind, identifier, and the *effective* branch
             // actually stamped (which may be the item's preserved branch, not the
             // unresolved current one) so the JSON output reports the truth.
-            let mut restamped: Vec<(PendingReviewKind, String, Option<String>)> = Vec::new();
-            if let Some(sha) = sha.clone() {
-                for item in in_scope {
-                    // Never downgrade an existing branch stamp: when the current
-                    // checkout has no resolvable branch (detached HEAD, etc.) but
-                    // the item passed scope via the SHA-reachability fallback,
-                    // preserve its stamped branch rather than overwriting it with
-                    // `None` — otherwise a sibling branch sharing history would
-                    // pick the item up, the exact cross-branch leakage that
-                    // branch-identity scoping prevents. We still refresh the SHA.
-                    let target_branch = branch.clone().or_else(|| item.review_branch.clone());
-                    // Idempotency guard: skip items already stamped at the
-                    // current HEAD and (effective) branch so the hook's per-turn
-                    // call generates no plan-repo write or commit churn.
-                    if item.review_sha.as_deref() == Some(sha.as_str())
-                        && item.review_branch == target_branch
-                    {
-                        continue;
-                    }
-                    let identifier = item.identifier.clone();
-                    let kind = item.kind;
-                    match kind {
-                        PendingReviewKind::Phase => {
-                            let Some((roadmap, stem)) = identifier.split_once('/') else {
-                                continue;
-                            };
-                            let roadmap = roadmap.to_string();
-                            let stem = stem.to_string();
-                            let sha = sha.clone();
-                            let branch = target_branch.clone();
-                            commit_mutation(store, "failed to restamp phase", |s| {
-                                // Deliberately UNGATED: the `rdm review restamp`
-                                // path writes `NeedsReview`, which the `reviewed`
-                                // gate never guards. Gating it would be inert and
-                                // would put the `cli_loops::worktree_review`
-                                // test at risk.
-                                rdm_core::ops::phase::update_phase(
-                                    s,
-                                    &project,
-                                    &roadmap,
-                                    &stem,
-                                    Some(PhaseStatus::NeedsReview),
-                                    TagsUpdate::Keep,
-                                    BodyUpdate::Keep,
-                                    None,
-                                    Some(sha),
-                                    branch,
-                                    None,
-                                    rdm_core::ops::TitleUpdate::Keep,
-                                )
-                            })?;
-                        }
-                        PendingReviewKind::Task => {
-                            let slug = identifier.clone();
-                            let sha = sha.clone();
-                            let branch = target_branch.clone();
-                            commit_mutation(store, "failed to restamp task", |s| {
-                                // Deliberately UNGATED: same restamp path, writing
-                                // `NeedsReview`.
-                                rdm_core::ops::task::update_task(
-                                    s,
-                                    &project,
-                                    &slug,
-                                    Some(TaskStatus::NeedsReview),
-                                    None,
-                                    TagsUpdate::Keep,
-                                    BodyUpdate::Keep,
-                                    None,
-                                    Some(sha),
-                                    branch,
-                                    None,
-                                    rdm_core::ops::TitleUpdate::Keep,
-                                )
-                            })?;
-                        }
-                    }
-                    restamped.push((kind, identifier, target_branch));
-                }
+            let restamped =
+                rdm_core::ops::review::restamps(in_scope, sha.as_deref(), branch.as_deref());
+            for item in &restamped {
+                let head = sha.as_deref().unwrap_or_default();
+                let context = match item.kind {
+                    PendingReviewKind::Phase => "failed to restamp phase",
+                    PendingReviewKind::Task => "failed to restamp task",
+                };
+                commit_mutation(store, context, |s| {
+                    rdm_core::ops::review::restamp(s, &project, item, head)
+                })?;
             }
 
             match format {
                 OutputFormat::Json => {
-                    let arr: Vec<_> = restamped
-                        .iter()
-                        .map(|(kind, identifier, item_branch)| {
-                            serde_json::json!({
-                                "kind": kind_str(*kind),
-                                "identifier": identifier,
-                                "project": project,
-                                "sha": sha,
-                                "branch": item_branch,
-                            })
-                        })
-                        .collect();
+                    let arr =
+                        rdm_core::ops::review::restamps_json(&project, sha.as_deref(), &restamped);
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&arr)
@@ -273,11 +155,11 @@ pub fn run(
                         println!("Nothing to restamp.");
                     } else {
                         let sha_display = sha.as_deref().unwrap_or("(unknown)");
-                        for (kind, identifier, _branch) in &restamped {
+                        for item in &restamped {
                             println!(
                                 "restamped {} {} -> {}",
-                                kind_str(*kind),
-                                identifier,
+                                item.kind.as_str(),
+                                item.identifier,
                                 sha_display
                             );
                         }
@@ -860,20 +742,21 @@ fn resolve_change_target(
     }
     #[cfg(feature = "git")]
     {
-        let ReviewTarget::Change { head: rev, .. } = parsed else {
+        let ReviewTarget::Change { .. } = parsed else {
             bail!("internal: resolve_change_target called on a non-change target");
         };
         let source = crate::source_repo::discover_source_repo(store, project)?;
         // The frontmatter `source.default_branch` still wins; the
         // project-resolved config value is the fallback beneath it.
         let config_default = project_default_branch(project, raw_repo_config, global_config)?;
-        let default_branch =
-            rdm_core::ops::reviews::source_default_branch(store, project, Some(&config_default));
-        Ok(rdm_core::change::resolve_change_target(
+        Ok(rdm_core::ops::reviews::change_target(
+            store,
+            project,
             &source,
-            rev,
+            parsed,
             base,
-            &default_branch,
+            None,
+            &config_default,
         )?)
     }
 }
@@ -895,7 +778,7 @@ fn resolve_follow_up_target(
     }
     #[cfg(feature = "git")]
     {
-        let ReviewTarget::Change { head: rev, .. } = parsed else {
+        let ReviewTarget::Change { .. } = parsed else {
             bail!("internal: resolve_follow_up_target called on a non-change target");
         };
         // Before source discovery, so an unknown id is reported as such
@@ -903,11 +786,14 @@ fn resolve_follow_up_target(
         let followed_head =
             rdm_core::ops::reviews::followed_review_head(store, project, followed_id)?;
         let source = crate::source_repo::discover_source_repo(store, project)?;
-        Ok(rdm_core::change::resolve_follow_up_target(
+        Ok(rdm_core::ops::reviews::change_target(
+            store,
+            project,
             &source,
-            rev,
-            followed_id,
-            &followed_head,
+            parsed,
+            None,
+            Some((followed_id, &followed_head)),
+            "",
         )?)
     }
 }
@@ -1070,12 +956,4 @@ fn map_delete_not_draft(err: anyhow::Error) -> anyhow::Error {
         );
     }
     err
-}
-
-/// Lowercase label for a pending-review item's kind.
-fn kind_str(kind: PendingReviewKind) -> &'static str {
-    match kind {
-        PendingReviewKind::Phase => "phase",
-        PendingReviewKind::Task => "task",
-    }
 }

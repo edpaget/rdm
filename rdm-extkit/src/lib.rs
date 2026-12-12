@@ -453,7 +453,11 @@ pub mod status {
     /// Whether `ancestor` is an ancestor of `descendant` in the checkout:
     /// through its worktrees facet when attached, else from the merge base
     /// its changes facet reports.
-    fn is_ancestor(host: &dyn Host, ancestor: &str, descendant: &str) -> Result<bool, String> {
+    ///
+    /// # Errors
+    ///
+    /// Why git could not say.
+    pub fn is_ancestor(host: &dyn Host, ancestor: &str, descendant: &str) -> Result<bool, String> {
         let checkout_path = host
             .repo_location(RepoRole::Checkout)
             .and_then(Result::ok)
@@ -507,6 +511,26 @@ pub mod status {
             }
         }
 
+        /// The source role's worktrees whether or not the source is
+        /// distinct from the plan repo (`review source` binds it either
+        /// way); or why there are none.
+        ///
+        /// # Errors
+        ///
+        /// Why the caller found no source repository.
+        pub fn source_worktrees(&self) -> Result<&dyn WorktreeRepo, String> {
+            match self.host.repo_location(RepoRole::Source) {
+                Some(Err(reason)) => Err(reason),
+                _ if self
+                    .host
+                    .repo_attached(RepoRole::Source, RepoFacet::Worktrees) =>
+                {
+                    Ok(&self.source_worktrees)
+                }
+                _ => Err("no source repository is attached to this call".to_string()),
+            }
+        }
+
         /// The status-write environment: each facet the caller attached,
         /// and for one it did not, why (as the caller recorded it).
         #[must_use]
@@ -525,14 +549,13 @@ pub mod status {
             let source_worktrees: Result<&dyn WorktreeRepo, String> =
                 match host.repo_location(RepoRole::Source) {
                     Some(Err(reason)) => Err(reason),
-                    _ if host.repo_attached(RepoRole::Source, RepoFacet::Worktrees) => {
-                        Ok(&self.source_worktrees)
-                    }
-                    _ => Err(reason_or(
-                        host,
-                        RepoRole::Source,
-                        "no source repository is attached to this call",
-                    )),
+                    _ => match host.repo_distinct_error(RepoRole::Source) {
+                        Some(distinct) => Err(distinct),
+                        None if host.repo_attached(RepoRole::Source, RepoFacet::Worktrees) => {
+                            Ok(&self.source_worktrees)
+                        }
+                        None => Err("no source repository is attached to this call".to_string()),
+                    },
                 };
             StatusWriteEnv {
                 checkout: host
@@ -542,6 +565,156 @@ pub mod status {
                 source_worktrees,
                 is_ancestor: Box::new(move |a: &str, d: &str| is_ancestor(host, a, d)),
                 commit_exists: Box::new(move |p: &Path, sha: &str| commit_exists(host, p, sha)),
+            }
+        }
+    }
+}
+
+/// A source repository's answers recorded once and replayed: for an
+/// operation whose source reads go through the same host handle its write
+/// needs, the reads are made (recorded) before the write and answered
+/// again (replayed) during it.
+pub mod replay {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    use rdm_core::source::{SourceEntry, SourceRepo};
+
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    enum Read {
+        RevParse(String),
+        Blob(String, String),
+        Diff(String, String, String),
+    }
+
+    #[derive(Debug, Clone)]
+    enum Answer {
+        Rev(Result<Option<String>, String>),
+        Entry(Result<SourceEntry, String>),
+        Diff(Result<Option<String>, String>),
+    }
+
+    /// A [`SourceRepo`] that answers through another and records each
+    /// answer.
+    pub struct Recording<'a, S: SourceRepo> {
+        inner: &'a S,
+        log: RefCell<HashMap<Read, Answer>>,
+    }
+
+    impl<'a, S: SourceRepo> Recording<'a, S> {
+        /// Records `inner`'s answers.
+        pub fn new(inner: &'a S) -> Recording<'a, S> {
+            Recording {
+                inner,
+                log: RefCell::new(HashMap::new()),
+            }
+        }
+
+        /// What was recorded, to replay.
+        #[must_use]
+        pub fn replay(self) -> Replay {
+            Replay {
+                log: self.log.into_inner(),
+            }
+        }
+    }
+
+    fn kernel(message: &str) -> rdm_core::kernel::Error {
+        rdm_core::kernel::Error::Git(message.to_string())
+    }
+
+    impl<S: SourceRepo> SourceRepo for Recording<'_, S> {
+        fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+            let answer = self.inner.rev_parse(rev);
+            let kept = answer
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(ToString::to_string);
+            self.log
+                .borrow_mut()
+                .insert(Read::RevParse(rev.to_string()), Answer::Rev(kept));
+            answer
+        }
+
+        fn read_at(&self, rev: &str, path: &str) -> rdm_core::kernel::Result<SourceEntry> {
+            let answer = self.inner.read_at(rev, path);
+            let kept = answer
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(ToString::to_string);
+            self.log.borrow_mut().insert(
+                Read::Blob(rev.to_string(), path.to_string()),
+                Answer::Entry(kept),
+            );
+            answer
+        }
+
+        fn unified_diff(
+            &self,
+            base: &str,
+            head: &str,
+            path: &str,
+        ) -> rdm_core::kernel::Result<Option<String>> {
+            let answer = self.inner.unified_diff(base, head, path);
+            let kept = answer
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(ToString::to_string);
+            self.log.borrow_mut().insert(
+                Read::Diff(base.to_string(), head.to_string(), path.to_string()),
+                Answer::Diff(kept),
+            );
+            answer
+        }
+
+        fn location(&self) -> Option<String> {
+            self.inner.location()
+        }
+    }
+
+    /// A [`SourceRepo`] answering only what a [`Recording`] recorded; any
+    /// other read fails.
+    pub struct Replay {
+        log: HashMap<Read, Answer>,
+    }
+
+    impl Replay {
+        fn answer(&self, read: &Read) -> rdm_core::kernel::Result<Answer> {
+            self.log
+                .get(read)
+                .cloned()
+                .ok_or_else(|| kernel(&format!("the source read {read:?} was not recorded")))
+        }
+    }
+
+    impl SourceRepo for Replay {
+        fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+            match self.answer(&Read::RevParse(rev.to_string()))? {
+                Answer::Rev(answer) => answer.map_err(|e| kernel(&e)),
+                _ => Err(kernel("mismatched recorded read")),
+            }
+        }
+
+        fn read_at(&self, rev: &str, path: &str) -> rdm_core::kernel::Result<SourceEntry> {
+            match self.answer(&Read::Blob(rev.to_string(), path.to_string()))? {
+                Answer::Entry(answer) => answer.map_err(|e| kernel(&e)),
+                _ => Err(kernel("mismatched recorded read")),
+            }
+        }
+
+        fn unified_diff(
+            &self,
+            base: &str,
+            head: &str,
+            path: &str,
+        ) -> rdm_core::kernel::Result<Option<String>> {
+            match self.answer(&Read::Diff(
+                base.to_string(),
+                head.to_string(),
+                path.to_string(),
+            ))? {
+                Answer::Diff(answer) => answer.map_err(|e| kernel(&e)),
+                _ => Err(kernel("mismatched recorded read")),
             }
         }
     }
@@ -681,6 +854,20 @@ mod tests {
         assert_eq!(err.class, ErrorClass::InvalidInput);
         assert!(err.message.contains("extra"), "{}", err.message);
         assert!(KIT.input::<Demo>(json!({ "slug": "a" })).is_ok());
+    }
+
+    #[test]
+    fn a_replay_answers_what_was_recorded_and_nothing_else() {
+        use rdm_core::source::{MemorySourceRepo, SourceEntry, SourceRepo};
+
+        let sha = "a".repeat(40);
+        let source = MemorySourceRepo::new().with_file(&sha, "src/lib.rs", "fn main() {}\n");
+        let recording = replay::Recording::new(&source);
+        let read = recording.read_at(&sha, "src/lib.rs").unwrap();
+        let replay = recording.replay();
+        assert_eq!(replay.read_at(&sha, "src/lib.rs").unwrap(), read);
+        assert_eq!(read, SourceEntry::Blob(b"fn main() {}\n".to_vec()));
+        assert!(replay.read_at(&sha, "src/other.rs").is_err());
     }
 
     #[test]

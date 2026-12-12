@@ -165,3 +165,310 @@ refusal_rows! {
         "status": "addressed", "applied_commit": "0123456789abcdef"
     },
 }
+
+mod workspace {
+    //! The review commands that read the invoking checkout or the source
+    //! repository, over copies with their own code repo and worktrees.
+
+    use crate::harness::{Compare, Opts, Repo, args, env_read, env_write};
+    use serde_json::{Value, json};
+
+    const ROADMAP_WT: &str = "code__worktrees/roadmap-second-roadmap";
+    const TASK_WT: &str = "code__worktrees/task-review-task";
+
+    /// Phase 2 marked needs-review from the roadmap worktree (stamped with
+    /// its branch), after one commit there.
+    fn stamped(repo: &Repo) {
+        repo.commit_in(
+            &repo.worktree("roadmap-second-roadmap"),
+            "beta.txt",
+            "beta\n",
+        );
+        repo.ok(
+            &args(&[
+                "phase",
+                "update",
+                "2",
+                "--status",
+                "needs-review",
+                "--no-edit",
+                "--roadmap",
+                "second-roadmap",
+                "--project",
+                "fbm",
+            ]),
+            &Opts::default().cwd(ROADMAP_WT),
+        );
+    }
+
+    fn head_of(repo: &Repo, worktree: &str) -> String {
+        repo.git(&repo.worktree(worktree), &["rev-parse", "HEAD"])
+            .trim()
+            .to_string()
+    }
+
+    /// The id of this copy's change review on `change/<head>`.
+    fn change_review(repo: &Repo, head: &str) -> String {
+        let reviews: Value = serde_json::from_str(&repo.cli_json(
+            &args(&[
+                "review",
+                "list",
+                "--on",
+                &format!("change/{head}"),
+                "--project",
+                "fbm",
+            ]),
+            &Opts::default(),
+        ))
+        .unwrap();
+        reviews[0]["id"]
+            .as_str()
+            .expect("a change review")
+            .to_string()
+    }
+
+    #[test]
+    fn review_pending_in_scope() {
+        env_read(
+            stamped,
+            ROADMAP_WT,
+            |_| args(&["review", "pending", "--project", "fbm"]),
+            "review.pending",
+            |_| json!({ "project": "fbm" }),
+        );
+    }
+
+    #[test]
+    fn review_pending_out_of_scope() {
+        env_read(
+            stamped,
+            TASK_WT,
+            |_| args(&["review", "pending", "--project", "fbm"]),
+            "review.pending",
+            |_| json!({ "project": "fbm" }),
+        );
+    }
+
+    #[test]
+    fn review_source_default_base() {
+        env_read(
+            stamped,
+            ROADMAP_WT,
+            |_| {
+                args(&[
+                    "review",
+                    "source",
+                    "--on",
+                    "phase/second-roadmap/2",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.source",
+            |_| json!({ "project": "fbm", "on": "phase/second-roadmap/2" }),
+        );
+    }
+
+    #[test]
+    fn review_source_no_code() {
+        env_read(
+            |_| {},
+            ROADMAP_WT,
+            |_| {
+                args(&[
+                    "review",
+                    "source",
+                    "--on",
+                    "phase/second-roadmap/2",
+                    "--no-code",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.source",
+            |_| json!({ "project": "fbm", "on": "phase/second-roadmap/2", "no_code": true }),
+        );
+    }
+
+    #[test]
+    fn review_restamp() {
+        env_write(
+            |repo| {
+                stamped(repo);
+                repo.commit_in(
+                    &repo.worktree("roadmap-second-roadmap"),
+                    "more.txt",
+                    "more\n",
+                );
+            },
+            ROADMAP_WT,
+            |_| args(&["review", "restamp", "--project", "fbm"]),
+            "review.restamp",
+            |_| json!({ "project": "fbm" }),
+            Compare::output(),
+        );
+    }
+
+    fn task_commit(repo: &Repo) {
+        repo.commit_in(&repo.worktree("task-review-task"), "task.txt", "task\n");
+    }
+
+    #[test]
+    fn review_start_change_head() {
+        env_write(
+            task_commit,
+            TASK_WT,
+            |a| {
+                args(&[
+                    "review",
+                    "start",
+                    "--on",
+                    &format!("change/{}", head_of(a, "task-review-task")),
+                    "--implements",
+                    "rdm:plan/beta-plan",
+                    "--no-edit",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.start",
+            |b| {
+                json!({
+                    "project": "fbm",
+                    "on": format!("change/{}", head_of(b, "task-review-task")),
+                    "implements": "rdm:plan/beta-plan"
+                })
+            },
+            Compare::output(),
+        );
+    }
+
+    /// A submitted change review of the first commit, then a second commit
+    /// to follow it up with.
+    fn followed(repo: &Repo) {
+        task_commit(repo);
+        let head = head_of(repo, "task-review-task");
+        let opts = Opts::default().cwd(TASK_WT);
+        repo.ok(
+            &args(&[
+                "review",
+                "start",
+                "--on",
+                &format!("change/{head}"),
+                "--implements",
+                "rdm:plan/beta-plan",
+                "--no-edit",
+                "--project",
+                "fbm",
+            ]),
+            &opts,
+        );
+        let id = change_review(repo, &head);
+        repo.ok(
+            &args(&[
+                "review",
+                "submit",
+                &id,
+                "--verdict",
+                "request-changes",
+                "--body",
+                "Again.",
+                "--no-edit",
+                "--project",
+                "fbm",
+            ]),
+            &opts,
+        );
+        repo.commit_in(&repo.worktree("task-review-task"), "fix.txt", "fix\n");
+    }
+
+    fn first_head(repo: &Repo) -> String {
+        repo.git(&repo.worktree("task-review-task"), &["rev-parse", "HEAD~1"])
+            .trim()
+            .to_string()
+    }
+
+    #[test]
+    fn review_start_change_follows() {
+        env_write(
+            followed,
+            TASK_WT,
+            |a| {
+                let id = change_review(a, &first_head(a));
+                args(&[
+                    "review",
+                    "start",
+                    "--on",
+                    &format!("change/{}", head_of(a, "task-review-task")),
+                    "--follows",
+                    &id,
+                    "--no-edit",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.start",
+            |b| {
+                json!({
+                    "project": "fbm",
+                    "on": format!("change/{}", head_of(b, "task-review-task")),
+                    "follows": change_review(b, &first_head(b))
+                })
+            },
+            Compare::output(),
+        );
+    }
+
+    /// A draft change review of a commit adding `task.txt`.
+    fn drafted(repo: &Repo) {
+        task_commit(repo);
+        repo.ok(
+            &args(&[
+                "review",
+                "start",
+                "--on",
+                &format!("change/{}", head_of(repo, "task-review-task")),
+                "--implements",
+                "rdm:plan/beta-plan",
+                "--no-edit",
+                "--project",
+                "fbm",
+            ]),
+            &Opts::default().cwd(TASK_WT),
+        );
+    }
+
+    #[test]
+    fn review_comment_change_path() {
+        env_write(
+            drafted,
+            TASK_WT,
+            |a| {
+                let id = change_review(a, &head_of(a, "task-review-task"));
+                args(&[
+                    "review",
+                    "comment",
+                    &id,
+                    "--quote",
+                    "task",
+                    "--path",
+                    "task.txt",
+                    "--body",
+                    "Why this file?",
+                    "--no-edit",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.comment",
+            |b| {
+                json!({
+                    "project": "fbm",
+                    "review_id": change_review(b, &head_of(b, "task-review-task")),
+                    "quote": "task", "path": "task.txt", "body": "Why this file?"
+                })
+            },
+            Compare::staged(),
+        );
+    }
+}

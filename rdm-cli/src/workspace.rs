@@ -5,9 +5,9 @@
 //! - **source**: the project's source repository, as
 //!   [`crate::source_repo::discover_source_repo`] selects it (the cwd's
 //!   checkout when it is the project's source, else its local `source.repo`).
-//!   Its worktrees facet is over that repository when
-//!   [`rdm_git::worktree::discover_distinct_project_repo`] accepts it as
-//!   distinct from the plan repo; when it refuses, why is recorded.
+//!   Its worktrees facet is over that repository; when
+//!   [`rdm_git::worktree::discover_distinct_project_repo`] refuses it as
+//!   not distinct from the plan repo, why is recorded beside it.
 //! - **checkout**: the git checkout the cwd is in. Its changes facet reads
 //!   the cwd; its worktrees facet is over
 //!   `discover_distinct_project_repo(cwd, plan root)`.
@@ -63,13 +63,18 @@ impl WorkspaceOwner {
                 Ok(source) => {
                     let root = source.root().to_path_buf();
                     owner.source_location = Some(Ok(location(&root)));
-                    match rdm_git::worktree::discover_distinct_project_repo(&root, plan_root) {
-                        Ok(repo) => {
-                            owner.source_worktrees =
-                                Some(rdm_git::worktree::GitWorktreeRepo::new(repo));
-                        }
-                        Err(e) => owner.source_distinct_error = Some(e.to_string()),
-                    }
+                    // The worktrees facet is over the distinct project repo
+                    // when there is one, else over the selected root, with
+                    // why it is not distinct recorded beside it.
+                    let repo =
+                        match rdm_git::worktree::discover_distinct_project_repo(&root, plan_root) {
+                            Ok(repo) => repo,
+                            Err(e) => {
+                                owner.source_distinct_error = Some(e.to_string());
+                                root.clone()
+                            }
+                        };
+                    owner.source_worktrees = Some(rdm_git::worktree::GitWorktreeRepo::new(repo));
                     owner.source = Some(source);
                 }
                 Err(e) => owner.source_location = Some(Err(format!("{e:#}"))),
@@ -117,15 +122,16 @@ impl WorkspaceOwner {
                 .unwrap_or_else(unavailable)),
         };
         #[cfg(feature = "git")]
-        let source_worktrees: Result<&dyn WorktreeRepo, String> =
-            match (&self.source_location, &self.source_worktrees) {
-                (Some(Err(reason)), _) => Err(reason.clone()),
-                (_, Some(repo)) => Ok(repo),
-                _ => Err(self
-                    .source_distinct_error
-                    .clone()
-                    .unwrap_or_else(unavailable)),
-            };
+        let source_worktrees: Result<&dyn WorktreeRepo, String> = match (
+            &self.source_location,
+            &self.source_distinct_error,
+            &self.source_worktrees,
+        ) {
+            (Some(Err(reason)), _, _) => Err(reason.clone()),
+            (_, Some(distinct), _) => Err(distinct.clone()),
+            (_, None, Some(repo)) => Ok(repo),
+            _ => Err(unavailable()),
+        };
         #[cfg(not(feature = "git"))]
         let (checkout_worktrees, source_worktrees): (
             Result<&dyn WorktreeRepo, String>,
@@ -165,6 +171,20 @@ impl WorkspaceOwner {
                 }
             }),
         }
+    }
+
+    /// The source repository's worktrees for `review source`, which binds
+    /// the selected source whether or not it is distinct from the plan
+    /// repo; or why there is none.
+    pub(crate) fn source_worktrees(&self) -> Result<&dyn rdm_core::source::WorktreeRepo, String> {
+        #[cfg(feature = "git")]
+        match (&self.source_location, &self.source_worktrees) {
+            (Some(Err(reason)), _) => Err(reason.clone()),
+            (_, Some(repo)) => Ok(repo),
+            _ => Err("no source repository to read".to_string()),
+        }
+        #[cfg(not(feature = "git"))]
+        Err("this build has no git support".to_string())
     }
 
     /// The workspace over what was discovered.

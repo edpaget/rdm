@@ -1973,6 +1973,40 @@ fn applied_commit_refusal(
     message
 }
 
+/// The target of a `change/` review being started, resolved in `source`:
+/// as a follow-up of review `follows` (its id and the head it reviewed) —
+/// the new range starts where that one ended — or else with `base` (or the
+/// merge base with the project's source default branch, falling back to
+/// `config_default`), together with the branch the change is on.
+///
+/// # Errors
+///
+/// As [`crate::change::resolve_change_target`] /
+/// [`crate::change::resolve_follow_up_target`]; a non-`change/` `parsed`
+/// is [`Error::InvalidReviewTargetRef`].
+pub fn change_target(
+    store: &impl Store,
+    project: &str,
+    source: &impl crate::change::ChangeSource,
+    parsed: &ReviewTarget,
+    base: Option<&str>,
+    follows: Option<(&str, &str)>,
+    config_default: &str,
+) -> Result<(ReviewTarget, Option<String>)> {
+    let ReviewTarget::Change { head: rev, .. } = parsed else {
+        return Err(Error::InvalidReviewTargetRef(parsed.label()));
+    };
+    match follows {
+        Some((followed_id, followed_head)) => {
+            crate::change::resolve_follow_up_target(source, rev, followed_id, followed_head)
+        }
+        None => {
+            let default_branch = source_default_branch(store, project, Some(config_default));
+            crate::change::resolve_change_target(source, rev, base, &default_branch)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

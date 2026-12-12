@@ -42,6 +42,168 @@ pub struct PendingReviewItem {
     pub review_branch: Option<String>,
 }
 
+impl PendingReviewKind {
+    /// The kind's lowercase name: `phase` or `task`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PendingReviewKind::Phase => "phase",
+            PendingReviewKind::Task => "task",
+        }
+    }
+}
+
+/// The pending items whose review stamp is in scope of the invoking
+/// checkout: an item stamped with a branch is in scope on that branch;
+/// one with no branch (or seen from a detached checkout) is in scope when
+/// its `review_sha` is an ancestor of the checkout's `HEAD`
+/// (`sha_reachable`, which decides how to fail) or it has none.
+#[must_use]
+pub fn filter_in_scope(
+    items: Vec<PendingReviewItem>,
+    current_branch: Option<&str>,
+    sha_reachable: &dyn Fn(&str) -> bool,
+) -> Vec<PendingReviewItem> {
+    let reachable = |item: &PendingReviewItem| item.review_sha.as_deref().is_none_or(sha_reachable);
+    items
+        .into_iter()
+        .filter(|item| match (&item.review_branch, current_branch) {
+            (Some(branch), Some(cur)) => cur == branch.as_str(),
+            (Some(_), None) | (None, _) => reachable(item),
+        })
+        .collect()
+}
+
+/// One pending item as `review pending --format json` prints it.
+#[must_use]
+pub fn pending_item_json(item: &PendingReviewItem) -> serde_json::Value {
+    serde_json::json!({
+        "kind": item.kind.as_str(),
+        "identifier": item.identifier,
+        "project": item.project,
+        "title": item.title,
+        "branch": item.review_branch,
+        "review_sha": item.review_sha,
+    })
+}
+
+/// An in-scope item `review restamp` restamps, with the branch it is
+/// stamped with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restamp {
+    /// The item's kind.
+    pub kind: PendingReviewKind,
+    /// Its identifier (`roadmap/stem` or the task slug).
+    pub identifier: String,
+    /// The branch to stamp: the checkout's, else the item's own.
+    pub branch: Option<String>,
+}
+
+/// Which in-scope items `review restamp` restamps to `head` on `branch`:
+/// every one not already stamped with exactly that. Nothing without a
+/// `head`.
+#[must_use]
+pub fn restamps(
+    in_scope: Vec<PendingReviewItem>,
+    head: Option<&str>,
+    branch: Option<&str>,
+) -> Vec<Restamp> {
+    let Some(head) = head else {
+        return Vec::new();
+    };
+    in_scope
+        .into_iter()
+        .filter_map(|item| {
+            let target_branch = branch
+                .map(str::to_string)
+                .or_else(|| item.review_branch.clone());
+            if item.review_sha.as_deref() == Some(head) && item.review_branch == target_branch {
+                return None;
+            }
+            // A phase identifier without its roadmap cannot be restamped.
+            if item.kind == PendingReviewKind::Phase && !item.identifier.contains('/') {
+                return None;
+            }
+            Some(Restamp {
+                kind: item.kind,
+                identifier: item.identifier,
+                branch: target_branch,
+            })
+        })
+        .collect()
+}
+
+/// Restamps one item: status `needs-review` again, stamped `head` on its
+/// branch.
+///
+/// # Errors
+///
+/// As [`crate::ops::phase::update_phase`] / [`crate::ops::task::update_task`].
+pub fn restamp(store: &mut impl Store, project: &str, item: &Restamp, head: &str) -> Result<()> {
+    use crate::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
+    match item.kind {
+        PendingReviewKind::Phase => {
+            let Some((roadmap, stem)) = item.identifier.split_once('/') else {
+                return Ok(());
+            };
+            crate::ops::phase::update_phase(
+                store,
+                project,
+                roadmap,
+                stem,
+                Some(PhaseStatus::NeedsReview),
+                TagsUpdate::Keep,
+                BodyUpdate::Keep,
+                None,
+                Some(head.to_string()),
+                item.branch.clone(),
+                None,
+                TitleUpdate::Keep,
+            )?;
+        }
+        PendingReviewKind::Task => {
+            crate::ops::task::update_task(
+                store,
+                project,
+                &item.identifier,
+                Some(TaskStatus::NeedsReview),
+                None,
+                TagsUpdate::Keep,
+                BodyUpdate::Keep,
+                None,
+                Some(head.to_string()),
+                item.branch.clone(),
+                None,
+                TitleUpdate::Keep,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The restamped items as `review restamp --format json` prints them.
+#[must_use]
+pub fn restamps_json(
+    project: &str,
+    head: Option<&str>,
+    restamped: &[Restamp],
+) -> serde_json::Value {
+    serde_json::Value::Array(
+        restamped
+            .iter()
+            .map(|item| {
+                serde_json::json!({
+                    "kind": item.kind.as_str(),
+                    "identifier": item.identifier,
+                    "project": project,
+                    "sha": head,
+                    "branch": item.branch,
+                })
+            })
+            .collect(),
+    )
+}
+
 /// Lists every phase and task in `project` whose status is `needs-review`.
 ///
 /// Phases are reported with identifier `roadmap/stem`; tasks with their slug.

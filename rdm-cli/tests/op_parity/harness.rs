@@ -349,14 +349,19 @@ pub fn write_parity_in(
     };
     let op_out = b.op(op, &input, opts);
     let redacted = |repo: &Repo| -> Vec<Staged> {
-        repo.staged()
+        let mut staged: Vec<Staged> = repo
+            .staged()
             .into_iter()
             .map(|s| Staged {
                 path: repo.redact(&s.path),
                 change: s.change,
                 bytes: s.bytes.map(|bytes| repo.redact(&bytes)),
             })
-            .collect()
+            .collect();
+        // Redaction can make two paths equal (two minted ids): order by
+        // what remains.
+        staged.sort_by(|x, y| (&x.path, &x.bytes).cmp(&(&y.path, &y.bytes)));
+        staged
     };
     let (staged_a, staged_b) = (redacted(a), redacted(b));
     if compare.change {
@@ -569,14 +574,19 @@ pub fn status_parity_in(
         .collect();
     assert_eq!(op_warnings, cli_warnings, "`{op}` warned differently");
     let redacted = |repo: &Repo| -> Vec<Staged> {
-        repo.staged()
+        let mut staged: Vec<Staged> = repo
+            .staged()
             .into_iter()
             .map(|s| Staged {
                 path: repo.redact(&s.path),
                 change: s.change,
                 bytes: s.bytes.map(|bytes| repo.redact(&bytes)),
             })
-            .collect()
+            .collect();
+        // Redaction can make two paths equal (two minted ids): order by
+        // what remains.
+        staged.sort_by(|x, y| (&x.path, &x.bytes).cmp(&(&y.path, &y.bytes)));
+        staged
     };
     let (staged_a, staged_b) = (redacted(a), redacted(b));
     assert!(
@@ -660,4 +670,38 @@ pub fn status_refusal(
 /// `args` as owned strings.
 pub fn args(args: &[&str]) -> Vec<String> {
     owned(args)
+}
+
+/// A read over one [`fresh_env`] copy prepared by `setup`, run from `cwd`
+/// (relative to the copy): the command's JSON against the operation's.
+pub fn env_read(
+    setup: impl Fn(&Repo),
+    cwd: &str,
+    cli: impl Fn(&Repo) -> Vec<String>,
+    op: &str,
+    input: impl Fn(&Repo) -> Value,
+) {
+    let repo = fresh_env();
+    setup(&repo);
+    let opts = Opts::default().cwd(cwd);
+    let expected = parse(&repo.cli_json(&cli(&repo), &opts));
+    let actual = parse(&repo.op(op, &input(&repo), &opts));
+    assert_eq!(actual, expected, "`{op}` differs from the command");
+}
+
+/// A write over an [`env_pair`], run from `cwd` (relative to each copy):
+/// [`write_parity_in`] with the command and input built per copy.
+pub fn env_write(
+    setup: impl Fn(&Repo),
+    cwd: &str,
+    cli: impl Fn(&Repo) -> Vec<String>,
+    op: &str,
+    input: impl Fn(&Repo) -> Value,
+    compare: Compare,
+) {
+    let (a, b) = env_pair(setup);
+    let opts = Opts::default().cwd(cwd);
+    let cli = cli(&a);
+    let cli: Vec<&str> = cli.iter().map(String::as_str).collect();
+    write_parity_in(&a, &b, &cli, op, input(&b), compare, &opts);
 }

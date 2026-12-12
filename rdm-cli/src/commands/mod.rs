@@ -242,19 +242,6 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
     Ok(())
 }
 
-/// The concrete [`WorktreeProbe`](rdm_core::worktree::WorktreeProbe) the CLI's
-/// `reviewed` gate reads through.
-///
-/// Aliased rather than named inline so the phase and task `update` arms stay
-/// feature-agnostic: without the `git` feature there is no worktree to probe,
-/// and the always-empty in-memory double stands in so the call sites need no
-/// second code path.
-#[cfg(feature = "git")]
-pub type GateProbe = rdm_core::worktree::RepoWorktreeProbe<rdm_git::worktree::GitWorktreeRepo>;
-/// See the `git`-enabled alias above.
-#[cfg(not(feature = "git"))]
-pub type GateProbe = rdm_core::worktree::MemoryWorktreeProbe;
-
 /// Prepares a `phase update`/`task update` status write over the workspace
 /// `owner` discovered, through
 /// [`rdm_core::ops::status_write::prepare_status_write`].
@@ -426,70 +413,6 @@ mod resolve_review_body_tests {
 
         assert_eq!(result, None);
     }
-}
-
-/// Resolve explicit source arguments for thin phase/task/review adapters.
-///
-/// Loads `item`'s recorded `started_head` from `store` (best-effort: a load
-/// failure — e.g. the item vanished between resolution and this call — maps
-/// to `None` rather than aborting the source resolution) and threads it into
-/// the [`rdm_core::ReviewSourceRequest`], so [`rdm_core::resolve_review_source`]
-/// can default an unset `--base` to it instead of the merge-base with
-/// `default_branch`. An explicit `--base` still overrides.
-///
-/// The source repository is the one
-/// [`crate::source_repo::discover_source_repo`] selects — the cwd's checkout
-/// when it is (or may be) the project's source, otherwise the project's
-/// local `source.repo` — so the command reads the same repository from any
-/// working directory. With `root` (the status-write callers), that
-/// repository is additionally refused when it is the plan repo itself.
-///
-/// `report_moved_head` is threaded into the request: `true` only for the
-/// read-only `review source --no-code` report, where a HEAD that differs
-/// from `--expected-head` is reported on the result instead of refused. A
-/// status write passes `false`, and the returned probe re-resolves with the
-/// same request, so a bound gate stays strict.
-#[cfg(feature = "git")]
-pub fn resolve_source_args(
-    store: &AppStore,
-    project: &str,
-    args: &crate::cli::ReviewSourceArgs,
-    item: &rdm_core::item_ref::ItemRef,
-    default_branch: &str,
-    root: Option<&Path>,
-    report_moved_head: bool,
-) -> Result<(GateProbe, rdm_core::ReviewSource)> {
-    let selected = crate::source_repo::discover_source_repo(store, project)?
-        .root()
-        .to_path_buf();
-    let repo = match root {
-        Some(root) => rdm_git::worktree::discover_distinct_project_repo(&selected, root)?,
-        None => selected,
-    };
-    let started_head = match item {
-        rdm_core::item_ref::ItemRef::Phase { roadmap, stem } => {
-            rdm_core::io::load_phase(store, project, roadmap, stem)
-                .ok()
-                .and_then(|doc| doc.frontmatter.started_head)
-        }
-        rdm_core::item_ref::ItemRef::Task { slug } => rdm_core::io::load_task(store, project, slug)
-            .ok()
-            .and_then(|doc| doc.frontmatter.started_head),
-        _ => None,
-    };
-    let request = rdm_core::ReviewSourceRequest {
-        path: args.source.clone(),
-        base: args.base.clone(),
-        expected_head: args.expected_head.clone(),
-        expected_branch: args.expected_branch.clone(),
-        default_branch: default_branch.to_string(),
-        no_code: args.no_code,
-        started_head,
-        report_moved_head,
-    };
-    let probe = GateProbe::new(rdm_git::worktree::GitWorktreeRepo::new(repo));
-    let identity = rdm_core::resolve_review_source(&probe, item, &request)?;
-    Ok((probe.with_source(item.clone(), request), identity))
 }
 
 /// Resolves and validates a `--applied-commit <sha>` value for `review
