@@ -404,7 +404,10 @@ impl GitStore {
             .map_err(|e| Error::Git(e.to_string()))?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
-        Ok(Self::compose(FsStore::new(&root), git))
+        Ok(Self::compose(
+            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
+            git,
+        ))
     }
 
     /// Initializes a new git repository and opens a `GitStore` for it.
@@ -440,7 +443,10 @@ impl GitStore {
         }
 
         let git = GitRepo::new(root.clone(), repo.into_sync());
-        Ok(Self::compose(FsStore::new(&root), git))
+        Ok(Self::compose(
+            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
+            git,
+        ))
     }
 
     /// Clones a remote git repository and opens a `GitStore` for it.
@@ -501,7 +507,10 @@ impl GitStore {
             .map_err(|e| Error::Git(format!("failed to open cloned repo: {e}")))?
             .into_sync();
         let git = GitRepo::new(root.clone(), repo);
-        Ok(Self::compose(FsStore::new(&root), git))
+        Ok(Self::compose(
+            FsStore::new(&root).with_kinds(rdm_core::builtin_kinds::builtin()),
+            git,
+        ))
     }
 
     /// Composes a store from its two collaborators, resolving where session

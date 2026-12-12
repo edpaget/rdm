@@ -216,7 +216,7 @@ fn default_store_factory(
         }
     }
     let _ = changeset;
-    Box::new(FsStore::new(root))
+    Box::new(FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
 }
 
 impl std::fmt::Debug for AppState {

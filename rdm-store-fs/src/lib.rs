@@ -18,7 +18,9 @@
 //! [`Baseline`]: what was there. At flush time, before anything is written,
 //! every staged path is re-observed and compared. A mismatch means this flush
 //! was derived from content someone else has since changed, and the whole
-//! flush is refused with [`Error::StaleWrite`] and nothing written.
+//! flush is refused with [`Error::StaleWrite`] and nothing written. The error
+//! names the document through the kind registry attached with
+//! [`FsStore::with_kinds`] (`task/fix-bug`), or by its raw path without one.
 //!
 //! A baseline lives for exactly one read-modify-write cycle: it is recorded
 //! on first touch and dropped by the flush (or the [`Store::discard`]) that
@@ -37,14 +39,14 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rdm_core::lock::AdvisoryLock;
-use rdm_core::paths::describe_path;
-use rdm_core::session::journal::JournalKind;
-use rdm_core::store::{
-    Baseline, DirEntry, DirEntryKind, RelPath, StagedEntry, StagedOverlay, Store, VersionedStore,
-    content_digest,
-};
 use rdm_kernel::error::{Error, Result};
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::lock::AdvisoryLock;
+use rdm_kernel::session::journal::JournalKind;
+use rdm_kernel::store::{
+    Baseline, DirEntry, DirEntryKind, RelPath, Revision, StagedEntry, StagedOverlay, Store,
+    VersionedStore, content_digest,
+};
 
 /// How long a flush waits for the advisory lock before proceeding unlocked.
 ///
@@ -65,7 +67,7 @@ const FLUSH_LOCK_STALE_AFTER: Duration = Duration::from_secs(30);
 /// alongside `RDM_HARNESS_SESSION_ID`, whose precedent it follows: inert when
 /// unset, announces parking by creating `<marker>.parked`, and bounded when
 /// set, so it can never wedge a real run. The contract is
-/// [`rdm_core::session::harness_barrier`]'s, shared with the journal seams.
+/// [`rdm_kernel::session::harness_barrier`]'s, shared with the journal seams.
 const HARNESS_FLUSH_BARRIER: &str = "RDM_HARNESS_FLUSH_BARRIER";
 
 /// A [`Store`] backed by the local filesystem with in-memory staging.
@@ -88,6 +90,8 @@ pub struct FsStore {
     /// Sync>`), and interior mutability is required because baselines are
     /// recorded from `&self` methods (`read`, `exists`).
     baselines: Mutex<BTreeMap<String, Baseline>>,
+    /// The registry error messages label paths through, if one is attached.
+    kinds: Option<&'static KindRegistry>,
 }
 
 impl Clone for FsStore {
@@ -102,18 +106,34 @@ impl Clone for FsStore {
             root: self.root.clone(),
             staged: self.staged.clone(),
             baselines: Mutex::new(self.snapshot_baselines()),
+            kinds: self.kinds,
         }
     }
 }
 
 impl FsStore {
     /// Creates a new `FsStore` rooted at the given path.
+    ///
+    /// No kind registry is attached, so error messages name paths verbatim;
+    /// see [`FsStore::with_kinds`].
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
             staged: StagedOverlay::new(),
             baselines: Mutex::new(BTreeMap::new()),
+            kinds: None,
         }
+    }
+
+    /// Labels paths in this store's error messages through `kinds`.
+    ///
+    /// A path in one of the registry's layouts is named `<kind>/<id>`
+    /// (`task/fix-bug`); without a registry, or for a path no layout holds,
+    /// the message names the raw store-relative path.
+    #[must_use]
+    pub fn with_kinds(mut self, kinds: &'static KindRegistry) -> Self {
+        self.kinds = Some(kinds);
+        self
     }
 
     /// Returns the root path of this store.
@@ -205,10 +225,17 @@ impl FsStore {
     /// Parks at [`HARNESS_FLUSH_BARRIER`] when a harness sets it.
     ///
     /// Inert unless the variable is set; see
-    /// [`rdm_core::session::harness_barrier`] for the readiness file and the
+    /// [`rdm_kernel::session::harness_barrier`] for the readiness file and the
     /// ceiling that keeps an abandoned harness from wedging this flush.
     fn harness_barrier() {
-        rdm_core::session::harness_barrier(HARNESS_FLUSH_BARRIER);
+        rdm_kernel::session::harness_barrier(HARNESS_FLUSH_BARRIER);
+    }
+
+    /// Names `key` for an error message: `<kind>/<id>` through the attached
+    /// registry when one is attached and holds the path, `key` otherwise.
+    fn label(&self, key: &str) -> String {
+        self.kinds
+            .map_or_else(|| key.to_string(), |kinds| kinds.label_path(key))
     }
 
     /// Verifies every staged path still matches the baseline this process
@@ -248,7 +275,7 @@ impl FsStore {
             }
             if &current != baseline {
                 return Err(Error::StaleWrite {
-                    item: describe_path(key),
+                    item: self.label(key),
                     path: key.clone(),
                 });
             }
@@ -542,7 +569,7 @@ impl VersionedStore for FsStore {
         Err(Error::HistoryUnavailable)
     }
 
-    fn revisions_of(&self, _path: &RelPath) -> Result<Vec<rdm_core::store::Revision>> {
+    fn revisions_of(&self, _path: &RelPath) -> Result<Vec<Revision>> {
         Err(Error::HistoryUnavailable)
     }
 }
@@ -579,7 +606,7 @@ mod tests {
 
     fn setup() -> (TempDir, FsStore) {
         let dir = TempDir::new().unwrap();
-        let store = FsStore::new(dir.path());
+        let store = FsStore::new(dir.path()).with_kinds(rdm_core::builtin_kinds::builtin());
         (dir, store)
     }
 
@@ -844,6 +871,40 @@ mod tests {
             Error::StaleWrite { item, .. } => item,
             other => panic!("expected StaleWrite, got {other:?}"),
         }
+    }
+
+    /// Reads `path`, stages an edit, lets another session change it on disk,
+    /// and returns the refused flush's error.
+    fn stale_write_to(dir: &TempDir, store: &mut FsStore, path: &str) -> Error {
+        let rel = RelPath::new(path).unwrap();
+        write_disk(dir, path, "before");
+        assert_eq!(store.read(&rel).unwrap(), "before");
+        store.write(&rel, "mine".to_string()).unwrap();
+        other_session_writes(dir, path, "theirs");
+        store.commit().unwrap_err()
+    }
+
+    #[test]
+    fn stale_write_names_a_task_by_kind_and_slug_and_other_paths_by_path() {
+        let (dir, mut store) = setup();
+        let err = stale_write_to(&dir, &mut store, "projects/demo/tasks/fix-bug.md");
+        assert!(
+            err.to_string().contains("refusing to write task/fix-bug"),
+            "{err}"
+        );
+        assert_eq!(stale_write_item(err), "task/fix-bug");
+
+        let (dir, mut store) = setup();
+        let err = stale_write_to(&dir, &mut store, "rdm.toml");
+        assert_eq!(stale_write_item(err), "rdm.toml");
+    }
+
+    #[test]
+    fn without_a_registry_stale_write_names_the_raw_path() {
+        let dir = TempDir::new().unwrap();
+        let mut store = FsStore::new(dir.path());
+        let err = stale_write_to(&dir, &mut store, "projects/demo/tasks/fix-bug.md");
+        assert_eq!(stale_write_item(err), "projects/demo/tasks/fix-bug.md");
     }
 
     #[test]

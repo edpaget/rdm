@@ -75,7 +75,7 @@ pub fn make_store(root: &Path) -> Result<AppStore> {
     }
     #[cfg(not(feature = "git"))]
     {
-        Ok(rdm_store_fs::FsStore::new(root))
+        Ok(rdm_store_fs::FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
     }
 }
 
@@ -87,7 +87,7 @@ pub fn make_init_store(root: &Path) -> Result<AppStore> {
     }
     #[cfg(not(feature = "git"))]
     {
-        Ok(rdm_store_fs::FsStore::new(root))
+        Ok(rdm_store_fs::FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
     }
 }
 

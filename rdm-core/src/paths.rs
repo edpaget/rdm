@@ -87,9 +87,7 @@ pub fn project_path(project: &str) -> RelPath {
 /// ```
 #[must_use]
 pub fn describe_path(path: &str) -> String {
-    builtin()
-        .classify(path)
-        .map_or_else(|| path.to_string(), |at| at.label())
+    builtin().label_path(path)
 }
 
 /// Returns the path to a project's `project.md` file.

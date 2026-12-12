@@ -1113,6 +1113,41 @@ impl KindRegistry {
         self.locate(&segments)
     }
 
+    /// A human label for a plan-repo path: `<kind>/<id>` when the path sits
+    /// in one of this registry's layouts, the path itself otherwise.
+    ///
+    /// Used to name a document in error messages (`StaleWrite`,
+    /// `ChangesetPathOverwritten`, ...). Total over any `&str`, like
+    /// [`KindRegistry::classify`], which it is built on: it never constructs
+    /// a `RelPath`, so a malformed path falls back to the raw text instead of
+    /// panicking.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// }).unwrap();
+    ///
+    /// assert_eq!(registry.label_path("projects/p/widgets/a.md"), "widget/a");
+    /// assert_eq!(registry.label_path("rdm.toml"), "rdm.toml");
+    /// ```
+    #[must_use]
+    pub fn label_path(&self, path: &str) -> String {
+        self.classify(path)
+            .map_or_else(|| path.to_string(), |at| at.label())
+    }
+
     /// Where a path made of `segments` sits: the most specific layout they
     /// match, segment for segment.
     fn locate(&self, segments: &[&str]) -> Option<Located> {
@@ -1744,6 +1779,15 @@ mod tests {
                 .label(),
             "widget/x.md"
         );
+    }
+
+    #[test]
+    fn label_path_names_a_located_path_by_kind_and_id_and_others_verbatim() {
+        let registry = registry_with(&[widget()]);
+        assert_eq!(registry.label_path("projects/p/widgets/a.md"), "widget/a");
+        for path in ["", "rdm.toml", "a/../b", "projects\\p\\widgets\\a.md"] {
+            assert_eq!(registry.label_path(path), path, "{path:?}");
+        }
     }
 
     #[test]

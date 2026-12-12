@@ -34,14 +34,14 @@ New interfaces — whether an editor integration or a WASM module — import and
 ```
 rdm-kernel            (no rdm dependency)
 rdm-core          -> rdm-kernel
-rdm-store-fs      -> rdm-core, rdm-kernel
+rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-core, rdm-kernel
 rdm-store-git     -> rdm-core, rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    -> rdm-core
 rdm-cli, rdm-server, rdm-devtools -> rdm-core and the backends
 ```
 
-`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly; they keep `rdm-core` for domain helpers such as `paths::describe_path`.
+`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-git` and `rdm-store-git` still keep `rdm-core` for domain helpers such as `paths::describe_path`.
 
 **Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
 

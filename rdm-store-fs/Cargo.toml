@@ -7,8 +7,8 @@ license.workspace = true
 description = "Filesystem-backed Store implementation for rdm with staging semantics"
 
 [dependencies]
-rdm-core = { path = "../rdm-core" }
 rdm-kernel = { path = "../rdm-kernel" }
 tempfile = { workspace = true }
 
 [dev-dependencies]
+rdm-core = { path = "../rdm-core" }
