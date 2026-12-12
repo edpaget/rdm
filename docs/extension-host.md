@@ -1,14 +1,15 @@
 # The extension host
 
-This is the contract a built-in extension is written against today. The
-executable transport's protocol (migration step 5 of
-[`extension-architecture.md`](extension-architecture.md)) will build on it:
-every type below is already serialisable, and the same JSON will cross the
-pipe.
+This is the contract an extension is written against. A built-in extension
+implements it in Rust, compiled into `rdm`; an executable extension is a
+separate program speaking the same API over a pipe — see
+[Executable extensions](#executable-extensions), and
+[`extension-protocol.md`](extension-protocol.md) for the protocol. Every
+type below is serialisable, and that JSON is what crosses the pipe.
 
 The host lives in the `rdm-host` crate. It depends on `rdm-kernel` only, so
 it cannot see a domain kind: a built-in extension is written against exactly
-the API an executable extension will have.
+the API an executable extension has.
 
 ## Manifest
 
@@ -574,6 +575,56 @@ Variants excluded inside in-scope commands:
 - `config set --global`: it writes the user's global config file, outside the plan repo and the changeset. `config.set` refuses `global`.
 - `--numbered` show bodies: a text rendering refused under JSON; the operation's `body` is the data.
 - `--format table|markdown`: renderings.
+
+## Executable extensions
+
+An executable extension is a program the host runs as a child process,
+speaking newline-delimited JSON-RPC 2.0 over its stdin and stdout. The
+contract a third party builds against — every message, its schema, the
+protocol version, the error codes, nesting and deadlines — is
+[`extension-protocol.md`](extension-protocol.md).
+
+An adapter registers one through the builder, like a built-in:
+
+```rust
+use rdm_host::{ExecutableExtension, ExtensionHost, ManifestCache};
+
+let host = ExtensionHost::builder(&kinds)
+    .extension(Box::new(
+        ExecutableExtension::new("/usr/local/bin/rdm-ext-acme")
+            .with_cache(ManifestCache::new(cache_dir)),
+    ))
+    .build();
+```
+
+- **One trait, two transports.** `ExecutableExtension` implements
+  `Extension`, so registration, dispatch, changesets and event delivery are
+  the ones described above. The child side, `rdm_host::protocol::serve`,
+  runs any `Extension` over stdin and stdout, so a Rust extension is
+  written once and runs either way.
+- **Host methods over the same pipe.** While the host waits on an `op/call`
+  or `event`, the child sends `host/*` requests — one per `Host` method —
+  and the host answers each inline through the call's `Host`, so the
+  child's writes join the one changeset and its nested calls follow the
+  same re-entry and poison rules.
+- **Lazy start.** The child starts on the first operation or event
+  delivered to it, or at registration when its manifest is not cached, and
+  lives for the host's life — under the CLI, one command. `ManifestCache`
+  keeps each executable's manifest in a directory the adapter chooses, keyed
+  by its canonical path, size and modification time, so with a cached
+  manifest a command that involves none of its operations or events never
+  starts it, and a broken extension still lists. Reading a manifest at
+  registration is bounded by `ExecutableExtension::startup_deadline` (10 s
+  by default).
+- **Deadlines and faults.** A child that misses a request's deadline is
+  killed and reaped; one that exits or breaks the protocol is a crash. Both
+  are transport faults: see
+  [Deadlines and transport faults](#deadlines-and-transport-faults).
+- **Shutdown.** Dropping the host closes each child's stdin and kills it
+  after a one-second grace.
+- **Not yet wired into `rdm`.** Which executables a command registers —
+  trust, `rdm ext`, required extensions, the cache directory — is the next
+  phase's; nothing in `rdm` registers one today.
 
 ## The `rdm op` entry point
 

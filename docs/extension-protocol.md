@@ -1,0 +1,982 @@
+# The executable extension protocol
+
+This is the contract an executable extension implements: a program rdm runs
+as a child process and talks to over its stdin and stdout. It carries the
+same API a built-in extension is written against
+([`extension-host.md`](extension-host.md)), one message per method, so an
+extension behaves the same on either transport.
+
+A Rust extension need not implement any of this by hand:
+`rdm_host::protocol::serve(extension)` runs any `rdm_host::Extension` as the
+child side over stdin and stdout. Everything below is what that function
+speaks, written down for extensions in other languages.
+
+## Version
+
+**Protocol version: `0.1.0`.** It is the host API version,
+`rdm_host::API_VERSION`, and is versioned separately from rdm releases.
+
+The wire is the API's encoding, so the two numbers cannot move apart: a
+change to the wire is a change to the API. The version is matched in two
+places:
+
+- the extension's manifest declares the range it works with, `api`
+  (`"^0.1"`); the host refuses an extension whose range does not match its
+  version (`ApiUnsupported`), before any call is made;
+- `initialize` sends the host's version as `params.api`, so an extension
+  can refuse early by failing `initialize`.
+
+JSON-RPC's own framing version is fixed: every message carries
+`"jsonrpc": "2.0"`.
+
+## Process model
+
+- **Started by path**, with no arguments, inheriting rdm's environment and
+  working directory. stdin and stdout are pipes to the host; stderr is
+  inherited, so diagnostics reach the user.
+- **One child per extension per host.** Under the CLI a host lives for one
+  command: the child is started at most once per command and exits with it.
+  Under a long-running server a host, and so its children, may live longer.
+- **Started lazily.** The host starts the child on the first `op/call` or
+  `event` it sends it in a command, or at registration to read its manifest
+  when the [manifest cache](#the-manifest-cache) has no entry for it. A
+  command that involves none of its operations or events, with its manifest
+  cached, never starts it.
+- **stdout belongs to the protocol.** Anything else written to it — a stray
+  debug print — breaks the protocol, and the host kills the child. Write
+  diagnostics to stderr.
+- **EOF on stdin is shutdown.** When the host is done it closes the child's
+  stdin. The child should exit promptly; the host waits up to one second and
+  then kills it. If rdm exits without closing it explicitly, the pipe still
+  closes, so the child still sees EOF.
+
+## Framing
+
+- UTF-8 text, one JSON-RPC 2.0 object per line (newline-delimited JSON),
+  each line ended by `\n` (a `\r` before it is tolerated). A line holds no
+  raw line feed: JSON escapes them in strings.
+- Every message is a **request** (`jsonrpc`, `id`, `method`, `params`) or a
+  **response** (`jsonrpc`, `id`, and exactly one of `result` and `error`).
+  `params` is always an object; `result` may be any JSON value, `null`
+  included.
+- **IDs are non-negative integers**, each side numbering its own requests;
+  a response carries the ID of the request it answers. Notifications
+  (requests without an `id`) are not part of the protocol.
+- Write each line whole and flush it.
+
+## Nesting
+
+Requests nest strictly, one at a time.
+
+- The host sends a request only to an idle child, and then waits. While it
+  waits it accepts exactly two things on the child's stdout: the response
+  with that request's ID, or a `host/*` request, which it answers inline
+  (that may run other extensions, other children included) before waiting
+  again.
+- The child may send `host/*` requests only while it is handling one of the
+  host's `op/call` or `event` requests, one at a time: it sends a request
+  and reads lines until that request's response. While it waits, the host
+  sends nothing else: re-entering an extension that is on the call stack is
+  refused by the host (`host.reentrant`), and an event is never delivered to
+  an extension on the call stack.
+- `initialize` takes no `host/*` request, and the child writes nothing
+  while it is idle.
+
+Anything else the host reads while it waits is a **protocol violation**, and
+the host kills the child: a line that is not JSON or not UTF-8, a `jsonrpc`
+other than `"2.0"`, a notification, a response to a request other than the
+one outstanding, a request that is not a `host/*` method, or any request
+while `initialize` is outstanding.
+
+## Deadlines
+
+Every `op/call` and `event` carries `deadline_ms`: how long the child has to
+answer, in milliseconds, counted from when the host sent it.
+
+- An operation call's deadline is the host's call deadline (60 s by
+  default); an event's is its event deadline (10 s by default).
+- **Each request has its own clock.** A `host/call` the child makes runs on
+  a fresh deadline, and the time the host spends answering it is not taken
+  out of the child's: the child's own deadline is checked whenever the host
+  is back to waiting on it.
+- A child that misses its deadline is **killed** (and reaped). The call
+  fails with `host.deadline-exceeded`
+  (`Error::DeadlineExceeded { extension, op, deadline_ms, elapsed_ms }`), or
+  the event with `SubscriberFailure::DeadlineExceeded`; every write the call
+  staged is discarded.
+- A killed child — and one that exits, closes its stdout or breaks the
+  protocol (`host.extension-crashed`, or `SubscriberFailure::Crashed`) — is
+  **unavailable for the rest of the host's life**: a later call fails with
+  `host.extension-unavailable` before anything runs, and a later event with
+  `SubscriberFailure::Unavailable`.
+- Reading the manifest at registration is bounded by a startup deadline
+  (10 s by default). A lazy start's `initialize` counts against the deadline
+  of the call or event that started it.
+
+## Errors
+
+An `error` object is `{code, message, data?}`:
+
+| Code | Meaning | `data` |
+|---|---|---|
+| `-32700` | parse error: the line is not JSON | — |
+| `-32600` | invalid request: not a request or response this protocol accepts | — |
+| `-32601` | method not found | — |
+| `-32602` | invalid params: they do not decode as the method's | — |
+| `-32603` | internal error: the receiver failed in no other way | — |
+| `-32000` | host error: a `host/*` method failed | a **WireError** |
+| `-32001` | extension error: the extension's `initialize`, `op/call` or `event` failed | an **ExtensionError** |
+
+- **The extension's failure** is `-32001` with its `ExtensionError` —
+  `{code, message, class}` — as `data`. The host reports it as it would a
+  built-in's: an operation fails with that error, unchanged, and an event
+  records it as `SubscriberFailure::Failed`.
+- **A host error** is `-32000` with a **WireError** as `data`: every
+  `rdm_host::Error` variant as data, so the child rebuilds the same error. An
+  extension that passes a host error on (with `?`, in Rust) therefore fails
+  with the same `ExtensionError` code on both transports.
+- A `-32601` or `-32602` the child answers `op/call` or `event` with fails
+  that call with `host.extension-protocol-error`; it does not stop the child.
+
+## The manifest cache
+
+The host keeps each executable's manifest between commands, one file per
+executable, named by the SHA-256 of its canonical path. An entry holds the
+canonical path, the size and the modification time (seconds and
+nanoseconds) the executable had **before** it was started to read the
+manifest, and the manifest. It is a hit only while all three still match, so
+replacing, rebuilding or touching the executable, or pointing a symlink at
+another file, makes the next command start it to read the manifest again.
+
+A file rewritten with the same size and modification time is not noticed by
+the cache. When the host starts the child lazily it compares the
+`initialize` manifest with the cached one; if they differ, the call fails
+with `host.extension-crashed` ("its manifest changed since it was cached"),
+the entry is dropped, and the next command reads the manifest afresh.
+
+Failures are not cached: an extension that cannot start is retried on the
+next command, and once fixed works without a touch. With a cached manifest a
+broken extension is still listed — its operations are registered — and only
+the calls that need it fail.
+
+## Reserved names
+
+`ui/render` and `ui/asset` (host to extension) are reserved for UI
+contributions, which this version does not have. Every other `ui/*` name and
+every other `host/*` name is reserved too.
+
+## Schemas
+
+Every schema here is in the host's JSON Schema subset
+([`extension-host.md`](extension-host.md) § "The JSON Schema subset"). The
+types that recur are given once, under [Types](#types); a schema that reads
+`{ "$comment": "Name" }` (a keyword the subset accepts and ignores) stands
+for the type **Name**'s schema.
+
+### Types
+
+**DocRef** — a document reference, `<kind>/<id>`, split at the first `/`
+(an ID may itself contain `/`):
+
+```json
+{ "type": "string", "minLength": 3 }
+```
+
+**Doc** — a document as its full source text: the YAML frontmatter between
+`---` lines, then the markdown body. A document crosses as text, never as
+parsed data, so a value keeps its exact spelling.
+
+```json
+{ "type": "string" }
+```
+
+**Path** — a store-relative path (`projects/p/tasks/x.md`): forward slashes,
+no leading `/`, no `.` or `..` segment. A filesystem path (a checkout) is a
+UTF-8 string; a path that is not UTF-8 cannot cross.
+
+```json
+{ "type": "string", "minLength": 1 }
+```
+
+**Role** and **Facet**:
+
+```json
+{ "enum": ["source", "checkout"] }
+```
+
+```json
+{ "enum": ["changes", "worktrees"] }
+```
+
+**CallContext** — the call's actor and its keyed entries:
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "actor": { "type": "string" },
+    "entries": { "type": "object" }
+  }
+}
+```
+
+**Manifest** — as [`extension-host.md`](extension-host.md) § "Manifest"
+describes it:
+
+```json
+{
+  "type": "object",
+  "required": ["name", "version", "api"],
+  "properties": {
+    "name": { "type": "string" },
+    "version": { "type": "string" },
+    "api": { "type": "string" },
+    "requires": { "type": "object", "additionalProperties": { "type": "string" } },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "summary", "input", "output"],
+        "properties": {
+          "name": { "type": "string" },
+          "summary": { "type": "string" },
+          "input": { "type": "object" },
+          "output": { "type": "object" },
+          "mutates": { "type": "boolean" },
+          "hints": {
+            "type": "object",
+            "properties": {
+              "positional": { "type": "array", "items": { "type": "string" } },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } },
+              "body": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "subscriptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["event", "kinds"],
+        "properties": {
+          "event": { "enum": ["pre-write", "validate", "post-write", "post-commit"] },
+          "kinds": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "detail": { "enum": ["refs", "full"] }
+        }
+      }
+    }
+  }
+}
+```
+
+**Event** — what a subscriber is sent (see
+[`extension-host.md`](extension-host.md) § "Events"). `delta` is absent for
+`post-commit`; `old` and `new` are present only under `"detail": "full"`.
+
+```json
+{
+  "type": "object",
+  "required": ["event", "context", "changes"],
+  "properties": {
+    "event": { "enum": ["pre-write", "validate", "post-write", "post-commit"] },
+    "operation": { "type": "string" },
+    "context": { "$comment": "CallContext" },
+    "commit": { "type": "string" },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "id", "layout", "path"],
+        "properties": {
+          "kind": { "type": "string" },
+          "id": { "type": "string" },
+          "project": { "type": "string" },
+          "layout": { "type": "string" },
+          "path": { "type": "string" },
+          "delta": {
+            "type": "object",
+            "required": ["action", "changed_fields", "body_changed"],
+            "properties": {
+              "action": { "enum": ["created", "modified", "deleted"] },
+              "changed_fields": { "type": "array", "items": { "type": "string" } },
+              "body_changed": { "type": "boolean" },
+              "old": { "type": "string" },
+              "new": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+**Verdict** — a subscriber's answer: `"accept"`, or a refusal with its
+reasons:
+
+```json
+{
+  "type": ["string", "object"],
+  "enum": ["accept"],
+  "$comment": "or the object form below"
+}
+```
+
+```json
+{
+  "type": "object",
+  "required": ["refuse"],
+  "additionalProperties": false,
+  "properties": {
+    "refuse": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "doc": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    }
+  }
+}
+```
+
+The subset has no `oneOf`, so a verdict is one of those two schemas: the
+string `"accept"`, or `{"refuse": [...]}`.
+
+**ExtensionError**:
+
+```json
+{
+  "type": "object",
+  "required": ["code", "message", "class"],
+  "properties": {
+    "code": { "type": "string" },
+    "message": { "type": "string" },
+    "class": { "enum": ["invalid-input", "not-found", "conflict", "refused", "internal"] }
+  }
+}
+```
+
+**WireError** — a host error, tagged by `code` (the error's
+`host.<code>` without the prefix), with the variant's fields beside it:
+
+```json
+{
+  "type": "object",
+  "required": ["code"],
+  "properties": {
+    "code": {
+      "enum": [
+        "unknown-operation", "invalid-input", "invalid-output", "reentrant",
+        "nested-call-failed", "read-only-operation-wrote", "extension",
+        "invalid-doc-ref", "document-not-found", "unknown-layout", "no-repository",
+        "refused", "write-refused", "write-in-event", "extension-unavailable",
+        "deadline-exceeded", "extension-crashed", "kernel"
+      ]
+    },
+    "op": { "type": "string" },
+    "extension": { "type": "string" },
+    "violations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pointer", "problem"],
+        "properties": { "pointer": { "type": "string" }, "problem": { "type": "string" } }
+      }
+    },
+    "stack": { "type": "array", "items": { "type": "string" } },
+    "nested": { "type": "string" },
+    "source": { "$comment": "ExtensionError" },
+    "error": { "$comment": "ExtensionError" },
+    "paths": { "type": "array", "items": { "type": "string" } },
+    "doc": { "type": ["string", "null"] },
+    "kind": { "type": "string" },
+    "layout": { "type": "string" },
+    "role": { "$comment": "Role" },
+    "facet": { "$comment": "Facet" },
+    "event": { "enum": ["pre-write", "validate", "post-write", "post-commit"] },
+    "failures": { "type": "array", "items": { "type": "object" } },
+    "path": { "type": "string" },
+    "deadline_ms": { "type": "integer", "minimum": 0 },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "message": { "type": "string" },
+    "kernel": { "$comment": "WireKernelError" }
+  }
+}
+```
+
+Each `code` carries exactly the fields of its `rdm_host::Error` variant:
+`unknown-operation {op}`, `invalid-input {op, violations}`,
+`invalid-output {op, violations}`, `reentrant {op, extension, stack}`,
+`nested-call-failed {op, nested, source}`,
+`read-only-operation-wrote {op, paths}`, `extension {extension, op, error}`,
+`invalid-doc-ref {doc}`, `document-not-found {doc}`,
+`unknown-layout {kind, layout}`, `no-repository {role, facet}`,
+`refused {op, event, failures}` (each failure an `EventFailure`:
+`{extension, event, failure}`), `write-refused {path, doc}`,
+`write-in-event {event}`, `extension-unavailable {extension, op}`,
+`deadline-exceeded {extension, op, deadline_ms, elapsed_ms}`,
+`extension-crashed {extension, op, message}`, `kernel {kernel}`.
+
+**WireKernelError** — a kernel error, tagged by `error`:
+
+```json
+{
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "enum": [
+        "io", "invalid-path", "git", "body-at-revision-missing", "revision-unknown",
+        "history-unavailable", "stale-write", "changeset-path-overwritten",
+        "changeset-delete-path-recreated", "frontmatter-parse", "frontmatter-missing",
+        "invalid-tag", "view-refused", "invalid-revision-input", "write-refused"
+      ]
+    },
+    "message": { "type": "string" },
+    "path": { "type": "string" },
+    "sha": { "type": "string" },
+    "item": { "type": "string" },
+    "document": { "type": "string" },
+    "revision": { "type": "string" },
+    "problem": { "type": "string" },
+    "line": { "type": "integer", "minimum": 1 },
+    "column": { "type": "integer", "minimum": 1 },
+    "tag": { "type": "string" },
+    "value": { "type": "string" },
+    "reason": { "type": "string" }
+  }
+}
+```
+
+Its fields by `error`: `io {message}`, `invalid-path {message}`,
+`git {message}`, `body-at-revision-missing {path, sha}`,
+`revision-unknown {sha}`, `history-unavailable`, `stale-write {item, path}`,
+`changeset-path-overwritten {item, path}`,
+`changeset-delete-path-recreated {item, path}`,
+`frontmatter-parse {document?, revision?, problem, line?, column?}`,
+`frontmatter-missing`, `invalid-tag {tag}`, `view-refused {message}`,
+`invalid-revision-input {value}`, `write-refused {path, reason}`. Two keep
+only their message: an I/O error's kind and a kind's view-check error do not
+cross.
+
+**ListedDoc** — one document `host/list` returns:
+
+```json
+{
+  "type": "object",
+  "required": ["doc", "path", "tags", "text"],
+  "properties": {
+    "doc": { "$comment": "DocRef" },
+    "path": { "$comment": "Path" },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "text": { "$comment": "Doc" }
+  }
+}
+```
+
+**Edge** — one link: its source document, its target (a document, a source
+path with optional revision and line range, or a commit), its relation, and
+where it is written. A field locator's `path` is the display form
+(`notes[0].see`); `segments` is the same path as keys (strings) and list
+indexes (integers), and is what decodes.
+
+```json
+{
+  "type": "object",
+  "required": ["source", "target", "rel", "locator"],
+  "properties": {
+    "source": { "$comment": "DocRef" },
+    "target": {
+      "type": "object",
+      "$comment": "exactly one of doc, code, commit",
+      "properties": {
+        "doc": { "$comment": "DocRef" },
+        "code": {
+          "type": "object",
+          "required": ["path"],
+          "properties": {
+            "path": { "type": "string" },
+            "rev": { "type": "string" },
+            "lines": {
+              "type": "object",
+              "required": ["start"],
+              "properties": {
+                "start": { "type": "integer", "minimum": 1 },
+                "end": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        },
+        "commit": {
+          "type": "object",
+          "required": ["rev"],
+          "properties": { "rev": { "type": "string" } }
+        }
+      }
+    },
+    "rel": { "type": "string" },
+    "locator": {
+      "type": "object",
+      "required": ["in"],
+      "properties": {
+        "in": { "enum": ["body", "part", "field"] },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "part": { "type": "integer", "minimum": 0 },
+        "path": { "type": "string" },
+        "segments": { "type": "array", "items": { "type": ["string", "integer"] } }
+      }
+    }
+  }
+}
+```
+
+A `body` locator has `start` and `end` (byte offsets in the body); a `part`
+locator `part`, `start` and `end`; a `field` locator `path`, `segments` and,
+inside a part, `part`.
+
+**TagUse**:
+
+```json
+{
+  "type": "object",
+  "required": ["tag", "count", "by_kind"],
+  "properties": {
+    "tag": { "type": "string" },
+    "count": { "type": "integer", "minimum": 0 },
+    "by_kind": {
+      "type": "array",
+      "items": { "type": "array", "minItems": 2, "items": { "type": ["string", "integer"] } }
+    }
+  }
+}
+```
+
+`by_kind` is `[[kind, count], ...]`, in the order the kinds were read.
+
+**SourceEntry** — what a source path holds at a revision; a file's bytes in
+standard base64, so a binary file crosses intact:
+
+```json
+{
+  "type": "object",
+  "required": ["entry"],
+  "properties": {
+    "entry": { "enum": ["rev-missing", "path-missing", "blob", "tree", "gitlink"] },
+    "base64": { "type": "string" }
+  }
+}
+```
+
+**LinkedWorktree**, **DirEntry**, **Revision** (`committed_at` in RFC 3339)
+and **RepoLocation**:
+
+```json
+{
+  "type": "object",
+  "required": ["key", "branch", "path"],
+  "properties": {
+    "key": { "type": "string" },
+    "branch": { "type": "string" },
+    "path": { "type": "string" }
+  }
+}
+```
+
+```json
+{
+  "type": "object",
+  "required": ["name", "kind"],
+  "properties": { "name": { "type": "string" }, "kind": { "enum": ["file", "dir"] } }
+}
+```
+
+```json
+{
+  "type": "object",
+  "required": ["sha", "committed_at", "summary"],
+  "properties": {
+    "sha": { "type": "string" },
+    "committed_at": { "type": "string" },
+    "summary": { "type": "string" }
+  }
+}
+```
+
+```json
+{
+  "type": "object",
+  "required": ["path", "git_checkout"],
+  "properties": { "path": { "type": "string" }, "git_checkout": { "type": "boolean" } }
+}
+```
+
+**Registry** — the registered kinds, in registration order, and the names
+reserved against registration. A kind's view check, a function, does not
+cross: in the child no kind has one.
+
+```json
+{
+  "type": "object",
+  "required": ["kinds"],
+  "properties": {
+    "kinds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "id", "layouts"],
+        "properties": {
+          "name": { "type": "string" },
+          "id": { "type": "string" },
+          "layouts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "template"],
+              "properties": { "name": { "type": "string" }, "template": { "type": "string" } }
+            }
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["var", "form", "field"],
+              "properties": {
+                "var": { "type": "string" },
+                "form": { "const": "u32" },
+                "field": { "type": "string" }
+              }
+            }
+          },
+          "roles": {
+            "type": "object",
+            "properties": {
+              "title": { "type": "string" },
+              "status": { "type": "string" },
+              "searchable": { "type": "boolean" }
+            }
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["field", "rel", "relative"],
+              "properties": {
+                "field": { "type": "string" },
+                "rel": { "type": "string" },
+                "relative": { "type": "string" }
+              }
+            }
+          },
+          "parts": {
+            "type": "object",
+            "required": ["field", "number", "body"],
+            "properties": {
+              "field": { "type": "string" },
+              "number": { "type": "string" },
+              "body": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "reserved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "note"],
+        "properties": { "name": { "type": "string" }, "note": { "type": "string" } }
+      }
+    }
+  }
+}
+```
+
+**Fallible** — a value or the reason there is none, for the facts an
+adapter records (`host/repo-location`, `host/repo-item`): `{"ok": value}` or
+`{"err": "why"}`:
+
+```json
+{
+  "type": "object",
+  "properties": { "ok": {}, "err": { "type": "string" } }
+}
+```
+
+## Host to extension
+
+### `initialize`
+
+Asks for the manifest. Sent once, when the child starts.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["api"],
+  "properties": { "api": { "type": "string", "$comment": "the host's API_VERSION" } }
+}
+```
+
+Result:
+
+```json
+{
+  "type": "object",
+  "required": ["manifest"],
+  "properties": { "manifest": { "$comment": "Manifest" } }
+}
+```
+
+An `-32001` answer refuses the extension with that error
+(`ManifestFailed`); any other failure — exiting, timing out, a malformed
+answer — refuses it with `host.initialize-failed`.
+
+### `op/call`
+
+Runs one of the manifest's operations. `input` has already been validated
+against the operation's input schema; the host validates the result against
+its output schema.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["op", "input", "context", "deadline_ms"],
+  "properties": {
+    "op": { "type": "string" },
+    "input": {},
+    "context": { "$comment": "CallContext" },
+    "deadline_ms": { "type": "integer", "minimum": 0 }
+  }
+}
+```
+
+Result: the operation's output, any JSON value its output schema allows.
+
+### `event`
+
+Delivers an event the manifest subscribes to. While it is handled the host
+is read-only: a write fails with `host.write-in-event` (through the store
+port, `write-refused`), and so does a `host/call` to a mutating operation.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["event", "deadline_ms"],
+  "properties": {
+    "event": { "$comment": "Event" },
+    "deadline_ms": { "type": "integer", "minimum": 0 }
+  }
+}
+```
+
+Result: a **Verdict**.
+
+## Extension to host
+
+Each `host/*` method is one method of the `Host` trait
+([`extension-host.md`](extension-host.md) § "The `Host` an extension sees"),
+with the same meaning and the same errors, carried as `-32000`. Three `Host`
+methods have no message: `context()` and `deadline()` come from the request
+being handled (`params.context`, or `params.event.context`, and
+`deadline_ms`), and `kinds()` is fetched once with `host/kinds` and kept.
+
+A method that takes no params takes `{}`. A receiver ignores params members
+it does not know.
+
+### Documents
+
+| Method | Params | Result |
+|---|---|---|
+| `host/kinds` | `{}` | **Registry** |
+| `host/list` | `{query}` | array of **ListedDoc** |
+| `host/get` | `{project, doc, at?}` | **Doc** or `null` |
+| `host/put` | `{project, doc, content}` | `null` |
+| `host/delete` | `{project, doc}` | `null` |
+| `host/relocate` | `{project, doc, to_layout}` | `null` |
+| `host/edges` | `{project, filter?, from?, to?}` | array of **Edge** |
+| `host/tag-counts` | `{project, kinds?}` | array of **TagUse** |
+
+```json
+{ "$comment": "host/list params",
+  "type": "object", "required": ["query"],
+  "properties": { "query": {
+    "type": "object", "required": ["project"],
+    "properties": {
+      "project": { "type": "string" },
+      "kinds": { "type": "array", "items": { "type": "string" } },
+      "tags": { "type": "array", "items": { "type": "string" } },
+      "fields": { "type": "array", "items": {
+        "type": "object", "required": ["field", "equals"],
+        "properties": { "field": { "type": "string" }, "equals": { "type": "string" } } } } } } } }
+```
+
+```json
+{ "$comment": "host/get params",
+  "type": "object", "required": ["project", "doc"],
+  "properties": { "project": { "type": "string" }, "doc": { "$comment": "DocRef" },
+                  "at": { "type": "string" } } }
+```
+
+```json
+{ "$comment": "host/put params",
+  "type": "object", "required": ["project", "doc", "content"],
+  "properties": { "project": { "type": "string" }, "doc": { "$comment": "DocRef" },
+                  "content": { "$comment": "Doc" } } }
+```
+
+```json
+{ "$comment": "host/delete params",
+  "type": "object", "required": ["project", "doc"],
+  "properties": { "project": { "type": "string" }, "doc": { "$comment": "DocRef" } } }
+```
+
+```json
+{ "$comment": "host/relocate params",
+  "type": "object", "required": ["project", "doc", "to_layout"],
+  "properties": { "project": { "type": "string" }, "doc": { "$comment": "DocRef" },
+                  "to_layout": { "type": "string" } } }
+```
+
+```json
+{ "$comment": "host/edges params; each filter list ORs its values, an empty one accepts every edge",
+  "type": "object", "required": ["project"],
+  "properties": {
+    "project": { "type": "string" },
+    "filter": { "type": "object", "properties": {
+      "source_kinds": { "type": "array", "items": { "type": "string" } },
+      "target_kinds": { "type": "array", "items": { "type": "string" } },
+      "rels": { "type": "array", "items": { "type": "string" } },
+      "fields": { "type": "array", "items": { "type": "string" } } } },
+    "from": { "$comment": "DocRef" },
+    "to": { "$comment": "DocRef" } } }
+```
+
+```json
+{ "$comment": "host/tag-counts params; every kind when kinds is empty",
+  "type": "object", "required": ["project"],
+  "properties": { "project": { "type": "string" },
+                  "kinds": { "type": "array", "items": { "type": "string" } } } }
+```
+
+### The workspace
+
+The repositories the caller attached, by role. A facet the caller did not
+attach fails with `no-repository`.
+
+| Method | Params | Result |
+|---|---|---|
+| `host/repo-attached` | `{role, facet}` | boolean |
+| `host/repo-location` | `{role}` | **Fallible** of **RepoLocation**, or `null` |
+| `host/repo-distinct-error` | `{role}` | string or `null` |
+| `host/repo-item` | `{role}` | **Fallible** of **DocRef**, or `null` |
+| `host/plan-location` | `{}` | **RepoLocation** or `null` |
+| `host/repo-rev-parse` | `{role, rev}` | string or `null` |
+| `host/repo-read` | `{role, rev, path}` | **SourceEntry** |
+| `host/repo-diff` | `{role, base, head, path}` | string or `null` |
+| `host/repo-merge-base` | `{role, a, b}` | string or `null` |
+| `host/repo-current-branch` | `{role}` | string or `null` |
+| `host/worktree-list` | `{role}` | array of **LinkedWorktree** |
+| `host/worktree-status` | `{role, checkout}` | string |
+| `host/worktree-branch` | `{role, checkout}` | string or `null` |
+| `host/worktree-head` | `{role, checkout}` | string |
+| `host/worktree-resolve-commit` | `{role, checkout, rev}` | string |
+| `host/worktree-is-ancestor` | `{role, checkout, ancestor, descendant}` | boolean |
+| `host/worktree-merge-base` | `{role, checkout, a, b}` | string |
+| `host/worktree-changed-paths` | `{role, checkout, base, head}` | array of string |
+| `host/worktree-diff` | `{role, checkout, base, head}` | string |
+| `host/worktree-common-dir` | `{role, checkout}` | string |
+| `host/worktree-canonical-path` | `{role, path}` | string |
+
+Every member a params object here names is required and a string, except
+`role` (**Role**) and `facet` (**Facet**). For example,
+`host/worktree-is-ancestor`:
+
+```json
+{
+  "type": "object",
+  "required": ["role", "checkout", "ancestor", "descendant"],
+  "properties": {
+    "role": { "enum": ["source", "checkout"] },
+    "checkout": { "type": "string" },
+    "ancestor": { "type": "string" },
+    "descendant": { "type": "string" }
+  }
+}
+```
+
+### The store port
+
+The path-level face of the same store, staged content first. These fail
+with a `kernel` **WireError**.
+
+| Method | Params | Result |
+|---|---|---|
+| `host/read-path` | `{path}` | string |
+| `host/path-exists` | `{path}` | boolean |
+| `host/list-dir` | `{path}` | array of **DirEntry** |
+| `host/write-path` | `{path, content}` | `null` |
+| `host/delete-path` | `{path}` | `null` |
+| `host/head` | `{}` | string |
+| `host/read-path-at` | `{path, rev}` | string |
+| `host/resolve-revision` | `{rev}` | string or `null` |
+| `host/path-revisions` | `{path}` | array of **Revision** |
+
+As for the workspace, every member is a required string; `path` is a
+**Path**.
+
+### Calls
+
+`host/call` calls another operation through the host: its input is
+validated, a call into an extension on the call stack is refused
+(`reentrant`), and its writes join the one changeset. A nested call that
+fails after staging a write fails the whole top-level call
+(`nested-call-failed`), whatever the caller does with the error.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["op", "input"],
+  "properties": { "op": { "type": "string" }, "input": {} }
+}
+```
+
+Result: the operation's output.
+
+## A transcript
+
+The host starts the child to read its manifest, then runs `acme.title`,
+during which the child reads a document. `→` is the host writing to the
+child's stdin, `←` the child writing to its stdout; each is one line.
+
+```text
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.0"}}
+← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
+→ {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
+← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}
+→ {"jsonrpc":"2.0","id":1,"result":"---\ntitle: Fix it\nstatus: open\n---\n\nThe body.\n"}
+← {"jsonrpc":"2.0","id":2,"result":{"title":"Fix it"}}
+```
+
+The child's own request is its ID 1, the host's `op/call` the host's ID 2;
+each side numbers its own. Had the document not existed, the host would
+have answered `host/get` with `"result":null`; had the project's kind not
+been registered, with
+
+```text
+→ {"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"`nope/fix-it` names no document: …","data":{"code":"invalid-doc-ref","doc":"nope/fix-it"}}}
+```
+
+When the command ends, the host closes the child's stdin; the child exits.

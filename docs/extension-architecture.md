@@ -285,6 +285,11 @@ stdout. The pipe is bidirectional: while the host waits for the answer to
 `op/call`, the child sends `host/list`, `host/edges`, `host/put` or
 `host/call` and the host answers inline.
 
+The table below is the spike's sketch. The normative list of methods, with
+each one's schema and the protocol version, is
+[`extension-protocol.md`](extension-protocol.md): one `host/*` method per
+`Host` method, and `ui/render`, `ui/asset` reserved.
+
 | Direction | Methods |
 |---|---|
 | host → extension | `initialize`, `op/call`, `event`, `ui/render`, `ui/asset` |
