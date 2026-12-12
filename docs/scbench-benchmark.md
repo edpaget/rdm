@@ -77,10 +77,29 @@ The counts are:
 
 Agent cost and time scale with checkpoint runs. The per-problem checkpoint
 counts come from the manifest's `[problems] checkpoints`, pinned with the
-problem set's SHA. The committed manifest has 8 arms and the subset mvvault
-(6 checkpoints) and xjq (5), so 11 checkpoints per arm and seed. At 3 seeds
-that is 8 × 3 × 11 = **264 checkpoint runs** in 8 × 3 × 2 = **48 problem
-sessions**.
+problem set's SHA. The committed manifest's ladder has 8 arms (the opt-in
+plan-floor arms are not rungs and run only when `--arms` names them) and a
+20-problem subset with 97 checkpoints per arm and seed (7 Easy, 7 Medium and
+6 Hard problems; `manifest.toml` gives the selection rule). At 3 seeds that
+is 8 × 3 × 97 = **2,328 checkpoint runs** in 8 × 3 × 20 = **480 problem
+sessions**. `scbench ladder --problems mvvault,xjq` keeps the earlier
+two-problem subset (11 checkpoints): 8 × 3 × 11 = **264 checkpoint runs** in
+**48 problem sessions**.
+
+**Measured per-checkpoint spend.** One live full-lane run is the only
+measurement so far: arm `full-lane`, problem xjq (Easy, 5 checkpoints), seed
+1, at rdm `025cb1b7` (2026-11-12/13), all 5 checkpoints landed. From each
+checkpoint's final `result` event (`modelUsage`, every model) it used
+125.45M tokens over the problem: 0.49M input, 1.78M output, 116.1M cache
+read (92.6%) and 7.07M cache write, so **25.09M tokens (356k output) per
+checkpoint** (21.2M-31.3M). SCBench's `total_cost_usd` was $97.75 per
+problem-seed, **$19.55 per checkpoint**, list-price-equivalent and not an
+invoice under `claude_code_oauth`. Wall-clock was 4.84 h, **about 58 min per
+checkpoint** (47-89 min), one problem at a time. `just-solve` on the same
+problem used 5.16M tokens and $7.37 over 0.57 h, so full-lane cost about 24×
+as much. These figures come from one Easy problem on one seed at an older
+lane; Medium and Hard problems likely cost more per checkpoint, so treat
+any projection from them as ±50% and re-measure before a large run.
 
 `scbench ladder --dry-run` prints exactly these numbers for the manifest and
 seed count, and spawns and creates nothing. Use it before every live run.
@@ -93,7 +112,7 @@ pricing (`bench/scbench/models/opus-5.5.yaml`). It is not an invoice.
 ## Triggering the ladder on the roadmap branch
 
 `scbench ladder` is the one command: a preflight, then every manifest arm
-over the given seeds, then the report.
+not marked `opt_in` over the given seeds, then the report.
 
 1. **Check out the branch and keep it clean.** `image build` refuses a dirty
    tree, because the image is built from the working tree and labelled with

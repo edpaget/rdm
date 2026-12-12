@@ -85,7 +85,7 @@ delete it by hand.
 The one trigger is `scbench ladder`: a preflight that fails before any
 spend (the credential variable, `uv`, the Docker daemon and, when an arm
 runs in the rdm image, `scbench image check`), then `scbench run` over every
-manifest arm with the given seeds, then `scbench report`:
+manifest arm not marked `opt_in` with the given seeds, then `scbench report`:
 
 ```bash
 # The projected run count, the preflight it would run, and the plan.
@@ -109,7 +109,7 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- scbench ladder \
 cargo run -q -p rdm-devtools --bin rdm-measure -- scbench run \
   --out bench/scbench/runs/<name> --dry-run
 
-# The paid run: every arm, one seed.
+# The paid run: every arm not marked opt_in, one seed.
 cargo run -q -p rdm-devtools --bin rdm-measure -- scbench run \
   --out bench/scbench/runs/<name>
 
@@ -129,7 +129,10 @@ Other flags:
 
 - `--arms NAME[,NAME...]` (repeatable) runs only those manifest arms, always
   in manifest order whatever order they are listed in; an unknown name is
-  refused before anything runs. The default is every arm.
+  refused before anything runs. The default is every arm not marked
+  `opt_in` (see "Variants and sweeps"); an opt-in arm runs only when
+  `--arms` names it, and `scbench ladder`, which takes no `--arms`, never
+  runs one.
 - `--problems NAME[,NAME...]` (repeatable; `scbench ladder` takes it too)
   runs only those problems of the manifest's `[problems] subset`, in
   manifest order. An unknown or empty selection is refused before anything
@@ -141,6 +144,14 @@ Other flags:
 - `--seeds N` runs each selected arm with seeds 1 to N (default 1). The seed
   reaches SCBench as its global `--seed` option:
   `slop-code --seed <n> run ...` and `slop-code --seed <n> eval ...`.
+- `--workers N` (`scbench ladder` takes it too; default 1) runs up to N of
+  one unit's problems at once: the runner passes `--num-workers N` to each
+  unit's `slop-code run` when N is 2 or more, and nothing at 1. Units (arm ×
+  seed) still run one after another, so seed-major order and the stop path
+  are unchanged; a stop signals SCBench's whole process group, workers
+  included. `0` is refused. The run record and the `--dry-run` projection
+  carry `workers`. N concurrent agent containers need the host's CPU and
+  memory.
 - `--manifest PATH` (default `bench/scbench/manifest.toml`)
 - `--cache-dir DIR` (default `bench/scbench/cache`)
 - `--uv-bin`, `--docker-bin`, `--claude-bin` to choose the executables
@@ -795,6 +806,15 @@ the rdm lane without a hand-written prompt or arm. It copies its base's
   record's `overrides` carry it as `models`.
 - **Limits**: `step_limit`, `cost_limit` and `net_cost_limit`.
 
+Any `[[arm]]`, plain, variant or sweep, may also set **`opt_in = true`**.
+An opt-in arm runs only when `--arms` names it: `scbench run` without
+`--arms` and every `scbench ladder` leave it out, so an experiment's arms
+can live in the manifest without joining the ladder or its cost. `opt_in`
+belongs to the entry that declares it: a variant does not inherit it from
+its base, and a sweep's `opt_in` applies to every arm it generates. A
+manifest whose every arm is opt-in refuses a run without `--arms`, listing
+its arms. The dry-run plan and the run record carry `opt_in` per arm.
+
 A plain arm may set `config`, `dispatch` and `models` too. A variant may
 not set `prompt`, `prompt_from`, `image` or `group`, and its `base` must be
 a plain arm (one without `base`), declared anywhere in the manifest. A base that is
@@ -873,8 +893,11 @@ holds `"max_refutations": { "value": "0", "source": "repo config" }` and
 config is recorded per checkpoint because the agent can change it mid-run.
 
 The wrapper applies `RDM_SCBENCH_CONFIG` and `RDM_SCBENCH_MODELS` itself, so rebuild the rdm image
-(`scbench image build`) before the first variant run. The committed ladder
-declares no variant arm, so it costs what it did; `manifest.toml` holds a
+(`scbench image build`) before the first variant run. The committed manifest
+declares no ladder-run variant: its only variants are the three opt-in
+plan-floor arms (`plan-floor.low-escalating`, `plan-floor.shipped`,
+`plan-floor.low-flat`), which run only when `--arms` names them, so the
+ladder still runs exactly its 8 rungs. `manifest.toml` also holds a
 commented-out sweep to copy. [`ladder.md`](ladder.md) § "Dropped rungs"
 records why "code review off" has no variant.
 

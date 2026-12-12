@@ -4486,3 +4486,79 @@ fn zero_workers_is_refused_naming_the_flag() {
     assert!(b.calls("uv").is_none());
     assert!(!b.out.exists());
 }
+
+// --- The committed plan-floor arms ------------------------------------------
+
+/// The committed manifest's `--dry-run` plan for `arms`.
+fn committed_plan_for(cache: &Path, out: &Path, arms: &str) -> Value {
+    let o = measure_support::run(&[
+        "scbench",
+        "run",
+        "--dry-run",
+        "--arms",
+        arms,
+        "--cache-dir",
+        &p(cache),
+        "--out",
+        &p(out),
+    ]);
+    json(&ok(&o))
+}
+
+#[test]
+fn committed_plan_floor_arms_load_and_set_their_models_tables() {
+    let committed = Manifest::load(&repo_root().join("bench/scbench/manifest.toml"))
+        .expect("the committed manifest loads");
+    assert_eq!(committed.problems.subset.len(), 20);
+    assert_eq!(committed.problems.checkpoints.values().sum::<u64>(), 97);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (cache, out) = (tmp.path().join("cache"), tmp.path().join("out"));
+    let names = [
+        "plan-floor.low-escalating",
+        "plan-floor.shipped",
+        "plan-floor.low-flat",
+    ];
+    let plan = committed_plan_for(&cache, &out, &names.join(","));
+    let lane = committed_plan_for(&cache, &out, "full-lane");
+    let lane_arm = &lane["plan"]["arms"][0];
+    let arms = plan["plan"]["arms"].as_array().expect("arms");
+    assert_eq!(
+        arms.iter()
+            .map(|a| a["name"].as_str().expect("name"))
+            .collect::<Vec<_>>(),
+        names
+    );
+    let want = [
+        "[models]\nplan_floor = \"small\"\n[models.steps]\nplan = \"small\"\n",
+        "[models]\nplan_floor = \"medium\"\n[models.steps]\nplan = \"medium\"\n",
+        "[models]\nplan_floor = \"small\"\n[models.steps]\nplan = \"small\"\n\
+         [models.escalation]\nenabled = false\n",
+    ];
+    for ((arm, name), want) in arms.iter().zip(names).zip(want) {
+        assert_eq!(arm["base"], "full-lane", "{name}");
+        assert_eq!(arm["image"], "rdm", "{name}");
+        assert_eq!(arm["group"], "rdm", "{name}");
+        assert_eq!(arm["opt_in"], true, "{name}");
+        let models: toml::Table = arm["agent_config"]["env"]["RDM_SCBENCH_MODELS"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: no RDM_SCBENCH_MODELS"))
+            .parse()
+            .expect("RDM_SCBENCH_MODELS is TOML");
+        let want: toml::Table = want.parse().expect("expected TOML");
+        assert_eq!(models, want, "{name}");
+        // No dispatch flags: the revise, rework and refutation budgets are
+        // full-lane's own.
+        assert_eq!(arm["overrides"]["dispatch"], json!({}), "{name}");
+        assert_eq!(
+            arm["overrides"]["config"], lane_arm["overrides"]["config"],
+            "{name}"
+        );
+        assert_eq!(arm["prompt"], lane_arm["prompt"], "{name}");
+        assert_eq!(
+            arm["agent_config"]["cost_limits"], lane_arm["agent_config"]["cost_limits"],
+            "{name}"
+        );
+    }
+    assert!(!cache.exists() && !out.exists());
+}

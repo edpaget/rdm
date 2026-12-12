@@ -10,15 +10,28 @@ sha = "af5a9cbc311605b5cceb80200ca9832bdff2d7b1"
 [problems]
 repo = "https://github.com/gabeorlanski/scb-problems"
 sha = "9cd9ca3a51c3d3e2a99d2488a25baf73a2204451"
-# Upstream's configs/runs/lite_under20.yaml ("strict under-$20 subset"); each
-# problem has several checkpoints.
-subset = ["mvvault", "xjq"]
+# The 20-problem pilot set, stratified by each problem's own `difficulty` at
+# the pin above: 7 Easy, 7 Medium and 6 Hard, each with at least 4
+# checkpoints (a slope over 3 points is too noisy), fewest checkpoints first,
+# ties by name; mvvault and xjq (the earlier two-problem subset, upstream's
+# configs/runs/lite_under20.yaml) are always in, mvvault taking the 7th
+# Medium slot. `scbench run --problems mvvault,xjq` keeps the old subset.
+subset = [
+  # Easy (34 checkpoints)
+  "file_backup", "code_search", "env_manager", "etl_pipeline", "l2m",
+  "migrate_configs", "xjq",
+  # Medium (33 checkpoints)
+  "dynamic_config_service_api", "file_merger", "layered_config_synthesizer",
+  "database_migration", "file_query_tool", "log_query", "mvvault",
+  # Hard (30 checkpoints)
+  "dynamic_buffer", "eve_market_tools", "metric_transform_lang", "rejector",
+  "eve_industry", "sith",
+]
 # Each subset problem's checkpoint count, from its config.yaml `checkpoints:`
-# at the pin above (mvvault: checkpoint_1-checkpoint_6; xjq:
-# checkpoint_1-checkpoint_5). It sizes `scbench ladder --dry-run`'s projected
-# run count and floors the report's pass-rate denominator; change it with
-# `subset`.
-checkpoints = { mvvault = 6, xjq = 5 }
+# at the pin above: 97 over the subset. It sizes `scbench ladder --dry-run`'s
+# projected run count and floors the report's pass-rate denominator; change it
+# with `subset`.
+checkpoints = { file_backup = 4, code_search = 5, env_manager = 5, etl_pipeline = 5, l2m = 5, migrate_configs = 5, xjq = 5, dynamic_config_service_api = 4, file_merger = 4, layered_config_synthesizer = 4, database_migration = 5, file_query_tool = 5, log_query = 5, mvvault = 6, dynamic_buffer = 4, eve_market_tools = 4, metric_transform_lang = 5, rejector = 5, eve_industry = 6, sith = 6 }
 
 [agent]
 provider = "claude_code_oauth"
@@ -105,6 +118,36 @@ image = "rdm"
 step_limit = 1000
 cost_limit = 0
 net_cost_limit = 0
+
+# The plan-floor arms (opt_in: not ladder rungs; they run only when --arms
+# names them). Three variants of full-lane that differ only in [models]: no
+# dispatch flags, so every arm keeps full-lane's revise, rework and
+# refutation budgets, and [agent] thinking is untouched. A low-plan arm needs
+# both plan_floor = "small" and steps.plan = "small": full-lane creates its
+# phases without --model, so planning resolves the plan step's default
+# (medium) clamped up to plan_floor; plan-revise inherits steps.plan.
+#
+# - low-escalating: planning at small, the escalation ladder on (default).
+# - shipped: the shipped plan defaults, pinned explicitly.
+# - low-flat: planning at small, the escalation ladder off, so plan-revise and
+#   implement-rework stay at rung 0 on every round.
+[[arm]]
+name = "plan-floor.low-escalating"
+base = "full-lane"
+opt_in = true
+models = { plan_floor = "small", steps = { plan = "small" } }
+
+[[arm]]
+name = "plan-floor.shipped"
+base = "full-lane"
+opt_in = true
+models = { plan_floor = "medium", steps = { plan = "medium" } }
+
+[[arm]]
+name = "plan-floor.low-flat"
+base = "full-lane"
+opt_in = true
+models = { plan_floor = "small", steps = { plan = "small" }, escalation = { enabled = false } }
 
 # An ablation sweep (README.md § "Variants and sweeps"): one full-lane variant
 # per max_refutations value, named full-lane.max_refutations-<n>. Not part of
