@@ -147,7 +147,7 @@ impl WorkspaceOwner {
             checkout: None,
             checkout_worktrees,
             source_worktrees,
-            is_ancestor: Box::new(|ancestor: &str, descendant: &str| {
+            is_ancestor: Box::new(move |ancestor: &str, descendant: &str| {
                 #[cfg(feature = "git")]
                 {
                     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -159,7 +159,7 @@ impl WorkspaceOwner {
                     Err(unavailable())
                 }
             }),
-            commit_exists: Box::new(|path: &Path, sha: &str| {
+            commit_exists: Box::new(move |path: &Path, sha: &str| {
                 #[cfg(feature = "git")]
                 {
                     rdm_git::commit_exists_at(path, sha).map_err(|e| e.to_string())
@@ -176,15 +176,13 @@ impl WorkspaceOwner {
     /// The source repository's worktrees for `review source`, which binds
     /// the selected source whether or not it is distinct from the plan
     /// repo; or why there is none.
+    #[cfg(feature = "git")]
     pub(crate) fn source_worktrees(&self) -> Result<&dyn rdm_core::source::WorktreeRepo, String> {
-        #[cfg(feature = "git")]
         match (&self.source_location, &self.source_worktrees) {
             (Some(Err(reason)), _) => Err(reason.clone()),
             (_, Some(repo)) => Ok(repo),
             _ => Err("no source repository to read".to_string()),
         }
-        #[cfg(not(feature = "git"))]
-        Err("this build has no git support".to_string())
     }
 
     /// The workspace over what was discovered.
