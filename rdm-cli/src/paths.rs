@@ -349,6 +349,130 @@ pub fn expand_root(path: PathBuf) -> Result<PathBuf> {
     Ok(rdm_core::root::expand_root(path)?)
 }
 
+/// Warns, on stderr only, that `--no-index` is deprecated when it was given.
+///
+/// It is accepted for one release so no existing script breaks, but rdm no
+/// longer generates an index at all (the `rdm index` command itself is
+/// gone), so it has nothing to suppress. `--format json` stdout must stay
+/// clean, hence stderr.
+pub(crate) fn warn_no_index(no_index: bool) {
+    if no_index {
+        eprintln!(
+            "warning: --no-index is deprecated and has no effect; INDEX.md is no longer regenerated on mutation."
+        );
+    }
+}
+
+/// Refuses the plan repo `cli_root` resolves to when its `rdm.toml`
+/// requires a newer rdm, before any command reads or writes it. A root
+/// that cannot be resolved is not refused here: the command that needs it
+/// reports it ([`open_repo`]).
+///
+/// # Errors
+///
+/// [`rdm_core::root::ensure_supported_repo`]'s refusal.
+pub(crate) fn ensure_supported(cli_root: Option<PathBuf>, global: &GlobalConfig) -> Result<()> {
+    if let Some(root) = resolvable_root(cli_root, global) {
+        rdm_core::root::ensure_supported_repo(&root)?;
+    }
+    Ok(())
+}
+
+/// [`ensure_supported`], then refuses a plan repo that requires an
+/// extension this machine does not provide — reads included — checked
+/// against `host` when one is already built, or a host built for the
+/// check ([`crate::extensions::ensure_requirements`]).
+///
+/// # Errors
+///
+/// Either refusal.
+pub(crate) fn ensure_openable(
+    cli_root: Option<PathBuf>,
+    global: &GlobalConfig,
+    host: Option<&rdm_host::ExtensionHost<'_>>,
+) -> Result<()> {
+    ensure_supported(cli_root.clone(), global)?;
+    if let Some(root) = resolvable_root(cli_root, global) {
+        match host {
+            Some(host) => crate::extensions::ensure_requirements_in(&root, global, host)?,
+            None => crate::extensions::ensure_requirements(&root, global)?,
+        }
+    }
+    Ok(())
+}
+
+/// The expanded root `cli_root` resolves to, or `None` when it cannot be
+/// resolved.
+fn resolvable_root(cli_root: Option<PathBuf>, global: &GlobalConfig) -> Option<PathBuf> {
+    resolve_root(cli_root, global).and_then(expand_root).ok()
+}
+
+/// A plan repo a repo command has opened: see [`open_repo`].
+pub(crate) struct OpenRepo {
+    /// The expanded plan repo root.
+    pub(crate) root: PathBuf,
+    /// `<root>/rdm.toml` as written ([`load_repo_config`]).
+    pub(crate) raw_config: rdm_core::config::Config,
+    /// [`Self::raw_config`] with the global config filling the fields it
+    /// leaves unset.
+    pub(crate) config: rdm_core::config::Config,
+    /// The output format: `--format`, then `RDM_FORMAT`, then the config's
+    /// `default_format`, then human ([`resolve_format`]).
+    pub(crate) format: crate::OutputFormat,
+}
+
+/// Opens the plan repo a repo command runs against, after every check
+/// that refuses one, in order: [`ensure_openable`] (against `host`, as
+/// there), then the root, which must resolve, then its config and the
+/// output format `cli_format` resolves to.
+///
+/// The repo need not be initialized yet: [`OpenRepo::require_plan_repo`]
+/// refuses one that is not, separately, so a command's own usage errors
+/// are reported first and the commands that work before `rdm init` can
+/// skip it.
+///
+/// # Errors
+///
+/// A refusal of [`ensure_openable`], a root that cannot be resolved, or a
+/// format that is not one rdm knows.
+pub(crate) fn open_repo(
+    cli_root: Option<PathBuf>,
+    cli_format: Option<crate::OutputFormat>,
+    global: &GlobalConfig,
+    host: Option<&rdm_host::ExtensionHost<'_>>,
+) -> Result<OpenRepo> {
+    ensure_openable(cli_root.clone(), global, host)?;
+    let root = expand_root(resolve_root(cli_root, global)?)?;
+    let raw_config = load_repo_config(&root);
+    let config = raw_config.clone().with_global_defaults(global);
+    let format = resolve_format(cli_format.map(|format| format.to_string()), &config)
+        .parse::<crate::OutputFormat>()
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(OpenRepo {
+        root,
+        raw_config,
+        config,
+        format,
+    })
+}
+
+impl OpenRepo {
+    /// Refuses a root that holds no plan repo: one without `rdm.toml`.
+    ///
+    /// # Errors
+    ///
+    /// That refusal, naming the root and `rdm init`.
+    pub(crate) fn require_plan_repo(&self) -> Result<()> {
+        if !self.root.join("rdm.toml").exists() {
+            bail!(
+                "no plan repo found at {} — run `rdm init` to create one",
+                self.root.display()
+            );
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

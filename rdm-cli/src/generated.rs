@@ -419,11 +419,7 @@ impl Invoked {
         let (op, verb_matches) = surface
             .matched(&matches)
             .expect("parse returns only a matched generated command");
-        if matches.get_flag("no_index") {
-            eprintln!(
-                "warning: --no-index is deprecated and has no effect; INDEX.md is no longer regenerated on mutation."
-            );
-        }
+        crate::paths::warn_no_index(matches.get_flag("no_index"));
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),
             root: matches.get_one::<PathBuf>("root").cloned(),

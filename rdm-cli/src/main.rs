@@ -74,51 +74,14 @@ fn run() -> Result<()> {
     let root_source = matches.value_source("root");
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
-    // `--no-index` is accepted for one release so no existing script breaks,
-    // but rdm no longer generates an index at all (the `rdm index` command
-    // itself is gone), so it has nothing to suppress. Warn on stderr only:
-    // `--format json` stdout must stay clean.
-    if cli.no_index {
-        eprintln!(
-            "warning: --no-index is deprecated and has no effect; INDEX.md is no longer regenerated on mutation."
-        );
-    }
+    paths::warn_no_index(cli.no_index);
 
     let global_config = paths::load_global_config();
 
-    // Refuse a plan repo whose `rdm.toml` requires a newer rdm before any
-    // command reads or writes it. Only bare `cost` never opens a plan repo.
-    // A root that cannot be resolved is reported later, as before.
-    if !matches!(cli.command, Command::Cost { command: None, .. })
-        && let Ok(root) = paths::resolve_root(cli.root.clone(), &global_config)
-        && let Ok(root) = paths::expand_root(root)
-    {
-        rdm_core::root::ensure_supported_repo(&root)?;
-    }
-
-    // `rdm ext` manages what a plan repo's required extensions are checked
-    // against, so it runs before that check: it is how one is met.
-    if let Command::Ext { command } = cli.command {
-        return commands::ext::run(command, cli.root, &global_config, cli.format);
-    }
-
-    // Refuse a plan repo that requires an extension this machine does not
-    // provide — reads included — with the same exemptions as above.
-    if !matches!(cli.command, Command::Cost { command: None, .. })
-        && let Ok(root) = paths::resolve_root(cli.root.clone(), &global_config)
-        && let Ok(root) = paths::expand_root(root)
-    {
-        extensions::ensure_requirements(&root, &global_config)?;
-    }
-
-    // Handle config commands early — some don't need a repo.
-    if let Command::Config { command } = cli.command {
-        return commands::config::run(command, &cli.root, &global_config);
-    }
-
     // Bare `cost` reads Claude Code transcripts, not the plan repo: it needs
-    // no root, no `rdm.toml` and no project. `cost report` reads run records,
-    // so it resolves the plan repo like any other command.
+    // no root, no `rdm.toml` and no project, so no check below refuses it.
+    // `cost report` reads run records, so it opens the plan repo like any
+    // other command.
     if let Command::Cost {
         command: None,
         session,
@@ -132,14 +95,21 @@ fn run() -> Result<()> {
         );
     }
 
-    let root = paths::resolve_root(cli.root, &global_config)?;
-    let root = paths::expand_root(root)?;
-    let raw_repo_config = paths::load_repo_config(&root);
-    let repo_config = raw_repo_config.clone().with_global_defaults(&global_config);
-    let format_str = paths::resolve_format(cli.format.map(|f| f.to_string()), &repo_config);
-    let format: OutputFormat = format_str
-        .parse::<OutputFormat>()
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    // `rdm ext` manages what a plan repo's required extensions are checked
+    // against, so it is refused only for a repo requiring a newer rdm, not
+    // for an unmet requirement: it is how one is met.
+    if let Command::Ext { command } = cli.command {
+        paths::ensure_supported(cli.root.clone(), &global_config)?;
+        return commands::ext::run(command, cli.root, &global_config, cli.format);
+    }
+
+    // Handle config commands early — some don't need a repo.
+    if let Command::Config { command } = cli.command {
+        paths::ensure_openable(cli.root.clone(), &global_config, None)?;
+        return commands::config::run(command, &cli.root, &global_config);
+    }
+
+    let repo = paths::open_repo(cli.root, cli.format, &global_config, None)?;
     // `show --numbered` prints only the numbered body; an explicit request
     // for a structured format alongside it is a contradiction, not a
     // preference to silently ignore.
@@ -154,32 +124,29 @@ fn run() -> Result<()> {
     // Guard: non-init commands require rdm.toml to exist at the resolved root.
     // Exempt commands (Init, Bootstrap, Describe, AgentConfig, Hook, Model,
     // Info) are allowed to proceed without rdm.toml.
-    let rdm_toml_exists = root.join("rdm.toml").exists();
-    if !rdm_toml_exists {
-        match &cli.command {
-            Command::Init { .. }
-            | Command::Describe { .. }
-            | Command::AgentConfig { .. }
-            | Command::Model { .. }
-            | Command::Info { .. } => {
-                // These commands are exempt; proceed. Info is diagnostic,
-                // like Describe/Model — it must work pre-`rdm init` so a
-                // plugin resolving its environment can detect "no plan repo
-                // here" rather than being blocked by this guard first.
-            }
-            #[cfg(feature = "git")]
-            Command::Bootstrap { .. } | Command::Hook { .. } => {
-                // These commands are exempt; proceed.
-            }
-            _ => {
-                // All other commands require rdm.toml.
-                anyhow::bail!(
-                    "no plan repo found at {} — run `rdm init` to create one",
-                    root.display()
-                );
-            }
-        }
+    let exempt = match &cli.command {
+        // Info is diagnostic, like Describe/Model — it must work pre-`rdm
+        // init` so a plugin resolving its environment can detect "no plan
+        // repo here" rather than being blocked by this guard first.
+        Command::Init { .. }
+        | Command::Describe { .. }
+        | Command::AgentConfig { .. }
+        | Command::Model { .. }
+        | Command::Info { .. } => true,
+        #[cfg(feature = "git")]
+        Command::Bootstrap { .. } | Command::Hook { .. } => true,
+        // All other commands require rdm.toml.
+        _ => false,
+    };
+    if !exempt {
+        repo.require_plan_repo()?;
     }
+    let paths::OpenRepo {
+        root,
+        raw_config: raw_repo_config,
+        config: repo_config,
+        format,
+    } = repo;
 
     match cli.command {
         Command::Config { .. } | Command::Cost { command: None, .. } | Command::Ext { .. } => {

@@ -25,8 +25,9 @@ pub(crate) struct Invocation {
     pub(crate) format: Option<OutputFormat>,
 }
 
-/// Runs `op` with `invocation` against the plan repo, after the checks
-/// every repo command passes, and prints its output.
+/// Runs `op` with `invocation` against the plan repo, opened as every
+/// repo command opens it ([`crate::paths::open_repo`]), and prints its
+/// output.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
@@ -38,28 +39,15 @@ pub(crate) fn run(
         root,
         format,
     } = invocation;
-    let root = crate::paths::resolve_root(root, global)?;
-    let root = crate::paths::expand_root(root)?;
-    rdm_core::root::ensure_supported_repo(&root)?;
-    crate::extensions::ensure_requirements_in(&root, global, host)?;
-    if !root.join("rdm.toml").exists() {
-        bail!(
-            "no plan repo found at {} — run `rdm init` to create one",
-            root.display()
-        );
-    }
-    let repo_config = crate::paths::load_repo_config(&root).with_global_defaults(global);
-    let format: OutputFormat =
-        crate::paths::resolve_format(format.map(|format| format.to_string()), &repo_config)
-            .parse::<OutputFormat>()
-            .map_err(|err| anyhow!("{err}"))?;
+    let repo = crate::paths::open_repo(root, format, global, Some(host))?;
+    repo.require_plan_repo()?;
 
     resolve_body(&op.shape, &mut raw)?;
     let input = checked_input(host, &op.shape, &raw)?;
 
     let context = super::op::call_context(&[])?;
-    let outcome = super::op::invoke(host, &root, &op.spec.name, input, &context)?;
-    print_output(host, op, &outcome.output, format)?;
+    let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
+    print_output(host, op, &outcome.output, repo.format)?;
     super::op::report(&outcome, op.spec.mutates);
     Ok(())
 }
