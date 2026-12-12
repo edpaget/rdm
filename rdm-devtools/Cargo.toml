@@ -23,11 +23,17 @@ path = "src/bin/rdm-measure.rs"
 name = "rdm-devtools-fixture"
 path = "src/bin/rdm-devtools-fixture/main.rs"
 
+[[bin]]
+name = "rdm-devtools-ext-fixture"
+path = "src/bin/rdm-devtools-ext-fixture.rs"
+
 [dependencies]
 chrono = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
 rdm-core = { path = "../rdm-core" }
+rdm-host = { path = "../rdm-host" }
+rdm-kernel = { path = "../rdm-kernel" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-store-git = { path = "../rdm-store-git" }
 rdm-transcript = { path = "../rdm-transcript" }

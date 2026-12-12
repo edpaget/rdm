@@ -1,0 +1,649 @@
+//! The extension transport's conformance fixture: one [`Extension`],
+//! [`ScenarioExtension`], that tests run both as a built-in and — through
+//! the `rdm-devtools-ext-fixture` binary, which serves it with
+//! [`rdm_host::protocol::serve`] — as an executable extension, so the two
+//! transports can be compared outcome for outcome.
+//!
+//! What it does is set by a [`Scenario`]. The binary reads its scenario
+//! from the file next to it named `<its own path>.json` (a test copies the
+//! binary into its own directory and writes that file), so tests never set
+//! process environment.
+//!
+//! Its operations are grouped under the scenario's name `<n>`, so two
+//! copies can be registered side by side:
+//!
+//! - `<n>.echo {text}` returns `{text, actor}`;
+//! - `<n>.probe {project, doc, path, rev, checkout}` calls every read
+//!   method of the [`Host`] and returns each result, or the
+//!   [`ExtensionError`] it failed with;
+//! - `<n>.write {action: put | delete | relocate, kind?, id, title?,
+//!   layout?}` writes document `<kind>/<id>` (a widget by default) of
+//!   project `p`;
+//! - `<n>.store-write {id}` writes widget `id`'s path and the non-document
+//!   path `notes/<id>.txt` through the store port;
+//! - `<n>.nested {op, input}` calls `op` through the host and returns
+//!   `{ok}` or `{err}`;
+//! - `<n>.sleep {ms, write?}` writes widget `write` when given, then
+//!   sleeps; `<n>.fail` fails with `<n>.failed`, and
+//!   `<n>.bad-output` returns output its schema does not allow;
+//! - `<n>.events` returns every event it has received, and
+//!   `<n>.event-calls` the outcome of every operation its event handler
+//!   called (the scenario's `event_calls`).
+//!
+//! Its event handler records the event, refuses a widget whose title is
+//! `forbidden` (read with [`Host::get`] under
+//! [`EventDetail::Refs`](rdm_host::EventDetail::Refs), or from the delta's
+//! new text under `Full`), sleeps for the scenario's `event_sleep_ms`, and
+//! fails `post-write` when the scenario says so.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rdm_host::protocol::wire::{
+    WireDirEntry, WireEdge, WireLinkedWorktree, WireListedDoc, WireRegistry, WireRevision,
+    WireSourceEntry, WireTagUse, encode_doc, encode_path,
+};
+use rdm_host::semver::{Version, VersionReq};
+use rdm_host::{
+    AdapterHints, EdgeQuery, ErrorClass, Event, EventName, Extension, ExtensionError, Host,
+    Manifest, OperationSpec, Reason, RepoFacet, RepoRole, Subscription, Verdict,
+};
+use rdm_kernel::kind::DocRef;
+use rdm_kernel::query::{self, DocQuery};
+use rdm_kernel::store::RelPath;
+use rdm_kernel::{Doc, EdgeFilter};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// What a fixture extension does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Scenario {
+    /// The extension's name, and its operations' group.
+    pub name: String,
+    /// Its version; `1.0.0` when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    /// The events it subscribes to.
+    #[serde(default)]
+    pub subscriptions: Vec<Subscription>,
+    /// How long its event handler sleeps before answering.
+    #[serde(default)]
+    pub event_sleep_ms: u64,
+    /// Whether it fails `post-write`.
+    #[serde(default)]
+    pub fail_post_write: bool,
+    /// The file the binary appends `start <pid>` to when it starts and
+    /// `exit <pid>` to when its stdin closes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_log: Option<PathBuf>,
+    /// Whether the binary exits with status 2 as soon as it starts.
+    #[serde(default)]
+    pub fail_start: bool,
+    /// Whether it never answers `initialize`.
+    #[serde(default)]
+    pub hang_initialize: bool,
+    /// The operations its event handler calls through the host, each
+    /// outcome kept for `<n>.event-calls`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub event_calls: Vec<NestedCall>,
+}
+
+/// An operation call made through the host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NestedCall {
+    /// The operation.
+    pub op: String,
+    /// Its input.
+    #[serde(default)]
+    pub input: Value,
+}
+
+impl Scenario {
+    /// A scenario of extension `name`, with no subscriptions.
+    pub fn new(name: impl Into<String>) -> Scenario {
+        Scenario {
+            name: name.into(),
+            ..Scenario::default()
+        }
+    }
+
+    /// The scenario file the binary at `exe` reads: `<exe>.json`.
+    #[must_use]
+    pub fn sidecar(exe: &Path) -> PathBuf {
+        let mut path = exe.as_os_str().to_owned();
+        path.push(".json");
+        PathBuf::from(path)
+    }
+}
+
+/// The fixture extension: see the [module docs](self).
+pub struct ScenarioExtension {
+    scenario: Scenario,
+    events: Vec<Event>,
+    event_calls: Vec<Value>,
+}
+
+impl ScenarioExtension {
+    /// The extension `scenario` describes.
+    #[must_use]
+    pub fn new(scenario: Scenario) -> ScenarioExtension {
+        ScenarioExtension {
+            scenario,
+            events: Vec::new(),
+            event_calls: Vec::new(),
+        }
+    }
+
+    fn op(&self, verb: &str, mutates: bool, input: Value, output: Value) -> OperationSpec {
+        OperationSpec {
+            name: format!("{}.{verb}", self.scenario.name),
+            summary: format!("fixture {verb}"),
+            input,
+            output,
+            mutates,
+            hints: AdapterHints::default(),
+        }
+    }
+
+    fn error(&self, verb: &str, message: impl Into<String>, class: ErrorClass) -> ExtensionError {
+        ExtensionError::new(format!("{}.{verb}", self.scenario.name), message, class)
+    }
+}
+
+/// `value` decoded as `T`, or the fixture's invalid-input error.
+fn decode<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T, ExtensionError> {
+    serde_json::from_value(value).map_err(|err| {
+        ExtensionError::new("fixture.input", err.to_string(), ErrorClass::InvalidInput)
+    })
+}
+
+/// A widget document titled `title`.
+fn widget_doc(title: &str) -> Doc {
+    Doc::parse(&format!("---\ntitle: {title}\n---\nWidget {title}.\n"))
+        .expect("a widget document parses")
+}
+
+/// One host result as the probe reports it.
+fn reported<T>(result: rdm_host::Result<T>, ok: impl FnOnce(T) -> Value) -> Value {
+    match result {
+        Ok(value) => json!({ "ok": ok(value) }),
+        Err(err) => json!({ "err": ExtensionError::from(&err) }),
+    }
+}
+
+/// One store-port result as the probe reports it.
+fn reported_kernel<T>(result: rdm_kernel::Result<T>, ok: impl FnOnce(T) -> Value) -> Value {
+    reported(result.map_err(rdm_host::Error::Kernel), ok)
+}
+
+#[derive(Deserialize)]
+struct ProbeInput {
+    project: String,
+    doc: String,
+    path: String,
+    rev: String,
+    checkout: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct WriteInput {
+    #[serde(default = "widget_kind")]
+    kind: String,
+    id: String,
+    #[serde(flatten)]
+    action: WriteAction,
+}
+
+fn widget_kind() -> String {
+    "widget".to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "action")]
+enum WriteAction {
+    Put { title: String },
+    Delete,
+    Relocate { layout: String },
+}
+
+/// Every read method of `host`, each result or failure as JSON.
+fn probe(host: &mut dyn Host, input: &ProbeInput) -> Value {
+    let mut out = BTreeMap::new();
+    let (kind, id) = input.doc.split_once('/').unwrap_or(("widget", "a"));
+    let doc = DocRef::new(kind, id);
+    let project = input.project.as_str();
+    let rev = input.rev.as_str();
+    let checkout = input.checkout.as_path();
+    let path = RelPath::new(&input.path).expect("a valid probe path");
+    let text = |doc: Doc| json!(encode_doc(&doc).unwrap_or_default());
+    let paths = |path: PathBuf| json!(encode_path(&path).unwrap_or_default());
+
+    out.insert(
+        "kinds",
+        serde_json::to_value(WireRegistry::encode(host.kinds())).unwrap_or_default(),
+    );
+    out.insert(
+        "context",
+        serde_json::to_value(host.context()).unwrap_or_default(),
+    );
+    out.insert("deadline", json!(host.deadline().is_some()));
+    out.insert(
+        "list",
+        reported(
+            host.list(&DocQuery {
+                tags: vec!["x".to_string()],
+                ..DocQuery::new(project)
+            }),
+            |docs| {
+                json!(
+                    docs.iter()
+                        .map(|doc| serde_json::to_value(WireListedDoc::encode(doc).ok()).unwrap())
+                        .collect::<Vec<_>>()
+                )
+            },
+        ),
+    );
+    out.insert(
+        "get",
+        reported(host.get(project, &doc, None), |doc| json!(doc.map(text))),
+    );
+    out.insert(
+        "get_at",
+        reported(host.get(project, &doc, Some("mem-1")), |doc| {
+            json!(doc.map(text))
+        }),
+    );
+    out.insert(
+        "get_invalid",
+        reported(host.get(project, &DocRef::new("nope", "x"), None), |doc| {
+            json!(doc.map(text))
+        }),
+    );
+    out.insert(
+        "edges",
+        reported(
+            host.edges(
+                project,
+                &EdgeQuery {
+                    filter: EdgeFilter::new(),
+                    from: None,
+                    to: None,
+                },
+            ),
+            |edges| json!(edges.iter().map(WireEdge::encode).collect::<Vec<_>>()),
+        ),
+    );
+    out.insert(
+        "edges_from",
+        reported(
+            host.edges(
+                project,
+                &EdgeQuery {
+                    filter: EdgeFilter::new().rel("links-to"),
+                    from: Some(doc.clone()),
+                    to: None,
+                },
+            ),
+            |edges| json!(edges.iter().map(WireEdge::encode).collect::<Vec<_>>()),
+        ),
+    );
+    out.insert(
+        "tag_counts",
+        reported(host.tag_counts(project, &[]), |used| {
+            json!(used.iter().map(WireTagUse::encode).collect::<Vec<_>>())
+        }),
+    );
+    let mut repos = BTreeMap::new();
+    for role in [RepoRole::Source, RepoRole::Checkout] {
+        let mut facts = BTreeMap::new();
+        facts.insert(
+            "changes_attached",
+            json!(host.repo_attached(role, RepoFacet::Changes)),
+        );
+        facts.insert(
+            "worktrees_attached",
+            json!(host.repo_attached(role, RepoFacet::Worktrees)),
+        );
+        facts.insert(
+            "location",
+            json!(host.repo_location(role).map(|location| match location {
+                Ok(location) => json!({ "ok": location }),
+                Err(why) => json!({ "err": why }),
+            })),
+        );
+        facts.insert("distinct_error", json!(host.repo_distinct_error(role)));
+        facts.insert(
+            "item",
+            json!(host.repo_item(role).map(|item| match item {
+                Ok(doc) => json!({ "ok": doc.label() }),
+                Err(why) => json!({ "err": why }),
+            })),
+        );
+        facts.insert(
+            "rev_parse",
+            reported(host.repo_rev_parse(role, rev), |sha| json!(sha)),
+        );
+        facts.insert(
+            "rev_parse_failing",
+            reported(host.repo_rev_parse(role, "broken"), |sha| json!(sha)),
+        );
+        facts.insert(
+            "read",
+            reported(host.repo_read(role, rev, "src/lib.rs"), |entry| {
+                serde_json::to_value(WireSourceEntry::encode(&entry)).unwrap_or_default()
+            }),
+        );
+        facts.insert(
+            "read_binary",
+            reported(host.repo_read(role, rev, "logo.png"), |entry| {
+                serde_json::to_value(WireSourceEntry::encode(&entry)).unwrap_or_default()
+            }),
+        );
+        facts.insert(
+            "diff",
+            reported(host.repo_diff(role, "base", rev, "src/lib.rs"), |diff| {
+                json!(diff)
+            }),
+        );
+        facts.insert(
+            "merge_base",
+            reported(host.repo_merge_base(role, "base", rev), |sha| json!(sha)),
+        );
+        facts.insert(
+            "current_branch",
+            reported(host.repo_current_branch(role), |branch| json!(branch)),
+        );
+        facts.insert(
+            "worktree_list",
+            reported(host.worktree_list(role), |listed| {
+                json!(
+                    listed
+                        .iter()
+                        .map(|worktree| serde_json::to_value(
+                            WireLinkedWorktree::encode(worktree).ok()
+                        )
+                        .unwrap())
+                        .collect::<Vec<_>>()
+                )
+            }),
+        );
+        facts.insert(
+            "worktree_status",
+            reported(host.worktree_status(role, checkout), |status| json!(status)),
+        );
+        facts.insert(
+            "worktree_branch",
+            reported(host.worktree_branch(role, checkout), |branch| json!(branch)),
+        );
+        facts.insert(
+            "worktree_head",
+            reported(host.worktree_head(role, checkout), |head| json!(head)),
+        );
+        facts.insert(
+            "worktree_resolve_commit",
+            reported(host.worktree_resolve_commit(role, checkout, rev), |sha| {
+                json!(sha)
+            }),
+        );
+        facts.insert(
+            "worktree_is_ancestor",
+            reported(
+                host.worktree_is_ancestor(role, checkout, "base", rev),
+                |yes| json!(yes),
+            ),
+        );
+        facts.insert(
+            "worktree_merge_base",
+            reported(
+                host.worktree_merge_base(role, checkout, "base", rev),
+                |sha| json!(sha),
+            ),
+        );
+        facts.insert(
+            "worktree_changed_paths",
+            reported(
+                host.worktree_changed_paths(role, checkout, "base", rev),
+                |paths| json!(paths),
+            ),
+        );
+        facts.insert(
+            "worktree_diff",
+            reported(host.worktree_diff(role, checkout, "base", rev), |diff| {
+                json!(diff)
+            }),
+        );
+        facts.insert(
+            "worktree_common_dir",
+            reported(host.worktree_common_dir(role, checkout), paths),
+        );
+        facts.insert(
+            "worktree_canonical_path",
+            reported(host.worktree_canonical_path(role, checkout), paths),
+        );
+        repos.insert(role.to_string(), facts);
+    }
+    out.insert("repos", json!(repos));
+    out.insert("plan_location", json!(host.plan_location()));
+    out.insert(
+        "read_path",
+        reported_kernel(host.read_path(&path), |text| json!(text)),
+    );
+    out.insert(
+        "read_path_missing",
+        reported_kernel(
+            host.read_path(&RelPath::new("missing/x.md").expect("a valid path")),
+            |text| json!(text),
+        ),
+    );
+    out.insert("path_exists", json!(host.path_exists(&path)));
+    out.insert(
+        "list_dir",
+        reported_kernel(
+            host.list_dir(&RelPath::new("projects/p/widgets").expect("a valid path")),
+            |entries| {
+                json!(
+                    entries
+                        .iter()
+                        .map(|entry| serde_json::to_value(WireDirEntry::encode(entry)).unwrap())
+                        .collect::<Vec<_>>()
+                )
+            },
+        ),
+    );
+    out.insert("head", reported_kernel(host.head(), |head| json!(head)));
+    out.insert(
+        "read_path_at",
+        reported_kernel(host.read_path_at(&path, "mem-1"), |text| json!(text)),
+    );
+    out.insert(
+        "read_path_at_unknown",
+        reported_kernel(host.read_path_at(&path, "mem-99"), |text| json!(text)),
+    );
+    out.insert(
+        "resolve_revision",
+        reported_kernel(host.resolve_revision("HEAD"), |sha| json!(sha)),
+    );
+    out.insert(
+        "path_revisions",
+        reported_kernel(host.path_revisions(&path), |revisions| {
+            json!(
+                revisions
+                    .iter()
+                    .map(|revision| serde_json::to_value(WireRevision::encode(revision)).unwrap())
+                    .collect::<Vec<_>>()
+            )
+        }),
+    );
+    out.insert(
+        "call",
+        reported(
+            host.call("doc.tags", json!({ "project": project })),
+            |output| output,
+        ),
+    );
+    json!(out)
+}
+
+impl Extension for ScenarioExtension {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        if self.scenario.hang_initialize {
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+        let version = match &self.scenario.version {
+            Some(version) => Version::parse(version)
+                .map_err(|err| self.error("manifest", err.to_string(), ErrorClass::Internal))?,
+            None => Version::new(1, 0, 0),
+        };
+        let object = |required: &[&str]| json!({ "type": "object", "required": required });
+        Ok(Manifest {
+            name: self.scenario.name.clone(),
+            version,
+            api: VersionReq::parse("^0.1").expect("a valid range"),
+            requires: BTreeMap::new(),
+            operations: vec![
+                self.op(
+                    "echo",
+                    false,
+                    json!({
+                        "type": "object",
+                        "required": ["text"],
+                        "additionalProperties": false,
+                        "properties": { "text": { "type": "string" } }
+                    }),
+                    object(&["text"]),
+                ),
+                self.op("probe", false, object(&[]), object(&[])),
+                self.op("write", true, object(&["action", "id"]), json!({})),
+                self.op("store-write", true, object(&["id"]), json!({})),
+                self.op("nested", true, object(&["op"]), object(&[])),
+                self.op("sleep", true, object(&["ms"]), json!({})),
+                self.op("fail", false, object(&[]), json!({})),
+                self.op("bad-output", false, object(&[]), object(&["ok"])),
+                self.op("events", false, object(&[]), json!({ "type": "array" })),
+                self.op(
+                    "event-calls",
+                    false,
+                    object(&[]),
+                    json!({ "type": "array" }),
+                ),
+            ],
+            subscriptions: self.scenario.subscriptions.clone(),
+        })
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        input: Value,
+        host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        let verb = op
+            .strip_prefix(&format!("{}.", self.scenario.name))
+            .unwrap_or(op);
+        match verb {
+            "echo" => Ok(json!({ "text": input["text"], "actor": host.context().actor() })),
+            "probe" => Ok(probe(host, &decode::<ProbeInput>(input)?)),
+            "write" => {
+                let WriteInput { kind, id, action } = decode(input)?;
+                let doc = DocRef::new(kind, id);
+                match action {
+                    WriteAction::Put { title } => host.put("p", &doc, &widget_doc(&title))?,
+                    WriteAction::Delete => host.delete("p", &doc)?,
+                    WriteAction::Relocate { layout } => host.relocate("p", &doc, &layout)?,
+                }
+                Ok(json!({}))
+            }
+            "store-write" => {
+                let id = input["id"].as_str().unwrap_or("z").to_string();
+                let doc_path = RelPath::new(&format!("projects/p/widgets/{id}.md"))?;
+                let text = encode_doc(&widget_doc(&format!("store {id}")))?;
+                host.write_path(&doc_path, text)?;
+                let note = RelPath::new(&format!("notes/{id}.txt"))?;
+                host.write_path(&note, format!("a note about {id}\n"))?;
+                Ok(json!({}))
+            }
+            "nested" => {
+                let NestedCall { op, input } = decode(input)?;
+                Ok(match host.call(&op, input) {
+                    Ok(output) => json!({ "ok": output }),
+                    Err(err) => json!({ "err": ExtensionError::from(&err) }),
+                })
+            }
+            "sleep" => {
+                if let Some(id) = input["write"].as_str() {
+                    host.put("p", &DocRef::new("widget", id), &widget_doc(id))?;
+                }
+                std::thread::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0)));
+                Ok(json!({}))
+            }
+            "fail" => Err(self.error(
+                "failed",
+                "the fixture fails on purpose",
+                ErrorClass::Conflict,
+            )),
+            "bad-output" => Ok(json!("not an object")),
+            "events" => Ok(serde_json::to_value(&self.events).unwrap_or_default()),
+            "event-calls" => Ok(Value::Array(self.event_calls.clone())),
+            other => Err(self.error(
+                "unknown-operation",
+                format!("the fixture has no operation `{other}`"),
+                ErrorClass::NotFound,
+            )),
+        }
+    }
+
+    fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
+        self.events.push(event.clone());
+        let mut reasons = Vec::new();
+        for change in event
+            .changes
+            .iter()
+            .filter(|change| change.kind == "widget")
+        {
+            let text = match change.delta.as_ref() {
+                Some(delta) if delta.new.is_some() || delta.old.is_some() => delta.new.clone(),
+                _ => {
+                    let project = change.project.as_deref().unwrap_or("p");
+                    host.get(project, &DocRef::new("widget", &change.id), None)?
+                        .map(|doc| encode_doc(&doc))
+                        .transpose()?
+                }
+            };
+            let title = text
+                .and_then(|text| Doc::parse(&text).ok())
+                .and_then(|doc| query::scalar(&doc, "title").ok().flatten());
+            if title.as_deref() == Some("forbidden") {
+                reasons.push(Reason {
+                    doc: Some(format!("widget/{}", change.id)),
+                    message: "a widget may not be titled `forbidden`".to_string(),
+                });
+            }
+        }
+        for NestedCall { op, input } in &self.scenario.event_calls {
+            self.event_calls.push(match host.call(op, input.clone()) {
+                Ok(output) => json!({ "event": event.event, "op": op, "ok": output }),
+                Err(err) => {
+                    json!({ "event": event.event, "op": op, "err": ExtensionError::from(&err) })
+                }
+            });
+        }
+        if self.scenario.event_sleep_ms > 0 {
+            std::thread::sleep(Duration::from_millis(self.scenario.event_sleep_ms));
+        }
+        if self.scenario.fail_post_write && event.event == EventName::PostWrite {
+            return Err(self.error(
+                "post-write-failed",
+                "the fixture fails post-write on purpose",
+                ErrorClass::Internal,
+            ));
+        }
+        if reasons.is_empty() {
+            Ok(Verdict::Accept)
+        } else {
+            Ok(Verdict::Refuse(reasons))
+        }
+    }
+}

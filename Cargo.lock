@@ -2266,6 +2266,8 @@ dependencies = [
  "flate2",
  "minijinja",
  "rdm-core",
+ "rdm-host",
+ "rdm-kernel",
  "rdm-store-fs",
  "rdm-store-git",
  "rdm-transcript",

@@ -1,0 +1,187 @@
+//! A child that exceeds a call's deadline is killed and the call fails with
+//! a deadline error; so is a subscriber that misses an event's deadline,
+//! and a child that never answers `initialize` is refused at registration.
+
+mod support;
+
+use std::time::{Duration, Instant};
+
+use rdm_devtools::ext_fixture::{Scenario, ScenarioExtension};
+use rdm_host::{
+    Error, EventDetail, EventName, ExecutableExtension, ExtensionHost, ManifestCache, Ports,
+    RefusalReason, SubscriberFailure,
+};
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
+use serde_json::json;
+
+use support::ext::{
+    CountingStore, Helper, context, fixture_copy, kinds, scenario, starts, store, widgets,
+};
+
+/// Whether process `pid` is gone: killed and reaped.
+fn gone(pid: u32) -> bool {
+    let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    test_kill_process(pid) == Err(Errno::SRCH)
+}
+
+const DEADLINE: Duration = Duration::from_millis(300);
+const BOUND: Duration = Duration::from_secs(10);
+
+#[test]
+fn a_call_past_its_deadline_kills_the_child_and_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let exe = fixture_copy(dir.path(), "fx", &scenario("fx", &log));
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .call_deadline(DEADLINE)
+        .build();
+    let mut store = CountingStore::new(store());
+    let [pid] = starts(&log)[..] else {
+        panic!("the child started once, to read its manifest");
+    };
+    assert!(!gone(pid));
+
+    let before = Instant::now();
+    let err = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.sleep",
+            json!({ "ms": 20000, "write": "late" }),
+        )
+        .unwrap_err();
+    let took = before.elapsed();
+
+    let Error::DeadlineExceeded {
+        extension,
+        op,
+        deadline_ms,
+        elapsed_ms,
+    } = &err
+    else {
+        panic!("expected DeadlineExceeded, got {err:?}");
+    };
+    assert_eq!((extension.as_str(), op.as_str()), ("fx", "fx.sleep"));
+    assert_eq!(*deadline_ms, 300);
+    assert!(*elapsed_ms >= 300, "{elapsed_ms}");
+    assert!(took < BOUND, "the call returned after {took:?}");
+    assert!(gone(pid), "the child was killed and reaped");
+    assert_eq!(store.commits, 0);
+    store.assert_nothing_staged();
+
+    let err = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.echo",
+            json!({ "text": "again" }),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::ExtensionUnavailable { extension, .. } if extension == "fx"),
+        "{err:?}"
+    );
+    assert_eq!(starts(&log).len(), 1, "it is not started again");
+}
+
+#[test]
+fn a_subscriber_past_its_event_deadline_is_killed_and_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let guard = Scenario {
+        subscriptions: vec![widgets(EventName::Validate, EventDetail::Refs)],
+        event_sleep_ms: 20000,
+        ..scenario("fx", &log)
+    };
+    let exe = fixture_copy(dir.path(), "fx", &guard);
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .extension(Box::new(ScenarioExtension::new(Scenario::new("other"))))
+        .event_deadline(DEADLINE)
+        .build();
+    let mut store = CountingStore::new(store());
+    let [pid] = starts(&log)[..] else {
+        panic!("the child started once");
+    };
+
+    let before = Instant::now();
+    let err = host
+        .call(
+            Ports::new(&mut store, context()),
+            "other.write",
+            json!({ "action": "put", "id": "n", "title": "New" }),
+        )
+        .unwrap_err();
+
+    assert!(before.elapsed() < BOUND);
+    let Error::Refused {
+        event, failures, ..
+    } = &err
+    else {
+        panic!("expected Refused, got {err:?}");
+    };
+    assert_eq!(*event, EventName::Validate);
+    assert_eq!(failures.len(), 1);
+    assert!(
+        matches!(
+            failures[0].failure,
+            SubscriberFailure::DeadlineExceeded {
+                deadline_ms: 300,
+                ..
+            }
+        ),
+        "{:?}",
+        failures[0]
+    );
+    assert!(gone(pid));
+    assert_eq!(store.commits, 0);
+    store.assert_nothing_staged();
+}
+
+#[test]
+fn a_child_that_never_answers_initialize_is_refused_and_the_rest_register() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let hung = Scenario {
+        hang_initialize: true,
+        ..scenario("fx", &log)
+    };
+    let exe = fixture_copy(dir.path(), "fx", &hung);
+
+    let before = Instant::now();
+    let host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(
+            ExecutableExtension::new(&exe)
+                .with_cache(ManifestCache::new(dir.path().join("cache")))
+                .startup_deadline(DEADLINE),
+        ))
+        .extension(Box::new(Helper))
+        .build();
+
+    assert!(before.elapsed() < BOUND);
+    let refusals = host.refusals();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    let RefusalReason::ManifestFailed(error) = &refusals[0].reason else {
+        panic!("expected ManifestFailed, got {:?}", refusals[0]);
+    };
+    assert_eq!(error.code, "host.initialize-failed");
+    assert!(
+        host.operation("helper.call").is_some(),
+        "the others register"
+    );
+    let [pid] = starts(&log)[..] else {
+        panic!("the child started once");
+    };
+    assert!(gone(pid), "the hung child was killed");
+    assert!(
+        !dir.path().join("cache").exists()
+            || std::fs::read_dir(dir.path().join("cache"))
+                .unwrap()
+                .next()
+                .is_none(),
+        "a failure is not cached"
+    );
+}
