@@ -318,6 +318,56 @@ fn conflicts(pairs: &[(&str, bool, &str, bool)]) -> Result<(), ExtensionError> {
     Ok(())
 }
 
+/// `review update`'s applied commit `sha` resolved for a review of
+/// `target`: in the plan repo through the store, and in the workspace's
+/// source role, as the command looks for it, with the command's refusal
+/// when it resolves in neither.
+fn applied_commit_in(
+    store: &HostStore<'_>,
+    target: &ReviewTarget,
+    sha: &str,
+) -> Result<(String, rdm_core::model::CommitRepo), ExtensionError> {
+    use rdm_core::ops::reviews::AppliedCommitCandidate;
+    use rdm_core::store::VersionedStore;
+
+    let host = store.host_ref();
+    let plan_resolve =
+        |rev: &str| -> rdm_core::error::Result<Option<String>> { Ok(store.resolve_revision(rev)?) };
+    let plan = match host.plan_location() {
+        Some(location) if location.git_checkout => AppliedCommitCandidate::Checkout {
+            path: location.path,
+            resolve: &plan_resolve,
+        },
+        Some(location) => AppliedCommitCandidate::NotAGitCheckout(location.path),
+        None => AppliedCommitCandidate::Unavailable(
+            "the caller attached no plan repository location".to_string(),
+        ),
+    };
+    let source_resolve = |rev: &str| -> rdm_core::error::Result<Option<String>> {
+        host.repo_rev_parse(RepoRole::Source, rev)
+            .map_err(|e| rdm_core::error::Error::Git(e.to_string()))
+    };
+    let source = match host.repo_location(RepoRole::Source) {
+        Some(Ok(location))
+            if location.git_checkout
+                && host.repo_attached(RepoRole::Source, rdm_host::RepoFacet::Changes) =>
+        {
+            AppliedCommitCandidate::Checkout {
+                path: location.path,
+                resolve: &source_resolve,
+            }
+        }
+        Some(Ok(location)) => AppliedCommitCandidate::NotAGitCheckout(location.path),
+        Some(Err(reason)) => AppliedCommitCandidate::Unavailable(reason),
+        None => AppliedCommitCandidate::Unavailable(
+            "the caller attached no source repository".to_string(),
+        ),
+    };
+    rdm_core::ops::reviews::resolve_applied_commit(target, sha, plan, source)
+        .map_err(core)?
+        .map_err(|refusal| KIT.invalid_input(refusal))
+}
+
 /// What a `change/` review's anchors read: the workspace's source role, or
 /// why there is none.
 fn anchor_source(host: &dyn Host) -> Result<Option<HostChangeSource<'_>>, String> {
@@ -712,9 +762,19 @@ impl Extension for ReviewsExtension {
                         "pass at least one of status, applied_commit or reply with comment",
                     ));
                 }
-                if applied_commit.is_some() {
-                    return Err(needs_workspace("resolving applied_commit"));
-                }
+                let resolved_applied_commit = match applied_commit.as_deref() {
+                    Some(sha) => {
+                        let review_doc =
+                            rdm_core::ops::reviews::get_review(&store, &project, &review_id)
+                                .map_err(core)?;
+                        Some(applied_commit_in(
+                            &store,
+                            &review_doc.frontmatter.target,
+                            sha,
+                        )?)
+                    }
+                    None => None,
+                };
                 let status = KIT.parse::<ReviewCommentStatus>(status)?;
                 let transition = match state.as_deref() {
                     None => None,
@@ -734,6 +794,12 @@ impl Extension for ReviewsExtension {
                             review_id: &review_id,
                             comment_id,
                             status,
+                            applied_commit: resolved_applied_commit
+                                .as_ref()
+                                .map(|(sha, _)| sha.as_str()),
+                            applied_commit_repo: resolved_applied_commit
+                                .as_ref()
+                                .map(|(_, repo)| *repo),
                             reply: reply.as_deref(),
                             ..Default::default()
                         },

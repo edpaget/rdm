@@ -1848,6 +1848,131 @@ pub fn blank_summary_refused(raw: Option<&str>, existing_summary: &str) -> bool 
     raw.is_some_and(|b| b.trim().is_empty()) && !existing_summary.trim().is_empty()
 }
 
+/// One repository an applied commit may resolve in, as the caller found
+/// it.
+pub enum AppliedCommitCandidate<'a> {
+    /// The repository could not be located; the text is why (the
+    /// discovery failure's own).
+    Unavailable(String),
+    /// The repository is at this path, which is not a git checkout.
+    NotAGitCheckout(String),
+    /// A git checkout at `path`, whose revisions `resolve` resolves to a
+    /// full commit SHA (`None` when one does not resolve).
+    Checkout {
+        /// Where the checkout is.
+        path: String,
+        /// Resolves a revision in it.
+        resolve: &'a dyn Fn(&str) -> Result<Option<String>>,
+    },
+}
+
+/// Why an applied commit did not resolve in one candidate repository.
+enum AppliedCommitMiss {
+    Unavailable(String),
+    NotAGitCheckout(String),
+    DidNotResolve(String),
+}
+
+/// Whether `rev` is commit-shaped — a hex SHA or a SHA prefix of at least
+/// seven characters — rather than a name such as `HEAD` or a branch: the
+/// commit link's grammar.
+#[must_use]
+pub fn is_commit_shaped(rev: &str) -> bool {
+    matches!(
+        crate::kernel::link::parse_in(
+            &crate::kernel::KindRegistry::new(),
+            &format!("rdm:src@{rev}")
+        ),
+        Ok(crate::link::Link::Commit { .. })
+    )
+}
+
+/// Resolves `review update --applied-commit`'s `sha` for a review of
+/// `target`: in the repository the target's kind implies first (the source
+/// repository for `change/`, the plan repo otherwise), then — for a
+/// commit-shaped `sha` only — in the other, returning the full SHA and the
+/// repository it resolved in. A later candidate's hit counts only when the
+/// resolved SHA begins with `sha`.
+///
+/// # Errors
+///
+/// A candidate's own resolution failure (git failed in a checkout). When
+/// `sha` resolves nowhere, the inner `Err` is the refusal naming every
+/// place looked, by role and path, and what happened there.
+pub fn resolve_applied_commit(
+    target: &ReviewTarget,
+    sha: &str,
+    plan: AppliedCommitCandidate<'_>,
+    source: AppliedCommitCandidate<'_>,
+) -> Result<std::result::Result<(String, CommitRepo), String>> {
+    let candidates = match target.implied_commit_repo() {
+        CommitRepo::Source => [(CommitRepo::Source, source), (CommitRepo::Plan, plan)],
+        CommitRepo::Plan => [(CommitRepo::Plan, plan), (CommitRepo::Source, source)],
+    };
+    let primary_only = !is_commit_shaped(sha);
+    let tried = if primary_only { 1 } else { candidates.len() };
+    let mut misses = Vec::new();
+    for (index, (repo, candidate)) in candidates.into_iter().take(tried).enumerate() {
+        match candidate {
+            AppliedCommitCandidate::Unavailable(reason) => {
+                misses.push((repo, AppliedCommitMiss::Unavailable(reason)));
+            }
+            AppliedCommitCandidate::NotAGitCheckout(path) => {
+                misses.push((repo, AppliedCommitMiss::NotAGitCheckout(path)));
+            }
+            AppliedCommitCandidate::Checkout { path, resolve } => match resolve(sha)? {
+                Some(resolved) if index == 0 || resolved.starts_with(&sha.to_ascii_lowercase()) => {
+                    return Ok(Ok((resolved, repo)));
+                }
+                _ => misses.push((repo, AppliedCommitMiss::DidNotResolve(path))),
+            },
+        }
+    }
+    Ok(Err(applied_commit_refusal(sha, &misses, primary_only)))
+}
+
+/// The refusal text for an applied commit that resolved in none of the
+/// repositories looked in (`misses`, in the order they were tried).
+fn applied_commit_refusal(
+    sha: &str,
+    misses: &[(CommitRepo, AppliedCommitMiss)],
+    primary_only: bool,
+) -> String {
+    let role = |repo: &CommitRepo| match repo {
+        CommitRepo::Plan => "the plan repo",
+        CommitRepo::Source => "the project's configured source repo",
+    };
+    let places: Vec<String> = misses
+        .iter()
+        .map(|(repo, miss)| match miss {
+            AppliedCommitMiss::DidNotResolve(path) => format!("{} at '{path}'", role(repo)),
+            AppliedCommitMiss::NotAGitCheckout(path) => {
+                format!("{} at '{path}' (which is not a git checkout)", role(repo))
+            }
+            AppliedCommitMiss::Unavailable(reason) => {
+                format!("{} (not available: {reason})", role(repo))
+            }
+        })
+        .collect();
+    let mut message = format!(
+        "--applied-commit '{sha}' does not resolve to a commit in {}",
+        places.join(" or in ")
+    );
+    if primary_only {
+        message.push_str(
+            " — a name such as HEAD or a branch is resolved only in the repository the review targets; pass the commit's SHA to have the other repository checked too",
+        );
+    } else if misses
+        .iter()
+        .any(|(_, miss)| matches!(miss, AppliedCommitMiss::DidNotResolve(_)))
+    {
+        message.push_str(
+            " — if this is an abbreviated SHA, it may be ambiguous; try a longer prefix or the full SHA",
+        );
+    }
+    message
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

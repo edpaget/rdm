@@ -662,80 +662,43 @@ pub fn resolve_applied_commit(
     target: &rdm_core::model::ReviewTarget,
     sha: &str,
 ) -> Result<(String, rdm_core::model::CommitRepo)> {
-    use rdm_core::model::CommitRepo;
-    use rdm_git::{CommitCandidate, CommitLookup};
+    use rdm_core::ops::reviews::AppliedCommitCandidate;
+    use rdm_core::source::SourceRepo;
 
-    let plan = CommitCandidate {
-        repo: CommitRepo::Plan,
-        location: Ok(root.to_path_buf()),
+    let plan_repo = rdm_git::GitSourceRepo::new(root);
+    let plan_resolve =
+        |rev: &str| -> rdm_core::error::Result<Option<String>> { Ok(plan_repo.rev_parse(rev)?) };
+    let plan = if rdm_git::discover_git_dir(root).is_ok() {
+        AppliedCommitCandidate::Checkout {
+            path: root.display().to_string(),
+            resolve: &plan_resolve,
+        }
+    } else {
+        AppliedCommitCandidate::NotAGitCheckout(root.display().to_string())
     };
-    let source = CommitCandidate {
-        repo: CommitRepo::Source,
-        location: crate::source_repo::discover_source_repo(store, project)
-            .map(|repo| repo.root().to_path_buf())
-            .map_err(|e| format!("{e:#}")),
+    let source_repo = crate::source_repo::discover_source_repo(store, project);
+    let source_resolve = |rev: &str| -> rdm_core::error::Result<Option<String>> {
+        match &source_repo {
+            Ok(repo) => Ok(repo.rev_parse(rev)?),
+            Err(_) => Ok(None),
+        }
     };
-    let candidates = match target.implied_commit_repo() {
-        CommitRepo::Source => [source, plan],
-        CommitRepo::Plan => [plan, source],
+    let source = match &source_repo {
+        Ok(repo) if rdm_git::discover_git_dir(repo.root()).is_ok() => {
+            AppliedCommitCandidate::Checkout {
+                path: repo.root().display().to_string(),
+                resolve: &source_resolve,
+            }
+        }
+        Ok(repo) => AppliedCommitCandidate::NotAGitCheckout(repo.root().display().to_string()),
+        Err(e) => AppliedCommitCandidate::Unavailable(format!("{e:#}")),
     };
-    match rdm_git::resolve_commit_in_candidates(&candidates, sha)
+    match rdm_core::ops::reviews::resolve_applied_commit(target, sha, plan, source)
         .map_err(|e| anyhow::anyhow!("{e}"))?
     {
-        CommitLookup::Found { sha, repo } => Ok((sha, repo)),
-        CommitLookup::NotFound {
-            misses,
-            primary_only,
-        } => bail!("{}", applied_commit_refusal(sha, &misses, primary_only)),
+        Ok(found) => Ok(found),
+        Err(refusal) => bail!("{refusal}"),
     }
-}
-
-/// The refusal text for an applied commit that resolved in none of the
-/// repositories looked in (`misses`, in the order they were tried).
-#[cfg(feature = "git")]
-fn applied_commit_refusal(
-    sha: &str,
-    misses: &[(rdm_core::model::CommitRepo, rdm_git::CandidateMiss)],
-    primary_only: bool,
-) -> String {
-    use rdm_core::model::CommitRepo;
-    use rdm_git::CandidateMiss;
-
-    let role = |repo: &CommitRepo| match repo {
-        CommitRepo::Plan => "the plan repo",
-        CommitRepo::Source => "the project's configured source repo",
-    };
-    let places: Vec<String> = misses
-        .iter()
-        .map(|(repo, miss)| match miss {
-            CandidateMiss::DidNotResolve(path) => format!("{} at '{}'", role(repo), path.display()),
-            CandidateMiss::NotAGitCheckout(path) => format!(
-                "{} at '{}' (which is not a git checkout)",
-                role(repo),
-                path.display()
-            ),
-            CandidateMiss::Unavailable(reason) => {
-                format!("{} (not available: {reason})", role(repo))
-            }
-        })
-        .collect();
-    let mut message = format!(
-        "--applied-commit '{sha}' does not resolve to a commit in {}",
-        places.join(" or in ")
-    );
-    if primary_only {
-        message.push_str(
-            " — a name such as HEAD or a branch is resolved only in the repository the review targets; pass the commit's SHA to have the other repository checked too",
-        );
-    } else if misses
-        .iter()
-        .any(|(_, miss)| matches!(miss, CandidateMiss::DidNotResolve(_)))
-    {
-        message.push_str(
-            " — if this is an abbreviated SHA, it may be ambiguous; try a longer prefix or the full SHA",
-        );
-    }
-    message
 }
 
 // No `#[cfg(not(feature = "git"))]` counterpart: unlike `--start-commit`

@@ -138,3 +138,30 @@ write_rows! {
         "review", "delete", meta("review_rc"), "--force", "--project", "fbm"
     ] => "review.delete" { "project": "fbm", "review_id": meta("review_rc"), "force": true },
 }
+
+write_rows! {
+    review_update_applied_commit_source(output): [
+        "review", "update", meta("review_change"), "--comment", "1", "--status", "addressed",
+        "--applied-commit", &meta("feature_sha")[..12], "--project", "fbm"
+    ] => "review.update" {
+        "project": "fbm", "review_id": meta("review_change"), "comment": 1,
+        "status": "addressed", "applied_commit": &meta("feature_sha")[..12]
+    }; Opts::default().cwd(code()),
+    review_update_applied_commit_plan(output): [
+        "review", "update", meta("review_rc"), "--comment", "2", "--status", "addressed",
+        "--applied-commit", meta("seed"), "--project", "fbm"
+    ] => "review.update" {
+        "project": "fbm", "review_id": meta("review_rc"), "comment": 2,
+        "status": "addressed", "applied_commit": meta("seed")
+    },
+}
+
+refusal_rows! {
+    review_update_applied_commit_unknown: [
+        "review", "update", meta("review_rc"), "--comment", "2", "--status", "addressed",
+        "--applied-commit", "0123456789abcdef", "--project", "fbm"
+    ] => "review.update" {
+        "project": "fbm", "review_id": meta("review_rc"), "comment": 2,
+        "status": "addressed", "applied_commit": "0123456789abcdef"
+    },
+}
