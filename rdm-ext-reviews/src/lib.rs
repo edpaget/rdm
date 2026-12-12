@@ -365,55 +365,41 @@ fn change_source(host: &dyn Host) -> Result<HostChangeSource<'_>, ExtensionError
     }
 }
 
-/// The plan the invoking worktree's item implements: the checkout must be
-/// a registered phase or task worktree, whose item has one approved plan.
-fn implemented_by_checkout(
-    store: &HostStore<'_>,
-    project: &str,
-) -> Result<ItemRef, ExtensionError> {
-    use std::path::{Path, PathBuf};
+/// `review.start`'s environment, as [`rdm_core::ops::reviews::start_target`]
+/// asks it: the source the caller attached, the default branch the
+/// project's configuration names, and the plan item the caller recorded
+/// its checkout as a worktree for.
+struct StartEnv<'s, 'h> {
+    store: &'s HostStore<'h>,
+    project: &'s str,
+}
 
-    let host = store.host_ref();
-    let infer = |message: &str| {
-        KIT.invalid_input(format!(
-            "{message}, so the implemented plan cannot be inferred — pass implements \
-             rdm:plan/<slug>"
-        ))
-    };
-    let cwd = host
-        .repo_location(RepoRole::Checkout)
-        .and_then(Result::ok)
-        .filter(|l| l.git_checkout)
-        .map(|l| PathBuf::from(l.path))
-        .ok_or_else(|| infer("not inside a recognized phase or task worktree"))?;
-    let canonical = |path: &Path| {
-        host.worktree_canonical_path(RepoRole::Checkout, path)
-            .unwrap_or_else(|_| path.to_path_buf())
-    };
-    let here = canonical(&cwd);
-    let worktree = host
-        .worktree_list(RepoRole::Checkout)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|w| here.starts_with(canonical(&w.path)))
-        .ok_or_else(|| infer("not inside a recognized phase or task worktree"))?;
-    let item = match worktree.key.split_once('/') {
-        Some(("task", slug)) => ItemRef::Task {
-            slug: slug.to_string(),
-        },
-        Some((roadmap, stem)) => ItemRef::Phase {
-            roadmap: roadmap.to_string(),
-            stem: stem.to_string(),
-        },
-        None => {
-            return Err(KIT.invalid_input(format!(
-                "this worktree covers the whole roadmap '{}', which has no single plan to infer \
-                 — pass implements rdm:plan/<slug>",
-                worktree.key
-            )));
+impl<'s> rdm_core::ops::reviews::StartEnv for StartEnv<'s, '_> {
+    type Error = ExtensionError;
+    type Source = HostChangeSource<'s>;
+
+    fn core(&self, err: rdm_core::error::Error) -> ExtensionError {
+        core(err)
+    }
+
+    fn source(&self) -> Result<HostChangeSource<'s>, ExtensionError> {
+        let store: &'s HostStore<'_> = self.store;
+        change_source(store.host_ref())
+    }
+
+    fn default_branch(&self) -> Result<String, ExtensionError> {
+        rdm_extkit::status::default_branch(KIT, self.store, self.project)
+    }
+
+    fn checkout_item(&self) -> Result<Option<ItemRef>, String> {
+        match self.store.host_ref().repo_item(RepoRole::Checkout) {
+            None => Ok(None),
+            Some(Err(why)) => Err(why),
+            Some(Ok(doc)) => ItemRef::from_doc_ref(&doc)
+                .map(Some)
+                .ok_or_else(|| format!("'{}:{}' is not a plan item", doc.kind(), doc.id())),
         }
-    };
-    rdm_core::ops::plan::infer_implemented_plan(store, project, &item).map_err(core)
+    }
 }
 
 /// Every refusal of two inputs given together, as the command's flags
@@ -635,70 +621,24 @@ impl Extension for ReviewsExtension {
                 })?;
                 let parsed = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
                     .map_err(core)?;
-                let is_change = matches!(parsed, ReviewTarget::Change { .. });
-                if !is_change {
-                    if base.is_some() {
-                        return Err(KIT.invalid_input(
-                            "base only applies to a change review — start one on change/<sha> to \
-                             use it",
-                        ));
-                    }
-                    if implements.is_some() {
-                        return Err(core(rdm_core::error::Error::ReviewImplementsNotApplicable(
-                            parsed.label(),
-                        )));
-                    }
-                    if follows.is_some() {
-                        return Err(core(rdm_core::error::Error::ReviewFollowsNotApplicable(
-                            parsed.label(),
-                        )));
-                    }
-                }
-                let (target, change_branch) = if is_change {
-                    let followed_head = follows
-                        .as_deref()
-                        .map(|id| {
-                            rdm_core::ops::reviews::followed_review_head(&store, &project, id)
-                                .map(|head| (id, head))
-                        })
-                        .transpose()
-                        .map_err(core)?;
-                    let host = store.host_ref();
-                    let source = change_source(host)?;
-                    let config_default = if followed_head.is_some() {
-                        String::new()
-                    } else {
-                        rdm_extkit::status::default_branch(KIT, &store, &project)?
-                    };
-                    rdm_core::ops::reviews::change_target(
-                        &store,
-                        &project,
-                        &source,
-                        &parsed,
-                        base.as_deref(),
-                        followed_head
-                            .as_ref()
-                            .map(|(id, head)| (*id, head.as_str())),
-                        &config_default,
-                    )
-                    .map_err(core)?
-                } else {
-                    (parsed, None)
-                };
-                let implements_ref = match (is_change, follows.is_some()) {
-                    (false, _) => None,
-                    (true, true) => implements
-                        .as_deref()
-                        .map(rdm_core::ops::plan::parse_implements_reference)
-                        .transpose()
-                        .map_err(core)?,
-                    (true, false) => Some(match implements.as_deref() {
-                        Some(raw) => {
-                            rdm_core::ops::plan::parse_implements_reference(raw).map_err(core)?
-                        }
-                        None => implemented_by_checkout(&store, &project)?,
-                    }),
-                };
+                let rdm_core::ops::reviews::StartTarget {
+                    target,
+                    change_branch,
+                    implements: implements_ref,
+                } = rdm_core::ops::reviews::start_target(
+                    &store,
+                    &project,
+                    parsed,
+                    rdm_core::ops::reviews::StartRequest {
+                        base: base.as_deref(),
+                        implements: implements.as_deref(),
+                        follows: follows.as_deref(),
+                    },
+                    &StartEnv {
+                        store: &store,
+                        project: &project,
+                    },
+                )?;
                 let doc = rdm_core::ops::reviews::create_review(
                     &mut store,
                     CreateReview {

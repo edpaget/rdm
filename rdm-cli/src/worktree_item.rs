@@ -31,6 +31,23 @@ pub fn to_core(item: &ItemRef) -> CoreItemRef {
     }
 }
 
+/// The plan item the checkout containing `cwd` is a worktree for, as
+/// [`rdm_git::worktree::current`] reads it (the rdm marker, else the
+/// branch name), converted to rdm-core's reference: `Ok(None)` when the
+/// checkout is on none (or `cwd` is in no checkout), `Err` with why when
+/// its item does not parse.
+///
+/// The one reading of "which item is this checkout for" both `rdm review
+/// start` and the workspace an operation runs in use.
+pub fn checkout_item(cwd: &Path) -> std::result::Result<Option<CoreItemRef>, String> {
+    let Some(current) = rdm_git::worktree::current(cwd).ok().flatten() else {
+        return Ok(None);
+    };
+    ItemRef::parse(&current.item)
+        .map(|item| Some(to_core(&item)))
+        .map_err(|e| e.to_string())
+}
+
 /// Converts a core item reference back to a worktree one. Only a roadmap,
 /// phase or task names a worktree; anything else is refused as core's
 /// [`WorktreeItemError::NoWorktree`] would word it.

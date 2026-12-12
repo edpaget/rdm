@@ -2007,6 +2007,407 @@ pub fn change_target(
     }
 }
 
+/// What `review start` was asked beyond its target: the inputs that apply
+/// only to a `change/` review.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StartRequest<'a> {
+    /// The change's base, when given (`--base`).
+    pub base: Option<&'a str>,
+    /// The plan the change implements, as given (`--implements`); inferred
+    /// from the invoking checkout when omitted.
+    pub implements: Option<&'a str>,
+    /// The id of the change review this one follows (`--follows`).
+    pub follows: Option<&'a str>,
+}
+
+/// What [`start_target`] resolved: the review's target, the branch a
+/// change is on, and the plan it implements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartTarget {
+    /// The review's target.
+    pub target: ReviewTarget,
+    /// The branch a `change/` target is on, when it is on one.
+    pub change_branch: Option<String>,
+    /// The plan a `change/` review implements; `None` for any other target,
+    /// and for a follow-up given no `implements` (it inherits the followed
+    /// review's plan).
+    pub implements: Option<ItemRef>,
+}
+
+/// The environment `review start` runs in, as [`start_target`] asks it.
+/// Each question is asked only when the composition needs its answer, so
+/// a review of a plan item never touches the environment.
+pub trait StartEnv {
+    /// The error the surface reports.
+    type Error;
+    /// The repository a `change/` review reads.
+    type Source: crate::change::ChangeSource;
+
+    /// A core error as the surface reports it.
+    fn core(&self, err: Error) -> Self::Error;
+
+    /// The project's source repository, or why there is none.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no source repository to read.
+    fn source(&self) -> std::result::Result<Self::Source, Self::Error>;
+
+    /// The default branch the project's configuration names, the fallback
+    /// beneath the project's `source.default_branch`.
+    ///
+    /// # Errors
+    ///
+    /// An invalid configured value.
+    fn default_branch(&self) -> std::result::Result<String, Self::Error>;
+
+    /// The plan item the invoking checkout is a worktree for — read from
+    /// its rdm marker, else from its branch name — or `None` when it is not
+    /// on one.
+    ///
+    /// # Errors
+    ///
+    /// Why the checkout's item could not be read.
+    fn checkout_item(&self) -> std::result::Result<Option<ItemRef>, String>;
+}
+
+/// Resolves what `review start` records, given its `parsed` target and
+/// `request`.
+///
+/// Any target but `change/<sha>` refuses a `base`, `implements` or
+/// `follows`, and is otherwise recorded as given. A `change/` target is
+/// resolved in `env`'s source by [`change_target`]: as a follow-up of
+/// `follows` (its base the followed review's head), or else against `base`
+/// or the project's default branch. Its plan is `implements` when given; a
+/// follow-up given none inherits its plan; otherwise the plan is inferred
+/// from the invoking checkout's item, which must be a phase or task with
+/// one approved plan ([`crate::ops::plan::infer_implemented_plan`]).
+///
+/// # Errors
+///
+/// [`Error::ReviewBaseNotApplicable`],
+/// [`Error::ReviewImplementsNotApplicable`] or
+/// [`Error::ReviewFollowsNotApplicable`] on a non-`change/` target; the
+/// followed review's, `env`'s and [`change_target`]'s errors; an invalid
+/// `implements` ([`crate::ops::plan::parse_implements_reference`]); and,
+/// inferring, [`Error::ReviewImplementsNoWorktree`],
+/// [`Error::ReviewImplementsUnreadableWorktree`],
+/// [`Error::ReviewImplementsWholeRoadmap`] or the inference's own errors.
+pub fn start_target<E: StartEnv>(
+    store: &impl Store,
+    project: &str,
+    parsed: ReviewTarget,
+    request: StartRequest<'_>,
+    env: &E,
+) -> std::result::Result<StartTarget, E::Error> {
+    let core = |err: Error| env.core(err);
+    if !matches!(parsed, ReviewTarget::Change { .. }) {
+        if request.base.is_some() {
+            return Err(core(Error::ReviewBaseNotApplicable));
+        }
+        if request.implements.is_some() {
+            return Err(core(Error::ReviewImplementsNotApplicable(parsed.label())));
+        }
+        if request.follows.is_some() {
+            return Err(core(Error::ReviewFollowsNotApplicable(parsed.label())));
+        }
+        return Ok(StartTarget {
+            target: parsed,
+            change_branch: None,
+            implements: None,
+        });
+    }
+    let (target, change_branch) = match request.follows {
+        // A follow-up's base is the followed review's head, never `base`
+        // and never a merge base. Its head is read before the source, so
+        // an unknown id is reported as such wherever the call runs.
+        Some(followed_id) => {
+            let followed_head = followed_review_head(store, project, followed_id).map_err(core)?;
+            let source = env.source()?;
+            change_target(
+                store,
+                project,
+                &source,
+                &parsed,
+                None,
+                Some((followed_id, &followed_head)),
+                "",
+            )
+            .map_err(core)?
+        }
+        None => {
+            let source = env.source()?;
+            let config_default = env.default_branch()?;
+            change_target(
+                store,
+                project,
+                &source,
+                &parsed,
+                request.base,
+                None,
+                &config_default,
+            )
+            .map_err(core)?
+        }
+    };
+    let implements = match (request.implements, request.follows) {
+        (Some(raw), _) => Some(crate::ops::plan::parse_implements_reference(raw).map_err(core)?),
+        // A follow-up inherits the followed review's plan, so nothing is
+        // inferred from the checkout.
+        (None, Some(_)) => None,
+        (None, None) => Some(implemented_by_checkout(store, project, env).map_err(core)?),
+    };
+    Ok(StartTarget {
+        target,
+        change_branch,
+        implements,
+    })
+}
+
+/// The plan the invoking checkout's item implements: the item must be a
+/// phase or task, with one approved plan.
+fn implemented_by_checkout<E: StartEnv>(
+    store: &impl Store,
+    project: &str,
+    env: &E,
+) -> Result<ItemRef> {
+    let item = match env.checkout_item() {
+        Ok(Some(item)) => item,
+        Ok(None) => return Err(Error::ReviewImplementsNoWorktree),
+        Err(why) => return Err(Error::ReviewImplementsUnreadableWorktree(why)),
+    };
+    if let ItemRef::Roadmap { roadmap } = item {
+        return Err(Error::ReviewImplementsWholeRoadmap(roadmap));
+    }
+    crate::ops::plan::infer_implemented_plan(store, project, &item)
+}
+
+#[cfg(test)]
+mod start_target_tests {
+    use super::*;
+    use crate::change::MemoryChangeSource;
+    use crate::document::Document;
+    use crate::model::{PlanStatus, Project};
+    use crate::source::MemorySourceRepo;
+    use crate::store::MemoryStore;
+
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+    const BASE: &str = "2222222222222222222222222222222222222222";
+
+    /// A `review start` environment with a fixed source, default branch and
+    /// checkout item; `asked` records whether the checkout was asked.
+    struct Env {
+        item: std::result::Result<Option<ItemRef>, String>,
+        asked: std::cell::Cell<bool>,
+    }
+
+    impl Env {
+        fn on(item: std::result::Result<Option<ItemRef>, String>) -> Env {
+            Env {
+                item,
+                asked: std::cell::Cell::new(false),
+            }
+        }
+    }
+
+    impl StartEnv for Env {
+        type Error = Error;
+        type Source = MemoryChangeSource;
+
+        fn core(&self, err: Error) -> Error {
+            err
+        }
+
+        fn source(&self) -> Result<MemoryChangeSource> {
+            Ok(MemoryChangeSource::new(
+                MemorySourceRepo::new()
+                    .with_rev(HEAD, HEAD)
+                    .with_rev(BASE, BASE),
+            )
+            .with_merge_base(HEAD, "main", BASE)
+            .with_branch("task/fix-login"))
+        }
+
+        fn default_branch(&self) -> Result<String> {
+            Ok("main".to_string())
+        }
+
+        fn checkout_item(&self) -> std::result::Result<Option<ItemRef>, String> {
+            self.asked.set(true);
+            self.item.clone()
+        }
+    }
+
+    /// Project `test` with task `fix-login`, which `plan-a` (approved)
+    /// implements.
+    fn store() -> MemoryStore {
+        let mut store = MemoryStore::new();
+        let project = Document {
+            frontmatter: Project {
+                name: "test".to_string(),
+                title: "Test".to_string(),
+                source: None,
+            },
+            body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
+        };
+        store
+            .write(
+                &crate::paths::project_md_path("test"),
+                project.render().unwrap(),
+            )
+            .unwrap();
+        crate::ops::task::create_task(
+            &mut store,
+            crate::ops::task::CreateTask {
+                project: "test",
+                slug: "fix-login",
+                title: "Fix login",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::ops::plan::create_plan(
+            &mut store,
+            crate::ops::plan::CreatePlan {
+                project: "test",
+                slug: "plan-a",
+                title: "Plan A",
+                implements: ReviewTarget::from(task()),
+                supersedes: None,
+                body: Some("## Approach\n\nDetails.\n"),
+            },
+        )
+        .unwrap();
+        crate::ops::plan::set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved)
+            .unwrap();
+        store
+    }
+
+    fn task() -> ItemRef {
+        ItemRef::Task {
+            slug: "fix-login".to_string(),
+        }
+    }
+
+    fn change() -> ReviewTarget {
+        ReviewTarget::Change {
+            head: HEAD.to_string(),
+            base: None,
+        }
+    }
+
+    fn start(target: ReviewTarget, request: StartRequest<'_>, env: &Env) -> Result<StartTarget> {
+        start_target(&store(), "test", target, request, env)
+    }
+
+    #[test]
+    fn a_plan_item_target_refuses_every_change_only_input_and_reads_nothing() {
+        let env = Env::on(Ok(Some(task())));
+        let cases = [
+            (
+                StartRequest {
+                    base: Some("main"),
+                    ..StartRequest::default()
+                },
+                Error::ReviewBaseNotApplicable,
+            ),
+            (
+                StartRequest {
+                    implements: Some("rdm:plan/plan-a"),
+                    ..StartRequest::default()
+                },
+                Error::ReviewImplementsNotApplicable("task/fix-login".to_string()),
+            ),
+            (
+                StartRequest {
+                    follows: Some("r1"),
+                    ..StartRequest::default()
+                },
+                Error::ReviewFollowsNotApplicable("task/fix-login".to_string()),
+            ),
+        ];
+        for (request, expected) in cases {
+            let err = start(ReviewTarget::from(task()), request, &env).unwrap_err();
+            assert_eq!(err.to_string(), expected.to_string());
+        }
+        let started = start(ReviewTarget::from(task()), StartRequest::default(), &env).unwrap();
+        assert_eq!(
+            started,
+            StartTarget {
+                target: ReviewTarget::from(task()),
+                change_branch: None,
+                implements: None,
+            }
+        );
+        assert!(
+            !env.asked.get(),
+            "a plan-item review never asks the checkout"
+        );
+    }
+
+    #[test]
+    fn a_change_target_infers_its_plan_from_the_checkouts_item() {
+        let env = Env::on(Ok(Some(task())));
+        let started = start(change(), StartRequest::default(), &env).unwrap();
+        assert_eq!(
+            started,
+            StartTarget {
+                target: ReviewTarget::Change {
+                    head: HEAD.to_string(),
+                    base: Some(BASE.to_string()),
+                },
+                change_branch: Some("task/fix-login".to_string()),
+                implements: Some(ItemRef::Plan {
+                    slug: "plan-a".to_string()
+                }),
+            }
+        );
+    }
+
+    #[test]
+    fn an_explicit_implements_is_not_inferred() {
+        let env = Env::on(Ok(None));
+        let started = start(
+            change(),
+            StartRequest {
+                implements: Some("plan/other"),
+                ..StartRequest::default()
+            },
+            &env,
+        )
+        .unwrap();
+        assert_eq!(
+            started.implements,
+            Some(ItemRef::Plan {
+                slug: "other".to_string()
+            })
+        );
+        assert!(!env.asked.get());
+    }
+
+    #[test]
+    fn inference_refuses_a_checkout_with_no_single_plan_item() {
+        let cases = [
+            (Ok(None), Error::ReviewImplementsNoWorktree),
+            (
+                Err("bad marker".to_string()),
+                Error::ReviewImplementsUnreadableWorktree("bad marker".to_string()),
+            ),
+            (
+                Ok(Some(ItemRef::Roadmap {
+                    roadmap: "alpha".to_string(),
+                })),
+                Error::ReviewImplementsWholeRoadmap("alpha".to_string()),
+            ),
+        ];
+        for (item, expected) in cases {
+            let err = start(change(), StartRequest::default(), &Env::on(item)).unwrap_err();
+            assert_eq!(err.to_string(), expected.to_string());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

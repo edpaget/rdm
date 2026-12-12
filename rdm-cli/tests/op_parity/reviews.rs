@@ -170,7 +170,7 @@ mod workspace {
     //! The review commands that read the invoking checkout or the source
     //! repository, over copies with their own code repo and worktrees.
 
-    use crate::harness::{Compare, Opts, Repo, args, env_read, env_write};
+    use crate::harness::{Compare, Opts, Repo, args, env_read, env_write, status_refusal};
     use serde_json::{Value, json};
 
     const ROADMAP_WT: &str = "code__worktrees/roadmap-second-roadmap";
@@ -341,6 +341,103 @@ mod workspace {
             },
             Compare::output(),
         );
+    }
+
+    /// `<copy>/code__worktrees/manual-beta`: a worktree of the code repo
+    /// made with plain git (no rdm marker) on phase 2's branch-convention
+    /// name, with one commit.
+    const MANUAL_WT: &str = "code__worktrees/manual-beta";
+
+    fn manual_branch(repo: &Repo) {
+        let path = repo.worktree("manual-beta");
+        repo.git(
+            &repo.code(),
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "phase/second-roadmap/phase-2-beta",
+                path.to_str().expect("a utf-8 path"),
+                "main",
+            ],
+        );
+        repo.commit_in(&path, "manual.txt", "manual\n");
+    }
+
+    /// With no `implements`, the plan is inferred from the checkout's item:
+    /// here read from its branch name, as the checkout carries no marker.
+    #[test]
+    fn review_start_change_infers_implements_from_branch() {
+        env_write(
+            manual_branch,
+            MANUAL_WT,
+            |a| {
+                args(&[
+                    "review",
+                    "start",
+                    "--on",
+                    &format!("change/{}", head_of(a, "manual-beta")),
+                    "--no-edit",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.start",
+            |b| {
+                json!({
+                    "project": "fbm",
+                    "on": format!("change/{}", head_of(b, "manual-beta")),
+                })
+            },
+            Compare::output(),
+        );
+    }
+
+    /// Inferring from registered worktree `worktree`, prepared by `setup`,
+    /// whose item has no single plan: both sides refuse.
+    fn inference_refusal(worktree: &str, setup: fn(&Repo)) {
+        status_refusal(
+            setup,
+            &format!("code__worktrees/{worktree}"),
+            &[],
+            |a| {
+                args(&[
+                    "review",
+                    "start",
+                    "--on",
+                    &format!("change/{}", head_of(a, worktree)),
+                    "--no-edit",
+                    "--project",
+                    "fbm",
+                ])
+            },
+            "review.start",
+            |b| {
+                json!({
+                    "project": "fbm",
+                    "on": format!("change/{}", head_of(b, worktree)),
+                })
+            },
+        );
+    }
+
+    /// A task worktree whose task has no approved plan.
+    #[test]
+    fn review_start_change_infers_no_approved_plan() {
+        inference_refusal("task-review-task", task_commit);
+    }
+
+    /// A whole roadmap's worktree, which has no single plan.
+    #[test]
+    fn review_start_change_infers_whole_roadmap() {
+        inference_refusal("roadmap-second-roadmap", |repo| {
+            repo.commit_in(
+                &repo.worktree("roadmap-second-roadmap"),
+                "beta.txt",
+                "beta\n",
+            );
+        });
     }
 
     /// A submitted change review of the first commit, then a second commit

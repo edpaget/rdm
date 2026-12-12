@@ -10,7 +10,8 @@
 //!   not distinct from the plan repo, why is recorded beside it.
 //! - **checkout**: the git checkout the cwd is in. Its changes facet reads
 //!   the cwd; its worktrees facet is over
-//!   `discover_distinct_project_repo(cwd, plan root)`.
+//!   `discover_distinct_project_repo(cwd, plan root)`; the plan item it is
+//!   a worktree for is read by [`crate::worktree_item::checkout_item`].
 //!
 //! Where each was found (or why not) and where the plan repo is are
 //! recorded as facts. A build without `git` attaches nothing.
@@ -37,6 +38,7 @@ pub(crate) struct WorkspaceOwner {
     checkout_worktrees: Option<rdm_git::worktree::GitWorktreeRepo>,
     checkout_location: Option<Result<RepoLocation, String>>,
     checkout_distinct_error: Option<String>,
+    checkout_item: Option<Result<rdm_core::kind::DocRef, String>>,
     plan: Option<RepoLocation>,
 }
 
@@ -96,6 +98,9 @@ impl WorkspaceOwner {
                 }
                 Err(e) => owner.checkout_distinct_error = Some(e.to_string()),
             }
+            owner.checkout_item = crate::worktree_item::checkout_item(&cwd)
+                .map(|item| item.map(|item| item.doc_ref()))
+                .transpose();
         }
         owner
     }
@@ -217,6 +222,7 @@ impl WorkspaceOwner {
                     .map(|r| r as &dyn rdm_core::source::WorktreeRepo),
                 location: self.checkout_location.as_ref(),
                 distinct_error: self.checkout_distinct_error.as_deref(),
+                item: self.checkout_item.as_ref(),
                 ..RepoPorts::default()
             },
             plan: self.plan.as_ref(),

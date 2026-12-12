@@ -849,6 +849,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         self.workspace.role(role).distinct_error.map(str::to_string)
     }
 
+    fn repo_item(&self, role: RepoRole) -> Option<std::result::Result<DocRef, String>> {
+        self.workspace.role(role).item.cloned()
+    }
+
     fn plan_location(&self) -> Option<RepoLocation> {
         self.workspace.plan.cloned()
     }

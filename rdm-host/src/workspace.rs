@@ -17,9 +17,10 @@
 //!
 //! Beside the facets the adapter records facts an operation reports from:
 //! where each role's repository is, or why it could not be found; why the
-//! role's repository was refused as a distinct project repository; and
-//! where the plan repo is.
+//! role's repository was refused as a distinct project repository; which
+//! plan item the checkout is a worktree for; and where the plan repo is.
 
+use rdm_kernel::kind::DocRef;
 use rdm_kernel::source::ChangeSource;
 use rdm_kernel::source::WorktreeRepo;
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,11 @@ pub struct RepoPorts<'a> {
     /// Why the repository was refused as a project repository distinct
     /// from the plan repo, when it was.
     pub distinct_error: Option<&'a str>,
+    /// The plan item the checkout is a worktree for, as the adapter read
+    /// it (the worktree's rdm marker, else its branch name), or why it
+    /// could not read it; `None` when it is on none, or the adapter
+    /// recorded nothing.
+    pub item: Option<&'a Result<DocRef, String>>,
 }
 
 impl std::fmt::Debug for RepoPorts<'_> {
@@ -93,6 +99,7 @@ impl std::fmt::Debug for RepoPorts<'_> {
             .field("worktrees", &self.worktrees.is_some())
             .field("location", &self.location)
             .field("distinct_error", &self.distinct_error)
+            .field("item", &self.item)
             .finish()
     }
 }

@@ -255,6 +255,10 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ReviewImplementsNotApplicable(_)
         | E::ReviewImplementsNoApprovedPlan(_)
         | E::ReviewImplementsAmbiguous { .. }
+        | E::ReviewImplementsNoWorktree
+        | E::ReviewImplementsUnreadableWorktree(_)
+        | E::ReviewImplementsWholeRoadmap(_)
+        | E::ReviewBaseNotApplicable
         | E::ReviewFollowsNotApplicable(_)
         | E::ReviewFollowsNotAChange { .. }
         | E::ReviewFollowsImplementsMismatch { .. }

@@ -218,52 +218,26 @@ pub fn run(
             let body = resolve_review_body(body, no_edit)?;
             let parsed = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)
                 .context("failed to resolve review target")?;
-            let is_change = matches!(parsed, ReviewTarget::Change { .. });
-            if !is_change {
-                if base.is_some() {
-                    bail!(
-                        "--base only applies to a change review — pass --on change/<sha> to use it"
-                    );
-                }
-                if implements.is_some() {
-                    return Err(anyhow::Error::new(
-                        rdm_core::error::Error::ReviewImplementsNotApplicable(parsed.label()),
-                    ));
-                }
-                if follows.is_some() {
-                    return Err(anyhow::Error::new(
-                        rdm_core::error::Error::ReviewFollowsNotApplicable(parsed.label()),
-                    ));
-                }
-            }
-            let (target, change_branch) = match (is_change, follows.as_deref()) {
-                (false, _) => (parsed, None),
-                // A follow-up's base is the followed review's head, never
-                // `--base` (clap rejects the pair) and never a merge base.
-                (true, Some(followed_id)) => {
-                    resolve_follow_up_target(store, &project, &parsed, followed_id)?
-                }
-                (true, None) => resolve_change_target(
+            let rdm_core::ops::reviews::StartTarget {
+                target,
+                change_branch,
+                implements: implements_ref,
+            } = rdm_core::ops::reviews::start_target(
+                store,
+                &project,
+                parsed,
+                rdm_core::ops::reviews::StartRequest {
+                    base: base.as_deref(),
+                    implements: implements.as_deref(),
+                    follows: follows.as_deref(),
+                },
+                &StartEnv {
                     store,
-                    &project,
+                    project: &project,
                     raw_repo_config,
                     global_config,
-                    &parsed,
-                    base.as_deref(),
-                )?,
-            };
-            let implements_ref = match (is_change, follows.is_some()) {
-                (false, _) => None,
-                // A follow-up inherits the followed review's plan, so nothing
-                // is inferred from the worktree: an explicit value is passed
-                // through for core to compare, and an omitted one stays
-                // omitted.
-                (true, true) => implements
-                    .as_deref()
-                    .map(rdm_core::ops::plan::parse_implements_reference)
-                    .transpose()?,
-                (true, false) => resolve_implements(store, &project, implements.as_deref())?,
-            };
+                },
+            )?;
             let doc = commit_mutation(store, "failed to start review", |s| {
                 rdm_core::ops::reviews::create_review(
                     s,
@@ -720,81 +694,58 @@ fn resolve_all(
     }
 }
 
-/// Discovers the source checkout and hands the parsed `change/<rev>` target
-/// to [`rdm_core::change::resolve_change_target`], which owns every rule
-/// about head/base/branch resolution.
-///
-/// The CLI's share is exactly the environment-bound part: *which* checkout
-/// to read (cwd vs. the project's configured `source.repo`) and which branch
-/// the project calls its default.
-fn resolve_change_target(
-    store: &AppStore,
-    project: &str,
-    raw_repo_config: &Config,
-    global_config: &GlobalConfig,
-    parsed: &ReviewTarget,
-    base: Option<&str>,
-) -> Result<(ReviewTarget, Option<String>)> {
-    #[cfg(not(feature = "git"))]
-    {
-        let _ = (store, project, raw_repo_config, global_config, parsed, base);
-        bail!("this build has no git support — `change/` reviews require the `git` feature");
-    }
-    #[cfg(feature = "git")]
-    {
-        let ReviewTarget::Change { .. } = parsed else {
-            bail!("internal: resolve_change_target called on a non-change target");
-        };
-        let source = crate::source_repo::discover_source_repo(store, project)?;
-        // The frontmatter `source.default_branch` still wins; the
-        // project-resolved config value is the fallback beneath it.
-        let config_default = project_default_branch(project, raw_repo_config, global_config)?;
-        Ok(rdm_core::ops::reviews::change_target(
-            store,
-            project,
-            &source,
-            parsed,
-            base,
-            None,
-            &config_default,
-        )?)
-    }
+/// `review start`'s environment, as [`rdm_core::ops::reviews::start_target`]
+/// asks it: the source checkout this process selects (the cwd's, or the
+/// project's configured `source.repo`), the default branch the project's
+/// configuration names, and the plan item the cwd's checkout is a worktree
+/// for. Every rule about what to do with them lives in core.
+struct StartEnv<'a> {
+    store: &'a AppStore,
+    project: &'a str,
+    raw_repo_config: &'a Config,
+    global_config: &'a GlobalConfig,
 }
 
-/// Resolves the target of a follow-up `change/<rev>` review: loads the
-/// followed review's head through core, discovers the source checkout, and
-/// hands both to [`rdm_core::change::resolve_follow_up_target`], which owns
-/// the ancestry and empty-range rules.
-fn resolve_follow_up_target(
-    store: &AppStore,
-    project: &str,
-    parsed: &ReviewTarget,
-    followed_id: &str,
-) -> Result<(ReviewTarget, Option<String>)> {
-    #[cfg(not(feature = "git"))]
-    {
-        let _ = (store, project, parsed, followed_id);
-        bail!("this build has no git support — `change/` reviews require the `git` feature");
-    }
+impl rdm_core::ops::reviews::StartEnv for StartEnv<'_> {
+    type Error = anyhow::Error;
     #[cfg(feature = "git")]
-    {
-        let ReviewTarget::Change { .. } = parsed else {
-            bail!("internal: resolve_follow_up_target called on a non-change target");
-        };
-        // Before source discovery, so an unknown id is reported as such
-        // wherever the command runs.
-        let followed_head =
-            rdm_core::ops::reviews::followed_review_head(store, project, followed_id)?;
-        let source = crate::source_repo::discover_source_repo(store, project)?;
-        Ok(rdm_core::ops::reviews::change_target(
-            store,
-            project,
-            &source,
-            parsed,
-            None,
-            Some((followed_id, &followed_head)),
-            "",
-        )?)
+    type Source = rdm_git::GitSourceRepo;
+    #[cfg(not(feature = "git"))]
+    type Source = rdm_core::change::MemoryChangeSource;
+
+    fn core(&self, err: rdm_core::error::Error) -> anyhow::Error {
+        anyhow::Error::new(err)
+    }
+
+    fn source(&self) -> Result<Self::Source> {
+        #[cfg(feature = "git")]
+        {
+            crate::source_repo::discover_source_repo(self.store, self.project)
+        }
+        #[cfg(not(feature = "git"))]
+        {
+            let _ = (self.store, self.project);
+            bail!("this build has no git support — `change/` reviews require the `git` feature");
+        }
+    }
+
+    fn default_branch(&self) -> Result<String> {
+        project_default_branch(self.project, self.raw_repo_config, self.global_config)
+    }
+
+    fn checkout_item(&self) -> std::result::Result<Option<ItemRef>, String> {
+        #[cfg(feature = "git")]
+        {
+            let cwd = std::env::current_dir()
+                .map_err(|e| format!("failed to read the current directory: {e}"))?;
+            crate::worktree_item::checkout_item(&cwd)
+        }
+        // Unreached: without git, `source` refuses every `change/` target
+        // before a plan is inferred.
+        #[cfg(not(feature = "git"))]
+        {
+            Ok(None)
+        }
     }
 }
 
@@ -813,59 +764,6 @@ fn project_default_branch(
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?
     .value)
-}
-
-/// Resolves `--implements` for a `change/` review: the explicit reference
-/// when given, otherwise inferred from the worktree the command is running
-/// in.
-///
-/// Both rules live in core ([`rdm_core::ops::plan::parse_implements_reference`]
-/// and [`rdm_core::ops::plan::infer_implemented_plan`]); what stays here is
-/// the environmental step neither can do — asking the current directory
-/// which plan item it is a worktree for.
-fn resolve_implements(
-    store: &AppStore,
-    project: &str,
-    explicit: Option<&str>,
-) -> Result<Option<rdm_core::item_ref::ItemRef>> {
-    if let Some(raw) = explicit {
-        return Ok(Some(rdm_core::ops::plan::parse_implements_reference(raw)?));
-    }
-    #[cfg(not(feature = "git"))]
-    {
-        let _ = (store, project);
-        bail!(
-            "--implements is required in a build without git support — pass --implements rdm:plan/<slug>"
-        );
-    }
-    #[cfg(feature = "git")]
-    {
-        let cwd = std::env::current_dir().context("failed to read the current directory")?;
-        let current = rdm_git::worktree::current(&cwd).ok().flatten();
-        let Some(current) = current else {
-            bail!(
-                "not inside a recognized phase or task worktree, so the implemented plan cannot be inferred — pass --implements rdm:plan/<slug>"
-            );
-        };
-        let parsed = rdm_git::worktree::ItemRef::parse(&current.item).map_err(|e| {
-            anyhow::anyhow!(
-                "could not read this worktree's plan item ({e}) — pass --implements rdm:plan/<slug>"
-            )
-        })?;
-        if let rdm_git::worktree::ItemRef::Roadmap { roadmap } = &parsed {
-            bail!(
-                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass --implements rdm:plan/<slug>"
-            );
-        }
-        // `Phase`/`Task` only past the `Roadmap` guard above, so this is
-        // exactly the conversion `rdm-cli`'s `verify run --item` also needs
-        // — shared via `crate::worktree_item::to_core` rather than re-matched
-        // here.
-        let item = crate::worktree_item::to_core(&parsed);
-        Ok(Some(rdm_core::ops::plan::infer_implemented_plan(
-            store, project, &item,
-        )?))
-    }
 }
 
 /// The source repository a comment's anchor is derived against, when

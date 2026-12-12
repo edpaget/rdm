@@ -125,8 +125,8 @@ An extension's `call(op, input, host)` reaches everything through
   `worktree_merge_base`, `worktree_changed_paths`, `worktree_diff`,
   `worktree_common_dir`, `worktree_canonical_path` (the `worktrees` facet);
   and the recorded facts `repo_attached`, `repo_location`,
-  `repo_distinct_error`, `plan_location`. An absent facet fails with
-  `NoRepository { role, facet }`.
+  `repo_distinct_error`, `repo_item`, `plan_location`. An absent facet
+  fails with `NoRepository { role, facet }`.
 - **Store port.** `read_path`, `path_exists`, `list_dir`, `write_path`,
   `delete_path`, `head`, `read_path_at`, `path_revisions`, and
   `resolve_revision` (a revision to its full id in the store's history, or
@@ -164,9 +164,11 @@ it as **workspace ports** the adapter attaches, in `Ports::workspace`
 
 Beside the facets the adapter records facts an operation reports from:
 each role's `RepoLocation` (path, and whether it is a git checkout) or why
-none was found, and where the plan repo is. These carry, for instance, the
-`--applied-commit` refusal's "(which is not a git checkout)" across the
-port.
+none was found; the plan item the checkout is a worktree for (`repo_item`,
+read as `rdm review start` reads it: the rdm marker, else the branch name),
+or why it could not be read; and where the plan repo is. These carry, for
+instance, the `--applied-commit` refusal's "(which is not a git checkout)"
+across the port, and the item `review.start` infers its plan from.
 
 `HostChangeSource` and `HostWorktreeRepo` turn a role's facets back into
 the kernel's traits, as `HostStore` does for the store, so

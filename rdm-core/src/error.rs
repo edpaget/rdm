@@ -75,6 +75,19 @@ pub enum Error {
         /// Every approved plan, as a `rdm:plan/<slug>` reference.
         candidates: Vec<String>,
     },
+    /// A review's `--implements` was left to inference, but the invoking
+    /// checkout is not a worktree for a phase or task.
+    ReviewImplementsNoWorktree,
+    /// A review's `--implements` was left to inference, but the invoking
+    /// checkout's plan item could not be read; the payload says why.
+    ReviewImplementsUnreadableWorktree(String),
+    /// A review's `--implements` was left to inference, but the invoking
+    /// checkout is the worktree of a whole roadmap (its slug), which has no
+    /// single plan.
+    ReviewImplementsWholeRoadmap(String),
+    /// `--base` was given on a review whose target is not a
+    /// `change/<sha>`.
+    ReviewBaseNotApplicable,
     /// The `reviewed` transition gate refused: the item has no `approved`
     /// implementation plan. Carries the item's label.
     GateNoApprovedPlan(String),
@@ -945,6 +958,22 @@ impl std::fmt::Display for Error {
                     candidates.join(", ")
                 )
             }
+            Error::ReviewImplementsNoWorktree => write!(
+                f,
+                "not inside a recognized phase or task worktree, so the implemented plan cannot be inferred — pass --implements rdm:plan/<slug>"
+            ),
+            Error::ReviewImplementsUnreadableWorktree(why) => write!(
+                f,
+                "could not read this worktree's plan item ({why}) — pass --implements rdm:plan/<slug>"
+            ),
+            Error::ReviewImplementsWholeRoadmap(roadmap) => write!(
+                f,
+                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass --implements rdm:plan/<slug>"
+            ),
+            Error::ReviewBaseNotApplicable => write!(
+                f,
+                "--base only applies to a change review — pass --on change/<sha> to use it"
+            ),
             Error::GateNoApprovedPlan(item) => {
                 write!(
                     f,

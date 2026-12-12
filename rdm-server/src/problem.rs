@@ -158,6 +158,10 @@ impl From<&Error> for ProblemDetail {
             | Error::ReviewImplementsNotApplicable(_)
             | Error::ReviewImplementsNoApprovedPlan(_)
             | Error::ReviewImplementsAmbiguous { .. }
+            | Error::ReviewImplementsNoWorktree
+            | Error::ReviewImplementsUnreadableWorktree(_)
+            | Error::ReviewImplementsWholeRoadmap(_)
+            | Error::ReviewBaseNotApplicable
             // Follow-up usage errors, the same class as the `implements`
             // rules above. No route creates a follow-up yet, so these can
             // only surface via a shared code path.

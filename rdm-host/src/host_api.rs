@@ -138,6 +138,12 @@ pub trait Host {
     /// distinct from the plan repo, when it was.
     fn repo_distinct_error(&self, role: RepoRole) -> Option<String>;
 
+    /// The plan item role `role`'s checkout is a worktree for, as the
+    /// caller read it (its rdm marker, else its branch name), or why the
+    /// caller could not read it; `None` when it is on none, or the caller
+    /// recorded nothing.
+    fn repo_item(&self, role: RepoRole) -> Option<std::result::Result<DocRef, String>>;
+
     /// Where the plan repo is, when the caller knows.
     fn plan_location(&self) -> Option<RepoLocation>;
 
