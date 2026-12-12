@@ -15,7 +15,7 @@
 //! - `sample-roadmap` (phases done, in-progress, not-started) and
 //!   `second-roadmap` (phases of the remaining statuses, with difficulty,
 //!   model tier, tags and bodies), which depends on `sample-roadmap`, and
-//!   the archived `old-roadmap`;
+//!   the archived `old-roadmap`, and `done-roadmap`, every phase done;
 //! - tasks of every status, priority and several tags, with bodies that
 //!   link items (markdown `[text](rdm:…)` links), one dangling, and a
 //!   task (`code-task`) with code and commit links into [`code`];
@@ -422,6 +422,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
         p,
     ])?;
     meta.insert("code_sha".to_string(), code_sha);
+    done_roadmap(&fixture)?;
     plans(&fixture, &mut meta)?;
     runs(&fixture, &mut meta)?;
     fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
@@ -774,4 +775,50 @@ fn bare_reference(fixture: &SeededPlan) -> Result<(), Failure> {
         &["commit", "--quiet", "-m", "seed: a bare reference"],
     )?;
     Ok(())
+}
+
+/// `done-roadmap`: every phase done, so it can be archived without force.
+fn done_roadmap(fixture: &SeededPlan) -> Result<(), Failure> {
+    let p = PROJECT;
+    steps(
+        fixture,
+        &[
+            &[
+                "roadmap",
+                "create",
+                "done-roadmap",
+                "--title",
+                "Done Roadmap",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "phase",
+                "create",
+                "finished",
+                "--title",
+                "Finished",
+                "--number",
+                "1",
+                "--no-edit",
+                "--roadmap",
+                "done-roadmap",
+                "--project",
+                p,
+            ],
+            &[
+                "phase",
+                "update",
+                "1",
+                "--status",
+                "done",
+                "--no-edit",
+                "--roadmap",
+                "done-roadmap",
+                "--project",
+                p,
+            ],
+        ],
+    )
 }

@@ -160,29 +160,16 @@ pub fn run(
             if archived && (sort.is_some() || priority.is_some()) {
                 bail!("--sort and --priority are not supported with --archived");
             }
-            let entries = if archived {
-                let roadmaps = rdm_core::ops::roadmap::list_archived_roadmaps(store, &project)
-                    .context("failed to list archived roadmaps")?;
-                // `--tag` needs no sorting and is well-defined on archived
-                // roadmaps, so (unlike `--sort`/`--priority`) it applies here too.
-                let roadmaps = rdm_core::ops::roadmap::filter_roadmaps(
-                    roadmaps,
-                    &rdm_core::ops::roadmap::RoadmapFilter { tags },
-                );
-                let mut entries = Vec::new();
-                for roadmap_doc in roadmaps {
-                    let slug = &roadmap_doc.frontmatter.roadmap;
-                    let phases =
-                        rdm_core::ops::roadmap::list_archived_phases(store, &project, slug)
-                            .with_context(|| {
-                                format!("failed to list phases for archived roadmap '{slug}'")
-                            })?;
-                    entries.push((roadmap_doc, phases));
-                }
-                entries
-            } else {
-                collect_entries(store, &project, sort, priority, &tags)?
-            };
+            let entries = list_entries(
+                store,
+                &project,
+                &rdm_core::ops::roadmap::RoadmapQuery {
+                    archived,
+                    sort,
+                    priority,
+                    tags,
+                },
+            )?;
             print_entries(&entries, format)?;
             maybe_print_uncommitted_hint(store);
         }
@@ -282,20 +269,8 @@ pub fn run(
     Ok(())
 }
 
-/// Loads active roadmaps for a project, pairing each with its phases.
-///
-/// Shared by `rdm roadmap list` and the top-level `rdm list` so the
-/// load-roadmaps + per-roadmap load-phases loop lives in one place.
-///
-/// `tags` is a tag filter: a roadmap is kept only if it carries **every**
-/// listed tag (logical AND, exact and case-sensitive); an empty slice imposes
-/// no constraint. Filtering runs before the per-roadmap phase load, so an
-/// excluded roadmap costs no phase I/O.
-///
-/// # Errors
-///
-/// Returns an error if the roadmaps cannot be listed or if any roadmap's
-/// phases cannot be loaded.
+/// The active roadmaps `project` holds, filtered by `sort`, `priority` and
+/// `tags`, each with its phases ([`list_entries`] over active roadmaps).
 pub(crate) fn collect_entries(
     store: &AppStore,
     project: &str,
@@ -303,35 +278,36 @@ pub(crate) fn collect_entries(
     priority: Option<rdm_core::model::Priority>,
     tags: &[String],
 ) -> Result<Vec<rdm_core::display::RoadmapWithPhases>> {
-    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, sort, priority)
-        .context("failed to list roadmaps")?;
-    // Filter before the per-roadmap phase load: a roadmap excluded by the tag
-    // filter must cost no phase I/O.
-    let roadmaps = rdm_core::ops::roadmap::filter_roadmaps(
-        roadmaps,
-        &rdm_core::ops::roadmap::RoadmapFilter {
+    list_entries(
+        store,
+        project,
+        &rdm_core::ops::roadmap::RoadmapQuery {
+            archived: false,
+            sort,
+            priority,
             tags: tags.to_vec(),
         },
-    );
-    let mut entries = Vec::new();
-    for roadmap_doc in roadmaps {
-        let slug = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::ops::phase::list_phases(store, project, slug)
-            .with_context(|| format!("failed to list phases for roadmap '{slug}'"))?;
-        entries.push((roadmap_doc, phases));
-    }
-    Ok(entries)
+    )
 }
 
-/// Renders roadmap entries for the Human/Table/Markdown formats.
-///
-/// JSON is intentionally not handled here: callers build summaries
-/// themselves so single-project and multi-project aggregates can differ.
-///
-/// # Errors
-///
-/// This function does not currently return an error; it returns `Result`
-/// for symmetry with [`collect_entries`] and forward compatibility.
+/// [`rdm_core::ops::roadmap::roadmaps_with_phases`], with its failure
+/// described by the step it failed at.
+fn list_entries(
+    store: &AppStore,
+    project: &str,
+    query: &rdm_core::ops::roadmap::RoadmapQuery,
+) -> Result<Vec<rdm_core::display::RoadmapWithPhases>> {
+    rdm_core::ops::roadmap::roadmaps_with_phases(store, project, query).map_err(|failure| {
+        let context = match (failure.archived, failure.roadmap.as_deref()) {
+            (true, None) => "failed to list archived roadmaps".to_string(),
+            (true, Some(slug)) => format!("failed to list phases for archived roadmap '{slug}'"),
+            (false, None) => "failed to list roadmaps".to_string(),
+            (false, Some(slug)) => format!("failed to list phases for roadmap '{slug}'"),
+        };
+        anyhow::Error::new(*failure.error).context(context)
+    })
+}
+
 pub(crate) fn print_entries(
     entries: &[rdm_core::display::RoadmapWithPhases],
     format: OutputFormat,

@@ -16,6 +16,7 @@ path = "src/main.rs"
 rdm-core = { path = "../rdm-core" }
 rdm-host = { path = "../rdm-host" }
 rdm-ext-tasks = { path = "../rdm-ext-tasks", optional = true }
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps", optional = true }
 rdm-ext-links = { path = "../rdm-ext-links", optional = true }
 rdm-ext-runs = { path = "../rdm-ext-runs", optional = true }
 rdm-ext-plans = { path = "../rdm-ext-plans", optional = true }
@@ -39,10 +40,11 @@ tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 
 [features]
-default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links"]
+default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps"]
 # First-party extensions are cargo features of the binary: each compiles
 # one built-in extension crate into `rdm`.
 ext-tasks = ["dep:rdm-ext-tasks"]
+ext-roadmaps = ["dep:rdm-ext-roadmaps"]
 ext-links = ["dep:rdm-ext-links"]
 ext-runs = ["dep:rdm-ext-runs"]
 ext-plans = ["dep:rdm-ext-plans"]

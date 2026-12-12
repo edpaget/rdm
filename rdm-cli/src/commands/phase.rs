@@ -272,14 +272,10 @@ pub fn run(
             // `phase_history` joins an archived roadmap's phases, so a phase
             // number resolves against the archive when the roadmap is no
             // longer live.
-            let stem =
-                match rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem) {
-                    Err(rdm_core::error::Error::RoadmapNotFound(_)) => {
-                        archived_phase_stem(store, &project, &roadmap, &stem)
-                            .context("failed to resolve phase")?
-                    }
-                    other => other.context("failed to resolve phase")?,
-                };
+            let stem = rdm_core::ops::phase::resolve_phase_stem_or_archived(
+                store, &project, &roadmap, &stem,
+            )
+            .context("failed to resolve phase")?;
             let history =
                 rdm_core::ops::history::phase_history(store, &project, &roadmap, &stem)
                     .with_context(|| format!("failed to read the history of phase '{stem}'"))?;
@@ -340,15 +336,7 @@ pub fn run(
             // Compute prev/next phase stems for navigation
             let phases = rdm_core::ops::phase::list_phases(store, &project, &roadmap)
                 .context("failed to list phases")?;
-            let pos = phases.iter().position(|(s, _)| s == &stem);
-            let prev_stem = pos.and_then(|i| {
-                if i > 0 {
-                    Some(phases[i - 1].0.as_str())
-                } else {
-                    None
-                }
-            });
-            let next_stem = pos.and_then(|i| phases.get(i + 1).map(|(s, _)| s.as_str()));
+            let (prev_stem, next_stem) = rdm_core::ops::phase::neighbours(&phases, &stem);
 
             // Implementation plans implementing this phase. Note that under
             // `--at <sha>` only the *body* is historical — the plan list
@@ -382,20 +370,15 @@ pub fn run(
                     print!("{out}");
                 }
                 OutputFormat::Json => {
-                    let j =
-                        json::phase_to_json(&stem, &doc, &roadmap, prev_stem, next_stem, revision)
-                            .with_plans(
-                                plans
-                                    .iter()
-                                    .map(|(s, d)| json::plan_ref_to_json(s, d))
-                                    .collect(),
-                            );
-                    let mut j = serde_json::to_value(j)?;
-                    if !no_body && at.is_none() {
-                        j["estimate_snapshot"] = serde_json::Value::String(
-                            rdm_core::ops::phase::phase_estimate_snapshot(&doc)?,
-                        );
-                    }
+                    let j = rdm_core::ops::phase::phase_detail_json(
+                        &stem,
+                        &doc,
+                        &roadmap,
+                        (prev_stem, next_stem),
+                        revision,
+                        no_body,
+                        &plans,
+                    )?;
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&j).context("failed to serialize phase")?
@@ -685,23 +668,4 @@ pub fn run(
         }
     }
     Ok(())
-}
-
-/// Resolves a phase number (or passes a stem through) against an archived
-/// roadmap's phases.
-fn archived_phase_stem(
-    store: &AppStore,
-    project: &str,
-    roadmap: &str,
-    identifier: &str,
-) -> rdm_core::error::Result<String> {
-    let phases = rdm_core::ops::roadmap::list_archived_phases(store, project, roadmap)?;
-    let Ok(num) = identifier.parse::<u32>() else {
-        return Ok(identifier.to_string());
-    };
-    phases
-        .into_iter()
-        .find(|(_, doc)| doc.frontmatter.phase == num)
-        .map(|(stem, _)| stem)
-        .ok_or_else(|| rdm_core::error::Error::PhaseNotFound(identifier.to_string()))
 }

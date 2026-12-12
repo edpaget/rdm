@@ -920,6 +920,134 @@ pub fn resolve_phase_stem(
         .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
 }
 
+/// Resolves a phase identifier as [`resolve_phase_stem`] does, and when the
+/// roadmap is not an active one, against the archived roadmap's phases: a
+/// number names the archived phase of that number, anything else passes
+/// through as a stem.
+///
+/// # Errors
+///
+/// As [`resolve_phase_stem`]; for an archived roadmap, as
+/// [`crate::ops::roadmap::list_archived_phases`], or
+/// [`Error::PhaseNotFound`] for a number no archived phase has.
+pub fn resolve_phase_stem_or_archived(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    identifier: &str,
+) -> Result<String> {
+    match resolve_phase_stem(store, project, roadmap, identifier) {
+        Err(Error::RoadmapNotFound(_)) => {
+            let phases = crate::ops::roadmap::list_archived_phases(store, project, roadmap)?;
+            let Ok(num) = identifier.parse::<u32>() else {
+                return Ok(identifier.to_string());
+            };
+            phases
+                .into_iter()
+                .find(|(_, doc)| doc.frontmatter.phase == num)
+                .map(|(stem, _)| stem)
+                .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
+        }
+        other => other,
+    }
+}
+
+/// The stems before and after `stem` in `phases` (in roadmap order).
+#[must_use]
+pub fn neighbours<'a>(
+    phases: &'a [(String, Document<Phase>)],
+    stem: &str,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let pos = phases.iter().position(|(s, _)| s == stem);
+    let prev = pos.and_then(|i| {
+        if i > 0 {
+            Some(phases[i - 1].0.as_str())
+        } else {
+            None
+        }
+    });
+    let next = pos.and_then(|i| phases.get(i + 1).map(|(s, _)| s.as_str()));
+    (prev, next)
+}
+
+/// The JSON `rdm phase show --format json` prints: the phase with its
+/// neighbours and the plans implementing it, and — for the current phase
+/// with its body — its `estimate_snapshot`.
+///
+/// # Errors
+///
+/// As [`phase_estimate_snapshot`], or a serialisation error as
+/// [`Error::Io`].
+#[allow(clippy::too_many_arguments)]
+pub fn phase_detail_json(
+    stem: &str,
+    doc: &Document<Phase>,
+    roadmap: &str,
+    neighbours: (Option<&str>, Option<&str>),
+    at: Option<&str>,
+    no_body: bool,
+    plans: &[(String, Document<crate::model::Plan>)],
+) -> Result<serde_json::Value> {
+    let (prev, next) = neighbours;
+    let j = crate::json::phase_to_json(stem, doc, roadmap, prev, next, at).with_plans(
+        plans
+            .iter()
+            .map(|(s, d)| crate::json::plan_ref_to_json(s, d))
+            .collect(),
+    );
+    let mut j = serde_json::to_value(j).map_err(|e| Error::Io(std::io::Error::other(e)))?;
+    if !no_body && at.is_none() {
+        j["estimate_snapshot"] = serde_json::Value::String(phase_estimate_snapshot(doc)?);
+    }
+    Ok(j)
+}
+
+/// What `rdm phase show --format json` prints for phase `identifier` (a
+/// stem or number) of `roadmap`: [`phase_detail_json`] over the phase now
+/// or, with `at`, its body as it was at revision `at`, its body emptied
+/// under `no_body`; its neighbours and plans are always as they are now.
+///
+/// # Errors
+///
+/// As [`resolve_phase_stem`], [`crate::io::load_phase`] /
+/// [`crate::io::load_phase_at`], [`list_phases`],
+/// [`crate::ops::plan::plans_implementing`] and [`phase_detail_json`].
+pub fn phase_view(
+    store: &impl crate::store::VersionedStore,
+    project: &str,
+    roadmap: &str,
+    identifier: &str,
+    at: Option<&str>,
+    no_body: bool,
+) -> Result<serde_json::Value> {
+    let stem = resolve_phase_stem(store, project, roadmap, identifier)?;
+    let mut doc = match at {
+        Some(sha) => crate::io::load_phase_at(store, project, roadmap, &stem, sha)?,
+        None => crate::io::load_phase(store, project, roadmap, &stem)?,
+    };
+    if no_body {
+        doc.body = String::new();
+    }
+    let phases = list_phases(store, project, roadmap)?;
+    let plans = crate::ops::plan::plans_implementing(
+        store,
+        project,
+        &crate::item_ref::ItemRef::Phase {
+            roadmap: roadmap.to_string(),
+            stem: stem.clone(),
+        },
+    )?;
+    phase_detail_json(
+        &stem,
+        &doc,
+        roadmap,
+        neighbours(&phases, &stem),
+        at,
+        no_body,
+        &plans,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -275,6 +275,42 @@ pub fn read_parity(cli: &[&str], op: &str, input: Value, opts: &Opts) {
     );
 }
 
+/// Runs the command and the operation against one copy each and asserts
+/// both refuse: the command exits nonzero, the operation fails, and
+/// neither stages anything. (Error text is not held to parity.)
+pub fn refusal_parity(cli: &[&str], op: &str, input: Value, opts: &Opts) {
+    let (a, b) = (fresh(), fresh());
+    let cli = owned(cli);
+    let out = a.run(&cli, opts);
+    assert!(
+        !out.status.success(),
+        "`rdm {}` succeeded; the row expects a refusal",
+        cli.join(" ")
+    );
+    let mut args = vec![
+        "op".to_string(),
+        "call".to_string(),
+        op.to_string(),
+        "--input".to_string(),
+        input.to_string(),
+    ];
+    for (key, value) in &opts.context {
+        args.extend(["--context".to_string(), format!("{key}={value}")]);
+    }
+    let out = b.run(&args, opts);
+    assert!(
+        !out.status.success(),
+        "`{op}` {input} succeeded where `rdm {}` refused",
+        cli.join(" ")
+    );
+    assert!(
+        a.staged().is_empty(),
+        "`rdm {}` staged changes",
+        cli.join(" ")
+    );
+    assert!(b.staged().is_empty(), "`{op}` staged changes");
+}
+
 /// Runs the command in one copy and the operation in another, and asserts
 /// both staged the same changes and, under `compare.output`, printed the
 /// same JSON, after redaction. Returns the two copies for further checks.
@@ -360,6 +396,24 @@ macro_rules! read_rows {
                 let mut opts = $crate::harness::Opts::default();
                 $(opts = $opts;)?
                 $crate::harness::read_parity(&args, $op, serde_json::json!($input), &opts);
+            }
+        )*
+    };
+}
+
+/// Refusal rows: `name: [command args…] => "op" {input}`, each its own
+/// test asserting both sides refuse and stage nothing.
+macro_rules! refusal_rows {
+    ($($name:ident: [$($arg:expr),* $(,)?] => $op:literal $input:tt $(; $opts:expr)?),* $(,)?) => {
+        $(
+            #[test]
+            fn $name() {
+                let args: Vec<String> = vec![$($arg.to_string()),*];
+                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                #[allow(unused_mut, unused_assignments)]
+                let mut opts = $crate::harness::Opts::default();
+                $(opts = $opts;)?
+                $crate::harness::refusal_parity(&args, $op, serde_json::json!($input), &opts);
             }
         )*
     };

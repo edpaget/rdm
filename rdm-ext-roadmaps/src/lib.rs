@@ -1,0 +1,810 @@
+#![warn(missing_docs)]
+//! rdm-ext-roadmaps: rdm's built-in `roadmaps` extension.
+//!
+//! It offers the roadmap and phase commands as host operations, wrapping
+//! the same `rdm_core` functions the commands call:
+//!
+//! - `roadmap.create`, `roadmap.show`, `roadmap.update`, `roadmap.list`,
+//!   `roadmap.depend`, `roadmap.undepend`, `roadmap.delete`,
+//!   `roadmap.split`, `roadmap.archive`, `roadmap.unarchive` (`rdm roadmap
+//!   …`) and `roadmap.overview` (`rdm list`);
+//! - `phase.create`, `phase.list`, `phase.show`, `phase.history`,
+//!   `phase.remove` (`rdm phase …`) and `phase.next` (`rdm next`);
+//! - `tree.show` (`rdm tree`).
+//!
+//! A command that prints JSON has an operation returning that JSON; a
+//! command that prints only a line of text has one returning what it wrote
+//! — the roadmap, or `{deleted}`, `{archived}`, `{unarchived}`, `{removed}`
+//! naming the document. Every read and write goes through a [`HostStore`].
+//!
+//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! and on no other extension crate. The `rdm` binary compiles it in behind
+//! its default `ext-roadmaps` cargo feature.
+
+use rdm_core::json;
+use rdm_core::model::{Difficulty, ModelTier, Priority, RoadmapSort};
+use rdm_core::ops::phase::{CreatePhase, PhaseFilter};
+use rdm_core::ops::roadmap::{CreateRoadmap, RoadmapQuery};
+use rdm_core::ops::{
+    BodyUpdate, DifficultyUpdate, ModelTierUpdate, PriorityUpdate, TagsUpdate, TitleUpdate,
+};
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{
+    array_of, boolean, enum_of, integer, object, object_with, project, slug, string, strings,
+};
+use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The built-in `roadmaps` extension.
+#[derive(Debug, Default)]
+pub struct RoadmapsExtension;
+
+impl RoadmapsExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "roadmaps";
+
+    /// The extension.
+    #[must_use]
+    pub fn new() -> RoadmapsExtension {
+        RoadmapsExtension
+    }
+}
+
+const KIT: Kit = Kit::new(RoadmapsExtension::NAME);
+
+const PRIORITIES: &[&str] = &["low", "medium", "high", "critical"];
+const DIFFICULTIES: &[&str] = &["trivial", "easy", "moderate", "hard"];
+const TIERS: &[&str] = &["small", "medium", "large", "frontier"];
+const SORTS: &[&str] = &["alphabetical", "priority"];
+
+/// The keys every roadmap (`roadmap show --format json`) carries.
+fn roadmap_schema() -> Value {
+    object_with(&["kind", "slug", "ref", "project", "title", "phases"])
+}
+
+/// The keys every roadmap summary (`roadmap list --format json`) carries.
+fn summary_schema() -> Value {
+    object_with(&["slug", "ref", "title", "done_phases", "total_phases"])
+}
+
+/// The keys every phase (`phase show --format json`) carries.
+fn phase_schema() -> Value {
+    object_with(&["kind", "stem", "ref", "roadmap", "title", "status"])
+}
+
+/// The keys every phase summary (`phase list --format json`) carries.
+fn phase_summary_schema() -> Value {
+    object_with(&["stem", "ref", "number", "title", "status"])
+}
+
+struct Op {
+    name: &'static str,
+    summary: &'static str,
+    required: &'static [&'static str],
+    properties: Value,
+    output: Value,
+    mutates: bool,
+    hints: AdapterHints,
+}
+
+fn spec(op: Op) -> OperationSpec {
+    OperationSpec {
+        name: op.name.to_string(),
+        summary: op.summary.to_string(),
+        input: object(op.required, op.properties),
+        output: op.output,
+        mutates: op.mutates,
+        hints: op.hints,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn operations() -> Vec<OperationSpec> {
+    let h = |positional: &[&str]| rdm_extkit::hints(positional, None);
+    let removed = || object_with(&["removed"]);
+    [
+        Op {
+            name: "roadmap.create",
+            summary: "Create a roadmap",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project(), "slug": slug(), "title": string(),
+                "priority": enum_of(PRIORITIES), "tags": strings(), "body": string()
+            }),
+            output: roadmap_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&["slug"], Some("body")),
+        },
+        Op {
+            name: "roadmap.show",
+            summary: "Show a roadmap with its phases",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project(), "slug": slug(), "no_body": boolean(), "at": slug()
+            }),
+            output: roadmap_schema(),
+            mutates: false,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.update",
+            summary: "Update a roadmap's title, priority, tags or body",
+            required: &["project", "slug"],
+            properties: json!({
+                "project": project(), "slug": slug(), "title": string(),
+                "priority": enum_of(PRIORITIES), "clear_priority": boolean(),
+                "tags": strings(), "add_tag": strings(), "remove_tag": strings(),
+                "body": string(), "clear_body": boolean()
+            }),
+            output: roadmap_schema(),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.list",
+            summary: "List roadmaps with their phases",
+            required: &["project"],
+            properties: json!({
+                "project": project(), "archived": boolean(), "sort": enum_of(SORTS),
+                "priority": enum_of(PRIORITIES), "tag": strings()
+            }),
+            output: array_of(summary_schema()),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
+            name: "roadmap.overview",
+            summary: "List the roadmaps of a project, or of every project",
+            required: &[],
+            properties: json!({ "project": project(), "all": boolean(), "tag": strings() }),
+            output: array_of(summary_schema()),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
+            name: "roadmap.depend",
+            summary: "Make a roadmap depend on another",
+            required: &["project", "slug", "on"],
+            properties: json!({ "project": project(), "slug": slug(), "on": slug() }),
+            output: roadmap_schema(),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.undepend",
+            summary: "Remove a roadmap's dependency on another",
+            required: &["project", "slug", "on"],
+            properties: json!({ "project": project(), "slug": slug(), "on": slug() }),
+            output: roadmap_schema(),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.delete",
+            summary: "Delete a roadmap and its phases; irreversible, so `force` must be set",
+            required: &["project", "slug"],
+            properties: json!({ "project": project(), "slug": slug(), "force": boolean() }),
+            output: object_with(&["deleted"]),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.split",
+            summary: "Move phases of a roadmap into a new roadmap",
+            required: &["project", "slug", "phases", "into", "title"],
+            properties: json!({
+                "project": project(), "slug": slug(),
+                "phases": { "type": "array", "items": slug(), "minItems": 1 },
+                "into": slug(), "title": string(), "depends_on": boolean()
+            }),
+            output: roadmap_schema(),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.archive",
+            summary: "Archive a roadmap",
+            required: &["project", "slug"],
+            properties: json!({ "project": project(), "slug": slug(), "force": boolean() }),
+            output: object_with(&["archived"]),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.unarchive",
+            summary: "Restore an archived roadmap",
+            required: &["project", "slug"],
+            properties: json!({ "project": project(), "slug": slug() }),
+            output: object_with(&["unarchived"]),
+            mutates: true,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "phase.create",
+            summary: "Create a phase in a roadmap",
+            required: &["project", "roadmap", "slug"],
+            properties: json!({
+                "project": project(), "roadmap": slug(), "slug": slug(), "title": string(),
+                "number": integer(1), "tags": strings(),
+                "difficulty": enum_of(DIFFICULTIES), "model": enum_of(TIERS), "body": string()
+            }),
+            output: phase_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&["slug"], Some("body")),
+        },
+        Op {
+            name: "phase.list",
+            summary: "List a roadmap's phases",
+            required: &["project", "roadmap"],
+            properties: json!({ "project": project(), "roadmap": slug(), "active": boolean() }),
+            output: array_of(phase_summary_schema()),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
+            name: "phase.show",
+            summary: "Show a phase, with its neighbours and the plans implementing it",
+            required: &["project", "roadmap", "stem"],
+            properties: json!({
+                "project": project(), "roadmap": slug(), "stem": slug(),
+                "no_body": boolean(), "at": slug()
+            }),
+            output: phase_schema(),
+            mutates: false,
+            hints: h(&["stem"]),
+        },
+        Op {
+            name: "phase.history",
+            summary: "List every committed revision of a phase, oldest first",
+            required: &["project", "roadmap", "stem"],
+            properties: json!({ "project": project(), "roadmap": slug(), "stem": slug() }),
+            output: array_of(object_with(&["sha", "committed_at", "summary", "state"])),
+            mutates: false,
+            hints: h(&["stem"]),
+        },
+        Op {
+            name: "phase.remove",
+            summary: "Remove a phase from a roadmap",
+            required: &["project", "roadmap", "stem"],
+            properties: json!({ "project": project(), "roadmap": slug(), "stem": slug() }),
+            output: removed(),
+            mutates: true,
+            hints: h(&["stem"]),
+        },
+        Op {
+            name: "phase.next",
+            summary: "The next actionable phase of a roadmap",
+            required: &["project", "roadmap"],
+            properties: json!({ "project": project(), "roadmap": slug() }),
+            output: json!({ "type": "object" }),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
+            name: "tree.show",
+            summary: "A project's roadmaps, phases and tasks as a tree",
+            required: &["project"],
+            properties: json!({ "project": project(), "active": boolean() }),
+            output: json!({ "type": "object" }),
+            mutates: false,
+            hints: h(&[]),
+        },
+    ]
+    .into_iter()
+    .map(spec)
+    .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoadmapCreateInput {
+    project: String,
+    slug: String,
+    title: Option<String>,
+    priority: Option<String>,
+    tags: Option<Vec<String>>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShowInput {
+    project: String,
+    slug: String,
+    #[serde(default)]
+    no_body: bool,
+    at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoadmapUpdateInput {
+    project: String,
+    slug: String,
+    title: Option<String>,
+    priority: Option<String>,
+    #[serde(default)]
+    clear_priority: bool,
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    add_tag: Vec<String>,
+    #[serde(default)]
+    remove_tag: Vec<String>,
+    body: Option<String>,
+    #[serde(default)]
+    clear_body: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoadmapListInput {
+    project: String,
+    #[serde(default)]
+    archived: bool,
+    sort: Option<String>,
+    priority: Option<String>,
+    #[serde(default)]
+    tag: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OverviewInput {
+    project: Option<String>,
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    tag: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DependInput {
+    project: String,
+    slug: String,
+    on: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForceInput {
+    project: String,
+    slug: String,
+    #[serde(default)]
+    force: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SlugInput {
+    project: String,
+    slug: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SplitInput {
+    project: String,
+    slug: String,
+    phases: Vec<String>,
+    into: String,
+    title: String,
+    #[serde(default)]
+    depends_on: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseCreateInput {
+    project: String,
+    roadmap: String,
+    slug: String,
+    title: Option<String>,
+    number: Option<u32>,
+    tags: Option<Vec<String>>,
+    difficulty: Option<String>,
+    model: Option<String>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseListInput {
+    project: String,
+    roadmap: String,
+    #[serde(default)]
+    active: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseShowInput {
+    project: String,
+    roadmap: String,
+    stem: String,
+    #[serde(default)]
+    no_body: bool,
+    at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseInput {
+    project: String,
+    roadmap: String,
+    stem: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoadmapInput {
+    project: String,
+    roadmap: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TreeInput {
+    project: String,
+    #[serde(default)]
+    active: bool,
+}
+
+fn core(err: rdm_core::error::Error) -> ExtensionError {
+    KIT.core(err)
+}
+
+/// Roadmap `slug` as `roadmap show` prints it.
+fn roadmap_now(store: &HostStore<'_>, project: &str, slug: &str) -> Result<Value, ExtensionError> {
+    KIT.output(
+        rdm_core::ops::roadmap::roadmap_view(store, project, slug, None, false).map_err(core)?,
+    )
+}
+
+/// The roadmaps `query` selects in `project`, as `roadmap list` prints them.
+fn summaries(
+    store: &HostStore<'_>,
+    project: &str,
+    query: &RoadmapQuery,
+) -> Result<Vec<json::RoadmapSummaryJson>, ExtensionError> {
+    let entries = rdm_core::ops::roadmap::roadmaps_with_phases(store, project, query)
+        .map_err(|failure| core(*failure.error))?;
+    Ok(entries
+        .iter()
+        .map(|(doc, phases)| json::roadmap_summary_to_json(doc, phases))
+        .collect())
+}
+
+impl Extension for RoadmapsExtension {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        let mut store = HostStore::new(host);
+        match op {
+            "roadmap.create" => {
+                let RoadmapCreateInput {
+                    project,
+                    slug,
+                    title,
+                    priority,
+                    tags,
+                    body,
+                } = KIT.input(raw)?;
+                let priority = KIT.parse::<Priority>(priority)?;
+                let title = title.as_deref().unwrap_or(&slug);
+                let doc = rdm_core::ops::roadmap::create_roadmap(
+                    &mut store,
+                    CreateRoadmap {
+                        project: &project,
+                        slug: &slug,
+                        title,
+                        body: body.as_deref(),
+                        priority,
+                        tags,
+                    },
+                )
+                .map_err(core)?;
+                KIT.output(json::roadmap_to_json(&doc, &[], None))
+            }
+            "roadmap.show" => {
+                let ShowInput {
+                    project,
+                    slug,
+                    no_body,
+                    at,
+                } = KIT.input(raw)?;
+                KIT.output(
+                    rdm_core::ops::roadmap::roadmap_view(
+                        &store,
+                        &project,
+                        &slug,
+                        at.as_deref(),
+                        no_body,
+                    )
+                    .map_err(core)?,
+                )
+            }
+            "roadmap.update" => {
+                let RoadmapUpdateInput {
+                    project,
+                    slug,
+                    title,
+                    priority,
+                    clear_priority,
+                    tags,
+                    add_tag,
+                    remove_tag,
+                    body,
+                    clear_body,
+                } = KIT.input(raw)?;
+                if tags.is_some() && (!add_tag.is_empty() || !remove_tag.is_empty()) {
+                    return Err(KIT.invalid_input(
+                        "tags replaces the whole list; it cannot be combined with add_tag or \
+                         remove_tag",
+                    ));
+                }
+                let title = TitleUpdate::from_args(title);
+                let body = BodyUpdate::from_args(body, clear_body).map_err(core)?;
+                let priority =
+                    PriorityUpdate::from_args(KIT.parse::<Priority>(priority)?, clear_priority)
+                        .map_err(core)?;
+                let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag).map_err(core)?;
+                rdm_core::ops::roadmap::update_roadmap(
+                    &mut store, &project, &slug, body, priority, tags, title,
+                )
+                .map_err(core)?;
+                roadmap_now(&store, &project, &slug)
+            }
+            "roadmap.list" => {
+                let RoadmapListInput {
+                    project,
+                    archived,
+                    sort,
+                    priority,
+                    tag,
+                } = KIT.input(raw)?;
+                if archived && (sort.is_some() || priority.is_some()) {
+                    return Err(
+                        KIT.invalid_input("sort and priority are not supported with archived")
+                    );
+                }
+                let query = RoadmapQuery {
+                    archived,
+                    sort: KIT.parse::<RoadmapSort>(sort)?,
+                    priority: KIT.parse::<Priority>(priority)?,
+                    tags: tag,
+                };
+                KIT.output(summaries(&store, &project, &query)?)
+            }
+            "roadmap.overview" => {
+                let OverviewInput { project, all, tag } = KIT.input(raw)?;
+                let projects = if all {
+                    rdm_core::ops::project::list_projects(&store).map_err(core)?
+                } else {
+                    vec![project.ok_or_else(|| {
+                        KIT.invalid_input("pass project, or all to list every project")
+                    })?]
+                };
+                let query = RoadmapQuery {
+                    tags: tag,
+                    ..RoadmapQuery::default()
+                };
+                let mut out = Vec::new();
+                for project in &projects {
+                    out.extend(summaries(&store, project, &query)?);
+                }
+                KIT.output(out)
+            }
+            "roadmap.depend" | "roadmap.undepend" => {
+                let DependInput { project, slug, on } = KIT.input(raw)?;
+                if op == "roadmap.depend" {
+                    rdm_core::ops::roadmap::add_dependency(&mut store, &project, &slug, &on)
+                } else {
+                    rdm_core::ops::roadmap::remove_dependency(&mut store, &project, &slug, &on)
+                }
+                .map_err(core)?;
+                roadmap_now(&store, &project, &slug)
+            }
+            "roadmap.delete" => {
+                let ForceInput {
+                    project,
+                    slug,
+                    force,
+                } = KIT.input(raw)?;
+                if !force {
+                    return Err(KIT.invalid_input(format!(
+                        "deleting a roadmap is irreversible — pass force to confirm deletion of \
+                         '{slug}'"
+                    )));
+                }
+                rdm_core::ops::roadmap::delete_roadmap(&mut store, &project, &slug)
+                    .map_err(core)?;
+                Ok(json!({ "deleted": format!("roadmap/{slug}") }))
+            }
+            "roadmap.split" => {
+                let SplitInput {
+                    project,
+                    slug,
+                    phases,
+                    into,
+                    title,
+                    depends_on,
+                } = KIT.input(raw)?;
+                let stems = phases
+                    .iter()
+                    .map(|p| rdm_core::ops::phase::resolve_phase_stem(&store, &project, &slug, p))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(core)?;
+                let dep = depends_on.then_some(slug.as_str());
+                rdm_core::ops::roadmap::split_roadmap(
+                    &mut store, &project, &slug, &into, &title, &stems, dep,
+                )
+                .map_err(core)?;
+                roadmap_now(&store, &project, &into)
+            }
+            "roadmap.archive" => {
+                let ForceInput {
+                    project,
+                    slug,
+                    force,
+                } = KIT.input(raw)?;
+                rdm_core::ops::roadmap::archive_roadmap(&mut store, &project, &slug, force)
+                    .map_err(core)?;
+                Ok(json!({ "archived": format!("roadmap/{slug}") }))
+            }
+            "roadmap.unarchive" => {
+                let SlugInput { project, slug } = KIT.input(raw)?;
+                rdm_core::ops::roadmap::unarchive_roadmap(&mut store, &project, &slug)
+                    .map_err(core)?;
+                Ok(json!({ "unarchived": format!("roadmap/{slug}") }))
+            }
+            "phase.create" => {
+                let PhaseCreateInput {
+                    project,
+                    roadmap,
+                    slug,
+                    title,
+                    number,
+                    tags,
+                    difficulty,
+                    model,
+                    body,
+                } = KIT.input(raw)?;
+                let title = title.as_deref().unwrap_or(&slug);
+                let difficulty =
+                    DifficultyUpdate::from_args(KIT.parse::<Difficulty>(difficulty)?, false)
+                        .map_err(core)?;
+                let model = ModelTierUpdate::from_args(KIT.parse::<ModelTier>(model)?, false)
+                    .map_err(core)?;
+                let doc = rdm_core::ops::phase::create_phase(
+                    &mut store,
+                    CreatePhase {
+                        project: &project,
+                        roadmap: &roadmap,
+                        slug: &slug,
+                        title,
+                        number,
+                        body: body.as_deref(),
+                        tags,
+                        difficulty,
+                        model,
+                    },
+                )
+                .map_err(core)?;
+                let stem = doc.frontmatter.stem(&slug);
+                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+            }
+            "phase.list" => {
+                let PhaseListInput {
+                    project,
+                    roadmap,
+                    active,
+                } = KIT.input(raw)?;
+                let phases = rdm_core::ops::phase::filter_phases(
+                    rdm_core::ops::phase::list_phases(&store, &project, &roadmap).map_err(core)?,
+                    &PhaseFilter { active },
+                );
+                KIT.output(
+                    phases
+                        .iter()
+                        .map(|(stem, doc)| json::phase_summary_to_json(&roadmap, stem, doc))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            "phase.show" => {
+                let PhaseShowInput {
+                    project,
+                    roadmap,
+                    stem,
+                    no_body,
+                    at,
+                } = KIT.input(raw)?;
+                rdm_core::ops::phase::phase_view(
+                    &store,
+                    &project,
+                    &roadmap,
+                    &stem,
+                    at.as_deref(),
+                    no_body,
+                )
+                .map_err(core)
+            }
+            "phase.history" => {
+                let PhaseInput {
+                    project,
+                    roadmap,
+                    stem,
+                } = KIT.input(raw)?;
+                let stem = rdm_core::ops::phase::resolve_phase_stem_or_archived(
+                    &store, &project, &roadmap, &stem,
+                )
+                .map_err(core)?;
+                let history =
+                    rdm_core::ops::history::phase_history(&store, &project, &roadmap, &stem)
+                        .map_err(core)?;
+                KIT.output(
+                    history
+                        .iter()
+                        .map(json::history_entry_to_json)
+                        .collect::<Vec<_>>(),
+                )
+            }
+            "phase.remove" => {
+                let PhaseInput {
+                    project,
+                    roadmap,
+                    stem,
+                } = KIT.input(raw)?;
+                let stem =
+                    rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                        .map_err(core)?;
+                rdm_core::ops::phase::remove_phase(&mut store, &project, &roadmap, &stem)
+                    .map_err(core)?;
+                Ok(json!({ "removed": format!("phase/{roadmap}/{stem}") }))
+            }
+            "phase.next" => {
+                let RoadmapInput { project, roadmap } = KIT.input(raw)?;
+                KIT.output(
+                    rdm_core::ops::next::next_actionable(&store, &project, &roadmap)
+                        .map_err(core)?,
+                )
+            }
+            "tree.show" => {
+                let TreeInput { project, active } = KIT.input(raw)?;
+                KIT.output(
+                    rdm_core::tree::build_tree(
+                        &store,
+                        &project,
+                        &rdm_core::tree::TreeFilter { active },
+                    )
+                    .map_err(core)?,
+                )
+            }
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_registers() {
+        let kinds = rdm_core::builtin_kinds::builtin();
+        let host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(RoadmapsExtension::new()))
+            .build();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        for op in operations() {
+            assert_eq!(
+                host.operation(&op.name).map(|(ext, _)| ext),
+                Some("roadmaps")
+            );
+        }
+    }
+}

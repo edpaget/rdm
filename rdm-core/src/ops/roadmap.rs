@@ -835,6 +835,105 @@ fn has_cycle(adj: &std::collections::HashMap<&str, Vec<&str>>, start: &str) -> b
     false
 }
 
+/// Which roadmaps [`roadmaps_with_phases`] lists, as `rdm roadmap list` and
+/// `rdm list` select them.
+#[derive(Debug, Clone, Default)]
+pub struct RoadmapQuery {
+    /// List the archived roadmaps rather than the active ones. `sort` and
+    /// `priority` do not apply to archived roadmaps.
+    pub archived: bool,
+    /// The order of active roadmaps.
+    pub sort: Option<RoadmapSort>,
+    /// Keep only active roadmaps of this priority.
+    pub priority: Option<Priority>,
+    /// Keep only roadmaps carrying every one of these tags.
+    pub tags: Vec<String>,
+}
+
+/// Why [`roadmaps_with_phases`] failed: the core error, and the step it
+/// failed at, so a caller can say which roadmap it was listing.
+#[derive(Debug)]
+pub struct ListWithPhasesError {
+    /// Whether the archived roadmaps were being listed.
+    pub archived: bool,
+    /// The roadmap whose phases failed to list; `None` when listing the
+    /// roadmaps themselves failed.
+    pub roadmap: Option<String>,
+    /// The error.
+    pub error: Box<Error>,
+}
+
+/// Every roadmap `query` selects in `project`, each with its phases, in
+/// list order: what `rdm roadmap list` and `rdm list` print.
+///
+/// # Errors
+///
+/// A [`ListWithPhasesError`] carrying the error of
+/// [`list_roadmaps`]/[`list_archived_roadmaps`] (no `roadmap`), or of
+/// [`crate::ops::phase::list_phases`]/[`list_archived_phases`] for the named
+/// roadmap.
+pub fn roadmaps_with_phases(
+    store: &impl Store,
+    project: &str,
+    query: &RoadmapQuery,
+) -> std::result::Result<Vec<crate::display::RoadmapWithPhases>, ListWithPhasesError> {
+    let fail = |roadmap: Option<&str>, error: Error| ListWithPhasesError {
+        archived: query.archived,
+        roadmap: roadmap.map(str::to_string),
+        error: Box::new(error),
+    };
+    let roadmaps = if query.archived {
+        list_archived_roadmaps(store, project)
+    } else {
+        list_roadmaps(store, project, query.sort, query.priority)
+    }
+    .map_err(|e| fail(None, e))?;
+    let roadmaps = filter_roadmaps(
+        roadmaps,
+        &RoadmapFilter {
+            tags: query.tags.clone(),
+        },
+    );
+    let mut entries = Vec::new();
+    for roadmap_doc in roadmaps {
+        let slug = roadmap_doc.frontmatter.roadmap.clone();
+        let phases = if query.archived {
+            list_archived_phases(store, project, &slug)
+        } else {
+            crate::ops::phase::list_phases(store, project, &slug)
+        }
+        .map_err(|e| fail(Some(&slug), e))?;
+        entries.push((roadmap_doc, phases));
+    }
+    Ok(entries)
+}
+
+/// What `rdm roadmap show --format json` prints for roadmap `slug`: the
+/// roadmap now or, with `at`, its body as it was at revision `at`, its body
+/// emptied under `no_body`, with its phases as they are now.
+///
+/// # Errors
+///
+/// As [`crate::io::load_roadmap`]/[`crate::io::load_roadmap_at`] and
+/// [`crate::ops::phase::list_phases`].
+pub fn roadmap_view(
+    store: &impl crate::store::VersionedStore,
+    project: &str,
+    slug: &str,
+    at: Option<&str>,
+    no_body: bool,
+) -> Result<crate::json::RoadmapJson> {
+    let mut doc = match at {
+        Some(sha) => crate::io::load_roadmap_at(store, project, slug, sha)?,
+        None => crate::io::load_roadmap(store, project, slug)?,
+    };
+    let phases = crate::ops::phase::list_phases(store, project, slug)?;
+    if no_body {
+        doc.body = String::new();
+    }
+    Ok(crate::json::roadmap_to_json(&doc, &phases, at))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

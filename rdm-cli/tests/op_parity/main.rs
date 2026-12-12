@@ -41,6 +41,7 @@ mod harness;
 mod links;
 mod plans;
 mod projects;
+mod roadmaps;
 mod runs;
 mod search;
 mod tasks;
