@@ -394,6 +394,37 @@ mod resolve_body_tests {
     }
 }
 
+#[cfg(test)]
+mod make_store_tests {
+    use super::*;
+    use rdm_core::kernel::error::Error;
+    use rdm_core::store::{RelPath, Store};
+
+    /// The store `make_store` opens (git-backed by default, `FsStore` under
+    /// `--no-default-features`) names a stale task by kind and slug, not by
+    /// its raw path — whichever arm this build compiled.
+    #[test]
+    fn make_store_names_a_stale_task_by_kind_and_slug() {
+        let dir = tempfile::TempDir::new().unwrap();
+        drop(make_init_store(dir.path()).unwrap());
+        let mut store = make_store(dir.path()).unwrap();
+
+        let path = "projects/demo/tasks/fix-bug.md";
+        let rel = RelPath::new(path).unwrap();
+        let abs = dir.path().join(path);
+        std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+        std::fs::write(&abs, "before").unwrap();
+        assert_eq!(store.read(&rel).unwrap(), "before");
+        store.write(&rel, "mine".to_string()).unwrap();
+        std::fs::write(&abs, "theirs").unwrap();
+
+        match store.commit().unwrap_err() {
+            Error::StaleWrite { item, .. } => assert_eq!(item, "task/fix-bug"),
+            other => panic!("expected StaleWrite, got {other:?}"),
+        }
+    }
+}
+
 #[cfg(all(test, feature = "git"))]
 mod resolve_review_body_tests {
     use super::*;

@@ -3022,6 +3022,35 @@ mod tests {
         GitStore::new(dir.path()).unwrap()
     }
 
+    /// Reads `path` through `store`, stages an edit, lets another session
+    /// rewrite it on disk, and returns the `item` the refused flush names.
+    fn stale_write_item(dir: &TempDir, store: &mut GitStore, path: &str) -> String {
+        let rel = RelPath::new(path).unwrap();
+        let abs = dir.path().join(path);
+        std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
+        std::fs::write(&abs, "before").unwrap();
+        assert_eq!(store.read(&rel).unwrap(), "before");
+        store.write(&rel, "mine".to_string()).unwrap();
+        std::fs::write(&abs, "theirs").unwrap();
+        match store.commit().unwrap_err() {
+            Error::StaleWrite { item, .. } => item,
+            other => panic!("expected StaleWrite, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn opened_and_initialized_stores_name_a_stale_task_by_kind_and_slug() {
+        let task = "projects/demo/tasks/fix-bug.md";
+
+        let dir = TempDir::new().unwrap();
+        let mut store = store_on_fresh_repo(&dir);
+        assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
+
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
+    }
+
     #[test]
     fn commit_journals_exactly_the_flushed_paths() {
         let dir = TempDir::new().unwrap();
