@@ -409,8 +409,8 @@ pub struct CheckpointOutput {
     pub passed: bool,
     /// Whether it has an [`EVALUATION_FILE`].
     pub evaluated: bool,
-    /// Whether it is strictly solved: evaluated with at least one test, and
-    /// every executed test of every group (`Regression` and `Error`
+    /// Whether it is strictly solved: evaluated with at least one test and no
+    /// infrastructure failure, and every executed test of every group (`Regression` and `Error`
     /// included) passed, whatever the pass policy. SCBench's
     /// `strict_pass_rate == 1`.
     pub strict_passed: bool,
@@ -471,10 +471,12 @@ struct TestGroup {
 
 impl EvaluationJson {
     /// Whether every executed test of every group passed, with at least one
-    /// executed.
+    /// executed and no infrastructure failure — the same infrastructure gate
+    /// [`CheckpointOutput::passed`] applies, so a strict solve is never a
+    /// policy failure.
     fn strict(&self) -> bool {
         let total: u64 = self.total_counts.values().sum();
-        total > 0 && self.pass_counts.values().sum::<u64>() == total
+        !self.infrastructure_failure && total > 0 && self.pass_counts.values().sum::<u64>() == total
     }
 
     fn regression(&self) -> Option<RegressionCounts> {
@@ -956,6 +958,19 @@ mod tests {
         assert!(!eval(&[("Core", 0)], &[("Core", 0)]).strict());
         // An Error group's failure fails it too (unlike all-non-error-cases).
         assert!(!eval(&[("Core", 2)], &[("Core", 2), ("Error", 1)]).strict());
+    }
+
+    #[test]
+    fn an_infrastructure_failure_is_never_strictly_solved() {
+        // Every counted test passed, but the run hit an infrastructure
+        // failure: no pass policy passes it, so neither does strict.
+        let eval = EvaluationJson {
+            pass_counts: counts(&[("Core", 4), ("Regression", 2)]),
+            total_counts: counts(&[("Core", 4), ("Regression", 2)]),
+            infrastructure_failure: true,
+            tests: BTreeMap::new(),
+        };
+        assert!(!eval.strict());
     }
 
     #[test]
