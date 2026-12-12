@@ -157,6 +157,77 @@ fn a_duplicate_operation_name_is_reported() {
 }
 
 #[test]
+fn an_operation_name_belongs_to_the_first_extension_given() {
+    let kinds = support::kinds();
+    // `zed` stands for a built-in, given before any executable; `aaa`
+    // sorts before it, so placement order alone would have let it win.
+    let squatter = ext("aaa").op("zed.run", false, |_, _| Ok(json!("aaa")));
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ScriptedExtension::new("zed")
+                .op("zed.run", false, |_, _| Ok(json!("zed")))
+                .boxed(),
+        )
+        .extension(squatter.boxed())
+        .build();
+    assert_eq!(
+        refused(&mut host, "aaa"),
+        RefusalReason::OperationConflict {
+            op: "zed.run".to_string(),
+            owner: "zed".to_string(),
+        }
+    );
+    assert_eq!(names(&host), ["kernel", "zed"]);
+    assert_eq!(host.operation("zed.run").map(|(ext, _)| ext), Some("zed"));
+    let mut store = MemoryStore::new();
+    let answer = host
+        .call(
+            Ports {
+                store: &mut store,
+                workspace: Default::default(),
+                context: support::context(),
+            },
+            "zed.run",
+            json!({}),
+        )
+        .unwrap();
+    assert_eq!(answer.output, json!("zed"));
+}
+
+#[test]
+fn an_extension_requiring_one_refused_for_an_operation_conflict_is_refused() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        // The owner is itself refused; its operation names stay claimed.
+        .extension(ext("zed").requires("absent", "^1").boxed())
+        .extension(
+            ext("aaa")
+                .op("zed.run", false, |_, _| Ok(json!(null)))
+                .boxed(),
+        )
+        .extension(ext("bbb").requires("aaa", "*").boxed())
+        .build();
+    assert!(matches!(
+        refused(&mut host, "zed"),
+        RefusalReason::MissingRequirement { .. }
+    ));
+    assert_eq!(
+        refused(&mut host, "aaa"),
+        RefusalReason::OperationConflict {
+            op: "zed.run".to_string(),
+            owner: "zed".to_string(),
+        }
+    );
+    assert_eq!(
+        refused(&mut host, "bbb"),
+        RefusalReason::RequirementRefused {
+            name: "aaa".to_string(),
+        }
+    );
+    assert_eq!(names(&host), ["kernel"]);
+}
+
+#[test]
 fn a_duplicate_extension_is_reported() {
     let kinds = support::kinds();
     let host = ExtensionHost::builder(&kinds)

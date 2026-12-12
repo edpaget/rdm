@@ -57,7 +57,7 @@ operations is callable (calling one is an unknown operation):
 | `RequirementRefused` | a required extension was itself refused (transitively) |
 | `Cycle` | its requirements form a cycle; every member is refused |
 | `DuplicateExtension` | an extension of the same name was given first, whether or not that one registered |
-| `OperationConflict` | one of its operation names is already registered |
+| `OperationConflict` | one of its operation names is declared by an extension given before it, whether or not that one registered — an operation name belongs to the first extension given that declares it, decided before requirements are resolved |
 | `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), or two subscriptions to one event (`DuplicateSubscription`) |
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
@@ -705,7 +705,10 @@ That is why only you can make one runnable:
 - **Registration order.** The `kernel` extension, then the built-ins this
   build compiled in, then the trusted executables in name order. A trusted
   executable named like a built-in is refused as `DuplicateExtension`
-  without being started, so a built-in always wins.
+  without being started, and one declaring an operation a built-in offers
+  is refused as `OperationConflict` (an operation name belongs to the first
+  extension given), so a built-in always wins — by extension name and by
+  operation name alike, whatever the executable is called.
 - **Manifest cache.** `rdm` keeps executable extensions' manifests in
   `$XDG_CACHE_HOME/rdm/extensions`, else `~/.cache/rdm/extensions` (no cache
   when neither is set). It is per machine, shared by every plan repo, never

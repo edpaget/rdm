@@ -79,12 +79,13 @@ pub enum RefusalReason {
     /// An extension of the same name was given first: only the first of a
     /// name is considered, whether or not it was itself registered.
     DuplicateExtension,
-    /// One of its operations has the name of an operation already
+    /// One of its operations has the name of an operation declared by an
+    /// extension given before it, whether or not that extension was itself
     /// registered.
     OperationConflict {
         /// The operation.
         op: String,
-        /// The extension that registered it first.
+        /// The extension given first that declares it.
         owner: String,
     },
     /// Its manifest is invalid.
@@ -152,7 +153,8 @@ impl fmt::Display for RefusalReason {
             }
             RefusalReason::OperationConflict { op, owner } => write!(
                 f,
-                "its operation `{op}` is already registered by extension `{owner}`"
+                "its operation `{op}` is already declared by extension `{owner}`, given before \
+                 it — an operation name belongs to the first extension that declares it"
             ),
             RefusalReason::InvalidManifest(err) => write!(f, "its manifest is invalid: {err}"),
             RefusalReason::InvalidSchema { op, error } => {
@@ -536,7 +538,14 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// (registered or not), it was given a name its manifest does not give
     /// ([`ExtensionHostBuilder::named_extension`]), a requirement is
     /// missing, out of range, refused or on a cycle with it, or one of its
-    /// operation names is taken; see [`ExtensionHost::refusals`].
+    /// operation names is declared by an extension given before it; see
+    /// [`ExtensionHost::refusals`].
+    ///
+    /// An operation name belongs to the first extension given that declares
+    /// it, decided before requirements are resolved and whether or not that
+    /// extension registers: the built-in `kernel` extension is given first,
+    /// so a built-in given before an executable always keeps its operations,
+    /// whatever either is called.
     #[must_use]
     pub fn build(self) -> ExtensionHost<'k> {
         let mut refusals = Vec::new();
@@ -549,6 +558,8 @@ impl<'k> ExtensionHostBuilder<'k> {
         // when it is itself refused, so a later copy is always refused.
         let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
         let mut refused: BTreeSet<String> = BTreeSet::new();
+        // Each operation name, with the extension that claimed it first.
+        let mut claimed: BTreeMap<String, String> = BTreeMap::new();
         let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
             refusals.push(Refusal {
                 extension: name,
@@ -604,6 +615,26 @@ impl<'k> ExtensionHostBuilder<'k> {
             }
             match check(&manifest, &host_api, self.kinds) {
                 Ok(schemas) => {
+                    // An operation name belongs to the first extension given
+                    // that declares it — so a built-in keeps its operations
+                    // whatever a later extension is called — whether or not
+                    // that owner goes on to register.
+                    if let Some((op, owner)) = manifest.operations.iter().find_map(|op| {
+                        claimed
+                            .get(&op.name)
+                            .map(|owner: &String| (op.name.clone(), owner.clone()))
+                    }) {
+                        refused.insert(name.clone());
+                        refuse(
+                            &mut refusals,
+                            name,
+                            RefusalReason::OperationConflict { op, owner },
+                        );
+                        continue;
+                    }
+                    for op in &manifest.operations {
+                        claimed.insert(op.name.clone(), name.clone());
+                    }
                     candidates.insert(
                         name,
                         Candidate {
@@ -661,23 +692,6 @@ impl<'k> ExtensionHostBuilder<'k> {
                     name,
                     RefusalReason::RequirementRefused {
                         name: required.clone(),
-                    },
-                );
-                continue;
-            }
-            if let Some(op) = candidate
-                .manifest
-                .operations
-                .iter()
-                .find(|op| host.ops.contains_key(&op.name))
-            {
-                let owner = host.manifests[host.ops[&op.name].extension].name.clone();
-                refuse(
-                    &mut refusals,
-                    name,
-                    RefusalReason::OperationConflict {
-                        op: op.name.clone(),
-                        owner,
                     },
                 );
                 continue;

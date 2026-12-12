@@ -62,6 +62,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **A trusted executable extension can no longer take over a built-in's operation.** An operation name now belongs to the first extension given that declares it — the kernel, then the built-ins, then trusted executables in name order — decided before requirements are resolved. Before, operations were claimed in registration order, so a trusted executable declaring, say, `task.list` whose name sorted before `tasks` took the operation and got the built-in refused. Now the executable is refused with `OperationConflict { op, owner }` (shown by `rdm op list` and `rdm ext doctor`), whether or not the owner itself registers, and an extension requiring it is refused as `RequirementRefused`. `rdm-host` library: `RefusalReason::OperationConflict`'s `owner` is the extension given first that declares the operation, and its message says so.
 - **A task, plan or phase whose slug ends in `.md` lists again.** `rdm task create x.md` stores the task as `tasks/x.md.md`, but listing trimmed every trailing `.md` off the file name and then looked for task `x`, so `rdm task list` — and every other command that reads the project's tasks — failed with `task not found: x`. Such a document now lists, and resolves, under its real slug `x.md`. The same held for a plan in `rdm plan list`, and for a phase (`rdm phase create x.md` stores `phase-<n>-x.md.md`) in `rdm phase list`, `rdm roadmap show` and `rdm phase show <number>` on its roadmap.
 
 ## [0.25.0] - 2026-12-10
