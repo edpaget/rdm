@@ -2313,6 +2313,95 @@ fn paired_token_difference_is_per_problem_with_a_problem_bootstrap() {
     assert!(md.contains("Per-stage tokens pair two arms"), "{md}");
 }
 
+/// Two rdm arms over one problem (`mvvault`), seed 1, two checkpoints each,
+/// every checkpoint traced and its inference record matching its trace:
+///
+/// - full-lane plans 1,000,000 input on checkpoint_1 and 500,000 on
+///   checkpoint_2: planning 1,500,000 over the problem;
+/// - lean-lane plans 400,000 on checkpoint_1 and reviews 300,000 on
+///   checkpoint_2: planning 400,000, code review 300,000.
+fn paired_stage_run(f: &Fixture) -> PathBuf {
+    let arms: [(&str, [(u64, bool); 2]); 2] = [
+        ("full-lane", [(1_000_000, true), (500_000, true)]),
+        ("lean-lane", [(400_000, true), (300_000, false)]),
+    ];
+    let units: Vec<UnitSpec> = arms
+        .iter()
+        .map(|&(arm, traces)| UnitSpec {
+            arm,
+            group: Some("rdm"),
+            image: "rdm",
+            seed: Some(1),
+            finished: true,
+            checkpoints: CHECKPOINTS[..2]
+                .iter()
+                .zip(traces)
+                .enumerate()
+                .map(|(k, (name, (input, _)))| {
+                    let mut cp = scbench_support::simple("mvvault", name, k as u32 + 1);
+                    cp.inference = Some(Inference {
+                        elapsed: 60.0,
+                        cost: input as f64 * 4.0 / 1e6,
+                        steps: 3,
+                        input,
+                        output: 0,
+                        cache_read: 0,
+                        cache_write: 0,
+                    });
+                    cp
+                })
+                .collect(),
+            lane: None,
+            interrupted: None,
+        })
+        .collect();
+    let run = f.write_run("paired-stages", true, &RecordPins::default(), &units);
+    for (arm, traces) in arms {
+        let out = run.join(arm).join("seed-1/output");
+        for (name, (input, plan)) in CHECKPOINTS[..2].iter().zip(traces) {
+            one_stage_trace(&out, name, input, plan);
+        }
+    }
+    let model_file = f.root.join("models/test.yaml");
+    scbench_support::write_model_file(&model_file);
+    set_model_file(&run, Some(&model_file));
+    run
+}
+
+#[test]
+fn two_rdm_arms_pair_their_stage_tokens_summed_over_checkpoints() {
+    let f = Fixture::new();
+    let run = paired_stage_run(&f);
+    let r = report_json(&run, &["--lift-against", "lean-lane"]);
+    let p = &r["paired"];
+    assert_eq!(p["against"], "lean-lane");
+    let fl = &p["arms"][0];
+    assert_eq!(fl["arm"], "full-lane");
+    let stages = &fl["stage_tokens"];
+    // Planning sums both checkpoints: 1,500,000 against 400,000.
+    let planning = &stages["planning"];
+    assert!(close(&planning["estimate"], 1_100_000.0), "{stages}");
+    assert_eq!(planning["problems"], 1, "{stages}");
+    let review = &stages["code_review"];
+    assert!(close(&review["estimate"], -300_000.0), "{stages}");
+    let triage = &stages["triage"];
+    assert!(close(&triage["estimate"], 0.0), "{stages}");
+
+    let md = ok(&report(&run, &["--lift-against", "lean-lane"]));
+    assert!(md.contains("#### full-lane by lane stage\n"), "{md}");
+    assert!(
+        md.contains("| stage | lane step | problems | paired token difference [CI] |"),
+        "{md}"
+    );
+    assert!(md.contains("| planning | plan | 1 | +1100000 |"), "{md}");
+    assert!(
+        md.contains("| code_review | review | 1 | -300000 |"),
+        "{md}"
+    );
+    assert!(md.contains("| triage | rework | 1 |"), "{md}");
+    assert!(!md.contains("Per-stage tokens pair two arms"), "{md}");
+}
+
 #[test]
 fn token_matched_slopes_keep_only_problems_within_twenty_percent() {
     let f = Fixture::new();
