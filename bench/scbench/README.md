@@ -277,7 +277,8 @@ unit's SCBench checkpoint tree (`evaluation.json`,
 `quality_analysis/overall_quality.json`, `quality_analysis/files.jsonl`,
 `quality_analysis/symbols.jsonl` and `inference_result.json` per
 checkpoint, plus the token totals of the final `result` event in
-`agent/stdout.jsonl` when the checkpoint has one), then writes `rdm-scbench-report.json` and
+`agent/stdout.jsonl` when the checkpoint has one, and the Python files under
+the checkpoint's `snapshot/` when SCBench kept it), then writes `rdm-scbench-report.json` and
 `rdm-scbench-report.md` beside the run record and prints the chosen format
 (default markdown). Per arm it gives the checkpoint pass rate (under the
 manifest's `pass_policy`), the hidden regression tests' outcome, the
@@ -472,6 +473,143 @@ export) is wholly `unattributed`. A negative
 `unattributed` means the traces hold usage the final result does not (for
 example a trace carried over from an earlier checkpoint's session); treat
 that checkpoint's split as suspect.
+
+### Paired comparison against an arm
+
+The report (schema 4) also sets every arm against the `--lift-against` arm
+(default `just-solve`, the same arm cost per lift uses; `null` exactly when
+`cost_per_lift` is) as paired per-checkpoint slopes (`paired`,
+`## Paired comparison against <arm>`). It asks how fast code degrades
+across checkpoints, not where it ends. The estimators live in
+`rdm-devtools/src/measure/scbench/slopes.rs`.
+
+- **Checkpoint index.** `k` is a checkpoint's 0-based position in its
+  problem's checkpoint list, sorted by `(order, name)`. A checkpoint without
+  a value is skipped; the others keep their true `k`.
+- **Slope.** Per problem and seed, the least-squares slope of the metric
+  against `k` over the checkpoints with a value; none below two points. The
+  metrics (`paired.metrics`) are `scb_erosion` and `scb_verbosity`
+  (SCBench's scb-check composites, whole snapshot, tests included) and
+  `app_cognitive_per_kloc` (application code only, see below). All three
+  are better lower.
+- **Pairing.** Per problem `p`, `D_p` is the arm's mean slope over its seeds
+  minus the baseline's (each needs one seed with a slope). The estimate is
+  the mean of `D_p` over the paired problems (`problems`), so every problem
+  weighs the same. The pair is the problem, not the seed: seed `k` of two
+  arms are independent sessions. A positive difference means the arm
+  degrades faster.
+- **Interval.** A 95% cluster bootstrap over problems: 10,000 resamples of
+  the problems with replacement, each the mean of the drawn `D_p`, and the
+  `floor(0.025(B−1))`/`ceil(0.975(B−1))` order statistics of those means
+  (`paired.bootstrap`; the seed-bootstrap intervals elsewhere use NumPy's
+  linear percentile). Each statistic's generator is seeded from its key
+  (`paired/<arm>/<against>/<metric>`, `paired-matched/…`,
+  `paired-tokens/<arm>/<against>`, `paired-stage/<arm>/<against>/<stage>`).
+  No interval below two problems.
+- **Variance components.** `per_problem_variance` is `S²`, the sample
+  variance of `D_p`. `seed_variance` is `Ŵ = Ŵ_A + Ŵ_B`, each arm's pooled
+  within-problem variance of its per-seed slopes over the paired problems
+  with two or more seeds: the variance of a one-seed paired difference.
+  It is `null` when either arm has no such problem. `between_problem_variance`
+  is `V̂ = max(0, S² − Ŵ_A/m̄_A − Ŵ_B/m̄_B)` (`m̄_X` the arm's mean seeds per
+  paired problem), or `S²` when `Ŵ` is unknown. `mdd` is the difference this
+  many problems detect at 80% power: `(z.975 + z.80)·√(S²/n)`.
+- **Token-matched.** `T_X(p)` is arm X's mean per-seed token spend on `p`.
+  Problem `p` is matched when `T_B(p) > 0` and `|T_A(p) − T_B(p)| ≤ 0.20 ·
+  T_B(p)` (inclusive, relative to the baseline arm). `slopes_token_matched`
+  is the same estimator over the matched problems only, with
+  `matched_problems` beside `problems`, so a costlier arm cannot win on
+  budget alone.
+- **Tokens.** A problem's spend on one seed is every token class (input,
+  output, cache read, cache write) summed over its checkpoints with an
+  inference record, the same sum as `tokens_total`. `tokens` is the paired
+  difference of those spends, with the same bootstrap. `stage_tokens` pairs
+  each lane stage's tokens the same way, only when both arms record stages
+  (two rdm arms); otherwise it is `null` and the markdown says why. The
+  stages map onto the lane's steps as plan = `planning` + `plan_review`,
+  implement = `implementation` + `verification`, review = `code_review`,
+  rework = `triage`.
+- **Per million additional tokens.** `slope_per_million_tokens` is each
+  slope difference over the token difference in millions. As with cost per
+  lift it has no interval, and it is withheld with a status when either side
+  is missing (`no_data`), the token difference has fewer than two problems
+  (`no_interval`), its interval contains 0 (`tokens_include_zero`) or lies
+  below 0 (`fewer_tokens`); otherwise `priced`.
+
+Each arm's summary also carries two solve rates, both with seed intervals
+(`### Solve rates and tokens`, beside `tokens_total`):
+
+- `strict_solve_rate`: checkpoints strictly solved over the pass-rate
+  denominator. Strictly solved means at least one test ran and every
+  executed test of every group passed, `Regression` and `Error` included,
+  whatever the pass policy (SCBench's `strict_pass_rate == 1`). An
+  unreached checkpoint counts unsolved.
+- `last_checkpoint_solve_rate`: the share of the run's problems whose final
+  checkpoint was reached (as many checkpoints as the manifest expects) and
+  strictly solved. A problem that stopped early or has no output counts
+  unsolved. It reads as an extensibility signal: whether the code still
+  takes the last change.
+
+Limits: an arm that stops early fits its slope over fewer points; erosion
+and verbosity include the tests the agent wrote; `tokens_total` is
+dominated by cache reads, so a token difference is mostly a context-size
+difference; and with few problems the problem bootstrap is coarse.
+
+### Cognitive Complexity
+
+SCBench computes no Cognitive Complexity, and its per-symbol figures cannot
+be recombined into one. The report scores the code SCBench keeps under each
+checkpoint's `snapshot/` itself (`rdm-devtools/src/measure/scbench/cognitive.rs`,
+parsing each `*.py` with tree-sitter's Python grammar), so it also applies
+to any earlier run that kept its snapshots. Hidden directories,
+`__pycache__`, `venv` and `site-packages` are skipped, and files split into
+application and test code by the rule above. A file that is not UTF-8 or
+does not parse scores nothing and is counted as unparsed.
+
+The rules (Campbell 2018, SonarSource S3776), read for Python:
+
+| Construct | Increment |
+| --- | --- |
+| `if`, `for` / `async for`, `while`, `except`, `match`, a conditional expression (`a if c else b`) | +1, plus the current nesting |
+| `elif`, and an `if`'s `else` | +1 |
+| a run of one boolean operator | +1 per run: `a and b and c` is 1, `a and b or c` is 2 |
+| a loop's or a `try`'s `else`, `finally`, `try`, `with`, `class`, comprehension clauses, recursion | none |
+
+Nesting rises inside the bodies of those structures and inside a function
+or lambda nested in another function; a top-level function or a method
+starts at 0, and module-level code counts. Source lines are the lines that
+hold any token but a comment, so blank and comment-only lines are left out
+and docstring lines kept. Density is Cognitive Complexity per thousand
+source lines: `application.cognitive_per_kloc` (with
+`application_delta`) and `tests.cognitive_per_kloc` per checkpoint, and
+`app_cognitive_per_kloc_final` / `_change` per arm (lower is better).
+
+### Sizing a sweep: scbench power
+
+`scbench power` is the dry-run projection: it reads no run and makes no
+call. With between-problem variance `V` of the true per-problem difference
+and seed variance `W` of a one-seed paired difference, a problem's paired
+difference has variance `V + W/m` at `m` seeds per arm, so an effect `δ`
+needs
+
+```text
+n(m) = max(2, ⌈(z.975 + z.80)² · (V + W/m) / δ²⌉),   (z.975 + z.80)² ≈ 7.849
+```
+
+problems at 80% power, two-sided α = 0.05. This is the normal
+approximation; at small `n` a t quantile would add about one or two
+problems near `n ≈ 20`. Feed it the report's `between_problem_variance` and
+`seed_variance`:
+
+```bash
+cargo run -q -p rdm-devtools --bin rdm-measure -- scbench power \
+  --effect 0.02 --variance 0.0004 --seed-variance 0.0008 \
+  [--token-difference 200000 --token-variance 4e10 --token-seed-variance 8e10] \
+  [--seeds 1,2,3,5] [--format markdown|json]
+```
+
+Each row gives, per seed count, the problems needed and the units per arm
+(`problems · seeds`). Without `--seed-variance` seeds buy nothing.
 
 ## rdm-equipped image
 

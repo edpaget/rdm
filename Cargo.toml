@@ -43,6 +43,8 @@ signal-hook = "0.4"
 rustix = { version = "1", features = ["process"] }
 minijinja = "3"
 flate2 = "1"
+tree-sitter = "0.27"
+tree-sitter-python = "0.25"
 
 # The profile that 'dist' will build with
 [profile.dist]

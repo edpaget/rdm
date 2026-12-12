@@ -51,6 +51,8 @@ sha2 = { workspace = true }
 signal-hook = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-python = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

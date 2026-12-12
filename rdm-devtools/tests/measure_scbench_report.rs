@@ -80,13 +80,26 @@ impl Fixture {
     }
 
     /// Writes a schema-2 run `name` (or a phase 1-4 record with
-    /// `schema2: false`) and each unit's checkpoint tree; returns its dir.
+    /// `schema2: false`) over problems mvvault and xjq, two checkpoints
+    /// each, and each unit's checkpoint tree; returns its dir.
     fn write_run(
         &self,
         name: &str,
         schema2: bool,
         pins: &RecordPins,
         units: &[UnitSpec],
+    ) -> PathBuf {
+        self.write_run_over(name, schema2, pins, units, &[("mvvault", 2), ("xjq", 2)])
+    }
+
+    /// [`Fixture::write_run`] over `problems`, each `(name, checkpoints)`.
+    fn write_run_over(
+        &self,
+        name: &str,
+        schema2: bool,
+        pins: &RecordPins,
+        units: &[UnitSpec],
+        problems: &[(&str, u64)],
     ) -> PathBuf {
         let dir = self.root.join("runs").join(name);
         let mut arms = Vec::new();
@@ -140,13 +153,18 @@ impl Fixture {
             }
             arms.push(arm);
         }
+        let subset: Vec<&str> = problems.iter().map(|p| p.0).collect();
+        let checkpoints: serde_json::Map<String, Value> = problems
+            .iter()
+            .map(|(p, n)| ((*p).to_owned(), json!(n)))
+            .collect();
         let mut problems = json!({
             "repo": "https://example.invalid/scb-problems",
             "sha": PROBLEMS_SHA,
-            "subset": ["mvvault", "xjq"],
+            "subset": subset,
         });
         if schema2 {
-            problems["checkpoints"] = json!({ "mvvault": 2, "xjq": 2 });
+            problems["checkpoints"] = Value::Object(checkpoints);
         }
         let mut record = json!({
             "manifest": {
@@ -854,7 +872,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 3);
+    assert_eq!(report["schema"], 4);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1598,7 +1616,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 3);
+    assert_eq!(r["schema"], 4);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2096,4 +2114,470 @@ fn stage_cost_is_a_per_checkpoint_mean_over_checkpoints_with_a_record_across_see
         assert_eq!(cp3[stage]["cost_usd"], Value::Null, "cp3 {stage}");
         assert_eq!(cp3[stage]["tokens"], Value::Null, "cp3 {stage}");
     }
+}
+
+// --- Paired comparison, solve rates and Cognitive Complexity ---------------
+
+const CHECKPOINTS: [&str; 3] = ["checkpoint_1", "checkpoint_2", "checkpoint_3"];
+
+/// One problem of a paired fixture run: per arm, the slope of its
+/// scb-check erosion and verbosity over the checkpoint index, and its token
+/// spend over the problem.
+#[derive(Clone, Copy)]
+struct PairedSpec {
+    problem: &'static str,
+    /// full-lane's (erosion, verbosity) slopes.
+    lane_slopes: (f64, f64),
+    /// just-solve's.
+    solve_slopes: (f64, f64),
+    /// full-lane's tokens over the problem's checkpoints.
+    lane_tokens: u64,
+    /// just-solve's.
+    solve_tokens: u64,
+}
+
+/// A run of full-lane (rdm) against just-solve (control), seeds 1 and 2,
+/// three checkpoints per problem of `specs`. At checkpoint index `k` a
+/// unit's erosion is `c + slope·k` and its verbosity `c/2 + slope·k`, with
+/// an intercept `c = 0.1·(problem index + 1) + 0.05·seed` that differs per
+/// problem and seed; a problem's whole token spend is input tokens on its
+/// first checkpoint.
+fn paired_run(f: &Fixture, name: &str, specs: &[PairedSpec]) -> PathBuf {
+    let arms = [
+        ("full-lane", "rdm", "rdm"),
+        ("just-solve", "control", "stock"),
+    ];
+    let mut units = Vec::new();
+    for s in 1..=2u64 {
+        for (arm, group, image) in arms {
+            let mut checkpoints = Vec::new();
+            for spec in specs {
+                let tokens = if image == "rdm" {
+                    spec.lane_tokens
+                } else {
+                    spec.solve_tokens
+                };
+                for (k, name) in CHECKPOINTS.iter().enumerate() {
+                    let mut c = scbench_support::simple(spec.problem, name, k as u32 + 1);
+                    c.inference = Some(Inference {
+                        elapsed: 10.0,
+                        cost: 0.5,
+                        steps: 3,
+                        input: if k == 0 { tokens } else { 0 },
+                        output: 0,
+                        cache_read: 0,
+                        cache_write: 0,
+                    });
+                    checkpoints.push(c);
+                }
+            }
+            units.push(UnitSpec {
+                arm,
+                group: Some(group),
+                image,
+                seed: Some(s),
+                finished: true,
+                checkpoints,
+                lane: None,
+                interrupted: None,
+            });
+        }
+    }
+    let problems: Vec<(&str, u64)> = specs.iter().map(|s| (s.problem, 3)).collect();
+    let run = f.write_run_over(name, true, &RecordPins::default(), &units, &problems);
+    for s in 1..=2u64 {
+        for (arm, _, image) in arms {
+            let mut rows = Vec::new();
+            for (pi, spec) in specs.iter().enumerate() {
+                let (erosion, verbosity) = if image == "rdm" {
+                    spec.lane_slopes
+                } else {
+                    spec.solve_slopes
+                };
+                let c = 0.1 * (pi as f64 + 1.0) + 0.05 * s as f64;
+                for (k, checkpoint) in CHECKPOINTS.iter().enumerate() {
+                    rows.push(scbench_support::ScbRow {
+                        problem: spec.problem,
+                        checkpoint,
+                        erosion: Some(c + erosion * k as f64),
+                        verbosity: Some(c / 2.0 + verbosity * k as f64),
+                        cloned_pct: None,
+                    });
+                }
+            }
+            scbench_support::write_checkpoint_results(
+                &run.join(arm).join(format!("seed-{s}/output")),
+                &rows,
+            );
+        }
+    }
+    run
+}
+
+/// Three problems where full-lane's erosion rises 0.05 per checkpoint
+/// against just-solve's 0.02, its verbosity 0.03 against 0.01, and it
+/// spends 100,000, 200,000 and 300,000 more tokens than just-solve's
+/// 1,000,000.
+fn known_slopes_run(f: &Fixture) -> PathBuf {
+    let spec = |problem, extra: u64| PairedSpec {
+        problem,
+        lane_slopes: (0.05, 0.03),
+        solve_slopes: (0.02, 0.01),
+        lane_tokens: 1_000_000 + extra,
+        solve_tokens: 1_000_000,
+    };
+    paired_run(
+        f,
+        "paired",
+        &[
+            spec("alpha", 100_000),
+            spec("beta", 200_000),
+            spec("gamma", 300_000),
+        ],
+    )
+}
+
+fn close(v: &Value, want: f64) -> bool {
+    v.as_f64().is_some_and(|x| (x - want).abs() < 1e-9)
+}
+
+#[test]
+fn paired_slopes_report_a_known_erosion_and_verbosity_slope_difference() {
+    let f = Fixture::new();
+    let run = known_slopes_run(&f);
+    let r = report_json(&run, &["--lift-against", "just-solve"]);
+    let p = &r["paired"];
+    assert_eq!(p["against"], "just-solve");
+    assert_eq!(
+        p["metrics"],
+        json!(["scb_erosion", "scb_verbosity", "app_cognitive_per_kloc"])
+    );
+    assert_eq!(p["bootstrap"]["unit"], "problem");
+    let fl = &p["arms"][0];
+    assert_eq!(fl["arm"], "full-lane");
+    for (metric, want) in [("scb_erosion", 0.03), ("scb_verbosity", 0.02)] {
+        let d = &fl["slopes"][metric];
+        assert!(close(&d["estimate"], want), "{metric}: {d}");
+        assert_eq!(d["problems"], 3, "{metric}");
+        assert!(close(&d["ci_low"], want), "{metric}: {d}");
+        assert!(close(&d["ci_high"], want), "{metric}: {d}");
+        assert_eq!(d["excludes_zero"], true, "{metric}");
+    }
+    // No snapshot, so no Cognitive Complexity slope.
+    assert_eq!(fl["slopes"]["app_cognitive_per_kloc"], Value::Null);
+
+    // The token difference's interval excludes 0, so each slope difference
+    // is priced per million additional tokens: 0.03 over 0.2 million.
+    let per = &fl["slope_per_million_tokens"];
+    assert_eq!(per["scb_erosion"]["status"], "priced");
+    assert!(close(&per["scb_erosion"]["value"], 0.15), "{per}");
+    assert!(close(&per["scb_verbosity"]["value"], 0.1), "{per}");
+    assert_eq!(per["app_cognitive_per_kloc"]["status"], "no_data");
+
+    let md = ok(&report(&run, &[]));
+    assert!(
+        md.contains("## Paired comparison against just-solve\n"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| full-lane | scb_erosion | 3 | +0.03 [+0.03, +0.03] * |"),
+        "{md}"
+    );
+    assert!(md.contains("+0.15 per million tokens"), "{md}");
+}
+
+#[test]
+fn paired_token_difference_is_per_problem_with_a_problem_bootstrap() {
+    let f = Fixture::new();
+    let run = known_slopes_run(&f);
+    let r = report_json(&run, &[]);
+    let fl = &r["paired"]["arms"][0];
+    let t = &fl["tokens"];
+    assert!(close(&t["estimate"], 200_000.0), "{t}");
+    assert_eq!(t["problems"], 3);
+    let (lo, hi) = (
+        t["ci_low"].as_f64().expect("ci_low"),
+        t["ci_high"].as_f64().expect("ci_high"),
+    );
+    assert!(
+        (100_000.0..200_000.0).contains(&lo) && hi > 200_000.0 && hi <= 300_000.0,
+        "{lo} {hi}"
+    );
+    assert_eq!(t["excludes_zero"], true);
+    // just-solve is a control arm and records no lane stages.
+    assert_eq!(fl["stage_tokens"], Value::Null);
+
+    let md = ok(&report(&run, &[]));
+    assert!(md.contains("### Tokens\n"), "{md}");
+    assert!(md.contains("| full-lane | 3 | +200000 ["), "{md}");
+    assert!(md.contains("Per-stage tokens pair two arms"), "{md}");
+}
+
+#[test]
+fn token_matched_slopes_keep_only_problems_within_twenty_percent() {
+    let f = Fixture::new();
+    // Spend ratios 1.0, 1.15 and 1.5; erosion slope differences 0.01, 0.02
+    // and 0.09.
+    let spec = |problem, lane_erosion, lane_tokens| PairedSpec {
+        problem,
+        lane_slopes: (lane_erosion, 0.0),
+        solve_slopes: (0.02, 0.0),
+        lane_tokens,
+        solve_tokens: 1_000_000,
+    };
+    let run = paired_run(
+        &f,
+        "matched",
+        &[
+            spec("alpha", 0.03, 1_000_000),
+            spec("beta", 0.04, 1_150_000),
+            spec("gamma", 0.11, 1_500_000),
+        ],
+    );
+    let r = report_json(&run, &[]);
+    let p = &r["paired"];
+    assert!(close(&p["token_match_tolerance"], 0.2));
+    let fl = &p["arms"][0];
+    let all = &fl["slopes"]["scb_erosion"];
+    assert!(close(&all["estimate"], 0.04), "{all}");
+    assert_eq!(all["problems"], 3);
+    let matched = &fl["slopes_token_matched"]["scb_erosion"];
+    assert!(close(&matched["estimate"], 0.015), "{matched}");
+    assert_eq!(matched["problems"], 2);
+    assert_eq!(fl["matched_problems"], 2);
+
+    let md = ok(&report(&run, &[]));
+    assert!(
+        md.contains("| full-lane | scb_erosion | 3 | +0.04 ["),
+        "{md}"
+    );
+    assert!(md.contains("| +0.015 [+0.01, +0.02] * | 2/3 |"), "{md}");
+}
+
+/// Sets the run record's pass policy.
+fn set_pass_policy(run: &Path, policy: &str) {
+    let path = run.join("rdm-scbench-run.json");
+    let mut record = json(&std::fs::read_to_string(&path).expect("record"));
+    record["manifest"]["agent"]["pass_policy"] = json!(policy);
+    std::fs::write(&path, serde_json::to_string_pretty(&record).expect("json")).expect("record");
+}
+
+#[test]
+fn solve_rates_and_tokens_are_reported_per_arm() {
+    // just-solve over mvvault and xjq (two checkpoints each), judged by
+    // core-cases, with 112 tokens a checkpoint:
+    //
+    // - seed 1 reaches all four; xjq checkpoint_2 passes Core but fails a
+    //   Regression test, so it passes the policy but is not strictly
+    //   solved: pass rate 1, strict 3/4, last checkpoint 1/2 (mvvault);
+    //   448 tokens;
+    // - seed 2 has no output for mvvault checkpoint_2 and xjq checkpoint_1
+    //   fails a Regression test: pass rate 3/4, strict 2/4, last
+    //   checkpoint 1/2 (xjq; mvvault never reached its last); 336 tokens.
+    let f = Fixture::new();
+    let unit = |seed, checkpoints| UnitSpec {
+        arm: "just-solve",
+        group: Some("control"),
+        image: "stock",
+        seed: Some(seed),
+        finished: true,
+        checkpoints,
+        lane: None,
+        interrupted: None,
+    };
+    let cp = |problem, k: u32| scbench_support::simple(problem, &format!("checkpoint_{k}"), k);
+    let run = f.write_run(
+        "solve",
+        true,
+        &RecordPins::default(),
+        &[
+            unit(
+                1,
+                vec![
+                    cp("mvvault", 1),
+                    cp("mvvault", 2),
+                    cp("xjq", 1),
+                    cp("xjq", 2),
+                ],
+            ),
+            unit(2, vec![cp("mvvault", 1), cp("xjq", 1), cp("xjq", 2)]),
+        ],
+    );
+    set_pass_policy(&run, "core-cases");
+    let regression_fails: [(&str, &[&str], &[&str]); 2] = [
+        ("checkpoint_1-Core", &["test_a", "test_b"], &[]),
+        ("checkpoint_0-Regression", &["test_r1"], &["test_r2"]),
+    ];
+    for (seed, checkpoint) in [(1, "checkpoint_2"), (2, "checkpoint_1")] {
+        scbench_support::write_test_results(
+            &run.join(format!("just-solve/seed-{seed}/output")),
+            "xjq",
+            checkpoint,
+            &regression_fails,
+        );
+    }
+    let r = report_json(&run, &[]);
+    let js = arm(&r, "just-solve");
+    let s = &js["summary"];
+    assert_eq!(values(&s["pass_rate"]), [1.0, 0.75]);
+    assert_stat(&s["strict_solve_rate"], &[0.75, 0.5], "strict");
+    assert_eq!(values(&s["last_checkpoint_solve_rate"]), [0.5, 0.5]);
+    assert_stat(&s["tokens_total"], &[448.0, 336.0], "tokens");
+    let info = r["metrics"]
+        .as_array()
+        .expect("metrics")
+        .iter()
+        .find(|m| m["key"] == "last_checkpoint_solve_rate")
+        .expect("last_checkpoint_solve_rate");
+    assert_eq!(info["better"], "higher");
+
+    let md = ok(&report(&run, &[]));
+    assert!(md.contains("### Solve rates and tokens\n"), "{md}");
+    assert!(
+        md.contains("| just-solve | 2 | 0.625 [0.5, 0.75] | 0.5 [0.5, 0.5] | 392 [336, 448] |"),
+        "{md}"
+    );
+}
+
+/// Cognitive Complexity 7 over 10 source lines (700 per kLOC).
+const APP_1: &str = "\
+def f(xs, flag):
+    total = 0
+    for x in xs:
+        if x > 0 and flag:
+            total += x
+        elif x < 0:
+            total -= x
+        else:
+            pass
+    return total if flag else 0
+";
+
+/// [`APP_1`] and one more `if`: 8 over 14 lines.
+const APP_2_TAIL: &str = "
+
+def g(a):
+    if a:
+        return 1
+    return 0
+";
+
+/// A test file: 1 over 2 lines (500 per kLOC).
+const TEST_FILE: &str = "def test_f():\n    assert f([1], True) and True\n";
+
+#[test]
+fn cognitive_complexity_per_kloc_is_reported_per_arm_and_checkpoint() {
+    let f = Fixture::new();
+    let arms = [
+        ("just-solve", "control", "stock"),
+        ("full-lane", "rdm", "rdm"),
+    ];
+    let mut units = Vec::new();
+    for s in 1..=2 {
+        for (arm, group, image) in arms {
+            units.push(UnitSpec {
+                arm,
+                group: Some(group),
+                image,
+                seed: Some(s),
+                finished: true,
+                checkpoints: vec![
+                    scbench_support::simple("mvvault", "checkpoint_1", 1),
+                    scbench_support::simple("mvvault", "checkpoint_2", 2),
+                ],
+                lane: None,
+                interrupted: None,
+            });
+        }
+    }
+    let run = f.write_run("cognitive", true, &RecordPins::default(), &units);
+    let app_2 = format!("{APP_1}{APP_2_TAIL}");
+    for s in 1..=2 {
+        for (arm, _, image) in arms {
+            let out = run.join(arm).join(format!("seed-{s}/output"));
+            for (checkpoint, app) in [
+                ("checkpoint_1", APP_1),
+                (
+                    "checkpoint_2",
+                    if image == "rdm" {
+                        app_2.as_str()
+                    } else {
+                        APP_1
+                    },
+                ),
+            ] {
+                scbench_support::write_snapshot(
+                    &out,
+                    "mvvault",
+                    checkpoint,
+                    &[("app.py", app), ("tests/test_app.py", TEST_FILE)],
+                );
+            }
+        }
+    }
+    let r = report_json(&run, &[]);
+    let checkpoint = |a: &str, name: &str| -> Value {
+        arm(&r, a)["checkpoints"]
+            .as_array()
+            .expect("checkpoints")
+            .iter()
+            .find(|c| c["problem"] == "mvvault" && c["checkpoint"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{a} {name}"))
+    };
+    let lane_2 = 8000.0 / 14.0;
+    for (a, name, app) in [
+        ("just-solve", "checkpoint_1", 700.0),
+        ("just-solve", "checkpoint_2", 700.0),
+        ("full-lane", "checkpoint_1", 700.0),
+        ("full-lane", "checkpoint_2", lane_2),
+    ] {
+        let c = checkpoint(a, name);
+        // The test file counts only in `tests`: with it, application code
+        // would be 8 over 12 lines.
+        assert_stat(
+            &c["application"]["cognitive_per_kloc"],
+            &[app, app],
+            &format!("{a} {name}"),
+        );
+        assert_stat(
+            &c["tests"]["cognitive_per_kloc"],
+            &[500.0, 500.0],
+            &format!("{a} {name} tests"),
+        );
+    }
+    assert_stat(
+        &checkpoint("full-lane", "checkpoint_2")["application_delta"]["cognitive_per_kloc"],
+        &[lane_2 - 700.0, lane_2 - 700.0],
+        "full-lane delta",
+    );
+    assert_eq!(
+        checkpoint("full-lane", "checkpoint_1")["application_delta"]["cognitive_per_kloc"],
+        Value::Null
+    );
+    let summary = |a: &str, key: &str| values(&arm(&r, a)["summary"][key]);
+    assert_eq!(
+        summary("just-solve", "app_cognitive_per_kloc_final"),
+        [700.0, 700.0]
+    );
+    assert_eq!(
+        summary("full-lane", "app_cognitive_per_kloc_final"),
+        [lane_2, lane_2]
+    );
+    assert_eq!(
+        summary("full-lane", "app_cognitive_per_kloc_change"),
+        [lane_2 - 700.0, lane_2 - 700.0]
+    );
+    // The paired slope over one problem: no interval.
+    let d = &r["paired"]["arms"][0]["slopes"]["app_cognitive_per_kloc"];
+    assert!(close(&d["estimate"], lane_2 - 700.0), "{d}");
+    assert_eq!(
+        (d["problems"].clone(), d["ci_low"].clone()),
+        (json!(1), Value::Null)
+    );
+
+    let md = ok(&report(&run, &[]));
+    assert!(md.contains("app cognitive / kLOC (Δ)"), "{md}");
+    assert!(md.contains("(Δ -128.571)"), "{md}");
+    assert!(md.contains("cognitive_per_kloc_final"), "{md}");
 }

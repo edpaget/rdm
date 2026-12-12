@@ -25,8 +25,20 @@
 //! unit of lift where the lift's interval excludes 0 ([`CostPerLift`]); and,
 //! for the rdm arms, each checkpoint's cost split by lane stage
 //! ([`super::stages`]).
+//!
+//! Schema 4 sets every arm against the same baseline arm as paired,
+//! budget-matched per-checkpoint slopes ([`PairedComparison`],
+//! [`super::slopes`]): per problem and seed, the OLS slope of SCBench's
+//! erosion and verbosity and of the application code's Cognitive
+//! Complexity per kLOC ([`super::cognitive`]) against the checkpoint index,
+//! paired by problem with a bootstrap over problems; the same difference
+//! over only the problems where both arms' token spend is within 20%; the
+//! paired token difference, per lane stage where both arms record stages;
+//! and each slope difference per million additional tokens. Each arm's
+//! summary also gains its strict and last-checkpoint solve rates and the
+//! Cognitive Complexity density of its application code.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +50,9 @@ use super::lane::{Outcome, Reason};
 use super::manifest::{self, ArmGroup, ArmImage};
 use super::outputs::{self, EROSION, PassPolicy, ProblemOutput};
 use super::plan::RECORD_FILE;
+use super::slopes::{
+    self, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
+};
 use super::stages::{Pricing, Stage};
 use super::stats;
 
@@ -46,7 +61,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 3;
+pub const REPORT_SCHEMA: u32 = 4;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -337,6 +352,49 @@ pub struct CostPerLift {
     pub arms: Vec<LiftArm>,
 }
 
+/// One arm set against the paired-comparison baseline arm. Every
+/// difference is the arm minus the baseline, unoriented: for the slope
+/// metrics, which are all better lower, a positive difference means the arm
+/// degrades faster per checkpoint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PairedArm {
+    /// The arm.
+    pub arm: String,
+    /// Its group.
+    pub group: ArmGroup,
+    /// Each of [`PairedComparison::metrics`]: the paired per-checkpoint
+    /// slope difference; `null` when no problem pairs.
+    pub slopes: BTreeMap<String, Option<PairedDelta>>,
+    /// The same, over only the problems whose mean token spend is within
+    /// [`slopes::TOKEN_MATCH_TOLERANCE`] of the baseline's.
+    pub slopes_token_matched: BTreeMap<String, Option<PairedDelta>>,
+    /// The number of token-matched problems.
+    pub matched_problems: usize,
+    /// The paired per-problem token difference (every class summed over a
+    /// problem's checkpoints).
+    pub tokens: Option<PairedDelta>,
+    /// The paired token difference per lane stage ([`Stage`] key); `null`
+    /// unless both arms record stages (two rdm arms).
+    pub stage_tokens: Option<BTreeMap<String, Option<PairedDelta>>>,
+    /// Each slope difference per million additional tokens.
+    pub slope_per_million_tokens: BTreeMap<String, PerMillionTokens>,
+}
+
+/// Every arm set against one baseline arm as paired per-checkpoint slopes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PairedComparison {
+    /// The baseline arm (`--lift-against`).
+    pub against: String,
+    /// The token-match tolerance ([`slopes::TOKEN_MATCH_TOLERANCE`]).
+    pub token_match_tolerance: f64,
+    /// The slope metrics, in order ([`PAIRED_METRICS`]).
+    pub metrics: Vec<String>,
+    /// How its intervals were drawn: over problems, not seeds.
+    pub bootstrap: Bootstrap,
+    /// Every other arm, in arm order.
+    pub arms: Vec<PairedArm>,
+}
+
 /// One arm's figures.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArmReport {
@@ -417,6 +475,10 @@ pub struct Report {
     /// when the run has no [`DEFAULT_LIFT_AGAINST`] arm and none was named.
     #[serde(default)]
     pub cost_per_lift: Option<CostPerLift>,
+    /// Every arm set against the same baseline arm as paired per-checkpoint
+    /// slopes; `null` exactly when `cost_per_lift` is.
+    #[serde(default)]
+    pub paired: Option<PairedComparison>,
     /// Units left out of every figure.
     pub skipped_runs: Vec<Skipped>,
     /// The comparison with `--baseline`, when given.
@@ -533,6 +595,12 @@ impl LaneView {
 // --- Metrics ---------------------------------------------------------------
 
 const PASS_RATE: &str = "pass_rate";
+const STRICT_SOLVE_RATE: &str = "strict_solve_rate";
+const LAST_CHECKPOINT_SOLVE_RATE: &str = "last_checkpoint_solve_rate";
+/// Cognitive Complexity per thousand source lines ([`super::cognitive`]).
+const COGNITIVE: &str = "cognitive_per_kloc";
+/// The paired comparison's slope metrics, in report order.
+pub const PAIRED_METRICS: [&str; 3] = ["scb_erosion", "scb_verbosity", "app_cognitive_per_kloc"];
 const REGRESSION_PASS_RATE: &str = "regression_pass_rate";
 const REGRESSIONS: &str = "regressions";
 const REGRESSIONS_PERSISTING: &str = "regressions_persisting";
@@ -576,6 +644,8 @@ fn metric_infos() -> Vec<MetricInfo> {
     };
     let mut out = vec![
         info(PASS_RATE.to_owned(), Some("higher"), None),
+        info(STRICT_SOLVE_RATE.to_owned(), Some("higher"), None),
+        info(LAST_CHECKPOINT_SOLVE_RATE.to_owned(), Some("higher"), None),
         info(REGRESSION_PASS_RATE.to_owned(), Some("higher"), None),
         info(REGRESSIONS.to_owned(), Some("lower"), None),
         info(REGRESSIONS_PERSISTING.to_owned(), Some("lower"), None),
@@ -588,6 +658,13 @@ fn metric_infos() -> Vec<MetricInfo> {
                 Some(APPLICATION),
             ));
         }
+    }
+    for suffix in ["final", "change"] {
+        out.push(info(
+            format!("app_{COGNITIVE}_{suffix}"),
+            Some("lower"),
+            Some(APPLICATION),
+        ));
     }
     for m in EROSION.iter().chain(&TESTS_EXTRA) {
         out.push(info(format!("tests_{m}_final"), None, Some(TESTS)));
@@ -661,7 +738,7 @@ struct ArmUnits {
 /// The unit's value of every summary metric it has.
 fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMap<String, f64> {
     let mut v = BTreeMap::new();
-    let mut passed = 0u64;
+    let (mut passed, mut strict, mut last_solved) = (0u64, 0u64, 0u64);
     let mut denominator = 0u64;
     for p in &unit.problems {
         let observed = p.checkpoints.len() as u64;
@@ -671,10 +748,29 @@ fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMa
             .unwrap_or(observed);
         denominator += want.max(observed);
         passed += p.checkpoints.iter().filter(|c| c.passed).count() as u64;
+        strict += p.checkpoints.iter().filter(|c| c.strict_passed).count() as u64;
+        // The last checkpoint counts only when the problem reached it.
+        if observed > 0 && observed >= want && p.checkpoints.last().is_some_and(|c| c.strict_passed)
+        {
+            last_solved += 1;
+        }
     }
     if denominator > 0 {
         #[allow(clippy::cast_precision_loss)]
-        v.insert(PASS_RATE.to_owned(), passed as f64 / denominator as f64);
+        {
+            v.insert(PASS_RATE.to_owned(), passed as f64 / denominator as f64);
+            v.insert(
+                STRICT_SOLVE_RATE.to_owned(),
+                strict as f64 / denominator as f64,
+            );
+        }
+    }
+    if !unit.problems.is_empty() {
+        #[allow(clippy::cast_precision_loss)]
+        v.insert(
+            LAST_CHECKPOINT_SOLVE_RATE.to_owned(),
+            last_solved as f64 / unit.problems.len() as f64,
+        );
     }
     let checkpoints = || unit.problems.iter().flat_map(|p| &p.checkpoints);
     let (mut regression_passed, mut regression_total) = (0u64, 0u64);
@@ -713,6 +809,9 @@ fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMa
         put(format!("app_{e}_final"), &finals);
         put(format!("app_{e}_change"), &changes);
     }
+    let (finals, changes) = finals_and_changes(unit, &|c| c.cognitive?.application.per_kloc());
+    put(format!("app_{COGNITIVE}_final"), &finals);
+    put(format!("app_{COGNITIVE}_change"), &changes);
     for m in EROSION.iter().chain(&TESTS_EXTRA) {
         let (finals, _) = finals_and_changes(unit, &|c| tests_value(c.split.as_ref()?, m));
         put(format!("tests_{m}_final"), &finals);
@@ -833,6 +932,7 @@ fn checkpoint_values(problem: &ProblemOutput) -> Vec<(String, i64, CheckpointVal
     let track = outputs::regressions(problem);
     // The previous checkpoint's (snapshot, application) erosion.
     let mut prev: Option<[Erosion; 2]> = None;
+    let mut prev_cognitive: Option<f64> = None;
     let mut out = Vec::new();
     for (i, c) in problem.checkpoints.iter().enumerate() {
         let snapshot = erosion_of(c.quality.as_ref());
@@ -861,6 +961,17 @@ fn checkpoint_values(problem: &ProblemOutput) -> Vec<(String, i64, CheckpointVal
                 }
             }
         }
+        let cognitive = c.cognitive.and_then(|s| s.application.per_kloc());
+        if let Some(x) = cognitive {
+            v.insert(format!("application.{COGNITIVE}"), x);
+            if let Some(p) = prev_cognitive {
+                v.insert(format!("application_delta.{COGNITIVE}"), x - p);
+            }
+        }
+        if let Some(x) = c.cognitive.and_then(|s| s.tests.per_kloc()) {
+            v.insert(format!("tests.{COGNITIVE}"), x);
+        }
+        prev_cognitive = cognitive;
         if let Some(r) = c.regression {
             v.insert("regression_passed".to_owned(), r.passed as f64);
             v.insert("regression_total".to_owned(), r.total as f64);
@@ -948,6 +1059,12 @@ fn arm_checkpoints(arm: &ArmUnits, subset: &[String]) -> Vec<CheckpointReport> {
                 maps.entry(TESTS)
                     .or_default()
                     .insert((*m).to_owned(), of(&value_key, &value_key));
+            }
+            for field in ["application", "application_delta", TESTS] {
+                let value_key = format!("{field}.{COGNITIVE}");
+                maps.entry(field)
+                    .or_default()
+                    .insert(COGNITIVE.to_owned(), of(&value_key, &value_key));
             }
             let [
                 regression_passed,
@@ -1159,6 +1276,223 @@ fn cost_per_lift(reports: &[ArmReport], infos: &[MetricInfo], against: &str) -> 
     }
 }
 
+// --- Paired comparison -----------------------------------------------------
+
+/// One unit's inputs to the paired comparison for one problem.
+struct ProblemValues {
+    /// Each of [`PAIRED_METRICS`]' slope against the checkpoint index.
+    slopes: BTreeMap<&'static str, f64>,
+    /// Tokens over the checkpoints with an inference record, every class
+    /// summed; `None` with none.
+    tokens: Option<f64>,
+    /// The same per lane stage; rdm arms with a breakdown only.
+    stage_tokens: Option<BTreeMap<Stage, f64>>,
+}
+
+/// Checkpoint `c`'s value of paired metric `metric`.
+fn paired_value(metric: &str, c: &outputs::CheckpointOutput) -> Option<f64> {
+    match metric {
+        "scb_erosion" => c.scb_check?.erosion,
+        "scb_verbosity" => c.scb_check?.verbosity,
+        _ => c.cognitive?.application.per_kloc(),
+    }
+}
+
+/// Every token class of `i`, summed (as `tokens_total`).
+fn inference_tokens(i: &outputs::Inference) -> f64 {
+    i.tokens_input + i.tokens_output + i.tokens_cache_read + i.tokens_cache_write
+}
+
+/// Per problem, one unit's [`ProblemValues`]. A checkpoint's index is its
+/// position in the problem's `(order, name)` list; one without a value is
+/// skipped and the others keep their index.
+fn problem_values(unit: &Unit, rdm: bool) -> BTreeMap<String, ProblemValues> {
+    unit.problems
+        .iter()
+        .map(|p| {
+            let slopes = PAIRED_METRICS
+                .iter()
+                .filter_map(|&m| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let points: Vec<(f64, f64)> = p
+                        .checkpoints
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(k, c)| Some((k as f64, paired_value(m, c)?)))
+                        .collect();
+                    Some((m, slopes::ols_slope(&points)?))
+                })
+                .collect();
+            let inferences: Vec<_> = p.checkpoints.iter().filter_map(|c| c.inference).collect();
+            let tokens =
+                (!inferences.is_empty()).then(|| inferences.iter().map(inference_tokens).sum());
+            let breakdowns: Vec<_> = p
+                .checkpoints
+                .iter()
+                .filter_map(|c| c.stages.as_ref())
+                .collect();
+            let stage_tokens = (rdm && !breakdowns.is_empty()).then(|| {
+                Stage::ALL
+                    .iter()
+                    .map(|&s| (s, breakdowns.iter().map(|b| b.get(s).tokens.total()).sum()))
+                    .collect()
+            });
+            (
+                p.problem.clone(),
+                ProblemValues {
+                    slopes,
+                    tokens,
+                    stage_tokens,
+                },
+            )
+        })
+        .collect()
+}
+
+/// One arm's per-problem, per-seed series.
+struct ArmSeries {
+    /// Per paired metric.
+    metrics: BTreeMap<&'static str, ProblemSeries>,
+    tokens: ProblemSeries,
+    /// `None` unless the arm records stages.
+    stages: Option<StageSeries>,
+}
+
+fn arm_series(arm: &ArmUnits) -> ArmSeries {
+    let mut metrics: BTreeMap<&'static str, ProblemSeries> = PAIRED_METRICS
+        .iter()
+        .map(|&m| (m, ProblemSeries::new()))
+        .collect();
+    let mut tokens = ProblemSeries::new();
+    let mut stages: Option<StageSeries> = None;
+    for unit in &arm.units {
+        for (problem, v) in problem_values(unit, arm.group == ArmGroup::Rdm) {
+            for (m, b) in v.slopes {
+                metrics
+                    .entry(m)
+                    .or_default()
+                    .entry(problem.clone())
+                    .or_default()
+                    .push(b);
+            }
+            if let Some(t) = v.tokens {
+                tokens.entry(problem.clone()).or_default().push(t);
+            }
+            for (s, t) in v.stage_tokens.into_iter().flatten() {
+                stages
+                    .get_or_insert_with(StageSeries::new)
+                    .entry(s.as_str().to_owned())
+                    .or_default()
+                    .entry(problem.clone())
+                    .or_default()
+                    .push(t);
+            }
+        }
+    }
+    ArmSeries {
+        metrics,
+        tokens,
+        stages,
+    }
+}
+
+/// `arm` set against the baseline arm `against`'s series `base`.
+fn paired_arm(arm: &ArmUnits, s: &ArmSeries, base: &ArmSeries, against: &str) -> PairedArm {
+    let empty = ProblemSeries::new();
+    let series =
+        |x: &'_ ArmSeries, m: &str| -> ProblemSeries { x.metrics.get(m).unwrap_or(&empty).clone() };
+    let key = |what: &str, m: &str| format!("{what}/{}/{against}/{m}", arm.name);
+    let mean_tokens = |x: &ArmSeries, p: &str| x.tokens.get(p).and_then(|xs| stats::mean(xs));
+    let matched: BTreeSet<&String> = s
+        .tokens
+        .keys()
+        .filter(|p| slopes::token_matched(mean_tokens(s, p), mean_tokens(base, p)))
+        .collect();
+    let keep = |x: ProblemSeries| -> ProblemSeries {
+        x.into_iter().filter(|(p, _)| matched.contains(p)).collect()
+    };
+    let mut all = BTreeMap::new();
+    let mut token_matched = BTreeMap::new();
+    for m in PAIRED_METRICS {
+        let (a, b) = (series(s, m), series(base, m));
+        token_matched.insert(
+            m.to_owned(),
+            slopes::paired_by_problem(
+                &key("paired-matched", m),
+                &keep(a.clone()),
+                &keep(b.clone()),
+            ),
+        );
+        all.insert(
+            m.to_owned(),
+            slopes::paired_by_problem(&key("paired", m), &a, &b),
+        );
+    }
+    let tokens = slopes::paired_by_problem(
+        &format!("paired-tokens/{}/{against}", arm.name),
+        &s.tokens,
+        &base.tokens,
+    );
+    let slope_per_million_tokens = PAIRED_METRICS
+        .iter()
+        .map(|&m| {
+            (
+                m.to_owned(),
+                slopes::per_million_tokens(all.get(m).and_then(Option::as_ref), tokens.as_ref()),
+            )
+        })
+        .collect();
+    PairedArm {
+        arm: arm.name.clone(),
+        group: arm.group,
+        slopes: all,
+        slopes_token_matched: token_matched,
+        matched_problems: matched.len(),
+        stage_tokens: slopes::stage_differences(
+            &format!("paired-stage/{}/{against}", arm.name),
+            s.stages.as_ref(),
+            base.stages.as_ref(),
+        ),
+        tokens,
+        slope_per_million_tokens,
+    }
+}
+
+/// Every arm but `against` set against it as paired slopes.
+fn paired_comparison(arms: &[ArmUnits], against: &str) -> PairedComparison {
+    let series: Vec<(&ArmUnits, ArmSeries)> = arms.iter().map(|a| (a, arm_series(a))).collect();
+    let empty = ArmSeries {
+        metrics: BTreeMap::new(),
+        tokens: ProblemSeries::new(),
+        stages: None,
+    };
+    let base = series
+        .iter()
+        .find(|(a, _)| a.name == against)
+        .map_or(&empty, |(_, s)| s);
+    PairedComparison {
+        against: against.to_owned(),
+        token_match_tolerance: slopes::TOKEN_MATCH_TOLERANCE,
+        metrics: PAIRED_METRICS.iter().map(|&m| m.to_owned()).collect(),
+        bootstrap: Bootstrap {
+            unit: "problem".to_owned(),
+            method: "percentile (order statistics floor(0.025(B-1)), ceil(0.975(B-1)))".to_owned(),
+            resamples: stats::RESAMPLES,
+            level: stats::LEVEL,
+            rng: "splitmix64".to_owned(),
+            seed_key: SEED_KEY.to_owned(),
+        },
+        arms: series
+            .iter()
+            .filter(|(a, _)| a.name != against)
+            .map(|(a, s)| paired_arm(a, s, base, against))
+            .collect(),
+    }
+}
+
+/// How each statistic's generator is seeded from its key.
+const SEED_KEY: &str = "sha256(\"rdm-scbench-bootstrap\\0\" + key)[0..8] LE";
+
 /// Reads the run record at `<run>/rdm-scbench-run.json`.
 ///
 /// # Errors
@@ -1303,10 +1637,9 @@ pub(super) fn build(
         });
     }
 
-    let cost_per_lift = match lift_against {
-        Some(against) if reports.iter().any(|a| a.name == against) => {
-            Some(cost_per_lift(&reports, &infos, against))
-        }
+    // The baseline arm both the lift and the paired comparison are against.
+    let against = match lift_against {
+        Some(against) if reports.iter().any(|a| a.name == against) => Some(against),
         Some(against) => {
             let names: Vec<&str> = reports.iter().map(|a| a.name.as_str()).collect();
             return Err(format!(
@@ -1321,8 +1654,10 @@ pub(super) fn build(
         None => reports
             .iter()
             .any(|a| a.name == DEFAULT_LIFT_AGAINST)
-            .then(|| cost_per_lift(&reports, &infos, DEFAULT_LIFT_AGAINST)),
+            .then_some(DEFAULT_LIFT_AGAINST),
     };
+    let cost_per_lift = against.map(|b| cost_per_lift(&reports, &infos, b));
+    let paired = against.map(|b| paired_comparison(&arms, b));
 
     let mut comparisons = Vec::new();
     for r in reports.iter().filter(|a| a.group == ArmGroup::Rdm) {
@@ -1366,12 +1701,13 @@ pub(super) fn build(
             resamples: stats::RESAMPLES,
             level: stats::LEVEL,
             rng: "splitmix64".to_owned(),
-            seed_key: "sha256(\"rdm-scbench-bootstrap\\0\" + key)[0..8] LE".to_owned(),
+            seed_key: SEED_KEY.to_owned(),
         },
         metrics: infos,
         arms: reports,
         comparisons,
         cost_per_lift,
+        paired,
         skipped_runs: skipped,
         baseline: None,
     })
@@ -1514,6 +1850,236 @@ fn render_cost_per_lift(out: &mut String, report: &Report) {
          the ratio itself has no interval.\n\n",
         c.against
     ));
+}
+
+/// `x` as [`num`] gives it, but below 1 to four significant digits (at
+/// most twelve decimals): slope and variance figures are often far below
+/// 0.001.
+fn fine_num(x: f64) -> String {
+    if x == 0.0 || !x.is_finite() || x.abs() >= 1.0 {
+        return num(x);
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let decimals = (3.0 - x.abs().log10().floor()).clamp(3.0, 12.0) as usize;
+    let s = format!("{x:.decimals$}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".to_owned()
+    } else {
+        s.to_owned()
+    }
+}
+
+/// [`fine_num`] with a `+` on a positive figure.
+fn fine(x: f64) -> String {
+    let s = fine_num(x);
+    if x > 0.0 && s != "0" {
+        format!("+{s}")
+    } else {
+        s
+    }
+}
+
+/// [`fine_num`] of `x`, or `—`.
+fn fine_unsigned(x: Option<f64>) -> String {
+    x.map_or_else(|| "—".to_owned(), fine_num)
+}
+
+/// `Δ [lo, hi]` of a paired difference, starred when the interval excludes
+/// 0, or `—`.
+fn paired_cell(d: Option<&PairedDelta>) -> String {
+    let Some(d) = d else {
+        return "—".to_owned();
+    };
+    let ci = match (d.ci_low, d.ci_high) {
+        (Some(lo), Some(hi)) => format!(" [{}, {}]", fine(lo), fine(hi)),
+        _ => String::new(),
+    };
+    let star = if d.excludes_zero { " *" } else { "" };
+    format!("{}{ci}{star}", fine(d.estimate))
+}
+
+/// A withheld or given slope per million tokens, in words.
+fn per_million_cell(p: &PerMillionTokens) -> String {
+    match (p.status, p.value) {
+        (PerTokenStatus::Priced, Some(v)) => format!("{} per million tokens", fine(v)),
+        (PerTokenStatus::Priced | PerTokenStatus::NoData, _) => "no data".to_owned(),
+        (PerTokenStatus::NoInterval, _) => "fewer than 2 problems with tokens".to_owned(),
+        (PerTokenStatus::TokensIncludeZero, _) => "token interval includes 0".to_owned(),
+        (PerTokenStatus::FewerTokens, _) => "spends fewer tokens".to_owned(),
+    }
+}
+
+/// A lane stage's step of the lane (plan, implement, review, rework).
+fn lane_step(stage: &str) -> &'static str {
+    match stage {
+        "planning" | "plan_review" => "plan",
+        "implementation" | "verification" => "implement",
+        "code_review" => "review",
+        "triage" => "rework",
+        _ => "—",
+    }
+}
+
+/// The `## Paired comparison` section: solve rates and tokens per arm,
+/// then each arm's paired slope and token differences.
+fn render_paired(out: &mut String, report: &Report) {
+    let Some(c) = &report.paired else {
+        out.push_str("## Paired comparison\n\n");
+        out.push_str(&format!(
+            "This run has no `{DEFAULT_LIFT_AGAINST}` arm to pair against; pass \
+             `--lift-against ARM` to name another.\n\n"
+        ));
+        return;
+    };
+    out.push_str(&format!("## Paired comparison against {}\n\n", c.against));
+    out.push_str("### Solve rates and tokens\n\n");
+    let rows: Vec<Vec<String>> = report
+        .arms
+        .iter()
+        .map(|a| {
+            vec![
+                a.name.clone(),
+                a.seeds.len().to_string(),
+                cell(summary_of(a, STRICT_SOLVE_RATE)),
+                cell(summary_of(a, LAST_CHECKPOINT_SOLVE_RATE)),
+                cell(summary_of(a, "tokens_total")),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &strings(&[
+            "arm",
+            "seeds",
+            "strict solve rate [CI]",
+            "last-checkpoint solve rate [CI]",
+            "tokens [CI]",
+        ]),
+        &rows,
+    );
+    out.push_str(
+        "A checkpoint is strictly solved when every executed test of every group passed, \
+         `Regression` and `Error` included, whatever the pass policy; an unreached \
+         checkpoint counts unsolved. The last-checkpoint rate is the share of problems whose \
+         final checkpoint was reached and strictly solved. Intervals here are over seeds.\n\n",
+    );
+    if c.arms.is_empty() {
+        out.push_str("No other arm in this run.\n\n");
+        return;
+    }
+    out.push_str("### Per-checkpoint slopes\n\n");
+    let mut rows = Vec::new();
+    for a in &c.arms {
+        for m in &c.metrics {
+            let all = a.slopes.get(m).and_then(Option::as_ref);
+            let matched = a.slopes_token_matched.get(m).and_then(Option::as_ref);
+            rows.push(vec![
+                a.arm.clone(),
+                m.clone(),
+                all.map_or_else(|| "0".to_owned(), |d| d.problems.to_string()),
+                paired_cell(all),
+                paired_cell(matched),
+                format!(
+                    "{}/{}",
+                    matched.map_or(0, |d| d.problems),
+                    all.map_or(0, |d| d.problems)
+                ),
+                fine_unsigned(all.and_then(|d| d.per_problem_variance)),
+                fine_unsigned(all.and_then(|d| d.mdd)),
+                a.slope_per_million_tokens
+                    .get(m)
+                    .map_or_else(|| "no data".to_owned(), per_million_cell),
+            ]);
+        }
+    }
+    table(
+        out,
+        &strings(&[
+            "arm",
+            "metric",
+            "problems",
+            "slope difference [CI]",
+            "token-matched (±20%) difference [CI]",
+            "matched / paired problems",
+            "per-problem variance",
+            "MDD",
+            "per million additional tokens",
+        ]),
+        &rows,
+    );
+    out.push_str(&format!(
+        "A slope is the least-squares change per checkpoint of a metric over one problem and \
+         seed (SCBench's erosion and verbosity score the whole snapshot, tests included; \
+         Cognitive Complexity per kLOC scores application code). Each difference is the arm \
+         minus {}, so a positive one means the arm degrades faster. It is paired by problem: \
+         per problem, the arm's mean slope over its seeds minus the baseline's, then the mean \
+         over problems, with a 95% bootstrap interval over problems. Token-matched keeps only \
+         the problems where the arm's mean token spend is within {}% of the baseline's. MDD is \
+         the difference this many problems detect at 80% power; `scbench power` sizes a \
+         sweep from the JSON's `between_problem_variance` and `seed_variance`. `*`: the \
+         interval excludes 0.\n\n",
+        c.against,
+        num(c.token_match_tolerance * 100.0)
+    ));
+    out.push_str("### Tokens\n\n");
+    let rows: Vec<Vec<String>> = c
+        .arms
+        .iter()
+        .map(|a| {
+            vec![
+                a.arm.clone(),
+                a.tokens
+                    .as_ref()
+                    .map_or_else(|| "0".to_owned(), |d| d.problems.to_string()),
+                paired_cell(a.tokens.as_ref()),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &strings(&["arm", "problems", "paired token difference [CI]"]),
+        &rows,
+    );
+    out.push_str(
+        "A problem's tokens are every class (input, output, cache read, cache write) summed \
+         over its checkpoints with an inference record; cache reads usually dominate.\n\n",
+    );
+    for a in &c.arms {
+        let Some(stages) = &a.stage_tokens else {
+            continue;
+        };
+        out.push_str(&format!("#### {} by lane stage\n\n", a.arm));
+        let rows: Vec<Vec<String>> = Stage::ALL
+            .iter()
+            .map(|s| {
+                let d = stages.get(s.as_str()).and_then(Option::as_ref);
+                vec![
+                    s.as_str().to_owned(),
+                    lane_step(s.as_str()).to_owned(),
+                    d.map_or_else(|| "0".to_owned(), |d| d.problems.to_string()),
+                    paired_cell(d),
+                ]
+            })
+            .collect();
+        table(
+            out,
+            &strings(&[
+                "stage",
+                "lane step",
+                "problems",
+                "paired token difference [CI]",
+            ]),
+            &rows,
+        );
+    }
+    if c.arms.iter().any(|a| a.stage_tokens.is_none()) {
+        out.push_str(&format!(
+            "Per-stage tokens pair two arms that both record lane stages (rdm arms); {} or the \
+             arm records none, so an arm without a stage table has none.\n\n",
+            c.against
+        ));
+    }
 }
 
 /// The `## Cost by lane stage` section: one table per rdm arm.
@@ -1669,8 +2235,19 @@ pub fn render_markdown(report: &Report) -> String {
                     in this run.\n\n";
 
     out.push_str("## Application code\n\n");
-    if has_split {
-        arm_table(&mut out, &erosion_columns("app_"));
+    let has_cognitive = report
+        .arms
+        .iter()
+        .any(|a| summary_of(a, &format!("app_{COGNITIVE}_final")).is_some());
+    if has_split || has_cognitive {
+        let mut columns = erosion_columns("app_");
+        for suffix in ["final", "change"] {
+            columns.push((
+                format!("{COGNITIVE}_{suffix}"),
+                format!("app_{COGNITIVE}_{suffix}"),
+            ));
+        }
+        arm_table(&mut out, &columns);
     } else {
         out.push_str(no_split);
     }
@@ -1730,6 +2307,7 @@ pub fn render_markdown(report: &Report) -> String {
             "new regressions",
         ]);
         header.extend(EROSION.iter().map(|e| format!("app {e} (Δ)")));
+        header.push("app cognitive / kLOC (Δ)".to_owned());
         header.push("test sloc".to_owned());
         let mut rows = Vec::new();
         for a in &report.arms {
@@ -1745,9 +2323,9 @@ pub fn render_markdown(report: &Report) -> String {
                     regression,
                     cell(c.regressions_new.as_ref()),
                 ];
-                for e in EROSION {
-                    let m = c.application.get(e).and_then(Option::as_ref);
-                    let d = c.application_delta.get(e).and_then(Option::as_ref);
+                for e in EROSION.iter().chain(&[COGNITIVE]) {
+                    let m = c.application.get(*e).and_then(Option::as_ref);
+                    let d = c.application_delta.get(*e).and_then(Option::as_ref);
                     row.push(match d {
                         Some(d) => format!("{} (Δ {})", cell(m), signed(d.mean)),
                         None => cell(m),
@@ -1790,6 +2368,7 @@ pub fn render_markdown(report: &Report) -> String {
     }
 
     render_cost_per_lift(&mut out, report);
+    render_paired(&mut out, report);
     render_stage_costs(&mut out, report);
 
     if let Some(b) = &report.baseline {
@@ -1883,6 +2462,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn small_paired_figures_keep_four_significant_digits() {
+        assert_eq!(fine(0.03), "+0.03");
+        assert_eq!(fine(0.000_123_4), "+0.0001234");
+        assert_eq!(fine(-0.000_5), "-0.0005");
+        assert_eq!(fine(200_000.0), "+200000");
+        assert_eq!(fine(0.0), "0");
+        assert_eq!(fine_unsigned(Some(0.25)), "0.25");
+        assert_eq!(fine_unsigned(None), "—");
+    }
+
+    #[test]
     fn numbers_render_compactly() {
         assert_eq!(num(2.0), "2");
         assert_eq!(num(0.125), "0.125");
@@ -1944,9 +2534,20 @@ mod tests {
         for m in LIFT_MEASURES {
             assert!(get(m).0.is_some(), "{m}");
         }
-        // pass rate, regressions, app final+change, tests, snapshot, scb-check
+        assert_eq!(get("strict_solve_rate"), (some("higher"), None));
+        assert_eq!(get("last_checkpoint_solve_rate"), (some("higher"), None));
+        assert_eq!(
+            get("app_cognitive_per_kloc_final"),
+            (some("lower"), some("application"))
+        );
+        assert_eq!(
+            get("app_cognitive_per_kloc_change"),
+            (some("lower"), some("application"))
+        );
+        // pass rate, strict and last-checkpoint solve rates, regressions, app
+        // final+change, app cognitive final+change, tests, snapshot, scb-check
         // final+change, usage.
-        assert_eq!(infos.len(), 1 + 3 + 20 + 12 + 20 + 6 + 10);
+        assert_eq!(infos.len(), 1 + 2 + 3 + 20 + 2 + 12 + 20 + 6 + 10);
     }
 
     /// A checkpoint whose stages are all unattributed: `cost` dollars
@@ -1959,6 +2560,7 @@ mod tests {
             order: 1,
             passed: true,
             evaluated: true,
+            strict_passed: true,
             quality: None,
             split: None,
             regression: None,
@@ -1973,7 +2575,55 @@ mod tests {
                 };
                 Breakdown::reconcile(None, cost.unwrap_or(0.0), &recorded, cost.is_some())
             }),
+            cognitive: None,
         }
+    }
+
+    /// A checkpoint that is strictly solved or not.
+    fn solved(name: &str, strict: bool) -> outputs::CheckpointOutput {
+        outputs::CheckpointOutput {
+            strict_passed: strict,
+            ..staged(name, None, None)
+        }
+    }
+
+    #[test]
+    fn last_checkpoint_solve_counts_an_unreached_final_checkpoint_as_unsolved() {
+        let problem = |name: &str, checkpoints| ProblemOutput {
+            problem: name.to_owned(),
+            checkpoints,
+        };
+        let unit = Unit {
+            seed: Some(1),
+            problems: vec![
+                // Reached its third and last checkpoint and solved it.
+                problem(
+                    "done",
+                    vec![solved("c1", false), solved("c2", true), solved("c3", true)],
+                ),
+                // Solved every checkpoint it reached, but stopped at two of three.
+                problem("stopped", vec![solved("c1", true), solved("c2", true)]),
+                // Reached its last checkpoint and failed it.
+                problem(
+                    "failed",
+                    vec![solved("c1", true), solved("c2", true), solved("c3", false)],
+                ),
+                // No output at all.
+                problem("missing", Vec::new()),
+            ],
+            lane: None,
+        };
+        let expected: BTreeMap<String, u64> = ["done", "stopped", "failed", "missing"]
+            .into_iter()
+            .map(|p| (p.to_owned(), 3))
+            .collect();
+        let v = unit_values(&unit, Some(&expected));
+        assert_eq!(v[LAST_CHECKPOINT_SOLVE_RATE], 0.25);
+        // Six strictly solved of twelve expected checkpoints.
+        assert_eq!(v[STRICT_SOLVE_RATE], 0.5);
+        // Without the manifest's counts, the stopped problem's last observed
+        // checkpoint is its last.
+        assert_eq!(unit_values(&unit, None)[LAST_CHECKPOINT_SOLVE_RATE], 0.5);
     }
 
     #[test]

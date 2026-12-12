@@ -239,6 +239,9 @@ Each metric is computed per seed, from SCBench's per-checkpoint files
 | Metric | Per seed | Better |
 |---|---|---|
 | `pass_rate` | checkpoints passing ÷ Σ over problems of the larger of the manifest's and the observed checkpoint count | higher |
+| `strict_solve_rate` | checkpoints where every executed test of every group passed, `Regression` and `Error` included, whatever the pass policy ÷ the same denominator | higher |
+| `last_checkpoint_solve_rate` | problems whose final checkpoint was reached and strictly solved ÷ the run's problems | higher |
+| `app_cognitive_per_kloc_final`, `_change` | Cognitive Complexity per thousand source lines of the application code in the checkpoint's `snapshot/`, at the last checkpoint and its change since the first | lower |
 | `cc_max_final` | mean over problems of the highest cyclomatic complexity of any function, at the problem's last checkpoint with quality data | lower |
 | `cc_high_count_final` | functions with complexity above 10, at the last checkpoint | lower |
 | `mi_mean_final` | mean maintainability index per file, at the last checkpoint | higher |
@@ -300,6 +303,33 @@ reach `done`. `lane_failure_reasons` counts them per reason (`parked`,
 each reason. A lane failure separates "the lane produced worse code" from
 "the lane did not finish". File each one a live run exposes as an rdm task
 tagged `benchmark`, and fix it in rdm proper, never in bench config.
+
+### Paired comparison
+
+The report (schema 4) also sets every arm against the `--lift-against` arm
+(default `just-solve`) by problem. Per problem and seed it fits the slope of
+SCBench's erosion and verbosity, and of the application code's Cognitive
+Complexity per kLOC, against the checkpoint index. It gives each arm's mean
+paired slope difference with a 95% bootstrap interval over problems, the
+same over the problems where both arms spent within 20% of the same tokens,
+the paired token difference (per lane stage for two rdm arms), and each
+slope difference per million additional tokens. See
+[`bench/scbench/README.md`](../bench/scbench/README.md) § "Paired comparison
+against an arm" for the definitions and their limits.
+
+### Sizing a sweep
+
+`scbench power` projects the problems and seeds a slope or token difference
+needs at 80% power from the report's `between_problem_variance` and
+`seed_variance`, without reading a run or making a call:
+
+```bash
+cargo run -q -p rdm-devtools --bin rdm-measure -- scbench power \
+  --effect 0.02 --variance 0.0004 --seed-variance 0.0008 --seeds 1,2,3,5
+```
+
+See [`bench/scbench/README.md`](../bench/scbench/README.md) § "Sizing a
+sweep: scbench power".
 
 ## Recording a baseline
 

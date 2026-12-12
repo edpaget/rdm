@@ -480,3 +480,14 @@ pub fn write_trace(
         std::fs::write(&path, &f.text).expect("trace file");
     }
 }
+
+/// Writes `files` (`(path relative to the snapshot, text)`) into one
+/// checkpoint's `snapshot/`, the code SCBench keeps as the agent left it.
+pub fn write_snapshot(run_dir: &Path, problem: &str, checkpoint: &str, files: &[(&str, &str)]) {
+    let dir = checkpoint_dir(run_dir, problem, checkpoint).join("snapshot");
+    for (rel, text) in files {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, text).expect("snapshot file");
+    }
+}

@@ -28,6 +28,10 @@
 //! run-level [`CHECKPOINT_RESULTS_FILE`] ([`ScbCheck`]). A checkpoint with
 //! an inference record also gets its cost split by lane stage from its
 //! Claude traces ([`stages`]).
+//!
+//! A checkpoint whose [`SNAPSHOT_DIR`] survives also gets the Cognitive
+//! Complexity of its Python, split into application and test code
+//! ([`cognitive`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -35,6 +39,7 @@ use std::path::Path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use super::cognitive::{self, SnapshotScore};
 use super::lane;
 use super::stages::{self, Breakdown, Pricing};
 
@@ -59,6 +64,9 @@ pub const STREAM_FILE: &str = "agent/stdout.jsonl";
 /// SCBench's run-level per-checkpoint results (one JSON object a line, in
 /// the unit's run directory), carrying the scb-check composites.
 pub const CHECKPOINT_RESULTS_FILE: &str = "checkpoint_results.jsonl";
+/// SCBench's `SNAPSHOT_DIR_NAME`: the checkpoint's code as the agent left
+/// it, scored for Cognitive Complexity ([`cognitive`]).
+pub const SNAPSHOT_DIR: &str = "snapshot";
 
 /// The erosion metrics, in report order.
 pub const EROSION: [&str; 10] = [
@@ -401,6 +409,11 @@ pub struct CheckpointOutput {
     pub passed: bool,
     /// Whether it has an [`EVALUATION_FILE`].
     pub evaluated: bool,
+    /// Whether it is strictly solved: evaluated with at least one test, and
+    /// every executed test of every group (`Regression` and `Error`
+    /// included) passed, whatever the pass policy. SCBench's
+    /// `strict_pass_rate == 1`.
+    pub strict_passed: bool,
     /// Its whole-snapshot quality figures (tests included), when evaluated.
     pub quality: Option<Quality>,
     /// Its quality split into application and test code; `Some` only when
@@ -422,6 +435,8 @@ pub struct CheckpointOutput {
     /// Its cost and tokens by lane stage, reconciled with the recorded
     /// totals; `Some` exactly when it has an inference record.
     pub stages: Option<Breakdown>,
+    /// The Cognitive Complexity of its [`SNAPSHOT_DIR`], when it has one.
+    pub cognitive: Option<SnapshotScore>,
 }
 
 /// One problem's checkpoints, in SCBench's `(order, name)` order.
@@ -455,6 +470,13 @@ struct TestGroup {
 }
 
 impl EvaluationJson {
+    /// Whether every executed test of every group passed, with at least one
+    /// executed.
+    fn strict(&self) -> bool {
+        let total: u64 = self.total_counts.values().sum();
+        total > 0 && self.pass_counts.values().sum::<u64>() == total
+    }
+
     fn regression(&self) -> Option<RegressionCounts> {
         let total = *self.total_counts.get("Regression")?;
         Some(RegressionCounts {
@@ -835,6 +857,7 @@ pub fn read_unit(
                     pricing.is_some(),
                 )
             });
+            let cognitive = cognitive::score_snapshot(&dir.join(SNAPSHOT_DIR))?;
             checkpoints.push(CheckpointOutput {
                 scb_check: scb.get(&(problem.clone(), name.clone())).copied(),
                 name,
@@ -843,6 +866,7 @@ pub fn read_unit(
                     !e.infrastructure_failure && policy.check(&e.pass_counts, &e.total_counts)
                 }),
                 evaluated: eval.is_some(),
+                strict_passed: eval.as_ref().is_some_and(EvaluationJson::strict),
                 quality: quality.map(Quality::from),
                 split,
                 regression: eval.as_ref().and_then(EvaluationJson::regression),
@@ -850,6 +874,7 @@ pub fn read_unit(
                 regression_tests,
                 inference,
                 stages: by_stage,
+                cognitive,
             });
         }
         out.push(ProblemOutput {
@@ -902,6 +927,35 @@ mod tests {
             ];
             assert_eq!(got, want, "{policy:?}");
         }
+    }
+
+    #[test]
+    fn strict_pass_needs_every_executed_test_of_every_group() {
+        let eval = |pass: &[(&str, u64)], total: &[(&str, u64)]| EvaluationJson {
+            pass_counts: counts(pass),
+            total_counts: counts(total),
+            infrastructure_failure: false,
+            tests: BTreeMap::new(),
+        };
+        assert!(
+            eval(
+                &[("Core", 4), ("Regression", 2)],
+                &[("Core", 4), ("Regression", 2)]
+            )
+            .strict()
+        );
+        // Core passes (every pass policy on Core holds) but a Regression fails.
+        assert!(
+            !eval(
+                &[("Core", 4), ("Regression", 1)],
+                &[("Core", 4), ("Regression", 2)]
+            )
+            .strict()
+        );
+        assert!(!eval(&[], &[]).strict());
+        assert!(!eval(&[("Core", 0)], &[("Core", 0)]).strict());
+        // An Error group's failure fails it too (unlike all-non-error-cases).
+        assert!(!eval(&[("Core", 2)], &[("Core", 2), ("Error", 1)]).strict());
     }
 
     #[test]
@@ -1345,6 +1399,7 @@ mod tests {
             order,
             passed: false,
             evaluated,
+            strict_passed: false,
             quality: None,
             split: None,
             regression: None,
@@ -1360,6 +1415,7 @@ mod tests {
             inference: None,
             scb_check: None,
             stages: None,
+            cognitive: None,
         }
     }
 

@@ -57,7 +57,14 @@
 //! ([`stats`]), sets every rdm arm against every control arm, and saves or
 //! compares a baseline ([`baseline`]). It prices quality lift against a
 //! baseline arm and splits each rdm arm's cost by lane stage from the
-//! checkpoints' Claude traces ([`stages`]). It makes no call at all.
+//! checkpoints' Claude traces ([`stages`]). It sets every arm against the
+//! same baseline arm as paired, budget-matched per-checkpoint slopes
+//! ([`slopes`]), with the Cognitive Complexity of each checkpoint's
+//! snapshot ([`cognitive`]) as one of them. It makes no call at all.
+//!
+//! `scbench power` ([`power`]) is the dry-run projection of the problems and
+//! seeds a paired slope or token difference needs at 80% power; it reads no
+//! run and makes no call.
 //!
 //! `scbench image build` (slow: a release build of rdm plus SCBench's base
 //! image) builds the payload image from the rdm checkout under test, then has
@@ -65,6 +72,7 @@
 //! in it. Neither runs an agent or makes a paid call.
 
 pub mod baseline;
+pub mod cognitive;
 pub mod containers;
 pub mod environment;
 pub mod exec;
@@ -74,9 +82,11 @@ pub mod lane;
 pub mod manifest;
 pub mod outputs;
 pub mod plan;
+pub mod power;
 pub mod rdm_image;
 pub mod redact;
 pub mod report;
+pub mod slopes;
 pub mod stages;
 pub mod stats;
 

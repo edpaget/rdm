@@ -52,6 +52,10 @@
 //!                            [--stop-grace-secs N] [--baseline NAME] [--dry-run]
 //! rdm-measure scbench report --run DIR [--baseline NAME] [--save-baseline NAME]
 //!                            [--lift-against ARM] [--format markdown|json]
+//! rdm-measure scbench power [--effect X --variance V [--seed-variance W]]
+//!                           [--token-difference T --token-variance V
+//!                            [--token-seed-variance W]]
+//!                           [--seeds N,...] [--format markdown|json]
 //! rdm-measure scbench image build [--manifest PATH] [--cache-dir DIR]
 //!                                 [--docker-bin PATH] [--uv-bin PATH]
 //! rdm-measure scbench image check [--manifest PATH] [--cache-dir DIR]
@@ -465,6 +469,81 @@ enum ScbenchCmd {
     /// Build or smoke-check the rdm-equipped agent image that arms with
     /// `image = "rdm"` run in. No paid call.
     Image(ScbenchImageArgs),
+    /// The dry-run projection: how many problems and seeds a paired slope
+    /// or token difference needs at 80% power (two-sided α = 0.05, normal
+    /// approximation). Reads no run, makes no call.
+    Power(ScbenchPowerArgs),
+}
+
+#[derive(clap::Args)]
+#[command(group(
+    clap::ArgGroup::new("target")
+        .required(true)
+        .multiple(true)
+        .args(["effect", "token_difference"])
+))]
+struct ScbenchPowerArgs {
+    /// The per-checkpoint slope difference to detect.
+    #[arg(
+        long,
+        value_name = "X",
+        requires = "variance",
+        allow_negative_numbers = true
+    )]
+    effect: Option<f64>,
+    /// The between-problem variance of the true slope difference (the
+    /// report's paired `between_problem_variance`).
+    #[arg(
+        long,
+        value_name = "V",
+        requires = "effect",
+        allow_negative_numbers = true
+    )]
+    variance: Option<f64>,
+    /// The seed variance of a one-seed paired slope difference (the report's
+    /// paired `seed_variance`; default 0, so seeds buy nothing).
+    #[arg(
+        long,
+        value_name = "W",
+        requires = "effect",
+        allow_negative_numbers = true
+    )]
+    seed_variance: Option<f64>,
+    /// The per-problem token difference to detect.
+    #[arg(
+        long,
+        value_name = "T",
+        requires = "token_variance",
+        allow_negative_numbers = true
+    )]
+    token_difference: Option<f64>,
+    /// The between-problem variance of the true token difference.
+    #[arg(
+        long,
+        value_name = "V",
+        requires = "token_difference",
+        allow_negative_numbers = true
+    )]
+    token_variance: Option<f64>,
+    /// The seed variance of a one-seed paired token difference (default 0).
+    #[arg(
+        long,
+        value_name = "W",
+        requires = "token_difference",
+        allow_negative_numbers = true
+    )]
+    token_seed_variance: Option<f64>,
+    /// The seed counts per arm to project.
+    #[arg(
+        long,
+        value_name = "N,...",
+        value_delimiter = ',',
+        default_value = "1,2,3,5"
+    )]
+    seeds: Vec<u64>,
+    /// What to print.
+    #[arg(long, value_enum, default_value = "markdown")]
+    format: MarkdownOrJson,
 }
 
 #[derive(clap::Args)]
@@ -1439,12 +1518,34 @@ fn scbench_report_cmd(a: &ScbenchReportArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
+fn scbench_power_cmd(a: &ScbenchPowerArgs) -> Result<ExitCode, String> {
+    let target = |effect: Option<f64>, variance: Option<f64>, seed_variance: Option<f64>| {
+        Some(scbench::power::Target {
+            effect: effect?,
+            variance: variance?,
+            seed_variance: seed_variance.unwrap_or(0.0),
+        })
+    };
+    let options = scbench::power::ProjectionOptions {
+        slope: target(a.effect, a.variance, a.seed_variance),
+        tokens: target(a.token_difference, a.token_variance, a.token_seed_variance),
+        seeds: a.seeds.clone(),
+        format: match a.format {
+            MarkdownOrJson::Markdown => scbench::power::Format::Markdown,
+            MarkdownOrJson::Json => scbench::power::Format::Json,
+        },
+    };
+    let code = scbench::power::run(&options, &mut std::io::stdout())?;
+    Ok(ExitCode::from(code))
+}
+
 fn scbench_cmd(a: &ScbenchArgs) -> Result<ExitCode, String> {
     let r = match &a.command {
         ScbenchCmd::Run(r) => r,
         ScbenchCmd::Report(r) => return scbench_report_cmd(r),
         ScbenchCmd::Ladder(l) => return scbench_ladder_cmd(l),
         ScbenchCmd::Image(i) => return scbench_image_cmd(i),
+        ScbenchCmd::Power(p) => return scbench_power_cmd(p),
     };
     let bench = checkout_root().join("bench/scbench");
     let options = scbench::RunOptions {
