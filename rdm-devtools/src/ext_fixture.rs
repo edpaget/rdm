@@ -24,7 +24,8 @@
 //! - `<n>.nested {op, input}` calls `op` through the host and returns
 //!   `{ok}` or `{err}`;
 //! - `<n>.sleep {ms, write?}` writes widget `write` when given, then
-//!   sleeps; `<n>.fail` fails with `<n>.failed`, and
+//!   sleeps; `<n>.wait {ms}` sleeps and is read-only, so an event handler
+//!   may call it; `<n>.fail` fails with `<n>.failed`, and
 //!   `<n>.bad-output` returns output its schema does not allow;
 //! - `<n>.events` returns every event it has received, and
 //!   `<n>.event-calls` the outcome of every operation its event handler
@@ -87,6 +88,41 @@ pub struct Scenario {
     /// outcome kept for `<n>.event-calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_calls: Vec<NestedCall>,
+    /// How the binary breaks the protocol, or asks the host for what it
+    /// must refuse; it serves the protocol properly when absent. The
+    /// built-in ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub misbehave: Option<Misbehave>,
+}
+
+/// What the fixture binary does instead of answering a request. Every mode
+/// but [`InitializeRequest`](Misbehave::InitializeRequest) answers
+/// `initialize` properly and acts on each later request (`op/call` or
+/// `event`); that one acts on `initialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Misbehave {
+    /// Writes a line that is not JSON.
+    Garbage,
+    /// Answers with a response to another request's ID.
+    WrongId,
+    /// Sends a notification: a request without an ID.
+    Notification,
+    /// Sends a request for a method that is no `host/*` method.
+    NonHostRequest,
+    /// Writes a line that is not UTF-8.
+    NonUtf8,
+    /// Answers with `"jsonrpc": "1.0"`.
+    BadVersion,
+    /// Sends a `host/kinds` request while answering `initialize`.
+    InitializeRequest,
+    /// Asks the host for `host/nope`, which it has not, and answers the
+    /// request with `{"answer": {"ok": result} | {"err": error}}`: what
+    /// the host said.
+    UnknownHostMethod,
+    /// Asks the host for `host/get` with params that do not decode, and
+    /// answers as [`UnknownHostMethod`](Misbehave::UnknownHostMethod).
+    BadHostParams,
 }
 
 /// An operation call made through the host.
@@ -520,6 +556,7 @@ impl Extension for ScenarioExtension {
                 self.op("store-write", true, object(&["id"]), json!({})),
                 self.op("nested", true, object(&["op"]), object(&[])),
                 self.op("sleep", true, object(&["ms"]), json!({})),
+                self.op("wait", false, object(&["ms"]), json!({})),
                 self.op("fail", false, object(&[]), json!({})),
                 self.op("bad-output", false, object(&[]), object(&["ok"])),
                 self.op("events", false, object(&[]), json!({ "type": "array" })),
@@ -576,6 +613,10 @@ impl Extension for ScenarioExtension {
                 if let Some(id) = input["write"].as_str() {
                     host.put("p", &DocRef::new("widget", id), &widget_doc(id))?;
                 }
+                std::thread::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0)));
+                Ok(json!({}))
+            }
+            "wait" => {
                 std::thread::sleep(Duration::from_millis(input["ms"].as_u64().unwrap_or(0)));
                 Ok(json!({}))
             }

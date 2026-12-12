@@ -406,6 +406,12 @@ pub fn starts(log: &Path) -> Vec<u32> {
         .collect()
 }
 
+/// Whether process `pid` is gone: killed and reaped.
+pub fn gone(pid: u32) -> bool {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
+    rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH)
+}
+
 /// The pids the fixture logged a clean exit for.
 pub fn exits(log: &Path) -> Vec<u32> {
     log_lines(log)

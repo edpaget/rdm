@@ -1,6 +1,8 @@
 //! A child that exceeds a call's deadline is killed and the call fails with
 //! a deadline error; so is a subscriber that misses an event's deadline,
 //! and a child that never answers `initialize` is refused at registration.
+//! The time a nested call takes is not its caller's: a caller whose
+//! nested call outlasts it is not stopped, and a subscriber is not blamed.
 
 mod support;
 
@@ -8,22 +10,14 @@ use std::time::{Duration, Instant};
 
 use rdm_devtools::ext_fixture::{Scenario, ScenarioExtension};
 use rdm_host::{
-    Error, EventDetail, EventName, ExecutableExtension, ExtensionHost, ManifestCache, Ports,
-    RefusalReason, SubscriberFailure,
+    Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionHost, ManifestCache,
+    Ports, RefusalReason, SubscriberFailure,
 };
-use rustix::io::Errno;
-use rustix::process::{Pid, test_kill_process};
 use serde_json::json;
 
 use support::ext::{
-    CountingStore, Helper, context, fixture_copy, kinds, scenario, starts, store, widgets,
+    CountingStore, Helper, context, fixture_copy, gone, kinds, scenario, starts, store, widgets,
 };
-
-/// Whether process `pid` is gone: killed and reaped.
-fn gone(pid: u32) -> bool {
-    let pid = Pid::from_raw(i32::try_from(pid).unwrap()).unwrap();
-    test_kill_process(pid) == Err(Errno::SRCH)
-}
 
 const DEADLINE: Duration = Duration::from_millis(300);
 const BOUND: Duration = Duration::from_secs(10);
@@ -184,4 +178,99 @@ fn a_child_that_never_answers_initialize_is_refused_and_the_rest_register() {
                 .is_none(),
         "a failure is not cached"
     );
+}
+
+#[test]
+fn a_nested_call_longer_than_the_caller_has_left_does_not_stop_the_caller() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let exe = fixture_copy(dir.path(), "fx", &scenario("fx", &log));
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .extension(Box::new(ScenarioExtension::new(Scenario::new("other"))))
+        .call_deadline(DEADLINE)
+        .build();
+    let mut store = CountingStore::new(store());
+    let [pid] = starts(&log)[..] else {
+        panic!("the child started once");
+    };
+
+    // The built-in callee's own deadline is advisory, so it runs three
+    // times the caller's whole deadline; the caller's clock is stopped
+    // meanwhile.
+    let callee_ms = 3 * u64::try_from(DEADLINE.as_millis()).unwrap();
+    let before = Instant::now();
+    let outcome = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.nested",
+            json!({ "op": "other.wait", "input": { "ms": callee_ms } }),
+        )
+        .unwrap();
+    assert!(before.elapsed() >= 3 * DEADLINE);
+    assert_eq!(outcome.output, json!({ "ok": {} }));
+    assert!(!gone(pid), "the caller was not stopped");
+
+    let again = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.echo",
+            json!({ "text": "again" }),
+        )
+        .unwrap();
+    assert_eq!(again.output["text"], "again");
+    assert_eq!(starts(&log), vec![pid], "the same child answers");
+}
+
+#[test]
+fn a_subscriber_is_not_blamed_for_the_nested_calls_it_makes() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let callee_ms = 3 * u64::try_from(DEADLINE.as_millis()).unwrap();
+    let guard = Scenario {
+        subscriptions: vec![widgets(EventName::Validate, EventDetail::Refs)],
+        event_calls: vec![rdm_devtools::ext_fixture::NestedCall {
+            op: "other.wait".to_string(),
+            input: json!({ "ms": callee_ms }),
+        }],
+        ..scenario("fx", &log)
+    };
+    let exe = fixture_copy(dir.path(), "fx", &guard);
+    let transports: [(&str, Box<dyn Extension>); 2] = [
+        ("built-in", Box::new(ScenarioExtension::new(guard.clone()))),
+        ("executable", Box::new(ExecutableExtension::new(&exe))),
+    ];
+    for (transport, fixture) in transports {
+        let mut host = ExtensionHost::builder(&kinds)
+            .extension(fixture)
+            .extension(Box::new(ScenarioExtension::new(Scenario::new("other"))))
+            .event_deadline(DEADLINE)
+            .build();
+        let mut store = CountingStore::new(store());
+
+        let before = Instant::now();
+        let outcome = host.call(
+            Ports::new(&mut store, context()),
+            "other.write",
+            json!({ "action": "put", "id": "n", "title": "New" }),
+        );
+
+        assert!(before.elapsed() >= 3 * DEADLINE, "{transport}");
+        assert!(outcome.is_ok(), "{transport}: {outcome:?}");
+        assert_eq!(store.commits, 1, "{transport}");
+        let calls = host
+            .call(
+                Ports::new(&mut store, context()),
+                "fx.event-calls",
+                json!({}),
+            )
+            .unwrap();
+        assert_eq!(
+            calls.output,
+            json!([{ "event": "validate", "op": "other.wait", "ok": {} }]),
+            "{transport}"
+        );
+    }
 }
