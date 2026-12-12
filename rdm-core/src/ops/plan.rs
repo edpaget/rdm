@@ -370,6 +370,66 @@ pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
     }
 }
 
+/// The reviews targeting plan `slug` itself (`plan/<slug>`), in id order.
+///
+/// These are the reviews *on* the plan document — what `plan show` lists
+/// under `reviews` — as opposed to [`change_reviews_for_plan`], the
+/// `change/` reviews of the code written against it.
+///
+/// # Errors
+///
+/// As [`crate::ops::reviews::list_reviews`].
+pub fn reviews_on_plan(
+    store: &impl Store,
+    project: &str,
+    slug: &str,
+) -> Result<Vec<(String, Document<crate::model::Review>)>> {
+    let all = crate::ops::reviews::list_reviews(store, project)?;
+    Ok(crate::ops::reviews::filter_reviews(
+        all,
+        &crate::ops::reviews::ReviewFilter {
+            target: Some(ReviewTarget::Item(ItemRef::Plan {
+                slug: slug.to_string(),
+            })),
+            ..Default::default()
+        },
+    ))
+}
+
+/// What `plan show` reports for plan `slug`: the plan as it is now or, with
+/// `at`, its body as it was at revision `at`; its body emptied under
+/// `no_body`; and, always as they are now, the reviews on it and the
+/// `change/` reviews of the code written against it.
+///
+/// # Errors
+///
+/// As [`crate::io::load_plan`] / [`crate::io::load_plan_at`],
+/// [`reviews_on_plan`] and [`change_reviews_for_plan`].
+pub fn plan_view(
+    store: &impl crate::store::VersionedStore,
+    project: &str,
+    slug: &str,
+    at: Option<&str>,
+    no_body: bool,
+) -> Result<crate::json::PlanJson> {
+    let mut doc = match at {
+        Some(sha) => crate::io::load_plan_at(store, project, slug, sha)?,
+        None => crate::io::load_plan(store, project, slug)?,
+    };
+    if no_body {
+        doc.body = String::new();
+    }
+    let reviews = reviews_on_plan(store, project, slug)?;
+    let change_reviews = change_reviews_for_plan(store, project, slug)?;
+    Ok(crate::json::plan_detail_to_json(
+        slug,
+        &doc,
+        &reviews,
+        &change_reviews,
+        at,
+    ))
+}
+
 /// Lists the `change/<sha>` reviews whose `implements` names `plan/<slug>`,
 /// in review-id order.
 ///

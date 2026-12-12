@@ -401,6 +401,8 @@ fn build(parent: &Path) -> Result<Template, Failure> {
             p,
         ]],
     )?;
+    let mut meta = BTreeMap::new();
+    plans(&fixture, &mut meta)?;
     fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
     let seed = head(&fixture)?;
     steps(
@@ -457,6 +459,76 @@ fn build(parent: &Path) -> Result<Template, Failure> {
         plan: root.join("plan"),
         code,
         root,
-        meta: BTreeMap::from([("seed".to_string(), seed), ("head".to_string(), head)]),
+        meta: {
+            meta.insert("seed".to_string(), seed);
+            meta.insert("head".to_string(), head);
+            meta
+        },
     })
+}
+
+/// An approved plan (`beta-plan`, approved by review `meta("plan_review")`)
+/// and a superseded one (`plain-task-plan`, replaced by
+/// `plain-task-plan-v2`).
+fn plans(fixture: &SeededPlan, meta: &mut BTreeMap<String, String>) -> Result<(), Failure> {
+    let p = PROJECT;
+    fixture.ok(&[
+        "plan",
+        "create",
+        "beta-plan",
+        "--title",
+        "Beta plan",
+        "--implements",
+        "phase/second-roadmap/2",
+        "--body",
+        "Plan the beta phase.",
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    let review = fixture.json(&[
+        "--format",
+        "json",
+        "review",
+        "start",
+        "--on",
+        "plan/beta-plan",
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    let id = review["id"]
+        .as_str()
+        .ok_or_else(|| infra(format!("review start printed no id: {review}")))?
+        .to_string();
+    fixture.ok(&[
+        "review",
+        "submit",
+        &id,
+        "--verdict",
+        "approve",
+        "--body",
+        "Approved.",
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    meta.insert("plan_review".to_string(), id);
+    fixture.ok(&[
+        "plan",
+        "create",
+        "plain-task-plan-v2",
+        "--title",
+        "Plain task plan, take two",
+        "--implements",
+        "task/plain-task",
+        "--supersedes",
+        "plan/plain-task-plan",
+        "--body",
+        "Do the plain thing better.",
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    Ok(())
 }

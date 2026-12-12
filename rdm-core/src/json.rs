@@ -792,6 +792,24 @@ pub fn plan_to_json(
     }
 }
 
+/// Build the [`PlanJson`] `plan show` prints: [`plan_to_json`] with the
+/// reviews on the plan, plus the `change/` reviews of the code written
+/// against it (those [`plan_change_review_to_json`] maps).
+pub fn plan_detail_to_json(
+    slug: &str,
+    doc: &Document<Plan>,
+    reviews: &[(String, Document<Review>)],
+    change_reviews: &[(String, Document<Review>)],
+    revision: Option<&str>,
+) -> PlanJson {
+    plan_to_json(slug, doc, reviews, revision).with_change_reviews(
+        change_reviews
+            .iter()
+            .filter_map(|(id, rd)| plan_change_review_to_json(id, rd))
+            .collect(),
+    )
+}
+
 /// Build a [`PlanSummaryJson`] from a plan document and its slug.
 pub fn plan_summary_to_json(slug: &str, doc: &Document<Plan>) -> PlanSummaryJson {
     let fm = &doc.frontmatter;

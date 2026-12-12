@@ -7,10 +7,8 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
 use rdm_core::display;
-use rdm_core::item_ref::ItemRef;
 use rdm_core::json;
 use rdm_core::model::ReviewTarget;
-use rdm_core::ops::reviews::ReviewFilter;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 
 use super::{commit_mutation, map_body_clobber, maybe_print_uncommitted_hint, resolve_body};
@@ -27,30 +25,6 @@ fn parse_item_ref(raw: &str, flag: &str) -> Result<ReviewTarget> {
             "{flag} '{raw}' is not a valid item reference ({e}) — pass phase/<roadmap>/<stem-or-number>, task/<slug>, or plan/<slug>"
         )
     })
-}
-
-/// Loads the reviews targeting `slug`, in id order.
-fn reviews_on_plan(
-    store: &AppStore,
-    project: &str,
-    slug: &str,
-) -> Result<
-    Vec<(
-        String,
-        rdm_core::document::Document<rdm_core::model::Review>,
-    )>,
-> {
-    let all = rdm_core::ops::reviews::list_reviews(store, project)
-        .context("failed to list reviews for the plan")?;
-    Ok(rdm_core::ops::reviews::filter_reviews(
-        all,
-        &ReviewFilter {
-            target: Some(ReviewTarget::Item(ItemRef::Plan {
-                slug: slug.to_string(),
-            })),
-            ..Default::default()
-        },
-    ))
 }
 
 pub fn run(
@@ -126,7 +100,8 @@ pub fn run(
             }
             // Under `--at <sha>` only the body is historical: the reviews and
             // change reviews below are always the current state.
-            let reviews = reviews_on_plan(store, &project, &slug)?;
+            let reviews = rdm_core::ops::plan::reviews_on_plan(store, &project, &slug)
+                .context("failed to list reviews for the plan")?;
             // Reviews *on* the plan document and `change/` reviews of the
             // code written against it are kept as two distinct lists — see
             // `PlanJson::change_reviews`.
@@ -155,13 +130,13 @@ pub fn run(
                     )
                 ),
                 OutputFormat::Json => {
-                    let j = json::plan_to_json(&slug, &doc, &reviews, at.as_deref())
-                        .with_change_reviews(
-                            change_reviews
-                                .iter()
-                                .filter_map(|(id, rd)| json::plan_change_review_to_json(id, rd))
-                                .collect(),
-                        );
+                    let j = json::plan_detail_to_json(
+                        &slug,
+                        &doc,
+                        &reviews,
+                        &change_reviews,
+                        at.as_deref(),
+                    );
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&j).context("failed to serialize plan")?
