@@ -632,9 +632,18 @@ pub fn exceeds(delta: Option<f64>, mdd: Option<f64>) -> Option<bool> {
     Some(delta?.abs() > mdd?)
 }
 
+/// `mdd` when it is estimable: a zero or non-finite MDD comes from a
+/// degenerate input (one review cluster, or no discordance, collapses every
+/// bootstrap resample onto the same Δ) and is `None`, never a threshold.
+pub fn estimable_mdd(mdd: Option<f64>) -> Option<f64> {
+    mdd.filter(|m| m.is_finite() && *m > 0.0)
+}
+
 impl Power {
     fn with_observed(mut self, delta: Option<f64>) -> Self {
         self.observed = delta.map(f64::abs);
+        self.mdd = estimable_mdd(self.mdd);
+        self.mdd_bootstrap = estimable_mdd(self.mdd_bootstrap);
         self.exceeds_mdd = exceeds(delta, self.mdd);
         self.exceeds_mdd_bootstrap = exceeds(delta, self.mdd_bootstrap);
         self
@@ -1664,7 +1673,10 @@ pub fn render_report(doc: &JsValue) -> String {
                 } else {
                     "not estimable".to_owned()
                 },
-                pts(f(p.and_then(|p| p.get("mddBootstrap")))).trim_start_matches('+'),
+                f(p.and_then(|p| p.get("mddBootstrap"))).map_or_else(
+                    || "not estimable".to_owned(),
+                    |x| pts(Some(x)).trim_start_matches('+').to_owned()
+                ),
             ));
         }
         let p = at(doc, &["score", "modes", m, "headline", "power", "tokens"]);
@@ -1674,7 +1686,7 @@ pub fn render_report(doc: &JsValue) -> String {
             f(p.and_then(|p| p.get("nEff")))
                 .map_or_else(|| "n/a".to_owned(), |x| format!("{x:.1}")),
             f(p.and_then(|p| p.get("mddBootstrap"))).map_or_else(
-                || "n/a".to_owned(),
+                || "not estimable".to_owned(),
                 |x| format!("{} tokens", count(Some(x)))
             ),
         ));
@@ -1775,7 +1787,8 @@ pub fn render_report(doc: &JsValue) -> String {
                 at(doc, &["score", "modes", m, "tokens", "deltaPerItem"]),
                 &count
             ),
-            count(f(p.and_then(|p| p.get("mddBootstrap")))),
+            f(p.and_then(|p| p.get("mddBootstrap")))
+                .map_or_else(|| "not estimable".to_owned(), |x| count(Some(x))),
             verdict(p.and_then(|p| p.get("exceedsMddBootstrap"))),
         ));
     }
@@ -2176,6 +2189,42 @@ mod tests {
         assert_eq!(exceeds(Some(0.05), Some(0.1)), Some(false));
         assert_eq!(exceeds(None, Some(0.1)), None);
         assert_eq!(exceeds(Some(0.2), None), None);
+    }
+
+    #[test]
+    fn a_zero_or_non_finite_mdd_is_not_estimable() {
+        assert_eq!(estimable_mdd(Some(0.0)), None);
+        assert_eq!(estimable_mdd(Some(-0.0)), None);
+        assert_eq!(estimable_mdd(Some(f64::NAN)), None);
+        assert_eq!(estimable_mdd(Some(f64::INFINITY)), None);
+        assert_eq!(estimable_mdd(None), None);
+        assert_eq!(estimable_mdd(Some(0.1)), Some(0.1));
+    }
+
+    #[test]
+    fn a_single_cluster_population_has_no_mdd_verdict() {
+        // One review: every bootstrap resample is the same, so SE is 0.
+        let rows = vec![
+            row("only", true, 1.0, false, true, 100.0, 300.0),
+            row("only", false, 1.0, false, true, 100.0, 300.0),
+            row("only", true, 1.0, false, false, 100.0, 300.0),
+            row("only", false, 1.0, false, false, 100.0, 300.0),
+        ];
+        let s = score(&table(rows), 200, 0);
+        let h = &s.modes["code"].headline;
+        assert!(close(h.stats["deltaTokens"].value, 200.0));
+        for p in [&h.power_tokens, &h.power_fk, &h.power_fd] {
+            assert_eq!(p.mdd_bootstrap, None, "{p:?}");
+            assert_eq!(p.exceeds_mdd_bootstrap, None, "{p:?}");
+            assert_eq!(p.exceeds_mdd, None, "{p:?}");
+        }
+        let doc = report_value(&JsValue::Null, &s);
+        let p = at(
+            &doc,
+            &["score", "modes", "code", "headline", "power", "tokens"],
+        );
+        assert_eq!(p.and_then(|p| p.get("mddBootstrap")), Some(&JsValue::Null));
+        assert_eq!(verdict(p.and_then(|p| p.get("exceedsMddBootstrap"))), "n/a");
     }
 
     #[test]

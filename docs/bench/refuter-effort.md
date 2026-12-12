@@ -224,9 +224,12 @@ precision at either effort.
 | plan | all projects | 61; 79 | 33.8% / 18.9% | 26.7% / 24.4% | +14.9 pts [0.0, +30.7]; +2.3 pts [−7.6, +12.6] | 102,686 / 199,072 | +96,385 [75,540, 120,827] | 19.7 / 14.6 pts |
 | plan | `rdm` | 1; 6 | 0.0% / 0.0% | 6.2% / 6.2% | 0.0 pts; 0.0 pts (no discordant pairs) | 77,063 / 113,809 | +36,745 [16,398, 49,211] | not estimable |
 
-- The appendix's by-project table prints `inside` for rdm's plan rates. That
-  verdict compares a zero difference with a bootstrap-SE MDD of 0, because
-  there were no discordant pairs. It carries no information.
+- rdm's plan rates had no discordant pairs, so every bootstrap resample gives
+  the same Δ and the bootstrap-SE MDD is 0. The tool reports any MDD that is
+  zero or non-finite (a stratum of one review, or one with no discordant pairs)
+  as not estimable, with verdict `n/a`. This applies to rdm's plan rates and to
+  the single-item Project E (code) and Project F (plan) token rows in the
+  appendix.
 - rdm's plan Δtok exceeds its bootstrap-SE MDD (23,025 tokens). However, it
   rests on 7 items (n_eff 4.7), so it is only an indication.
 
@@ -409,10 +412,10 @@ The headline population split by the corpus `project` of each item, beside all p
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
 | all projects | 36; 125 | 59.8% / 44.7% | 5.0% / 5.2% | -15.2 pts [-31.6 pts, +1.2 pts] | +0.2 pts [-1.1 pts, +1.5 pts] | 177,178 / 509,026 | 331,848 [301,597, 364,536] | 24.3 pts | 3.2 pts | inside / inside | inside / inside | exceeds |
 | Project A | 33; 99 | 61.8% / 45.5% | 6.0% / 6.6% | -16.3 pts [-33.1 pts, +0.8 pts] | +0.6 pts [-0.8 pts, +2.3 pts] | 190,215 / 549,595 | 359,380 [323,297, 398,898] | 23.9 pts | 3.7 pts | inside / inside | inside / inside | exceeds |
-| Project B | 3; 13 | 33.3% / 33.3% | 2.4% / 2.4% | +0.0 pts [-100.0 pts, +100.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 125,893 / 389,125 | 263,232 [212,378, 316,710] | not estimable | not estimable | n/a / inside | n/a / inside | exceeds |
-| Project C | 0; 3 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 219,718 / 495,333 | 275,615 [146,388, 433,500] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
-| Project D | 0; 5 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 98,873 / 314,553 | 215,680 [117,599, 295,596] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
-| Project E | 0; 1 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 137,229 / 360,402 | 223,173 [223,173, 223,173] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
+| Project B | 3; 13 | 33.3% / 33.3% | 2.4% / 2.4% | +0.0 pts [-100.0 pts, +100.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 125,893 / 389,125 | 263,232 [212,378, 316,710] | not estimable | not estimable | n/a / inside | n/a / n/a | exceeds |
+| Project C | 0; 3 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 219,718 / 495,333 | 275,615 [146,388, 433,500] | not estimable | not estimable | n/a / n/a | n/a / n/a | exceeds |
+| Project D | 0; 5 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 98,873 / 314,553 | 215,680 [117,599, 295,596] | not estimable | not estimable | n/a / n/a | n/a / n/a | exceeds |
+| Project E | 0; 1 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 137,229 / 360,402 | 223,173 [223,173, 223,173] | not estimable | not estimable | n/a / n/a | n/a / n/a | n/a |
 | Project F | 0; 4 | n/a / n/a | 10.7% / 0.0% | n/a n/a | -10.7 pts [-100.0 pts, +0.0 pts] | 131,948 / 297,185 | 165,237 [151,252, 249,963] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
 
 ##### plan
@@ -422,11 +425,11 @@ The headline population split by the corpus `project` of each item, beside all p
 | all projects | 61; 79 | 33.8% / 18.9% | 26.7% / 24.4% | -14.9 pts [-30.7 pts, +0.0 pts] | -2.3 pts [-12.6 pts, +7.6 pts] | 102,686 / 199,072 | 96,385 [75,540, 120,827] | 19.7 pts | 14.6 pts | inside / inside | inside / inside | exceeds |
 | Project A | 54; 58 | 31.2% / 18.8% | 26.8% / 26.8% | -12.5 pts [-29.2 pts, +4.2 pts] | +0.0 pts [-12.7 pts, +11.9 pts] | 101,982 / 197,732 | 95,749 [76,731, 116,643] | 20.8 pts | 17.8 pts | inside / inside | inside / inside | exceeds |
 | Project B | 4; 3 | 20.0% / 0.0% | 100.0% / 66.7% | -20.0 pts [-100.0 pts, +0.0 pts] | -33.3 pts [-100.0 pts, +0.0 pts] | 70,560 / 136,830 | 66,270 [44,791, 105,004] | not estimable | not estimable | n/a / inside | n/a / inside | exceeds |
-| Project C | 0; 3 | n/a / n/a | 33.3% / 33.3% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 189,542 / 544,458 | 354,917 [336,899, 363,926] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
-| Project D | 2; 3 | 100.0% / 50.0% | 0.0% / 0.0% | -50.0 pts [-100.0 pts, +0.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 111,628 / 135,548 | 23,920 [4,774, 43,321] | not estimable | not estimable | n/a / inside | n/a / inside | inside |
+| Project C | 0; 3 | n/a / n/a | 33.3% / 33.3% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 189,542 / 544,458 | 354,917 [336,899, 363,926] | not estimable | not estimable | n/a / n/a | n/a / n/a | exceeds |
+| Project D | 2; 3 | 100.0% / 50.0% | 0.0% / 0.0% | -50.0 pts [-100.0 pts, +0.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 111,628 / 135,548 | 23,920 [4,774, 43,321] | not estimable | not estimable | n/a / inside | n/a / n/a | inside |
 | Project E | 0; 5 | n/a / n/a | 35.3% / 11.8% | n/a n/a | -23.5 pts [-71.4 pts, +33.3 pts] | 74,545 / 104,502 | 29,957 [7,368, 46,320] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
-| Project F | 0; 1 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 104,241 / 160,615 | 56,374 [56,374, 56,374] | not estimable | not estimable | n/a / n/a | n/a / inside | exceeds |
-| `rdm` | 1; 6 | 0.0% / 0.0% | 6.2% / 6.2% | +0.0 pts [+0.0 pts, +0.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 77,063 / 113,809 | 36,745 [16,398, 49,211] | not estimable | not estimable | n/a / inside | n/a / inside | exceeds |
+| Project F | 0; 1 | n/a / n/a | 0.0% / 0.0% | n/a n/a | +0.0 pts [+0.0 pts, +0.0 pts] | 104,241 / 160,615 | 56,374 [56,374, 56,374] | not estimable | not estimable | n/a / n/a | n/a / n/a | n/a |
+| `rdm` | 1; 6 | 0.0% / 0.0% | 6.2% / 6.2% | +0.0 pts [+0.0 pts, +0.0 pts] | +0.0 pts [+0.0 pts, +0.0 pts] | 77,063 / 113,809 | 36,745 [16,398, 49,211] | not estimable | not estimable | n/a / n/a | n/a / n/a | exceeds |
 
 #### Breakdowns
 

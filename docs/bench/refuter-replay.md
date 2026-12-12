@@ -98,7 +98,9 @@ have a decision.
 - MDD verdicts: the Paired table's `ΔFK vs MDD` and `ΔFD vs MDD` columns, and
   the Tokens section's Δtok line, say whether the observed |Δ| `exceeds` its MDD
   or is `inside` it, first against the MDD, then against the bootstrap-SE MDD
-  (`n/a` when the MDD is not estimable). The JSON carries `observed`,
+  (`n/a` when the MDD is not estimable). A zero or non-finite MDD is not
+  estimable: a population of one review, or one with no discordant pairs,
+  gives every bootstrap resample the same Δ and so a bootstrap SE of 0. The JSON carries `observed`,
   `exceedsMdd` and `exceedsMddBootstrap` under each `power` entry, and every
   estimate's bootstrap `se`.
 - The replay dates in the header span only the sample's own calls at the two

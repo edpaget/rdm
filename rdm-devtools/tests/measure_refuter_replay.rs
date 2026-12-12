@@ -1759,7 +1759,13 @@ fn report_says_whether_each_observed_difference_exceeds_its_mdd() {
         }
         let tok = &h["power"]["tokens"];
         let se = num(&j["score"]["modes"][m]["tokens"]["deltaPerItem"]["se"]);
-        assert!(close(&tok["mddBootstrap"], (Z975 + Z80) * se), "{m}: {tok}");
+        if se > 0.0 {
+            assert!(close(&tok["mddBootstrap"], (Z975 + Z80) * se), "{m}: {tok}");
+        } else {
+            // A zero SE (every resample alike) is not estimable, not a threshold.
+            assert!(tok["mddBootstrap"].is_null(), "{m}: {tok}");
+            assert!(tok["exceedsMddBootstrap"].is_null(), "{m}: {tok}");
+        }
         assert!(tok["mdd"].is_null(), "no closed-form token MDD");
     }
     let fd = &j["score"]["modes"]["code"]["headline"]["power"]["falseDrop"];
@@ -1789,10 +1795,10 @@ fn report_says_whether_each_observed_difference_exceeds_its_mdd() {
         .find(|l| l.starts_with("- code: paired Δtok per item"))
         .expect("tokens line");
     let tok = &j["score"]["modes"]["code"]["headline"]["power"]["tokens"];
-    let v = if tok["exceedsMddBootstrap"] == true {
-        "exceeds"
-    } else {
-        "inside"
+    let v = match tok["exceedsMddBootstrap"].as_bool() {
+        Some(true) => "exceeds",
+        Some(false) => "inside",
+        None => "n/a",
     };
     assert!(tokens_line.ends_with(&format!(": {v}.")), "{tokens_line}");
     assert!(md.contains("| code | tokens per item | "), "{md}");
