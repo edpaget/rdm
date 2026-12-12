@@ -72,7 +72,8 @@ pub enum RefusalReason {
         /// one.
         chain: Vec<String>,
     },
-    /// An extension of the same name was registered first.
+    /// An extension of the same name was given first: only the first of a
+    /// name is considered, whether or not it was itself registered.
     DuplicateExtension,
     /// One of its operations has the name of an operation already
     /// registered.
@@ -125,7 +126,11 @@ impl fmt::Display for RefusalReason {
                 chain.join(" -> ")
             ),
             RefusalReason::DuplicateExtension => {
-                write!(f, "an extension of the same name was registered first")
+                write!(
+                    f,
+                    "an extension of the same name was given first — only the first of a name \
+                     is considered, whether or not it registers"
+                )
             }
             RefusalReason::OperationConflict { op, owner } => write!(
                 f,
@@ -263,8 +268,8 @@ impl<'k> ExtensionHostBuilder<'k> {
     ///
     /// An extension is refused, and not registered, when its manifest
     /// cannot be read or is invalid, a schema or hint is invalid, its `api`
-    /// does not match [`API_VERSION`], an extension of its name was
-    /// registered first, a requirement is missing, out of range, refused
+    /// does not match [`API_VERSION`], an extension of its name was given
+    /// first (registered or not), a requirement is missing, out of range, refused
     /// or on a cycle with it, or one of its operation names is taken; see
     /// [`ExtensionHost::refusals`].
     #[must_use]
@@ -274,7 +279,8 @@ impl<'k> ExtensionHostBuilder<'k> {
         let mut given: Vec<Box<dyn Extension>> = vec![Box::new(KernelExtension::new())];
         given.extend(self.extensions);
 
-        // Read and check every manifest; the first of a name wins.
+        // Read and check every manifest; the first of a name wins, even
+        // when it is itself refused, so a later copy is always refused.
         let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
         let mut refused: BTreeSet<String> = BTreeSet::new();
         let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
@@ -296,7 +302,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 }
             };
             let name = manifest.name.clone();
-            if candidates.contains_key(&name) {
+            if candidates.contains_key(&name) || refused.contains(&name) {
                 refuse(&mut refusals, name, RefusalReason::DuplicateExtension);
                 continue;
             }

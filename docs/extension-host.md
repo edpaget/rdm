@@ -50,7 +50,7 @@ operations is callable (calling one is an unknown operation):
 | `RequirementVersion` | a required extension's version is outside the range |
 | `RequirementRefused` | a required extension was itself refused (transitively) |
 | `Cycle` | its requirements form a cycle; every member is refused |
-| `DuplicateExtension` | an extension of the same name was given first |
+| `DuplicateExtension` | an extension of the same name was given first, whether or not that one registered |
 | `OperationConflict` | one of its operation names is already registered |
 | `InvalidManifest` | a bad extension or operation name, a repeated operation, or a hint naming no input property |
 | `InvalidSchema` | an input or output schema outside the supported subset |

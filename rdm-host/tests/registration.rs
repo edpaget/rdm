@@ -167,6 +167,35 @@ fn a_duplicate_extension_is_reported() {
 }
 
 #[test]
+fn a_valid_copy_after_a_refused_one_is_reported_as_a_duplicate() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(ext("gamma").api("^9.0").boxed())
+        .extension(ext("gamma").version("2.0.0").boxed())
+        .build();
+    assert_eq!(names(&host), ["kernel"]);
+    refused(&mut host, "gamma");
+    let reasons: Vec<(&str, &RefusalReason)> = host
+        .refusals()
+        .iter()
+        .map(|refusal| (refusal.extension.as_str(), &refusal.reason))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (
+                "gamma",
+                &RefusalReason::ApiUnsupported {
+                    required: "^9.0".to_string(),
+                    host: rdm_host::API_VERSION.to_string(),
+                }
+            ),
+            ("gamma", &RefusalReason::DuplicateExtension),
+        ]
+    );
+}
+
+#[test]
 fn an_invalid_hint_is_reported() {
     let kinds = support::kinds();
     let hinted = ScriptedExtension::new("gamma").op_with(
