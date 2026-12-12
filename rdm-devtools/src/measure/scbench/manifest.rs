@@ -144,6 +144,13 @@ pub struct Arm {
     /// [`Arm::models_toml`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<toml::Table>,
+    /// Whether the arm runs only when `--arms` names it (`opt_in = true`):
+    /// the default selection ([`Manifest::select_arms`] with `None`, so
+    /// `scbench run` without `--arms` and every `scbench ladder`) leaves it
+    /// out. It belongs to the declared `[[arm]]` entry: a variant does not
+    /// inherit it from its base, and a sweep's applies to every arm it
+    /// generates.
+    pub opt_in: bool,
 }
 
 /// The rdm config keys an arm may override: only keys `rdm config set`
@@ -557,6 +564,8 @@ struct ArmSpec {
     dispatch: DispatchFlags,
     #[serde(default)]
     models: Option<toml::Table>,
+    #[serde(default)]
+    opt_in: bool,
     sweep: Option<Sweep>,
 }
 
@@ -664,6 +673,7 @@ fn plain_arm(spec: &ArmSpec) -> Result<Arm, String> {
         config: spec.config.clone(),
         dispatch: spec.dispatch.clone(),
         models: spec.models.clone(),
+        opt_in: spec.opt_in,
     })
 }
 
@@ -704,7 +714,7 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
         if !fixed.is_empty() {
             return Err(format!(
                 "arm {label}: a variant (base = {base}) may override only config, dispatch, \
-                 models, step_limit, cost_limit, net_cost_limit; it sets {}",
+                 models, step_limit, cost_limit, net_cost_limit (and set opt_in); it sets {}",
                 fixed.join(", ")
             ));
         }
@@ -729,6 +739,7 @@ fn expand(specs: &[ArmSpec]) -> Result<Vec<Arm>, String> {
         };
         let mut arm = base_arm.clone();
         arm.base = Some(base.clone());
+        arm.opt_in = spec.opt_in;
         arm.apply(&declared);
         let Some(sweep) = &spec.sweep else {
             let Some(name) = &spec.name else {
@@ -917,22 +928,33 @@ impl Manifest {
     }
 
     /// A copy holding only the arms `names` selects, in manifest order
-    /// (duplicates collapse); `None` selects every arm.
+    /// (duplicates collapse); `None` selects every arm not marked
+    /// [`Arm::opt_in`]. An opt-in arm runs only when `names` lists it.
     ///
     /// # Errors
     ///
-    /// When a name is not a manifest arm, or `names` selects none; the
-    /// message names the flag (`--arms`), the name and the manifest's arms.
+    /// When a name is not a manifest arm, `names` selects none, or `names`
+    /// is `None` and every arm is opt-in; the message names the flag
+    /// (`--arms`), the name and the manifest's arms.
     pub fn select_arms(&self, names: Option<&[String]>) -> Result<Self, String> {
-        let Some(names) = names else {
-            return Ok(self.clone());
-        };
         let known = || {
             self.arms
                 .iter()
                 .map(|a| a.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
+        };
+        let Some(names) = names else {
+            let mut selected = self.clone();
+            selected.arms.retain(|a| !a.opt_in);
+            if selected.arms.is_empty() {
+                return Err(format!(
+                    "--arms: every manifest arm is opt_in, so none runs by default; \
+                     name the arms to run with --arms; arms: {}",
+                    known()
+                ));
+            }
+            return Ok(selected);
         };
         if names.is_empty() {
             return Err(format!("--arms: no arm selected; arms: {}", known()));
@@ -1692,6 +1714,78 @@ prompt = "configs/prompts/anti_slop.jinja"
         assert_eq!(v.config_lines().as_deref(), Some("max_refutations=0"));
         assert_eq!(v.verify(m.rdm.as_ref()), Some("pytest"));
         assert_eq!(arm(&m, "just-solve").config_lines(), None);
+    }
+
+    #[test]
+    fn an_opt_in_arm_is_left_out_of_the_default_selection() {
+        let m = parse(&variants(
+            "[[arm]]\nname = \"fl\"\nbase = \"full-lane\"\nopt_in = true\n",
+        ))
+        .expect("valid");
+        assert!(arm(&m, "fl").opt_in);
+        assert!(!arm(&m, "full-lane").opt_in);
+        let default = m.select_arms(None).expect("default selection");
+        assert_eq!(
+            arm_names(&default),
+            ["just-solve", "anti_slop", "full-lane"]
+        );
+        let named = m
+            .select_arms(Some(&["fl".to_owned(), "just-solve".to_owned()]))
+            .expect("named");
+        assert_eq!(arm_names(&named), ["just-solve", "fl"]);
+    }
+
+    #[test]
+    fn a_variant_of_an_opt_in_base_is_not_opt_in() {
+        let t = format!(
+            "{}\n[[arm]]\nname = \"base-x\"\nprompt = \"x.jinja\"\nopt_in = true\n\
+             [[arm]]\nname = \"v\"\nbase = \"base-x\"\n",
+            text()
+        );
+        let m = parse(&t).expect("valid");
+        assert!(arm(&m, "base-x").opt_in);
+        assert!(!arm(&m, "v").opt_in);
+        let default = m.select_arms(None).expect("default selection");
+        assert_eq!(arm_names(&default), ["just-solve", "anti_slop", "v"]);
+    }
+
+    #[test]
+    fn an_opt_in_sweep_makes_every_generated_arm_opt_in() {
+        let m = parse(&variants(
+            "[[arm]]\nbase = \"full-lane\"\nopt_in = true\n\
+             sweep = { setting = \"step_limit\", values = [10, 20] }\n",
+        ))
+        .expect("valid");
+        for name in ["full-lane.step_limit-10", "full-lane.step_limit-20"] {
+            assert!(arm(&m, name).opt_in, "{name}");
+        }
+        let default = m.select_arms(None).expect("default selection");
+        assert_eq!(
+            arm_names(&default),
+            ["just-solve", "anti_slop", "full-lane"]
+        );
+    }
+
+    #[test]
+    fn a_manifest_of_only_opt_in_arms_refuses_the_default_selection() {
+        let t = text().replace(
+            "prompt = \"configs/prompts/just-solve.jinja\"\n",
+            "prompt = \"configs/prompts/just-solve.jinja\"\nopt_in = true\n",
+        );
+        let t = t.replace(
+            "prompt = \"configs/prompts/anti_slop.jinja\"\n",
+            "prompt = \"configs/prompts/anti_slop.jinja\"\nopt_in = true\n",
+        );
+        let m = parse(&t).expect("valid");
+        let e = m.select_arms(None).expect_err("must refuse");
+        assert!(
+            e.contains("--arms") && e.contains("opt_in") && e.contains("just-solve, anti_slop"),
+            "{e}"
+        );
+        let named = m
+            .select_arms(Some(&["anti_slop".to_owned()]))
+            .expect("named");
+        assert_eq!(arm_names(&named), ["anti_slop"]);
     }
 
     #[test]

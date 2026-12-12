@@ -328,6 +328,12 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- scbench power \
   --effect 0.02 --variance 0.0004 --seed-variance 0.0008 --seeds 1,2,3,5
 ```
 
+From a single-arm pilot, which has no paired section, read the arm's own
+spread from `arms[].variance` (report schema 5): pass `--seed-variance
+2·Ŵ_A` (its `seed_variance`, doubled for two independent arms), and bracket
+the between-problem variance by running once with `--variance 0` and once
+with `--variance V̂_A` (its `level_variance`); likewise for tokens.
+
 See [`bench/scbench/README.md`](../bench/scbench/README.md) § "Sizing a
 sweep: scbench power".
 

@@ -118,6 +118,10 @@ pub struct RunOptions {
     pub problems: Option<Vec<String>>,
     /// How many seeds each arm runs with (`1..=seeds`).
     pub seeds: u64,
+    /// How many problems of one unit (arm x seed) SCBench runs at once
+    /// (`--workers`, passed on as `slop-code run --num-workers` when at least
+    /// 2). Units still run one after another.
+    pub workers: u64,
     /// Print the plan; spawn nothing and create nothing.
     pub dry_run: bool,
     /// How long a stopped run waits for `slop-code` to exit after forwarding
@@ -249,6 +253,7 @@ pub fn run_with(
             &paths,
             &opts.tools,
             &seeds,
+            opts.workers,
             None,
             template.as_deref(),
             &prompts,
@@ -261,7 +266,7 @@ pub fn run_with(
             "seeds": seeds,
             "selected_arms": selected,
             "problems_filter": problems_filter,
-            "projection": plan::projection(&manifest, opts.seeds),
+            "projection": plan::projection(&manifest, opts.seeds, opts.workers),
             "plan": plan,
         }))
         .map_err(|e| e.to_string())?;
@@ -282,6 +287,7 @@ pub fn run_with(
         &paths,
         &opts.tools,
         &seeds,
+        opts.workers,
         problems_filter.as_deref(),
         template.as_deref(),
         &prompts,

@@ -472,6 +472,7 @@ mod tests {
             config: Default::default(),
             dispatch: DispatchFlags::default(),
             models: None,
+            opt_in: false,
         }
     }
 

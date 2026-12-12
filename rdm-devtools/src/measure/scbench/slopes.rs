@@ -25,6 +25,11 @@
 //! between-problem variance is `V̂ = max(0, S² − Ŵ_A/m̄_A − Ŵ_B/m̄_B)`, with
 //! `m̄_X` the arm's mean seeds per paired problem, and `S²` itself when `Ŵ`
 //! is unknown. `V̂` and `Ŵ` feed the sweep projection ([`super::power`]).
+//!
+//! **One arm alone.** [`arm_variance`] gives the same components for a single
+//! arm's series, unpaired, so a one-arm pilot can size a later paired sweep:
+//! `S²_A` (the variance of the arm's per-problem means), `Ŵ_A` (its pooled
+//! seed variance) and `V̂_A = max(0, S²_A − Ŵ_A/m̄_A)`.
 
 use std::collections::BTreeMap;
 
@@ -161,6 +166,89 @@ pub fn paired_by_problem(key: &str, a: &ProblemSeries, b: &ProblemSeries) -> Opt
         seed_variance,
         between_problem_variance: between,
         mdd,
+    })
+}
+
+/// One problem's values in one arm ([`ArmVariance::per_problem`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProblemVariance {
+    /// The problem.
+    pub problem: String,
+    /// One value per seed, in seed order.
+    pub values: Vec<f64>,
+    /// The mean of `values`.
+    pub mean: f64,
+    /// The sample variance of `values`; `null` below two seeds.
+    pub variance: Option<f64>,
+}
+
+/// One arm's spread of a per-problem, per-seed series, unpaired
+/// ([`arm_variance`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArmVariance {
+    /// The problems with at least one value.
+    pub problems: usize,
+    /// `m̄_A`, the mean number of seeds per problem.
+    pub mean_seeds: f64,
+    /// The mean over problems of the per-problem mean.
+    pub mean: f64,
+    /// `S²_A`, the sample variance of the per-problem means; `null` below
+    /// two problems.
+    pub between_problem_variance: Option<f64>,
+    /// `Ŵ_A`, the pooled within-problem (seed) variance; `null` when no
+    /// problem has two seeds.
+    pub seed_variance: Option<f64>,
+    /// `V̂_A = max(0, S²_A − Ŵ_A/m̄_A)`, the variance of the problems' true
+    /// levels; `S²_A` when `Ŵ_A` is unknown, `null` when `S²_A` is.
+    pub level_variance: Option<f64>,
+    /// Each problem's values, in problem order.
+    pub per_problem: Vec<ProblemVariance>,
+}
+
+/// The sample variance `Σ(x − x̄)² / (n − 1)`; `None` below two values.
+fn sample_variance(xs: &[f64]) -> Option<f64> {
+    let m = mean(xs).filter(|_| xs.len() >= 2)?;
+    #[allow(clippy::cast_precision_loss)]
+    let df = (xs.len() - 1) as f64;
+    Some(xs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / df)
+}
+
+/// `series`' spread as one arm alone, over the problems with at least one
+/// value; `None` when there are none.
+pub fn arm_variance(series: &ProblemSeries) -> Option<ArmVariance> {
+    let problems: Vec<&String> = series
+        .iter()
+        .filter(|(_, xs)| !xs.is_empty())
+        .map(|(p, _)| p)
+        .collect();
+    let per_problem: Vec<ProblemVariance> = problems
+        .iter()
+        .map(|p| {
+            let values = series[*p].clone();
+            ProblemVariance {
+                problem: (*p).clone(),
+                mean: mean(&values).unwrap_or(0.0),
+                variance: sample_variance(&values),
+                values,
+            }
+        })
+        .collect();
+    let means: Vec<f64> = per_problem.iter().map(|p| p.mean).collect();
+    let overall = mean(&means)?;
+    let between = sample_variance(&means);
+    let (seed_variance, mean_seeds) = within(series, &problems);
+    let level = between.map(|s2| match seed_variance {
+        Some(w) => (s2 - w / mean_seeds).max(0.0),
+        None => s2,
+    });
+    Some(ArmVariance {
+        problems: problems.len(),
+        mean_seeds,
+        mean: overall,
+        between_problem_variance: between,
+        seed_variance,
+        level_variance: level,
+        per_problem,
     })
 }
 
@@ -333,6 +421,70 @@ mod tests {
         .expect("paired");
         assert_eq!(single.seed_variance, None);
         assert_eq!(single.between_problem_variance, single.per_problem_variance);
+    }
+
+    #[test]
+    fn arm_variance_splits_one_arms_problem_and_seed_spread() {
+        // Means p 1, q 3, r 5: mean 3, S² = (4 + 0 + 4) / 2 = 4. Seed
+        // variances: p none (one seed), q 2, r 8; pooled Ŵ = (2 + 8) / 2 = 5.
+        // m̄ = 5/3, so V̂ = 4 − 5 / (5/3) = 1.
+        let v = arm_variance(&series(&[
+            ("p", &[1.0]),
+            ("q", &[2.0, 4.0]),
+            ("r", &[3.0, 7.0]),
+            ("empty", &[]),
+        ]))
+        .expect("variance");
+        let close = |x: Option<f64>, want: f64| x.is_some_and(|x| (x - want).abs() < 1e-12);
+        assert_eq!(v.problems, 3);
+        assert!(close(Some(v.mean_seeds), 5.0 / 3.0), "{v:?}");
+        assert!(close(Some(v.mean), 3.0), "{v:?}");
+        assert!(close(v.between_problem_variance, 4.0), "{v:?}");
+        assert!(close(v.seed_variance, 5.0), "{v:?}");
+        assert!(close(v.level_variance, 1.0), "{v:?}");
+        assert_eq!(
+            v.per_problem,
+            [
+                ProblemVariance {
+                    problem: "p".to_owned(),
+                    values: vec![1.0],
+                    mean: 1.0,
+                    variance: None,
+                },
+                ProblemVariance {
+                    problem: "q".to_owned(),
+                    values: vec![2.0, 4.0],
+                    mean: 3.0,
+                    variance: Some(2.0),
+                },
+                ProblemVariance {
+                    problem: "r".to_owned(),
+                    values: vec![3.0, 7.0],
+                    mean: 5.0,
+                    variance: Some(8.0),
+                },
+            ]
+        );
+
+        // The level variance is floored at 0.
+        let noisy =
+            arm_variance(&series(&[("p", &[0.0, 10.0]), ("q", &[1.0, 9.0])])).expect("variance");
+        assert_eq!(noisy.level_variance, Some(0.0));
+
+        // One seed everywhere: no seed variance, V̂ = S².
+        let single = arm_variance(&series(&[("p", &[1.0]), ("q", &[3.0])])).expect("variance");
+        assert_eq!(single.seed_variance, None);
+        assert!(close(single.between_problem_variance, 2.0), "{single:?}");
+        assert_eq!(single.level_variance, single.between_problem_variance);
+
+        // One problem: no between-problem or level variance.
+        let one = arm_variance(&series(&[("p", &[1.0, 3.0])])).expect("variance");
+        assert_eq!(one.between_problem_variance, None);
+        assert_eq!(one.level_variance, None);
+        assert!(close(one.seed_variance, 2.0), "{one:?}");
+
+        assert_eq!(arm_variance(&series(&[("p", &[])])), None);
+        assert_eq!(arm_variance(&ProblemSeries::new()), None);
     }
 
     /// Per (problem, seed), the slope of `c + slope·k` over k = 0..3 with a

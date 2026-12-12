@@ -37,6 +37,10 @@
 //! and each slope difference per million additional tokens. Each arm's
 //! summary also gains its strict and last-checkpoint solve rates and the
 //! Cognitive Complexity density of its application code.
+//!
+//! Schema 5 gives every arm, alone, the spread of the same per-problem,
+//! per-seed slopes and of its tokens ([`ArmReport::variance`],
+//! [`slopes::arm_variance`]), so a one-arm pilot can size a paired sweep.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -51,7 +55,7 @@ use super::manifest::{self, ArmGroup, ArmImage};
 use super::outputs::{self, EROSION, PassPolicy, ProblemOutput};
 use super::plan::RECORD_FILE;
 use super::slopes::{
-    self, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
+    self, ArmVariance, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
 };
 use super::stages::{Pricing, Stage};
 use super::stats;
@@ -61,7 +65,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 4;
+pub const REPORT_SCHEMA: u32 = 5;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -418,6 +422,13 @@ pub struct ArmReport {
     /// for a control arm and for an arm with no inference record.
     #[serde(default)]
     pub stage_costs: Option<BTreeMap<String, StageFigures>>,
+    /// The arm's own spread, unpaired, of each of [`PAIRED_METRICS`]'
+    /// per-checkpoint slope and of its tokens per problem (key `tokens`),
+    /// over problems and seeds ([`slopes::arm_variance`]); a key is absent
+    /// when the arm has no value for it. `null` in a report saved before
+    /// schema 5.
+    #[serde(default)]
+    pub variance: Option<BTreeMap<String, ArmVariance>>,
 }
 
 /// One rdm arm against one control arm.
@@ -1396,6 +1407,25 @@ fn arm_series(arm: &ArmUnits) -> ArmSeries {
     }
 }
 
+/// The key [`ArmReport::variance`] gives an arm's tokens under.
+pub const TOKENS_VARIANCE_KEY: &str = "tokens";
+
+/// `arm`'s [`ArmReport::variance`]: each of [`PAIRED_METRICS`]' slope series
+/// and its token series, alone.
+fn arm_variances(arm: &ArmUnits) -> BTreeMap<String, ArmVariance> {
+    let series = arm_series(arm);
+    series
+        .metrics
+        .iter()
+        .map(|(m, s)| ((*m).to_owned(), s))
+        .chain(std::iter::once((
+            TOKENS_VARIANCE_KEY.to_owned(),
+            &series.tokens,
+        )))
+        .filter_map(|(k, s)| Some((k, slopes::arm_variance(s)?)))
+        .collect()
+}
+
 /// `arm` set against the baseline arm `against`'s series `base`.
 fn paired_arm(arm: &ArmUnits, s: &ArmSeries, base: &ArmSeries, against: &str) -> PairedArm {
     let empty = ProblemSeries::new();
@@ -1634,6 +1664,7 @@ pub(super) fn build(
             } else {
                 None
             },
+            variance: Some(arm_variances(arm)),
         });
     }
 
@@ -2082,6 +2113,123 @@ fn render_paired(out: &mut String, report: &Report) {
     }
 }
 
+/// `mean / variance` of one problem's values, or `—`.
+fn mean_variance_cell(v: Option<&ArmVariance>, problem: &str) -> String {
+    v.and_then(|v| v.per_problem.iter().find(|p| p.problem == problem))
+        .map_or_else(
+            || "—".to_owned(),
+            |p| format!("{} / {}", fine_num(p.mean), fine_unsigned(p.variance)),
+        )
+}
+
+/// The `## Per-arm variance` section: per arm, each slope's and its tokens'
+/// spread over problems and seeds, then per problem. Absent from a report
+/// saved before schema 5.
+fn render_arm_variance(out: &mut String, report: &Report) {
+    let arms: Vec<(&ArmReport, &BTreeMap<String, ArmVariance>)> = report
+        .arms
+        .iter()
+        .filter_map(|a| Some((a, a.variance.as_ref()?)))
+        .collect();
+    if arms.is_empty() {
+        return;
+    }
+    out.push_str(
+        "## Per-arm variance
+
+",
+    );
+    out.push_str(
+        "Each arm alone, unpaired. Per problem and seed, the same per-checkpoint slopes as the \
+         paired comparison, and the problem's tokens. S²_A is the variance of the per-problem \
+         means, Ŵ_A the pooled seed variance within a problem, and V̂_A = max(0, S²_A − \
+         Ŵ_A/m̄) the variance of the problems' true levels (S²_A when Ŵ_A is unknown).\n\n",
+    );
+    let keys: Vec<&str> = PAIRED_METRICS
+        .iter()
+        .copied()
+        .chain(std::iter::once(TOKENS_VARIANCE_KEY))
+        .collect();
+    for (a, variance) in arms {
+        out.push_str(&format!("### {}\n\n", a.name));
+        let rows: Vec<Vec<String>> = keys
+            .iter()
+            .filter_map(|k| {
+                let v = variance.get(*k)?;
+                Some(vec![
+                    (*k).to_owned(),
+                    v.problems.to_string(),
+                    fine_num(v.mean_seeds),
+                    fine_num(v.mean),
+                    fine_unsigned(v.between_problem_variance),
+                    fine_unsigned(v.seed_variance),
+                    fine_unsigned(v.level_variance),
+                ])
+            })
+            .collect();
+        if rows.is_empty() {
+            out.push_str("No slope or token values.\n\n");
+            continue;
+        }
+        table(
+            out,
+            &strings(&[
+                "metric",
+                "problems",
+                "mean seeds",
+                "mean",
+                "S²_A",
+                "Ŵ_A",
+                "V̂_A",
+            ]),
+            &rows,
+        );
+        out.push_str(
+            "To project a future paired comparison of two arms like this one, the seed \
+             variance of a one-seed paired difference is about 2·Ŵ_A (two independent arms \
+             with this seed variance), and the between-problem variance of the difference lies \
+             somewhere in [0, V̂_A]: V̂_A is the pessimistic proxy, 0 the optimistic bound \
+             (`scbench power --seed-variance` and `--variance`).\n\n",
+        );
+        let problems: BTreeSet<&str> = variance
+            .values()
+            .flat_map(|v| v.per_problem.iter().map(|p| p.problem.as_str()))
+            .collect();
+        let erosion = variance.get("scb_erosion");
+        let verbosity = variance.get("scb_verbosity");
+        let tokens = variance.get(TOKENS_VARIANCE_KEY);
+        let rows: Vec<Vec<String>> = problems
+            .iter()
+            .map(|p| {
+                let seeds = variance
+                    .values()
+                    .filter_map(|v| v.per_problem.iter().find(|x| x.problem == *p))
+                    .map(|x| x.values.len())
+                    .max()
+                    .unwrap_or(0);
+                vec![
+                    (*p).to_owned(),
+                    seeds.to_string(),
+                    mean_variance_cell(erosion, p),
+                    mean_variance_cell(verbosity, p),
+                    mean_variance_cell(tokens, p),
+                ]
+            })
+            .collect();
+        table(
+            out,
+            &strings(&[
+                "problem",
+                "seeds",
+                "erosion slope mean / variance",
+                "verbosity slope mean / variance",
+                "tokens mean / variance",
+            ]),
+            &rows,
+        );
+    }
+}
+
 /// The `## Cost by lane stage` section: one table per rdm arm.
 fn render_stage_costs(out: &mut String, report: &Report) {
     let arms: Vec<(&ArmReport, &BTreeMap<String, StageFigures>)> = report
@@ -2369,6 +2517,7 @@ pub fn render_markdown(report: &Report) -> String {
 
     render_cost_per_lift(&mut out, report);
     render_paired(&mut out, report);
+    render_arm_variance(&mut out, report);
     render_stage_costs(&mut out, report);
 
     if let Some(b) = &report.baseline {

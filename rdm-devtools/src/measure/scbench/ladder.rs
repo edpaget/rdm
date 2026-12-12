@@ -53,6 +53,8 @@ pub struct LadderOptions {
     pub tools: Tools,
     /// How many seeds every arm runs with.
     pub seeds: u64,
+    /// How many problems of one unit run at once ([`RunOptions::workers`]).
+    pub workers: u64,
     /// The problems to run (`--problems`, [`RunOptions::problems`]); `None`
     /// runs every subset problem.
     pub problems: Option<Vec<String>>,
@@ -166,15 +168,17 @@ pub fn run(
         baseline::check_name("--baseline", name)?;
     }
     let manifest_path = std::path::absolute(&opts.manifest).unwrap_or(opts.manifest.clone());
+    // The arms the run will select: every arm not marked `opt_in`.
     let manifest = Manifest::load(&manifest_path)?
-        .select_problems(opts.problems.as_deref())
+        .select_arms(None)
+        .and_then(|m| m.select_problems(opts.problems.as_deref()))
         .map_err(|e| format!("{e} ({})", manifest_path.display()))?;
     let out = std::path::absolute(&opts.out).unwrap_or(opts.out.clone());
     refuse_used_out(&out)?;
     // Before the preflight, so a prompt missing a placeholder an arm's
     // dispatch flags need stops the ladder before any spend.
     super::read_prompts(&manifest).map_err(|e| format!("{e} ({})", manifest_path.display()))?;
-    let projection = plan::projection(&manifest, opts.seeds);
+    let projection = plan::projection(&manifest, opts.seeds, opts.workers);
     let probes = plan::probes(&opts.tools);
     let image_check = manifest.arms.iter().any(|a| a.image == ArmImage::Rdm);
     let _ = writeln!(
@@ -195,6 +199,7 @@ pub fn run(
         arms: None,
         problems: opts.problems.clone(),
         seeds: opts.seeds,
+        workers: opts.workers,
         dry_run,
         stop_grace: opts.stop_grace,
     };

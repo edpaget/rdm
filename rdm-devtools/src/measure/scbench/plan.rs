@@ -124,6 +124,9 @@ pub struct ArmPlan {
     pub image: ArmImage,
     /// The arm's treatment group ([`super::manifest::Arm::group`]).
     pub group: ArmGroup,
+    /// Whether the arm is opt-in ([`super::manifest::Arm::opt_in`]): it runs
+    /// only because `--arms` named it.
+    pub opt_in: bool,
     /// The verify command the arm runs under
     /// ([`super::manifest::Arm::verify`], its `config.dispatch.verify` when
     /// set); `None` for an upstream stock control.
@@ -189,6 +192,8 @@ pub struct Projection {
     pub arms: u64,
     /// The seeds each arm runs with.
     pub seeds: u64,
+    /// How many problems of one unit run at once (`--workers`).
+    pub workers: u64,
     /// Each problem's checkpoint count (`[problems] checkpoints`).
     pub problems: BTreeMap<String, u64>,
     /// The checkpoints over the subset (the sum of `problems`).
@@ -199,8 +204,9 @@ pub struct Projection {
     pub checkpoint_runs: u64,
 }
 
-/// The projected run count of `manifest`'s arms over `seeds` seeds.
-pub fn projection(manifest: &Manifest, seeds: u64) -> Projection {
+/// The projected run count of `manifest`'s arms over `seeds` seeds, with
+/// `workers` problems of a unit at once.
+pub fn projection(manifest: &Manifest, seeds: u64, workers: u64) -> Projection {
     let arms = manifest.arms.len() as u64;
     let problems: BTreeMap<String, u64> = manifest
         .problems
@@ -217,6 +223,7 @@ pub fn projection(manifest: &Manifest, seeds: u64) -> Projection {
     Projection {
         arms,
         seeds,
+        workers,
         sessions: arms * seeds * problems.len() as u64,
         checkpoint_runs: arms * seeds * checkpoints,
         checkpoints,
@@ -287,7 +294,9 @@ fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
 }
 
 /// Builds the plan for `manifest` against `paths`, invoking `tools`, with one
-/// unit per arm and seed in `seeds`, seed-major.
+/// unit per arm and seed in `seeds`, seed-major. With `workers` of 2 or more,
+/// each unit's `slop-code run` gets `--num-workers <workers>`, so SCBench
+/// runs that many of the unit's problems at once; 1 adds nothing.
 ///
 /// `rdm_sha` is the rdm checkout's HEAD (`None` before it is resolved, as in
 /// `--dry-run`, where rdm arms show [`rdm_image::SHA_PLACEHOLDER`]).
@@ -295,11 +304,13 @@ fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
 /// when an arm selects the rdm image. `prompts` maps each
 /// `prompt_from = "manifest"` arm's name to its unrendered template, which
 /// the caller reads.
+#[allow(clippy::too_many_arguments)]
 pub fn build_plan(
     manifest: &Manifest,
     paths: &Paths,
     tools: &Tools,
     seeds: &[u64],
+    workers: u64,
     rdm_sha: Option<&str>,
     template: Option<&str>,
     prompts: &BTreeMap<String, String>,
@@ -319,6 +330,12 @@ pub fn build_plan(
         s(&paths.cache_dir.join("scbench-home")),
     );
     let a = &manifest.agent;
+    let workers_arg = workers.to_string();
+    let num_workers: Vec<&str> = if workers >= 2 {
+        vec!["--num-workers", &workers_arg]
+    } else {
+        Vec::new()
+    };
     let units = seeds
         .iter()
         .flat_map(|&seed| manifest.arms.iter().map(move |arm| (seed, arm)));
@@ -383,6 +400,7 @@ pub fn build_plan(
                 seed,
                 image: arm.image,
                 group: arm.group(),
+                opt_in: arm.opt_in,
                 verify: arm.verify(manifest.rdm.as_ref()).map(str::to_owned),
                 docker_template_path,
                 docker_template,
@@ -390,16 +408,20 @@ pub fn build_plan(
                 prompt,
                 plan_repos_dir: (arm.image == ArmImage::Rdm).then(|| seed_dir.join("plan-repos")),
                 run: uv(&[
-                    "run",
-                    "slop-code",
-                    "--seed",
-                    &seed_arg,
-                    "run",
-                    "--config",
-                    &s(&run_config_path),
-                    "--no-evaluate",
-                    "--no-live-progress",
-                ]),
+                    &[
+                        "run",
+                        "slop-code",
+                        "--seed",
+                        &seed_arg,
+                        "run",
+                        "--config",
+                        &s(&run_config_path),
+                        "--no-evaluate",
+                        "--no-live-progress",
+                    ][..],
+                    &num_workers[..],
+                ]
+                .concat()),
                 eval: uv(&[
                     "run",
                     "slop-code",
@@ -487,6 +509,7 @@ prompt = "configs/prompts/a2.jinja"
                 claude: "CLAUDE".into(),
             },
             seeds,
+            1,
             None,
             None,
             &BTreeMap::new(),
@@ -628,12 +651,13 @@ prompt = "configs/prompts/a2.jinja"
 
     #[test]
     fn projection_multiplies_arms_seeds_and_checkpoints() {
-        let got = projection(&manifest(), 3);
+        let got = projection(&manifest(), 3, 1);
         assert_eq!(
             got,
             Projection {
                 arms: 2,
                 seeds: 3,
+                workers: 1,
                 problems: BTreeMap::from([("p1".to_owned(), 3), ("p2".to_owned(), 2)]),
                 checkpoints: 5,
                 sessions: 12,

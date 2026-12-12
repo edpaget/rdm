@@ -42,6 +42,8 @@ pub struct RunRecord {
     pub model_file: Option<ModelFileRecord>,
     /// The seeds each selected arm runs with (`1..=n`).
     pub seeds: Vec<u64>,
+    /// How many problems of one unit SCBench ran at once (`--workers`).
+    pub workers: u64,
     /// The arms `--arms` selected, in manifest order.
     pub selected_arms: Vec<String>,
     /// The problems `--problems` selected, in manifest order; `null` without
@@ -99,6 +101,8 @@ pub struct ArmRecord {
     pub image: ArmImage,
     /// The arm's treatment group, which the ablation comparison keys on.
     pub group: ArmGroup,
+    /// Whether the arm is opt-in: it ran only because `--arms` named it.
+    pub opt_in: bool,
     /// The verify command the arm ran under (its `config.dispatch.verify`,
     /// else `[rdm] verify`, which the wrapper sets as `dispatch.verify` and
     /// manifest-rendered prompts name); `null` for an upstream stock
@@ -718,6 +722,7 @@ pub fn execute(
     paths: &Paths,
     tools: &Tools,
     seeds: &[u64],
+    workers: u64,
     problems_filter: Option<&[String]>,
     template: Option<&str>,
     prompts: &BTreeMap<String, String>,
@@ -738,6 +743,7 @@ pub fn execute(
             observed: Observed::default(),
             model_file: None,
             seeds: seeds.to_vec(),
+            workers,
             selected_arms: manifest.arms.iter().map(|a| a.name.clone()).collect(),
             problems_filter: problems_filter.map(<[String]>::to_vec),
             arms: Vec::new(),
@@ -760,7 +766,16 @@ pub fn execute(
         ));
     }
     let sha = ran.stdout.trim().to_owned();
-    let plan = plan::build_plan(manifest, paths, tools, seeds, Some(&sha), template, prompts);
+    let plan = plan::build_plan(
+        manifest,
+        paths,
+        tools,
+        seeds,
+        workers,
+        Some(&sha),
+        template,
+        prompts,
+    );
     ex.record.rdm.sha = Some(sha);
     ex.record.arms = plan
         .arms
@@ -772,6 +787,7 @@ pub fn execute(
             seed: a.seed,
             image: a.image,
             group: a.group,
+            opt_in: a.opt_in,
             verify: a.verify.clone(),
             graded_dir: None,
             agent_config: a.agent_config.clone(),

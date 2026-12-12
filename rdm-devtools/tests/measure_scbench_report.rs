@@ -872,7 +872,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 4);
+    assert_eq!(report["schema"], 5);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1616,7 +1616,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 4);
+    assert_eq!(r["schema"], 5);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2669,4 +2669,203 @@ fn cognitive_complexity_per_kloc_is_reported_per_arm_and_checkpoint() {
     assert!(md.contains("app cognitive / kLOC (Δ)"), "{md}");
     assert!(md.contains("(Δ -128.571)"), "{md}");
     assert!(md.contains("cognitive_per_kloc_final"), "{md}");
+}
+
+// --- Per-arm variance -------------------------------------------------------
+
+/// One problem of a one-arm variance fixture: per seed (1, 2), full-lane's
+/// erosion slope, verbosity slope and tokens over the problem.
+struct VarianceSpec {
+    problem: &'static str,
+    erosion: [f64; 2],
+    verbosity: [f64; 2],
+    tokens: [u64; 2],
+}
+
+/// A run of full-lane alone, seeds 1 and 2, three checkpoints per problem.
+/// At checkpoint index `k` a unit's erosion is `c + slope·k` and its
+/// verbosity `c/2 + slope·k`, with a per-problem, per-seed intercept `c`; a
+/// unit's whole token spend for a problem is input tokens on its first
+/// checkpoint.
+fn variance_run(f: &Fixture, specs: &[VarianceSpec]) -> PathBuf {
+    let mut units = Vec::new();
+    for s in 1..=2u64 {
+        let mut checkpoints = Vec::new();
+        for spec in specs {
+            for (k, name) in CHECKPOINTS.iter().enumerate() {
+                let mut c = scbench_support::simple(spec.problem, name, k as u32 + 1);
+                c.inference = Some(Inference {
+                    elapsed: 10.0,
+                    cost: 0.5,
+                    steps: 3,
+                    input: if k == 0 {
+                        spec.tokens[s as usize - 1]
+                    } else {
+                        0
+                    },
+                    output: 0,
+                    cache_read: 0,
+                    cache_write: 0,
+                });
+                checkpoints.push(c);
+            }
+        }
+        units.push(UnitSpec {
+            arm: "full-lane",
+            group: Some("rdm"),
+            image: "rdm",
+            seed: Some(s),
+            finished: true,
+            checkpoints,
+            lane: None,
+            interrupted: None,
+        });
+    }
+    let problems: Vec<(&str, u64)> = specs.iter().map(|s| (s.problem, 3)).collect();
+    let run = f.write_run_over("variance", true, &RecordPins::default(), &units, &problems);
+    for s in 1..=2u64 {
+        let mut rows = Vec::new();
+        for (pi, spec) in specs.iter().enumerate() {
+            let i = s as usize - 1;
+            let c = 0.1 * (pi as f64 + 1.0) + 0.05 * s as f64;
+            for (k, checkpoint) in CHECKPOINTS.iter().enumerate() {
+                rows.push(scbench_support::ScbRow {
+                    problem: spec.problem,
+                    checkpoint,
+                    erosion: Some(c + spec.erosion[i] * k as f64),
+                    verbosity: Some(c / 2.0 + spec.verbosity[i] * k as f64),
+                    cloned_pct: None,
+                });
+            }
+        }
+        scbench_support::write_checkpoint_results(
+            &run.join("full-lane").join(format!("seed-{s}/output")),
+            &rows,
+        );
+    }
+    run
+}
+
+/// `v` within 1e-9 of `want`, relative for large figures.
+fn near(v: &Value, want: f64) -> bool {
+    v.as_f64()
+        .is_some_and(|x| (x - want).abs() <= 1e-9 * want.abs().max(1.0))
+}
+
+#[test]
+fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
+    let f = Fixture::new();
+    // Erosion: alpha 0.01/0.03 (mean 0.02, variance 0.0002), beta 0.05/0.07
+    // (0.06, 0.0002): mean 0.04, S² 0.0008, Ŵ 0.0002, m̄ 2, V̂ 0.0007.
+    // Verbosity: alpha 0.02/0.02, beta 0.04/0.04: S² 0.0002, Ŵ 0, V̂ 0.0002.
+    // Tokens: alpha 1.0M/1.2M (1.1M, 2e10), beta 2.0M/2.4M (2.2M, 8e10):
+    // mean 1.65M, S² 6.05e11, Ŵ 5e10, V̂ 5.8e11.
+    let run = variance_run(
+        &f,
+        &[
+            VarianceSpec {
+                problem: "alpha",
+                erosion: [0.01, 0.03],
+                verbosity: [0.02, 0.02],
+                tokens: [1_000_000, 1_200_000],
+            },
+            VarianceSpec {
+                problem: "beta",
+                erosion: [0.05, 0.07],
+                verbosity: [0.04, 0.04],
+                tokens: [2_000_000, 2_400_000],
+            },
+        ],
+    );
+    let r = report_json(&run, &["--lift-against", "full-lane"]);
+    assert_eq!(r["schema"], 5);
+    let v = &arm(&r, "full-lane")["variance"];
+    let keys: Vec<&str> = v
+        .as_object()
+        .expect("variance")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["scb_erosion", "scb_verbosity", "tokens"], "{v}");
+
+    for (key, mean, s2, w, level) in [
+        ("scb_erosion", 0.04, 0.0008, 0.0002, 0.0007),
+        ("scb_verbosity", 0.03, 0.0002, 0.0, 0.0002),
+        ("tokens", 1_650_000.0, 6.05e11, 5e10, 5.8e11),
+    ] {
+        let k = &v[key];
+        assert_eq!(k["problems"], 2, "{key}");
+        assert!(near(&k["mean_seeds"], 2.0), "{key}: {k}");
+        assert!(near(&k["mean"], mean), "{key}: {k}");
+        assert!(near(&k["between_problem_variance"], s2), "{key}: {k}");
+        assert!(
+            k["seed_variance"]
+                .as_f64()
+                .is_some_and(|x| (x - w).abs() < 1e-12 * w.max(1.0)),
+            "{key}: {k}"
+        );
+        assert!(near(&k["level_variance"], level), "{key}: {k}");
+    }
+    let alpha = &v["tokens"]["per_problem"][0];
+    assert_eq!(alpha["problem"], "alpha");
+    assert_eq!(alpha["values"], json!([1_000_000.0, 1_200_000.0]));
+    assert!(near(&alpha["mean"], 1_100_000.0), "{alpha}");
+    assert!(near(&alpha["variance"], 2e10), "{alpha}");
+    let beta = &v["scb_erosion"]["per_problem"][1];
+    assert_eq!(beta["problem"], "beta");
+    assert!(near(&beta["mean"], 0.06), "{beta}");
+    assert!(near(&beta["variance"], 0.0002), "{beta}");
+
+    let md = ok(&report(&run, &["--lift-against", "full-lane"]));
+    let section = md
+        .split("## Per-arm variance\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no Per-arm variance section: {md}"));
+    assert!(section.contains("### full-lane\n"), "{section}");
+    assert!(
+        section.contains("| scb_erosion | 2 | 2 | 0.04 | 0.0008 | 0.0002 | 0.0007 |"),
+        "{section}"
+    );
+    assert!(
+        section
+            .contains("| tokens | 2 | 2 | 1650000 | 605000000000 | 50000000000 | 580000000000 |"),
+        "{section}"
+    );
+    assert!(
+        section.contains("| alpha | 2 | 0.02 / 0.0002 |"),
+        "{section}"
+    );
+    assert!(section.contains("| 1100000 / 20000000000 |"), "{section}");
+    // The section follows the paired comparison.
+    let paired_at = md.find("## Paired comparison").expect("paired section");
+    let variance_at = md.find("## Per-arm variance").expect("variance section");
+    assert!(paired_at < variance_at, "{md}");
+}
+
+#[test]
+fn a_schema_4_report_without_variance_still_loads_as_a_baseline() {
+    let f = Fixture::new();
+    let run = known_slopes_run(&f);
+    ok(&report(&run, &["--save-baseline", "old"]));
+    let saved = f.baseline("old");
+    let mut baseline: Value =
+        serde_json::from_str(&std::fs::read_to_string(&saved).expect("baseline")).expect("json");
+    let arms = baseline["report"]["arms"].as_array_mut().expect("arms");
+    for a in arms {
+        a.as_object_mut().expect("arm").remove("variance");
+    }
+    baseline["report"]["schema"] = json!(4);
+    std::fs::write(&saved, serde_json::to_string(&baseline).expect("json")).expect("write");
+    let run2 = paired_run(
+        &f,
+        "paired2",
+        &[PairedSpec {
+            problem: "alpha",
+            lane_slopes: (0.05, 0.03),
+            solve_slopes: (0.02, 0.01),
+            lane_tokens: 1,
+            solve_tokens: 1,
+        }],
+    );
+    ok(&report(&run2, &["--baseline", "old"]));
 }

@@ -2610,6 +2610,7 @@ fn ladder_dry_run_prints_the_projection_and_spawns_nothing() {
         json!({
             "arms": 2,
             "seeds": 3,
+            "workers": 1,
             "problems": { "mvvault": 3, "xjq": 2 },
             "checkpoints": 5,
             "sessions": 12,
@@ -4005,6 +4006,7 @@ fn ladder_problems_dry_run_prints_the_reduced_count() {
     let reduced = json!({
         "arms": 2,
         "seeds": 3,
+        "workers": 1,
         "problems": { "xjq": 2 },
         "checkpoints": 2,
         "sessions": 6,
@@ -4343,4 +4345,144 @@ config = { max_refutations = 0, dispatch = { verify = "pytest -x" } }
 
     let report = json(&ok(&b.report(&b.out, &["--format", "json"])));
     assert!(report.is_object(), "{report}");
+}
+
+// --- Opt-in arms and --workers -------------------------------------------
+
+/// A stock variant of `just-solve` marked `opt_in`.
+const OPT_IN_ARM: &str =
+    "\n[[arm]]\nname = \"extra\"\nbase = \"just-solve\"\nopt_in = true\nstep_limit = 5\n";
+
+fn opt_in_bench() -> Bench {
+    Bench::new(&Spec {
+        extra_arms: OPT_IN_ARM,
+        ..Spec::default()
+    })
+}
+
+fn plan_arm_names(body: &Value) -> Vec<String> {
+    body["plan"]["arms"]
+        .as_array()
+        .expect("arms")
+        .iter()
+        .map(|a| a["name"].as_str().expect("name").to_owned())
+        .collect()
+}
+
+#[test]
+fn run_without_arms_leaves_out_an_opt_in_arm() {
+    let b = opt_in_bench();
+    let plan = json(&ok(&b.run(&["--dry-run"])));
+    assert_eq!(plan_arm_names(&plan), ["just-solve", "anti_slop"]);
+    assert_eq!(plan["selected_arms"], json!(["just-solve", "anti_slop"]));
+    for arm in plan["plan"]["arms"].as_array().expect("arms") {
+        assert_eq!(arm["opt_in"], false, "{arm}");
+    }
+    assert_eq!(plan["projection"]["arms"], 2);
+}
+
+#[test]
+fn run_arms_naming_an_opt_in_arm_selects_it() {
+    let b = opt_in_bench();
+    let plan = json(&ok(&b.run(&["--dry-run", "--arms", "just-solve,extra"])));
+    assert_eq!(plan_arm_names(&plan), ["just-solve", "extra"]);
+    let arms = plan["plan"]["arms"].as_array().expect("arms");
+    assert_eq!(arms[0]["opt_in"], false);
+    assert_eq!(arms[1]["opt_in"], true);
+    assert_eq!(arms[1]["base"], "just-solve");
+    assert_eq!(plan["manifest"]["arm"][1]["opt_in"], true);
+
+    ok(&b.run(&["--arms", "extra"]));
+    let record = b.record();
+    assert_eq!(record["selected_arms"], json!(["extra"]));
+    assert_eq!(arm_record(&record, "extra")["opt_in"], true);
+}
+
+#[test]
+fn ladder_dry_run_projects_without_an_opt_in_arm() {
+    let b = opt_in_bench();
+    let body = json(&ok(&b.ladder(&b.out, &["--seeds", "2", "--dry-run"], &[])));
+    assert_eq!(body["projection"]["arms"], 2);
+    assert_eq!(body["projection"]["checkpoint_runs"], 20);
+    assert_eq!(
+        plan_arm_names(&body["plan"]),
+        ["just-solve", "anti_slop", "just-solve", "anti_slop"]
+    );
+}
+
+#[test]
+fn run_workers_adds_num_workers_to_every_units_run() {
+    let b = Bench::new(&Spec::default());
+    let plan = json(&ok(&b.run(&[
+        "--dry-run",
+        "--seeds",
+        "2",
+        "--workers",
+        "4",
+    ])));
+    assert_eq!(plan["projection"]["workers"], 4);
+    let arms = plan["plan"]["arms"].as_array().expect("arms");
+    assert_eq!(arms.len(), 4);
+    for arm in arms {
+        let name = arm["name"].as_str().expect("name");
+        let seed = arm["seed"].as_u64().expect("seed");
+        let [run, eval] = unit_argvs(&b.out, name, seed, "all-cases");
+        let with_workers = [run, vec!["--num-workers".to_owned(), "4".to_owned()]].concat();
+        assert_eq!(strs(&arm["run"]["args"]), with_workers, "{name} {seed}");
+        assert_eq!(strs(&arm["eval"]["args"]), eval, "{name} {seed}");
+    }
+
+    let default = json(&ok(&b.run(&["--dry-run", "--seeds", "2"])));
+    assert_eq!(default["projection"]["workers"], 1);
+    for arm in default["plan"]["arms"].as_array().expect("arms") {
+        let name = arm["name"].as_str().expect("name");
+        let seed = arm["seed"].as_u64().expect("seed");
+        let [run, _] = unit_argvs(&b.out, name, seed, "all-cases");
+        assert_eq!(strs(&arm["run"]["args"]), run, "{name} {seed}");
+    }
+}
+
+#[test]
+fn run_workers_is_recorded_and_reaches_slop_code() {
+    let b = Bench::new(&Spec::default());
+    ok(&b.run(&["--arms", "just-solve", "--workers", "3"]));
+    assert_eq!(b.record()["workers"], 3);
+    let [run, _] = unit_argvs(&b.out, "just-solve", 1, "all-cases");
+    let want = [run, vec!["--num-workers".to_owned(), "3".to_owned()]].concat();
+    assert!(
+        b.argvs("uv").iter().any(|a| a[..] == want[..]),
+        "{:?}",
+        b.argvs("uv")
+    );
+}
+
+#[test]
+fn ladder_workers_reaches_the_projection_and_the_plan() {
+    let b = Bench::new(&Spec::default());
+    let body = json(&ok(&b.ladder(
+        &b.out,
+        &["--seeds", "1", "--workers", "2", "--dry-run"],
+        &[],
+    )));
+    assert_eq!(body["projection"]["workers"], 2);
+    assert_eq!(body["plan"]["projection"]["workers"], 2);
+    for arm in body["plan"]["plan"]["arms"].as_array().expect("arms") {
+        let args = strs(&arm["run"]["args"]);
+        assert_eq!(args[args.len() - 2..], ["--num-workers", "2"], "{arm}");
+    }
+}
+
+#[test]
+fn zero_workers_is_refused_naming_the_flag() {
+    let b = Bench::new(&Spec::default());
+    let err = fails(&b.run(&["--dry-run", "--workers", "0"]));
+    assert!(err.contains("--workers"), "stderr: {err}");
+    let err = fails(&b.ladder(
+        &b.out,
+        &["--seeds", "1", "--workers", "0", "--dry-run"],
+        &[],
+    ));
+    assert!(err.contains("--workers"), "stderr: {err}");
+    assert!(b.calls("uv").is_none());
+    assert!(!b.out.exists());
 }

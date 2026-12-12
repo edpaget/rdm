@@ -555,6 +555,24 @@ and verbosity include the tests the agent wrote; `tokens_total` is
 dominated by cache reads, so a token difference is mostly a context-size
 difference; and with few problems the problem bootstrap is coarse.
 
+**Per-arm variance.** The paired section needs a second arm, so a run of
+one arm alone has none. Schema 5 therefore also gives every arm its own,
+unpaired spread (`arms[].variance`, `## Per-arm variance`), keyed
+`scb_erosion`, `scb_verbosity`, `app_cognitive_per_kloc` (the same
+per-problem, per-seed slopes as above) and `tokens` (the problem's tokens on
+one seed, as above); a key is absent when the arm has no value for it.
+Over the problems with a value, each gives `problems`, `mean_seeds` (`m̄`),
+`mean` (the mean over problems of the per-problem mean),
+`between_problem_variance` (`S²_A`, the sample variance of the per-problem
+means; `null` below two problems), `seed_variance` (`Ŵ_A`, the pooled
+within-problem variance; `null` when no problem has two seeds),
+`level_variance` (`V̂_A = max(0, S²_A − Ŵ_A/m̄)`, or `S²_A` when `Ŵ_A` is
+unknown), and `per_problem` (each problem's per-seed `values` in seed order,
+their `mean` and `variance`, `null` below two seeds). The markdown gives the
+per-arm row per key and a per-problem table of erosion slope, verbosity
+slope and tokens (mean / variance). A report saved at schema 4 has no
+`variance` and still loads.
+
 ### Cognitive Complexity
 
 SCBench computes no Cognitive Complexity, and its per-symbol figures cannot
@@ -610,6 +628,16 @@ cargo run -q -p rdm-devtools --bin rdm-measure -- scbench power \
 
 Each row gives, per seed count, the problems needed and the units per arm
 (`problems · seeds`). Without `--seed-variance` seeds buy nothing.
+
+**From a single-arm pilot.** A run of one arm has no paired
+`between_problem_variance` or `seed_variance`; read its `arms[].variance`
+instead (§ "Paired comparison against an arm", per-arm variance). Two
+independent arms each with seed variance `Ŵ_A` give a one-seed paired
+difference of variance about `2·Ŵ_A`, so pass `--seed-variance 2·Ŵ_A`. The
+between-problem variance of the difference is unknown but lies in
+`[0, V̂_A]`, so run the projection twice to bracket it: `--variance 0` (the
+optimistic bound) and `--variance V̂_A` (the pessimistic proxy). The same
+holds for tokens with `--token-seed-variance` and `--token-variance`.
 
 ## rdm-equipped image
 
