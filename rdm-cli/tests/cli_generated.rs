@@ -187,6 +187,31 @@ fn a_trusted_operation_runs_as_group_verb_and_is_listed_in_help() {
 }
 
 #[test]
+fn an_optional_body_comes_only_from_the_body_flag() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    let out = fx.run_json(&["acme", "amend", "a1", "--body", "hi", "--format", "json"]);
+    assert_eq!(out, json!({ "id": "a1", "text": "hi" }));
+
+    // Without `--body`, piped stdin is not the body: the property is left
+    // out rather than read from the pipe.
+    let out = fx
+        .rdm()
+        .args(["acme", "amend", "a1", "--format", "json"])
+        .write_stdin("ignored\n")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out, json!({ "id": "a1" }));
+}
+
+#[test]
 fn json_prints_the_output_and_other_formats_render() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));

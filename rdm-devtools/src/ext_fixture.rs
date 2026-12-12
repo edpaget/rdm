@@ -35,6 +35,9 @@
 //!   itself as `human` (`Note <id>: <text>`) and `markdown`
 //!   (`### Note <id>`, a blank line, then the text) — or fails to, with
 //!   `<n>.render-failed`, when the scenario's `fail_render` says so;
+//! - `<n>.amend {id, text?}` returns its input (hints: `id` positional,
+//!   `text` the body) — a body that is optional, for the generated
+//!   command line;
 //! - `<n>.greet {name, project, level?, count?, loud?, tags?, due_date?}`
 //!   returns its input — a string, an enum (`low`, `high`), an integer of at
 //!   least 1, a boolean, a list of strings and an underscored name, each
@@ -651,6 +654,27 @@ impl Extension for ScenarioExtension {
                 },
                 OperationSpec {
                     hints: AdapterHints {
+                        positional: vec!["id".to_string()],
+                        body: Some("text".to_string()),
+                        ..AdapterHints::default()
+                    },
+                    ..self.op(
+                        "amend",
+                        false,
+                        json!({
+                            "type": "object",
+                            "required": ["id"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "id": { "type": "string" },
+                                "text": { "type": "string" }
+                            }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints {
                         positional: vec!["name".to_string()],
                         env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
                         body: None,
@@ -734,7 +758,7 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "greet" => Ok(input),
+            "amend" | "greet" => Ok(input),
             "items" => Ok(Value::Array(
                 (1..=input["count"].as_u64().unwrap_or(2))
                     .map(|i| json!({ "id": format!("item-{i}"), "title": format!("Item {i}"), "done": i % 2 == 0 }))
