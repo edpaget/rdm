@@ -17,7 +17,7 @@ use std::path::Path;
 
 use rdm_core::config::GlobalConfig;
 use rdm_host::{
-    ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, Unmet,
+    ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
     UnmetRequirement,
 };
 
@@ -79,36 +79,90 @@ pub(crate) fn doctor_host(global: &GlobalConfig) -> ExtensionHost<'static> {
     with_trusted(builtins(), global, None).build()
 }
 
-/// Why `unmet` is unmet, for a person: whether it is trusted on this
-/// machine, and where.
-pub(crate) fn describe_unmet(unmet: &UnmetRequirement, global: &GlobalConfig) -> String {
-    let trusted = global
+/// Whether `name` is an extension this build compiles in — `kernel` or a
+/// built-in — so a trusted executable of the name is never started.
+pub(crate) fn is_builtin(name: &str) -> bool {
+    builtins()
+        .build()
+        .extensions()
+        .iter()
+        .any(|manifest| manifest.name == name)
+}
+
+/// Whether the extension `host` gave `unmet`'s name is a built-in: one was
+/// given (registered or refused), and either nothing is trusted as it or
+/// the trusted executable was refused as `DuplicateExtension` — the
+/// built-ins are given first, so only a built-in takes a trusted name.
+fn builtin_holds(unmet: &UnmetRequirement, trusted: bool, host: &ExtensionHost<'_>) -> bool {
+    match unmet.reason {
+        Unmet::Absent => false,
+        Unmet::OutOfRange { .. } | Unmet::Refused(_) => {
+            !trusted
+                || host.refusals().iter().any(|refusal| {
+                    refusal.extension == unmet.name
+                        && refusal.reason == RefusalReason::DuplicateExtension
+                })
+        }
+    }
+}
+
+/// The path `global` trusts as `name`, if any.
+fn trusted_path(global: &GlobalConfig, name: &str) -> Option<String> {
+    global
         .trusted_extensions()
-        .find(|(name, _)| *name == unmet.name)
-        .map(|(_, path)| path.display().to_string());
+        .find(|(trusted, _)| *trusted == name)
+        .map(|(_, path)| path.display().to_string())
+}
+
+/// Why `unmet` is unmet in `host`, for a person: whether it is trusted on
+/// this machine, and where — or, when a built-in holds its name, that the
+/// built-in is the cause, whatever is trusted as it.
+pub(crate) fn describe_unmet(
+    unmet: &UnmetRequirement,
+    global: &GlobalConfig,
+    host: &ExtensionHost<'_>,
+) -> String {
+    let trusted = trusted_path(global, &unmet.name);
+    let builtin = builtin_holds(unmet, trusted.is_some(), host);
     let why = match (&unmet.reason, trusted) {
         (Unmet::Absent, _) => "not trusted on this machine".to_string(),
-        (Unmet::OutOfRange { found }, Some(path)) => {
+        (Unmet::OutOfRange { found }, Some(path)) if !builtin => {
             format!("trusted at {path}, but it is version {found}")
         }
-        (Unmet::OutOfRange { found }, None) => format!(
+        (Unmet::Refused(reason), Some(path)) if !builtin => {
+            format!("trusted at {path}, but it was not registered: {reason}")
+        }
+        (Unmet::OutOfRange { found }, _) => format!(
             "the built-in is version {found}, and a built-in wins over a trusted executable — \
              use an rdm whose built-in `{}` is in range",
             unmet.name
         ),
-        (Unmet::Refused(reason), Some(path)) => {
-            format!("trusted at {path}, but it was not registered: {reason}")
-        }
-        (Unmet::Refused(reason), None) => format!("it was not registered: {reason}"),
+        (Unmet::Refused(reason), _) => format!(
+            "the built-in was not registered: {reason} — a built-in wins over a trusted \
+             executable, so use an rdm whose built-in `{}` registers",
+            unmet.name
+        ),
     };
     format!("{} {}: {why}", unmet.name, unmet.range)
+}
+
+/// The `rdm ext trust` command that could meet `unmet` in `host`, or `None`
+/// when a built-in holds its name, which no trusted executable can take.
+pub(crate) fn trust_hint(
+    unmet: &UnmetRequirement,
+    global: &GlobalConfig,
+    host: &ExtensionHost<'_>,
+) -> Option<String> {
+    let trusted = trusted_path(global, &unmet.name).is_some();
+    (!builtin_holds(unmet, trusted, host)).then(|| trust_command(&unmet.name))
 }
 
 /// Refuses a plan repo at `root` that requires an extension this machine
 /// does not provide: one not trusted (nor compiled in), trusted but not
 /// registered — missing at its path, failing to start, misnamed — or
 /// registered at a version outside the range. The error names each such
-/// extension, its range and why, and the `rdm ext trust` command for each.
+/// extension, its range and why, and the `rdm ext trust` command for each
+/// one a trusted executable could meet — none for one a built-in holds.
 ///
 /// A repo requiring nothing costs nothing: no host is built.
 ///
@@ -122,17 +176,24 @@ pub(crate) fn ensure_requirements(root: &Path, global: &GlobalConfig) -> anyhow:
     if required.is_empty() {
         return Ok(());
     }
-    let unmet = host(global).unmet_requirements(&required);
+    let host = host(global);
+    let unmet = host.unmet_requirements(&required);
     if unmet.is_empty() {
         return Ok(());
     }
     let mut message = format!("{REFUSAL_HEADING}:");
     for unmet in &unmet {
-        message.push_str(&format!("\n  {}", describe_unmet(unmet, global)));
+        message.push_str(&format!("\n  {}", describe_unmet(unmet, global, &host)));
     }
-    message.push_str("\nTrust an executable for each:");
-    for unmet in &unmet {
-        message.push_str(&format!("\n  {}", trust_command(&unmet.name)));
+    let hints: Vec<String> = unmet
+        .iter()
+        .filter_map(|unmet| trust_hint(unmet, global, &host))
+        .collect();
+    if !hints.is_empty() {
+        message.push_str("\nTrust an executable for each:");
+        for hint in &hints {
+            message.push_str(&format!("\n  {hint}"));
+        }
     }
     message.push_str(
         "\n`rdm ext doctor` checks the trusted extensions; `rdm ext` commands still work on \
@@ -145,6 +206,6 @@ pub(crate) fn ensure_requirements(root: &Path, global: &GlobalConfig) -> anyhow:
 const REFUSAL_HEADING: &str = "this plan repo requires extensions this machine does not provide";
 
 /// The command that trusts an executable as `name`.
-pub(crate) fn trust_command(name: &str) -> String {
+fn trust_command(name: &str) -> String {
     format!("rdm ext trust {name} --path <executable>")
 }

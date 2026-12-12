@@ -791,3 +791,96 @@ fn a_malformed_requirement_refuses() {
         .stderr(predicate::str::contains("extensions.required.fx"));
     assert_eq!(snapshot(fx.root.path()), before);
 }
+
+/// What `ext doctor --format json` reports for required extension `name`;
+/// the doctor fails, since a requirement is unmet.
+fn doctor_requirement(fx: &Fixture, name: &str) -> Value {
+    let out = fx
+        .rdm()
+        .args(["ext", "doctor", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    report["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("no requirement {name} in {report}"))
+        .clone()
+}
+
+#[test]
+fn a_builtin_out_of_range_is_named_as_the_cause() {
+    let fx = Fixture::new();
+    fx.set_rdm_toml_extra("[extensions.required]\ntasks = \"^99\"\n");
+    let out = fx
+        .rdm()
+        .args(["roadmap", "list", "--project", "p"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains(HEADING), "{stderr}");
+    assert!(
+        stderr.contains("tasks ^99: the built-in is version "),
+        "{stderr}"
+    );
+    assert!(stderr.contains("a built-in wins"), "{stderr}");
+    assert!(!stderr.contains("rdm ext trust tasks"), "{stderr}");
+
+    let entry = doctor_requirement(&fx, "tasks");
+    assert_eq!(entry["ok"], false);
+    assert!(
+        entry["message"]
+            .as_str()
+            .unwrap()
+            .contains("the built-in is version "),
+        "{entry}"
+    );
+    assert_eq!(entry["trust"], Value::Null);
+}
+
+#[test]
+fn a_builtin_shadowing_a_trusted_executable_is_named_as_the_cause() {
+    let fx = Fixture::new();
+    // The trusted executable would meet the requirement, were it started.
+    let exe = fx.install("tasks", versioned("tasks", "99.0.0"));
+    fx.rdm()
+        .args(["ext", "trust", "tasks", "--path", path_str(&exe)])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "warning: `tasks` is a built-in extension of this rdm",
+        ));
+    let fx_exe = fx.install("fx", Scenario::new("fx"));
+    fx.rdm()
+        .args(["ext", "trust", "fx", "--path", path_str(&fx_exe)])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("warning").not());
+    fx.set_rdm_toml_extra("[extensions.required]\ntasks = \"^99\"\n");
+
+    let out = fx
+        .rdm()
+        .args(["roadmap", "list", "--project", "p"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("tasks ^99: the built-in is version "),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(path_str(&exe)), "{stderr}");
+    assert!(!stderr.contains("trusted at"), "{stderr}");
+    assert!(!stderr.contains("rdm ext trust tasks"), "{stderr}");
+
+    let entry = doctor_requirement(&fx, "tasks");
+    let message = entry["message"].as_str().unwrap();
+    assert!(message.contains("the built-in is version "), "{entry}");
+    assert!(!message.contains(path_str(&exe)), "{entry}");
+    assert_eq!(entry["trust"], Value::Null);
+    assert_eq!(starts(&exe), 0, "the shadowed executable was started");
+}

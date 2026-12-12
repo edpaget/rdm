@@ -13,7 +13,7 @@ use rdm_core::config::GlobalConfig;
 use rdm_host::semver::VersionReq;
 use serde_json::{Value, json};
 
-use crate::extensions::{describe_unmet, doctor_host, trust_command};
+use crate::extensions::{describe_unmet, doctor_host, is_builtin, trust_hint};
 use crate::{ExtCommand, OutputFormat, paths};
 
 /// The reminder printed when an executable is trusted.
@@ -111,7 +111,8 @@ fn list(root: Option<&Path>, global: &GlobalConfig, format: OutputFormat) -> Res
 
 /// Trusts the executable at `path` as `name`, recording its absolute path
 /// as given — symlinks are not resolved — in the global config. Starts
-/// nothing.
+/// nothing. Warns, on stderr, when `name` is a built-in's: the built-in
+/// wins, so the executable will not be started.
 fn trust(name: &str, path: &Path, format: OutputFormat) -> Result<()> {
     let mut global = paths::load_global_config_strict()?;
     let path = std::path::absolute(path)
@@ -124,6 +125,13 @@ fn trust(name: &str, path: &Path, format: OutputFormat) -> Result<()> {
     }
     let replaced = global.trust(name, &path).map_err(|e| anyhow!("{e}"))?;
     paths::save_global_config(&global)?;
+    if is_builtin(name) {
+        eprintln!(
+            "warning: `{name}` is a built-in extension of this rdm, and a built-in wins over a \
+             trusted executable — {} will not be started while this rdm compiles `{name}` in",
+            path.display()
+        );
+    }
     if format == OutputFormat::Json {
         println!(
             "{}",
@@ -237,15 +245,16 @@ fn doctor(root: Option<&Path>, global: &GlobalConfig, format: OutputFormat) -> R
                     }
                     Some(unmet) => {
                         problems += 1;
-                        let message = describe_unmet(unmet, global);
+                        let message = describe_unmet(unmet, global, &host);
+                        let hint = trust_hint(unmet, global, &host);
                         lines.push(format!("required {message}"));
-                        hints.push(trust_command(name));
+                        hints.extend(hint.clone());
                         requirements.push(json!({
                             "name": name,
                             "range": range.to_string(),
                             "ok": false,
                             "message": message,
-                            "trust": trust_command(name),
+                            "trust": hint,
                         }));
                     }
                 }

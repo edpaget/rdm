@@ -720,7 +720,7 @@ executables: `rdm op list` and `rdm op call` reach their operations, and
 | Command | What it does |
 |---|---|
 | `rdm ext list` | Lists each trusted extension with its path, and each extension the plan repo requires with its range (`not trusted` when it is not). Starts nothing. `--format json`: `{"extensions": [{"name", "path", "required"}]}`, `path` and `required` `null` when absent. |
-| `rdm ext trust <name> --path <executable>` | Records the executable's absolute path, as given, as `[extensions.trusted.<name>]`, replacing any earlier path, and reminds you that it runs with your authority. |
+| `rdm ext trust <name> --path <executable>` | Records the executable's absolute path, as given, as `[extensions.trusted.<name>]`, replacing any earlier path, and reminds you that it runs with your authority. Warns on stderr, and still records it, when `<name>` is a built-in's: the built-in wins, so the executable is not started. |
 | `rdm ext untrust <name>` | Removes the trust entry. |
 | `rdm ext doctor` | Starts every trusted extension with no manifest cache, so a cached manifest cannot hide a broken one, and reports each one's manifest (version, api range, operations) or why it was refused; then, in a plan repo, each required extension's state. Exits 1 if any trusted extension failed or any requirement is unmet. `--format json`: `{"extensions": [{"name", "path", "ok", "manifest" \| "refusal" + "message"}], "required": [{"name", "range", "ok", "message"?}]}`. |
 
@@ -747,8 +747,11 @@ the repo relies on to validate or enrich its documents would otherwise be
 silently skipped. The refusal lists each unmet extension with its range and
 why — not trusted on this machine; trusted at a path but not registered
 (missing there, failing to start, naming itself something else) and why; or
-trusted at another version — then one `rdm ext trust <name> --path
-<executable>` line for each, and says that `rdm ext doctor` checks them.
+trusted at another version; or, when a built-in holds the name, the
+built-in's version (or why it was not registered), whatever is trusted as
+it — then one `rdm ext trust <name> --path <executable>` line for each a
+trusted executable could meet (none for a built-in's, which no trusted
+executable can take), and says that `rdm ext doctor` checks them.
 
 Exempt are `rdm ext …` (how a requirement is met), `--help`, `--version` and
 `help` (answered before any check), and bare `rdm cost`, which opens no plan
