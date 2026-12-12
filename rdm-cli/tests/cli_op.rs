@@ -204,7 +204,9 @@ fn op_list_registers_every_first_party_extension() {
         .collect();
     assert_eq!(
         extensions,
-        ["kernel", "projects", "tasks"].into_iter().collect(),
+        ["kernel", "projects", "search", "tasks"]
+            .into_iter()
+            .collect(),
         "{listed}"
     );
     assert_eq!(listed["refused"], json!([]));

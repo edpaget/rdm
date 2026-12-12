@@ -39,4 +39,5 @@ mod fixture;
 mod harness;
 
 mod projects;
+mod search;
 mod tasks;

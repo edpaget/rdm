@@ -5,7 +5,7 @@ use rdm_host::ExtensionHost;
 
 /// The extension host over `rdm_core::builtin_kinds::builtin()`, with every
 /// built-in extension this build compiled in: the `kernel` extension
-/// always, `tasks` under the `ext-tasks` feature and `projects` under
+/// always, `search` under `ext-search`, `tasks` under the `ext-tasks` feature and `projects` under
 /// `ext-projects`.
 pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
@@ -13,5 +13,7 @@ pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     let builder = builder.extension(Box::new(rdm_ext_tasks::TasksExtension::new()));
     #[cfg(feature = "ext-projects")]
     let builder = builder.extension(Box::new(rdm_ext_projects::ProjectsExtension::new()));
+    #[cfg(feature = "ext-search")]
+    let builder = builder.extension(Box::new(rdm_ext_search::SearchExtension::new()));
     builder.build()
 }
