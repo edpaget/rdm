@@ -95,15 +95,21 @@ answer, in milliseconds, counted from when the host sent it.
 
 - An operation call's deadline is the host's call deadline (60 s by
   default); an event's is its event deadline (10 s by default).
-- **Each request has its own clock.** A `host/call` the child makes runs on
-  a fresh deadline, and the time the host spends answering it is not taken
-  out of the child's: the child's own deadline is checked whenever the host
-  is back to waiting on it.
+- **Each request has its own clock, and the child is judged on its own
+  time.** The time the host spends answering each of the child's `host/*`
+  requests is not the child's: its deadline moves back by that much. A
+  `host/call` the child makes runs on a fresh deadline of its own, and
+  however long it takes — even past what the caller had left — the
+  caller's clock is stopped meanwhile. A child that spends 15 s of its own,
+  then makes a `host/call` that takes 50 s, has used 15 s of a 60 s
+  deadline. `deadline_ms` is sent once, with the request, so a child that
+  times itself from it gives up early, never late.
 - A child that misses its deadline is **killed** (and reaped). The call
   fails with `host.deadline-exceeded`
   (`Error::DeadlineExceeded { extension, op, deadline_ms, elapsed_ms }`), or
   the event with `SubscriberFailure::DeadlineExceeded`; every write the call
-  staged is discarded.
+  staged is discarded. `deadline_ms` is the deadline as set, and
+  `elapsed_ms` the child's own time, without the host's answers.
 - A killed child — and one that exits, closes its stdout or breaks the
   protocol (`host.extension-crashed`, or `SubscriberFailure::Crashed`) — is
   **unavailable for the rest of the host's life**: a later call fails with

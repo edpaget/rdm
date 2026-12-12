@@ -223,8 +223,13 @@ call scope it is handed and readable as `Host::deadline()`:
 - **An event** is due `event_deadline` after its delivery starts:
   `DEFAULT_EVENT_DEADLINE` (10 s), or `ExtensionHostBuilder::event_deadline`.
 - **Each request has its own clock.** A nested call gets a fresh deadline,
-  and its caller's is unchanged, so the extension that was slow is the one
-  blamed.
+  and its caller's clock stops while it runs: the caller's deadline moves
+  back by the time the nested call took, even when that is longer than the
+  caller had left, so the extension that was slow is the one blamed.
+  `Host::deadline()` reads the moved deadline. An executable extension's
+  deadline also moves back by the time the host spends answering each of
+  its other `host/*` requests, and its `DeadlineExceeded` reports its own
+  time, without them.
 
 How a deadline is enforced depends on the transport:
 

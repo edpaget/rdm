@@ -64,9 +64,15 @@ pub trait Host {
     /// The instant the request in progress — the operation call or the
     /// event being handled — must be answered by, when the host set one.
     ///
-    /// Each request has its own deadline: a nested call gets a fresh one,
-    /// and an extension that misses its own is the one blamed. An
-    /// executable extension that misses it is stopped; a built-in runs on
+    /// Each request has its own deadline, and an extension is judged on its
+    /// own time: a nested call it makes gets a fresh deadline, and its own
+    /// moves back by the time the nested call took — even when that is
+    /// longer than it had left — so the value this returns moves later
+    /// after each nested call, and an extension that misses its own
+    /// deadline is the one blamed. An executable extension's deadline also
+    /// moves back by the time the host spends answering each of its other
+    /// `host/*` requests. An executable extension that misses it is
+    /// stopped; a built-in runs on
     /// the caller's thread and is not, so for it the deadline is advisory
     /// (see [`ExtensionHostBuilder::call_deadline`]). An extension doing
     /// long work can read it to give up in time. `None` by default.
@@ -386,8 +392,13 @@ pub trait Host {
     /// [`crate::Error::Reentrant`], [`crate::Error::ExtensionUnavailable`],
     /// or, while an event is delivered, [`crate::Error::WriteInEvent`] for a
     /// mutating operation, before anything runs; otherwise what
-    /// the operation fails with. A nested call that fails after staging a
-    /// write also fails the top-level call, whatever the caller does with
-    /// the error.
+    /// the operation fails with, or — when its extension is an executable
+    /// one — [`crate::Error::DeadlineExceeded`] when it did not answer
+    /// within its deadline and was stopped, or
+    /// [`crate::Error::ExtensionCrashed`] when it exited, closed its output
+    /// or broke the protocol; either way that extension stays unavailable
+    /// for the rest of the host's life. A nested call that fails after
+    /// staging a write also fails the top-level call, whatever the caller
+    /// does with the error.
     fn call(&mut self, op: &str, input: Value) -> Result<Value>;
 }

@@ -331,7 +331,8 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// [`DEFAULT_EVENT_DEADLINE`] when not set.
     ///
     /// A built-in subscriber runs on the caller's thread and cannot be
-    /// preempted, so the deadline is applied to its answer when it arrives.
+    /// preempted, so the deadline is applied to its answer when it arrives,
+    /// leaving out the time the nested calls it made took.
     #[must_use]
     pub fn event_deadline(mut self, deadline: Duration) -> Self {
         self.event_deadline = deadline;
@@ -341,8 +342,9 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// Sets how long one operation call may take;
     /// [`DEFAULT_CALL_DEADLINE`] when not set.
     ///
-    /// Each call has its own deadline, a nested call a fresh one, read by
-    /// the extension through [`Host::deadline`](crate::host_api::Host::deadline).
+    /// Each call has its own deadline, a nested call a fresh one — during
+    /// which its caller's clock stops — read by the extension through
+    /// [`Host::deadline`](crate::host_api::Host::deadline).
     /// An executable extension that misses it is stopped and the call fails
     /// with [`Error::DeadlineExceeded`](crate::error::Error::DeadlineExceeded).
     /// A built-in runs on the caller's thread and cannot be preempted; for

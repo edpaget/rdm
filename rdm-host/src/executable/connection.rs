@@ -76,9 +76,11 @@ impl Connection {
     /// for its response, answering every `host/*` request the child makes
     /// meanwhile through `host` (none is accepted without one).
     ///
-    /// The deadline is checked whenever control is back in this loop, so a
-    /// nested call the child made runs on its own clock and the child is
-    /// judged on its own time.
+    /// The child is judged on its own time: the deadline moves back by the
+    /// time the host spends answering each of its `host/*` requests — a
+    /// nested call it makes above all, which runs on its own deadline —
+    /// and a [`Fault::DeadlineExceeded`] reports the deadline as set and
+    /// the child's own time, without those answers.
     ///
     /// # Errors
     ///
@@ -100,14 +102,19 @@ impl Connection {
             method: method.to_string(),
             params,
         })?;
+        // The time spent answering the child's requests: not its own.
+        let mut paused = Duration::ZERO;
         loop {
+            let due = deadline + paused;
             let now = Instant::now();
-            if now >= deadline {
-                return Err(self.late(started, deadline));
+            if now >= due {
+                return Err(self.late(started, deadline, paused));
             }
-            let line = match self.from_child.recv_timeout(deadline - now) {
+            let line = match self.from_child.recv_timeout(due - now) {
                 Ok(Incoming::Line(line)) => line,
-                Err(RecvTimeoutError::Timeout) => return Err(self.late(started, deadline)),
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(self.late(started, deadline, paused));
+                }
                 Ok(Incoming::Eof) | Err(RecvTimeoutError::Disconnected) => {
                     return Err(self.exited(method));
                 }
@@ -141,7 +148,9 @@ impl Connection {
                             "it sent request `{asked}`, which is no `host/*` method"
                         )));
                     }
+                    let asked_at = Instant::now();
                     let outcome = answer(host, &asked, params);
+                    paused += asked_at.elapsed();
                     self.send(&Message::Response {
                         id: request,
                         outcome,
@@ -167,12 +176,14 @@ impl Connection {
         }
     }
 
-    /// Kills the child for missing `deadline`.
-    fn late(&mut self, started: Instant, deadline: Instant) -> Fault {
+    /// Kills the child for missing `deadline`, moved back by `paused`, the
+    /// time spent answering its requests, which its elapsed time leaves
+    /// out.
+    fn late(&mut self, started: Instant, deadline: Instant, paused: Duration) -> Fault {
         self.kill();
         Fault::DeadlineExceeded {
             deadline_ms: round_millis(deadline.saturating_duration_since(started)),
-            elapsed_ms: round_millis(started.elapsed()),
+            elapsed_ms: round_millis(started.elapsed().saturating_sub(paused)),
         }
     }
 

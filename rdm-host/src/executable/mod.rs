@@ -18,7 +18,10 @@
 //!   never starts it.
 //! - **Deadlines.** Every request carries its deadline as `deadline_ms`; a
 //!   child that does not answer by it is killed and reaped, and the call
-//!   or event fails with [`Fault::DeadlineExceeded`]. A child that exits,
+//!   or event fails with [`Fault::DeadlineExceeded`]. The child is judged
+//!   on its own time: its deadline moves back by the time the host spends
+//!   answering each of its `host/*` requests, a nested call included,
+//!   which runs on a deadline of its own. A child that exits,
 //!   closes its output or breaks the protocol is [`Fault::Crashed`]. Either
 //!   way the host keeps it unavailable for the rest of its life.
 //! - **Shutdown.** Dropping the extension closes the child's stdin — the

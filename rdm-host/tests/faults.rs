@@ -343,6 +343,7 @@ fn every_request_carries_its_own_deadline() {
     });
     let inner = ScriptedExtension::new("inner").op("inner.run", false, move |_, host| {
         inner_seen.lock().unwrap().push(("inner", host.deadline()));
+        std::thread::sleep(Duration::from_millis(30));
         Ok(json!({}))
     });
     let guard = ScriptedExtension::new("guard")
@@ -378,7 +379,15 @@ fn every_request_carries_its_own_deadline() {
         (at("outer"), at("outer-after"), at("inner"), at("event"));
     assert!(outer >= before + Duration::from_secs(60), "{outer:?}");
     assert!(outer <= after + Duration::from_secs(60), "{outer:?}");
-    assert_eq!(outer_after, outer, "the caller keeps its own deadline");
+    assert!(
+        outer_after >= outer + Duration::from_millis(30),
+        "the caller's deadline moved back by the nested call's time: {outer:?} -> \
+         {outer_after:?}"
+    );
+    assert!(
+        outer_after <= outer + (after - before),
+        "and by no more than the call took: {outer:?} -> {outer_after:?}"
+    );
     assert!(
         inner >= outer + Duration::from_millis(30),
         "the nested call has a fresh deadline"

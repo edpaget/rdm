@@ -109,6 +109,12 @@ impl ExtensionHost<'_> {
     /// [`Error::ExtensionUnavailable`], [`Error::InvalidOutput`],
     /// [`Error::ReadOnlyOperationWrote`], [`Error::NestedCallFailed`],
     /// [`Error::Extension`] for the operation's own failure,
+    /// [`Error::DeadlineExceeded`] when an executable extension did not
+    /// answer within the call deadline and was stopped,
+    /// [`Error::ExtensionCrashed`] when an executable extension exited,
+    /// closed its output or broke the protocol during the call — for
+    /// either, every write is discarded and the extension stays
+    /// unavailable for the rest of the host's life —
     /// [`Error::Refused`] when a `pre-write` or `validate` subscriber
     /// refused, or [`Error::Kernel`] when the commit fails.
     pub fn call<S: VersionedStore>(
@@ -144,6 +150,7 @@ impl ExtensionHost<'_> {
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             deadline_at: None,
+            paused: Duration::ZERO,
             mode: Mode::Operation,
         };
         let (result, _) = scope.invoke(op, input);
@@ -259,6 +266,7 @@ impl ExtensionHost<'_> {
             event_deadline: *event_deadline,
             call_deadline: *call_deadline,
             deadline_at: None,
+            paused: Duration::ZERO,
             mode: Mode::Event(EventName::PostCommit),
         }
         .deliver(EventName::PostCommit, &changes, Some(&commit.id))
@@ -351,8 +359,12 @@ struct CallScope<'a, S> {
     event_deadline: Duration,
     /// How long an operation call may take.
     call_deadline: Duration,
-    /// When the request this scope serves must be answered by.
+    /// When the request this scope serves must be answered by, before
+    /// [`paused`](Self::paused) moves it back.
     deadline_at: Option<Instant>,
+    /// How long the nested calls this scope's extension made took: time
+    /// that is not its own, so its deadline moves back by it.
+    paused: Duration,
     mode: Mode,
 }
 
@@ -372,6 +384,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             event_deadline: self.event_deadline,
             call_deadline: self.call_deadline,
             deadline_at,
+            paused: Duration::ZERO,
             mode,
         }
     }
@@ -567,14 +580,16 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let depth = self.state.stack.len();
         self.state.stack.push(name.clone());
         let started = Instant::now();
-        let answer = {
+        let (answer, paused) = {
             let mut inner = self.nested(
                 Mode::Event(payload.event),
                 Some(started + self.event_deadline),
             );
-            catch_unwind(AssertUnwindSafe(|| extension.event(payload, &mut inner)))
+            let answer = catch_unwind(AssertUnwindSafe(|| extension.event(payload, &mut inner)));
+            (answer, inner.paused)
         };
-        let elapsed = started.elapsed();
+        // The nested calls it made are not its own time.
+        let elapsed = started.elapsed().saturating_sub(paused);
         self.state.stack.truncate(depth);
         let answer = match answer {
             Ok(answer) => {
@@ -812,7 +827,7 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.deadline_at
+        self.deadline_at.map(|at| at + self.paused)
     }
 
     fn list(&self, query: &DocQuery) -> Result<Vec<ListedDoc>> {
@@ -1063,7 +1078,9 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn call(&mut self, op: &str, input: Value) -> Result<Value> {
+        let called = Instant::now();
         let (result, wrote) = self.invoke(op, input);
+        self.paused += called.elapsed();
         if let Err(err) = &result
             && wrote
             && self.state.poison.is_none()
