@@ -244,3 +244,55 @@ fn task_update_start_commit() {
         |b| task_input(serde_json::json!({ "status": "in-progress", "start_commit": main(b) })),
     );
 }
+
+refusal_rows! {
+    task_update_tags_and_add_tag: [
+        "task", "update", "plain-task", "--tags", "core", "--add-tag", "new", "--no-edit",
+        "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "tags": ["core"], "add_tag": ["new"]
+    },
+    task_update_tags_and_remove_tag: [
+        "task", "update", "plain-task", "--tags", "core", "--remove-tag", "ui", "--no-edit",
+        "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "tags": ["core"], "remove_tag": ["ui"]
+    },
+    task_update_body_and_clear_body: [
+        "task", "update", "plain-task", "--body", "New.", "--clear-body", "--no-edit",
+        "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "body": "New.", "clear_body": true
+    },
+    task_update_reason_and_clear_reason: [
+        "task", "update", "plain-task", "--reason", "why", "--clear-reason", "--no-edit",
+        "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "reason": "why", "clear_reason": true
+    },
+    task_update_override_not_reviewed: [
+        "task", "update", "plain-task", "--status", "done", "--override-gate", "by hand",
+        "--no-edit", "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "status": "done"
+    }; crate::harness::Opts::default().context("gate.override", "by hand"),
+    task_list_active_and_status: [
+        "task", "list", "--active", "--status", "open", "--project", "fbm"
+    ] => "task.list" { "project": "fbm", "active": true, "status": "open" },
+    promote_neither_target: ["promote", "plain-task", "--project", "fbm"]
+        => "task.promote" { "project": "fbm", "task_slug": "plain-task" },
+    promote_both_targets: [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--into", "second-roadmap",
+        "--project", "fbm"
+    ] => "task.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
+        "into": "second-roadmap"
+    },
+    promote_new_roadmap_with_body: [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--body", "Folded.",
+        "--project", "fbm"
+    ] => "task.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
+        "body": "Folded."
+    },
+}

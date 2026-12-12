@@ -44,3 +44,18 @@ write_rows! {
     plan_delete(staged): ["plan", "delete", "plain-task-plan-v2", "--force", "--project", "fbm"]
         => "plan.delete" { "project": "fbm", "slug": "plain-task-plan-v2", "force": true },
 }
+
+refusal_rows! {
+    plan_delete_without_force: ["plan", "delete", "plain-task-plan-v2", "--project", "fbm"]
+        => "plan.delete" { "project": "fbm", "slug": "plain-task-plan-v2" },
+    plan_create_invalid_implements: [
+        "plan", "create", "odd-plan", "--implements", "nonsense", "--no-edit", "--project", "fbm"
+    ] => "plan.create" { "project": "fbm", "slug": "odd-plan", "implements": "nonsense" },
+    plan_create_invalid_supersedes: [
+        "plan", "create", "odd-plan", "--implements", "task/review-task", "--supersedes",
+        "nonsense", "--no-edit", "--project", "fbm"
+    ] => "plan.create" {
+        "project": "fbm", "slug": "odd-plan", "implements": "task/review-task",
+        "supersedes": "nonsense"
+    },
+}

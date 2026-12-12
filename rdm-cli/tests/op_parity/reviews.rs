@@ -164,6 +164,107 @@ refusal_rows! {
         "project": "fbm", "review_id": meta("review_rc"), "comment": 2,
         "status": "addressed", "applied_commit": "0123456789abcdef"
     },
+    review_update_status_without_comment: [
+        "review", "update", meta("review_rc"), "--status", "addressed", "--project", "fbm"
+    ] => "review.update" {
+        "project": "fbm", "review_id": meta("review_rc"), "status": "addressed"
+    },
+    review_update_reply_without_comment: [
+        "review", "update", meta("review_rc"), "--reply", "Done.", "--project", "fbm"
+    ] => "review.update" { "project": "fbm", "review_id": meta("review_rc"), "reply": "Done." },
+    review_update_applied_commit_without_comment: [
+        "review", "update", meta("review_rc"), "--state", "dismissed", "--applied-commit",
+        meta("seed"), "--project", "fbm"
+    ] => "review.update" {
+        "project": "fbm", "review_id": meta("review_rc"), "state": "dismissed",
+        "applied_commit": meta("seed")
+    },
+    review_update_nothing: ["review", "update", meta("review_rc"), "--project", "fbm"]
+        => "review.update" { "project": "fbm", "review_id": meta("review_rc") },
+    review_update_comment_alone: [
+        "review", "update", meta("review_rc"), "--comment", "1", "--project", "fbm"
+    ] => "review.update" { "project": "fbm", "review_id": meta("review_rc"), "comment": 1 },
+    review_list_mine_and_author: [
+        "review", "list", "--mine", "--author", "someone", "--project", "fbm"
+    ] => "review.list" { "project": "fbm", "mine": true, "author": "someone" },
+    review_start_follows_and_base: [
+        "review", "start", "--on", "change/HEAD", "--follows", meta("review_change"), "--base",
+        "main", "--no-edit", "--project", "fbm"
+    ] => "review.start" {
+        "project": "fbm", "on": "change/HEAD", "follows": meta("review_change"), "base": "main"
+    },
+    review_start_base_on_item: [
+        "review", "start", "--on", "task/plain-task", "--base", "main", "--no-edit",
+        "--project", "fbm"
+    ] => "review.start" { "project": "fbm", "on": "task/plain-task", "base": "main" },
+    review_start_implements_on_item: [
+        "review", "start", "--on", "task/plain-task", "--implements", "rdm:plan/beta-plan",
+        "--no-edit", "--project", "fbm"
+    ] => "review.start" {
+        "project": "fbm", "on": "task/plain-task", "implements": "rdm:plan/beta-plan"
+    },
+    review_start_follows_on_item: [
+        "review", "start", "--on", "task/plain-task", "--follows", meta("review_change"),
+        "--no-edit", "--project", "fbm"
+    ] => "review.start" {
+        "project": "fbm", "on": "task/plain-task", "follows": meta("review_change")
+    },
+    review_comment_occurrence_without_quote: [
+        "review", "comment", meta("review_draft"), "--occurrence", "2", "--body", "Hm.",
+        "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "occurrence": 2, "body": "Hm."
+    },
+    review_comment_near_line_without_quote: [
+        "review", "comment", meta("review_draft"), "--near-line", "1", "--body", "Hm.",
+        "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "near_line": 1, "body": "Hm."
+    },
+    review_comment_path_without_quote: [
+        "review", "comment", meta("review_draft"), "--path", "a.txt", "--body", "Hm.",
+        "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "path": "a.txt", "body": "Hm."
+    },
+    review_comment_near_line_and_occurrence: [
+        "review", "comment", meta("review_draft"), "--quote", "mentions alpha", "--occurrence",
+        "2", "--near-line", "1", "--body", "Hm.", "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "quote": "mentions alpha",
+        "occurrence": 2, "near_line": 1, "body": "Hm."
+    },
+    review_comment_line_and_quote: [
+        "review", "comment", meta("review_draft"), "--quote", "Third line", "--line", "1",
+        "--body", "Hm.", "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "quote": "Third line",
+        "line": "1", "body": "Hm."
+    },
+    review_comment_anchor_state_and_quote: [
+        "review", "comment", meta("review_draft"), "--quote", "Third line", "--anchor-state",
+        "outside-hunk", "--body", "Hm.", "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "quote": "Third line",
+        "anchor_state": "outside-hunk", "body": "Hm."
+    },
+    review_comment_document_and_quote: [
+        "review", "comment", meta("review_draft"), "--quote", "Third line", "--document",
+        "task/plain-task", "--body", "Hm.", "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"), "quote": "Third line",
+        "document": "task/plain-task", "body": "Hm."
+    },
+    review_comment_on_anchor_failure_without_anchor: [
+        "review", "comment", meta("review_draft"), "--on-anchor-failure", "whole-document",
+        "--body", "Hm.", "--no-edit", "--project", "fbm"
+    ] => "review.comment" {
+        "project": "fbm", "review_id": meta("review_draft"),
+        "on_anchor_failure": "whole-document", "body": "Hm."
+    },
+    review_comment_blank_body: [
+        "review", "comment", meta("review_draft"), "--body", "  ", "--no-edit", "--project", "fbm"
+    ] => "review.comment" { "project": "fbm", "review_id": meta("review_draft"), "body": "  " },
 }
 
 mod workspace {

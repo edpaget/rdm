@@ -68,3 +68,21 @@ write_rows! {
         "status": "abandoned"
     },
 }
+
+refusal_rows! {
+    run_record_no_target: [
+        "run", "record", "--driver", "dispatch-phase", "--project", "fbm"
+    ] => "run.record" { "project": "fbm", "driver": "dispatch-phase" },
+    run_record_both_targets: [
+        "run", "record", "--driver", "dispatch-phase", "--roadmap", "second-roadmap", "--task",
+        "plain-task", "--project", "fbm"
+    ] => "run.record" {
+        "project": "fbm", "driver": "dispatch-phase", "roadmap": "second-roadmap",
+        "task": "plain-task"
+    },
+    cost_session_and_workflow_run: [
+        "cost", "--session", "11111111-2222-4333-8444-555555555555", "--workflow-run", "wf_R1"
+    ] => "cost.session" {
+        "session": "11111111-2222-4333-8444-555555555555", "workflow_run": "wf_R1"
+    }; transcripts(),
+}

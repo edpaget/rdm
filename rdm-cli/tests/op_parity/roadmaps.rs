@@ -71,6 +71,104 @@ refusal_rows! {
         => "phase.show" { "project": "fbm", "roadmap": "old-roadmap", "stem": "1" },
     roadmap_delete_without_force: ["roadmap", "delete", "done-roadmap", "--project", "fbm"]
         => "roadmap.delete" { "project": "fbm", "slug": "done-roadmap" },
+    roadmap_update_tags_and_add_tag: [
+        "roadmap", "update", "second-roadmap", "--tags", "core", "--add-tag", "new", "--no-edit",
+        "--project", "fbm"
+    ] => "roadmap.update" {
+        "project": "fbm", "slug": "second-roadmap", "tags": ["core"], "add_tag": ["new"]
+    },
+    roadmap_update_tags_and_remove_tag: [
+        "roadmap", "update", "second-roadmap", "--tags", "core", "--remove-tag", "ui",
+        "--no-edit", "--project", "fbm"
+    ] => "roadmap.update" {
+        "project": "fbm", "slug": "second-roadmap", "tags": ["core"], "remove_tag": ["ui"]
+    },
+    roadmap_update_priority_and_clear_priority: [
+        "roadmap", "update", "second-roadmap", "--priority", "low", "--clear-priority",
+        "--no-edit", "--project", "fbm"
+    ] => "roadmap.update" {
+        "project": "fbm", "slug": "second-roadmap", "priority": "low", "clear_priority": true
+    },
+    roadmap_update_body_and_clear_body: [
+        "roadmap", "update", "second-roadmap", "--body", "New.", "--clear-body", "--no-edit",
+        "--project", "fbm"
+    ] => "roadmap.update" {
+        "project": "fbm", "slug": "second-roadmap", "body": "New.", "clear_body": true
+    },
+    roadmap_list_archived_sort: [
+        "roadmap", "list", "--archived", "--sort", "priority", "--project", "fbm"
+    ] => "roadmap.list" { "project": "fbm", "archived": true, "sort": "priority" },
+    roadmap_list_archived_priority: [
+        "roadmap", "list", "--archived", "--priority", "high", "--project", "fbm"
+    ] => "roadmap.list" { "project": "fbm", "archived": true, "priority": "high" },
+    phase_update_tags_and_add_tag: [
+        "phase", "update", "6", "--tags", "core", "--add-tag", "new", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "tags": ["core"],
+        "add_tag": ["new"]
+    },
+    phase_update_tags_and_remove_tag: [
+        "phase", "update", "6", "--tags", "core", "--remove-tag", "ui", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "tags": ["core"],
+        "remove_tag": ["ui"]
+    },
+    phase_update_commit_non_terminal: [
+        "phase", "update", "6", "--status", "in-progress", "--commit", "abc1234", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "status": "in-progress",
+        "commit": "abc1234"
+    },
+    phase_update_commit_without_status: [
+        "phase", "update", "6", "--commit", "abc1234", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "commit": "abc1234"
+    },
+    phase_update_override_not_reviewed: [
+        "phase", "update", "6", "--status", "done", "--override-gate", "by hand", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "status": "done"
+    }; Opts::default().context("gate.override", "by hand"),
+    phase_update_difficulty_and_clear_difficulty: [
+        "phase", "update", "6", "--difficulty", "hard", "--clear-difficulty", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "difficulty": "hard",
+        "clear_difficulty": true
+    },
+    phase_update_model_and_clear_model: [
+        "phase", "update", "6", "--model", "large", "--clear-model", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "model": "large",
+        "clear_model": true
+    },
+    phase_update_body_and_clear_body: [
+        "phase", "update", "6", "--body", "New.", "--clear-body", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "body": "New.",
+        "clear_body": true
+    },
+    phase_update_reason_and_clear_reason: [
+        "phase", "update", "4", "--reason", "why", "--clear-reason", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "4", "reason": "why",
+        "clear_reason": true
+    },
+    phase_update_estimate_snapshot_without_difficulty: [
+        "phase", "update", "3", "--expected-estimate-snapshot", "snapshot", "--no-edit",
+        "--roadmap", "sample-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "sample-roadmap", "stem": "3",
+        "expected_estimate_snapshot": "snapshot"
+    },
 }
 
 write_rows! {
@@ -248,6 +346,86 @@ fn phase_update_conditional_estimate() {
         crate::harness::Compare::staged(),
         &Opts::default(),
     );
+}
+
+/// A conditional estimate sets only the difficulty and body: any other
+/// field beside a snapshot that still matches is refused, on both sides.
+#[test]
+fn phase_update_conditional_estimate_conflicts() {
+    let template = crate::harness::fresh();
+    let shown: serde_json::Value = serde_json::from_str(&template.cli_json(
+        &crate::harness::args(&[
+            "phase",
+            "show",
+            "3",
+            "--roadmap",
+            "sample-roadmap",
+            "--project",
+            "fbm",
+        ]),
+        &Opts::default(),
+    ))
+    .unwrap();
+    let snapshot = shown["estimate_snapshot"].as_str().unwrap();
+    for (flag, value, input) in [
+        (
+            "--status",
+            Some("in-progress"),
+            serde_json::json!({ "status": "in-progress" }),
+        ),
+        (
+            "--title",
+            Some("Renamed"),
+            serde_json::json!({ "title": "Renamed" }),
+        ),
+        (
+            "--tags",
+            Some("core"),
+            serde_json::json!({ "tags": ["core"] }),
+        ),
+        (
+            "--model",
+            Some("large"),
+            serde_json::json!({ "model": "large" }),
+        ),
+        (
+            "--commit",
+            Some("abc1234"),
+            serde_json::json!({ "commit": "abc1234" }),
+        ),
+        (
+            "--clear-body",
+            None,
+            serde_json::json!({ "clear_body": true }),
+        ),
+    ] {
+        let mut cli = vec![
+            "phase",
+            "update",
+            "3",
+            "--expected-estimate-snapshot",
+            snapshot,
+            "--difficulty",
+            "easy",
+            flag,
+        ];
+        cli.extend(value);
+        cli.extend([
+            "--no-edit",
+            "--roadmap",
+            "sample-roadmap",
+            "--project",
+            "fbm",
+        ]);
+        let mut op_input = serde_json::json!({
+            "project": "fbm", "roadmap": "sample-roadmap", "stem": "3",
+            "expected_estimate_snapshot": snapshot, "difficulty": "easy"
+        });
+        for (key, value) in input.as_object().unwrap() {
+            op_input[key] = value.clone();
+        }
+        crate::harness::refusal_parity(&cli, "phase.update", op_input, &Opts::default());
+    }
 }
 
 /// The roadmap worktree, with one commit past `main`.

@@ -54,6 +54,25 @@ write_rows! {
         => "config.set" { "key": "max_refutations", "value": "3", "project": "fbm" },
 }
 
+refusal_rows! {
+    model_show_preset_and_no_preset: ["model", "show", "--preset", "fable-build", "--no-preset"]
+        => "model.show" { "preset": "fable-build", "no_preset": true },
+    model_resolve_preset_and_no_preset: [
+        "model", "resolve", "plan", "--preset", "fable-build", "--no-preset"
+    ] => "model.resolve" { "step": "plan", "preset": "fable-build", "no_preset": true },
+    project_update_source_and_clear_source: [
+        "project", "update", "fbm", "--source-repo", "https://example.com/fbm.git",
+        "--clear-source"
+    ] => "project.update" {
+        "name": "fbm", "source_repo": "https://example.com/fbm.git", "clear_source": true
+    },
+    project_update_branch_and_clear_source: [
+        "project", "update", "fbm", "--source-branch", "develop", "--clear-source"
+    ] => "project.update" { "name": "fbm", "source_branch": "develop", "clear_source": true },
+    describe_unknown_entity: ["describe", "nonsense"]
+        => "describe.show" { "entity": "nonsense" },
+}
+
 fn args(args: &[&str]) -> Vec<String> {
     args.iter().map(ToString::to_string).collect()
 }

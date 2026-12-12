@@ -609,6 +609,29 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let stem =
         rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
     if let Some(snapshot) = expected_estimate_snapshot {
+        // A conditional estimate writes only the difficulty and body, so
+        // every other field is refused beside it, as the command's flag
+        // conflicts.
+        let given = [
+            ("status", status_value.is_some()),
+            ("title", title.is_some()),
+            ("tags", tags.is_some()),
+            ("add_tag", !add_tag.is_empty()),
+            ("remove_tag", !remove_tag.is_empty()),
+            ("clear_difficulty", clear_difficulty),
+            ("model", model.is_some()),
+            ("clear_model", clear_model),
+            ("clear_body", clear_body),
+            ("reason", reason.is_some()),
+            ("clear_reason", clear_reason),
+            ("commit", commit.is_some()),
+            ("start_commit", start_commit.is_some()),
+        ];
+        if let Some((name, _)) = given.iter().find(|(_, given)| *given) {
+            return Err(KIT.invalid_input(format!(
+                "expected_estimate_snapshot cannot be combined with {name}"
+            )));
+        }
         let difficulty = difficulty
             .ok_or_else(|| KIT.invalid_input("conditional estimate requires difficulty"))?;
         let body = BodyUpdate::from_args(body, false).map_err(core)?;

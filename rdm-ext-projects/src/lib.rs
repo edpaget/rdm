@@ -641,4 +641,33 @@ mod tests {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("projects"));
         }
     }
+
+    /// `config.set` with `global` would write outside the plan repo, which
+    /// no operation does (the command writes the global config file), so
+    /// it is refused as invalid input before anything is staged.
+    #[test]
+    fn config_set_refuses_global_and_stages_nothing() {
+        let kinds = rdm_core::builtin_kinds::builtin();
+        let mut host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(ProjectsExtension::new()))
+            .build();
+        let mut store = rdm_core::store::MemoryStore::with_contents(vec![(
+            "rdm.toml",
+            "max_refutations = 2\n",
+        )]);
+        let context = rdm_host::CallContext::new(None);
+
+        let err = host
+            .call(
+                rdm_host::Ports::new(&mut store, &context),
+                "config.set",
+                json!({ "key": "max_refutations", "value": "7", "global": true }),
+            )
+            .unwrap_err();
+
+        assert_eq!(err.class(), rdm_host::ErrorClass::InvalidInput, "{err}");
+        let config = rdm_core::store::RelPath::new("rdm.toml").unwrap();
+        // The one file `config.set` writes is as it was.
+        assert_eq!(store.read(&config).unwrap(), "max_refutations = 2\n");
+    }
 }

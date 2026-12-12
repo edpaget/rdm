@@ -509,6 +509,9 @@ impl Extension for TasksExtension {
                     priority,
                     tags,
                 } = KIT.input(raw)?;
+                if active && status.is_some() {
+                    return Err(KIT.invalid_input("active cannot be combined with status"));
+                }
                 let filter = TaskFilter {
                     status: KIT.parse::<TaskStatusFilter>(status)?,
                     priority: KIT.parse::<Priority>(priority)?,

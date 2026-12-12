@@ -860,8 +860,12 @@ impl Extension for ReviewsExtension {
                     applied_commit,
                     reply,
                 } = KIT.input(raw)?;
-                if comment.is_none() && (status.is_some() || reply.is_some()) {
-                    return Err(KIT.invalid_input("status and reply require comment"));
+                if comment.is_none()
+                    && (status.is_some() || applied_commit.is_some() || reply.is_some())
+                {
+                    return Err(
+                        KIT.invalid_input("status, applied_commit and reply require comment")
+                    );
                 }
                 if state.is_none() && comment.is_none() {
                     return Err(KIT.invalid_input(
