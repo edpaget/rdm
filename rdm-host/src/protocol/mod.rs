@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 mod child;
+pub(crate) mod host_side;
 pub mod methods;
 pub mod wire;
 

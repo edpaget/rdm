@@ -13,7 +13,14 @@
 //!
 //! A built-in extension is a crate implementing [`Extension`], compiled
 //! into the binary behind a cargo feature and handed to
-//! [`ExtensionHost::builder`]. One top-level [`ExtensionHost::call`] is one
+//! [`ExtensionHost::builder`]. An executable extension is a separate
+//! program, registered as an [`ExecutableExtension`]: the host runs it as a
+//! child process and speaks the executable [`protocol`] to it over its
+//! stdin and stdout, starting it only when one of its operations or events
+//! is involved (its manifest is kept in a [`ManifestCache`]). Both are the
+//! same [`Extension`] to the registry and the dispatcher, and the child
+//! side, [`protocol::serve`], runs any [`Extension`], so an extension
+//! written in Rust runs either way unchanged. One top-level [`ExtensionHost::call`] is one
 //! changeset: every write any extension makes while it runs is staged
 //! together, committed once on success, and discarded on any failure.
 //!
@@ -24,8 +31,8 @@
 //! [`CallContext`]: the actor and keyed entries its caller set.
 //!
 //! The crate depends on `rdm-kernel` only, never on `rdm-core`, so it
-//! cannot see a domain kind: an extension is written against exactly the
-//! API an executable extension will have.
+//! cannot see a domain kind: a built-in extension is written against
+//! exactly the API an executable extension has.
 
 /// The operation context map.
 pub mod context;
@@ -35,6 +42,9 @@ pub mod dispatch;
 pub mod error;
 /// Write-path events, subscriptions and verdicts.
 pub mod event;
+/// Executable extensions: a child process over the executable protocol,
+/// and the manifest cache.
+pub mod executable;
 /// The [`Extension`] trait and its error.
 pub mod extension;
 /// The [`Host`] trait.
@@ -68,6 +78,7 @@ pub use event::{
     Change, ChangeAction, CommitInfo, DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Delta, Event,
     EventDetail, EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
 };
+pub use executable::{ExecutableExtension, ManifestCache};
 pub use extension::{ErrorClass, Extension, ExtensionError, Fault};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
