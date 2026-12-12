@@ -2220,6 +2220,7 @@ dependencies = [
  "rdm-devtools",
  "rdm-ext-plans",
  "rdm-ext-projects",
+ "rdm-ext-runs",
  "rdm-ext-search",
  "rdm-ext-tasks",
  "rdm-git",
@@ -2293,6 +2294,19 @@ dependencies = [
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rdm-ext-runs"
+version = "0.25.0"
+dependencies = [
+ "chrono",
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "rdm-transcript",
  "serde",
  "serde_json",
 ]

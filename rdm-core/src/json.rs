@@ -4239,3 +4239,24 @@ pub fn history_entry_to_json<T: Clone>(
         error,
     }
 }
+
+/// The JSON `rdm cost report --format json` prints: the core
+/// [`RoadmapCostReport`](crate::cost_report::RoadmapCostReport), flattened,
+/// plus the project its run records were read from.
+#[derive(Debug, Serialize)]
+pub struct CostReportJson<'a> {
+    /// The project the run records were read from.
+    pub project: &'a str,
+    /// The report.
+    #[serde(flatten)]
+    pub report: &'a crate::cost_report::RoadmapCostReport,
+}
+
+/// Build a [`CostReportJson`] from the project and its report.
+#[must_use]
+pub fn cost_report_to_json<'a>(
+    project: &'a str,
+    report: &'a crate::cost_report::RoadmapCostReport,
+) -> CostReportJson<'a> {
+    CostReportJson { project, report }
+}

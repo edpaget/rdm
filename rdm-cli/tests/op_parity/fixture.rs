@@ -189,6 +189,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
     let fixture = SeededPlan::new_in(parent, PROJECT)?.with_code_repo()?;
     let code = fixture.code()?.to_path_buf();
     let code_arg = code.to_string_lossy().into_owned();
+    cost_project(&fixture)?;
     let p = PROJECT;
     steps(
         &fixture,
@@ -403,6 +404,7 @@ fn build(parent: &Path) -> Result<Template, Failure> {
     )?;
     let mut meta = BTreeMap::new();
     plans(&fixture, &mut meta)?;
+    runs(&fixture, &mut meta)?;
     fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
     let seed = head(&fixture)?;
     steps(
@@ -530,5 +532,180 @@ fn plans(fixture: &SeededPlan, meta: &mut BTreeMap<String, String>) -> Result<()
         "--project",
         p,
     ])?;
+    Ok(())
+}
+
+/// The checked-in fixtures under `tests/fixtures/`.
+pub fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("rdm-cli has a parent directory")
+        .join("tests/fixtures")
+}
+
+/// The Claude Code data directory of the checked-in transcript fixture,
+/// read-only: what `CLAUDE_CONFIG_DIR` names for the cost rows.
+pub fn claude_config_dir() -> PathBuf {
+    fixtures_dir().join("cost-session/home/.claude")
+}
+
+/// Project `fixture`: the checked-in `cost-report` fixture's run records
+/// for roadmap `demo`, whose sessions are in [`claude_config_dir`]. Copied
+/// in and committed with git directly, before any staged change exists.
+fn cost_project(fixture: &SeededPlan) -> Result<(), Failure> {
+    let from = fixtures_dir().join("cost-report/plan/projects/fixture");
+    copy(&from, &fixture.plan.join("projects/fixture"))?;
+    fixture
+        .sandbox
+        .git(&fixture.plan, &["add", "projects/fixture"])?;
+    fixture.sandbox.git(
+        &fixture.plan,
+        &[
+            "commit",
+            "--quiet",
+            "-m",
+            "seed: cost-report fixture project",
+        ],
+    )?;
+    Ok(())
+}
+
+fn copy(from: &Path, to: &Path) -> Result<(), Failure> {
+    std::fs::create_dir_all(to).map_err(infra)?;
+    for entry in std::fs::read_dir(from).map_err(infra)? {
+        let entry = entry.map_err(infra)?;
+        let target = to.join(entry.file_name());
+        if entry.file_type().map_err(infra)?.is_dir() {
+            copy(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target).map_err(infra)?;
+        }
+    }
+    Ok(())
+}
+
+fn run_id(value: &Value) -> Result<String, Failure> {
+    value["id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| infra(format!("no run id in {value}")))
+}
+
+/// Three runs on project [`PROJECT`]: `run_closed` (a closed run with a
+/// unit and a round), `run_open` (open on `second-roadmap`, its one
+/// unit ended) and `run_active` (open on task `review-task`, with an open
+/// unit).
+fn runs(fixture: &SeededPlan, meta: &mut BTreeMap<String, String>) -> Result<(), Failure> {
+    let p = PROJECT;
+    let record = |target: &[&str], session: &str| -> Result<String, Failure> {
+        let mut args = vec![
+            "--format",
+            "json",
+            "run",
+            "record",
+            "--driver",
+            "autopilot",
+            "--session-uuid",
+            session,
+            "--project",
+            p,
+        ];
+        args.extend(target);
+        run_id(&fixture.json(&args)?)
+    };
+    let closed = record(
+        &["--roadmap", "second-roadmap"],
+        "11111111-2222-4333-8444-555555555555",
+    )?;
+    steps(
+        fixture,
+        &[
+            &[
+                "run",
+                "unit-start",
+                &closed,
+                "--unit",
+                "phase-1-alpha",
+                "--project",
+                p,
+            ],
+            &[
+                "run",
+                "round",
+                &closed,
+                "--step",
+                "implement",
+                "--model",
+                "opus",
+                "--effort",
+                "high",
+                "--round",
+                "1",
+                "--project",
+                p,
+            ],
+            &[
+                "run",
+                "unit-end",
+                &closed,
+                "--outcome",
+                "reviewed",
+                "--project",
+                p,
+            ],
+            &[
+                "run",
+                "close",
+                &closed,
+                "--stop-reason",
+                "all phases reviewed",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    let open = record(
+        &["--roadmap", "second-roadmap"],
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    )?;
+    steps(
+        fixture,
+        &[
+            &[
+                "run",
+                "unit-start",
+                &open,
+                "--unit",
+                "phase-2-beta",
+                "--project",
+                p,
+            ],
+            &[
+                "run",
+                "unit-end",
+                &open,
+                "--outcome",
+                "rework",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    let active = record(
+        &["--task", "review-task"],
+        "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    )?;
+    fixture.ok(&[
+        "run",
+        "unit-start",
+        &active,
+        "--unit",
+        "review-task",
+        "--project",
+        p,
+    ])?;
+    meta.insert("run_closed".to_string(), closed);
+    meta.insert("run_open".to_string(), open);
+    meta.insert("run_active".to_string(), active);
     Ok(())
 }

@@ -13,19 +13,10 @@ use rdm_core::model::Run;
 use rdm_core::ops::runs;
 use rdm_core::transcript::UsageSummary;
 use rdm_transcript::FsTranscriptSource;
-use serde::Serialize;
 
 use super::cost::{table, usage_cells};
 use crate::paths;
 use crate::{AppStore, OutputFormat};
-
-/// The JSON document: the core report plus the project it was read from.
-#[derive(Serialize)]
-struct ReportJson<'a> {
-    project: &'a str,
-    #[serde(flatten)]
-    report: &'a RoadmapCostReport,
-}
 
 /// Runs `rdm cost report`.
 ///
@@ -53,11 +44,8 @@ pub fn run(
     match format {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&ReportJson {
-                project: &project,
-                report: &report,
-            })
-            .context("failed to serialize the cost report")?
+            serde_json::to_string_pretty(&rdm_core::json::cost_report_to_json(&project, &report))
+                .context("failed to serialize the cost report")?
         ),
         OutputFormat::Human | OutputFormat::Table | OutputFormat::Markdown => {
             print!("{}", render_human(&project, &report));
