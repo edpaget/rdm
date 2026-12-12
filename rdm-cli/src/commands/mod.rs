@@ -20,6 +20,7 @@ pub mod list;
 pub mod migrate;
 pub mod model;
 pub mod next;
+pub mod op;
 pub mod phase;
 pub mod plan;
 pub mod project;

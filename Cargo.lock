@@ -2218,7 +2218,9 @@ dependencies = [
  "predicates",
  "rdm-core",
  "rdm-devtools",
+ "rdm-ext-tasks",
  "rdm-git",
+ "rdm-host",
  "rdm-server",
  "rdm-store-fs",
  "rdm-store-git",
@@ -2271,6 +2273,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdm-ext-tasks"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-host",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rdm-git"
 version = "0.1.0"
 dependencies = [
@@ -2278,6 +2290,18 @@ dependencies = [
  "rdm-core",
  "rdm-kernel",
  "rdm-store-fs",
+ "tempfile",
+]
+
+[[package]]
+name = "rdm-host"
+version = "0.25.0"
+dependencies = [
+ "rdm-kernel",
+ "rdm-store-fs",
+ "semver",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 
@@ -2470,6 +2494,10 @@ name = "semver"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d767eb0aabc880b29956c35734170f26ed551a859dbd361d140cdbeca61ab1e2"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "serde"

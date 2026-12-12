@@ -340,12 +340,14 @@ pub struct Entry {
 
 impl Entry {
     /// The key, as the reader read it.
-    pub(crate) fn key(&self) -> &str {
+    #[must_use]
+    pub fn key(&self) -> &str {
         &self.key
     }
 
     /// The entry's source text, key through end of value.
-    pub(crate) fn text(&self) -> &str {
+    #[must_use]
+    pub fn text(&self) -> &str {
         &self.text
     }
 }

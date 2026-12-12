@@ -1,0 +1,231 @@
+//! The host's error type.
+
+use std::fmt;
+
+use crate::extension::{ErrorClass, ExtensionError};
+use crate::schema::Violation;
+
+/// Errors the host raises: refusing or failing an operation call, or a
+/// [`Host`](crate::host_api::Host) method.
+#[derive(Debug)]
+pub enum Error {
+    /// No registered extension offers the operation.
+    UnknownOperation {
+        /// The operation named.
+        op: String,
+    },
+    /// The input does not satisfy the operation's input schema; the
+    /// operation did not run.
+    InvalidInput {
+        /// The operation.
+        op: String,
+        /// Every way the input fails the schema.
+        violations: Vec<Violation>,
+    },
+    /// The operation's output does not satisfy its output schema.
+    InvalidOutput {
+        /// The operation.
+        op: String,
+        /// Every way the output fails the schema.
+        violations: Vec<Violation>,
+    },
+    /// A nested call into an extension already on the call stack; the
+    /// operation did not run.
+    Reentrant {
+        /// The operation called.
+        op: String,
+        /// The extension that offers it.
+        extension: String,
+        /// The extensions on the call stack, outermost first.
+        stack: Vec<String>,
+    },
+    /// A nested call failed after its subtree staged a write. The store has
+    /// no savepoints, so the whole top-level call fails, even when the
+    /// caller handled the nested failure.
+    NestedCallFailed {
+        /// The top-level operation.
+        op: String,
+        /// The nested operation that failed.
+        nested: String,
+        /// Its failure.
+        source: ExtensionError,
+    },
+    /// An operation declared read-only staged writes.
+    ReadOnlyOperationWrote {
+        /// The operation.
+        op: String,
+        /// The paths it wrote or deleted, in path order.
+        paths: Vec<String>,
+    },
+    /// An extension's operation failed.
+    Extension {
+        /// The extension.
+        extension: String,
+        /// The operation.
+        op: String,
+        /// Its failure.
+        error: ExtensionError,
+    },
+    /// A document reference names no registered kind, or its ID does not
+    /// fit the kind's ID template.
+    InvalidDocRef {
+        /// The reference, `<kind>/<id>`.
+        doc: String,
+    },
+    /// The document does not exist in any of its kind's layouts.
+    DocumentNotFound {
+        /// The reference, `<kind>/<id>`.
+        doc: String,
+    },
+    /// The kind declares no layout of that name.
+    UnknownLayout {
+        /// The kind.
+        kind: String,
+        /// The layout named.
+        layout: String,
+    },
+    /// A source-repository read, when the caller attached no source
+    /// repository.
+    NoSourceRepo,
+    /// The kernel or the store failed.
+    Kernel(rdm_kernel::Error),
+}
+
+impl Error {
+    /// The variant's kebab-case name, the part of an
+    /// [`ExtensionError`] code after `host.`.
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Error::UnknownOperation { .. } => "unknown-operation",
+            Error::InvalidInput { .. } => "invalid-input",
+            Error::InvalidOutput { .. } => "invalid-output",
+            Error::Reentrant { .. } => "reentrant",
+            Error::NestedCallFailed { .. } => "nested-call-failed",
+            Error::ReadOnlyOperationWrote { .. } => "read-only-operation-wrote",
+            Error::Extension { .. } => "extension",
+            Error::InvalidDocRef { .. } => "invalid-doc-ref",
+            Error::DocumentNotFound { .. } => "document-not-found",
+            Error::UnknownLayout { .. } => "unknown-layout",
+            Error::NoSourceRepo => "no-source-repo",
+            Error::Kernel(_) => "kernel",
+        }
+    }
+
+    /// The status class of the failure.
+    #[must_use]
+    pub fn class(&self) -> ErrorClass {
+        match self {
+            Error::UnknownOperation { .. } | Error::DocumentNotFound { .. } => ErrorClass::NotFound,
+            Error::InvalidInput { .. }
+            | Error::InvalidDocRef { .. }
+            | Error::UnknownLayout { .. } => ErrorClass::InvalidInput,
+            Error::Reentrant { .. } | Error::NoSourceRepo => ErrorClass::Refused,
+            Error::NestedCallFailed { source, .. } => source.class,
+            Error::Extension { error, .. } => error.class,
+            Error::InvalidOutput { .. } | Error::ReadOnlyOperationWrote { .. } => {
+                ErrorClass::Internal
+            }
+            Error::Kernel(err) => match err {
+                rdm_kernel::Error::RevisionUnknown { .. }
+                | rdm_kernel::Error::BodyAtRevisionMissing { .. } => ErrorClass::NotFound,
+                rdm_kernel::Error::StaleWrite { .. }
+                | rdm_kernel::Error::ChangesetPathOverwritten { .. }
+                | rdm_kernel::Error::ChangesetDeletePathRecreated { .. } => ErrorClass::Conflict,
+                rdm_kernel::Error::InvalidPath(_)
+                | rdm_kernel::Error::InvalidTag(_)
+                | rdm_kernel::Error::InvalidRevisionInput(_) => ErrorClass::InvalidInput,
+                _ => ErrorClass::Internal,
+            },
+        }
+    }
+}
+
+/// `violations` joined for a message.
+fn joined(violations: &[crate::schema::Violation]) -> String {
+    violations
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::UnknownOperation { op } => write!(
+                f,
+                "no registered extension offers operation `{op}` — list the registered \
+                 operations to find its name"
+            ),
+            Error::InvalidInput { op, violations } => write!(
+                f,
+                "invalid input for operation `{op}` — {}; nothing ran",
+                joined(violations)
+            ),
+            Error::InvalidOutput { op, violations } => write!(
+                f,
+                "operation `{op}` returned output its schema does not allow — {}; its writes \
+                 were discarded. This is a defect in the extension that offers it",
+                joined(violations)
+            ),
+            Error::Reentrant {
+                op,
+                extension,
+                stack,
+            } => write!(
+                f,
+                "refused the call to `{op}`: extension `{extension}` is already on the call \
+                 stack ({}), and an extension cannot be re-entered",
+                stack.join(" -> ")
+            ),
+            Error::NestedCallFailed { op, nested, source } => write!(
+                f,
+                "operation `{op}` failed because its nested call to `{nested}` failed after \
+                 staging writes; every write was discarded. The nested failure: {source}"
+            ),
+            Error::ReadOnlyOperationWrote { op, paths } => write!(
+                f,
+                "operation `{op}` is declared read-only but staged writes to {}; nothing was \
+                 written. This is a defect in the extension that offers it",
+                paths.join(", ")
+            ),
+            Error::Extension { error, .. } => write!(f, "{error}"),
+            Error::InvalidDocRef { doc } => write!(
+                f,
+                "`{doc}` names no document: its kind is not registered or its ID does not \
+                 fit the kind's ID shape"
+            ),
+            Error::DocumentNotFound { doc } => write!(f, "document `{doc}` does not exist"),
+            Error::UnknownLayout { kind, layout } => {
+                write!(f, "kind `{kind}` has no layout named `{layout}`")
+            }
+            Error::NoSourceRepo => write!(
+                f,
+                "no source repository is attached to this call — run it from inside the \
+                 project's source checkout"
+            ),
+            Error::Kernel(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // `Display` already writes a kernel error whole, so it is
+        // transparent: its own source, not itself, comes next in a chain.
+        match self {
+            Error::Kernel(err) => std::error::Error::source(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<rdm_kernel::Error> for Error {
+    fn from(err: rdm_kernel::Error) -> Self {
+        Error::Kernel(err)
+    }
+}
+
+/// The host's result type.
+pub type Result<T> = std::result::Result<T, Error>;

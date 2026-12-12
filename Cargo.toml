@@ -1,5 +1,5 @@
 [workspace]
-members = ["rdm-kernel", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
+members = ["rdm-kernel", "rdm-host", "rdm-ext-tasks", "rdm-core", "rdm-cli", "rdm-server", "rdm-store-fs", "rdm-git", "rdm-store-git", "rdm-devtools", "rdm-transcript"]
 resolver = "2"
 
 [workspace.package]

@@ -1,0 +1,18 @@
+[package]
+name = "rdm-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's extension host: the extension API, the operation registry and dispatcher, and the built-in transport, over rdm-kernel"
+
+[dependencies]
+rdm-kernel = { path = "../rdm-kernel" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+semver = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+rdm-store-fs = { path = "../rdm-store-fs" }
+tempfile = { workspace = true }

@@ -1,0 +1,126 @@
+//! `rdm op list` / `rdm op call`: the hidden entry point to the operations
+//! rdm's compiled-in extensions register.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow};
+use rdm_host::{ExtensionHost, Ports};
+use serde_json::{Value, json};
+
+use crate::{OpCommand, OutputFormat};
+
+pub fn run(command: OpCommand, root: &Path, format: OutputFormat) -> Result<()> {
+    let mut host = crate::extensions::builtin_host();
+    match command {
+        OpCommand::List => list(&host, format),
+        OpCommand::Call { name, input } => call(&mut host, root, &name, &input),
+    }
+}
+
+/// Prints every registered operation; refusals go to stderr, or into the
+/// JSON document as `refused`.
+fn list(host: &ExtensionHost<'_>, format: OutputFormat) -> Result<()> {
+    if format == OutputFormat::Json {
+        let operations = host
+            .operations()
+            .into_iter()
+            .map(|(extension, spec)| {
+                let mut entry = serde_json::to_value(spec)?;
+                entry["extension"] = json!(extension);
+                Ok(entry)
+            })
+            .collect::<Result<Vec<Value>, serde_json::Error>>()
+            .context("failed to serialize operations")?;
+        let refused = host
+            .refusals()
+            .iter()
+            .map(|refusal| {
+                let mut entry = serde_json::to_value(refusal)?;
+                entry["message"] = json!(refusal.to_string());
+                Ok(entry)
+            })
+            .collect::<Result<Vec<Value>, serde_json::Error>>()
+            .context("failed to serialize refusals")?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "operations": operations,
+                "refused": refused,
+            }))
+            .context("failed to serialize operations")?
+        );
+        return Ok(());
+    }
+    let rows: Vec<(&str, &str, &str, &str)> = host
+        .operations()
+        .into_iter()
+        .map(|(extension, spec)| {
+            let access = if spec.mutates { "mutates" } else { "read-only" };
+            (spec.name.as_str(), extension, access, spec.summary.as_str())
+        })
+        .collect();
+    let width =
+        |column: fn(&(&str, &str, &str, &str)) -> usize| rows.iter().map(column).max().unwrap_or(0);
+    let (name_width, extension_width, access_width) = (
+        width(|r| r.0.len()),
+        width(|r| r.1.len()),
+        width(|r| r.2.len()),
+    );
+    for (name, extension, access, summary) in &rows {
+        println!(
+            "{name:<name_width$}  {extension:<extension_width$}  {access:<access_width$}  {summary}"
+        );
+    }
+    for refusal in host.refusals() {
+        eprintln!("warning: {refusal}");
+    }
+    Ok(())
+}
+
+/// Calls operation `name` with the JSON `input` as one top-level call over
+/// the plan repo's store, and prints its output.
+fn call(host: &mut ExtensionHost<'_>, root: &Path, name: &str, input: &str) -> Result<()> {
+    let input: Value = serde_json::from_str(input)
+        .with_context(|| format!("--input is not valid JSON: {input}"))?;
+    let mut store = super::make_store(root)?;
+    // Best-effort: an operation that reads the source port gets the cwd's
+    // checkout when the input names a project whose source can be found.
+    #[cfg(feature = "git")]
+    let source = input
+        .get("project")
+        .and_then(Value::as_str)
+        .and_then(|project| crate::source_repo::discover_source_repo(&store, project).ok());
+    #[cfg(feature = "git")]
+    let source_port = source
+        .as_ref()
+        .map(|repo| repo as &dyn rdm_core::source::SourceRepo);
+    #[cfg(not(feature = "git"))]
+    let source_port = None;
+    let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
+    let output = host
+        .call(
+            Ports {
+                store: &mut store,
+                source: source_port,
+            },
+            name,
+            input,
+        )
+        .map_err(|err| match err {
+            rdm_host::Error::UnknownOperation { .. } => {
+                anyhow!("{err} — list them with `rdm op list`")
+            }
+            other => anyhow!("{other}"),
+        })?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&output).context("failed to serialize the output")?
+    );
+    #[cfg(feature = "git")]
+    if mutates {
+        eprintln!("  (staged in this session's changeset — run `rdm commit` to persist)");
+    }
+    #[cfg(not(feature = "git"))]
+    let _ = mutates;
+    Ok(())
+}

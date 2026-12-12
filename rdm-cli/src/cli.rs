@@ -119,6 +119,13 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
+    /// List and call the operations registered by rdm's extensions
+    /// (experimental; the operation surface is not yet stable).
+    #[command(hide = true)]
+    Op {
+        #[command(subcommand)]
+        command: OpCommand,
+    },
     /// Manage implementation plans.
     Plan {
         #[command(subcommand)]
@@ -1473,6 +1480,21 @@ pub(crate) enum TaskCommand {
         /// Filter by tag. Repeat to require multiple tags (AND).
         #[arg(long = "tag")]
         tags: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum OpCommand {
+    /// List the registered operations, and any extension refused at
+    /// registration (on stderr; under `--format json`, as `refused`).
+    List,
+    /// Call one operation and print its JSON output.
+    Call {
+        /// Operation name, `<group>.<verb>` (e.g. `task.list`).
+        name: String,
+        /// The operation's input, a JSON object.
+        #[arg(long, default_value = "{}")]
+        input: String,
     },
 }
 

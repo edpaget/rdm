@@ -7,9 +7,10 @@ use rdm_store_fs::FsStore;
 
 mod cli;
 mod commands;
+mod extensions;
 mod paths;
-// Only `commands::review` reads the source repo, and that module is itself
-// `git`-gated: without the feature there is no repository to discover.
+// `commands::review` and `commands::op` read the source repo, through
+// `git`-gated code: without the feature there is no repository to discover.
 #[cfg(feature = "git")]
 mod source_repo;
 mod table;
@@ -206,6 +207,8 @@ fn run() -> Result<()> {
                 format,
             )?;
         }
+
+        Command::Op { command } => commands::op::run(command, &root, format)?,
 
         Command::Plan { command } => {
             let mut store = commands::make_store(&root)?;

@@ -1,0 +1,522 @@
+//! The operation registry: [`ExtensionHost`], built from extensions in
+//! dependency order, refusing those that cannot register and saying why.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use rdm_kernel::kind::KindRegistry;
+use semver::Version;
+use serde::{Deserialize, Serialize};
+
+use crate::extension::{Extension, ExtensionError};
+use crate::kernel_ops::KernelExtension;
+use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
+use crate::schema::{Schema, SchemaError};
+
+/// An extension the host refused to register, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// The extension's name, or `#<n>` (its position among the extensions
+    /// given, the built-in `kernel` extension being `#0`) when its manifest
+    /// could not be read.
+    pub extension: String,
+    /// Why it was refused.
+    pub reason: RefusalReason,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "extension `{}` was not registered: {}",
+            self.extension, self.reason
+        )
+    }
+}
+
+/// Why an extension was refused.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "reason", rename_all = "kebab-case")]
+pub enum RefusalReason {
+    /// Its `api` range does not match the host's API version.
+    ApiUnsupported {
+        /// The range it requires.
+        required: String,
+        /// The host's API version.
+        host: String,
+    },
+    /// It requires an extension that is not present.
+    MissingRequirement {
+        /// The required extension.
+        name: String,
+        /// The range required.
+        range: String,
+    },
+    /// It requires an extension whose version is out of range.
+    RequirementVersion {
+        /// The required extension.
+        name: String,
+        /// The range required.
+        range: String,
+        /// The version present.
+        found: String,
+    },
+    /// It requires an extension that was itself refused.
+    RequirementRefused {
+        /// The required extension.
+        name: String,
+    },
+    /// Its requirements form a cycle.
+    Cycle {
+        /// The extensions on the cycle, starting and ending with the same
+        /// one.
+        chain: Vec<String>,
+    },
+    /// An extension of the same name was registered first.
+    DuplicateExtension,
+    /// One of its operations has the name of an operation already
+    /// registered.
+    OperationConflict {
+        /// The operation.
+        op: String,
+        /// The extension that registered it first.
+        owner: String,
+    },
+    /// Its manifest is invalid.
+    InvalidManifest(ManifestError),
+    /// One of its operations' schemas is invalid.
+    InvalidSchema {
+        /// The operation.
+        op: String,
+        /// What is wrong with the schema.
+        error: SchemaError,
+    },
+    /// It failed to produce a manifest.
+    ManifestFailed(ExtensionError),
+}
+
+impl fmt::Display for RefusalReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RefusalReason::ApiUnsupported { required, host } => write!(
+                f,
+                "it requires host API {required}, but this host implements {host} — use a \
+                 version of the extension built for this rdm"
+            ),
+            RefusalReason::MissingRequirement { name, range } => write!(
+                f,
+                "it requires extension `{name}` {range}, which is not present — install or \
+                 enable `{name}`"
+            ),
+            RefusalReason::RequirementVersion { name, range, found } => write!(
+                f,
+                "it requires extension `{name}` {range}, but `{name}` is {found} — install a \
+                 matching version of either extension"
+            ),
+            RefusalReason::RequirementRefused { name } => write!(
+                f,
+                "it requires extension `{name}`, which was itself not registered — fix `{name}` \
+                 first"
+            ),
+            RefusalReason::Cycle { chain } => write!(
+                f,
+                "its requirements form a cycle ({}) — extensions must depend on each other \
+                 acyclically",
+                chain.join(" -> ")
+            ),
+            RefusalReason::DuplicateExtension => {
+                write!(f, "an extension of the same name was registered first")
+            }
+            RefusalReason::OperationConflict { op, owner } => write!(
+                f,
+                "its operation `{op}` is already registered by extension `{owner}`"
+            ),
+            RefusalReason::InvalidManifest(err) => write!(f, "its manifest is invalid: {err}"),
+            RefusalReason::InvalidSchema { op, error } => {
+                write!(f, "operation `{op}` has an invalid schema: {error}")
+            }
+            RefusalReason::ManifestFailed(err) => {
+                write!(f, "it failed to describe itself: {err}")
+            }
+        }
+    }
+}
+
+/// One registered operation: who offers it and its compiled schemas.
+pub(crate) struct OpEntry {
+    /// The index of the extension that offers it.
+    pub(crate) extension: usize,
+    /// Whether it may stage writes.
+    pub(crate) mutates: bool,
+    /// The compiled input schema.
+    pub(crate) input: Schema,
+    /// The compiled output schema.
+    pub(crate) output: Schema,
+}
+
+/// The registered extensions and their operations, and the dispatcher
+/// that calls them (see [`ExtensionHost::call`]).
+///
+/// The built-in `kernel` extension (`doc.list`, `doc.get`, `edge.list`,
+/// `tag.list`) is always registered first.
+pub struct ExtensionHost<'k> {
+    pub(crate) kinds: &'k KindRegistry,
+    pub(crate) manifests: Vec<Manifest>,
+    /// Each registered extension, by index; empty while it is on the call
+    /// stack.
+    pub(crate) slots: Vec<Option<Box<dyn Extension>>>,
+    pub(crate) ops: BTreeMap<String, OpEntry>,
+    refusals: Vec<Refusal>,
+}
+
+/// Builds an [`ExtensionHost`]: see [`ExtensionHost::builder`].
+pub struct ExtensionHostBuilder<'k> {
+    kinds: &'k KindRegistry,
+    extensions: Vec<Box<dyn Extension>>,
+}
+
+/// A candidate whose manifest was read and checked.
+struct Candidate {
+    manifest: Manifest,
+    schemas: Vec<(Schema, Schema)>,
+    extension: Box<dyn Extension>,
+}
+
+impl<'k> ExtensionHost<'k> {
+    /// A builder over the kinds `kinds`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::ExtensionHost;
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds).build();
+    /// assert_eq!(host.extensions()[0].name, "kernel");
+    /// assert!(host.operation("doc.list").is_some());
+    /// assert!(host.refusals().is_empty());
+    /// ```
+    #[must_use]
+    pub fn builder(kinds: &'k KindRegistry) -> ExtensionHostBuilder<'k> {
+        ExtensionHostBuilder {
+            kinds,
+            extensions: Vec::new(),
+        }
+    }
+
+    /// The registered kinds.
+    #[must_use]
+    pub fn kinds(&self) -> &KindRegistry {
+        self.kinds
+    }
+
+    /// The registered extensions' manifests, in registration order.
+    #[must_use]
+    pub fn extensions(&self) -> &[Manifest] {
+        &self.manifests
+    }
+
+    /// Every registered operation with the name of the extension that
+    /// offers it, extension by extension in registration order, each
+    /// extension's in manifest order.
+    #[must_use]
+    pub fn operations(&self) -> Vec<(&str, &OperationSpec)> {
+        self.manifests
+            .iter()
+            .flat_map(|manifest| {
+                manifest
+                    .operations
+                    .iter()
+                    .map(move |op| (manifest.name.as_str(), op))
+            })
+            .collect()
+    }
+
+    /// The registered operation `name`, with the extension that offers it.
+    #[must_use]
+    pub fn operation(&self, name: &str) -> Option<(&str, &OperationSpec)> {
+        let entry = self.ops.get(name)?;
+        let manifest = &self.manifests[entry.extension];
+        let spec = manifest.operations.iter().find(|op| op.name == name)?;
+        Some((manifest.name.as_str(), spec))
+    }
+
+    /// The extensions refused at build, in the order they were refused.
+    #[must_use]
+    pub fn refusals(&self) -> &[Refusal] {
+        &self.refusals
+    }
+}
+
+impl<'k> ExtensionHostBuilder<'k> {
+    /// Adds `extension`.
+    #[must_use]
+    pub fn extension(mut self, extension: Box<dyn Extension>) -> Self {
+        self.extensions.push(extension);
+        self
+    }
+
+    /// Reads every extension's manifest and registers those that can be,
+    /// in dependency order, ties broken by name, after the built-in
+    /// `kernel` extension.
+    ///
+    /// An extension is refused, and not registered, when its manifest
+    /// cannot be read or is invalid, a schema or hint is invalid, its `api`
+    /// does not match [`API_VERSION`], an extension of its name was
+    /// registered first, a requirement is missing, out of range, refused
+    /// or on a cycle with it, or one of its operation names is taken; see
+    /// [`ExtensionHost::refusals`].
+    #[must_use]
+    pub fn build(self) -> ExtensionHost<'k> {
+        let mut refusals = Vec::new();
+        let host_api = api_version();
+        let mut given: Vec<Box<dyn Extension>> = vec![Box::new(KernelExtension::new())];
+        given.extend(self.extensions);
+
+        // Read and check every manifest; the first of a name wins.
+        let mut candidates: BTreeMap<String, Candidate> = BTreeMap::new();
+        let mut refused: BTreeSet<String> = BTreeSet::new();
+        let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
+            refusals.push(Refusal {
+                extension: name,
+                reason,
+            });
+        };
+        for (index, mut extension) in given.into_iter().enumerate() {
+            let manifest = match extension.manifest() {
+                Ok(manifest) => manifest,
+                Err(err) => {
+                    refuse(
+                        &mut refusals,
+                        format!("#{index}"),
+                        RefusalReason::ManifestFailed(err),
+                    );
+                    continue;
+                }
+            };
+            let name = manifest.name.clone();
+            if candidates.contains_key(&name) {
+                refuse(&mut refusals, name, RefusalReason::DuplicateExtension);
+                continue;
+            }
+            match check(&manifest, &host_api) {
+                Ok(schemas) => {
+                    candidates.insert(
+                        name,
+                        Candidate {
+                            manifest,
+                            schemas,
+                            extension,
+                        },
+                    );
+                }
+                Err(reason) => {
+                    refused.insert(name.clone());
+                    refuse(&mut refusals, name, reason);
+                }
+            }
+        }
+
+        // Requirements: missing, out of range, refused, or cyclic.
+        let mut verdicts: BTreeMap<String, Option<RefusalReason>> = BTreeMap::new();
+        let names: Vec<String> = candidates.keys().cloned().collect();
+        for name in &names {
+            resolve(name, &candidates, &refused, &mut verdicts, &mut Vec::new());
+        }
+        for (name, verdict) in &verdicts {
+            if let Some(reason) = verdict {
+                refused.insert(name.clone());
+                refuse(&mut refusals, name.clone(), reason.clone());
+            }
+        }
+        candidates.retain(|name, _| !refused.contains(name));
+
+        // Dependency order, ties by name, `kernel` first.
+        let order = topological(&candidates);
+
+        let mut host = ExtensionHost {
+            kinds: self.kinds,
+            manifests: Vec::new(),
+            slots: Vec::new(),
+            ops: BTreeMap::new(),
+            refusals: Vec::new(),
+        };
+        for name in order {
+            let Some(candidate) = candidates.remove(&name) else {
+                continue;
+            };
+            if let Some(required) = candidate
+                .manifest
+                .requires
+                .keys()
+                .find(|required| !host.manifests.iter().any(|m| &m.name == *required))
+            {
+                refuse(
+                    &mut refusals,
+                    name,
+                    RefusalReason::RequirementRefused {
+                        name: required.clone(),
+                    },
+                );
+                continue;
+            }
+            if let Some(op) = candidate
+                .manifest
+                .operations
+                .iter()
+                .find(|op| host.ops.contains_key(&op.name))
+            {
+                let owner = host.manifests[host.ops[&op.name].extension].name.clone();
+                refuse(
+                    &mut refusals,
+                    name,
+                    RefusalReason::OperationConflict {
+                        op: op.name.clone(),
+                        owner,
+                    },
+                );
+                continue;
+            }
+            let index = host.manifests.len();
+            for (op, (input, output)) in candidate.manifest.operations.iter().zip(candidate.schemas)
+            {
+                host.ops.insert(
+                    op.name.clone(),
+                    OpEntry {
+                        extension: index,
+                        mutates: op.mutates,
+                        input,
+                        output,
+                    },
+                );
+            }
+            host.manifests.push(candidate.manifest);
+            host.slots.push(Some(candidate.extension));
+        }
+        host.refusals = refusals;
+        host
+    }
+}
+
+/// Checks `manifest` on its own: its names and hints, its `api`, and its
+/// schemas, which it returns compiled.
+fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
+    manifest.check().map_err(RefusalReason::InvalidManifest)?;
+    if !manifest.api.matches(host_api) {
+        return Err(RefusalReason::ApiUnsupported {
+            required: manifest.api.to_string(),
+            host: API_VERSION.to_string(),
+        });
+    }
+    manifest
+        .operations
+        .iter()
+        .map(|op| {
+            op.compile().map_err(|error| RefusalReason::InvalidSchema {
+                op: op.name.clone(),
+                error,
+            })
+        })
+        .collect()
+}
+
+/// Decides whether candidate `name`'s requirements are met, recording the
+/// verdict (`None` when they are) in `verdicts`. `stack` holds the
+/// candidates being resolved, for cycle detection; every member of a cycle
+/// is refused with the same chain.
+fn resolve(
+    name: &str,
+    candidates: &BTreeMap<String, Candidate>,
+    refused: &BTreeSet<String>,
+    verdicts: &mut BTreeMap<String, Option<RefusalReason>>,
+    stack: &mut Vec<String>,
+) {
+    if verdicts.contains_key(name) {
+        return;
+    }
+    if let Some(start) = stack.iter().position(|on| on == name) {
+        let mut chain: Vec<String> = stack[start..].to_vec();
+        chain.push(name.to_string());
+        for member in &stack[start..] {
+            verdicts.insert(
+                member.clone(),
+                Some(RefusalReason::Cycle {
+                    chain: chain.clone(),
+                }),
+            );
+        }
+        return;
+    }
+    let Some(candidate) = candidates.get(name) else {
+        return;
+    };
+    stack.push(name.to_string());
+    let mut verdict = None;
+    for (required, range) in &candidate.manifest.requires {
+        if refused.contains(required) {
+            verdict = Some(RefusalReason::RequirementRefused {
+                name: required.clone(),
+            });
+            break;
+        }
+        let Some(found) = candidates.get(required) else {
+            verdict = Some(RefusalReason::MissingRequirement {
+                name: required.clone(),
+                range: range.to_string(),
+            });
+            break;
+        };
+        resolve(required, candidates, refused, verdicts, stack);
+        if verdicts.get(name).is_some_and(Option::is_some) {
+            // A cycle through this candidate was found below it.
+            stack.pop();
+            return;
+        }
+        if verdicts.get(required.as_str()).is_some_and(Option::is_some) {
+            verdict = Some(RefusalReason::RequirementRefused {
+                name: required.clone(),
+            });
+            break;
+        }
+        if !range.matches(&found.manifest.version) {
+            verdict = Some(RefusalReason::RequirementVersion {
+                name: required.clone(),
+                range: range.to_string(),
+                found: found.manifest.version.to_string(),
+            });
+            break;
+        }
+    }
+    stack.pop();
+    verdicts.insert(name.to_string(), verdict);
+}
+
+/// The candidates' names in dependency order, ties broken by name, with
+/// `kernel` first. Every candidate's requirements are candidates and
+/// acyclic by now.
+fn topological(candidates: &BTreeMap<String, Candidate>) -> Vec<String> {
+    let mut order = Vec::with_capacity(candidates.len());
+    let mut placed: BTreeSet<&str> = BTreeSet::new();
+    if candidates.contains_key(KernelExtension::NAME) {
+        order.push(KernelExtension::NAME.to_string());
+        placed.insert(KernelExtension::NAME);
+    }
+    while placed.len() < candidates.len() {
+        let next = candidates.iter().find(|(name, candidate)| {
+            !placed.contains(name.as_str())
+                && candidate
+                    .manifest
+                    .requires
+                    .keys()
+                    .all(|required| placed.contains(required.as_str()))
+        });
+        let Some((name, _)) = next else {
+            // Unreachable once cycles are refused; stop rather than loop.
+            break;
+        };
+        order.push(name.clone());
+        placed.insert(name.as_str());
+    }
+    order
+}

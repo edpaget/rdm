@@ -1,0 +1,55 @@
+#![warn(missing_docs)]
+//! rdm-host: the extension host rdm is built on.
+//!
+//! An extension contributes operations — named, schema-described units of
+//! behaviour — and reaches documents, the source repository and other
+//! extensions only through the [`Host`] it is handed. This crate holds the
+//! extension API ([`Manifest`], [`OperationSpec`], [`AdapterHints`], the
+//! [`Extension`] and [`Host`] traits), the operation registry and
+//! dispatcher ([`ExtensionHost`]), the JSON Schema subset operations are
+//! described in ([`schema`]), the store-port bridge ([`HostStore`]) and
+//! the built-in `kernel` extension that offers the kernel's own queries
+//! ([`KernelExtension`]).
+//!
+//! A built-in extension is a crate implementing [`Extension`], compiled
+//! into the binary behind a cargo feature and handed to
+//! [`ExtensionHost::builder`]. One top-level [`ExtensionHost::call`] is one
+//! changeset: every write any extension makes while it runs is staged
+//! together, committed once on success, and discarded on any failure.
+//!
+//! The crate depends on `rdm-kernel` only, never on `rdm-core`, so it
+//! cannot see a domain kind: an extension is written against exactly the
+//! API an executable extension will have.
+
+/// The dispatcher: one top-level call, one changeset.
+pub mod dispatch;
+/// The host's error type.
+pub mod error;
+/// The [`Extension`] trait and its error.
+pub mod extension;
+/// The [`Host`] trait.
+pub mod host_api;
+/// The built-in `kernel` extension.
+pub mod kernel_ops;
+/// Manifests, operation specs and adapter hints.
+pub mod manifest;
+/// The operation registry.
+pub mod registry;
+/// The JSON Schema subset.
+pub mod schema;
+/// A `Store` over a [`Host`].
+pub mod store_port;
+
+/// The `semver` crate a [`Manifest`] names its versions in, so an
+/// extension crate need not depend on it separately.
+pub use semver;
+
+pub use dispatch::Ports;
+pub use error::{Error, Result};
+pub use extension::{ErrorClass, Extension, ExtensionError};
+pub use host_api::{EdgeQuery, Host};
+pub use kernel_ops::KernelExtension;
+pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};
+pub use registry::{ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason};
+pub use schema::{Schema, SchemaError, Violation};
+pub use store_port::HostStore;
