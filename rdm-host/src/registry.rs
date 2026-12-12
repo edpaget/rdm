@@ -9,7 +9,7 @@ use rdm_kernel::kind::KindRegistry;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::event::{DEFAULT_EVENT_DEADLINE, EventName, Subscription};
+use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Subscription};
 use crate::extension::{Extension, ExtensionError};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
@@ -199,7 +199,9 @@ pub struct ExtensionHost<'k> {
     pub(crate) slots: Vec<Slot>,
     pub(crate) ops: BTreeMap<String, OpEntry>,
     /// How long a subscriber may take to answer one event.
-    pub(crate) deadline: Duration,
+    pub(crate) event_deadline: Duration,
+    /// How long an operation call may take.
+    pub(crate) call_deadline: Duration,
     refusals: Vec<Refusal>,
 }
 
@@ -207,7 +209,8 @@ pub struct ExtensionHost<'k> {
 pub struct ExtensionHostBuilder<'k> {
     kinds: &'k KindRegistry,
     extensions: Vec<Box<dyn Extension>>,
-    deadline: Duration,
+    event_deadline: Duration,
+    call_deadline: Duration,
 }
 
 /// A candidate whose manifest was read and checked.
@@ -237,7 +240,8 @@ impl<'k> ExtensionHost<'k> {
         ExtensionHostBuilder {
             kinds,
             extensions: Vec::new(),
-            deadline: DEFAULT_EVENT_DEADLINE,
+            event_deadline: DEFAULT_EVENT_DEADLINE,
+            call_deadline: DEFAULT_CALL_DEADLINE,
         }
     }
 
@@ -303,7 +307,13 @@ impl<'k> ExtensionHost<'k> {
     /// How long a subscriber may take to answer one event.
     #[must_use]
     pub fn event_deadline(&self) -> Duration {
-        self.deadline
+        self.event_deadline
+    }
+
+    /// How long an operation call may take.
+    #[must_use]
+    pub fn call_deadline(&self) -> Duration {
+        self.call_deadline
     }
 }
 
@@ -324,7 +334,22 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// preempted, so the deadline is applied to its answer when it arrives.
     #[must_use]
     pub fn event_deadline(mut self, deadline: Duration) -> Self {
-        self.deadline = deadline;
+        self.event_deadline = deadline;
+        self
+    }
+
+    /// Sets how long one operation call may take;
+    /// [`DEFAULT_CALL_DEADLINE`] when not set.
+    ///
+    /// Each call has its own deadline, a nested call a fresh one, read by
+    /// the extension through [`Host::deadline`](crate::host_api::Host::deadline).
+    /// An executable extension that misses it is stopped and the call fails
+    /// with [`Error::DeadlineExceeded`](crate::error::Error::DeadlineExceeded).
+    /// A built-in runs on the caller's thread and cannot be preempted; for
+    /// it the call deadline is advisory, and its answer is not judged by it.
+    #[must_use]
+    pub fn call_deadline(mut self, deadline: Duration) -> Self {
+        self.call_deadline = deadline;
         self
     }
 
@@ -413,7 +438,8 @@ impl<'k> ExtensionHostBuilder<'k> {
             manifests: Vec::new(),
             slots: Vec::new(),
             ops: BTreeMap::new(),
-            deadline: self.deadline,
+            event_deadline: self.event_deadline,
+            call_deadline: self.call_deadline,
             refusals: Vec::new(),
         };
         for name in order {

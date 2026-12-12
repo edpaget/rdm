@@ -62,10 +62,10 @@ pub use context::{CallContext, ContextError};
 pub use dispatch::{CallOutcome, Ports};
 pub use error::{Error, Result};
 pub use event::{
-    Change, ChangeAction, CommitInfo, DEFAULT_EVENT_DEADLINE, Delta, Event, EventDetail,
-    EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
+    Change, ChangeAction, CommitInfo, DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, Delta, Event,
+    EventDetail, EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
 };
-pub use extension::{ErrorClass, Extension, ExtensionError};
+pub use extension::{ErrorClass, Extension, ExtensionError, Fault};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};

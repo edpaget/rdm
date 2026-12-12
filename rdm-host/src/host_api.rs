@@ -4,6 +4,7 @@ use rdm_kernel::edge::{Edge, EdgeFilter};
 use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::query::{DocQuery, ListedDoc};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use rdm_kernel::source::{LinkedWorktree, SourceEntry};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
@@ -59,6 +60,21 @@ pub trait Host {
     /// The top-level call's context: the actor, and the entries its caller
     /// set. The same for every operation and subscriber of the call.
     fn context(&self) -> &CallContext;
+
+    /// The instant the request in progress — the operation call or the
+    /// event being handled — must be answered by, when the host set one.
+    ///
+    /// Each request has its own deadline: a nested call gets a fresh one,
+    /// and an extension that misses its own is the one blamed. An
+    /// executable extension that misses it is stopped; a built-in runs on
+    /// the caller's thread and is not, so for it the deadline is advisory
+    /// (see [`ExtensionHostBuilder::call_deadline`]). An extension doing
+    /// long work can read it to give up in time. `None` by default.
+    ///
+    /// [`ExtensionHostBuilder::call_deadline`]: crate::registry::ExtensionHostBuilder::call_deadline
+    fn deadline(&self) -> Option<Instant> {
+        None
+    }
 
     /// The documents `query` selects, as
     /// [`rdm_kernel::query::list`] reads them.

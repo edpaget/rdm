@@ -126,6 +126,30 @@ pub enum Error {
         /// The operation called.
         op: String,
     },
+    /// An executable extension did not answer an operation call by its
+    /// deadline and was stopped; every write was discarded, and the
+    /// extension is unavailable for the rest of the host's life.
+    DeadlineExceeded {
+        /// The extension.
+        extension: String,
+        /// The operation called.
+        op: String,
+        /// The deadline, in milliseconds.
+        deadline_ms: u64,
+        /// How long it had run when it was stopped, in milliseconds.
+        elapsed_ms: u64,
+    },
+    /// An executable extension exited, closed its output or broke the
+    /// protocol during an operation call; every write was discarded, and
+    /// the extension is unavailable for the rest of the host's life.
+    ExtensionCrashed {
+        /// The extension.
+        extension: String,
+        /// The operation called.
+        op: String,
+        /// What happened.
+        message: String,
+    },
     /// The kernel or the store failed.
     Kernel(rdm_kernel::Error),
 }
@@ -151,6 +175,8 @@ impl Error {
             Error::WriteRefused { .. } => "write-refused",
             Error::WriteInEvent { .. } => "write-in-event",
             Error::ExtensionUnavailable { .. } => "extension-unavailable",
+            Error::DeadlineExceeded { .. } => "deadline-exceeded",
+            Error::ExtensionCrashed { .. } => "extension-crashed",
             Error::Kernel(_) => "kernel",
         }
     }
@@ -171,9 +197,10 @@ impl Error {
             | Error::ExtensionUnavailable { .. } => ErrorClass::Refused,
             Error::NestedCallFailed { source, .. } => source.class,
             Error::Extension { error, .. } => error.class,
-            Error::InvalidOutput { .. } | Error::ReadOnlyOperationWrote { .. } => {
-                ErrorClass::Internal
-            }
+            Error::InvalidOutput { .. }
+            | Error::ReadOnlyOperationWrote { .. }
+            | Error::DeadlineExceeded { .. }
+            | Error::ExtensionCrashed { .. } => ErrorClass::Internal,
             Error::Kernel(err) => match err {
                 rdm_kernel::Error::RevisionUnknown { .. }
                 | rdm_kernel::Error::BodyAtRevisionMissing { .. } => ErrorClass::NotFound,
@@ -281,8 +308,30 @@ impl fmt::Display for Error {
             ),
             Error::ExtensionUnavailable { extension, op } => write!(
                 f,
-                "refused the call to `{op}`: extension `{extension}` crashed earlier and is \
-                 unavailable until rdm is restarted"
+                "refused the call to `{op}`: extension `{extension}` crashed or was stopped \
+                 earlier and is unavailable until rdm is restarted"
+            ),
+            Error::DeadlineExceeded {
+                extension,
+                op,
+                deadline_ms,
+                elapsed_ms,
+            } => write!(
+                f,
+                "extension `{extension}` did not answer `{op}` within its {deadline_ms} ms \
+                 deadline and was stopped after {elapsed_ms} ms; every write was discarded. It \
+                 stays unavailable until rdm is restarted — report it to the extension's \
+                 maintainer"
+            ),
+            Error::ExtensionCrashed {
+                extension,
+                op,
+                message,
+            } => write!(
+                f,
+                "extension `{extension}` crashed during `{op}`: {message}; every write was \
+                 discarded. It stays unavailable until rdm is restarted — report it to the \
+                 extension's maintainer"
             ),
             Error::Kernel(err) => write!(f, "{err}"),
         }

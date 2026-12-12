@@ -137,6 +137,9 @@ An extension's `call(op, input, host)` reaches everything through
   Its `commit` and `discard` do nothing: the host owns them.
 - **Calls.** `call(op, input)` calls another operation through the host.
 - **Context.** `context()`: the call's [context](#the-call-context).
+- **Deadline.** `deadline()`: the instant the request in progress — this
+  operation call, or the event being handled — must be answered by. See
+  [Deadlines and transport faults](#deadlines-and-transport-faults).
 
 Store-port writes are not restricted to document paths: first-party
 operations legitimately write `rdm.toml` (the `min_rdm_version` raise on
@@ -206,6 +209,55 @@ top-level call. It returns a `CallOutcome`: the operation's `output`, and
   extension can probe for an optional operation.
 - **Precondition:** nothing is staged in the store when the call begins.
   The CLI stages nothing before running a command.
+
+## Deadlines and transport faults
+
+Every request the host sends an extension has a deadline, carried by the
+call scope it is handed and readable as `Host::deadline()`:
+
+- **An operation call** is due `call_deadline` after it starts:
+  `DEFAULT_CALL_DEADLINE` (60 s), or what
+  `ExtensionHostBuilder::call_deadline` sets (`ExtensionHost::call_deadline`
+  reads it).
+- **An event** is due `event_deadline` after its delivery starts:
+  `DEFAULT_EVENT_DEADLINE` (10 s), or `ExtensionHostBuilder::event_deadline`.
+- **Each request has its own clock.** A nested call gets a fresh deadline,
+  and its caller's is unchanged, so the extension that was slow is the one
+  blamed.
+
+How a deadline is enforced depends on the transport:
+
+| | Operation call | Event |
+|---|---|---|
+| Built-in | advisory: not judged | judged when the answer arrives: `DeadlineExceeded`, the answer discarded |
+| Executable | the child is stopped: `Error::DeadlineExceeded` | the child is stopped: `SubscriberFailure::DeadlineExceeded` |
+
+A built-in runs on the caller's thread and cannot be preempted. Judging its
+operation calls by the call deadline would change what existing first-party
+commands do, so for a built-in the call deadline is advisory only.
+
+**Transport faults.** After every `call` and every `event`, the host asks
+the extension `take_fault()`. A built-in has no transport and reports none
+(the default). An executable extension reports a `Fault`:
+`DeadlineExceeded { deadline_ms, elapsed_ms }`, when it stopped a child that
+missed its deadline, or `Crashed { message }`, when the child exited, closed
+its output or broke the protocol. A fault overrides whatever the call
+returned:
+
+- on an operation call it fails with `Error::DeadlineExceeded { extension,
+  op, deadline_ms, elapsed_ms }` (`host.deadline-exceeded`) or
+  `Error::ExtensionCrashed { extension, op, message }`
+  (`host.extension-crashed`), both class `internal`. Every write is
+  discarded with the top-level call; a nested call that faults after its
+  subtree wrote poisons it, as any failing nested call does;
+- on an event it is the subscriber's `SubscriberFailure::DeadlineExceeded`
+  or `Crashed`, a refusal for `pre-write` and `validate` and a report for
+  `post-*`.
+
+Either way the extension is unavailable for the rest of the host's life
+(fail closed, as a built-in's panic is): a later call into it fails with
+`ExtensionUnavailable` before anything runs, and a later event that should
+reach it fails as `Unavailable`.
 
 ## Events
 
@@ -309,8 +361,8 @@ transport. For `pre-write` and `validate`, each is a refusal:
   `DEFAULT_EVENT_DEADLINE` (10 s), or what
   `ExtensionHostBuilder::event_deadline` sets. A built-in runs on the
   caller's thread and cannot be preempted, so its deadline is applied to
-  its answer when it arrives; the executable transport will also kill a
-  late child.
+  its answer when it arrives; see
+  [Deadlines and transport faults](#deadlines-and-transport-faults).
 - **No handler.** The default `Extension::event` fails with
   `host.event-not-handled`, so an extension that subscribes without
   implementing it refuses rather than accepting unseen.

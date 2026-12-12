@@ -1,5 +1,5 @@
-//! The [`Extension`] trait a built-in extension implements, and the
-//! [`ExtensionError`] it fails with.
+//! The [`Extension`] trait every extension implements, the
+//! [`ExtensionError`] it fails with, and the [`Fault`] a transport reports.
 
 use std::fmt;
 
@@ -11,13 +11,19 @@ use crate::event::{Event, Verdict};
 use crate::host_api::Host;
 use crate::manifest::Manifest;
 
-/// A unit that contributes operations, compiled into the binary.
+/// A unit that contributes operations.
 ///
 /// The host calls [`manifest`](Self::manifest) once, at registration,
 /// [`call`](Self::call) for each operation the manifest declares, and
 /// [`event`](Self::event) for each event its manifest subscribes to. An
 /// extension reaches documents, the source repository and other
 /// extensions' operations only through the [`Host`] it is handed.
+///
+/// The trait is the same whatever the transport. A built-in extension is a
+/// crate implementing it, compiled into the binary; an executable
+/// extension is a child process the host speaks to over a pipe, through an
+/// implementation of this trait that forwards each method to it. The
+/// registry, the dispatcher and event delivery treat both alike.
 pub trait Extension: Send {
     /// What the extension declares about itself.
     ///
@@ -71,6 +77,62 @@ pub trait Extension: Send {
             ),
             ErrorClass::Internal,
         ))
+    }
+
+    /// The transport fault the last [`call`](Self::call) or
+    /// [`event`](Self::event) ended in, if any, taken so it is reported
+    /// once.
+    ///
+    /// The host asks after every call and every event. A fault means the
+    /// extension can no longer be trusted: the host marks it unavailable for
+    /// the rest of its life and fails the call with
+    /// [`Error::DeadlineExceeded`] or [`Error::ExtensionCrashed`] (for an
+    /// event, [`SubscriberFailure::DeadlineExceeded`] or
+    /// [`SubscriberFailure::Crashed`](crate::event::SubscriberFailure::Crashed)),
+    /// whatever the call itself returned.
+    ///
+    /// The default reports none: a built-in extension has no transport to
+    /// fail. An executable extension reports a child it killed for missing
+    /// its deadline, or one that exited or broke the protocol.
+    ///
+    /// [`SubscriberFailure::DeadlineExceeded`]: crate::event::SubscriberFailure::DeadlineExceeded
+    fn take_fault(&mut self) -> Option<Fault> {
+        None
+    }
+}
+
+/// A transport fault: why an extension's answer could not be had.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "fault", rename_all = "kebab-case")]
+pub enum Fault {
+    /// It did not answer by its deadline, and was stopped.
+    DeadlineExceeded {
+        /// The deadline, in milliseconds.
+        deadline_ms: u64,
+        /// How long it had run when it was stopped, in milliseconds.
+        elapsed_ms: u64,
+    },
+    /// It exited, closed its output, or broke the protocol before it
+    /// answered.
+    Crashed {
+        /// What happened.
+        message: String,
+    },
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::DeadlineExceeded {
+                deadline_ms,
+                elapsed_ms,
+            } => write!(
+                f,
+                "it did not answer within its {deadline_ms} ms deadline and was stopped after \
+                 {elapsed_ms} ms"
+            ),
+            Fault::Crashed { message } => f.write_str(message),
+        }
     }
 }
 

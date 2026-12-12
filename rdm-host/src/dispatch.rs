@@ -23,7 +23,7 @@ use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
     Verdict,
 };
-use crate::extension::ExtensionError;
+use crate::extension::{Extension, ExtensionError, Fault};
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::Manifest;
 use crate::registry::{ExtensionHost, OpEntry, Slot};
@@ -128,7 +128,8 @@ impl ExtensionHost<'_> {
             manifests,
             slots,
             ops,
-            deadline,
+            event_deadline,
+            call_deadline,
             ..
         } = self;
         let mut scope = CallScope {
@@ -140,7 +141,9 @@ impl ExtensionHost<'_> {
             store: &mut *store,
             workspace: &workspace,
             context,
-            deadline: *deadline,
+            event_deadline: *event_deadline,
+            call_deadline: *call_deadline,
+            deadline_at: None,
             mode: Mode::Operation,
         };
         let (result, _) = scope.invoke(op, input);
@@ -240,7 +243,8 @@ impl ExtensionHost<'_> {
             manifests,
             slots,
             ops,
-            deadline,
+            event_deadline,
+            call_deadline,
             ..
         } = self;
         CallScope {
@@ -252,7 +256,9 @@ impl ExtensionHost<'_> {
             store,
             workspace: &workspace,
             context,
-            deadline: *deadline,
+            event_deadline: *event_deadline,
+            call_deadline: *call_deadline,
+            deadline_at: None,
             mode: Mode::Event(EventName::PostCommit),
         }
         .deliver(EventName::PostCommit, &changes, Some(&commit.id))
@@ -341,13 +347,19 @@ struct CallScope<'a, S> {
     store: &'a mut S,
     workspace: &'a Workspace<'a>,
     context: &'a CallContext,
-    deadline: Duration,
+    /// How long a subscriber may take to answer one event.
+    event_deadline: Duration,
+    /// How long an operation call may take.
+    call_deadline: Duration,
+    /// When the request this scope serves must be answered by.
+    deadline_at: Option<Instant>,
     mode: Mode,
 }
 
 impl<'a, S: VersionedStore> CallScope<'a, S> {
-    /// A scope over the same call, in `mode`.
-    fn nested(&mut self, mode: Mode) -> CallScope<'_, S> {
+    /// A scope over the same call, in `mode`, serving a request due at
+    /// `deadline_at`.
+    fn nested(&mut self, mode: Mode, deadline_at: Option<Instant>) -> CallScope<'_, S> {
         CallScope {
             kinds: self.kinds,
             manifests: self.manifests,
@@ -357,7 +369,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             store: &mut *self.store,
             workspace: self.workspace,
             context: self.context,
-            deadline: self.deadline,
+            event_deadline: self.event_deadline,
+            call_deadline: self.call_deadline,
+            deadline_at,
             mode,
         }
     }
@@ -412,11 +426,36 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         self.state.stack.push(name.clone());
         let start = self.state.writes.len();
         let mode = self.mode;
-        let result = extension.call(op, input, &mut self.nested(mode));
+        let deadline_at = Instant::now() + self.call_deadline;
+        let result = extension.call(op, input, &mut self.nested(mode, Some(deadline_at)));
         self.state.stack.pop();
-        self.slots[index] = Slot::Ready(extension);
+        let fault = extension.take_fault();
         let written = &self.state.writes[start..];
         let wrote = !written.is_empty();
+        if let Some(fault) = fault {
+            drop(extension);
+            self.slots[index] = Slot::Crashed {
+                message: fault.to_string(),
+            };
+            let error = match fault {
+                Fault::DeadlineExceeded {
+                    deadline_ms,
+                    elapsed_ms,
+                } => Error::DeadlineExceeded {
+                    extension: name,
+                    op: op.to_string(),
+                    deadline_ms,
+                    elapsed_ms,
+                },
+                Fault::Crashed { message } => Error::ExtensionCrashed {
+                    extension: name,
+                    op: op.to_string(),
+                    message,
+                },
+            };
+            return (Err(error), wrote);
+        }
+        self.slots[index] = Slot::Ready(extension);
         let result = match result {
             Err(error) => Err(Error::Extension {
                 extension: name,
@@ -521,7 +560,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     fn run_subscriber(
         &mut self,
         index: usize,
-        mut extension: Box<dyn crate::extension::Extension>,
+        mut extension: Box<dyn Extension>,
         payload: &Event,
     ) -> Option<SubscriberFailure> {
         let name = self.manifests[index].name.clone();
@@ -529,13 +568,32 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         self.state.stack.push(name.clone());
         let started = Instant::now();
         let answer = {
-            let mut inner = self.nested(Mode::Event(payload.event));
+            let mut inner = self.nested(
+                Mode::Event(payload.event),
+                Some(started + self.event_deadline),
+            );
             catch_unwind(AssertUnwindSafe(|| extension.event(payload, &mut inner)))
         };
         let elapsed = started.elapsed();
         self.state.stack.truncate(depth);
         let answer = match answer {
             Ok(answer) => {
+                if let Some(fault) = extension.take_fault() {
+                    drop(extension);
+                    self.slots[index] = Slot::Crashed {
+                        message: fault.to_string(),
+                    };
+                    return Some(match fault {
+                        Fault::DeadlineExceeded {
+                            deadline_ms,
+                            elapsed_ms,
+                        } => SubscriberFailure::DeadlineExceeded {
+                            deadline_ms,
+                            elapsed_ms,
+                        },
+                        Fault::Crashed { message } => SubscriberFailure::Crashed { message },
+                    });
+                }
                 self.slots[index] = Slot::Ready(extension);
                 answer
             }
@@ -549,9 +607,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 return Some(SubscriberFailure::Crashed { message });
             }
         };
-        if elapsed > self.deadline {
+        if elapsed > self.event_deadline {
             return Some(SubscriberFailure::DeadlineExceeded {
-                deadline_ms: u64::try_from(self.deadline.as_millis()).unwrap_or(u64::MAX),
+                deadline_ms: u64::try_from(self.event_deadline.as_millis()).unwrap_or(u64::MAX),
                 elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
             });
         }
@@ -751,6 +809,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
 
     fn context(&self) -> &CallContext {
         self.context
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.deadline_at
     }
 
     fn list(&self, query: &DocQuery) -> Result<Vec<ListedDoc>> {

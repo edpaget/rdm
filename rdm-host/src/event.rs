@@ -20,6 +20,13 @@ use crate::extension::ExtensionError;
 /// [`ExtensionHostBuilder::event_deadline`](crate::registry::ExtensionHostBuilder::event_deadline).
 pub const DEFAULT_EVENT_DEADLINE: Duration = Duration::from_secs(10);
 
+/// How long an operation call may take before an executable extension
+/// running it is stopped and the call fails with
+/// [`Error::DeadlineExceeded`](crate::error::Error::DeadlineExceeded). A
+/// host is built with another deadline by
+/// [`ExtensionHostBuilder::call_deadline`](crate::registry::ExtensionHostBuilder::call_deadline).
+pub const DEFAULT_CALL_DEADLINE: Duration = Duration::from_secs(60);
+
 /// The four write-path events.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
