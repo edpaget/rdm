@@ -24,6 +24,7 @@ use crate::doc::Doc;
 use crate::error::{Error, Result};
 use crate::frontmatter;
 use crate::kind::{DocRef, Kind, KindRegistry};
+use crate::query::{self, DocQuery};
 use crate::store::{RelPath, Store};
 
 /// The frontmatter field holding a document's tags, on every kind.
@@ -266,55 +267,20 @@ pub fn list(
     kinds: &[&str],
     required: &[String],
 ) -> Result<Vec<TaggedDoc>> {
-    let mut out = Vec::new();
-    for kind in kinds_to_read(registry, kinds) {
-        let Some(layout) = kind.layouts().first() else {
-            continue;
-        };
-        let mut found = registry.enumerate(
-            store,
-            kind.name(),
-            Some(layout.name),
-            &[("project", project)],
-        )?;
-        found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
-        for found in found {
-            let text = store.read(&found.path)?;
-            if let Some(check) = kind.view_check() {
-                check(&found.path, &text)?;
-            }
-            let tags = Doc::parse(&text)
-                .and_then(|doc| read(&doc))
-                .map_err(|err| match err {
-                    Error::FrontmatterParse(problem) => {
-                        Error::FrontmatterParse(problem.in_document(found.path.as_str()))
-                    }
-                    other => other,
-                })?
-                .unwrap_or_default();
-            if matches_all_tags(Some(&tags), required) {
-                out.push(TaggedDoc {
-                    doc: found.at.doc_ref(),
-                    path: found.path,
-                    tags,
-                });
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// The registered kinds named in `kinds`, in the order given, or every
-/// registered kind when `kinds` is empty.
-fn kinds_to_read<'r>(registry: &'r KindRegistry, kinds: &[&str]) -> Vec<&'r Kind> {
-    if kinds.is_empty() {
-        registry.kinds().collect()
-    } else {
-        kinds
-            .iter()
-            .filter_map(|name| registry.kind(name))
-            .collect()
-    }
+    let query = DocQuery {
+        project: project.to_string(),
+        kinds: kinds.iter().map(|kind| (*kind).to_string()).collect(),
+        tags: required.to_vec(),
+        fields: Vec::new(),
+    };
+    Ok(query::list(registry, store, &query)?
+        .into_iter()
+        .map(|listed| TaggedDoc {
+            doc: listed.doc,
+            path: listed.path,
+            tags: listed.tags,
+        })
+        .collect())
 }
 
 /// One tag in use, with the number of documents carrying it.
@@ -387,7 +353,7 @@ pub fn tag_counts(
     project: &str,
     kinds: &[&str],
 ) -> Result<Vec<TagUse>> {
-    let read: Vec<&'static str> = kinds_to_read(registry, kinds)
+    let read: Vec<&'static str> = query::kinds_to_read(registry, kinds)
         .into_iter()
         .map(Kind::name)
         .collect();

@@ -34,6 +34,10 @@ pub mod link;
 pub mod lock;
 /// Markdown frontmatter splitting and joining utilities.
 pub mod markdown;
+/// Document queries: the documents of chosen kinds in one project, kept by
+/// tag and field predicates, and the one scalar field read a predicate
+/// compares.
+pub mod query;
 /// Session identity and the per-session changeset journal.
 pub mod session;
 /// The read-only source-repository port — resolve a revision, read what a
@@ -55,6 +59,7 @@ pub use error::{Error, FrontmatterError, Result, ViewError};
 pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
 pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;
+pub use query::{DocQuery, FieldPredicate, ListedDoc};
 pub use session::{SessionId, SessionPaths};
 pub use source::{
     ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceRepo, WorktreeRepo,

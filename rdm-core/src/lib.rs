@@ -81,7 +81,7 @@ pub use rdm_kernel as kernel;
 /// Generic documents, the kind registry, the edge table, tags, the source
 /// port, and the store, session and lock machinery, re-exported from
 /// `rdm-kernel` at the paths they had in this crate.
-pub use rdm_kernel::{doc, edge, kind, lock, markdown, session, source, store, tags};
+pub use rdm_kernel::{doc, edge, kind, lock, markdown, query, session, source, store, tags};
 
 pub use transcript::{
     EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,
