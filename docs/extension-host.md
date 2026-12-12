@@ -660,9 +660,78 @@ let host = ExtensionHost::builder(&kinds)
   [Deadlines and transport faults](#deadlines-and-transport-faults).
 - **Shutdown.** Dropping the host closes each child's stdin and kills it
   after a one-second grace.
-- **Not yet wired into `rdm`.** Which executables a command registers —
-  trust, `rdm ext`, required extensions, the cache directory — is the next
-  phase's; nothing in `rdm` registers one today.
+- **In `rdm`, only by trust.** `rdm` registers an executable extension only
+  when the user has trusted it by path: see [Trust](#trust).
+
+## Trust
+
+**An enabled executable extension runs with your authority.** It runs as
+you, with your environment, your working directory, and every file and
+credential you can reach, unsandboxed — rdm does not confine it. Trust one
+the way you would install any program you run. Whoever can replace the file
+at a trusted path can run code as you on the next rdm command; under
+`rdm serve`, "you" is whoever runs the server.
+
+That is why only you can make one runnable:
+
+- **Trusted by path, in your global config.** `rdm` registers an executable
+  extension only from a trust entry in the global config
+  (`$XDG_CONFIG_HOME/rdm/config.toml`, else `~/.config/rdm/config.toml`):
+
+  ```toml
+  [extensions.trusted.acme]
+  path = "/opt/acme/bin/rdm-ext-acme"
+  ```
+
+  `rdm ext trust acme --path <executable>` writes it (or write it by hand).
+  The path must be absolute: a relative one would be looked up on `PATH`,
+  so a config holding one is refused as malformed — rdm warns and trusts
+  nothing from it — and `rdm ext trust` makes a relative `--path` absolute
+  against the working directory, refusing it unless a file is there.
+  Trusting starts nothing.
+- **No discovery.** An `rdm-ext-*` program on `PATH` is never picked up, and
+  a plan repo can never make one run: `rdm.toml` may require an extension
+  by name and version range, but cannot name a path or a command.
+- **Pinned to the path, not the file.** The path is recorded as given —
+  symlinks are not resolved — and whatever executable is at it when rdm runs
+  is the extension. A package manager that replaces the file, or re-points a
+  symlink, at that path needs no re-trust; the file's permissions are the
+  boundary. The manifest cache notices the replacement (it keys on the
+  canonical path, size and modification time) and reads the new manifest.
+- **Bound to its name.** A trusted executable is registered under the name
+  it is trusted as (`named_extension`): one whose manifest gives another
+  name is refused as `NameMismatch`, and one whose manifest cannot be read
+  is refused under its name.
+- **Registration order.** The `kernel` extension, then the built-ins this
+  build compiled in, then the trusted executables in name order. A trusted
+  executable named like a built-in is refused as `DuplicateExtension`
+  without being started, so a built-in always wins.
+- **Manifest cache.** `rdm` keeps executable extensions' manifests in
+  `$XDG_CACHE_HOME/rdm/extensions`, else `~/.cache/rdm/extensions` (no cache
+  when neither is set). It is per machine, shared by every plan repo, never
+  committed, and safe to delete.
+
+Every command that builds the extension host registers the trusted
+executables: `rdm op list` and `rdm op call` reach their operations, and
+`rdm commit` delivers `post-commit` to their subscribers.
+
+### `rdm ext`
+
+| Command | What it does |
+|---|---|
+| `rdm ext list` | Lists each trusted extension with its path, and each extension the plan repo requires with its range (`not trusted` when it is not). Starts nothing. `--format json`: `{"extensions": [{"name", "path", "required"}]}`, `path` and `required` `null` when absent. |
+| `rdm ext trust <name> --path <executable>` | Records the executable's absolute path, as given, as `[extensions.trusted.<name>]`, replacing any earlier path, and reminds you that it runs with your authority. |
+| `rdm ext untrust <name>` | Removes the trust entry. |
+| `rdm ext doctor` | Starts every trusted extension with no manifest cache, so a cached manifest cannot hide a broken one, and reports each one's manifest (version, api range, operations) or why it was refused; then, in a plan repo, each required extension's state. Exits 1 if any trusted extension failed or any requirement is unmet. `--format json`: `{"extensions": [{"name", "path", "ok", "manifest" \| "refusal" + "message"}], "required": [{"name", "range", "ok", "message"?}]}`. |
+
+`rdm ext trust` and `rdm ext untrust` read the global config strictly and
+refuse to rewrite one that is malformed, rather than replace your other
+settings with defaults.
+
+The first-party commands (`rdm task …`, `rdm roadmap …` and the rest) still
+call rdm's library directly rather than through the host, so a trusted
+executable's `pre-write` and `validate` subscribers see writes made through
+`rdm op call`, not writes made by those commands.
 
 ## The `rdm op` entry point
 
@@ -675,4 +744,4 @@ entry, the value read as JSON when it parses and as a string otherwise; a
 malformed entry or key exits 1 naming it. It attaches the
 [workspace](#workspace-ports) `WorkspaceOwner` discovers — the source role
 for the project the input names, the checkout it runs in. Both are hidden from `rdm --help`: the visible generated command
-surface is decided later. `op` is a reserved command-group name.
+surface is decided later. `op` and `ext` are reserved command-group names.

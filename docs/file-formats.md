@@ -235,6 +235,17 @@ value before any agent is dispatched. What a given budget costs and risks is des
 
 A global config file at `~/.config/rdm/config.toml` supports the same fields plus `root` (path to the plan repo). Repo-level settings in `rdm.toml` override global settings. The `--project` flag, `RDM_PROJECT` env var, and `default_project` config form a resolution chain (flag wins).
 
+The global config alone also holds the executable extensions you trust, one table each:
+
+```toml
+[extensions.trusted.acme]
+path = "/opt/acme/bin/rdm-ext-acme"   # absolute; the executable at this path runs as you
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `extensions.trusted.<name>.path` | string (absolute path) | The executable trusted as extension `<name>` (lowercase kebab-case). Recorded as given, symlinks unresolved, so replacing the file at the path needs no re-trust. A relative path, a name that is not kebab-case or any other key makes the file malformed: rdm warns and ignores it, trusting nothing. Written by `rdm ext trust <name> --path <executable>` and removed by `rdm ext untrust <name>`. Global-only. See [Trust](extension-host.md#trust) |
+
 ## `project.md`
 
 Located at `projects/<slug>/project.md`. Created by `rdm project create`.

@@ -65,6 +65,12 @@ fn run() -> Result<()> {
         rdm_core::root::ensure_supported_repo(&root)?;
     }
 
+    // `rdm ext` manages what a plan repo's required extensions are checked
+    // against, so it runs before that check: it is how one is met.
+    if let Command::Ext { command } = cli.command {
+        return commands::ext::run(command, cli.root, &global_config, cli.format);
+    }
+
     // Handle config commands early — some don't need a repo.
     if let Command::Config { command } = cli.command {
         return commands::config::run(command, &cli.root, &global_config);
@@ -136,7 +142,7 @@ fn run() -> Result<()> {
     }
 
     match cli.command {
-        Command::Config { .. } | Command::Cost { command: None, .. } => {
+        Command::Config { .. } | Command::Cost { command: None, .. } | Command::Ext { .. } => {
             unreachable!("handled above")
         }
         Command::Cost {
@@ -209,7 +215,7 @@ fn run() -> Result<()> {
             )?;
         }
 
-        Command::Op { command } => commands::op::run(command, &root, format)?,
+        Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
 
         Command::Plan { command } => {
             let mut store = commands::make_store(&root)?;
@@ -309,7 +315,7 @@ fn run() -> Result<()> {
             message,
             all,
             changeset,
-        } => commands::commit::run(&root, format, message, all, changeset)?,
+        } => commands::commit::run(&root, &global_config, format, message, all, changeset)?,
 
         #[cfg(feature = "git")]
         Command::Discard { force, all } => commands::discard::run(&root, format, force, all)?,

@@ -31,8 +31,11 @@ JSON-RPC's own framing version is fixed: every message carries
 
 ## Process model
 
-- **Started by path**, with no arguments, inheriting rdm's environment and
-  working directory. stdin and stdout are pipes to the host; stderr is
+- **Started by path**, and only at a path the user trusted: `rdm` starts an
+  executable extension only from a trust entry in the user's global config,
+  never one found on `PATH` or named by a plan repo (see
+  [Trust](extension-host.md#trust)). It runs with no arguments, inheriting
+  rdm's environment and working directory — and the user's authority. stdin and stdout are pipes to the host; stderr is
   inherited, so diagnostics reach the user.
 - **One child per extension per host.** Under the CLI a host lives for one
   command: the child is started at most once per command and exits with it.
@@ -146,8 +149,9 @@ An `error` object is `{code, message, data?}`:
 
 ## The manifest cache
 
-The host keeps each executable's manifest between commands, one file per
-executable, named by the SHA-256 of its canonical path. An entry holds the
+The host keeps each executable's manifest between commands — under the CLI
+in `$XDG_CACHE_HOME/rdm/extensions`, else `~/.cache/rdm/extensions` — one
+file per executable, named by the SHA-256 of its canonical path. An entry holds the
 canonical path, the size and the modification time (seconds and
 nanoseconds) the executable had **before** it was started to read the
 manifest, and the manifest. It is a hit only while all three still match, so

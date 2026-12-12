@@ -253,6 +253,7 @@ fn refusal_table(other_dir: &Path) -> Vec<(&'static str, Vec<String>)> {
             "cost",
             p(&["cost", "report", "--roadmap", "r", "--project", "p"]),
         ),
+        ("ext", p(&["ext", "list"])),
     ]
 }
 

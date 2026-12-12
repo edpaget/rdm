@@ -1,16 +1,23 @@
 //! `rdm op list` / `rdm op call`: the hidden entry point to the operations
-//! rdm's compiled-in extensions register.
+//! rdm's extensions register — the compiled-in ones and the executable
+//! extensions the user trusts.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
+use rdm_core::config::GlobalConfig;
 use rdm_host::{CallContext, ExtensionHost, Ports};
 use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
 
-pub fn run(command: OpCommand, root: &Path, format: OutputFormat) -> Result<()> {
-    let mut host = crate::extensions::builtin_host();
+pub fn run(
+    command: OpCommand,
+    root: &Path,
+    global: &GlobalConfig,
+    format: OutputFormat,
+) -> Result<()> {
+    let mut host = crate::extensions::host(global);
     match command {
         OpCommand::List => list(&host, format),
         OpCommand::Call {

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use rdm_core::config::GlobalConfig;
 use rdm_store_git::{GitStore, ScopedCommit};
 
 use crate::OutputFormat;
@@ -23,6 +24,7 @@ use crate::commands;
 /// named changeset id is unusable, or the commit fails.
 pub fn run(
     root: &Path,
+    global: &GlobalConfig,
     format: OutputFormat,
     message: Option<String>,
     all: bool,
@@ -49,17 +51,17 @@ pub fn run(
         _ => render_human(&outcome, all, advisory.as_deref()),
     }
     if let Some(sha) = &outcome.sha {
-        post_commit(&mut store, sha, &outcome.committed);
+        post_commit(&mut store, global, sha, &outcome.committed);
     }
     Ok(())
 }
 
-/// Delivers `post-commit` for commit `sha` of `paths` to the built-in
-/// extensions' subscribers, printing each failure as a warning on stderr.
-/// A failure undoes nothing: the commit has landed.
-fn post_commit(store: &mut GitStore, sha: &str, paths: &[String]) {
+/// Delivers `post-commit` for commit `sha` of `paths` to the subscribers of
+/// the built-in and trusted executable extensions, printing each failure
+/// as a warning on stderr. A failure undoes nothing: the commit has landed.
+fn post_commit(store: &mut GitStore, global: &GlobalConfig, sha: &str, paths: &[String]) {
     let context = rdm_host::CallContext::new(crate::paths::resolve_review_author(None).ok());
-    let failures = crate::extensions::builtin_host().committed(
+    let failures = crate::extensions::host(global).committed(
         rdm_host::Ports {
             store,
             workspace: Default::default(),

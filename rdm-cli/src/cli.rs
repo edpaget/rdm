@@ -126,6 +126,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: OpCommand,
     },
+    /// Manage executable extensions: trust by path, list, check.
+    Ext {
+        #[command(subcommand)]
+        command: ExtCommand,
+    },
     /// Manage implementation plans.
     Plan {
         #[command(subcommand)]
@@ -1500,6 +1505,34 @@ pub(crate) enum OpCommand {
         #[arg(long = "context", value_name = "KEY=VALUE")]
         context: Vec<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ExtCommand {
+    /// List the trusted executable extensions and the plan repo's required
+    /// ones. Starts nothing.
+    List,
+    /// Trust the executable at --path as extension NAME, recording its
+    /// absolute path, as given, in the global config. It then runs with your
+    /// authority: as you, with your environment, files and credentials.
+    Trust {
+        /// The extension's name, as its manifest gives it.
+        name: String,
+        /// The executable. A relative path is made absolute against the
+        /// working directory, never looked up on PATH; symlinks are not
+        /// resolved, so whatever is at the path when rdm runs is trusted.
+        #[arg(long)]
+        path: PathBuf,
+    },
+    /// Stop trusting extension NAME.
+    Untrust {
+        /// The extension's name.
+        name: String,
+    },
+    /// Start every trusted extension and report its manifest or why it
+    /// failed, then the state of each extension the plan repo requires.
+    /// Exits nonzero when anything failed.
+    Doctor,
 }
 
 #[cfg(feature = "git")]
