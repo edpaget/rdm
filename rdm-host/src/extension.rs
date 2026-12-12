@@ -23,7 +23,10 @@ use crate::manifest::Manifest;
 /// crate implementing it, compiled into the binary; an executable
 /// extension is a child process the host speaks to over a pipe, through an
 /// implementation of this trait that forwards each method to it. The
-/// registry, the dispatcher and event delivery treat both alike.
+/// registry, the dispatcher and event delivery treat both alike. The child
+/// side, [`protocol::serve`](crate::protocol::serve), runs any
+/// implementation of this trait over stdin and stdout, so an extension
+/// written in Rust runs on either transport unchanged.
 pub trait Extension: Send {
     /// What the extension declares about itself.
     ///

@@ -6,7 +6,10 @@
 //! their one-line encoding ([`encode_line`], [`decode_line`]), the method
 //! names ([`method`]), each method's params and result ([`methods`]) and
 //! the wire forms of the kernel types the [`Host`](crate::host_api::Host)
-//! speaks ([`wire`]).
+//! speaks ([`wire`]). The child side, [`serve`] and [`serve_on`], runs any
+//! [`Extension`](crate::extension::Extension) over a reader and a writer —
+//! stdin and stdout, in an extension's executable — so an extension
+//! written in Rust runs on either transport unchanged.
 //!
 //! The protocol version is the host API version,
 //! [`API_VERSION`](crate::manifest::API_VERSION): the wire is that API's
@@ -15,8 +18,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod child;
 pub mod methods;
 pub mod wire;
+
+pub use child::{serve, serve_on};
 
 /// The `jsonrpc` member every message carries.
 pub const JSONRPC: &str = "2.0";
