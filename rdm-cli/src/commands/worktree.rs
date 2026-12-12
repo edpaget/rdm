@@ -76,7 +76,7 @@ fn add(
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
     let store = commands::make_store(root)?;
-    let item = worktree::resolve_item(&store, &project, raw_item).map_err(map_err)?;
+    let item = crate::worktree_item::resolve_item(&store, &project, raw_item).map_err(map_err)?;
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_distinct_project_repo(&cwd, root).map_err(map_err)?;
     // Default the base to the invoking checkout's current branch rather than
@@ -170,9 +170,9 @@ fn current(
     match format {
         OutputFormat::Json => {
             let json = current.as_ref().map(|c| {
-                let target = c
-                    .item_ref()
-                    .map(|i| rdm_core::model::ReviewTarget::from(i.as_review_target()));
+                let target = c.item_ref().map(|i| {
+                    rdm_core::model::ReviewTarget::from(crate::worktree_item::to_core(&i))
+                });
                 // Best-effort: no project, no plan repo, or an unreadable
                 // item leaves the state out rather than failing the command.
                 let state = target.as_ref().and_then(|t| {
@@ -217,7 +217,7 @@ fn remove(
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
     let store = commands::make_store(root)?;
-    let resolved = worktree::resolve_target(&store, &project, target);
+    let resolved = crate::worktree_item::resolve_target(&store, &project, target);
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_project_repo(&cwd).map_err(map_err)?;
     let removed = worktree::remove(
@@ -256,7 +256,7 @@ fn prune(
     let store = commands::make_store(root)?;
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_project_repo(&cwd).map_err(map_err)?;
-    let results = worktree::prune(
+    let results = crate::worktree_item::prune(
         &repo,
         &store,
         &project,
@@ -368,7 +368,7 @@ fn info_json(info: &WorktreeInfo) -> WorktreeJson {
         &info.branch,
         &info.path,
         info.item_ref()
-            .map(|i| rdm_core::model::ReviewTarget::from(i.as_review_target())),
+            .map(|i| rdm_core::model::ReviewTarget::from(crate::worktree_item::to_core(&i))),
     )
 }
 

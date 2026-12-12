@@ -25,6 +25,7 @@ use std::collections::HashMap;
 
 use crate::error::Result;
 use crate::item_ref::ItemRef;
+use crate::store::Store;
 
 /// How many uncommitted paths a refusal names before it truncates.
 ///
@@ -177,6 +178,167 @@ pub fn review_worktree_item(item: &ItemRef) -> Option<String> {
         ItemRef::Phase { roadmap, .. } | ItemRef::Roadmap { roadmap } => Some(roadmap.clone()),
         ItemRef::Task { slug } => Some(format!("task/{slug}")),
         _ => None,
+    }
+}
+
+/// Whether the plan item a worktree keys to is already `done`.
+///
+/// A phase is done when its status is [`PhaseStatus::Done`]; a task when its
+/// status is [`TaskStatus::Done`]; a whole roadmap when every one of its
+/// phases is terminal ([`computed_status`] is [`RoadmapStatus::Done`]). An
+/// item that does not exist or cannot be read, and an [`ItemRef::Plan`]
+/// (which keys no worktree), is not done — so `rdm worktree prune` never
+/// removes a worktree on a read error.
+///
+/// [`PhaseStatus::Done`]: crate::model::PhaseStatus::Done
+/// [`TaskStatus::Done`]: crate::model::TaskStatus::Done
+/// [`computed_status`]: crate::ops::roadmap::computed_status
+/// [`RoadmapStatus::Done`]: crate::ops::roadmap::RoadmapStatus::Done
+#[must_use]
+pub fn item_is_done(store: &impl Store, project: &str, item: &ItemRef) -> bool {
+    match item {
+        ItemRef::Phase { roadmap, stem } => crate::io::load_phase(store, project, roadmap, stem)
+            .map(|d| d.frontmatter.status == crate::model::PhaseStatus::Done)
+            .unwrap_or(false),
+        ItemRef::Task { slug } => crate::io::load_task(store, project, slug)
+            .map(|d| d.frontmatter.status == crate::model::TaskStatus::Done)
+            .unwrap_or(false),
+        ItemRef::Roadmap { roadmap } => {
+            match crate::ops::phase::list_phases(store, project, roadmap) {
+                Ok(phases) => {
+                    let statuses: Vec<_> =
+                        phases.iter().map(|(_, d)| d.frontmatter.status).collect();
+                    crate::ops::roadmap::computed_status(&statuses)
+                        == crate::ops::roadmap::RoadmapStatus::Done
+                }
+                Err(_) => false,
+            }
+        }
+        ItemRef::Plan { .. } => false,
+    }
+}
+
+/// Why [`resolve_worktree_item`] refused an item reference.
+///
+/// Each variant's message names the listing command that shows what does
+/// exist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorktreeItemError {
+    /// A phase identifier (a number or stem) did not resolve against the
+    /// roadmap's phases.
+    UnknownPhase {
+        /// The roadmap slug.
+        roadmap: String,
+        /// The phase identifier as given.
+        stem: String,
+    },
+    /// The phase identifier resolved to a stem, but no such phase exists.
+    PhaseNotFound {
+        /// The roadmap slug.
+        roadmap: String,
+        /// The resolved phase stem.
+        stem: String,
+    },
+    /// No such task exists.
+    TaskNotFound {
+        /// The task slug.
+        slug: String,
+    },
+    /// No such roadmap exists.
+    RoadmapNotFound {
+        /// The roadmap slug.
+        roadmap: String,
+    },
+    /// The item is of a kind no worktree is ever keyed to.
+    NoWorktree {
+        /// The item's kind-prefixed label.
+        item: String,
+    },
+}
+
+impl std::fmt::Display for WorktreeItemError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WorktreeItemError::UnknownPhase { roadmap, stem } => write!(
+                f,
+                "unknown item '{roadmap}/{stem}' — check `rdm phase list`"
+            ),
+            WorktreeItemError::PhaseNotFound { roadmap, stem } => write!(
+                f,
+                "phase '{roadmap}/{stem}' not found — check `rdm phase list`"
+            ),
+            WorktreeItemError::TaskNotFound { slug } => {
+                write!(f, "task '{slug}' not found — check `rdm task list`")
+            }
+            WorktreeItemError::RoadmapNotFound { roadmap } => {
+                write!(
+                    f,
+                    "roadmap '{roadmap}' not found — check `rdm roadmap list`"
+                )
+            }
+            WorktreeItemError::NoWorktree { item } => write!(
+                f,
+                "'{item}' has no worktree — use <roadmap>, <roadmap>/<phase>, or task/<slug>"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for WorktreeItemError {}
+
+/// Validates that the item a worktree is to be keyed to exists, resolving a
+/// phase number to its stem.
+///
+/// A phase identifier resolves through
+/// [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem), then the
+/// phase, task or roadmap must load. The returned item is the canonical one:
+/// a phase carries its resolved stem.
+///
+/// # Errors
+///
+/// Returns [`WorktreeItemError::UnknownPhase`] when a phase identifier does
+/// not resolve, [`WorktreeItemError::PhaseNotFound`],
+/// [`WorktreeItemError::TaskNotFound`] or
+/// [`WorktreeItemError::RoadmapNotFound`] when the item does not exist, and
+/// [`WorktreeItemError::NoWorktree`] for an [`ItemRef::Plan`].
+pub fn resolve_worktree_item(
+    store: &impl Store,
+    project: &str,
+    item: ItemRef,
+) -> std::result::Result<ItemRef, WorktreeItemError> {
+    match item {
+        ItemRef::Phase { roadmap, stem } => {
+            let Ok(resolved) =
+                crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)
+            else {
+                return Err(WorktreeItemError::UnknownPhase { roadmap, stem });
+            };
+            // `resolve_phase_stem` passes a non-numeric stem through
+            // unverified, so confirm the phase exists.
+            if crate::io::load_phase(store, project, &roadmap, &resolved).is_err() {
+                return Err(WorktreeItemError::PhaseNotFound {
+                    roadmap,
+                    stem: resolved,
+                });
+            }
+            Ok(ItemRef::Phase {
+                roadmap,
+                stem: resolved,
+            })
+        }
+        ItemRef::Task { slug } => {
+            if crate::io::load_task(store, project, &slug).is_err() {
+                return Err(WorktreeItemError::TaskNotFound { slug });
+            }
+            Ok(ItemRef::Task { slug })
+        }
+        ItemRef::Roadmap { roadmap } => {
+            if crate::io::load_roadmap(store, project, &roadmap).is_err() {
+                return Err(WorktreeItemError::RoadmapNotFound { roadmap });
+            }
+            Ok(ItemRef::Roadmap { roadmap })
+        }
+        ItemRef::Plan { .. } => Err(WorktreeItemError::NoWorktree { item: item.label() }),
     }
 }
 
@@ -590,6 +752,188 @@ mod tests {
         assert!(!c.observable);
         assert!(!c.is_clean());
         assert!(c.dirty.is_empty());
+    }
+
+    /// A plan store with roadmap `rm` (phase 1 `phase-1-done` done, phase 2
+    /// `phase-2-open` open), roadmap `finished` (its only phase done), a done
+    /// task `done-task` and an open task `open-task`.
+    fn plan_store() -> crate::store::MemoryStore {
+        use crate::ops::update::{BodyUpdate, TagsUpdate, TitleUpdate};
+        let mut store = crate::store::MemoryStore::new();
+        crate::ops::init::init(&mut store).unwrap();
+        crate::ops::project::create_project(&mut store, "proj", "Proj").unwrap();
+        for (roadmap, phases) in [
+            ("rm", &[(1, "done", true), (2, "open", false)][..]),
+            ("finished", &[(1, "only", true)][..]),
+        ] {
+            crate::ops::roadmap::create_roadmap(
+                &mut store,
+                crate::ops::roadmap::CreateRoadmap {
+                    project: "proj",
+                    slug: roadmap,
+                    title: roadmap,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            for &(number, slug, done) in phases {
+                crate::ops::phase::create_phase(
+                    &mut store,
+                    crate::ops::phase::CreatePhase {
+                        project: "proj",
+                        roadmap,
+                        slug,
+                        title: slug,
+                        number: Some(number),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                if done {
+                    crate::ops::phase::update_phase(
+                        &mut store,
+                        "proj",
+                        roadmap,
+                        &format!("phase-{number}-{slug}"),
+                        Some(crate::model::PhaseStatus::Done),
+                        TagsUpdate::Keep,
+                        BodyUpdate::Keep,
+                        None,
+                        None,
+                        None,
+                        None,
+                        TitleUpdate::Keep,
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        for (slug, done) in [("done-task", true), ("open-task", false)] {
+            crate::ops::task::create_task(
+                &mut store,
+                crate::ops::task::CreateTask {
+                    project: "proj",
+                    slug,
+                    title: slug,
+                    priority: crate::model::Priority::Medium,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            if done {
+                crate::ops::task::update_task(
+                    &mut store,
+                    "proj",
+                    slug,
+                    Some(crate::model::TaskStatus::Done),
+                    None,
+                    TagsUpdate::Keep,
+                    BodyUpdate::Keep,
+                    None,
+                    None,
+                    None,
+                    None,
+                    TitleUpdate::Keep,
+                )
+                .unwrap();
+            }
+        }
+        store
+    }
+
+    fn phase(roadmap: &str, stem: &str) -> ItemRef {
+        ItemRef::Phase {
+            roadmap: roadmap.to_string(),
+            stem: stem.to_string(),
+        }
+    }
+
+    fn task(slug: &str) -> ItemRef {
+        ItemRef::Task {
+            slug: slug.to_string(),
+        }
+    }
+
+    fn roadmap(slug: &str) -> ItemRef {
+        ItemRef::Roadmap {
+            roadmap: slug.to_string(),
+        }
+    }
+
+    #[test]
+    fn item_is_done_answers_each_arm() {
+        let store = plan_store();
+        assert!(item_is_done(&store, "proj", &phase("rm", "phase-1-done")));
+        assert!(!item_is_done(&store, "proj", &phase("rm", "phase-2-open")));
+        assert!(item_is_done(&store, "proj", &task("done-task")));
+        assert!(!item_is_done(&store, "proj", &task("open-task")));
+        assert!(item_is_done(&store, "proj", &roadmap("finished")));
+        assert!(!item_is_done(&store, "proj", &roadmap("rm")));
+    }
+
+    #[test]
+    fn item_is_done_is_false_for_a_missing_item_or_a_plan() {
+        let store = plan_store();
+        assert!(!item_is_done(&store, "proj", &phase("rm", "phase-9-gone")));
+        assert!(!item_is_done(&store, "proj", &task("gone")));
+        assert!(!item_is_done(&store, "proj", &roadmap("gone")));
+        let plan = ItemRef::Plan {
+            slug: "p".to_string(),
+        };
+        assert!(!item_is_done(&store, "proj", &plan));
+    }
+
+    #[test]
+    fn resolve_worktree_item_resolves_a_phase_number_and_keeps_existing_items() {
+        let store = plan_store();
+        assert_eq!(
+            resolve_worktree_item(&store, "proj", phase("rm", "2")),
+            Ok(phase("rm", "phase-2-open"))
+        );
+        assert_eq!(
+            resolve_worktree_item(&store, "proj", phase("rm", "phase-1-done")),
+            Ok(phase("rm", "phase-1-done"))
+        );
+        assert_eq!(
+            resolve_worktree_item(&store, "proj", task("open-task")),
+            Ok(task("open-task"))
+        );
+        assert_eq!(
+            resolve_worktree_item(&store, "proj", roadmap("rm")),
+            Ok(roadmap("rm"))
+        );
+    }
+
+    #[test]
+    fn resolve_worktree_item_refusals_name_the_listing_command() {
+        let store = plan_store();
+        let refusal = |item: ItemRef| {
+            resolve_worktree_item(&store, "proj", item)
+                .unwrap_err()
+                .to_string()
+        };
+        assert_eq!(
+            refusal(phase("rm", "9")),
+            "unknown item 'rm/9' — check `rdm phase list`"
+        );
+        assert_eq!(
+            refusal(phase("rm", "no-such-phase")),
+            "phase 'rm/no-such-phase' not found — check `rdm phase list`"
+        );
+        assert_eq!(
+            refusal(task("gone")),
+            "task 'gone' not found — check `rdm task list`"
+        );
+        assert_eq!(
+            refusal(roadmap("gone")),
+            "roadmap 'gone' not found — check `rdm roadmap list`"
+        );
+        assert_eq!(
+            refusal(ItemRef::Plan {
+                slug: "p".to_string()
+            }),
+            "'plan/p' has no worktree — use <roadmap>, <roadmap>/<phase>, or task/<slug>"
+        );
     }
 
     #[test]

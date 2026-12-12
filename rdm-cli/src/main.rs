@@ -13,6 +13,10 @@ mod paths;
 #[cfg(feature = "git")]
 mod source_repo;
 mod table;
+// Composes rdm-git's worktree naming with rdm-core's item policy; only the
+// `git`-gated worktree, verify and review commands call it.
+#[cfg(feature = "git")]
+mod worktree_item;
 
 pub(crate) use cli::*;
 

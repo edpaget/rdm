@@ -161,34 +161,14 @@ impl ItemRef {
     /// Returns the canonical item string (`<roadmap>/<stem>`, `task/<slug>`, or
     /// a bare `<roadmap>`).
     ///
-    /// Formatted by core's [`rdm_core::model::ReviewTarget::item_ref`], the
-    /// single formatter of this grammar.
+    /// The strings are the same ones rdm-core's `ItemRef::item_ref` renders
+    /// for a roadmap, phase or task, so a worktree marker and a plan item
+    /// agree on what an item is called.
     pub fn canonical(&self) -> String {
-        self.as_review_target()
-            .item_ref()
-            .expect("a roadmap, phase, or task always has an item ref")
-    }
-
-    /// Converts to the kind-prefixed core reference type
-    /// (`rdm_core::item_ref::ItemRef`, which a review target wraps as
-    /// `rdm_core::model::ReviewTarget::Item`) that core policy functions such as
-    /// [`rdm_core::worktree::review_worktree_item`] operate on.
-    ///
-    /// This is the one conversion between the two "item reference" grammars
-    /// documented on the enum above; callers that need it (e.g. `rdm-cli`'s
-    /// `verify run --item` and `--implements` inference) should use this
-    /// rather than hand-rolling the same three-arm match.
-    #[must_use]
-    pub fn as_review_target(&self) -> rdm_core::item_ref::ItemRef {
         match self {
-            ItemRef::Phase { roadmap, stem } => rdm_core::item_ref::ItemRef::Phase {
-                roadmap: roadmap.clone(),
-                stem: stem.clone(),
-            },
-            ItemRef::Task { slug } => rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
-            ItemRef::Roadmap { roadmap } => rdm_core::item_ref::ItemRef::Roadmap {
-                roadmap: roadmap.clone(),
-            },
+            ItemRef::Phase { roadmap, stem } => format!("{roadmap}/{stem}"),
+            ItemRef::Task { slug } => format!("task/{slug}"),
+            ItemRef::Roadmap { roadmap } => roadmap.clone(),
         }
     }
 
@@ -365,46 +345,11 @@ pub struct PruneResult {
     pub action: PruneAction,
 }
 
-/// Returns whether the plan item named by the canonical `item` string resolves
-/// to a `done` status against the plan `store`.
-///
-/// A phase is done when its frontmatter status is [`rdm_core::model::PhaseStatus::Done`];
-/// a task when its status is [`rdm_core::model::TaskStatus::Done`]; a bare roadmap when
-/// every one of its phases is terminal
-/// ([`rdm_core::ops::roadmap::computed_status`] == [`rdm_core::ops::roadmap::RoadmapStatus::Done`]).
-/// Any item that fails to parse, does not exist, or cannot be read is treated as
-/// not-done (returns `false`), so a worktree is never pruned on a read error.
-fn item_is_done(store: &impl rdm_core::store::Store, project: &str, item: &str) -> bool {
-    let Ok(parsed) = ItemRef::parse(item) else {
-        return false;
-    };
-    match parsed {
-        ItemRef::Phase { roadmap, stem } => {
-            rdm_core::io::load_phase(store, project, &roadmap, &stem)
-                .map(|d| d.frontmatter.status == rdm_core::model::PhaseStatus::Done)
-                .unwrap_or(false)
-        }
-        ItemRef::Task { slug } => rdm_core::io::load_task(store, project, &slug)
-            .map(|d| d.frontmatter.status == rdm_core::model::TaskStatus::Done)
-            .unwrap_or(false),
-        ItemRef::Roadmap { roadmap } => {
-            match rdm_core::ops::phase::list_phases(store, project, &roadmap) {
-                Ok(phases) => {
-                    let statuses: Vec<_> =
-                        phases.iter().map(|(_, d)| d.frontmatter.status).collect();
-                    rdm_core::ops::roadmap::computed_status(&statuses)
-                        == rdm_core::ops::roadmap::RoadmapStatus::Done
-                }
-                Err(_) => false,
-            }
-        }
-    }
-}
-
 /// Removes every rdm worktree whose plan item is already `done`, in one pass.
 ///
-/// Enumerates [`list`], keeps only worktrees whose `item` resolves to a `done`
-/// status against the plan `store` (via the private `item_is_done` helper), and for each such
+/// Enumerates [`list`], keeps only worktrees whose `item` parses as an
+/// [`ItemRef`] that `is_done` accepts (a worktree whose marker does not parse
+/// is never a candidate), and for each such
 /// candidate: skips it as [`PruneAction::SkippedDirty`] if it is dirty and
 /// `opts.force` is unset; records [`PruneAction::WouldRemove`] without touching
 /// it when `opts.dry_run` is set; otherwise removes it (via the internal
@@ -428,14 +373,13 @@ fn item_is_done(store: &impl rdm_core::store::Store, project: &str, item: &str) 
 /// not exist (or is not a directory).
 pub fn prune(
     repo_root: &Path,
-    store: &impl rdm_core::store::Store,
-    project: &str,
+    mut is_done: impl FnMut(&ItemRef) -> bool,
     opts: PruneOptions,
 ) -> Result<Vec<PruneResult>> {
     let worktrees = list(repo_root)?;
     let mut results = Vec::new();
     for wt in worktrees {
-        if !item_is_done(store, project, &wt.item) {
+        if !wt.item_ref().is_some_and(|item| is_done(&item)) {
             continue;
         }
         let action = if wt.dirty && !opts.force {
@@ -945,117 +889,17 @@ fn run_git_at(path: &Path, args: &[&str]) -> Result<Output> {
     }
 }
 
-// ---------- Plan-repo canonicalization glue ----------
-//
-// These helpers bridge a raw item reference (as a user types it) to a validated
-// [`ItemRef`] against the plan `store`, and discover the distinct project repo.
-// They live here — beside [`ItemRef`] — so every interface shares one
-// implementation rather than duplicating the resolution logic.
-
-/// Canonicalizes an item reference against the plan `store`, validating that it
-/// exists before any git mutation. A numeric phase identifier is resolved to its
-/// stem.
+/// The registered worktree at `repo_root` whose stored item string is exactly
+/// `key`, or `None` when no registered entry carries it.
 ///
-/// # Errors
-///
-/// Returns [`WorktreeError::NotFound`] if `raw` is not a valid item reference,
-/// if the roadmap/phase number cannot be resolved, or if the referenced phase or
-/// task does not exist in `project`.
-pub fn resolve_item(
-    store: &impl rdm_core::store::Store,
-    project: &str,
-    raw: &str,
-) -> Result<ItemRef> {
-    let item = ItemRef::parse(raw)?;
-    match item {
-        ItemRef::Phase { roadmap, stem } => {
-            let resolved = rdm_core::ops::phase::resolve_phase_stem(
-                store, project, &roadmap, &stem,
-            )
-            .map_err(|_| {
-                WorktreeError::NotFound(format!(
-                    "unknown item '{roadmap}/{stem}' — check `rdm phase list`"
-                ))
-            })?;
-            // Confirm the phase actually exists (resolve_phase_stem passes
-            // non-numeric stems through unverified).
-            rdm_core::io::load_phase(store, project, &roadmap, &resolved).map_err(|_| {
-                WorktreeError::NotFound(format!(
-                    "phase '{roadmap}/{resolved}' not found — check `rdm phase list`"
-                ))
-            })?;
-            Ok(ItemRef::Phase {
-                roadmap,
-                stem: resolved,
-            })
-        }
-        ItemRef::Task { slug } => {
-            rdm_core::io::load_task(store, project, &slug).map_err(|_| {
-                WorktreeError::NotFound(format!("task '{slug}' not found — check `rdm task list`"))
-            })?;
-            Ok(ItemRef::Task { slug })
-        }
-        ItemRef::Roadmap { roadmap } => {
-            rdm_core::io::load_roadmap(store, project, &roadmap).map_err(|_| {
-                WorktreeError::NotFound(format!(
-                    "roadmap '{roadmap}' not found — check `rdm roadmap list`"
-                ))
-            })?;
-            Ok(ItemRef::Roadmap { roadmap })
-        }
-    }
-}
-
-/// Best-effort canonicalization of a `remove` target.
-///
-/// An item reference with a numeric phase identifier is resolved to its stem
-/// against the plan `store`; anything that does not parse or resolve as an item
-/// (a filesystem path, or an item whose phase no longer exists) is returned
-/// verbatim so it can still match by path or stored canonical string.
-pub fn resolve_target(store: &impl rdm_core::store::Store, project: &str, raw: &str) -> String {
-    let Ok(item) = ItemRef::parse(raw) else {
-        return raw.to_string();
-    };
-    // Only a numeric phase stem needs plan-repo resolution; everything else is
-    // already canonical.
-    if let ItemRef::Phase { roadmap, stem } = &item
-        && stem.parse::<u32>().is_ok()
-    {
-        if let Ok(resolved) =
-            rdm_core::ops::phase::resolve_phase_stem(store, project, roadmap, stem)
-        {
-            return format!("{roadmap}/{resolved}");
-        }
-        return raw.to_string();
-    }
-    item.canonical()
-}
-
-/// Resolves the single registered worktree at `repo_root` that serves `item`,
-/// using the same roadmap-collapse policy [`GitWorktreeProbe`] and its
-/// `review_source` already share:
-/// [`rdm_core::worktree::review_worktree_item`] computes the key (a phase
-/// collapses to its roadmap's shared worktree; a task keys `task/<slug>`),
-/// then this looks it up against [`list`]. This is a **second**
-/// implementation of the same "compute the key, then match it against the
-/// registered entries" composition — `GitWorktreeProbe::worktree_for` and
-/// `review_source` each still derive it independently — added so a direct
-/// caller such as `rdm verify run --item` has one to call without
-/// hand-rolling it a third time; it does not consolidate the existing two.
-///
-/// Returns `Ok(None)` both when `item` names no worktree at all (never true
-/// for a [`Phase`](ItemRef::Phase)/[`Task`](ItemRef::Task)/[`Roadmap`](ItemRef::Roadmap),
-/// which always yield a key) and when no registered entry matches that key —
-/// callers that need to distinguish those report the same "no worktree"
-/// outcome for both.
+/// The key is the caller's: rdm-core's `review_worktree_item` computes it (a
+/// phase collapses to its roadmap's shared worktree; a task keys
+/// `task/<slug>`), and this looks it up against [`list`].
 ///
 /// # Errors
 ///
 /// Returns any error from listing the registered worktrees at `repo_root`.
-pub fn registered_worktree_for(repo_root: &Path, item: &ItemRef) -> Result<Option<WorktreeInfo>> {
-    let Some(key) = rdm_core::worktree::review_worktree_item(&item.as_review_target()) else {
-        return Ok(None);
-    };
+pub fn registered_worktree(repo_root: &Path, key: &str) -> Result<Option<WorktreeInfo>> {
     let entries = list(repo_root)?;
     Ok(entries.into_iter().find(|w| w.item == key))
 }
@@ -1523,39 +1367,6 @@ mod tests {
     }
 
     #[test]
-    fn as_review_target_maps_each_variant_with_fields_preserved() {
-        assert_eq!(
-            ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            }
-            .as_review_target(),
-            rdm_core::item_ref::ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            }
-        );
-        assert_eq!(
-            ItemRef::Task {
-                slug: "fix-bug".to_string(),
-            }
-            .as_review_target(),
-            rdm_core::item_ref::ItemRef::Task {
-                slug: "fix-bug".to_string(),
-            }
-        );
-        assert_eq!(
-            ItemRef::Roadmap {
-                roadmap: "auth".to_string(),
-            }
-            .as_review_target(),
-            rdm_core::item_ref::ItemRef::Roadmap {
-                roadmap: "auth".to_string(),
-            }
-        );
-    }
-
-    #[test]
     fn from_branch_inverts_phase_and_task() {
         assert_eq!(
             ItemRef::from_branch("phase/agent-worktree-runs/phase-1-foo"),
@@ -1644,136 +1455,6 @@ mod tests {
         assert_eq!(
             worktree_path(Path::new("/p/foo/.bare"), &item),
             PathBuf::from("/p/foo/foo__worktrees/task-fix-bug")
-        );
-    }
-
-    // ---------- Plan-repo canonicalization glue ----------
-
-    /// Builds a plan store fixture with one roadmap (`my-roadmap`) carrying phase
-    /// number 2 (`phase-2-do-thing`) and one task (`fix-bug`).
-    fn plan_fixture() -> (tempfile::TempDir, rdm_store_fs::FsStore) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = rdm_store_fs::FsStore::new(dir.path());
-        rdm_core::ops::init::init(&mut store).unwrap();
-        rdm_core::ops::project::create_project(&mut store, "proj", "Proj").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
-            &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
-                project: "proj",
-                slug: "my-roadmap",
-                title: "My Roadmap",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::phase::create_phase(
-            &mut store,
-            rdm_core::ops::phase::CreatePhase {
-                project: "proj",
-                roadmap: "my-roadmap",
-                slug: "do-thing",
-                title: "Do Thing",
-                number: Some(2),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::task::create_task(
-            &mut store,
-            rdm_core::ops::task::CreateTask {
-                project: "proj",
-                slug: "fix-bug",
-                title: "Fix Bug",
-                priority: rdm_core::model::Priority::Medium,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        (dir, store)
-    }
-
-    #[test]
-    fn resolve_item_resolves_phase_number_to_stem() {
-        let (_dir, store) = plan_fixture();
-        let item = resolve_item(&store, "proj", "my-roadmap/2").unwrap();
-        assert_eq!(
-            item,
-            ItemRef::Phase {
-                roadmap: "my-roadmap".to_string(),
-                stem: "phase-2-do-thing".to_string(),
-            }
-        );
-    }
-
-    #[test]
-    fn resolve_item_validates_roadmap() {
-        let (_dir, store) = plan_fixture();
-        assert_eq!(
-            resolve_item(&store, "proj", "my-roadmap").unwrap(),
-            ItemRef::Roadmap {
-                roadmap: "my-roadmap".to_string(),
-            }
-        );
-        assert!(matches!(
-            resolve_item(&store, "proj", "no-such-roadmap"),
-            Err(WorktreeError::NotFound(_))
-        ));
-    }
-
-    #[test]
-    fn resolve_item_unknown_phase_is_not_found() {
-        let (_dir, store) = plan_fixture();
-        // Numeric identifier with no matching phase.
-        assert!(matches!(
-            resolve_item(&store, "proj", "my-roadmap/99"),
-            Err(WorktreeError::NotFound(_))
-        ));
-        // Non-numeric stem that does not exist passes resolve_phase_stem but
-        // fails the load_phase existence check.
-        assert!(matches!(
-            resolve_item(&store, "proj", "my-roadmap/phase-9-nope"),
-            Err(WorktreeError::NotFound(_))
-        ));
-    }
-
-    #[test]
-    fn resolve_item_validates_task() {
-        let (_dir, store) = plan_fixture();
-        assert_eq!(
-            resolve_item(&store, "proj", "task/fix-bug").unwrap(),
-            ItemRef::Task {
-                slug: "fix-bug".to_string()
-            }
-        );
-        assert!(matches!(
-            resolve_item(&store, "proj", "task/nope"),
-            Err(WorktreeError::NotFound(_))
-        ));
-    }
-
-    #[test]
-    fn resolve_target_resolves_phase_number() {
-        let (_dir, store) = plan_fixture();
-        assert_eq!(
-            resolve_target(&store, "proj", "my-roadmap/2"),
-            "my-roadmap/phase-2-do-thing"
-        );
-    }
-
-    #[test]
-    fn resolve_target_passes_through_unparseable_and_tasks() {
-        let (_dir, store) = plan_fixture();
-        // A filesystem path (leading slash → empty roadmap) is returned verbatim.
-        assert_eq!(resolve_target(&store, "proj", "/some/path"), "/some/path");
-        // A task ref is returned canonically.
-        assert_eq!(
-            resolve_target(&store, "proj", "task/fix-bug"),
-            "task/fix-bug"
-        );
-        // An unresolvable numeric phase falls back to the raw input verbatim.
-        assert_eq!(
-            resolve_target(&store, "proj", "my-roadmap/99"),
-            "my-roadmap/99"
         );
     }
 
@@ -1892,7 +1573,7 @@ mod tests {
         add(&repo, &done, &done.branch_name(), None).unwrap();
         add(&repo, &open, &open.branch_name(), None).unwrap();
 
-        let results = prune(&repo, &store, "proj", PruneOptions::default()).unwrap();
+        let results = prune(&repo, done_in(&store, "proj"), PruneOptions::default()).unwrap();
         // Only the done worktree is a candidate, and it was removed.
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].item, done.canonical());
@@ -1915,7 +1596,7 @@ mod tests {
         let info = add(&repo, &done, &done.branch_name(), None).unwrap();
         std::fs::write(info.path.join("scratch.txt"), "wip").unwrap();
 
-        let results = prune(&repo, &store, "proj", PruneOptions::default()).unwrap();
+        let results = prune(&repo, done_in(&store, "proj"), PruneOptions::default()).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].action, PruneAction::SkippedDirty);
         // Still present.
@@ -1924,8 +1605,7 @@ mod tests {
         // With --force it is removed.
         let results = prune(
             &repo,
-            &store,
-            "proj",
+            done_in(&store, "proj"),
             PruneOptions {
                 force: true,
                 ..Default::default()
@@ -1947,8 +1627,7 @@ mod tests {
 
         let results = prune(
             &repo,
-            &store,
-            "proj",
+            done_in(&store, "proj"),
             PruneOptions {
                 dry_run: true,
                 ..Default::default()
@@ -2067,7 +1746,7 @@ mod tests {
             add(&repo, item, &item.branch_name(), None).unwrap();
         }
 
-        let results = prune(&repo, &store, "proj", PruneOptions::default()).unwrap();
+        let results = prune(&repo, done_in(&store, "proj"), PruneOptions::default()).unwrap();
         let removed: Vec<&str> = results
             .iter()
             .filter(|r| r.action == PruneAction::Removed)
@@ -2104,8 +1783,7 @@ mod tests {
 
         let results = prune(
             &repo,
-            &store,
-            "proj",
+            done_in(&store, "proj"),
             PruneOptions {
                 delete_branch: true,
                 ..Default::default()
@@ -2208,6 +1886,35 @@ mod tests {
             roadmap: roadmap.to_string(),
             stem: stem.to_string(),
         }
+    }
+
+    /// The worktree item as rdm-core's kind-prefixed reference — the same
+    /// three-arm conversion rdm-cli composes these primitives with.
+    fn to_core(item: &ItemRef) -> rdm_core::item_ref::ItemRef {
+        match item {
+            ItemRef::Phase { roadmap, stem } => core_phase(roadmap, stem),
+            ItemRef::Task { slug } => rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+            ItemRef::Roadmap { roadmap } => rdm_core::item_ref::ItemRef::Roadmap {
+                roadmap: roadmap.clone(),
+            },
+        }
+    }
+
+    /// [`prune`]'s predicate as rdm composes it: rdm-core's `item_is_done`
+    /// against the plan `store`.
+    fn done_in<'a>(
+        store: &'a impl rdm_core::store::Store,
+        project: &'a str,
+    ) -> impl FnMut(&ItemRef) -> bool + 'a {
+        move |item| rdm_core::worktree::item_is_done(store, project, &to_core(item))
+    }
+
+    /// The registered worktree serving `item`, keyed by rdm-core's
+    /// `review_worktree_item` and looked up with [`registered_worktree`].
+    fn registered_worktree_for(repo_root: &Path, item: &ItemRef) -> Result<Option<WorktreeInfo>> {
+        let key = rdm_core::worktree::review_worktree_item(&to_core(item))
+            .expect("a roadmap, phase or task always has a key");
+        registered_worktree(repo_root, &key)
     }
 
     /// AC3: the probe's two caller-visible refusals get their own matchable

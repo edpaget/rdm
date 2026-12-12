@@ -973,9 +973,9 @@ fn resolve_implements(
         }
         // `Phase`/`Task` only past the `Roadmap` guard above, so this is
         // exactly the conversion `rdm-cli`'s `verify run --item` also needs
-        // — shared via `ItemRef::as_review_target` rather than re-matched
+        // — shared via `crate::worktree_item::to_core` rather than re-matched
         // here.
-        let item = parsed.as_review_target();
+        let item = crate::worktree_item::to_core(&parsed);
         Ok(Some(rdm_core::ops::plan::infer_implemented_plan(
             store, project, &item,
         )?))

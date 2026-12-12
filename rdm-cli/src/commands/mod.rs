@@ -569,7 +569,7 @@ pub fn resolve_start_commit(
             let cwd = std::env::current_dir()?;
             let repo = rdm_git::worktree::discover_distinct_project_repo(&cwd, root)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
-            rdm_git::worktree::registered_worktree_for(&repo, item)
+            crate::worktree_item::registered_worktree_for(&repo, item)
                 .map_err(|e| anyhow::anyhow!("{e}"))?
                 .map(|w| w.path)
                 .ok_or_else(|| {

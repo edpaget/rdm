@@ -400,7 +400,7 @@ fn normalize_item_grammar(
 ///
 /// A phase always resolves to its roadmap's shared worktree — never an
 /// obsolete per-phase checkout — by routing through
-/// [`rdm_git::worktree::registered_worktree_for`], the single existing
+/// [`crate::worktree_item::registered_worktree_for`], the single existing
 /// "which registered worktree serves this item?" policy
 /// `GitWorktreeProbe::candidates`/`review_source` already share for the
 /// `reviewed` gate.
@@ -420,7 +420,7 @@ fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::Pat
     use rdm_git::worktree;
     let store = commands::make_store(root)?;
     let normalized = normalize_item_grammar(raw, &store, project)?;
-    let item = match worktree::resolve_item(&store, project, &normalized) {
+    let item = match crate::worktree_item::resolve_item(&store, project, &normalized) {
         Ok(item) => item,
         Err(e) => {
             // A malformed `roadmap`/`phase`-prefixed reference falls
@@ -461,9 +461,9 @@ fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::Pat
     // fall back to the item's own canonical string rather than panic if
     // that ever stops being true — this value is used for nothing but
     // interpolating into a "no worktree" message.
-    let key = rdm_core::worktree::review_worktree_item(&item.as_review_target())
+    let key = rdm_core::worktree::review_worktree_item(&crate::worktree_item::to_core(&item))
         .unwrap_or_else(|| item.canonical());
-    worktree::registered_worktree_for(&repo, &item)
+    crate::worktree_item::registered_worktree_for(&repo, &item)
         .map_err(|e| anyhow::anyhow!("{e}"))?
         .map(|w| w.path)
         .ok_or_else(|| {
