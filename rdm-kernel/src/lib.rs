@@ -38,7 +38,8 @@ pub mod markdown;
 pub mod session;
 /// The read-only source-repository port — resolve a revision, read what a
 /// path holds at a revision, diff a path between two revisions — plus an
-/// in-memory implementation.
+/// in-memory implementation, and its read-only history and linked-worktree
+/// extensions.
 pub mod source;
 /// Storage abstraction: the store traits, store-relative paths and an
 /// in-memory backend.
@@ -55,5 +56,7 @@ pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
 pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;
 pub use session::{SessionId, SessionPaths};
-pub use source::{ChangeSource, MemorySourceRepo, SourceEntry, SourceRepo};
+pub use source::{
+    ChangeSource, LinkedWorktree, MemorySourceRepo, SourceEntry, SourceRepo, WorktreeRepo,
+};
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};

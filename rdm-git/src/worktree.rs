@@ -926,322 +926,150 @@ pub fn discover_distinct_project_repo(cwd: &Path, plan_root: &Path) -> Result<Pa
     Ok(repo)
 }
 
-/// The production [`WorktreeProbe`](rdm_core::worktree::WorktreeProbe): reports
-/// the rdm-managed worktree of the project repo at `repo_root` that
-/// corresponds to a plan item, and whether it is clean.
+/// The git-backed [`WorktreeRepo`](rdm_kernel::source::WorktreeRepo): answers
+/// the kernel port's read-only questions about the project (code) repo rooted
+/// at `repo_root` — its rdm-managed worktrees (as [`list`] reports them) and
+/// the checkouts they hold.
 ///
-/// Worktrees are keyed per **roadmap**, shared by all of that roadmap's
-/// phases, so a phase resolves to its roadmap's worktree — never selecting the obsolete per-phase
-/// worktree, which is the shape
-/// `rdm worktree add <roadmap>/<phase>` produces. A sibling phase's
-/// uncommitted edit therefore blocks this phase's `reviewed` transition; that
-/// is deliberate (`docs/verify-gate.md` § 8), and the refusal names the dirty
-/// paths so an operator can tell instantly that the dirt was not theirs.
+/// Every answer comes from one read-only git command (or, for
+/// `canonical_path`, `std::fs::canonicalize`); the review-source policy built
+/// on these answers lives in rdm-core's `RepoWorktreeProbe`.
 #[derive(Debug, Clone)]
-pub struct GitWorktreeProbe {
+pub struct GitWorktreeRepo {
     repo_root: PathBuf,
-    selected: Option<(rdm_core::item_ref::ItemRef, rdm_core::ReviewSourceRequest)>,
 }
 
-impl GitWorktreeProbe {
-    /// Builds a probe over the project (code) repo rooted at `repo_root`.
+impl GitWorktreeRepo {
+    /// Builds the port over the project (code) repo rooted at `repo_root`.
     #[must_use]
     pub fn new(repo_root: PathBuf) -> Self {
-        Self {
-            repo_root,
-            selected: None,
-        }
+        Self { repo_root }
     }
 
-    /// Bind subsequent gate probes to the validated explicit review context.
-    #[must_use]
-    pub fn with_source(
-        mut self,
-        item: rdm_core::item_ref::ItemRef,
-        request: rdm_core::ReviewSourceRequest,
-    ) -> Self {
-        self.selected = Some((item, request));
-        self
-    }
-
-    fn candidates(item: &rdm_core::item_ref::ItemRef) -> Vec<String> {
-        rdm_core::worktree::review_worktree_item(item)
-            .into_iter()
-            .collect()
-    }
-
-    fn git_text(path: &Path, args: &[&str]) -> rdm_core::error::Result<String> {
+    /// Runs git in `path` and returns its stdout as text: a spawn failure,
+    /// a non-zero exit (its trimmed stderr) and non-UTF-8 output are each
+    /// [`rdm_kernel::error::Error::Git`].
+    fn git_text(path: &Path, args: &[&str]) -> rdm_kernel::Result<String> {
         let output =
-            run_git_at(path, args).map_err(|e| rdm_core::error::Error::Git(e.to_string()))?;
+            run_git_at(path, args).map_err(|e| rdm_kernel::error::Error::Git(e.to_string()))?;
         if !output.status.success() {
-            return Err(rdm_core::error::Error::Git(
+            return Err(rdm_kernel::error::Error::Git(
                 String::from_utf8_lossy(&output.stderr).trim().to_string(),
             ));
         }
-        String::from_utf8(output.stdout).map_err(|e| rdm_core::error::Error::Git(e.to_string()))
-    }
-
-    /// The branch the registered checkout at `path` is on.
-    ///
-    /// A checkout on no branch (detached HEAD) is refused as
-    /// [`rdm_core::error::Error::ReviewSourceDetached`], naming `path` and
-    /// the `registered` branch, rather than surfacing git's own
-    /// `ref HEAD is not a symbolic ref`.
-    fn branch_or_detached(path: &Path, registered: &str) -> rdm_core::error::Result<String> {
-        crate::current_branch_at(path)
-            .map_err(|e| rdm_core::error::Error::Git(e.to_string()))?
-            .ok_or_else(|| rdm_core::error::Error::ReviewSourceDetached {
-                path: path.display().to_string(),
-                expected: registered.to_string(),
-            })
+        String::from_utf8(output.stdout).map_err(|e| rdm_kernel::error::Error::Git(e.to_string()))
     }
 }
 
-impl rdm_core::worktree::WorktreeProbe for GitWorktreeProbe {
-    fn worktree_for(
-        &self,
-        item: &rdm_core::item_ref::ItemRef,
-    ) -> rdm_core::error::Result<Option<rdm_core::worktree::WorktreeCheck>> {
-        if let Some((selected_item, request)) = &self.selected {
-            if selected_item != item {
-                // A caller bug, not a repository failure: this probe was
-                // bound to one item and asked about another. Reported
-                // through its own variant so a caller can tell the two
-                // apart (`Error::Git` means "the repository cannot be
-                // queried").
-                return Err(rdm_core::error::Error::ReviewSourceItemMismatch {
-                    expected: selected_item.label(),
-                    found: item.label(),
-                });
-            }
-            let source = rdm_core::resolve_review_source(self, item, request)?;
-            let porcelain = crate::status_porcelain_at(Path::new(&source.path))
-                .map_err(|e| rdm_core::error::Error::Git(e.to_string()))?;
-            let mut check =
-                rdm_core::worktree::WorktreeCheck::from_porcelain(&source.path, &porcelain);
-            check.head = Some(source.head);
-            check.branch = Some(source.branch);
-            return Ok(Some(check));
-        }
-        let wanted = Self::candidates(item);
-        if wanted.is_empty() {
-            return Ok(None);
-        }
-        let entries =
-            list(&self.repo_root).map_err(|e| rdm_core::error::Error::Git(e.to_string()))?;
-        // Shared selection policy: phase reviews use the roadmap checkout.
-        for want in &wanted {
-            let Some(info) = entries.iter().find(|w| &w.item == want) else {
-                continue;
-            };
-            let porcelain = crate::status_porcelain_at(&info.path)
-                .map_err(|e| rdm_core::error::Error::Git(e.to_string()))?;
-            let mut check = rdm_core::worktree::WorktreeCheck::from_porcelain(
-                &info.path.display().to_string(),
-                &porcelain,
-            );
-            check.head = Some(
-                Self::git_text(&info.path, &["rev-parse", "--verify", "HEAD"])?
-                    .trim()
-                    .to_string(),
-            );
-            check.branch = Some(Self::branch_or_detached(&info.path, &info.branch)?);
-            if check.branch.as_deref() != Some(info.branch.as_str()) {
-                // The checkout moved off its registered branch since
-                // registration — an operator-fixable state, not an
-                // unqueryable repository.
-                return Err(rdm_core::error::Error::ReviewSourceBranchChanged {
-                    path: info.path.display().to_string(),
-                    expected: info.branch.clone(),
-                    found: check.branch.clone().unwrap_or_default(),
-                });
-            }
-            return Ok(Some(check));
-        }
-        // rdm manages no worktree for this item — a benign miss, which the
-        // gate treats as "no worktree to check" rather than as a failure.
-        Ok(None)
+impl rdm_kernel::source::WorktreeRepo for GitWorktreeRepo {
+    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<rdm_kernel::source::LinkedWorktree>> {
+        Ok(list(&self.repo_root)
+            .map_err(|e| rdm_kernel::error::Error::Git(e.to_string()))?
+            .into_iter()
+            .map(|w| rdm_kernel::source::LinkedWorktree {
+                key: w.item,
+                branch: w.branch,
+                path: w.path,
+            })
+            .collect())
     }
 
-    fn review_source(
-        &self,
-        item: &rdm_core::item_ref::ItemRef,
-        request: &rdm_core::ReviewSourceRequest,
-    ) -> rdm_core::error::Result<rdm_core::ReviewSource> {
-        let fail = |message: &str| rdm_core::error::Error::Git(format!("review source: {message}"));
-        let entries = list(&self.repo_root).map_err(|e| fail(&e.to_string()))?;
-        let wanted = rdm_core::worktree::review_worktree_item(item)
-            .ok_or_else(|| fail("unsupported item"))?;
-        let explicit = request
-            .path
-            .as_ref()
-            .map(std::fs::canonicalize)
-            .transpose()
-            .map_err(|e| fail(&e.to_string()))?;
-        let info = entries.iter().find(|entry| match &explicit {
-            Some(path) => std::fs::canonicalize(&entry.path).ok().as_ref() == Some(path),
-            None => entry.item == wanted,
-        }).ok_or_else(|| fail("no matching registered checkout in project source repository; create the intended shared roadmap or task checkout first"))?;
-        if matches!(item, rdm_core::item_ref::ItemRef::Phase { .. }) && info.item != wanted {
-            return Err(fail("phase requires its shared roadmap checkout"));
-        }
-        let path = std::fs::canonicalize(&info.path).map_err(|e| fail(&e.to_string()))?;
-        let branch = Self::branch_or_detached(&path, &info.branch)?;
-        if branch != info.branch {
-            return Err(fail("registered branch differs from observed branch"));
-        }
-        let head = Self::git_text(&path, &["rev-parse", "--verify", "HEAD^{commit}"])?
-            .trim()
-            .to_string();
-        // Merge-base with the default branch, computed on demand: both the
-        // "no started_head recorded" fallback and the "recorded started_head
-        // is no longer an ancestor of HEAD" fallback below land here.
-        let merge_base_with_default =
-            |path: &Path, head: &str| -> rdm_core::error::Result<String> {
-                let default = Self::git_text(
-                    path,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--end-of-options",
-                        &format!("{}^{{commit}}", request.default_branch),
-                    ],
-                )?
-                .trim()
-                .to_string();
-                Ok(Self::git_text(path, &["merge-base", &default, head])?
-                    .trim()
-                    .to_string())
-            };
-        // Base precedence: an explicit `--base` always wins, with no
-        // ancestry check — it was named deliberately, and refusing it would
-        // remove the one escape hatch an operator has after history
-        // changes. Otherwise prefer the item's recorded `started_head` — a
-        // phase in a shared roadmap worktree is then reviewed as its own
-        // diff, starting where its explicit `--start-commit` recorded,
-        // rather than as every earlier phase's changes too. A recorded
-        // `started_head` is rev-parsed/verified exactly like an explicit
-        // `--base`; an unreachable (e.g. garbage-collected) SHA still fails
-        // closed at that rev-parse. But a *resolvable* `started_head` that
-        // is no longer an ancestor of HEAD (the branch was rebased, or an
-        // earlier commit amended/rebased) would otherwise silently drive a
-        // wrong, unscoped `git diff started_head HEAD` — every change main
-        // picked up, plus reverse diffs of the rewritten commits — with
-        // nothing to say so. Check ancestry with `git merge-base
-        // --is-ancestor` and, on a miss, fall back to today's merge-base
-        // with the default branch rather than erroring: that merge-base
-        // diff is a strict superset of the intended range (safe, if
-        // noisier), whereas refusing would block the `reviewed` gate
-        // outright for every later review of an item that merely sits on a
-        // rebased branch — worse than the fallback it would refuse to make.
-        // `base_note` says so either way, so the caller knows the range
-        // widened. With neither `--base` nor `started_head` present, fall
-        // back to the merge-base directly and say so in `base_note`.
-        let (base, base_note) = match request.base.as_ref() {
-            Some(base) => (
-                Self::git_text(
-                    &path,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--end-of-options",
-                        &format!("{base}^{{commit}}"),
-                    ],
-                )?
+    fn status_porcelain(&self, checkout: &Path) -> rdm_kernel::Result<String> {
+        crate::status_porcelain_at(checkout)
+    }
+
+    fn current_branch(&self, checkout: &Path) -> rdm_kernel::Result<Option<String>> {
+        crate::current_branch_at(checkout)
+    }
+
+    fn head(&self, checkout: &Path) -> rdm_kernel::Result<String> {
+        Ok(
+            Self::git_text(checkout, &["rev-parse", "--verify", "HEAD"])?
                 .trim()
                 .to_string(),
-                None,
-            ),
-            None => match request.started_head.as_ref() {
-                Some(started_head) => {
-                    let resolved = Self::git_text(
-                        &path,
-                        &[
-                            "rev-parse",
-                            "--verify",
-                            "--end-of-options",
-                            &format!("{started_head}^{{commit}}"),
-                        ],
-                    )?
-                    .trim()
-                    .to_string();
-                    if crate::is_ancestor_at(&path, &resolved, &head)? {
-                        (resolved, None)
-                    } else {
-                        let merge_base = merge_base_with_default(&path, &head)?;
-                        (
-                            merge_base,
-                            Some(format!(
-                                "recorded started_head '{resolved}' is not an ancestor of HEAD \
-                                 (the branch may have been rebased, or an earlier commit \
-                                 amended/rebased); base fell back to the merge-base with '{}'",
-                                request.default_branch
-                            )),
-                        )
-                    }
-                }
-                None => {
-                    let merge_base = merge_base_with_default(&path, &head)?;
-                    (
-                        merge_base,
-                        Some(format!(
-                            "no started_head recorded for this item; base defaulted to the merge-base with '{}'",
-                            request.default_branch
-                        )),
-                    )
-                }
-            },
-        };
+        )
+    }
+
+    fn resolve_commit(&self, checkout: &Path, rev: &str) -> rdm_kernel::Result<String> {
+        Ok(Self::git_text(
+            checkout,
+            &[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{rev}^{{commit}}"),
+            ],
+        )?
+        .trim()
+        .to_string())
+    }
+
+    fn is_ancestor(
+        &self,
+        checkout: &Path,
+        ancestor: &str,
+        descendant: &str,
+    ) -> rdm_kernel::Result<bool> {
+        crate::is_ancestor_at(checkout, ancestor, descendant)
+    }
+
+    fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> rdm_kernel::Result<String> {
+        Ok(Self::git_text(checkout, &["merge-base", a, b])?
+            .trim()
+            .to_string())
+    }
+
+    fn changed_paths(
+        &self,
+        checkout: &Path,
+        base: &str,
+        head: &str,
+    ) -> rdm_kernel::Result<Vec<String>> {
         let files = Self::git_text(
-            &path,
+            checkout,
             &[
                 "diff",
                 "--no-ext-diff",
                 "--no-relative",
                 "--name-only",
                 "-z",
-                &base,
-                &head,
+                base,
+                head,
                 "--",
             ],
         )?;
-        let diff_text = Self::git_text(
-            &path,
+        Ok(files
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+
+    fn diff(&self, checkout: &Path, base: &str, head: &str) -> rdm_kernel::Result<String> {
+        Self::git_text(
+            checkout,
             &[
                 "diff",
                 "--no-ext-diff",
                 "--no-textconv",
                 "--no-relative",
-                &base,
-                &head,
+                base,
+                head,
                 "--",
             ],
-        )?;
+        )
+    }
+
+    fn common_dir(&self, checkout: &Path) -> rdm_kernel::Result<PathBuf> {
         let common = Self::git_text(
-            &path,
+            checkout,
             &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         )?;
-        let repository = std::fs::canonicalize(common.trim())
-            .map_err(|e| fail(&e.to_string()))?
-            .display()
-            .to_string();
-        Ok(rdm_core::ReviewSource {
-            item: item.label(),
-            repository,
-            path: path.display().to_string(),
-            branch,
-            base,
-            head,
-            changed_files: files
-                .split('\0')
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect(),
-            diff_text,
-            no_code: request.no_code,
-            base_note,
-            head_moved_from: None,
-        })
+        Ok(PathBuf::from(common.trim()))
+    }
+
+    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        std::fs::canonicalize(path)
     }
 }
 
@@ -1864,7 +1692,7 @@ mod tests {
         assert!(matches!(err, WorktreeError::IsPlanRepo(_)));
     }
 
-    // ---------- GitWorktreeProbe ----------
+    // ---------- RepoWorktreeProbe over GitWorktreeRepo ----------
     //
     // The production `WorktreeProbe` behind the `reviewed` transition gate's
     // precondition (c). Core's side is exercised against `MemoryWorktreeProbe`
@@ -1872,6 +1700,12 @@ mod tests {
     // shared-roadmap selection rule (an obsolete phase checkout never wins), the task branch, and the fail-closed error mapping.
 
     use rdm_core::worktree::WorktreeProbe as _;
+
+    /// The production probe as rdm composes it: rdm-core's
+    /// `RepoWorktreeProbe` asking this crate's [`GitWorktreeRepo`].
+    fn git_probe(repo_root: PathBuf) -> rdm_core::worktree::RepoWorktreeProbe<GitWorktreeRepo> {
+        rdm_core::worktree::RepoWorktreeProbe::new(GitWorktreeRepo::new(repo_root))
+    }
 
     /// `git worktree list` reports the resolved path, which on macOS differs
     /// from the tempdir path by the `/private` symlink — compare canonically.
@@ -1943,7 +1777,7 @@ mod tests {
         };
 
         // (1) A bound probe asked about a different item.
-        let bound = GitWorktreeProbe::new(repo.clone()).with_source(item_a.clone(), request);
+        let bound = git_probe(repo.clone()).with_source(item_a.clone(), request);
         let err = bound.worktree_for(&item_b).unwrap_err();
         let rdm_core::error::Error::ReviewSourceItemMismatch {
             ref expected,
@@ -1963,7 +1797,7 @@ mod tests {
 
         // (2) A registered checkout switched off its registered branch.
         run_git(&wt.path, &["switch", "-c", "some-other-branch"]);
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let err = probe.worktree_for(&item_a).unwrap_err();
         let rdm_core::error::Error::ReviewSourceBranchChanged {
             ref expected,
@@ -2011,7 +1845,7 @@ mod tests {
         }
 
         // (3) A genuine query failure is still Error::Git.
-        let broken = GitWorktreeProbe::new(repo.join("definitely-not-a-repo"));
+        let broken = git_probe(repo.join("definitely-not-a-repo"));
         assert!(
             matches!(
                 broken.worktree_for(&item_a),
@@ -2033,7 +1867,7 @@ mod tests {
         std::fs::write(wt.path.join("file with spaces.txt"), "implemented\n").unwrap();
         run_git(&wt.path, &["add", "."]);
         run_git(&wt.path, &["commit", "-m", "implementation"]);
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let item = core_phase("my-roadmap", "phase-2-open-phase");
         let request = rdm_core::ReviewSourceRequest {
             base: Some(initial.clone()),
@@ -2145,7 +1979,7 @@ mod tests {
         run_git(&wt.path, &["commit", "-m", "phase 2"]);
         let phase_2_head = crate::head_commit_info_at(&wt.path).unwrap().unwrap().sha;
 
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let second = core_phase("my-roadmap", "phase-2-open-phase");
 
         // Defaults to `started_head`: base == phase_1_head, and only phase
@@ -2255,7 +2089,7 @@ mod tests {
              rebased HEAD"
         );
 
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let second = core_phase("my-roadmap", "phase-2-open-phase");
         let via_stale_started_head = rdm_core::ReviewSourceRequest {
             started_head: Some(phase_1_head.clone()),
@@ -2296,7 +2130,7 @@ mod tests {
         let roadmap_wt = add(&repo, &roadmap_item, &roadmap_item.branch_name(), None).unwrap();
         let phase_wt = add(&repo, &phase_item, &phase_item.branch_name(), None).unwrap();
 
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let check = probe
             .worktree_for(&core_phase("my-roadmap", "phase-2-open-phase"))
             .unwrap()
@@ -2324,7 +2158,7 @@ mod tests {
 
         // Worktrees are keyed per ROADMAP and shared by sibling phases, so a
         // phase with no dedicated worktree resolves to its roadmap's.
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let check = probe
             .worktree_for(&core_phase("my-roadmap", "phase-2-open-phase"))
             .unwrap()
@@ -2350,7 +2184,7 @@ mod tests {
 
         // Worktrees are keyed per ROADMAP and shared by sibling phases, so a
         // phase with no dedicated worktree resolves to its roadmap's — the
-        // same policy `GitWorktreeProbe::worktree_for` implements, asserted
+        // same policy `RepoWorktreeProbe::worktree_for` implements, asserted
         // here directly against `registered_worktree_for`.
         let info = registered_worktree_for(
             &repo,
@@ -2376,7 +2210,7 @@ mod tests {
         }
         let (_plan, repo, _store, _parent) = prune_fixture();
         // Nothing registered at all: a benign miss, matching
-        // `GitWorktreeProbe::worktree_for`'s own miss behavior.
+        // `RepoWorktreeProbe::worktree_for`'s own miss behavior.
         assert_eq!(
             registered_worktree_for(
                 &repo,
@@ -2412,7 +2246,7 @@ mod tests {
         let wt = add(&repo, &roadmap_item, &roadmap_item.branch_name(), None).unwrap();
         std::fs::write(wt.path.join("scratch.txt"), "wip").unwrap();
 
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let check = probe
             .worktree_for(&core_phase("my-roadmap", "phase-2-open-phase"))
             .unwrap()
@@ -2436,7 +2270,7 @@ mod tests {
         };
         let wt = add(&repo, &task_item, &task_item.branch_name(), None).unwrap();
 
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         let check = probe
             .worktree_for(&rdm_core::item_ref::ItemRef::Task {
                 slug: "fix-bug".to_string(),
@@ -2457,7 +2291,7 @@ mod tests {
             return;
         }
         let (_plan, repo, _store, _parent) = prune_fixture();
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         // Nothing registered at all: a benign miss, which the gate treats as
         // "no worktree to check" rather than as a refusal.
         assert!(
@@ -2482,7 +2316,7 @@ mod tests {
             return;
         }
         let (_plan, repo, _store, _parent) = prune_fixture();
-        let probe = GitWorktreeProbe::new(repo.clone());
+        let probe = git_probe(repo.clone());
         // The gate is only ever evaluated against a phase or a task, and a
         // plan names no checkout of its own. (A change target cannot reach
         // the probe: it is not an item reference.)

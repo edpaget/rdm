@@ -400,9 +400,9 @@ fn normalize_item_grammar(
 ///
 /// A phase always resolves to its roadmap's shared worktree — never an
 /// obsolete per-phase checkout — by routing through
-/// [`crate::worktree_item::registered_worktree_for`], the single existing
-/// "which registered worktree serves this item?" policy
-/// `GitWorktreeProbe::candidates`/`review_source` already share for the
+/// [`crate::worktree_item::registered_worktree_for`], keyed by the same
+/// `rdm_core::worktree::review_worktree_item` policy
+/// `RepoWorktreeProbe::worktree_for`/`review_source` share for the
 /// `reviewed` gate.
 ///
 /// # Errors
@@ -456,7 +456,7 @@ fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::Pat
         worktree::discover_distinct_project_repo(&cwd, root).map_err(|e| anyhow::anyhow!("{e}"))?;
     // The single existing "which registered worktree serves this item?"
     // policy (`rdm_core::worktree::review_worktree_item` composed with
-    // `worktree::list`), shared with `GitWorktreeProbe`/`review_source`
+    // `worktree::list`), shared with `RepoWorktreeProbe`/`review_source`
     // rather than re-derived here. Every `ItemRef` variant yields a key, but
     // fall back to the item's own canonical string rather than panic if
     // that ever stops being true — this value is used for nothing but

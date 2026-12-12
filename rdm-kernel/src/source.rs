@@ -19,8 +19,14 @@
 //! `rdm-git`'s `GitSourceRepo` is the production implementation;
 //! [`MemorySourceRepo`] is the in-memory implementation logic is unit-tested
 //! against.
+//!
+//! Two extensions sit beside it, each as narrow and as read-only:
+//! [`ChangeSource`] answers history questions (merge base, current branch),
+//! and [`WorktreeRepo`] answers questions about the linked worktrees a
+//! repository has registered and the checkouts they hold.
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 
@@ -238,6 +244,119 @@ pub trait ChangeSource: SourceRepo {
     ///
     /// Returns an error when the repository cannot be queried at all.
     fn current_branch(&self) -> Result<Option<String>>;
+}
+
+/// One linked worktree a source repository has registered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedWorktree {
+    /// The registration key the worktree was created under — an opaque
+    /// string to the kernel, compared for equality by its consumers.
+    pub key: String,
+    /// The branch the worktree was registered on.
+    pub branch: String,
+    /// Where the worktree is checked out.
+    pub path: PathBuf,
+}
+
+/// Read-only questions about a source repository's linked worktrees and the
+/// checkouts they hold.
+///
+/// Like [`SourceRepo`], a trait of **reads only**: every method takes `&self`
+/// and returns data, and none may change the repository, a checkout, or the
+/// filesystem. Each question is asked of one `checkout` path, so the same
+/// implementation answers for any worktree it lists.
+///
+/// Every failure is reported as [`crate::error::Error::Git`] carrying the
+/// message to show — the repository could not be queried, a command failed
+/// (its stderr), or its output was not text.
+pub trait WorktreeRepo {
+    /// Every linked worktree the repository has registered under a key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the registrations cannot be
+    /// listed.
+    fn linked_worktrees(&self) -> Result<Vec<LinkedWorktree>>;
+
+    /// The raw `git status --porcelain`-format text for `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the status cannot be read.
+    fn status_porcelain(&self, checkout: &Path) -> Result<String>;
+
+    /// The branch `checkout` is on, or `None` on a detached HEAD.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the checkout cannot be
+    /// queried.
+    fn current_branch(&self, checkout: &Path) -> Result<Option<String>>;
+
+    /// The full SHA `checkout`'s HEAD points at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when HEAD does not resolve.
+    fn head(&self, checkout: &Path) -> Result<String>;
+
+    /// The full SHA of the commit `rev` names in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when `rev` does not resolve to a
+    /// commit.
+    fn resolve_commit(&self, checkout: &Path, rev: &str) -> Result<String>;
+
+    /// Whether `ancestor` is an ancestor of (or equal to) `descendant`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when ancestry cannot be decided
+    /// (an unknown SHA, for one).
+    fn is_ancestor(&self, checkout: &Path, ancestor: &str, descendant: &str) -> Result<bool>;
+
+    /// The best common ancestor of `a` and `b`, as a full SHA.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the two share no history or
+    /// cannot be queried.
+    fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> Result<String>;
+
+    /// The paths, relative to the repository root, that differ between
+    /// `base` and `head`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the diff cannot be read.
+    fn changed_paths(&self, checkout: &Path, base: &str, head: &str) -> Result<Vec<String>>;
+
+    /// The unified diff between `base` and `head`, produced by the
+    /// repository's own diff machinery (no external drivers or text
+    /// conversion).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when the diff cannot be read.
+    fn diff(&self, checkout: &Path, base: &str, head: &str) -> Result<String>;
+
+    /// The absolute common repository directory `checkout` belongs to — the
+    /// same for every worktree of one repository.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::error::Error::Git`] when it cannot be read.
+    fn common_dir(&self, checkout: &Path) -> Result<PathBuf>;
+
+    /// `path` with every symlink resolved, the form two paths are compared
+    /// in.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error when `path` does not exist or cannot be
+    /// resolved.
+    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf>;
 }
 
 /// Whether something is in a source repository, as far as a read can tell.

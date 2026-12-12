@@ -249,7 +249,7 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
 /// and the always-empty in-memory double stands in so the call sites need no
 /// second code path.
 #[cfg(feature = "git")]
-pub type GateProbe = rdm_git::worktree::GitWorktreeProbe;
+pub type GateProbe = rdm_core::worktree::RepoWorktreeProbe<rdm_git::worktree::GitWorktreeRepo>;
 /// See the `git`-enabled alias above.
 #[cfg(not(feature = "git"))]
 pub type GateProbe = rdm_core::worktree::MemoryWorktreeProbe;
@@ -281,6 +281,7 @@ pub fn build_gate_probe(enabled: bool, root: &Path) -> Option<GateProbe> {
     std::env::current_dir()
         .ok()
         .and_then(|cwd| rdm_git::worktree::discover_distinct_project_repo(&cwd, root).ok())
+        .map(rdm_git::worktree::GitWorktreeRepo::new)
         .map(GateProbe::new)
 }
 
@@ -517,7 +518,7 @@ pub fn resolve_source_args(
         started_head,
         report_moved_head,
     };
-    let probe = GateProbe::new(repo);
+    let probe = GateProbe::new(rdm_git::worktree::GitWorktreeRepo::new(repo));
     let identity = rdm_core::resolve_review_source(&probe, item, &request)?;
     Ok((probe.with_source(item.clone(), request), identity))
 }

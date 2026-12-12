@@ -12,19 +12,27 @@
 //! uncommitted changes. There is no write method, and there never should be —
 //! the invariant that evaluating a gate never mutates the source repository is
 //! enforced by this port's shape, not by discipline at each call site.
-//! `rdm-git`'s `GitWorktreeProbe` is the production implementation;
-//! [`MemoryWorktreeProbe`] is the in-memory double [`crate::ops::gate`] is
-//! unit-tested against.
+//! [`RepoWorktreeProbe`] is the production implementation: it holds the
+//! review-source policy and asks every git question through the kernel's
+//! read-only [`WorktreeRepo`] port, which `rdm-git`'s `GitWorktreeRepo`
+//! implements. [`MemoryWorktreeProbe`] is the in-memory double
+//! [`crate::ops::gate`] is unit-tested against.
 //!
 //! [`parse_porcelain`] is the pure `git status --porcelain` reader both
 //! implementations share, and core owns its semantics outright: it is
 //! deliberately **fail-closed**, so output it cannot parse reads as
 //! *unobservable* rather than as clean.
+//!
+//! The module also holds the plan-item policy `rdm worktree` applies:
+//! [`resolve_worktree_item`] validates the item a worktree is keyed to, and
+//! [`item_is_done`] decides which worktrees `prune` may remove.
 
 use std::collections::HashMap;
+use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::item_ref::ItemRef;
+use crate::source::WorktreeRepo;
 use crate::store::Store;
 
 /// How many uncommitted paths a refusal names before it truncates.
@@ -443,6 +451,234 @@ pub trait WorktreeProbe {
         Err(crate::error::Error::Git(
             "review source inspection unavailable".to_string(),
         ))
+    }
+}
+
+/// The production [`WorktreeProbe`]: reports the registered worktree of a
+/// source repository that corresponds to a plan item, and whether it is
+/// clean, asking every repository question through a [`WorktreeRepo`].
+///
+/// Worktrees are keyed per **roadmap**, shared by all of that roadmap's
+/// phases, so a phase resolves to its roadmap's worktree — never selecting
+/// the obsolete per-phase worktree, which is the shape
+/// `rdm worktree add <roadmap>/<phase>` produces. A sibling phase's
+/// uncommitted edit therefore blocks this phase's `reviewed` transition; that
+/// is deliberate (`docs/verify-gate.md` § 8), and the refusal names the dirty
+/// paths so an operator can tell instantly that the dirt was not theirs.
+#[derive(Debug, Clone)]
+pub struct RepoWorktreeProbe<R> {
+    repo: R,
+    selected: Option<(ItemRef, ReviewSourceRequest)>,
+}
+
+impl<R> RepoWorktreeProbe<R> {
+    /// Builds a probe over the source repository `repo` answers for.
+    #[must_use]
+    pub fn new(repo: R) -> Self {
+        Self {
+            repo,
+            selected: None,
+        }
+    }
+
+    /// Bind subsequent gate probes to the validated explicit review context.
+    #[must_use]
+    pub fn with_source(mut self, item: ItemRef, request: ReviewSourceRequest) -> Self {
+        self.selected = Some((item, request));
+        self
+    }
+}
+
+impl<R: WorktreeRepo> RepoWorktreeProbe<R> {
+    /// The branch the registered checkout at `path` is on.
+    ///
+    /// A checkout on no branch (detached HEAD) is refused as
+    /// [`Error::ReviewSourceDetached`], naming `path` and the `registered`
+    /// branch, rather than surfacing git's own `ref HEAD is not a symbolic
+    /// ref`.
+    fn branch_or_detached(&self, path: &Path, registered: &str) -> Result<String> {
+        self.repo
+            .current_branch(path)
+            .map_err(|e| Error::Git(e.to_string()))?
+            .ok_or_else(|| Error::ReviewSourceDetached {
+                path: path.display().to_string(),
+                expected: registered.to_string(),
+            })
+    }
+}
+
+impl<R: WorktreeRepo> WorktreeProbe for RepoWorktreeProbe<R> {
+    fn worktree_for(&self, item: &ItemRef) -> Result<Option<WorktreeCheck>> {
+        if let Some((selected_item, request)) = &self.selected {
+            if selected_item != item {
+                // A caller bug, not a repository failure: this probe was
+                // bound to one item and asked about another. Reported
+                // through its own variant so a caller can tell the two
+                // apart (`Error::Git` means "the repository cannot be
+                // queried").
+                return Err(Error::ReviewSourceItemMismatch {
+                    expected: selected_item.label(),
+                    found: item.label(),
+                });
+            }
+            let source = resolve_review_source(self, item, request)?;
+            let porcelain = self
+                .repo
+                .status_porcelain(Path::new(&source.path))
+                .map_err(|e| Error::Git(e.to_string()))?;
+            let mut check = WorktreeCheck::from_porcelain(&source.path, &porcelain);
+            check.head = Some(source.head);
+            check.branch = Some(source.branch);
+            return Ok(Some(check));
+        }
+        let wanted: Vec<String> = review_worktree_item(item).into_iter().collect();
+        if wanted.is_empty() {
+            return Ok(None);
+        }
+        let entries = self.repo.linked_worktrees()?;
+        // Shared selection policy: phase reviews use the roadmap checkout.
+        for want in &wanted {
+            let Some(info) = entries.iter().find(|w| &w.key == want) else {
+                continue;
+            };
+            let porcelain = self
+                .repo
+                .status_porcelain(&info.path)
+                .map_err(|e| Error::Git(e.to_string()))?;
+            let mut check =
+                WorktreeCheck::from_porcelain(&info.path.display().to_string(), &porcelain);
+            check.head = Some(self.repo.head(&info.path)?);
+            check.branch = Some(self.branch_or_detached(&info.path, &info.branch)?);
+            if check.branch.as_deref() != Some(info.branch.as_str()) {
+                // The checkout moved off its registered branch since
+                // registration — an operator-fixable state, not an
+                // unqueryable repository.
+                return Err(Error::ReviewSourceBranchChanged {
+                    path: info.path.display().to_string(),
+                    expected: info.branch.clone(),
+                    found: check.branch.clone().unwrap_or_default(),
+                });
+            }
+            return Ok(Some(check));
+        }
+        // rdm manages no worktree for this item — a benign miss, which the
+        // gate treats as "no worktree to check" rather than as a failure.
+        Ok(None)
+    }
+
+    fn review_source(&self, item: &ItemRef, request: &ReviewSourceRequest) -> Result<ReviewSource> {
+        let fail = |message: &str| Error::Git(format!("review source: {message}"));
+        let entries = self.repo.linked_worktrees().map_err(|e| match e {
+            rdm_kernel::Error::Git(message) => fail(&message),
+            other => fail(&other.to_string()),
+        })?;
+        let wanted = review_worktree_item(item).ok_or_else(|| fail("unsupported item"))?;
+        let explicit = request
+            .path
+            .as_ref()
+            .map(|path| self.repo.canonical_path(Path::new(path)))
+            .transpose()
+            .map_err(|e| fail(&e.to_string()))?;
+        let info = entries.iter().find(|entry| match &explicit {
+            Some(path) => self.repo.canonical_path(&entry.path).ok().as_ref() == Some(path),
+            None => entry.key == wanted,
+        }).ok_or_else(|| fail("no matching registered checkout in project source repository; create the intended shared roadmap or task checkout first"))?;
+        if matches!(item, ItemRef::Phase { .. }) && info.key != wanted {
+            return Err(fail("phase requires its shared roadmap checkout"));
+        }
+        let path = self
+            .repo
+            .canonical_path(&info.path)
+            .map_err(|e| fail(&e.to_string()))?;
+        let branch = self.branch_or_detached(&path, &info.branch)?;
+        if branch != info.branch {
+            return Err(fail("registered branch differs from observed branch"));
+        }
+        let head = self.repo.resolve_commit(&path, "HEAD")?;
+        // Merge-base with the default branch, computed on demand: both the
+        // "no started_head recorded" fallback and the "recorded started_head
+        // is no longer an ancestor of HEAD" fallback below land here.
+        let merge_base_with_default = |head: &str| -> Result<String> {
+            let default = self.repo.resolve_commit(&path, &request.default_branch)?;
+            Ok(self.repo.merge_base(&path, &default, head)?)
+        };
+        // Base precedence: an explicit `--base` always wins, with no
+        // ancestry check — it was named deliberately, and refusing it would
+        // remove the one escape hatch an operator has after history
+        // changes. Otherwise prefer the item's recorded `started_head` — a
+        // phase in a shared roadmap worktree is then reviewed as its own
+        // diff, starting where its explicit `--start-commit` recorded,
+        // rather than as every earlier phase's changes too. A recorded
+        // `started_head` is resolved/verified exactly like an explicit
+        // `--base`; an unreachable (e.g. garbage-collected) SHA still fails
+        // closed at that resolution. But a *resolvable* `started_head` that
+        // is no longer an ancestor of HEAD (the branch was rebased, or an
+        // earlier commit amended/rebased) would otherwise silently drive a
+        // wrong, unscoped diff from `started_head` to HEAD — every change
+        // main picked up, plus reverse diffs of the rewritten commits — with
+        // nothing to say so. Check ancestry and, on a miss, fall back to the
+        // merge-base with the default branch rather than erroring: that
+        // merge-base diff is a strict superset of the intended range (safe,
+        // if noisier), whereas refusing would block the `reviewed` gate
+        // outright for every later review of an item that merely sits on a
+        // rebased branch — worse than the fallback it would refuse to make.
+        // `base_note` says so either way, so the caller knows the range
+        // widened. With neither `--base` nor `started_head` present, fall
+        // back to the merge-base directly and say so in `base_note`.
+        let (base, base_note) = match request.base.as_ref() {
+            Some(base) => (self.repo.resolve_commit(&path, base)?, None),
+            None => match request.started_head.as_ref() {
+                Some(started_head) => {
+                    let resolved = self.repo.resolve_commit(&path, started_head)?;
+                    if self.repo.is_ancestor(&path, &resolved, &head)? {
+                        (resolved, None)
+                    } else {
+                        let merge_base = merge_base_with_default(&head)?;
+                        (
+                            merge_base,
+                            Some(format!(
+                                "recorded started_head '{resolved}' is not an ancestor of HEAD \
+                                 (the branch may have been rebased, or an earlier commit \
+                                 amended/rebased); base fell back to the merge-base with '{}'",
+                                request.default_branch
+                            )),
+                        )
+                    }
+                }
+                None => {
+                    let merge_base = merge_base_with_default(&head)?;
+                    (
+                        merge_base,
+                        Some(format!(
+                            "no started_head recorded for this item; base defaulted to the merge-base with '{}'",
+                            request.default_branch
+                        )),
+                    )
+                }
+            },
+        };
+        let changed_files = self.repo.changed_paths(&path, &base, &head)?;
+        let diff_text = self.repo.diff(&path, &base, &head)?;
+        let common = self.repo.common_dir(&path)?;
+        let repository = self
+            .repo
+            .canonical_path(&common)
+            .map_err(|e| fail(&e.to_string()))?
+            .display()
+            .to_string();
+        Ok(ReviewSource {
+            item: item.label(),
+            repository,
+            path: path.display().to_string(),
+            branch,
+            base,
+            head,
+            changed_files,
+            diff_text,
+            no_code: request.no_code,
+            base_note,
+            head_moved_from: None,
+        })
     }
 }
 
