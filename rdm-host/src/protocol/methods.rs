@@ -2,8 +2,9 @@
 //!
 //! Host to extension: [`InitializeParams`] answered by
 //! [`InitializeResult`], [`OpCallParams`] answered by the operation's
-//! output value, and [`EventParams`] answered by a
-//! [`Verdict`](crate::event::Verdict).
+//! output value, [`EventParams`] answered by a
+//! [`Verdict`](crate::event::Verdict), and [`OpRenderParams`] answered by
+//! [`OpRenderResult`].
 //!
 //! Extension to host: one params struct per `host/*` method, named after
 //! it; the result of each is documented on its params. A method that takes
@@ -20,7 +21,7 @@ use serde_json::Value;
 
 use crate::context::CallContext;
 use crate::event::Event;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, RenderFormat};
 use crate::workspace::{RepoFacet, RepoRole};
 
 /// `initialize`: the host API version the host implements, so the child
@@ -60,6 +61,29 @@ pub struct EventParams {
     pub event: Event,
     /// How long the child has to answer, in milliseconds.
     pub deadline_ms: u64,
+}
+
+/// `op/render`: render operation `op`'s `output` in `format`, one its spec
+/// declares in [`renders`](crate::manifest::OperationSpec::renders). Sent
+/// only after the operation succeeded; the child may make no `host/*`
+/// request while it answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpRenderParams {
+    /// The operation.
+    pub op: String,
+    /// The format.
+    pub format: RenderFormat,
+    /// The operation's output.
+    pub output: Value,
+    /// How long the child has to answer, in milliseconds.
+    pub deadline_ms: u64,
+}
+
+/// The result of `op/render`: the rendered text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpRenderResult {
+    /// The text, printed as given.
+    pub text: String,
 }
 
 /// A method with no params: `{}`.

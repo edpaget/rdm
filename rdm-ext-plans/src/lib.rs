@@ -76,6 +76,7 @@ fn operations() -> Vec<OperationSpec> {
             output: plan_schema(),
             mutates: true,
             hints: rdm_extkit::hints(&["slug"], Some("body")),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "plan.show".to_string(),
@@ -93,6 +94,7 @@ fn operations() -> Vec<OperationSpec> {
             output: plan_schema(),
             mutates: false,
             hints: slug_hints.clone(),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "plan.list".to_string(),
@@ -108,6 +110,7 @@ fn operations() -> Vec<OperationSpec> {
             output: array_of(object_with(&["slug", "title", "status", "implements"])),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "plan.update".to_string(),
@@ -125,6 +128,7 @@ fn operations() -> Vec<OperationSpec> {
             output: plan_schema(),
             mutates: true,
             hints: slug_hints.clone(),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "plan.delete".to_string(),
@@ -140,6 +144,7 @@ fn operations() -> Vec<OperationSpec> {
             output: object_with(&["deleted"]),
             mutates: true,
             hints: slug_hints,
+            renders: Vec::new(),
         },
     ]
 }

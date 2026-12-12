@@ -156,6 +156,7 @@ fn operations() -> Vec<OperationSpec> {
             output: project_schema(),
             mutates: true,
             hints: positional(&["name"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "project.show".to_string(),
@@ -164,6 +165,7 @@ fn operations() -> Vec<OperationSpec> {
             output: project_schema(),
             mutates: false,
             hints: positional(&["name"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "project.update".to_string(),
@@ -180,6 +182,7 @@ fn operations() -> Vec<OperationSpec> {
             output: project_schema(),
             mutates: true,
             hints: positional(&["name"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "project.list".to_string(),
@@ -188,6 +191,7 @@ fn operations() -> Vec<OperationSpec> {
             output: strings(),
             mutates: false,
             hints: positional(&[]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "config.get".to_string(),
@@ -199,6 +203,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             mutates: false,
             hints: positional(&["key"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "config.list".to_string(),
@@ -216,6 +221,7 @@ fn operations() -> Vec<OperationSpec> {
             })),
             mutates: false,
             hints: positional(&[]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "config.set".to_string(),
@@ -232,6 +238,7 @@ fn operations() -> Vec<OperationSpec> {
             output: config_value_schema(),
             mutates: true,
             hints: positional(&["key", "value"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "model.resolve".to_string(),
@@ -240,6 +247,7 @@ fn operations() -> Vec<OperationSpec> {
             output: resolved_model_schema(),
             mutates: false,
             hints: positional(&["step"]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "model.show".to_string(),
@@ -248,6 +256,7 @@ fn operations() -> Vec<OperationSpec> {
             output: model_policy_schema(),
             mutates: false,
             hints: positional(&[]),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "verify.resolve".to_string(),
@@ -263,6 +272,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "describe.show".to_string(),
@@ -271,6 +281,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": ["array", "object"] }),
             mutates: false,
             hints: positional(&["entity"]),
+            renders: Vec::new(),
         },
     ]
 }

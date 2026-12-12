@@ -16,7 +16,7 @@ use crate::schema::{Schema, SchemaError};
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.0";
+pub const API_VERSION: &str = "0.1.1";
 
 /// The host API version as a [`Version`].
 ///
@@ -70,6 +70,51 @@ pub struct OperationSpec {
     /// Advisory hints for adapters rendering it.
     #[serde(default)]
     pub hints: AdapterHints,
+    /// The output formats the extension renders this operation's output in
+    /// itself, through [`Extension::render`](crate::extension::Extension::render).
+    /// An adapter asks for these and renders any other format generically.
+    ///
+    /// Unlike [`hints`](Self::hints), this is a promise the host acts on: it
+    /// sends a render request only for a format listed here. An extension
+    /// that lists any should require host API `^0.1.1`, the first that
+    /// knows it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub renders: Vec<RenderFormat>,
+}
+
+/// An output format other than JSON, which an extension may render an
+/// operation's output in itself ([`OperationSpec::renders`]).
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::RenderFormat;
+///
+/// assert_eq!(RenderFormat::Markdown.to_string(), "markdown");
+/// assert_eq!(
+///     serde_json::from_str::<RenderFormat>("\"human\"").unwrap(),
+///     RenderFormat::Human
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RenderFormat {
+    /// Text for a person at a terminal.
+    Human,
+    /// A table.
+    Table,
+    /// Markdown.
+    Markdown,
+}
+
+impl fmt::Display for RenderFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            RenderFormat::Human => "human",
+            RenderFormat::Table => "table",
+            RenderFormat::Markdown => "markdown",
+        })
+    }
 }
 
 /// Advisory hints for an adapter rendering an operation, each naming a

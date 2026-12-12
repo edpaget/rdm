@@ -59,6 +59,7 @@ fn operations() -> Vec<OperationSpec> {
             output: object_with(&["dangling", "diagnostics"]),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "link.list".to_string(),
@@ -70,6 +71,7 @@ fn operations() -> Vec<OperationSpec> {
             output: array_of(object_with(&["uri"])),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "link.resolve".to_string(),
@@ -81,6 +83,7 @@ fn operations() -> Vec<OperationSpec> {
             output: object_with(&["kind"]),
             mutates: false,
             hints: rdm_extkit::hints(&["uri"], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "link.backlinks".to_string(),
@@ -93,6 +96,7 @@ fn operations() -> Vec<OperationSpec> {
             output: array_of(json!({ "type": "object" })),
             mutates: false,
             hints: rdm_extkit::hints(&["reference"], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "migrate.links".to_string(),
@@ -101,6 +105,7 @@ fn operations() -> Vec<OperationSpec> {
             output: object_with(&["dry_run"]),
             mutates: true,
             hints: rdm_host::AdapterHints::default(),
+            renders: Vec::new(),
         },
     ]
 }

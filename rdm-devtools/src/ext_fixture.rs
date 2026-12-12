@@ -29,7 +29,15 @@
 //!   `<n>.bad-output` returns output its schema does not allow;
 //! - `<n>.events` returns every event it has received, and
 //!   `<n>.event-calls` the outcome of every operation its event handler
-//!   called (the scenario's `event_calls`).
+//!   called (the scenario's `event_calls`);
+//! - `<n>.note {id, text}` returns `{id, text}` (`text` at least one
+//!   character; hints: `id` positional, `text` the body), and renders it
+//!   itself as `human` (`Note <id>: <text>`) and `markdown`
+//!   (`### Note <id>`, a blank line, then the text) — or fails to, with
+//!   `<n>.render-failed`, when the scenario's `fail_render` says so.
+//!
+//! It requires host API `^0.1.1`, the first that asks an extension to
+//! render.
 //!
 //! Its event handler records the event, refuses a widget whose title is
 //! `forbidden` (read with [`Host::get`] under
@@ -48,7 +56,8 @@ use rdm_host::protocol::wire::{
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterHints, EdgeQuery, ErrorClass, Event, EventName, Extension, ExtensionError, Host,
-    Manifest, OperationSpec, Reason, RepoFacet, RepoRole, Subscription, Verdict,
+    Manifest, OperationSpec, Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole,
+    Subscription, Verdict,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -88,6 +97,9 @@ pub struct Scenario {
     /// outcome kept for `<n>.event-calls`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub event_calls: Vec<NestedCall>,
+    /// Whether it fails every render it is asked for.
+    #[serde(default)]
+    pub fail_render: bool,
     /// How the binary breaks the protocol, or asks the host for what it
     /// must refuse; it serves the protocol properly when absent. The
     /// built-in ignores it.
@@ -97,8 +109,8 @@ pub struct Scenario {
 
 /// What the fixture binary does instead of answering a request. Every mode
 /// but [`InitializeRequest`](Misbehave::InitializeRequest) answers
-/// `initialize` properly and acts on each later request (`op/call` or
-/// `event`); that one acts on `initialize`.
+/// `initialize` properly and acts on each later request (`op/call`,
+/// `event` or `op/render`); that one acts on `initialize`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Misbehave {
@@ -179,6 +191,7 @@ impl ScenarioExtension {
             output,
             mutates,
             hints: AdapterHints::default(),
+            renders: Vec::new(),
         }
     }
 
@@ -537,7 +550,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1").expect("a valid range"),
+            api: VersionReq::parse("^0.1.1").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op(
@@ -566,6 +579,34 @@ impl Extension for ScenarioExtension {
                     object(&[]),
                     json!({ "type": "array" }),
                 ),
+                OperationSpec {
+                    hints: AdapterHints {
+                        positional: vec!["id".to_string()],
+                        body: Some("text".to_string()),
+                        ..AdapterHints::default()
+                    },
+                    renders: vec![RenderFormat::Human, RenderFormat::Markdown],
+                    ..self.op(
+                        "note",
+                        false,
+                        json!({
+                            "type": "object",
+                            "required": ["id", "text"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "text": { "type": "string", "minLength": 1 }
+                            }
+                        }),
+                        json!({
+                            "type": "object",
+                            "required": ["id", "text"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "text": { "type": "string" }
+                            }
+                        }),
+                    )
+                },
             ],
             subscriptions: self.scenario.subscriptions.clone(),
         })
@@ -626,12 +667,34 @@ impl Extension for ScenarioExtension {
                 ErrorClass::Conflict,
             )),
             "bad-output" => Ok(json!("not an object")),
+            "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
             "events" => Ok(serde_json::to_value(&self.events).unwrap_or_default()),
             "event-calls" => Ok(Value::Array(self.event_calls.clone())),
             other => Err(self.error(
                 "unknown-operation",
                 format!("the fixture has no operation `{other}`"),
                 ErrorClass::NotFound,
+            )),
+        }
+    }
+
+    fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
+        if self.scenario.fail_render {
+            return Err(self.error(
+                "render-failed",
+                "the fixture fails to render on purpose",
+                ErrorClass::Internal,
+            ));
+        }
+        let id = request.output["id"].as_str().unwrap_or_default();
+        let text = request.output["text"].as_str().unwrap_or_default();
+        match request.format {
+            RenderFormat::Human => Ok(format!("Note {id}: {text}\n")),
+            RenderFormat::Markdown => Ok(format!("### Note {id}\n\n{text}\n")),
+            RenderFormat::Table => Err(self.error(
+                "render-failed",
+                "the fixture does not render tables",
+                ErrorClass::Internal,
             )),
         }
     }

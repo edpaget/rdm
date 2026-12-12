@@ -103,6 +103,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "array", "items": doc_schema() }),
             mutates: false,
             hints: project_hints(),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "doc.get".to_string(),
@@ -127,6 +128,7 @@ fn operations() -> Vec<OperationSpec> {
                 positional: vec!["kind".to_string(), "id".to_string()],
                 ..project_hints()
             },
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "edge.list".to_string(),
@@ -161,6 +163,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             mutates: false,
             hints: project_hints(),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "doc.tags".to_string(),
@@ -188,6 +191,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             mutates: false,
             hints: project_hints(),
+            renders: Vec::new(),
         },
     ]
 }

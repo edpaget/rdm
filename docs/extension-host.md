@@ -34,7 +34,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.0`.
+  `rdm_host::API_VERSION`, `0.1.1` (`0.1.1` added an operation's
+  `renders`; `^0.1` still matches it).
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
   each for the documents of some kinds; see [Events](#events).
@@ -120,6 +121,20 @@ renders it, with whatever it knows about how to satisfy one.
   order; `env`, a property's default taken from an environment variable;
   `body`, the property that is the document body. Each must name a
   top-level property of the input schema. Nothing consumes them yet.
+- **`renders`** lists the output formats — `human`, `table`, `markdown` —
+  the extension renders this operation's output in itself (empty, and left
+  out of the JSON, by default). Unlike a hint it is a promise the host acts
+  on: `ExtensionHost::render(op, format, &output)` asks the extension, through
+  `Extension::render(&RenderRequest { op, format, output, deadline })`, only
+  for a declared format, and returns `None` for any other, so the adapter
+  renders that itself. It is asked after the operation succeeded, with its
+  output, and hands the extension no `Host`: rendering reads and writes
+  nothing. The default `Extension::render` fails with
+  `host.render-not-handled`. A render's deadline is the call deadline, and a
+  transport fault while rendering makes the extension unavailable, as a
+  faulted call does; the extension's own failure is `Error::Extension`. An
+  executable extension renders through the protocol's `op/render`; one that
+  declares `renders` should require host API `^0.1.1`.
 
 ### The JSON Schema subset
 

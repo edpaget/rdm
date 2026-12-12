@@ -155,6 +155,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "array", "items": summary_schema() }),
             mutates: false,
             hints: hints(false, false),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.show".to_string(),
@@ -173,6 +174,7 @@ fn operations() -> Vec<OperationSpec> {
             output: task_schema(),
             mutates: false,
             hints: hints(true, false),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.history".to_string(),
@@ -189,6 +191,7 @@ fn operations() -> Vec<OperationSpec> {
             output: history_schema(),
             mutates: false,
             hints: hints(true, false),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.create".to_string(),
@@ -209,6 +212,7 @@ fn operations() -> Vec<OperationSpec> {
             output: task_schema(),
             mutates: true,
             hints: hints(true, true),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.merge".to_string(),
@@ -226,6 +230,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "object", "required": ["survivor", "closed"] }),
             mutates: true,
             hints: rdm_extkit::hints(&["survivor"], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.promote".to_string(),
@@ -245,6 +250,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "object" }),
             mutates: true,
             hints: rdm_extkit::hints(&["task_slug"], Some("body")),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "task.update".to_string(),
@@ -279,6 +285,7 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "object", "required": ["task", "warnings"] }),
             mutates: true,
             hints: hints(true, false),
+            renders: Vec::new(),
         },
     ]
 }

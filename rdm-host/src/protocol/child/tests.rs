@@ -22,6 +22,7 @@ impl Extension for Probe {
             output: json!({}),
             mutates: false,
             hints: AdapterHints::default(),
+            renders: Vec::new(),
         };
         Ok(Manifest {
             name: "probe".to_string(),

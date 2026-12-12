@@ -75,6 +75,7 @@ fn operations() -> Vec<OperationSpec> {
                 positional: vec!["query".to_string()],
                 ..rdm_host::AdapterHints::default()
             },
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "backlog.report".to_string(),
@@ -100,6 +101,7 @@ fn operations() -> Vec<OperationSpec> {
             ]),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
         OperationSpec {
             name: "tag.list".to_string(),
@@ -109,6 +111,7 @@ fn operations() -> Vec<OperationSpec> {
             output: array_of(object_with(&["tag", "count", "roadmaps", "tasks"])),
             mutates: false,
             hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
         },
     ]
 }

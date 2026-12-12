@@ -11,11 +11,18 @@ mod support;
 
 use std::path::Path;
 
-use rdm_devtools::ext_fixture::{Scenario, ScenarioExtension};
-use rdm_host::{EventDetail, EventName, Extension};
+use rdm_devtools::ext_fixture::{Misbehave, Scenario, ScenarioExtension};
+use rdm_host::{
+    Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionError, ExtensionHost,
+    ManifestCache, Ports, RenderFormat,
+};
+use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
 
-use support::ext::{Step, call, err_code, none, same, scenario, widgets};
+use support::ext::{
+    CountingStore, Step, call, context, err_code, fixture_copy, kinds, none, same, scenario, store,
+    widgets,
+};
 
 #[test]
 fn echo_and_input_refused_before_running() {
@@ -305,4 +312,156 @@ fn a_failing_post_write_is_reported_and_undoes_nothing() {
     let reports = outcomes[0]["reports"].as_array().unwrap();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0]["failure"]["code"], "fx.post-write-failed");
+}
+
+/// The fixture `scenario` registered as a built-in and as an executable
+/// copy under `dir`, each alone on its own host, both registered.
+fn both_transports<'k>(
+    kinds: &'k KindRegistry,
+    dir: &Path,
+    scenario: &Scenario,
+) -> (ExtensionHost<'k>, ExtensionHost<'k>) {
+    let exe = fixture_copy(dir, &scenario.name, scenario);
+    let builtin = ExtensionHost::builder(kinds)
+        .extension(Box::new(ScenarioExtension::new(scenario.clone())))
+        .build();
+    let executable = ExtensionHost::builder(kinds)
+        .extension(Box::new(
+            ExecutableExtension::new(&exe).with_cache(ManifestCache::new(dir.join("cache"))),
+        ))
+        .build();
+    assert!(builtin.refusals().is_empty(), "{:?}", builtin.refusals());
+    assert!(
+        executable.refusals().is_empty(),
+        "{:?}",
+        executable.refusals()
+    );
+    (builtin, executable)
+}
+
+/// `fx.note`'s output for `{id, text}`, then each format rendered, as
+/// `{ok}` (the text, or `null` when the format is not declared) or `{err}`.
+fn note_rendered(host: &mut ExtensionHost<'_>) -> Vec<Value> {
+    let mut store = CountingStore::new(store());
+    let output = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.note",
+            json!({ "id": "n1", "text": "hi" }),
+        )
+        .unwrap()
+        .output;
+    let mut rendered = vec![output.clone()];
+    for format in [
+        RenderFormat::Human,
+        RenderFormat::Markdown,
+        RenderFormat::Table,
+    ] {
+        rendered.push(match host.render("fx.note", format, &output) {
+            Ok(text) => json!({ "ok": text }),
+            Err(err) => json!({ "err": ExtensionError::from(&err) }),
+        });
+    }
+    rendered
+}
+
+#[test]
+fn an_operation_renders_alike_on_both_transports() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let (mut builtin, mut executable) = both_transports(&kinds, dir.path(), &scenario("fx", &log));
+    let expected = note_rendered(&mut builtin);
+    assert_eq!(note_rendered(&mut executable), expected);
+    assert_eq!(
+        expected,
+        [
+            json!({ "id": "n1", "text": "hi" }),
+            json!({ "ok": "Note n1: hi\n" }),
+            json!({ "ok": "### Note n1\n\nhi\n" }),
+            json!({ "ok": null }),
+        ]
+    );
+}
+
+#[test]
+fn a_failed_rendering_is_the_same_extension_error_on_both_transports() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let (mut builtin, mut executable) = both_transports(
+        &kinds,
+        dir.path(),
+        &Scenario {
+            fail_render: true,
+            ..scenario("fx", &log)
+        },
+    );
+    let expected = note_rendered(&mut builtin);
+    assert_eq!(note_rendered(&mut executable), expected);
+    assert_eq!(
+        expected[1]["err"],
+        json!({
+            "code": "fx.render-failed",
+            "message": "the fixture fails to render on purpose",
+            "class": "internal"
+        })
+    );
+    // An extension's own failure leaves it available.
+    let mut store = CountingStore::new(store());
+    executable
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.echo",
+            json!({ "text": "hi" }),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_host_request_while_rendering_crashes_the_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    let exe = fixture_copy(
+        dir.path(),
+        "fx",
+        &Scenario {
+            misbehave: Some(Misbehave::UnknownHostMethod),
+            ..scenario("fx", &log)
+        },
+    );
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let err = host
+        .render(
+            "fx.note",
+            RenderFormat::Human,
+            &json!({ "id": "n1", "text": "hi" }),
+        )
+        .unwrap_err();
+    let Error::ExtensionCrashed {
+        extension,
+        op,
+        message,
+    } = &err
+    else {
+        panic!("expected ExtensionCrashed, got {err:?}");
+    };
+    assert_eq!((extension.as_str(), op.as_str()), ("fx", "fx.note"));
+    assert!(message.contains("op/render"), "{message}");
+    let mut store = CountingStore::new(store());
+    let err = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.echo",
+            json!({ "text": "hi" }),
+        )
+        .unwrap_err();
+    assert!(
+        matches!(&err, Error::ExtensionUnavailable { extension, .. } if extension == "fx"),
+        "{err:?}"
+    );
 }

@@ -282,6 +282,7 @@ fn an_invalid_hint_is_reported() {
                 positional: vec!["name".to_string()],
                 ..AdapterHints::default()
             },
+            renders: Vec::new(),
         },
         |_, _| Ok(json!(null)),
     );

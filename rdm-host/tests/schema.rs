@@ -215,6 +215,7 @@ fn registration_refuses_an_operation_whose_schema_is_outside_the_subset() {
             output: json!({}),
             mutates: false,
             hints: AdapterHints::default(),
+            renders: Vec::new(),
         },
         |_, _| Ok(json!(null)),
     );

@@ -2,6 +2,7 @@
 //! [`ExtensionError`] it fails with, and the [`Fault`] a transport reports.
 
 use std::fmt;
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,7 +10,24 @@ use serde_json::Value;
 use crate::error::Error;
 use crate::event::{Event, Verdict};
 use crate::host_api::Host;
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, RenderFormat};
+
+/// A request to render an operation's output in one of the formats its
+/// spec declares ([`OperationSpec::renders`](crate::manifest::OperationSpec::renders)):
+/// what [`Extension::render`] is handed.
+#[derive(Debug, Clone, Copy)]
+pub struct RenderRequest<'a> {
+    /// The operation whose output it is.
+    pub op: &'a str,
+    /// The format to render it in.
+    pub format: RenderFormat,
+    /// The operation's output, as the successful call returned it.
+    pub output: &'a Value,
+    /// When the answer is due: the host's call deadline from the moment it
+    /// asked. Enforced for an executable extension, advisory for a
+    /// built-in, as for a call.
+    pub deadline: Instant,
+}
 
 /// A unit that contributes operations.
 ///
@@ -82,9 +100,36 @@ pub trait Extension: Send {
         ))
     }
 
-    /// The transport fault the last [`call`](Self::call) or
-    /// [`event`](Self::event) ended in, if any, taken so it is reported
-    /// once.
+    /// Renders an operation's output as text in a format its spec
+    /// declares in [`renders`](crate::manifest::OperationSpec::renders).
+    ///
+    /// The host asks only after the operation has succeeded, and only for
+    /// a declared format. Rendering is pure: it is handed no [`Host`], so
+    /// it reads nothing and writes nothing beyond `request.output`.
+    ///
+    /// The default renders nothing: it fails with
+    /// `host.render-not-handled`, so an extension that declares `renders`
+    /// without implementing this fails every render it is asked for.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExtensionError`] when it cannot render the output; an adapter
+    /// then falls back to a rendering of its own.
+    fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
+        Err(ExtensionError::new(
+            "host.render-not-handled",
+            format!(
+                "the extension declares that it renders `{}` as {} but does not render \
+                 output — implement `Extension::render`",
+                request.op, request.format
+            ),
+            ErrorClass::Internal,
+        ))
+    }
+
+    /// The transport fault the last [`call`](Self::call),
+    /// [`event`](Self::event) or [`render`](Self::render) ended in, if
+    /// any, taken so it is reported once.
     ///
     /// The host asks after every call and every event. A fault means the
     /// extension can no longer be trusted: the host marks it unavailable for

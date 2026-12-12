@@ -105,6 +105,7 @@ fn spec(op: Op) -> OperationSpec {
         output: op.output,
         mutates: op.mutates,
         hints: op.hints,
+        renders: Vec::new(),
     }
 }
 

@@ -13,8 +13,13 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.0`.** It is the host API version,
+**Protocol version: `0.1.1`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
+`0.1.1` adds an operation's `renders` to the manifest and the
+[`op/render`](#oprender) method; both are additive, so an extension
+declaring `api: "^0.1"` still matches. An extension that declares `renders`
+should require `"^0.1.1"`, so that an older host refuses it
+(`ApiUnsupported`) rather than never asking it to render.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -82,22 +87,24 @@ Requests nest strictly, one at a time.
   sends nothing else: re-entering an extension that is on the call stack is
   refused by the host (`host.reentrant`), and an event is never delivered to
   an extension on the call stack.
-- `initialize` takes no `host/*` request, and the child writes nothing
-  while it is idle.
+- `initialize` and `op/render` take no `host/*` request, and the child
+  writes nothing while it is idle.
 
 Anything else the host reads while it waits is a **protocol violation**, and
 the host kills the child: a line that is not JSON or not UTF-8, a `jsonrpc`
 other than `"2.0"`, a notification, a response to a request other than the
 one outstanding, a request that is not a `host/*` method, or any request
-while `initialize` is outstanding.
+while `initialize` or `op/render` is outstanding.
 
 ## Deadlines
 
-Every `op/call` and `event` carries `deadline_ms`: how long the child has to
-answer, in milliseconds, counted from when the host sent it.
+Every `op/call`, `event` and `op/render` carries `deadline_ms`: how long the
+child has to answer, in milliseconds, counted from when the host sent it.
 
 - An operation call's deadline is the host's call deadline (60 s by
-  default); an event's is its event deadline (10 s by default).
+  default); an event's is its event deadline (10 s by default); a render's
+  is the call deadline too, and a render that misses it, or crashes, makes
+  the extension unavailable as a call would.
 - **Each request has its own clock, and the child is judged on its own
   time.** The time the host spends answering each of the child's `host/*`
   requests is not the child's: its deadline moves back by that much. A
@@ -134,7 +141,7 @@ An `error` object is `{code, message, data?}`:
 | `-32602` | invalid params: they do not decode as the method's | — |
 | `-32603` | internal error: the receiver failed in no other way | — |
 | `-32000` | host error: a `host/*` method failed | a **WireError** |
-| `-32001` | extension error: the extension's `initialize`, `op/call` or `event` failed | an **ExtensionError** |
+| `-32001` | extension error: the extension's `initialize`, `op/call`, `event` or `op/render` failed | an **ExtensionError** |
 
 - **The extension's failure** is `-32001` with its `ExtensionError` —
   `{code, message, class}` — as `data`. The host reports it as it would a
@@ -144,8 +151,10 @@ An `error` object is `{code, message, data?}`:
   `rdm_host::Error` variant as data, so the child rebuilds the same error. An
   extension that passes a host error on (with `?`, in Rust) therefore fails
   with the same `ExtensionError` code on both transports.
-- A `-32601` or `-32602` the child answers `op/call` or `event` with fails
-  that call with `host.extension-protocol-error`; it does not stop the child.
+- A `-32601` or `-32602` the child answers `op/call`, `event` or `op/render`
+  with fails that request with `host.extension-protocol-error`; it does not
+  stop the child. A child built for protocol `0.1.0` answers `op/render`
+  with `-32601`; it is sent one only when its manifest declares `renders`.
 
 ## The manifest cache
 
@@ -253,6 +262,11 @@ describes it:
           "input": { "type": "object" },
           "output": { "type": "object" },
           "mutates": { "type": "boolean" },
+          "renders": {
+            "type": "array",
+            "items": { "enum": ["human", "table", "markdown"] },
+            "$comment": "formats the extension renders this operation's output in itself (0.1.1)"
+          },
           "hints": {
             "type": "object",
             "properties": {
@@ -792,6 +806,45 @@ Params:
 
 Result: a **Verdict**.
 
+### `op/render`
+
+Renders an operation's output as text, in a format the operation's spec
+declares in `renders` (protocol `0.1.1`). The host sends it only after the
+operation succeeded, with its output, and only for a declared format; for
+any other format the adapter renders the output itself. Rendering is pure:
+the child makes no `host/*` request while it answers (one is a protocol
+violation, and the host kills the child). Its deadline is the call
+deadline.
+
+Params:
+
+```json
+{
+  "type": "object",
+  "required": ["op", "format", "output", "deadline_ms"],
+  "properties": {
+    "op": { "type": "string" },
+    "format": { "enum": ["human", "table", "markdown"] },
+    "output": { "$comment": "the operation's output, as its call returned it" },
+    "deadline_ms": { "type": "integer", "minimum": 0 }
+  }
+}
+```
+
+Result:
+
+```json
+{
+  "type": "object",
+  "required": ["text"],
+  "properties": { "text": { "type": "string", "$comment": "printed as given" } }
+}
+```
+
+A `-32001` answer fails the render with the extension's error; `rdm` then
+prints its generic rendering of the output, with a warning, and the command
+still succeeds.
+
 ## Extension to host
 
 Each `host/*` method is one method of the `Host` trait
@@ -972,7 +1025,7 @@ during which the child reads a document. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.0"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.1"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

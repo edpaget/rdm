@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use rdm_host::{
     AdapterHints, CallContext, Event, EventDetail, EventName, Extension, ExtensionError, Host,
-    Manifest, OperationSpec, Subscription, Verdict,
+    Manifest, OperationSpec, RenderFormat, RenderRequest, Subscription, Verdict,
 };
 use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
@@ -26,12 +26,17 @@ pub type Handler =
 pub type EventHandler =
     Box<dyn FnMut(&Event, &mut dyn Host) -> Result<Verdict, ExtensionError> + Send + 'static>;
 
-/// An extension whose operations and event handler run closures over
-/// `&mut dyn Host`, and that records every call and event it receives.
-/// Without an event handler it accepts every event.
+/// What a scripted render hook runs.
+pub type RenderHandler =
+    Box<dyn FnMut(&RenderRequest<'_>) -> Result<String, ExtensionError> + Send + 'static>;
+
+/// An extension whose operations, render hooks and event handler run
+/// closures over `&mut dyn Host`, and that records every call, render and
+/// event it receives. Without an event handler it accepts every event.
 pub struct ScriptedExtension {
     manifest: Manifest,
     handlers: BTreeMap<String, Handler>,
+    renderers: BTreeMap<String, RenderHandler>,
     on_event: Option<EventHandler>,
     calls: Arc<Mutex<Vec<String>>>,
     events: Arc<Mutex<Vec<Event>>>,
@@ -51,6 +56,7 @@ impl ScriptedExtension {
                 subscriptions: Vec::new(),
             },
             handlers: BTreeMap::new(),
+            renderers: BTreeMap::new(),
             on_event: None,
             calls: Arc::new(Mutex::new(Vec::new())),
             events: Arc::new(Mutex::new(Vec::new())),
@@ -113,6 +119,7 @@ impl ScriptedExtension {
                 output: json!({}),
                 mutates,
                 hints: AdapterHints::default(),
+                renders: Vec::new(),
             },
             handler,
         )
@@ -129,7 +136,27 @@ impl ScriptedExtension {
         self
     }
 
-    /// The calls this extension received, by operation name, shared.
+    /// Declares that operation `op`, already added, renders its output in
+    /// `formats`, rendered by `handler`.
+    pub fn renders(
+        mut self,
+        op: &str,
+        formats: &[RenderFormat],
+        handler: impl FnMut(&RenderRequest<'_>) -> Result<String, ExtensionError> + Send + 'static,
+    ) -> Self {
+        let spec = self
+            .manifest
+            .operations
+            .iter_mut()
+            .find(|spec| spec.name == op)
+            .expect("a scripted operation");
+        spec.renders = formats.to_vec();
+        self.renderers.insert(op.to_string(), Box::new(handler));
+        self
+    }
+
+    /// The calls this extension received, by operation name — a render as
+    /// `render <op> <format>` — shared.
     pub fn calls(&self) -> Arc<Mutex<Vec<String>>> {
         Arc::clone(&self.calls)
     }
@@ -153,6 +180,18 @@ impl Extension for ScriptedExtension {
         self.calls.lock().unwrap().push(op.to_string());
         let handler = self.handlers.get_mut(op).expect("a scripted operation");
         handler(input, host)
+    }
+
+    fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("render {} {}", request.op, request.format));
+        let handler = self
+            .renderers
+            .get_mut(request.op)
+            .expect("a scripted render hook");
+        handler(request)
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {

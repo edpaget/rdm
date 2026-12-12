@@ -79,10 +79,12 @@ pub use event::{
     EventDetail, EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
 };
 pub use executable::{ExecutableExtension, ManifestCache};
-pub use extension::{ErrorClass, Extension, ExtensionError, Fault};
+pub use extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
-pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};
+pub use manifest::{
+    API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec, RenderFormat,
+};
 pub use registry::{
     ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason, Unmet, UnmetRequirement,
 };

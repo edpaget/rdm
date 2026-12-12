@@ -448,6 +448,7 @@ impl Extension for Helper {
             output: json!({}),
             mutates,
             hints: AdapterHints::default(),
+            renders: Vec::new(),
         };
         Ok(Manifest {
             name: "helper".to_string(),

@@ -23,9 +23,9 @@ use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
     Verdict,
 };
-use crate::extension::{Extension, ExtensionError, Fault};
+use crate::extension::{Extension, ExtensionError, Fault, RenderRequest};
 use crate::host_api::{EdgeQuery, Host};
-use crate::manifest::Manifest;
+use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{ExtensionHost, OpEntry, Slot};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
 
@@ -208,6 +208,103 @@ impl ExtensionHost<'_> {
             scope.deliver(EventName::PostWrite, &changes, None)
         };
         Ok(CallOutcome { output, reports })
+    }
+
+    /// Renders operation `op`'s `output` in `format` through the extension
+    /// that offers it, when the operation's spec declares that format in
+    /// [`renders`](crate::manifest::OperationSpec::renders); `Ok(None)`,
+    /// without involving the extension, when it does not.
+    ///
+    /// Call it after a successful [`call`](Self::call), with its output.
+    /// The extension is handed no [`Host`]: rendering reads and writes
+    /// nothing. Its deadline is the call deadline from now — enforced for
+    /// an executable extension, advisory for a built-in, as for a call — and
+    /// a transport fault makes the extension unavailable for the rest of
+    /// the host's life, as a faulted call does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownOperation`]; [`Error::ExtensionUnavailable`] when the
+    /// extension crashed earlier; [`Error::Extension`] for the extension's
+    /// own failure (`host.render-not-handled` when it does not implement
+    /// [`Extension::render`]; for an executable that does not know the
+    /// method, `host.extension-protocol-error`); [`Error::DeadlineExceeded`]
+    /// or [`Error::ExtensionCrashed`] for a transport fault.
+    pub fn render(
+        &mut self,
+        op: &str,
+        format: RenderFormat,
+        output: &Value,
+    ) -> Result<Option<String>> {
+        let Some(entry) = self.ops.get(op) else {
+            return Err(Error::UnknownOperation { op: op.to_string() });
+        };
+        let index = entry.extension;
+        let manifest = &self.manifests[index];
+        let declared = manifest
+            .operations
+            .iter()
+            .find(|spec| spec.name == op)
+            .is_some_and(|spec| spec.renders.contains(&format));
+        if !declared {
+            return Ok(None);
+        }
+        let name = manifest.name.clone();
+        let mut extension = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
+            Slot::Ready(extension) => extension,
+            Slot::Busy => {
+                // Only a call in progress holds a slot, and `render` takes
+                // the host exclusively: unreachable, but refused, not
+                // panicked on.
+                return Err(Error::Reentrant {
+                    op: op.to_string(),
+                    extension: name,
+                    stack: Vec::new(),
+                });
+            }
+            crashed @ Slot::Crashed { .. } => {
+                self.slots[index] = crashed;
+                return Err(Error::ExtensionUnavailable {
+                    extension: name,
+                    op: op.to_string(),
+                });
+            }
+        };
+        let request = RenderRequest {
+            op,
+            format,
+            output,
+            deadline: Instant::now() + self.call_deadline,
+        };
+        let result = extension.render(&request);
+        if let Some(fault) = extension.take_fault() {
+            drop(extension);
+            self.slots[index] = Slot::Crashed {
+                message: fault.to_string(),
+            };
+            return Err(match fault {
+                Fault::DeadlineExceeded {
+                    deadline_ms,
+                    elapsed_ms,
+                } => Error::DeadlineExceeded {
+                    extension: name,
+                    op: op.to_string(),
+                    deadline_ms,
+                    elapsed_ms,
+                },
+                Fault::Crashed { message } => Error::ExtensionCrashed {
+                    extension: name,
+                    op: op.to_string(),
+                    message,
+                },
+            });
+        }
+        self.slots[index] = Slot::Ready(extension);
+        result.map(Some).map_err(|error| Error::Extension {
+            extension: name,
+            op: op.to_string(),
+            error,
+        })
     }
 
     /// Tells the subscribers that a commit landed: delivers `post-commit`

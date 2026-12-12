@@ -30,6 +30,7 @@ fn closed_spec(name: &str) -> OperationSpec {
         output: json!({ "type": "object", "required": ["ok"] }),
         mutates: false,
         hints: AdapterHints::default(),
+        renders: Vec::new(),
     }
 }
 

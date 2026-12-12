@@ -58,6 +58,9 @@ pub mod method {
     pub const OP_CALL: &str = "op/call";
     /// Host to extension: handle an event.
     pub const EVENT: &str = "event";
+    /// Host to extension: render an operation's output in a format its
+    /// spec declares (protocol 0.1.1).
+    pub const OP_RENDER: &str = "op/render";
     /// Reserved: UI contributions are not part of this protocol version.
     pub const UI_RENDER: &str = "ui/render";
     /// Reserved: UI contributions are not part of this protocol version.

@@ -34,10 +34,12 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::event::{DEFAULT_CALL_DEADLINE, Event, Verdict};
-use crate::extension::{ErrorClass, Extension, ExtensionError, Fault};
+use crate::extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest};
 use crate::host_api::Host;
 use crate::manifest::{API_VERSION, Manifest};
-use crate::protocol::methods::{EventParams, InitializeParams, InitializeResult, OpCallParams};
+use crate::protocol::methods::{
+    EventParams, InitializeParams, InitializeResult, OpCallParams, OpRenderParams, OpRenderResult,
+};
 use crate::protocol::{RpcError, code, method};
 
 mod cache;
@@ -204,16 +206,22 @@ impl ExecutableExtension {
 
     /// Sends request `method` with `params` to the running child, starting
     /// it first if need be, answering its `host/*` requests through `host`.
+    /// The deadline is `host`'s, else `default_deadline` from now; with no
+    /// `host`, the request takes no `host/*` request — one is a protocol
+    /// violation — and its deadline is `given`.
     fn request(
         &mut self,
         method_name: &str,
         params: impl FnOnce(u64) -> Value,
-        host: &mut dyn Host,
+        host: Option<&mut dyn Host>,
         default_deadline: Duration,
+        given: Option<Instant>,
     ) -> Result<Result<Value, RpcError>, ExtensionError> {
         let started = Instant::now();
         let deadline = host
-            .deadline()
+            .as_deref()
+            .and_then(Host::deadline)
+            .or(given)
             .unwrap_or_else(|| started + default_deadline);
         let outcome = self.running(started, deadline).and_then(|child| {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -222,7 +230,7 @@ impl ExecutableExtension {
                 params(round_millis(remaining)),
                 started,
                 deadline,
-                Some(&mut *host),
+                host,
             )
         });
         match outcome {
@@ -362,8 +370,9 @@ impl Extension for ExecutableExtension {
                 })
                 .unwrap_or(Value::Null)
             },
-            host,
+            Some(host),
             DEFAULT_CALL_DEADLINE,
+            None,
         )?;
         answer.map_err(|err| extension_error(&err).unwrap_or_else(|| protocol_error(op, &err)))
     }
@@ -378,8 +387,9 @@ impl Extension for ExecutableExtension {
                 })
                 .unwrap_or(Value::Null)
             },
-            host,
+            Some(host),
             crate::event::DEFAULT_EVENT_DEADLINE,
+            None,
         )?;
         match answer {
             Ok(value) => serde_json::from_value(value).map_err(|err| {
@@ -391,6 +401,42 @@ impl Extension for ExecutableExtension {
             }),
             Err(err) => {
                 Err(extension_error(&err).unwrap_or_else(|| protocol_error(method::EVENT, &err)))
+            }
+        }
+    }
+
+    /// Sends `op/render`, which takes no `host/*` request, within the
+    /// request's deadline. A child that does not know the method (`-32601`)
+    /// fails with `host.extension-protocol-error`.
+    fn render(&mut self, request: &RenderRequest<'_>) -> Result<String, ExtensionError> {
+        let answer = self.request(
+            method::OP_RENDER,
+            |deadline_ms| {
+                serde_json::to_value(OpRenderParams {
+                    op: request.op.to_string(),
+                    format: request.format,
+                    output: request.output.clone(),
+                    deadline_ms,
+                })
+                .unwrap_or(Value::Null)
+            },
+            None,
+            DEFAULT_CALL_DEADLINE,
+            Some(request.deadline),
+        )?;
+        match answer {
+            Ok(value) => serde_json::from_value::<OpRenderResult>(value)
+                .map(|result| result.text)
+                .map_err(|err| {
+                    ExtensionError::new(
+                        "host.extension-protocol-error",
+                        format!("the extension answered `op/render` with no text: {err}"),
+                        ErrorClass::Internal,
+                    )
+                }),
+            Err(err) => {
+                Err(extension_error(&err)
+                    .unwrap_or_else(|| protocol_error(method::OP_RENDER, &err)))
             }
         }
     }
