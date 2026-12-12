@@ -603,10 +603,17 @@ independently revertible. The operator has committed to the whole sequence
    `task.show`, `task.history`, `task.create`) in the `rdm-ext-tasks`
    crate, compiled into `rdm` behind the default `ext-tasks` feature and
    reached through the hidden `rdm op list|call`; its outputs equal the
-   commands' `--format json`. Still owed: events (`pre-write`, `validate`,
-   `post-*`) and the operation context map (phase 2), and `task update`,
-   `task merge`, `promote` and every other family (phase 3). The contract
-   is [`extension-host.md`](extension-host.md).
+   commands' `--format json`.
+   *Events and the operation context have landed* (phase 2 of
+   `extension-host`): manifests subscribe to `pre-write`, `validate`,
+   `post-write` and `post-commit` per kind; refusing subscribers all run,
+   in dependency order, and a crash, a missed deadline or an unavailable
+   subscriber counts as a refusal; `post-*` failures are reported and undo
+   nothing; `rdm commit` delivers `post-commit`. Every call carries a
+   context map (the actor and keyed entries) that every operation and
+   subscriber reads. Still owed: `task update`, `task merge`, `promote` and
+   every other family (phase 3). The contract is
+   [`extension-host.md`](extension-host.md).
 5. **The executable transport and trust.** JSON-RPC, deadlines, the manifest
    cache, `[extensions]` in config, `rdm ext list|trust|doctor`.
 6. **UI contribution points, field contributions, and the DAG extension.**
@@ -677,8 +684,11 @@ spike's recommendation.
 
 ### Still open
 
-- Whether a `validate` subscriber may amend the changeset. The spike recommends
-  not; the gate's `gate_override` then travels through the context map.
+- *Settled:* a `validate` subscriber may not amend the changeset. While an
+  event is delivered the host is read-only, so a validator cannot write;
+  the gate's override travels through the operation context map
+  (`gate.override`), and the gate's own operation stages `gate_override` in
+  the same changeset. See [`extension-host.md`](extension-host.md#delivery).
 - How the server serialises access to an executable extension's process:
   a lock per process, or multiplexed calls.
 
