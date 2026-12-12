@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use rdm_kernel::edge::{Edge, EdgeTable};
 use rdm_kernel::kind::{DocRef, KindRegistry, Located};
 use rdm_kernel::query::{self, DocQuery, ListedDoc};
-use rdm_kernel::source::{SourceEntry, SourceRepo};
+use std::path::{Path, PathBuf};
+
+use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, WorktreeRepo};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::{self, TagUse};
 use rdm_kernel::{Doc, VersionedStore};
@@ -25,17 +27,37 @@ use crate::extension::ExtensionError;
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::Manifest;
 use crate::registry::{ExtensionHost, OpEntry, Slot};
+use crate::workspace::{RepoFacet, RepoLocation, RepoRole, Workspace};
 
 /// What a top-level call runs against: the store its writes are staged in,
-/// the source repository, when the caller has one, and the call's context.
+/// the workspace the caller attached (the repositories the workspace
+/// methods read; nothing, by default), and the call's context.
 pub struct Ports<'a, S> {
     /// The store. Nothing may be staged in it when the call begins.
     pub store: &'a mut S,
-    /// The source repository the source-port methods read, if any.
-    pub source: Option<&'a dyn SourceRepo>,
+    /// The repositories the workspace methods read.
+    pub workspace: Workspace<'a>,
     /// The call's context, which every operation and subscriber of the
     /// call reads.
     pub context: &'a CallContext,
+}
+
+impl<'a, S> Ports<'a, S> {
+    /// Ports over `store` and `context`, with no workspace attached.
+    pub fn new(store: &'a mut S, context: &'a CallContext) -> Ports<'a, S> {
+        Ports {
+            store,
+            workspace: Workspace::default(),
+            context,
+        }
+    }
+
+    /// These ports with `workspace` attached.
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: Workspace<'a>) -> Ports<'a, S> {
+        self.workspace = workspace;
+        self
+    }
 }
 
 /// What a successful top-level call returns.
@@ -97,7 +119,7 @@ impl ExtensionHost<'_> {
     ) -> Result<CallOutcome> {
         let Ports {
             store,
-            source,
+            workspace,
             context,
         } = ports;
         let mut state = CallState::new(Some(op));
@@ -116,7 +138,7 @@ impl ExtensionHost<'_> {
             slots: slots.as_mut_slice(),
             state: &mut state,
             store: &mut *store,
-            source,
+            workspace: &workspace,
             context,
             deadline: *deadline,
             mode: Mode::Operation,
@@ -195,7 +217,7 @@ impl ExtensionHost<'_> {
     ) -> Vec<EventFailure> {
         let Ports {
             store,
-            source,
+            workspace,
             context,
         } = ports;
         let mut changes: Vec<Change> = commit
@@ -228,7 +250,7 @@ impl ExtensionHost<'_> {
             slots: slots.as_mut_slice(),
             state: &mut state,
             store,
-            source,
+            workspace: &workspace,
             context,
             deadline: *deadline,
             mode: Mode::Event(EventName::PostCommit),
@@ -317,7 +339,7 @@ struct CallScope<'a, S> {
     slots: &'a mut [Slot],
     state: &'a mut CallState,
     store: &'a mut S,
-    source: Option<&'a dyn SourceRepo>,
+    workspace: &'a Workspace<'a>,
     context: &'a CallContext,
     deadline: Duration,
     mode: Mode,
@@ -333,7 +355,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             slots: &mut *self.slots,
             state: &mut *self.state,
             store: &mut *self.store,
-            source: self.source,
+            workspace: self.workspace,
             context: self.context,
             deadline: self.deadline,
             mode,
@@ -689,8 +711,26 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         Ok(())
     }
 
-    fn source(&self) -> Result<&'a dyn SourceRepo> {
-        self.source.ok_or(Error::NoSourceRepo)
+    /// Role `role`'s `changes` facet.
+    fn changes(&self, role: RepoRole) -> Result<&'a dyn ChangeSource> {
+        self.workspace
+            .role(role)
+            .changes
+            .ok_or(Error::NoRepository {
+                role,
+                facet: RepoFacet::Changes,
+            })
+    }
+
+    /// Role `role`'s `worktrees` facet.
+    fn worktrees(&self, role: RepoRole) -> Result<&'a dyn WorktreeRepo> {
+        self.workspace
+            .role(role)
+            .worktrees
+            .ok_or(Error::NoRepository {
+                role,
+                facet: RepoFacet::Worktrees,
+            })
     }
 }
 
@@ -793,16 +833,127 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         Ok(tags::tag_counts(self.kinds, &*self.store, project, &kinds)?)
     }
 
-    fn source_rev_parse(&self, rev: &str) -> Result<Option<String>> {
-        Ok(self.source()?.rev_parse(rev)?)
+    fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool {
+        let ports = self.workspace.role(role);
+        match facet {
+            RepoFacet::Changes => ports.changes.is_some(),
+            RepoFacet::Worktrees => ports.worktrees.is_some(),
+        }
     }
 
-    fn source_read(&self, rev: &str, path: &str) -> Result<SourceEntry> {
-        Ok(self.source()?.read_at(rev, path)?)
+    fn repo_location(&self, role: RepoRole) -> Option<std::result::Result<RepoLocation, String>> {
+        self.workspace.role(role).location.cloned()
     }
 
-    fn source_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>> {
-        Ok(self.source()?.unified_diff(base, head, path)?)
+    fn repo_distinct_error(&self, role: RepoRole) -> Option<String> {
+        self.workspace.role(role).distinct_error.map(str::to_string)
+    }
+
+    fn plan_location(&self) -> Option<RepoLocation> {
+        self.workspace.plan.cloned()
+    }
+
+    fn repo_rev_parse(&self, role: RepoRole, rev: &str) -> Result<Option<String>> {
+        Ok(self.changes(role)?.rev_parse(rev)?)
+    }
+
+    fn repo_read(&self, role: RepoRole, rev: &str, path: &str) -> Result<SourceEntry> {
+        Ok(self.changes(role)?.read_at(rev, path)?)
+    }
+
+    fn repo_diff(
+        &self,
+        role: RepoRole,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> Result<Option<String>> {
+        Ok(self.changes(role)?.unified_diff(base, head, path)?)
+    }
+
+    fn repo_merge_base(&self, role: RepoRole, a: &str, b: &str) -> Result<Option<String>> {
+        Ok(self.changes(role)?.merge_base(a, b)?)
+    }
+
+    fn repo_current_branch(&self, role: RepoRole) -> Result<Option<String>> {
+        Ok(self.changes(role)?.current_branch()?)
+    }
+
+    fn worktree_list(&self, role: RepoRole) -> Result<Vec<LinkedWorktree>> {
+        Ok(self.worktrees(role)?.linked_worktrees()?)
+    }
+
+    fn worktree_status(&self, role: RepoRole, checkout: &Path) -> Result<String> {
+        Ok(self.worktrees(role)?.status_porcelain(checkout)?)
+    }
+
+    fn worktree_branch(&self, role: RepoRole, checkout: &Path) -> Result<Option<String>> {
+        Ok(self.worktrees(role)?.current_branch(checkout)?)
+    }
+
+    fn worktree_head(&self, role: RepoRole, checkout: &Path) -> Result<String> {
+        Ok(self.worktrees(role)?.head(checkout)?)
+    }
+
+    fn worktree_resolve_commit(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        rev: &str,
+    ) -> Result<String> {
+        Ok(self.worktrees(role)?.resolve_commit(checkout, rev)?)
+    }
+
+    fn worktree_is_ancestor(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        ancestor: &str,
+        descendant: &str,
+    ) -> Result<bool> {
+        Ok(self
+            .worktrees(role)?
+            .is_ancestor(checkout, ancestor, descendant)?)
+    }
+
+    fn worktree_merge_base(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        a: &str,
+        b: &str,
+    ) -> Result<String> {
+        Ok(self.worktrees(role)?.merge_base(checkout, a, b)?)
+    }
+
+    fn worktree_changed_paths(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>> {
+        Ok(self.worktrees(role)?.changed_paths(checkout, base, head)?)
+    }
+
+    fn worktree_diff(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<String> {
+        Ok(self.worktrees(role)?.diff(checkout, base, head)?)
+    }
+
+    fn worktree_common_dir(&self, role: RepoRole, checkout: &Path) -> Result<PathBuf> {
+        Ok(self.worktrees(role)?.common_dir(checkout)?)
+    }
+
+    fn worktree_canonical_path(&self, role: RepoRole, path: &Path) -> Result<PathBuf> {
+        self.worktrees(role)?
+            .canonical_path(path)
+            .map_err(|err| Error::Kernel(rdm_kernel::Error::Io(err)))
     }
 
     fn read_path(&self, path: &RelPath) -> rdm_kernel::Result<String> {
@@ -839,6 +990,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
 
     fn path_revisions(&self, path: &RelPath) -> rdm_kernel::Result<Vec<Revision>> {
         self.store.revisions_of(path)
+    }
+
+    fn resolve_revision(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        self.store.resolve_revision(rev)
     }
 
     fn call(&mut self, op: &str, input: Value) -> Result<Value> {

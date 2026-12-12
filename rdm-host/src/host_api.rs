@@ -3,7 +3,9 @@
 use rdm_kernel::edge::{Edge, EdgeFilter};
 use rdm_kernel::kind::{DocRef, KindRegistry};
 use rdm_kernel::query::{DocQuery, ListedDoc};
-use rdm_kernel::source::SourceEntry;
+use std::path::{Path, PathBuf};
+
+use rdm_kernel::source::{LinkedWorktree, SourceEntry};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
 use rdm_kernel::{Doc, Link};
@@ -11,6 +13,7 @@ use serde_json::Value;
 
 use crate::context::CallContext;
 use crate::error::Result;
+use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
 /// Which edges [`Host::edges`] returns: the kernel's [`EdgeFilter`], and
 /// optionally only those from one document or to one document.
@@ -124,29 +127,169 @@ pub trait Host {
     /// As [`rdm_kernel::tags::tag_counts`], as [`crate::Error::Kernel`].
     fn tag_counts(&self, project: &str, kinds: &[String]) -> Result<Vec<TagUse>>;
 
-    /// Resolves `rev` in the source repository; `None` when it does not
+    /// Whether the caller attached role `role`'s `facet`.
+    fn repo_attached(&self, role: RepoRole, facet: RepoFacet) -> bool;
+
+    /// Where role `role`'s repository is, or why the caller could not find
+    /// one; `None` when the caller recorded nothing.
+    fn repo_location(&self, role: RepoRole) -> Option<std::result::Result<RepoLocation, String>>;
+
+    /// Why role `role`'s repository was refused as a project repository
+    /// distinct from the plan repo, when it was.
+    fn repo_distinct_error(&self, role: RepoRole) -> Option<String>;
+
+    /// Where the plan repo is, when the caller knows.
+    fn plan_location(&self) -> Option<RepoLocation>;
+
+    /// Resolves `rev` in role `role`'s repository; `None` when it does not
     /// resolve.
     ///
     /// # Errors
     ///
-    /// [`crate::Error::NoSourceRepo`] when the caller attached none, or a
-    /// [`crate::Error::Kernel`] repository error.
-    fn source_rev_parse(&self, rev: &str) -> Result<Option<String>>;
+    /// [`crate::Error::NoRepository`] when the caller attached no `changes`
+    /// facet for `role`, or a [`crate::Error::Kernel`] repository error.
+    fn repo_rev_parse(&self, role: RepoRole, rev: &str) -> Result<Option<String>>;
 
-    /// What `path` holds at `rev` in the source repository.
+    /// What `path` holds at `rev` in role `role`'s repository.
     ///
     /// # Errors
     ///
-    /// As [`source_rev_parse`](Self::source_rev_parse).
-    fn source_read(&self, rev: &str, path: &str) -> Result<SourceEntry>;
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_read(&self, role: RepoRole, rev: &str, path: &str) -> Result<SourceEntry>;
 
     /// A zero-context unified diff of `path` between `base` and `head` in
-    /// the source repository; `None` when the change does not touch it.
+    /// role `role`'s repository; `None` when the change does not touch it.
     ///
     /// # Errors
     ///
-    /// As [`source_rev_parse`](Self::source_rev_parse).
-    fn source_diff(&self, base: &str, head: &str, path: &str) -> Result<Option<String>>;
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_diff(
+        &self,
+        role: RepoRole,
+        base: &str,
+        head: &str,
+        path: &str,
+    ) -> Result<Option<String>>;
+
+    /// The merge base of `a` and `b` in role `role`'s repository.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_merge_base(&self, role: RepoRole, a: &str, b: &str) -> Result<Option<String>>;
+
+    /// The branch role `role`'s repository has checked out; `None` when
+    /// detached.
+    ///
+    /// # Errors
+    ///
+    /// As [`repo_rev_parse`](Self::repo_rev_parse).
+    fn repo_current_branch(&self, role: RepoRole) -> Result<Option<String>>;
+
+    /// The worktrees registered in role `role`'s repository.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::NoRepository`] when the caller attached no
+    /// `worktrees` facet for `role`, or a [`crate::Error::Kernel`]
+    /// repository error.
+    fn worktree_list(&self, role: RepoRole) -> Result<Vec<LinkedWorktree>>;
+
+    /// `git status --porcelain` of `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_status(&self, role: RepoRole, checkout: &Path) -> Result<String>;
+
+    /// The branch `checkout` has checked out; `None` when detached.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_branch(&self, role: RepoRole, checkout: &Path) -> Result<Option<String>>;
+
+    /// `checkout`'s HEAD commit.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_head(&self, role: RepoRole, checkout: &Path) -> Result<String>;
+
+    /// `rev` resolved to a commit in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_resolve_commit(&self, role: RepoRole, checkout: &Path, rev: &str)
+    -> Result<String>;
+
+    /// Whether `ancestor` is an ancestor of `descendant` in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_is_ancestor(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        ancestor: &str,
+        descendant: &str,
+    ) -> Result<bool>;
+
+    /// The merge base of `a` and `b` in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_merge_base(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        a: &str,
+        b: &str,
+    ) -> Result<String>;
+
+    /// The paths changed between `base` and `head` in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_changed_paths(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<Vec<String>>;
+
+    /// The diff between `base` and `head` in `checkout`.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_diff(
+        &self,
+        role: RepoRole,
+        checkout: &Path,
+        base: &str,
+        head: &str,
+    ) -> Result<String>;
+
+    /// `checkout`'s common git directory.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list).
+    fn worktree_common_dir(&self, role: RepoRole, checkout: &Path) -> Result<PathBuf>;
+
+    /// `path`, canonicalized as role `role`'s repository compares paths.
+    ///
+    /// # Errors
+    ///
+    /// As [`worktree_list`](Self::worktree_list); an I/O failure as a
+    /// [`crate::Error::Kernel`] `Io` error.
+    fn worktree_canonical_path(&self, role: RepoRole, path: &Path) -> Result<PathBuf>;
 
     /// Reads `path` from the store, staged content first.
     ///
@@ -195,6 +338,14 @@ pub trait Host {
     ///
     /// As [`rdm_kernel::VersionedStore::fetch_body_at`].
     fn read_path_at(&self, path: &RelPath, rev: &str) -> rdm_kernel::Result<String>;
+
+    /// `rev` resolved to its full revision id in the store; `None` when it
+    /// does not resolve.
+    ///
+    /// # Errors
+    ///
+    /// As [`rdm_kernel::VersionedStore::resolve_revision`].
+    fn resolve_revision(&self, rev: &str) -> rdm_kernel::Result<Option<String>>;
 
     /// The committed revisions that changed `path`, oldest first.
     ///

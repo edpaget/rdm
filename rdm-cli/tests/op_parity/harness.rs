@@ -71,7 +71,8 @@ pub fn copy_dir(from: &Path, to: &Path) {
 /// How a row runs beyond its arguments.
 #[derive(Debug, Clone, Default)]
 pub struct Opts {
-    /// The working directory (the copy's root when `None`).
+    /// The working directory (the copy's root when `None`; a relative path
+    /// is taken from the copy's root, so `plan` is the copy's plan repo).
     pub cwd: Option<PathBuf>,
     /// `--context KEY=VALUE` entries for the operation.
     pub context: Vec<(String, String)>,
@@ -116,7 +117,11 @@ impl Repo {
             .arg(&self.plan)
             .args(args)
             .env("RDM_SESSION", SESSION)
-            .current_dir(opts.cwd.as_deref().unwrap_or(self.dir.path()));
+            .current_dir(match &opts.cwd {
+                Some(cwd) if cwd.is_relative() => self.dir.path().join(cwd),
+                Some(cwd) => cwd.clone(),
+                None => self.dir.path().to_path_buf(),
+            });
         for (key, value) in &opts.env {
             cmd.env(key, value);
         }

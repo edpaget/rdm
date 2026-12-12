@@ -55,7 +55,7 @@ fn context_entry_is_visible_to_every_operation_and_subscriber() {
     host.call(
         Ports {
             store: &mut store,
-            source: None,
+            workspace: Default::default(),
             context: support::context(),
         },
         "alpha.outer",

@@ -11,7 +11,7 @@
 //!
 //! Documents are read and written through a [`HostStore`]. A `change/`
 //! review's anchors are read through the source the caller attached
-//! ([`HostSource`]). Starting a `change/` review, following one, deriving a
+//! ([`HostChangeSource`]). Starting a `change/` review, following one, deriving a
 //! comment's anchor in source, and resolving an applied commit read the
 //! caller's repositories, which reach an operation through the workspace
 //! ports; until those are attached, such input is refused as
@@ -37,7 +37,9 @@ use rdm_extkit::Kit;
 use rdm_extkit::schema::{
     array_of, boolean, enum_of, integer, object, object_with, project, slug, string,
 };
-use rdm_host::{Extension, ExtensionError, Host, HostSource, HostStore, Manifest, OperationSpec};
+use rdm_host::{
+    Extension, ExtensionError, Host, HostChangeSource, HostStore, Manifest, OperationSpec, RepoRole,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -316,6 +318,18 @@ fn conflicts(pairs: &[(&str, bool, &str, bool)]) -> Result<(), ExtensionError> {
     Ok(())
 }
 
+/// What a `change/` review's anchors read: the workspace's source role, or
+/// why there is none.
+fn anchor_source(host: &dyn Host) -> Result<Option<HostChangeSource<'_>>, String> {
+    if host.repo_attached(RepoRole::Source, rdm_host::RepoFacet::Changes) {
+        return Ok(Some(HostChangeSource::new(host, RepoRole::Source)));
+    }
+    match host.repo_location(RepoRole::Source) {
+        Some(Err(reason)) => Err(reason),
+        _ => Err("no source repository is attached to this call".to_string()),
+    }
+}
+
 /// Review `review_id` as `review show` prints it, its `change/` anchors
 /// read through the attached source.
 fn review_now(
@@ -324,10 +338,16 @@ fn review_now(
     review_id: &str,
     no_body: bool,
 ) -> Result<Value, ExtensionError> {
-    let source = HostSource::new(store.host_ref());
+    let source = anchor_source(store.host_ref());
     KIT.output(
-        rdm_core::ops::reviews::review_view(store, project, review_id, no_body, Ok(Some(&source)))
-            .map_err(core)?,
+        rdm_core::ops::reviews::review_view(
+            store,
+            project,
+            review_id,
+            no_body,
+            source.as_ref().map(Option::as_ref).map_err(Clone::clone),
+        )
+        .map_err(core)?,
     )
 }
 
@@ -340,7 +360,7 @@ fn review_list(
         rdm_core::document::Document<rdm_core::model::Review>,
     )],
 ) -> Result<Value, ExtensionError> {
-    let source = HostSource::new(store.host_ref());
+    let source = anchor_source(store.host_ref());
     KIT.output(
         reviews
             .iter()
@@ -352,7 +372,7 @@ fn review_list(
                         store,
                         project,
                         &doc.frontmatter,
-                        Ok(Some(&source)),
+                        source.as_ref().map(Option::as_ref).map_err(Clone::clone),
                     ),
                 )
             })

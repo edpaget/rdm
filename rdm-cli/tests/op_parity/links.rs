@@ -12,6 +12,13 @@ read_rows! {
     link_check_outside_checkout: ["link", "check", "--on", "task/code-task", "--project", "fbm"]
         => "link.check" { "project": "fbm", "on": "task/code-task" };
         Opts::default().cli_may_fail(),
+    link_check_code_links: ["link", "check", "--on", "task/code-task", "--project", "fbm"]
+        => "link.check" { "project": "fbm", "on": "task/code-task" };
+        Opts::default().cwd(crate::fixture::code()).cli_may_fail(),
+    link_check_in_another_checkout: [
+        "link", "check", "--on", "task/code-task", "--project", "fbm"
+    ] => "link.check" { "project": "fbm", "on": "task/code-task" };
+        Opts::default().cwd("plan").cli_may_fail(),
     link_list: ["link", "list", "--on", "task/code-task", "--project", "fbm"]
         => "link.list" { "project": "fbm", "on": "task/code-task" },
     link_resolve: ["link", "resolve", "rdm:roadmap/second-roadmap", "--project", "fbm"]

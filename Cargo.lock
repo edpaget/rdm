@@ -2394,6 +2394,7 @@ dependencies = [
 name = "rdm-host"
 version = "0.25.0"
 dependencies = [
+ "rdm-core",
  "rdm-kernel",
  "rdm-store-fs",
  "semver",

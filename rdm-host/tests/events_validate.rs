@@ -20,7 +20,7 @@ use support::{
 fn ports(store: &mut CountingStore<MemoryStore>) -> Ports<'_, CountingStore<MemoryStore>> {
     Ports {
         store,
-        source: None,
+        workspace: Default::default(),
         context: support::context(),
     }
 }

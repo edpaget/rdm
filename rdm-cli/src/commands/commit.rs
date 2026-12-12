@@ -62,7 +62,7 @@ fn post_commit(store: &mut GitStore, sha: &str, paths: &[String]) {
     let failures = crate::extensions::builtin_host().committed(
         rdm_host::Ports {
             store,
-            source: None,
+            workspace: Default::default(),
             context: &context,
         },
         &rdm_host::CommitInfo {

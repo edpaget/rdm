@@ -18,7 +18,7 @@ fn call(host: &mut ExtensionHost<'_>, op: &str) -> Result<serde_json::Value, Err
     host.call(
         Ports {
             store: &mut store,
-            source: None,
+            workspace: Default::default(),
             context: support::context(),
         },
         op,

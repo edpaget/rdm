@@ -334,6 +334,19 @@ pub trait VersionedStore: Store {
     ///   history.
     /// - A backend error (e.g. [`Error::Git`]) if history cannot be read.
     fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>>;
+
+    /// `rev` resolved to its full revision id in this store's history —
+    /// what [`head_sha`](Self::head_sha) and [`Revision::sha`] name — or
+    /// `None` when it resolves to no revision.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::HistoryUnavailable`] (the default) for a store with
+    /// no history to resolve against; otherwise the backend's own failure.
+    fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
+        let _ = rev;
+        Err(crate::Error::HistoryUnavailable)
+    }
 }
 
 /// One committed revision of a stored document, as listed by
@@ -395,6 +408,10 @@ impl VersionedStore for Box<dyn VersionedStore + Send + Sync> {
 
     fn revisions_of(&self, path: &RelPath) -> Result<Vec<Revision>> {
         (**self).revisions_of(path)
+    }
+
+    fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
+        (**self).resolve_revision(rev)
     }
 }
 

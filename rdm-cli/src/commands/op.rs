@@ -112,27 +112,15 @@ fn call(
     let input: Value = serde_json::from_str(input)
         .with_context(|| format!("--input is not valid JSON: {input}"))?;
     let mut store = super::make_store(root)?;
-    // Best-effort: an operation that reads the source port gets the cwd's
-    // checkout when the input names a project whose source can be found.
-    #[cfg(feature = "git")]
-    let source = input
-        .get("project")
-        .and_then(Value::as_str)
-        .and_then(|project| crate::source_repo::discover_source_repo(&store, project).ok());
-    #[cfg(feature = "git")]
-    let source_port = source
-        .as_ref()
-        .map(|repo| repo as &dyn rdm_core::source::SourceRepo);
-    #[cfg(not(feature = "git"))]
-    let source_port = None;
+    // The repositories the invoking environment selects, discovered as the
+    // commands discover them; the source role for the project the input
+    // names, when it names one.
+    let project = input.get("project").and_then(Value::as_str);
+    let workspace = crate::workspace::WorkspaceOwner::discover(&store, root, project);
     let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
     let outcome = host
         .call(
-            Ports {
-                store: &mut store,
-                source: source_port,
-                context: &context,
-            },
+            Ports::new(&mut store, &context).with_workspace(workspace.ports()),
             name,
             input,
         )

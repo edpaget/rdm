@@ -49,6 +49,10 @@ pub mod registry;
 pub mod schema;
 /// A `Store` over a [`Host`].
 pub mod store_port;
+/// The repositories an adapter attaches to a call, by role.
+pub mod workspace;
+/// The kernel's source and worktree traits over a [`Host`]'s workspace.
+pub mod workspace_port;
 
 /// The `semver` crate a [`Manifest`] names its versions in, so an
 /// extension crate need not depend on it separately.
@@ -67,4 +71,6 @@ pub use kernel_ops::KernelExtension;
 pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};
 pub use registry::{ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason};
 pub use schema::{Schema, SchemaError, Violation};
-pub use store_port::{HostSource, HostStore};
+pub use store_port::HostStore;
+pub use workspace::{RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace};
+pub use workspace_port::{HostChangeSource, HostWorktreeRepo};

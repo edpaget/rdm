@@ -7,13 +7,14 @@
 //! same `rdm_core` functions the commands call, and returns what each
 //! prints with `--format json`. Documents are read and written through a
 //! [`HostStore`]; a source-repository backlinks target reads the source the
-//! caller attached through a [`HostSource`].
+//! caller attached through a [`HostChangeSource`].
 //!
 //! `link.check` returns its report whatever it finds; the command's nonzero
 //! exit on a broken link is the adapter's. Its code-link verification reads
-//! the invoking checkout only when that checkout is the project's
-//! configured source; with no checkout attached it records that
-//! verification was skipped, as the command does outside a checkout.
+//! the invoking checkout (the workspace's `checkout` role) only when that
+//! checkout is the project's configured source (the `source` role was
+//! selected as it); otherwise it records why verification was skipped, as
+//! the command does.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
@@ -25,7 +26,10 @@ use rdm_core::ops::links::BacklinkTarget;
 use rdm_core::source_select::{ConfiguredSource, SourceEnvironment};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, object, object_with, project, slug};
-use rdm_host::{Extension, ExtensionError, Host, HostSource, HostStore, Manifest, OperationSpec};
+use rdm_host::{
+    Extension, ExtensionError, Host, HostChangeSource, HostStore, Manifest, OperationSpec,
+    RepoFacet, RepoRole,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -164,21 +168,35 @@ impl Extension for LinksExtension {
                 let source = rdm_core::io::load_project(&store, &project)
                     .ok()
                     .and_then(|doc| doc.frontmatter.source);
-                // No checkout is attached to an operation yet: the invoking
-                // checkout is never read, as outside one.
+                // The invoking checkout, when the caller attached one, is the
+                // configured source exactly when the source role was selected
+                // as that same checkout.
+                let host = store.host_ref();
+                let in_checkout = host.repo_attached(RepoRole::Checkout, RepoFacet::Changes);
+                let path = |role| {
+                    host.repo_location(role)
+                        .and_then(Result::ok)
+                        .map(|l| l.path)
+                };
+                let checkout_matches_configured = in_checkout
+                    && source.is_some()
+                    && path(RepoRole::Checkout).is_some()
+                    && path(RepoRole::Checkout) == path(RepoRole::Source);
                 let env = SourceEnvironment {
-                    in_checkout: false,
-                    checkout_matches_configured: false,
+                    in_checkout,
+                    checkout_matches_configured,
+                    // Never read under link check's `CwdOnly` selection.
                     checkout_is_plan_repo: false,
                     configured: source.as_ref().map(|src| ConfiguredSource {
                         locator: src.repo.as_str(),
                         is_local_dir: false,
                     }),
                 };
+                let checkout = HostChangeSource::new(host, RepoRole::Checkout);
                 rdm_core::ops::links::verify_links_in_environment(
                     &mut report,
                     &env,
-                    None,
+                    in_checkout.then_some(&checkout as &dyn rdm_core::source::SourceRepo),
                     source.as_ref(),
                 );
                 let on_label = target.as_ref().map(rdm_core::model::ReviewTarget::label);
@@ -240,7 +258,7 @@ impl Extension for LinksExtension {
                             .collect::<Vec<_>>(),
                     );
                 }
-                let source = HostSource::new(store.host_ref());
+                let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
                 let annotations =
                     rdm_core::ops::links::code_annotations(&store, &source, &project, &target)
                         .map_err(core)?;

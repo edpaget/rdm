@@ -35,7 +35,7 @@ fn refused(host: &mut ExtensionHost<'_>, name: &str) -> RefusalReason {
         .call(
             Ports {
                 store: &mut store,
-                source: None,
+                workspace: Default::default(),
                 context: support::context(),
             },
             &op,

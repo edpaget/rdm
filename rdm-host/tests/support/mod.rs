@@ -239,6 +239,10 @@ impl<S: VersionedStore> VersionedStore for CountingStore<S> {
     fn revisions_of(&self, path: &RelPath) -> rdm_kernel::Result<Vec<Revision>> {
         self.inner.revisions_of(path)
     }
+
+    fn resolve_revision(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
+        self.inner.resolve_revision(rev)
+    }
 }
 
 /// The call context the tests call with: actor `tester`, and the entry

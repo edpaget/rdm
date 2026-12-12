@@ -14,5 +14,7 @@ serde_json = { workspace = true }
 semver = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+# Tests only: the worktree probe run over the host (`tests/workspace_port.rs`).
+rdm-core = { path = "../rdm-core" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 tempfile = { workspace = true }

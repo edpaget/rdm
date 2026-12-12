@@ -1294,6 +1294,13 @@ impl VersionedStore for GitStore {
     fn revisions_of(&self, path: &RelPath) -> Result<Vec<rdm_kernel::store::Revision>> {
         self.git.revisions_of(path)
     }
+
+    /// Resolves `rev` with `git rev-parse` in the plan repo: a revision
+    /// that names no commit is `None`.
+    fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
+        use rdm_kernel::source::SourceRepo;
+        rdm_git::GitSourceRepo::new(self.root()).rev_parse(rev)
+    }
 }
 
 // Compile-time assertion: GitStore must implement Send + Sync.
@@ -3949,6 +3956,26 @@ with its new content identity: {after:?}"
         let info = store.git().head_commit_info().unwrap().unwrap();
         assert_eq!(sha, info.sha);
         assert_eq!(sha.len(), 40);
+    }
+
+    #[test]
+    fn resolve_revision_resolves_commits_and_misses_others() {
+        let dir = TempDir::new().unwrap();
+        let mut store = GitStore::init(dir.path()).unwrap();
+        let path = RelPath::new("a.md").unwrap();
+        store.write(&path, "first".to_string()).unwrap();
+        store.commit().unwrap();
+        store.commit_whole_tree("seed: add a.md").unwrap();
+        let sha = store.head_sha().unwrap();
+
+        assert_eq!(store.resolve_revision("HEAD").unwrap(), Some(sha.clone()));
+        assert_eq!(store.resolve_revision(&sha[..10]).unwrap(), Some(sha));
+        assert_eq!(
+            store
+                .resolve_revision("0000000000000000000000000000000000000000")
+                .unwrap(),
+            None
+        );
     }
 
     #[test]

@@ -308,6 +308,15 @@ impl VersionedStore for MemoryStore {
             .map(|c| c.revision.clone())
             .collect())
     }
+    /// A `mem-N` token resolves to itself when it names a snapshot, as do
+    /// the current head's token and `HEAD`.
+    fn resolve_revision(&self, rev: &str) -> Result<Option<String>> {
+        let head = self.current_sha();
+        if rev == "HEAD" || rev == head {
+            return Ok(Some(head));
+        }
+        Ok(self.snapshots.contains_key(rev).then(|| rev.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -321,6 +330,19 @@ mod tests {
             store.read(&RelPath::new("foo.md").unwrap()).unwrap(),
             "hello"
         );
+    }
+
+    #[test]
+    fn resolve_revision_names_snapshots_and_head() {
+        let mut store = MemoryStore::new();
+        store
+            .write(&RelPath::new("a.md").unwrap(), "a".to_string())
+            .unwrap();
+        store.commit().unwrap();
+        let head = store.head_sha().unwrap();
+        assert_eq!(store.resolve_revision("HEAD").unwrap(), Some(head.clone()));
+        assert_eq!(store.resolve_revision(&head).unwrap(), Some(head));
+        assert_eq!(store.resolve_revision("mem-999").unwrap(), None);
     }
 
     #[test]

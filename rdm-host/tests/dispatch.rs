@@ -12,7 +12,7 @@ use support::{ScriptedExtension, failure};
 fn ports(store: &mut MemoryStore) -> Ports<'_, MemoryStore> {
     Ports {
         store,
-        source: None,
+        workspace: Default::default(),
         context: support::context(),
     }
 }

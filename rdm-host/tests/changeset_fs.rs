@@ -30,7 +30,7 @@ fn a_failing_call_writes_no_file() {
     host.call(
         Ports {
             store: &mut store,
-            source: None,
+            workspace: Default::default(),
             context: support::context(),
         },
         "alpha.write-two",
@@ -58,7 +58,7 @@ fn a_succeeding_call_writes_its_files() {
     host.call(
         Ports {
             store: &mut store,
-            source: None,
+            workspace: Default::default(),
             context: support::context(),
         },
         "alpha.write",
@@ -97,7 +97,7 @@ fn validate_refusal_leaves_nothing_on_disk() {
         .call(
             Ports {
                 store: &mut store,
-                source: None,
+                workspace: Default::default(),
                 context: support::context(),
             },
             "alpha.write",
@@ -136,7 +136,7 @@ fn post_write_failure_leaves_file_on_disk() {
         .call(
             Ports {
                 store: &mut store,
-                source: None,
+                workspace: Default::default(),
                 context: support::context(),
             },
             "alpha.write",

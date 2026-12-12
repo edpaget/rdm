@@ -85,9 +85,13 @@ pub enum Error {
         /// The layout named.
         layout: String,
     },
-    /// A source-repository read, when the caller attached no source
-    /// repository.
-    NoSourceRepo,
+    /// A workspace read of a repository facet the caller did not attach.
+    NoRepository {
+        /// The role read.
+        role: crate::workspace::RepoRole,
+        /// The facet read.
+        facet: crate::workspace::RepoFacet,
+    },
     /// Subscribers to a refusing event (`pre-write` or `validate`) refused
     /// the operation's writes; every write was discarded.
     Refused {
@@ -142,7 +146,7 @@ impl Error {
             Error::InvalidDocRef { .. } => "invalid-doc-ref",
             Error::DocumentNotFound { .. } => "document-not-found",
             Error::UnknownLayout { .. } => "unknown-layout",
-            Error::NoSourceRepo => "no-source-repo",
+            Error::NoRepository { .. } => "no-repository",
             Error::Refused { .. } => "refused",
             Error::WriteRefused { .. } => "write-refused",
             Error::WriteInEvent { .. } => "write-in-event",
@@ -160,7 +164,7 @@ impl Error {
             | Error::InvalidDocRef { .. }
             | Error::UnknownLayout { .. } => ErrorClass::InvalidInput,
             Error::Reentrant { .. }
-            | Error::NoSourceRepo
+            | Error::NoRepository { .. }
             | Error::Refused { .. }
             | Error::WriteRefused { .. }
             | Error::WriteInEvent { .. }
@@ -245,10 +249,10 @@ impl fmt::Display for Error {
             Error::UnknownLayout { kind, layout } => {
                 write!(f, "kind `{kind}` has no layout named `{layout}`")
             }
-            Error::NoSourceRepo => write!(
+            Error::NoRepository { role, facet } => write!(
                 f,
-                "no source repository is attached to this call — run it from inside the \
-                 project's source checkout"
+                "no {role} repository ({facet}) is attached to this call — run it from inside \
+                 the project's source checkout"
             ),
             Error::Refused {
                 op,
