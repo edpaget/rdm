@@ -71,6 +71,15 @@ fn run() -> Result<()> {
         return commands::ext::run(command, cli.root, &global_config, cli.format);
     }
 
+    // Refuse a plan repo that requires an extension this machine does not
+    // provide — reads included — with the same exemptions as above.
+    if !matches!(cli.command, Command::Cost { command: None, .. })
+        && let Ok(root) = paths::resolve_root(cli.root.clone(), &global_config)
+        && let Ok(root) = paths::expand_root(root)
+    {
+        extensions::ensure_requirements(&root, &global_config)?;
+    }
+
     // Handle config commands early — some don't need a repo.
     if let Command::Config { command } = cli.command {
         return commands::config::run(command, &cli.root, &global_config);

@@ -183,6 +183,7 @@ verify = "npm test"            # per-project override of dispatch.verify
 | `gates.reviewed` | bool | `false` | When `true`, `phase update --status reviewed` / `task update --status reviewed` refuse unless an approved plan, an approving `change/` review naming it, and a clean worktree all exist. Repo-only. See [`core-enforced-gates.md`](core-enforced-gates.md) |
 | `max_refutations` | non-negative integer | *(none — the engine's `DEFAULT_MAX_REFUTATIONS`, 5)* | Per-run refutation budget for the review engines: at most this many consolidated units (distinct defects) per review unit are graded by a refuter; the rest pass through un-refuted. Settable in repo, global and per-project config. See [`max_refutations` precedence](#max_refutations-precedence) |
 | `min_rdm_version` | string (semantic version) | *(none)* | The oldest rdm allowed to operate on this repo. A strict semantic version (`0.25.0`; not `0.25`, `v0.25.0` or padded with spaces); a malformed or non-string value is refused rather than ignored. A pre-release sorts below its release, so `0.25.0-dev` is refused by `0.25.0`; build metadata is ignored. Repo-only. See [Minimum rdm version](#minimum-rdm-version) |
+| `extensions.required.<name>` | string (semantic version range) | *(none)* | An extension working on this repo needs, and the range of its version (`"^1.2"`). While one is not provided — neither compiled in nor trusted on this machine, or at a version outside the range — every command on the repo but `rdm ext` refuses. `required` is the only key allowed under `[extensions]`: a repo can never name the path or command that runs an extension. Repo-only. See [Required extensions](#required-extensions) |
 | `projects.<name>` | table | *(none)* | Per-project overrides of the project-scopable keys (`dispatch.verify`, `gates.reviewed`, `default_branch`, `max_refutations`), in the same shape as the top-level fields (e.g. `[projects.web.dispatch] verify = "..."`). Repo-only. Set with `rdm config set <key> <value> --project <name>` |
 
 ### Minimum rdm version
@@ -194,6 +195,17 @@ Set it to a *released* version: a development build reports the workspace versio
 rdm raises the key itself when it writes a roadmap, whose `phases` and `dependencies` it spells as `rdm:` links: the declared minimum becomes at least the first release that reads links (`0.24.2`), so a guarded older rdm refuses the repo instead of misreading it. A development build below that release stamps its own version instead, so it never locks itself out. The raise never lowers the value, leaves an equal or higher one untouched, and edits only that value (or adds the key as the first line), keeping the rest of `rdm.toml` byte for byte; it is staged with the roadmap in the same changeset. `rdm migrate links` raises it once, in its one changeset, when it respells at least one roadmap; respelling only plans and reviews leaves it alone, as those were always written as links. If `rdm.toml` is not valid TOML the raise cannot happen, so every command that writes a roadmap (`roadmap create`/`update`/`split`/`depend`/`undepend`, `phase create`/`remove`, `promote`, `migrate links` when it would respell a roadmap, ...) is refused with nothing written, and the error tells you to fix the file's TOML syntax; commands that write no roadmap keep warning about the malformed config and falling back as before. Releases before the guard ignore the key and misread link-spelled roadmaps, so upgrade every rdm that works on a shared plan repo.
 
 Commands that never open a plan repo (`--version`, `--help`, bare `rdm cost`) are unaffected.
+
+### Required extensions
+
+```toml
+[extensions.required]
+acme = "^1.2"
+```
+
+Each entry names an extension (lowercase kebab-case) and a semantic version range. It is met when an extension of that name is registered at a version in the range: one compiled into this rdm, or an executable the user trusted on this machine with `rdm ext trust <name> --path <executable>` (recorded in the user's global config, never here). While any entry is unmet, every command on the repo — reads included — refuses, naming each unmet extension, its range, why it is unmet, and the `rdm ext trust` command for it; `rdm ext list|trust|untrust|doctor`, `--help`, `--version` and bare `rdm cost` still work. Any other key under `[extensions]`, or an entry that is not a range string, refuses every command but `rdm ext` too, rather than being ignored. See [`extension-host.md` § Required extensions](extension-host.md#required-extensions).
+
+rdm never writes this table, so it never raises `min_rdm_version` for it. An rdm released before required extensions ignores the table and works on the repo as if nothing were required, so **set `min_rdm_version` to the first release that enforces it (the release after 0.25.0) alongside the table**: older binaries then refuse the repo instead of skipping the requirement.
 
 `hook_timeout_secs` is retired: a config that still sets it loads, the value has no effect, and `rdm config get/set hook_timeout_secs` report the key as retired.
 

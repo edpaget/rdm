@@ -2,13 +2,18 @@
 //! once the user's global config trusts it by path — never because it is on
 //! `PATH` or a plan repo names it — replacing it at that path needs no
 //! re-trust, and `rdm ext doctor` starts each trusted extension and reports
-//! its manifest or why it failed.
+//! its manifest or why it failed. A plan repo requiring an extension this
+//! machine does not provide refuses every command but `rdm ext`.
 //!
 //! Every test runs `rdm` with its own `HOME` and XDG config, cache and data
 //! directories, and its own copies of the fixture executable, each with its
 //! own scenario and start log, so no test touches the real user config or
 //! cache, or shares a process with another.
 
+#[path = "support/every_command.rs"]
+mod every_command;
+
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -18,6 +23,8 @@ use predicates::prelude::*;
 use rdm_devtools::ext_fixture::Scenario;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use every_command::{listed_subcommands, refusal_table, snapshot};
 
 /// The fixture executable extension, which the workspace build puts next to
 /// `rdm`.
@@ -167,6 +174,16 @@ impl Fixture {
     fn write_global(&self, toml: &str) {
         fs::create_dir_all(self.global_config().parent().unwrap()).unwrap();
         fs::write(self.global_config(), toml).unwrap();
+    }
+
+    /// Replaces what an earlier call appended to the repo's `rdm.toml` with
+    /// `toml`.
+    fn set_rdm_toml_extra(&self, toml: &str) {
+        const MARK: &str = "# --- test extra ---\n";
+        let path = self.root.path().join("rdm.toml");
+        let contents = fs::read_to_string(&path).unwrap();
+        let kept = contents.split(MARK).next().unwrap();
+        fs::write(path, format!("{kept}{MARK}{toml}")).unwrap();
     }
 
     /// The names of the operations `op list --format json` lists.
@@ -554,4 +571,223 @@ fn doctor_starts_an_extension_even_when_its_manifest_is_cached() {
     assert_eq!(entry["ok"], false, "{report}");
     assert_eq!(entry["refusal"]["code"], "host.initialize-failed");
     assert_eq!(starts(&good), before + 1, "doctor started it");
+}
+
+/// The refusal's heading, which `rdm ext` never prints.
+const HEADING: &str = "requires extensions this machine does not provide";
+
+/// Asserts `stderr` is the refusal for `fx` (untrusted), `gone` (trusted
+/// at a deleted path) and `old` (trusted at 1.0.0), all `^1` but `old`'s
+/// `^2`.
+fn assert_refusal(stderr: &str, args: &[String]) {
+    assert!(stderr.contains(HEADING), "{args:?}: {stderr}");
+    for (name, range) in [("fx", "^1"), ("gone", "^1"), ("old", "^2")] {
+        assert!(
+            stderr.contains(&format!("{name} {range}: ")),
+            "{args:?}: no {name} {range} in {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("rdm ext trust {name} --path")),
+            "{args:?}: no trust command for {name} in {stderr}"
+        );
+    }
+    assert!(
+        stderr.contains("fx ^1: not trusted on this machine"),
+        "{args:?}: {stderr}"
+    );
+    assert!(stderr.contains("1.0.0"), "{args:?}: {stderr}");
+    assert!(stderr.contains("not found"), "{args:?}: {stderr}");
+}
+
+#[test]
+fn every_command_but_ext_refuses_unmet_requirements() {
+    let fx = Fixture::new();
+    let gone = fx.install("gone", Scenario::new("gone"));
+    let old = fx.install("old", versioned("old", "1.0.0"));
+    fx.run_ok(&["ext", "trust", "gone", "--path", path_str(&gone)]);
+    fx.run_ok(&["ext", "trust", "old", "--path", path_str(&old)]);
+    fs::remove_file(&gone).unwrap();
+    fx.set_rdm_toml_extra("[extensions.required]\nfx = \"^1\"\ngone = \"^1\"\nold = \"^2\"\n");
+
+    let other = TempDir::new().unwrap();
+    let mut table = refusal_table(&other.path().join("clone"));
+    let covered: BTreeSet<String> = table.iter().map(|(c, _)| c.to_string()).collect();
+    let uncovered: BTreeSet<String> = listed_subcommands().difference(&covered).cloned().collect();
+    assert_eq!(uncovered, BTreeSet::from(["ext".to_string()]));
+    // `op` is hidden from `--help`, so the completeness check cannot see
+    // it; it builds the extension host itself, so it is covered here.
+    table.push(("op", vec!["op".into(), "list".into()]));
+    table.push((
+        "op",
+        vec![
+            "op".into(),
+            "call".into(),
+            "fx.echo".into(),
+            "--input".into(),
+            r#"{"text":"hi"}"#.into(),
+        ],
+    ));
+
+    let before = snapshot(fx.root.path());
+    for (_, args) in &table {
+        let out = fx.rdm().args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?} succeeded");
+        assert_refusal(&String::from_utf8(out.stderr).unwrap(), args);
+    }
+    assert_eq!(snapshot(fx.root.path()), before, "a refused command wrote");
+    assert!(!other.path().join("clone").exists(), "bootstrap cloned");
+
+    // Commands that never open a plan repo, and `rdm ext`, are exempt.
+    fx.rdm().arg("--version").assert().success();
+    fx.rdm().arg("--help").assert().success();
+    fx.rdm().args(["task", "--help"]).assert().success();
+    fx.rdm()
+        .args(["ext", "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("fx"))
+        .stdout(predicate::str::contains("not trusted"));
+    let out = fx.rdm().args(["ext", "doctor"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    for (name, range) in [("fx", "^1"), ("gone", "^1"), ("old", "^2")] {
+        assert!(
+            stdout.contains(&format!("required {name} {range}: ")),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!("rdm ext trust {name} --path")),
+            "{stdout}"
+        );
+    }
+    assert!(!stderr.contains(HEADING), "{stderr}");
+    // `cost` with no session to report fails on its own terms, past the
+    // check.
+    fx.rdm()
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .arg("cost")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no session to report"))
+        .stderr(predicate::str::contains(HEADING).not());
+    assert_eq!(snapshot(fx.root.path()), before, "an exempt command wrote");
+}
+
+#[test]
+fn a_repo_naming_an_extension_cannot_make_it_run() {
+    let fx = Fixture::new();
+    let on_path = fx.install("rdm-ext-fx", Scenario::new("fx"));
+    let at_bin = fx.install("fx", Scenario::new("fx"));
+    let ran = || log_of(&on_path).exists() || log_of(&at_bin).exists();
+
+    fx.set_rdm_toml_extra("[extensions.required]\nfx = \"^1\"\n");
+    fx.rdm_with_bin_on_path()
+        .args(["task", "list", "--project", "p"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "fx ^1: not trusted on this machine",
+        ))
+        .stderr(predicate::str::contains("rdm ext trust fx --path"));
+    assert!(!ran(), "a required extension ran untrusted");
+
+    for (extra, error) in [
+        (
+            format!("[extensions.trusted.fx]\npath = {:?}\n", path_str(&at_bin)),
+            "'extensions.trusted' is not allowed in rdm.toml",
+        ),
+        (
+            format!(
+                "[extensions.required]\nfx = {{ path = {:?} }}\n",
+                path_str(&at_bin)
+            ),
+            "for 'extensions.required.fx'",
+        ),
+    ] {
+        fx.set_rdm_toml_extra(&extra);
+        for args in [&["task", "list", "--project", "p"][..], &["op", "list"][..]] {
+            fx.rdm_with_bin_on_path()
+                .args(args)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains(error))
+                .stderr(predicate::str::contains("rdm ext trust"));
+        }
+        fx.rdm_with_bin_on_path()
+            .args(["ext", "list"])
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("warning"));
+        assert!(!ran(), "a repo's path ran: {extra}");
+    }
+}
+
+/// Runs a reading and a writing command, returning each one's success and
+/// stdout.
+fn read_and_write(fx: &Fixture) -> Vec<(bool, String)> {
+    [
+        &["task", "list", "--format", "json", "--project", "p"][..],
+        &[
+            "task",
+            "create",
+            "new",
+            "--title",
+            "N",
+            "--body",
+            "B",
+            "--no-edit",
+            "--format",
+            "json",
+            "--project",
+            "p",
+        ][..],
+        &["task", "list", "--format", "json", "--project", "p"][..],
+    ]
+    .iter()
+    .map(|args| {
+        let out = fx.rdm().args(*args).output().unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(!stderr.contains(HEADING), "{args:?}: {stderr}");
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    })
+    .collect()
+}
+
+#[test]
+fn trusting_a_required_extension_lifts_the_refusal() {
+    let plain = Fixture::new();
+    let fx = Fixture::new();
+    let exe = fx.install("fx", Scenario::new("fx"));
+    fx.set_rdm_toml_extra("[extensions.required]\nfx = \"^1\"\n");
+    fx.rdm()
+        .args(["task", "list", "--project", "p"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(HEADING));
+
+    fx.run_ok(&["ext", "trust", "fx", "--path", path_str(&exe)]);
+    let expected = read_and_write(&plain);
+    assert!(expected.iter().all(|(ok, _)| *ok), "{expected:?}");
+    assert_eq!(read_and_write(&fx), expected);
+}
+
+#[test]
+fn a_malformed_requirement_refuses() {
+    let fx = Fixture::new();
+    fx.set_rdm_toml_extra("[extensions.required]\nfx = \"latest\"\n");
+    let before = snapshot(fx.root.path());
+    fx.rdm()
+        .args(["roadmap", "list", "--project", "p"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "invalid value 'latest' for 'extensions.required.fx'",
+        ));
+    fx.rdm()
+        .args(["ext", "list"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("extensions.required.fx"));
+    assert_eq!(snapshot(fx.root.path()), before);
 }

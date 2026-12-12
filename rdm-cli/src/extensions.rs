@@ -8,6 +8,12 @@
 //! never because a plan repo names it or it is on `PATH`. It runs with the
 //! user's authority. Built-ins are registered first, so one always wins a
 //! clash of names.
+//!
+//! A plan repo may require extensions (`[extensions.required]` in its
+//! `rdm.toml`); [`ensure_requirements`] refuses every command on it but
+//! `rdm ext` while one is unmet.
+
+use std::path::Path;
 
 use rdm_core::config::GlobalConfig;
 use rdm_host::{
@@ -85,7 +91,11 @@ pub(crate) fn describe_unmet(unmet: &UnmetRequirement, global: &GlobalConfig) ->
         (Unmet::OutOfRange { found }, Some(path)) => {
             format!("trusted at {path}, but it is version {found}")
         }
-        (Unmet::OutOfRange { found }, None) => format!("the built-in is version {found}"),
+        (Unmet::OutOfRange { found }, None) => format!(
+            "the built-in is version {found}, and a built-in wins over a trusted executable — \
+             use an rdm whose built-in `{}` is in range",
+            unmet.name
+        ),
         (Unmet::Refused(reason), Some(path)) => {
             format!("trusted at {path}, but it was not registered: {reason}")
         }
@@ -93,6 +103,46 @@ pub(crate) fn describe_unmet(unmet: &UnmetRequirement, global: &GlobalConfig) ->
     };
     format!("{} {}: {why}", unmet.name, unmet.range)
 }
+
+/// Refuses a plan repo at `root` that requires an extension this machine
+/// does not provide: one not trusted (nor compiled in), trusted but not
+/// registered — missing at its path, failing to start, misnamed — or
+/// registered at a version outside the range. The error names each such
+/// extension, its range and why, and the `rdm ext trust` command for each.
+///
+/// A repo requiring nothing costs nothing: no host is built.
+///
+/// # Errors
+///
+/// The refusal above, or the repo's malformed `[extensions]` table
+/// ([`rdm_core::root::required_extensions`]) — a requirement that cannot be
+/// read refuses too, rather than being skipped.
+pub(crate) fn ensure_requirements(root: &Path, global: &GlobalConfig) -> anyhow::Result<()> {
+    let required = rdm_core::root::required_extensions(root)?;
+    if required.is_empty() {
+        return Ok(());
+    }
+    let unmet = host(global).unmet_requirements(&required);
+    if unmet.is_empty() {
+        return Ok(());
+    }
+    let mut message = format!("{REFUSAL_HEADING}:");
+    for unmet in &unmet {
+        message.push_str(&format!("\n  {}", describe_unmet(unmet, global)));
+    }
+    message.push_str("\nTrust an executable for each:");
+    for unmet in &unmet {
+        message.push_str(&format!("\n  {}", trust_command(&unmet.name)));
+    }
+    message.push_str(
+        "\n`rdm ext doctor` checks the trusted extensions; `rdm ext` commands still work on \
+         this repo.",
+    );
+    anyhow::bail!(message)
+}
+
+/// How the refusal of a repo with unmet required extensions begins.
+const REFUSAL_HEADING: &str = "this plan repo requires extensions this machine does not provide";
 
 /// The command that trusts an executable as `name`.
 pub(crate) fn trust_command(name: &str) -> String {

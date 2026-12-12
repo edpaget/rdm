@@ -728,6 +728,47 @@ executables: `rdm op list` and `rdm op call` reach their operations, and
 refuse to rewrite one that is malformed, rather than replace your other
 settings with defaults.
 
+### Required extensions
+
+A plan repo can say which extensions working on it needs, by name and
+semantic version range, in its `rdm.toml` — and nothing else under
+`[extensions]`:
+
+```toml
+[extensions.required]
+acme = "^1.2"
+```
+
+A requirement is met when an extension of that name is registered at a
+version in the range: a built-in this build compiled in, or an executable
+trusted on this machine (`ExtensionHost::unmet_requirements`). While one is
+unmet, **every command on the repo refuses, reads included** — an extension
+the repo relies on to validate or enrich its documents would otherwise be
+silently skipped. The refusal lists each unmet extension with its range and
+why — not trusted on this machine; trusted at a path but not registered
+(missing there, failing to start, naming itself something else) and why; or
+trusted at another version — then one `rdm ext trust <name> --path
+<executable>` line for each, and says that `rdm ext doctor` checks them.
+
+Exempt are `rdm ext …` (how a requirement is met), `--help`, `--version` and
+`help` (answered before any check), and bare `rdm cost`, which opens no plan
+repo. `rdm ext` is still refused by a repo too new for this rdm
+(`min_rdm_version`): such a repo may give `[extensions]` a meaning this rdm
+does not know.
+
+`rdm.toml` can never make an executable run. Any other key under
+`[extensions]` (`[extensions.trusted]`, say), or a requirement that is not a
+version range string (`acme = { path = "…" }`), is refused with an error
+saying the path belongs in your own config via `rdm ext trust`; a malformed
+`[extensions]` table refuses every command but `rdm ext`, as an unmet
+requirement does, rather than being skipped. A repo that requires nothing
+takes none of this path: no extension host is built.
+
+The check builds its own extension host, starting a trusted executable only
+when its manifest is not cached, and drops it before the command runs; the
+first-party commands still call rdm's library directly (above), so what a
+requirement guarantees today is that the extension is present and in range.
+
 The first-party commands (`rdm task …`, `rdm roadmap …` and the rest) still
 call rdm's library directly rather than through the host, so a trusted
 executable's `pre-write` and `validate` subscribers see writes made through
