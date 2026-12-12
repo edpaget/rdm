@@ -331,6 +331,7 @@ fn core_error(err: CoreError) -> ExtensionError {
     let class = match err {
         CoreError::TaskNotFound(_) | CoreError::ProjectNotFound(_) => ErrorClass::NotFound,
         CoreError::DuplicateSlug(_) => ErrorClass::Conflict,
+        CoreError::WriteRefused { .. } => ErrorClass::Refused,
         _ => ErrorClass::Internal,
     };
     ExtensionError::new(format!("tasks.{}", kebab(&variant)), err.to_string(), class)
@@ -347,6 +348,7 @@ impl Extension for TasksExtension {
             api: VersionReq::parse("^0.1").map_err(|err| internal(err.to_string()))?,
             requires: BTreeMap::new(),
             operations: operations(),
+            subscriptions: Vec::new(),
         })
     }
 

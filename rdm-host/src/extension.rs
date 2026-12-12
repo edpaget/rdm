@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::Error;
+use crate::event::{Event, Verdict};
 use crate::host_api::Host;
 use crate::manifest::Manifest;
 
 /// A unit that contributes operations, compiled into the binary.
 ///
-/// The host calls [`manifest`](Self::manifest) once, at registration, and
-/// [`call`](Self::call) for each operation the manifest declares. An
+/// The host calls [`manifest`](Self::manifest) once, at registration,
+/// [`call`](Self::call) for each operation the manifest declares, and
+/// [`event`](Self::event) for each event its manifest subscribes to. An
 /// extension reaches documents, the source repository and other
 /// extensions' operations only through the [`Host`] it is handed.
 pub trait Extension: Send {
@@ -39,6 +41,37 @@ pub trait Extension: Send {
         input: Value,
         host: &mut dyn Host,
     ) -> Result<Value, ExtensionError>;
+
+    /// Handles `event`, one the manifest subscribes to, and answers
+    /// whether to let the write stand.
+    ///
+    /// `host` is read-only while an event is delivered: writing through
+    /// it fails with [`Error::WriteInEvent`] (or, through the store port,
+    /// `rdm_kernel::Error::WriteRefused`), and calling a mutating operation
+    /// is refused; read-only operations may be called. The call's context
+    /// is `event.context`, and [`Host::context`] too.
+    ///
+    /// The default handles no event: it fails, so an extension that
+    /// subscribes without implementing this refuses every `pre-write` and
+    /// `validate` it is sent rather than accepting them unseen.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExtensionError`] when it cannot decide. For `pre-write` and
+    /// `validate` that refuses the write, as [`Verdict::Refuse`] does; for
+    /// `post-write` and `post-commit` it is reported.
+    fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
+        let _ = host;
+        Err(ExtensionError::new(
+            "host.event-not-handled",
+            format!(
+                "the extension subscribes to `{}` but does not handle events — implement \
+                 `Extension::event`",
+                event.event
+            ),
+            ErrorClass::Internal,
+        ))
+    }
 }
 
 /// The status class an [`ExtensionError`] declares, which an adapter maps

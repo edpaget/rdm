@@ -13,6 +13,7 @@ fn ports(store: &mut MemoryStore) -> Ports<'_, MemoryStore> {
     Ports {
         store,
         source: None,
+        context: support::context(),
     }
 }
 
@@ -62,7 +63,8 @@ fn invalid_input_never_reaches_the_extension() {
 
     let out = host
         .call(ports(&mut store), "alpha.echo", json!({ "project": "p" }))
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(out, json!({ "ok": true }));
     assert_eq!(*calls.lock().unwrap(), ["alpha.echo"]);
 }
@@ -159,7 +161,8 @@ fn doc_list_filters_by_tag_and_field() {
 
     let all = host
         .call(ports(&mut store), "doc.list", json!({ "project": "p" }))
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(ids(&all), ["a", "b"]);
     assert_eq!(all[0]["path"], "projects/p/widgets/a.md");
     assert_eq!(all[0]["tags"], json!(["ui"]));
@@ -175,7 +178,8 @@ fn doc_list_filters_by_tag_and_field() {
             "doc.list",
             json!({ "project": "p", "tags": ["ui", "bug"] }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(ids(&bugs), ["b"]);
 
     let done = host
@@ -184,7 +188,8 @@ fn doc_list_filters_by_tag_and_field() {
             "doc.list",
             json!({ "project": "p", "where": [{ "field": "status", "equals": "done" }] }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(ids(&done), ["b"]);
 }
 
@@ -203,7 +208,7 @@ fn doc_get_finds_a_document_in_any_layout_and_at_a_revision() {
     store.commit().unwrap();
 
     let get = |host: &mut ExtensionHost<'_>, store: &mut MemoryStore, input: Value| {
-        host.call(ports(store), "doc.get", input).unwrap()
+        host.call(ports(store), "doc.get", input).unwrap().output
     };
     let archived = get(
         &mut host,
@@ -245,7 +250,8 @@ fn edge_list_and_tag_list() {
             "edge.list",
             json!({ "project": "p", "to": "widget/b" }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(edges.as_array().unwrap().len(), 1, "{edges}");
     assert_eq!(edges[0]["source"], "widget/a");
     assert_eq!(edges[0]["target"], "rdm:widget/b");
@@ -257,12 +263,14 @@ fn edge_list_and_tag_list() {
             "edge.list",
             json!({ "project": "p", "from": "widget/b" }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(none, json!([]));
 
     let tags = host
         .call(ports(&mut store), "tag.list", json!({ "project": "p" }))
-        .unwrap();
+        .unwrap()
+        .output;
     assert_eq!(
         tags,
         json!([

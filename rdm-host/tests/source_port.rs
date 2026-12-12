@@ -107,11 +107,13 @@ fn a_top_level_call_reaches_the_attached_source() {
             Ports {
                 store: &mut store,
                 source: Some(&source),
+                context: support::context(),
             },
             "alpha.src",
             json!({ "rev": "top" }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
 
     assert_eq!(output, answers("top"));
     assert_eq!(source.calls(), calls_for("top"));
@@ -129,11 +131,13 @@ fn a_nested_call_reaches_the_attached_source() {
             Ports {
                 store: &mut store,
                 source: Some(&source),
+                context: support::context(),
             },
             "beta.outer",
             json!({ "rev": "nested" }),
         )
-        .unwrap();
+        .unwrap()
+        .output;
 
     assert_eq!(output, answers("nested"));
     assert_eq!(source.calls(), calls_for("nested"));
@@ -186,6 +190,7 @@ fn without_a_source_every_method_is_refused_top_level_and_nested() {
         Ports {
             store: &mut store,
             source: None,
+            context: support::context(),
         },
         "beta.outer",
         json!({}),
@@ -212,6 +217,7 @@ fn a_refused_source_read_fails_the_call_as_refused() {
             Ports {
                 store: &mut store,
                 source: None,
+                context: support::context(),
             },
             "alpha.src",
             json!({}),

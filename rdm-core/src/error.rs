@@ -751,6 +751,14 @@ pub enum Error {
         /// The store-relative path.
         path: String,
     },
+    /// A write was refused before it was staged, by a rule it is subject to
+    /// (an extension subscribed to `pre-write`). Nothing was staged.
+    WriteRefused {
+        /// The store-relative path that was to be written or deleted.
+        path: String,
+        /// Why it was refused.
+        reason: String,
+    },
     /// The plan repo root could not be determined from any source in the
     /// priority chain (explicit override, global config `root`, XDG data dir).
     RootNotDetermined,
@@ -1699,6 +1707,11 @@ impl std::fmt::Display for Error {
                      Path: {path}"
                 )
             }
+            Error::WriteRefused { path, reason } => write!(
+                f,
+                "refused to write {path} before it was staged: {reason}. Nothing was staged — \
+                 address the refusal and re-run the command"
+            ),
             Error::RootNotDetermined => {
                 write!(
                     f,
@@ -1772,6 +1785,7 @@ impl From<rdm_kernel::Error> for Error {
                 Error::ChangesetDeletePathRecreated { item, path }
             }
             K::InvalidRevisionInput(value) => Error::InvalidChangeRevisionInput(value),
+            K::WriteRefused { path, reason } => Error::WriteRefused { path, reason },
             K::FrontmatterParse(e) => Error::FrontmatterParse(e),
             K::FrontmatterMissing => Error::FrontmatterMissing,
             K::InvalidTag(tag) => Error::InvalidTag(tag),
@@ -1910,6 +1924,13 @@ mod tests {
             (K::FrontmatterMissing, |e| {
                 matches!(e, Error::FrontmatterMissing)
             }),
+            (
+                K::WriteRefused {
+                    path: TASK_FILE.to_string(),
+                    reason: "extension `guard` refused it".to_string(),
+                },
+                |e| matches!(e, Error::WriteRefused { .. }),
+            ),
             (K::InvalidTag(" ".to_string()), |e| {
                 matches!(e, Error::InvalidTag(_))
             }),

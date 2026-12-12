@@ -1,11 +1,13 @@
 //! The dispatcher: [`ExtensionHost::call`] runs one top-level operation as
 //! one changeset, through a call scope that implements [`Host`] for the
-//! extension it calls.
+//! extension it calls, and delivers the write-path events around it.
 
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::{Duration, Instant};
 
 use rdm_kernel::edge::{Edge, EdgeTable};
-use rdm_kernel::kind::{DocRef, KindRegistry};
+use rdm_kernel::kind::{DocRef, KindRegistry, Located};
 use rdm_kernel::query::{self, DocQuery, ListedDoc};
 use rdm_kernel::source::{SourceEntry, SourceRepo};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
@@ -13,19 +15,37 @@ use rdm_kernel::tags::{self, TagUse};
 use rdm_kernel::{Doc, VersionedStore};
 use serde_json::Value;
 
+use crate::context::CallContext;
 use crate::error::{Error, Result};
-use crate::extension::{Extension, ExtensionError};
+use crate::event::{
+    Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
+    Verdict,
+};
+use crate::extension::ExtensionError;
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::Manifest;
-use crate::registry::{ExtensionHost, OpEntry};
+use crate::registry::{ExtensionHost, OpEntry, Slot};
 
 /// What a top-level call runs against: the store its writes are staged in,
-/// and the source repository, when the caller has one.
+/// the source repository, when the caller has one, and the call's context.
 pub struct Ports<'a, S> {
     /// The store. Nothing may be staged in it when the call begins.
     pub store: &'a mut S,
     /// The source repository the source-port methods read, if any.
     pub source: Option<&'a dyn SourceRepo>,
+    /// The call's context, which every operation and subscriber of the
+    /// call reads.
+    pub context: &'a CallContext,
+}
+
+/// What a successful top-level call returns.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CallOutcome {
+    /// The operation's output.
+    pub output: Value,
+    /// The `post-write` subscribers that failed. They undo nothing: the
+    /// changeset was flushed before they ran.
+    pub reports: Vec<EventFailure>,
 }
 
 impl ExtensionHost<'_> {
@@ -34,18 +54,27 @@ impl ExtensionHost<'_> {
     /// The input is validated against the operation's input schema before
     /// the extension runs, and its output against its output schema after.
     /// Every write any extension makes during the call, nested calls
-    /// included, is staged in `ports.store`. When the call succeeds and the
-    /// operation is mutating, the store is committed — flushed — exactly
-    /// once; a read-only operation is never committed. When it fails in any
-    /// way, the store is discarded and the error returned.
+    /// included, is staged in `ports.store`; before each document write is
+    /// staged, it is delivered as `pre-write` to the subscribers of its
+    /// kind that are not on the call stack.
+    ///
+    /// When the call succeeds and the operation is mutating, its changed
+    /// documents are delivered once as `validate`, then the store is
+    /// committed — flushed — exactly once, then they are delivered as
+    /// `post-write`, whose failures are returned in
+    /// [`CallOutcome::reports`]. A read-only operation is never committed.
+    /// When the call fails in any way, the store is discarded and the error
+    /// returned.
     ///
     /// A read-only operation (top-level or nested) that staged a write
     /// fails with [`Error::ReadOnlyOperationWrote`]. A nested call that
     /// fails after its subtree staged a write fails the whole call with
     /// [`Error::NestedCallFailed`], even when its caller handled the
     /// failure, because the store has no savepoints; a nested call refused
-    /// before it runs (unknown operation, invalid input, re-entry) stages
-    /// nothing and does not.
+    /// before it runs (unknown operation, invalid input, re-entry, an
+    /// unavailable extension) stages nothing and does not. A `pre-write`
+    /// refusal likewise fails the whole call, whatever the writer does with
+    /// the error, and wins over every other outcome.
     ///
     /// # Preconditions
     ///
@@ -55,25 +84,32 @@ impl ExtensionHost<'_> {
     /// # Errors
     ///
     /// [`Error::UnknownOperation`], [`Error::InvalidInput`],
-    /// [`Error::InvalidOutput`], [`Error::ReadOnlyOperationWrote`],
-    /// [`Error::NestedCallFailed`], [`Error::Extension`] for the
-    /// operation's own failure, or [`Error::Kernel`] when the commit fails.
+    /// [`Error::ExtensionUnavailable`], [`Error::InvalidOutput`],
+    /// [`Error::ReadOnlyOperationWrote`], [`Error::NestedCallFailed`],
+    /// [`Error::Extension`] for the operation's own failure,
+    /// [`Error::Refused`] when a `pre-write` or `validate` subscriber
+    /// refused, or [`Error::Kernel`] when the commit fails.
     pub fn call<S: VersionedStore>(
         &mut self,
         ports: Ports<'_, S>,
         op: &str,
         input: Value,
-    ) -> Result<Value> {
-        let Ports { store, source } = ports;
-        let mut state = CallState::default();
+    ) -> Result<CallOutcome> {
+        let Ports {
+            store,
+            source,
+            context,
+        } = ports;
+        let mut state = CallState::new(Some(op));
         let ExtensionHost {
             kinds,
             manifests,
             slots,
             ops,
+            deadline,
             ..
         } = self;
-        let (result, _) = CallScope {
+        let mut scope = CallScope {
             kinds,
             manifests: manifests.as_slice(),
             ops: &*ops,
@@ -81,9 +117,22 @@ impl ExtensionHost<'_> {
             state: &mut state,
             store: &mut *store,
             source,
+            context,
+            deadline: *deadline,
+            mode: Mode::Operation,
+        };
+        let (result, _) = scope.invoke(op, input);
+
+        let refused = std::mem::take(&mut scope.state.refusals);
+        if !refused.is_empty() {
+            scope.store.discard();
+            return Err(Error::Refused {
+                op: op.to_string(),
+                event: EventName::PreWrite,
+                failures: refused,
+            });
         }
-        .invoke(op, input);
-        let result = match (result, state.poison.take()) {
+        let result = match (result, scope.state.poison.take()) {
             (Ok(_), Some((nested, source))) => Err(Error::NestedCallFailed {
                 op: op.to_string(),
                 nested,
@@ -91,47 +140,206 @@ impl ExtensionHost<'_> {
             }),
             (result, _) => result,
         };
-        match result {
-            Ok(value) => {
-                if ops.get(op).is_some_and(|entry| entry.mutates)
-                    && let Err(err) = store.commit()
-                {
-                    store.discard();
-                    return Err(Error::Kernel(err));
-                }
-                Ok(value)
-            }
+        let output = match result {
+            Ok(output) => output,
             Err(err) => {
-                store.discard();
-                Err(err)
+                scope.store.discard();
+                return Err(err);
+            }
+        };
+        if !scope.ops.get(op).is_some_and(|entry| entry.mutates) {
+            return Ok(CallOutcome {
+                output,
+                reports: Vec::new(),
+            });
+        }
+
+        let changes = scope.changeset();
+        if !changes.is_empty() {
+            let failures = scope.deliver(EventName::Validate, &changes, None);
+            if !failures.is_empty() {
+                scope.store.discard();
+                return Err(Error::Refused {
+                    op: op.to_string(),
+                    event: EventName::Validate,
+                    failures,
+                });
             }
         }
+        if let Err(err) = scope.store.commit() {
+            scope.store.discard();
+            return Err(Error::Kernel(err));
+        }
+        let reports = if changes.is_empty() {
+            Vec::new()
+        } else {
+            scope.deliver(EventName::PostWrite, &changes, None)
+        };
+        Ok(CallOutcome { output, reports })
+    }
+
+    /// Tells the subscribers that a commit landed: delivers `post-commit`
+    /// for the documents among `commit.paths`, to the subscribers of their
+    /// kinds, and returns their failures. A path that is no document is
+    /// left out.
+    ///
+    /// An adapter calls it after it makes a commit — `rdm commit` does —
+    /// because a commit batches many operations' changesets and happens
+    /// outside any one [`call`](Self::call). The subscribers read through
+    /// `ports.store` and cannot write; nothing is staged, committed or
+    /// discarded.
+    pub fn committed<S: VersionedStore>(
+        &mut self,
+        ports: Ports<'_, S>,
+        commit: &CommitInfo,
+    ) -> Vec<EventFailure> {
+        let Ports {
+            store,
+            source,
+            context,
+        } = ports;
+        let mut changes: Vec<Change> = commit
+            .paths
+            .iter()
+            .filter_map(|path| {
+                let path = RelPath::new(path).ok()?;
+                let located = self.kinds.classify(path.as_str())?;
+                Some(change(&located, &path, None))
+            })
+            .collect();
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        changes.dedup_by(|a, b| a.path == b.path);
+        if changes.is_empty() {
+            return Vec::new();
+        }
+        let mut state = CallState::new(None);
+        let ExtensionHost {
+            kinds,
+            manifests,
+            slots,
+            ops,
+            deadline,
+            ..
+        } = self;
+        CallScope {
+            kinds,
+            manifests: manifests.as_slice(),
+            ops: &*ops,
+            slots: slots.as_mut_slice(),
+            state: &mut state,
+            store,
+            source,
+            context,
+            deadline: *deadline,
+            mode: Mode::Event(EventName::PostCommit),
+        }
+        .deliver(EventName::PostCommit, &changes, Some(&commit.id))
+    }
+}
+
+/// Changed document `path`, where `located` places it.
+fn change(located: &Located, path: &RelPath, delta: Option<Delta>) -> Change {
+    Change {
+        kind: located.kind().to_string(),
+        id: located.id().to_string(),
+        project: located.var("project").map(str::to_string),
+        layout: located.layout().to_string(),
+        path: path.as_str().to_string(),
+        delta,
+    }
+}
+
+/// The text of a caught panic's payload.
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        (*text).to_string()
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text.clone()
+    } else {
+        "it panicked with a payload that is not text".to_string()
     }
 }
 
 /// What one top-level call tracks across its nested calls.
-#[derive(Default)]
 struct CallState {
+    /// The top-level operation; `None` while `post-commit` is delivered.
+    op: Option<String>,
     /// The extensions on the call stack, outermost first.
     stack: Vec<String>,
     /// Every path written or deleted, in order.
     writes: Vec<String>,
     /// The first nested call that failed after its subtree wrote.
     poison: Option<(String, ExtensionError)>,
+    /// Each path written or deleted, with its content when first touched:
+    /// nothing is staged when the call begins, so this is its content
+    /// before the call.
+    originals: Vec<(RelPath, Option<String>)>,
+    /// The `pre-write` refusals. One dooms the call.
+    refusals: Vec<EventFailure>,
 }
 
-/// The [`Host`] an extension is handed while one of its operations runs.
+impl CallState {
+    fn new(op: Option<&str>) -> CallState {
+        CallState {
+            op: op.map(str::to_string),
+            stack: Vec::new(),
+            writes: Vec::new(),
+            poison: None,
+            originals: Vec::new(),
+            refusals: Vec::new(),
+        }
+    }
+}
+
+/// Whether a scope runs an operation or handles an event.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// An operation, which may write.
+    Operation,
+    /// An event subscriber, or an operation it called: read-only.
+    Event(EventName),
+}
+
+/// Why a write was not admitted.
+enum Blocked {
+    /// An event is being delivered.
+    InEvent(EventName),
+    /// A `pre-write` subscriber refused this write or an earlier one.
+    Refused,
+}
+
+/// The [`Host`] an extension is handed while one of its operations, or its
+/// handler for an event, runs.
 struct CallScope<'a, S> {
     kinds: &'a KindRegistry,
     manifests: &'a [Manifest],
     ops: &'a BTreeMap<String, OpEntry>,
-    slots: &'a mut [Option<Box<dyn Extension>>],
+    slots: &'a mut [Slot],
     state: &'a mut CallState,
     store: &'a mut S,
     source: Option<&'a dyn SourceRepo>,
+    context: &'a CallContext,
+    deadline: Duration,
+    mode: Mode,
 }
 
 impl<'a, S: VersionedStore> CallScope<'a, S> {
+    /// A scope over the same call, in `mode`.
+    fn nested(&mut self, mode: Mode) -> CallScope<'_, S> {
+        CallScope {
+            kinds: self.kinds,
+            manifests: self.manifests,
+            ops: self.ops,
+            slots: &mut *self.slots,
+            state: &mut *self.state,
+            store: &mut *self.store,
+            source: self.source,
+            context: self.context,
+            deadline: self.deadline,
+            mode,
+        }
+    }
+
     /// Looks up, validates and runs `op`, and reports whether its subtree
     /// staged a write.
     fn invoke(&mut self, op: &str, input: Value) -> (Result<Value>, bool) {
@@ -149,34 +357,42 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 false,
             );
         }
+        if let Mode::Event(event) = self.mode
+            && entry.mutates
+        {
+            return (Err(Error::WriteInEvent { event }), false);
+        }
         let index = entry.extension;
         let name = self.manifests[index].name.clone();
-        let Some(mut extension) = self.slots[index].take() else {
-            return (
-                Err(Error::Reentrant {
-                    op: op.to_string(),
-                    extension: name,
-                    stack: self.state.stack.clone(),
-                }),
-                false,
-            );
+        let mut extension = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
+            Slot::Ready(extension) => extension,
+            Slot::Busy => {
+                return (
+                    Err(Error::Reentrant {
+                        op: op.to_string(),
+                        extension: name,
+                        stack: self.state.stack.clone(),
+                    }),
+                    false,
+                );
+            }
+            crashed @ Slot::Crashed { .. } => {
+                self.slots[index] = crashed;
+                return (
+                    Err(Error::ExtensionUnavailable {
+                        extension: name,
+                        op: op.to_string(),
+                    }),
+                    false,
+                );
+            }
         };
         self.state.stack.push(name.clone());
         let start = self.state.writes.len();
-        let result = {
-            let mut inner = CallScope {
-                kinds: self.kinds,
-                manifests: self.manifests,
-                ops: self.ops,
-                slots: &mut *self.slots,
-                state: &mut *self.state,
-                store: &mut *self.store,
-                source: self.source,
-            };
-            extension.call(op, input, &mut inner)
-        };
+        let mode = self.mode;
+        let result = extension.call(op, input, &mut self.nested(mode));
         self.state.stack.pop();
-        self.slots[index] = Some(extension);
+        self.slots[index] = Slot::Ready(extension);
         let written = &self.state.writes[start..];
         let wrote = !written.is_empty();
         let result = match result {
@@ -206,6 +422,229 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
             }
         };
         (result, wrote)
+    }
+
+    /// Delivers `event` over `changes` to each subscriber of it, in
+    /// registration order, and returns their failures.
+    ///
+    /// A subscriber is sent only the changes of the kinds it subscribed to,
+    /// and is skipped when there are none. One on the call stack is skipped:
+    /// the write is its own, or made on its behalf. One that crashed earlier
+    /// fails as unavailable. Every other one runs, read-only, under a panic
+    /// guard, and its answer is timed against the deadline.
+    fn deliver(
+        &mut self,
+        event: EventName,
+        changes: &[Change],
+        commit: Option<&str>,
+    ) -> Vec<EventFailure> {
+        let manifests: &'a [Manifest] = self.manifests;
+        let mut failures = Vec::new();
+        for (index, manifest) in manifests.iter().enumerate() {
+            let Some(subscription) = manifest
+                .subscriptions
+                .iter()
+                .find(|subscription| subscription.event == event)
+            else {
+                continue;
+            };
+            let sent: Vec<Change> = changes
+                .iter()
+                .filter(|change| subscription.kinds.contains(&change.kind))
+                .cloned()
+                .map(|mut change| {
+                    if subscription.detail == EventDetail::Refs
+                        && let Some(delta) = &mut change.delta
+                    {
+                        delta.old = None;
+                        delta.new = None;
+                    }
+                    change
+                })
+                .collect();
+            if sent.is_empty() {
+                continue;
+            }
+            let failure = match std::mem::replace(&mut self.slots[index], Slot::Busy) {
+                Slot::Busy => continue,
+                Slot::Crashed { message } => {
+                    let reason = format!("it crashed earlier ({message})");
+                    self.slots[index] = Slot::Crashed { message };
+                    Some(SubscriberFailure::Unavailable { reason })
+                }
+                Slot::Ready(extension) => {
+                    let payload = Event {
+                        event,
+                        operation: self.state.op.clone(),
+                        context: self.context.clone(),
+                        changes: sent,
+                        commit: commit.map(str::to_string),
+                    };
+                    self.run_subscriber(index, extension, &payload)
+                }
+            };
+            if let Some(failure) = failure {
+                failures.push(EventFailure {
+                    extension: manifest.name.clone(),
+                    event,
+                    failure,
+                });
+            }
+        }
+        failures
+    }
+
+    /// Runs `extension`, the subscriber in slot `index`, on `payload`, and
+    /// puts it back in its slot, or marks the slot crashed when it panics.
+    fn run_subscriber(
+        &mut self,
+        index: usize,
+        mut extension: Box<dyn crate::extension::Extension>,
+        payload: &Event,
+    ) -> Option<SubscriberFailure> {
+        let name = self.manifests[index].name.clone();
+        let depth = self.state.stack.len();
+        self.state.stack.push(name.clone());
+        let started = Instant::now();
+        let answer = {
+            let mut inner = self.nested(Mode::Event(payload.event));
+            catch_unwind(AssertUnwindSafe(|| extension.event(payload, &mut inner)))
+        };
+        let elapsed = started.elapsed();
+        self.state.stack.truncate(depth);
+        let answer = match answer {
+            Ok(answer) => {
+                self.slots[index] = Slot::Ready(extension);
+                answer
+            }
+            Err(panic) => {
+                drop(extension);
+                let message = panic_message(&*panic);
+                self.slots[index] = Slot::Crashed {
+                    message: message.clone(),
+                };
+                self.abandon_busy(&name, &message);
+                return Some(SubscriberFailure::Crashed { message });
+            }
+        };
+        if elapsed > self.deadline {
+            return Some(SubscriberFailure::DeadlineExceeded {
+                deadline_ms: u64::try_from(self.deadline.as_millis()).unwrap_or(u64::MAX),
+                elapsed_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            });
+        }
+        match answer {
+            Ok(Verdict::Accept) => None,
+            Ok(Verdict::Refuse(reasons)) => Some(SubscriberFailure::Refused { reasons }),
+            Err(error) => Some(SubscriberFailure::Failed(error)),
+        }
+    }
+
+    /// After subscriber `crashed` panicked: every extension a nested call
+    /// left mid-call during the unwind — busy, but no longer on the call
+    /// stack — is marked crashed too, since its state can no longer be
+    /// trusted.
+    fn abandon_busy(&mut self, crashed: &str, message: &str) {
+        for (slot, manifest) in self.slots.iter_mut().zip(self.manifests) {
+            if matches!(slot, Slot::Busy) && !self.state.stack.contains(&manifest.name) {
+                *slot = Slot::Crashed {
+                    message: format!("left mid-call when extension `{crashed}` crashed: {message}"),
+                };
+            }
+        }
+    }
+
+    /// What the store holds at `path` now, staged content first.
+    fn current(&self, path: &RelPath) -> Option<String> {
+        if self.store.exists(path) {
+            self.store.read(path).ok()
+        } else {
+            None
+        }
+    }
+
+    /// The call's changed documents so far: each document path written or
+    /// deleted whose content now differs from before the call, in path
+    /// order.
+    fn changeset(&self) -> Vec<Change> {
+        let mut changes: Vec<Change> = self
+            .state
+            .originals
+            .iter()
+            .filter_map(|(path, original)| {
+                let located = self.kinds.classify(path.as_str())?;
+                let delta = Delta::between(original.as_deref(), self.current(path).as_deref())?;
+                Some(change(&located, path, Some(delta)))
+            })
+            .collect();
+        changes.sort_by(|a, b| a.path.cmp(&b.path));
+        changes
+    }
+
+    /// Decides whether a write of `new` to `path` (`None`: its deletion)
+    /// may be staged: never while an event is delivered or once the call
+    /// holds a refusal; otherwise, when `path` is a document whose content
+    /// would change, only when every `pre-write` subscriber of its kind not
+    /// on the call stack accepts it. Records `path`'s content on first
+    /// touch.
+    fn admit(&mut self, path: &RelPath, new: Option<&str>) -> std::result::Result<(), Blocked> {
+        if let Mode::Event(event) = self.mode {
+            return Err(Blocked::InEvent(event));
+        }
+        if !self.state.refusals.is_empty() {
+            return Err(Blocked::Refused);
+        }
+        let current = self.current(path);
+        if !self.state.originals.iter().any(|(seen, _)| seen == path) {
+            self.state.originals.push((path.clone(), current.clone()));
+        }
+        let Some(located) = self.kinds.classify(path.as_str()) else {
+            return Ok(());
+        };
+        let Some(delta) = Delta::between(current.as_deref(), new) else {
+            return Ok(());
+        };
+        let changes = [change(&located, path, Some(delta))];
+        let failures = self.deliver(EventName::PreWrite, &changes, None);
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            self.state.refusals.extend(failures);
+            Err(Blocked::Refused)
+        }
+    }
+
+    /// `blocked` as the document methods report it.
+    fn blocked(&self, blocked: Blocked, path: &RelPath) -> Error {
+        match blocked {
+            Blocked::InEvent(event) => Error::WriteInEvent { event },
+            Blocked::Refused => Error::WriteRefused {
+                path: path.as_str().to_string(),
+                doc: self.kinds.classify(path.as_str()).map(|at| at.label()),
+            },
+        }
+    }
+
+    /// `blocked` as the store port reports it.
+    fn blocked_kernel(&self, blocked: Blocked, path: &RelPath) -> rdm_kernel::Error {
+        let reason = match blocked {
+            Blocked::InEvent(event) => {
+                format!(
+                    "extensions cannot write while handling `{event}`: events read and never write"
+                )
+            }
+            Blocked::Refused => self
+                .state
+                .refusals
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        };
+        rdm_kernel::Error::WriteRefused {
+            path: path.as_str().to_string(),
+            reason,
+        }
     }
 
     /// Where document `doc` of project `project` lives in each of its
@@ -270,6 +709,10 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         self.kinds
     }
 
+    fn context(&self) -> &CallContext {
+        self.context
+    }
+
     fn list(&self, query: &DocQuery) -> Result<Vec<ListedDoc>> {
         Ok(query::list(self.kinds, &*self.store, query)?)
     }
@@ -296,6 +739,8 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
             None => self.layouts(project, doc)?.swap_remove(0).1,
         };
         let text = content.render().map_err(in_document(&path))?;
+        self.admit(&path, Some(&text))
+            .map_err(|blocked| self.blocked(blocked, &path))?;
         Ok(self.stage_write(&path, text)?)
     }
 
@@ -303,6 +748,8 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
         let path = self
             .located(project, doc)?
             .ok_or_else(|| Error::DocumentNotFound { doc: doc.label() })?;
+        self.admit(&path, None)
+            .map_err(|blocked| self.blocked(blocked, &path))?;
         Ok(self.stage_delete(&path)?)
     }
 
@@ -323,7 +770,11 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
             return Ok(());
         }
         let text = self.store.read(&current)?;
+        self.admit(&target, Some(&text))
+            .map_err(|blocked| self.blocked(blocked, &target))?;
         self.stage_write(&target, text)?;
+        self.admit(&current, None)
+            .map_err(|blocked| self.blocked(blocked, &current))?;
         Ok(self.stage_delete(&current)?)
     }
 
@@ -367,10 +818,14 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn write_path(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()> {
+        self.admit(path, Some(&content))
+            .map_err(|blocked| self.blocked_kernel(blocked, path))?;
         self.stage_write(path, content)
     }
 
     fn delete_path(&mut self, path: &RelPath) -> rdm_kernel::Result<()> {
+        self.admit(path, None)
+            .map_err(|blocked| self.blocked_kernel(blocked, path))?;
         self.stage_delete(path)
     }
 

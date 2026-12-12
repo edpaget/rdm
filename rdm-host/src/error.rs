@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::event::{EventFailure, EventName};
 use crate::extension::{ErrorClass, ExtensionError};
 use crate::schema::Violation;
 
@@ -87,6 +88,40 @@ pub enum Error {
     /// A source-repository read, when the caller attached no source
     /// repository.
     NoSourceRepo,
+    /// Subscribers to a refusing event (`pre-write` or `validate`) refused
+    /// the operation's writes; every write was discarded.
+    Refused {
+        /// The top-level operation.
+        op: String,
+        /// The event that refused.
+        event: EventName,
+        /// Every subscriber failure, in delivery order.
+        failures: Vec<EventFailure>,
+    },
+    /// A document write was refused before it was staged: a `pre-write`
+    /// subscriber refused it, or an earlier write of the call was refused.
+    /// The whole top-level call fails with [`Error::Refused`] whatever the
+    /// writer does with this error.
+    WriteRefused {
+        /// The store-relative path.
+        path: String,
+        /// The document, `<kind>/<id>`, when the path is one.
+        doc: Option<String>,
+    },
+    /// A write, or a call to a mutating operation, while an event is
+    /// delivered: events read and never write.
+    WriteInEvent {
+        /// The event being delivered.
+        event: EventName,
+    },
+    /// The extension crashed earlier and is unavailable for the rest of the
+    /// host's life; the operation did not run.
+    ExtensionUnavailable {
+        /// The extension.
+        extension: String,
+        /// The operation called.
+        op: String,
+    },
     /// The kernel or the store failed.
     Kernel(rdm_kernel::Error),
 }
@@ -108,6 +143,10 @@ impl Error {
             Error::DocumentNotFound { .. } => "document-not-found",
             Error::UnknownLayout { .. } => "unknown-layout",
             Error::NoSourceRepo => "no-source-repo",
+            Error::Refused { .. } => "refused",
+            Error::WriteRefused { .. } => "write-refused",
+            Error::WriteInEvent { .. } => "write-in-event",
+            Error::ExtensionUnavailable { .. } => "extension-unavailable",
             Error::Kernel(_) => "kernel",
         }
     }
@@ -120,7 +159,12 @@ impl Error {
             Error::InvalidInput { .. }
             | Error::InvalidDocRef { .. }
             | Error::UnknownLayout { .. } => ErrorClass::InvalidInput,
-            Error::Reentrant { .. } | Error::NoSourceRepo => ErrorClass::Refused,
+            Error::Reentrant { .. }
+            | Error::NoSourceRepo
+            | Error::Refused { .. }
+            | Error::WriteRefused { .. }
+            | Error::WriteInEvent { .. }
+            | Error::ExtensionUnavailable { .. } => ErrorClass::Refused,
             Error::NestedCallFailed { source, .. } => source.class,
             Error::Extension { error, .. } => error.class,
             Error::InvalidOutput { .. } | Error::ReadOnlyOperationWrote { .. } => {
@@ -135,6 +179,7 @@ impl Error {
                 rdm_kernel::Error::InvalidPath(_)
                 | rdm_kernel::Error::InvalidTag(_)
                 | rdm_kernel::Error::InvalidRevisionInput(_) => ErrorClass::InvalidInput,
+                rdm_kernel::Error::WriteRefused { .. } => ErrorClass::Refused,
                 _ => ErrorClass::Internal,
             },
         }
@@ -204,6 +249,36 @@ impl fmt::Display for Error {
                 f,
                 "no source repository is attached to this call — run it from inside the \
                  project's source checkout"
+            ),
+            Error::Refused {
+                op,
+                event,
+                failures,
+            } => {
+                write!(
+                    f,
+                    "operation `{op}` was refused on `{event}`; every write was discarded"
+                )?;
+                for failure in failures {
+                    write!(f, "\n  - {failure}")?;
+                }
+                Ok(())
+            }
+            Error::WriteRefused { path, doc } => write!(
+                f,
+                "the write to {} was refused before it was staged; the operation will fail \
+                 and discard every write",
+                doc.as_deref().unwrap_or(path)
+            ),
+            Error::WriteInEvent { event } => write!(
+                f,
+                "cannot write while handling `{event}`: events read and never write — stage \
+                 the change in an operation instead"
+            ),
+            Error::ExtensionUnavailable { extension, op } => write!(
+                f,
+                "refused the call to `{op}`: extension `{extension}` crashed earlier and is \
+                 unavailable until rdm is restarted"
             ),
             Error::Kernel(err) => write!(f, "{err}"),
         }

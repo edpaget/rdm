@@ -13,6 +13,7 @@ fn ports(store: &mut CountingStore<MemoryStore>) -> Ports<'_, CountingStore<Memo
     Ports {
         store,
         source: None,
+        context: support::context(),
     }
 }
 
@@ -231,7 +232,8 @@ fn refused_nested_call_does_not_poison() {
 
     let out = host
         .call(ports(&mut store), "alpha.probe", json!({}))
-        .unwrap();
+        .unwrap()
+        .output;
 
     assert_eq!(out, json!("probed"));
     assert_eq!(store.commits, 1);

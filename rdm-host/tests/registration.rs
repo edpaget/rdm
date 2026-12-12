@@ -5,7 +5,8 @@
 mod support;
 
 use rdm_host::{
-    AdapterHints, Error, ExtensionHost, ManifestError, OperationSpec, Ports, RefusalReason,
+    AdapterHints, Error, EventDetail, EventName, ExtensionHost, ManifestError, OperationSpec,
+    Ports, RefusalReason,
 };
 use rdm_kernel::store::MemoryStore;
 use serde_json::json;
@@ -35,6 +36,7 @@ fn refused(host: &mut ExtensionHost<'_>, name: &str) -> RefusalReason {
             Ports {
                 store: &mut store,
                 source: None,
+                context: support::context(),
             },
             &op,
             json!({}),
@@ -272,4 +274,96 @@ fn ties_are_broken_by_name() {
         .extension(ext("alpha").boxed())
         .build();
     assert_eq!(names(&host), ["kernel", "alpha", "zeta", "mu"]);
+}
+
+#[test]
+fn subscription_to_unknown_kind_is_refused() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("guard")
+                .subscribe(
+                    EventName::Validate,
+                    &["widget", "sprocket"],
+                    EventDetail::Refs,
+                )
+                .boxed(),
+        )
+        .build();
+    assert_eq!(
+        refused(&mut host, "guard"),
+        RefusalReason::UnknownKind {
+            event: EventName::Validate,
+            kind: "sprocket".to_string(),
+        }
+    );
+    assert!(host.subscriptions().is_empty());
+}
+
+#[test]
+fn empty_subscription_is_refused() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("guard")
+                .subscribe(EventName::PreWrite, &[], EventDetail::Refs)
+                .boxed(),
+        )
+        .build();
+    assert_eq!(
+        refused(&mut host, "guard"),
+        RefusalReason::InvalidManifest(ManifestError::EmptySubscription {
+            event: EventName::PreWrite,
+        })
+    );
+}
+
+#[test]
+fn duplicate_subscription_is_refused() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("guard")
+                .subscribe(EventName::Validate, &["widget"], EventDetail::Refs)
+                .subscribe(EventName::Validate, &["widget"], EventDetail::Full)
+                .boxed(),
+        )
+        .build();
+    assert_eq!(
+        refused(&mut host, "guard"),
+        RefusalReason::InvalidManifest(ManifestError::DuplicateSubscription {
+            event: EventName::Validate,
+        })
+    );
+}
+
+#[test]
+fn subscriptions_are_listed_in_registration_order() {
+    let kinds = support::kinds();
+    let host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("zeta")
+                .subscribe(EventName::Validate, &["widget"], EventDetail::Refs)
+                .boxed(),
+        )
+        .extension(
+            ext("alpha")
+                .subscribe(EventName::PreWrite, &["widget"], EventDetail::Full)
+                .subscribe(EventName::PostWrite, &["widget"], EventDetail::Refs)
+                .boxed(),
+        )
+        .build();
+    let listed: Vec<(&str, EventName)> = host
+        .subscriptions()
+        .into_iter()
+        .map(|(extension, subscription)| (extension, subscription.event))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("alpha", EventName::PreWrite),
+            ("alpha", EventName::PostWrite),
+            ("zeta", EventName::Validate),
+        ]
+    );
 }

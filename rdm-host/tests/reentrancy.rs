@@ -19,10 +19,12 @@ fn call(host: &mut ExtensionHost<'_>, op: &str) -> Result<serde_json::Value, Err
         Ports {
             store: &mut store,
             source: None,
+            context: support::context(),
         },
         op,
         json!({}),
     )
+    .map(|outcome| outcome.output)
 }
 
 #[test]

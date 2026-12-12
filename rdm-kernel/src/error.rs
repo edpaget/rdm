@@ -255,6 +255,15 @@ pub enum Error {
     /// A source revision operand starts with a dash and could be taken for a
     /// command-line option by the tool that reads the source repository.
     InvalidRevisionInput(String),
+    /// A write was refused before it was staged: a rule the write is subject
+    /// to (an extension subscribed to `pre-write`, or a host delivering an
+    /// event, which accepts no writes) said no. Nothing was staged.
+    WriteRefused {
+        /// The store-relative path that was to be written or deleted.
+        path: String,
+        /// Why it was refused.
+        reason: String,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -321,6 +330,11 @@ impl std::fmt::Display for Error {
             Error::InvalidRevisionInput(value) => write!(
                 f,
                 "invalid change revision {value:?}: a revision must not start with '-'"
+            ),
+            Error::WriteRefused { path, reason } => write!(
+                f,
+                "refused to write {path} before it was staged: {reason}. Nothing was staged — \
+                 address the refusal and re-run the command"
             ),
         }
     }

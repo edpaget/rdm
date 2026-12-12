@@ -28,7 +28,7 @@ pub fn run(
     all: bool,
     changeset: Option<String>,
 ) -> Result<()> {
-    let store = commands::make_store(root)?;
+    let mut store = commands::make_store(root)?;
     let outcome = commit(&store, message, all, changeset)?;
     // The continuity advisory is shown only on the branches that are
     // symptoms of a fragmented harness, and never for a whole-tree commit.
@@ -48,7 +48,31 @@ pub fn run(
         ),
         _ => render_human(&outcome, all, advisory.as_deref()),
     }
+    if let Some(sha) = &outcome.sha {
+        post_commit(&mut store, sha, &outcome.committed);
+    }
     Ok(())
+}
+
+/// Delivers `post-commit` for commit `sha` of `paths` to the built-in
+/// extensions' subscribers, printing each failure as a warning on stderr.
+/// A failure undoes nothing: the commit has landed.
+fn post_commit(store: &mut GitStore, sha: &str, paths: &[String]) {
+    let context = rdm_host::CallContext::new(crate::paths::resolve_review_author(None).ok());
+    let failures = crate::extensions::builtin_host().committed(
+        rdm_host::Ports {
+            store,
+            source: None,
+            context: &context,
+        },
+        &rdm_host::CommitInfo {
+            id: sha.to_string(),
+            paths: paths.to_vec(),
+        },
+    );
+    for failure in failures {
+        eprintln!("warning: {failure}");
+    }
 }
 
 /// Commits the whole tree (`all`), a named changeset, or this session's

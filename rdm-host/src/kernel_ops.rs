@@ -332,6 +332,7 @@ impl Extension for KernelExtension {
             api: VersionReq::parse("^0.1").map_err(|err| internal(err.to_string()))?,
             requires: BTreeMap::new(),
             operations: operations(),
+            subscriptions: Vec::new(),
         })
     }
 

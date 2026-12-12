@@ -11,6 +11,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::event::{EventName, Subscription};
 use crate::schema::{Schema, SchemaError};
 
 /// The version of the host API this host implements, versioned separately
@@ -44,6 +45,11 @@ pub struct Manifest {
     /// The operations it offers.
     #[serde(default)]
     pub operations: Vec<OperationSpec>,
+    /// The write-path events it subscribes to, at most one subscription
+    /// per event. It must handle each in
+    /// [`Extension::event`](crate::extension::Extension::event).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriptions: Vec<Subscription>,
 }
 
 /// One named, schema-described unit of behaviour.
@@ -109,6 +115,16 @@ pub enum ManifestError {
         /// The property hinted.
         property: String,
     },
+    /// A subscription names no kind.
+    EmptySubscription {
+        /// The event subscribed to.
+        event: EventName,
+    },
+    /// Two subscriptions name the same event.
+    DuplicateSubscription {
+        /// The repeated event.
+        event: EventName,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -130,6 +146,16 @@ impl fmt::Display for ManifestError {
                 f,
                 "operation `{op}` hints property `{property}`, which its input schema does \
                  not declare under `properties`"
+            ),
+            ManifestError::EmptySubscription { event } => write!(
+                f,
+                "its `{event}` subscription names no kind — list the kinds whose documents \
+                 it handles"
+            ),
+            ManifestError::DuplicateSubscription { event } => write!(
+                f,
+                "it subscribes to `{event}` more than once — merge the subscriptions' kinds \
+                 into one"
             ),
         }
     }
@@ -183,10 +209,11 @@ pub fn is_operation_name(name: &str) -> bool {
 }
 
 impl Manifest {
-    /// Checks the manifest's names and hints: the extension and every
-    /// operation are well named, no operation name repeats, and every
+    /// Checks the manifest's names, hints and subscriptions: the extension
+    /// and every operation are well named, no operation name repeats, every
     /// hinted property is a top-level property of its operation's input
-    /// schema.
+    /// schema, and every subscription names a kind and an event no other
+    /// subscription names.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
     ///
@@ -230,6 +257,19 @@ impl Manifest {
                         property: property.clone(),
                     });
                 }
+            }
+        }
+        let mut events = BTreeSet::new();
+        for subscription in &self.subscriptions {
+            if subscription.kinds.is_empty() {
+                return Err(ManifestError::EmptySubscription {
+                    event: subscription.event,
+                });
+            }
+            if !events.insert(subscription.event) {
+                return Err(ManifestError::DuplicateSubscription {
+                    event: subscription.event,
+                });
             }
         }
         Ok(())

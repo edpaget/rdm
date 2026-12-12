@@ -1495,6 +1495,10 @@ pub(crate) enum OpCommand {
         /// The operation's input, a JSON object.
         #[arg(long, default_value = "{}")]
         input: String,
+        /// A call-context entry, `<namespace>.<name>=VALUE`; repeatable.
+        /// VALUE is JSON when it parses as JSON, a string otherwise.
+        #[arg(long = "context", value_name = "KEY=VALUE")]
+        context: Vec<String>,
     },
 }
 

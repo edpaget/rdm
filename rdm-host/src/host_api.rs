@@ -9,6 +9,7 @@ use rdm_kernel::tags::TagUse;
 use rdm_kernel::{Doc, Link};
 use serde_json::Value;
 
+use crate::context::CallContext;
 use crate::error::Result;
 
 /// Which edges [`Host::edges`] returns: the kernel's [`EdgeFilter`], and
@@ -52,6 +53,10 @@ pub trait Host {
     /// The registered kinds.
     fn kinds(&self) -> &KindRegistry;
 
+    /// The top-level call's context: the actor, and the entries its caller
+    /// set. The same for every operation and subscriber of the call.
+    fn context(&self) -> &CallContext;
+
     /// The documents `query` selects, as
     /// [`rdm_kernel::query::list`] reads them.
     ///
@@ -74,8 +79,10 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// [`crate::Error::InvalidDocRef`], or a [`crate::Error::Kernel`]
-    /// render or store error.
+    /// [`crate::Error::InvalidDocRef`], [`crate::Error::WriteRefused`]
+    /// when a `pre-write` subscriber refused it or the call already holds a
+    /// refusal, [`crate::Error::WriteInEvent`] while an event is delivered,
+    /// or a [`crate::Error::Kernel`] render or store error.
     fn put(&mut self, project: &str, doc: &DocRef, content: &Doc) -> Result<()>;
 
     /// Deletes document `doc` where it is.
@@ -83,7 +90,8 @@ pub trait Host {
     /// # Errors
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::DocumentNotFound`],
-    /// or a [`crate::Error::Kernel`] store error.
+    /// [`crate::Error::WriteRefused`], [`crate::Error::WriteInEvent`], or a
+    /// [`crate::Error::Kernel`] store error.
     fn delete(&mut self, project: &str, doc: &DocRef) -> Result<()>;
 
     /// Moves document `doc` from where it is to its kind's layout
@@ -94,8 +102,9 @@ pub trait Host {
     /// # Errors
     ///
     /// [`crate::Error::InvalidDocRef`], [`crate::Error::UnknownLayout`],
-    /// [`crate::Error::DocumentNotFound`], or a [`crate::Error::Kernel`]
-    /// store error.
+    /// [`crate::Error::DocumentNotFound`], [`crate::Error::WriteRefused`],
+    /// [`crate::Error::WriteInEvent`], or a [`crate::Error::Kernel`] store
+    /// error.
     fn relocate(&mut self, project: &str, doc: &DocRef, to_layout: &str) -> Result<()>;
 
     /// The edges of project `project` that `query` accepts, in edge-table
@@ -160,14 +169,17 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// As [`rdm_kernel::Store::write`].
+    /// `rdm_kernel::Error::WriteRefused` when a `pre-write` subscriber
+    /// refused it, the call already holds a refusal, or an event is being
+    /// delivered; otherwise as [`rdm_kernel::Store::write`].
     fn write_path(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()>;
 
     /// Stages the deletion of `path`.
     ///
     /// # Errors
     ///
-    /// As [`rdm_kernel::Store::delete`].
+    /// As [`write_path`](Self::write_path), or as
+    /// [`rdm_kernel::Store::delete`].
     fn delete_path(&mut self, path: &RelPath) -> rdm_kernel::Result<()>;
 
     /// The store's current committed revision.
@@ -197,8 +209,10 @@ pub trait Host {
     ///
     /// # Errors
     ///
-    /// [`crate::Error::UnknownOperation`], [`crate::Error::InvalidInput`]
-    /// or [`crate::Error::Reentrant`] before anything runs; otherwise what
+    /// [`crate::Error::UnknownOperation`], [`crate::Error::InvalidInput`],
+    /// [`crate::Error::Reentrant`], [`crate::Error::ExtensionUnavailable`],
+    /// or, while an event is delivered, [`crate::Error::WriteInEvent`] for a
+    /// mutating operation, before anything runs; otherwise what
     /// the operation fails with. A nested call that fails after staging a
     /// write also fails the top-level call, whatever the caller does with
     /// the error.

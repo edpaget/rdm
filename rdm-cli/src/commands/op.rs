@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use rdm_host::{ExtensionHost, Ports};
+use rdm_host::{CallContext, ExtensionHost, Ports};
 use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
@@ -13,7 +13,11 @@ pub fn run(command: OpCommand, root: &Path, format: OutputFormat) -> Result<()> 
     let mut host = crate::extensions::builtin_host();
     match command {
         OpCommand::List => list(&host, format),
-        OpCommand::Call { name, input } => call(&mut host, root, &name, &input),
+        OpCommand::Call {
+            name,
+            input,
+            context,
+        } => call(&mut host, root, &name, &input, &context),
     }
 }
 
@@ -77,9 +81,34 @@ fn list(host: &ExtensionHost<'_>, format: OutputFormat) -> Result<()> {
     Ok(())
 }
 
+/// The call context: the resolved author as the actor, plus each
+/// `--context KEY=VALUE` entry, VALUE parsed as JSON when it parses.
+fn call_context(entries: &[String]) -> Result<CallContext> {
+    let mut context = CallContext::new(crate::paths::resolve_review_author(None).ok());
+    for entry in entries {
+        let (key, value) = entry
+            .split_once('=')
+            .ok_or_else(|| anyhow!("--context `{entry}` is not KEY=VALUE"))?;
+        let value =
+            serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.to_string()));
+        context = context
+            .with_entry(key, value)
+            .map_err(|err| anyhow!("--context `{entry}`: {err}"))?;
+    }
+    Ok(context)
+}
+
 /// Calls operation `name` with the JSON `input` as one top-level call over
-/// the plan repo's store, and prints its output.
-fn call(host: &mut ExtensionHost<'_>, root: &Path, name: &str, input: &str) -> Result<()> {
+/// the plan repo's store, and prints its output; a `post-write`
+/// subscriber's failure is printed as a warning on stderr.
+fn call(
+    host: &mut ExtensionHost<'_>,
+    root: &Path,
+    name: &str,
+    input: &str,
+    context: &[String],
+) -> Result<()> {
+    let context = call_context(context)?;
     let input: Value = serde_json::from_str(input)
         .with_context(|| format!("--input is not valid JSON: {input}"))?;
     let mut store = super::make_store(root)?;
@@ -97,11 +126,12 @@ fn call(host: &mut ExtensionHost<'_>, root: &Path, name: &str, input: &str) -> R
     #[cfg(not(feature = "git"))]
     let source_port = None;
     let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
-    let output = host
+    let outcome = host
         .call(
             Ports {
                 store: &mut store,
                 source: source_port,
+                context: &context,
             },
             name,
             input,
@@ -114,7 +144,7 @@ fn call(host: &mut ExtensionHost<'_>, root: &Path, name: &str, input: &str) -> R
         })?;
     println!(
         "{}",
-        serde_json::to_string_pretty(&output).context("failed to serialize the output")?
+        serde_json::to_string_pretty(&outcome.output).context("failed to serialize the output")?
     );
     #[cfg(feature = "git")]
     if mutates {
@@ -122,5 +152,8 @@ fn call(host: &mut ExtensionHost<'_>, root: &Path, name: &str, input: &str) -> R
     }
     #[cfg(not(feature = "git"))]
     let _ = mutates;
+    for report in &outcome.reports {
+        eprintln!("warning: {report}");
+    }
     Ok(())
 }

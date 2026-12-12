@@ -3,11 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::time::Duration;
 
 use rdm_kernel::kind::KindRegistry;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
+use crate::event::{DEFAULT_EVENT_DEADLINE, EventName, Subscription};
 use crate::extension::{Extension, ExtensionError};
 use crate::kernel_ops::KernelExtension;
 use crate::manifest::{API_VERSION, Manifest, ManifestError, OperationSpec, api_version};
@@ -94,6 +96,13 @@ pub enum RefusalReason {
     },
     /// It failed to produce a manifest.
     ManifestFailed(ExtensionError),
+    /// One of its subscriptions names a kind the host does not register.
+    UnknownKind {
+        /// The event subscribed to.
+        event: EventName,
+        /// The kind named.
+        kind: String,
+    },
 }
 
 impl fmt::Display for RefusalReason {
@@ -143,6 +152,11 @@ impl fmt::Display for RefusalReason {
             RefusalReason::ManifestFailed(err) => {
                 write!(f, "it failed to describe itself: {err}")
             }
+            RefusalReason::UnknownKind { event, kind } => write!(
+                f,
+                "its `{event}` subscription names kind `{kind}`, which this rdm does not \
+                 register — subscribe only to registered kinds"
+            ),
         }
     }
 }
@@ -159,6 +173,20 @@ pub(crate) struct OpEntry {
     pub(crate) output: Schema,
 }
 
+/// Where a registered extension is.
+pub(crate) enum Slot {
+    /// Ready to be called.
+    Ready(Box<dyn Extension>),
+    /// On the call stack: calling into it is re-entry.
+    Busy,
+    /// It crashed, so its state can no longer be trusted: unavailable for
+    /// the rest of the host's life.
+    Crashed {
+        /// What the crash said.
+        message: String,
+    },
+}
+
 /// The registered extensions and their operations, and the dispatcher
 /// that calls them (see [`ExtensionHost::call`]).
 ///
@@ -167,10 +195,11 @@ pub(crate) struct OpEntry {
 pub struct ExtensionHost<'k> {
     pub(crate) kinds: &'k KindRegistry,
     pub(crate) manifests: Vec<Manifest>,
-    /// Each registered extension, by index; empty while it is on the call
-    /// stack.
-    pub(crate) slots: Vec<Option<Box<dyn Extension>>>,
+    /// Each registered extension, by index.
+    pub(crate) slots: Vec<Slot>,
     pub(crate) ops: BTreeMap<String, OpEntry>,
+    /// How long a subscriber may take to answer one event.
+    pub(crate) deadline: Duration,
     refusals: Vec<Refusal>,
 }
 
@@ -178,6 +207,7 @@ pub struct ExtensionHost<'k> {
 pub struct ExtensionHostBuilder<'k> {
     kinds: &'k KindRegistry,
     extensions: Vec<Box<dyn Extension>>,
+    deadline: Duration,
 }
 
 /// A candidate whose manifest was read and checked.
@@ -207,6 +237,7 @@ impl<'k> ExtensionHost<'k> {
         ExtensionHostBuilder {
             kinds,
             extensions: Vec::new(),
+            deadline: DEFAULT_EVENT_DEADLINE,
         }
     }
 
@@ -252,6 +283,28 @@ impl<'k> ExtensionHost<'k> {
     pub fn refusals(&self) -> &[Refusal] {
         &self.refusals
     }
+
+    /// Every registered subscription with the name of the extension that
+    /// declares it, extension by extension in registration order — the
+    /// order events are delivered in — each extension's in manifest order.
+    #[must_use]
+    pub fn subscriptions(&self) -> Vec<(&str, &Subscription)> {
+        self.manifests
+            .iter()
+            .flat_map(|manifest| {
+                manifest
+                    .subscriptions
+                    .iter()
+                    .map(move |subscription| (manifest.name.as_str(), subscription))
+            })
+            .collect()
+    }
+
+    /// How long a subscriber may take to answer one event.
+    #[must_use]
+    pub fn event_deadline(&self) -> Duration {
+        self.deadline
+    }
 }
 
 impl<'k> ExtensionHostBuilder<'k> {
@@ -262,14 +315,28 @@ impl<'k> ExtensionHostBuilder<'k> {
         self
     }
 
+    /// Sets how long a subscriber may take to answer one event before its
+    /// answer is discarded and counted as
+    /// [`SubscriberFailure::DeadlineExceeded`](crate::event::SubscriberFailure::DeadlineExceeded);
+    /// [`DEFAULT_EVENT_DEADLINE`] when not set.
+    ///
+    /// A built-in subscriber runs on the caller's thread and cannot be
+    /// preempted, so the deadline is applied to its answer when it arrives.
+    #[must_use]
+    pub fn event_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
     /// Reads every extension's manifest and registers those that can be,
     /// in dependency order, ties broken by name, after the built-in
     /// `kernel` extension.
     ///
     /// An extension is refused, and not registered, when its manifest
     /// cannot be read or is invalid, a schema or hint is invalid, its `api`
-    /// does not match [`API_VERSION`], an extension of its name was given
-    /// first (registered or not), a requirement is missing, out of range, refused
+    /// does not match [`API_VERSION`], a subscription names a kind the host
+    /// does not register, an extension of its name was given first
+    /// (registered or not), a requirement is missing, out of range, refused
     /// or on a cycle with it, or one of its operation names is taken; see
     /// [`ExtensionHost::refusals`].
     #[must_use]
@@ -306,7 +373,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 refuse(&mut refusals, name, RefusalReason::DuplicateExtension);
                 continue;
             }
-            match check(&manifest, &host_api) {
+            match check(&manifest, &host_api, self.kinds) {
                 Ok(schemas) => {
                     candidates.insert(
                         name,
@@ -346,6 +413,7 @@ impl<'k> ExtensionHostBuilder<'k> {
             manifests: Vec::new(),
             slots: Vec::new(),
             ops: BTreeMap::new(),
+            deadline: self.deadline,
             refusals: Vec::new(),
         };
         for name in order {
@@ -398,22 +466,39 @@ impl<'k> ExtensionHostBuilder<'k> {
                 );
             }
             host.manifests.push(candidate.manifest);
-            host.slots.push(Some(candidate.extension));
+            host.slots.push(Slot::Ready(candidate.extension));
         }
         host.refusals = refusals;
         host
     }
 }
 
-/// Checks `manifest` on its own: its names and hints, its `api`, and its
-/// schemas, which it returns compiled.
-fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
+/// Checks `manifest` on its own: its names, hints and subscriptions, its
+/// `api`, the kinds it subscribes to, and its schemas, which it returns
+/// compiled.
+fn check(
+    manifest: &Manifest,
+    host_api: &Version,
+    kinds: &KindRegistry,
+) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
     manifest.check().map_err(RefusalReason::InvalidManifest)?;
     if !manifest.api.matches(host_api) {
         return Err(RefusalReason::ApiUnsupported {
             required: manifest.api.to_string(),
             host: API_VERSION.to_string(),
         });
+    }
+    for subscription in &manifest.subscriptions {
+        if let Some(kind) = subscription
+            .kinds
+            .iter()
+            .find(|kind| kinds.kind(kind).is_none())
+        {
+            return Err(RefusalReason::UnknownKind {
+                event: subscription.event,
+                kind: kind.clone(),
+            });
+        }
     }
     manifest
         .operations

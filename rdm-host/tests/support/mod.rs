@@ -1,13 +1,17 @@
 //! Fixtures shared by the host's integration tests: an extension whose
-//! operations run closures, a store that counts its flushes, and a kind
-//! registry with one `widget` kind.
+//! operations and event handler run closures, a store that counts its
+//! flushes, kind registries with a `widget` kind (and a `gadget` kind), and
+//! a call context.
 
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
-use rdm_host::{AdapterHints, Extension, ExtensionError, Host, Manifest, OperationSpec};
+use rdm_host::{
+    AdapterHints, CallContext, Event, EventDetail, EventName, Extension, ExtensionError, Host,
+    Manifest, OperationSpec, Subscription, Verdict,
+};
 use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::{Doc, Store, VersionedStore};
@@ -18,12 +22,19 @@ use serde_json::{Value, json};
 pub type Handler =
     Box<dyn FnMut(Value, &mut dyn Host) -> Result<Value, ExtensionError> + Send + 'static>;
 
-/// An extension whose operations run closures over `&mut dyn Host`, and
-/// that records every call it receives.
+/// What a scripted event handler runs.
+pub type EventHandler =
+    Box<dyn FnMut(&Event, &mut dyn Host) -> Result<Verdict, ExtensionError> + Send + 'static>;
+
+/// An extension whose operations and event handler run closures over
+/// `&mut dyn Host`, and that records every call and event it receives.
+/// Without an event handler it accepts every event.
 pub struct ScriptedExtension {
     manifest: Manifest,
     handlers: BTreeMap<String, Handler>,
+    on_event: Option<EventHandler>,
     calls: Arc<Mutex<Vec<String>>>,
+    events: Arc<Mutex<Vec<Event>>>,
 }
 
 impl ScriptedExtension {
@@ -37,10 +48,37 @@ impl ScriptedExtension {
                 api: VersionReq::parse("^0.1").unwrap(),
                 requires: BTreeMap::new(),
                 operations: Vec::new(),
+                subscriptions: Vec::new(),
             },
             handlers: BTreeMap::new(),
+            on_event: None,
             calls: Arc::new(Mutex::new(Vec::new())),
+            events: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Subscribes to `event` for the documents of `kinds`.
+    pub fn subscribe(mut self, event: EventName, kinds: &[&str], detail: EventDetail) -> Self {
+        self.manifest.subscriptions.push(Subscription {
+            event,
+            kinds: kinds.iter().map(ToString::to_string).collect(),
+            detail,
+        });
+        self
+    }
+
+    /// Handles every event with `handler`.
+    pub fn on_event(
+        mut self,
+        handler: impl FnMut(&Event, &mut dyn Host) -> Result<Verdict, ExtensionError> + Send + 'static,
+    ) -> Self {
+        self.on_event = Some(Box::new(handler));
+        self
+    }
+
+    /// The events this extension was delivered, shared.
+    pub fn events(&self) -> Arc<Mutex<Vec<Event>>> {
+        Arc::clone(&self.events)
     }
 
     pub fn version(mut self, version: &str) -> Self {
@@ -115,6 +153,14 @@ impl Extension for ScriptedExtension {
         self.calls.lock().unwrap().push(op.to_string());
         let handler = self.handlers.get_mut(op).expect("a scripted operation");
         handler(input, host)
+    }
+
+    fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
+        self.events.lock().unwrap().push(event.clone());
+        match &mut self.on_event {
+            Some(handler) => handler(event, host),
+            None => Ok(Verdict::Accept),
+        }
     }
 }
 
@@ -195,6 +241,44 @@ impl<S: VersionedStore> VersionedStore for CountingStore<S> {
     }
 }
 
+/// The call context the tests call with: actor `tester`, and the entry
+/// `test.flag` set to `"on"`.
+pub fn context() -> &'static CallContext {
+    static CONTEXT: LazyLock<CallContext> = LazyLock::new(|| {
+        CallContext::new(Some("tester".to_string()))
+            .with_entry("test.flag", json!("on"))
+            .unwrap()
+    });
+    &CONTEXT
+}
+
+/// [`kinds`] plus a second kind, `gadget`, at
+/// `projects/{project}/gadgets/{gadget}.md`.
+pub fn kinds_two() -> KindRegistry {
+    let mut registry = kinds();
+    registry
+        .register(KindSpec {
+            name: "gadget",
+            id: "{gadget}",
+            layouts: &[Layout {
+                name: "active",
+                template: "projects/{project}/gadgets/{gadget}.md",
+            }],
+            aliases: &[],
+            roles: Roles::default(),
+            references: &[],
+            view_check: None,
+            parts: None,
+        })
+        .unwrap();
+    registry
+}
+
+/// Gadget `id`.
+pub fn gadget(id: &str) -> DocRef {
+    DocRef::new("gadget", id)
+}
+
 /// A registry with one kind, `widget`: active at
 /// `projects/{project}/widgets/{widget}.md`, archived at
 /// `projects/{project}/archive/widgets/{widget}.md`.
@@ -237,6 +321,26 @@ pub fn widget_path(id: &str) -> RelPath {
 /// A widget document titled `title`.
 pub fn widget_doc(title: &str) -> Doc {
     Doc::parse(&format!("---\ntitle: {title}\n---\n")).unwrap()
+}
+
+/// Asserts nothing is staged in `store`'s memory store: committing it
+/// flushes nothing, so its head does not move.
+pub fn assert_nothing_staged(store: &mut CountingStore<rdm_kernel::store::MemoryStore>) {
+    let head = store.inner.head_sha().unwrap();
+    store.inner.commit().unwrap();
+    assert_eq!(
+        store.inner.head_sha().unwrap(),
+        head,
+        "something was staged"
+    );
+}
+
+/// A refusal with one reason, `message`.
+pub fn refuse(message: &str) -> Verdict {
+    Verdict::Refuse(vec![rdm_host::Reason {
+        doc: None,
+        message: message.to_string(),
+    }])
 }
 
 /// An extension error for a test to fail with.

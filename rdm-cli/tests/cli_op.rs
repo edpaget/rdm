@@ -256,6 +256,46 @@ fn op_call_unknown_operation() {
 }
 
 #[test]
+fn op_call_accepts_context_entries() {
+    let dir = seeded();
+    let p = dir.path();
+    let input = json!({ "project": "fbm" }).to_string();
+    let plain = run(p, &["op", "call", "task.list", "--input", &input]);
+    let with_context = run(
+        p,
+        &[
+            "op",
+            "call",
+            "task.list",
+            "--input",
+            &input,
+            "--context",
+            "test.flag=on",
+            "--context",
+            r#"test.count={"n":1}"#,
+        ],
+    );
+    assert_eq!(with_context, plain);
+}
+
+#[test]
+fn op_call_rejects_an_invalid_context_key() {
+    let dir = TempDir::new().unwrap();
+    init(dir.path());
+    for entry in ["Bad=1", "noequals"] {
+        let out = rdm(dir.path())
+            .args(["op", "call", "task.list", "--input", r#"{"project":"fbm"}"#])
+            .args(["--context", entry])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{entry}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(entry), "{entry}: {stderr}");
+        assert!(out.stdout.is_empty(), "{entry}");
+    }
+}
+
+#[test]
 fn op_call_refuses_input_that_is_not_json() {
     let dir = TempDir::new().unwrap();
     init(dir.path());

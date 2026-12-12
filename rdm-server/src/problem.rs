@@ -135,6 +135,9 @@ impl From<&Error> for ProblemDetail {
             | Error::GateFollowUpChain { .. }
             | Error::GateWorktreeDirty { .. }
             | Error::GateWorktreeUnobservable { .. }
+            // A write a `pre-write` rule refused: also well-formed, and
+            // refused by a rule over the plan repo's state.
+            | Error::WriteRefused { .. }
             // Conflict-shaped for the same reason: the request is
             // well-formed, but the repository/probe state contradicts it.
             | Error::ReviewSourceItemMismatch { .. }
@@ -605,6 +608,18 @@ mod tests {
         assert_eq!(pd.status, 404);
         assert_eq!(pd.title, "Not Found");
         assert!(pd.detail.as_ref().unwrap().contains("foo"));
+    }
+
+    #[test]
+    fn from_write_refused() {
+        let err = Error::WriteRefused {
+            path: "projects/p/tasks/t.md".to_string(),
+            reason: "extension `guard` refused it".to_string(),
+        };
+        let pd = ProblemDetail::from(&err);
+        assert_eq!(pd.status, 409);
+        assert_eq!(pd.title, "Conflict");
+        assert!(pd.detail.as_ref().unwrap().contains("guard"));
     }
 
     #[test]

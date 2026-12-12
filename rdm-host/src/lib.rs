@@ -17,14 +17,24 @@
 //! changeset: every write any extension makes while it runs is staged
 //! together, committed once on success, and discarded on any failure.
 //!
+//! Around those writes the host delivers the write-path [`event`]s an
+//! extension's manifest subscribes to: `pre-write` per document and
+//! `validate` per changeset, either of which can refuse, then
+//! `post-write` and `post-commit`, which cannot. Every call carries a
+//! [`CallContext`]: the actor and keyed entries its caller set.
+//!
 //! The crate depends on `rdm-kernel` only, never on `rdm-core`, so it
 //! cannot see a domain kind: an extension is written against exactly the
 //! API an executable extension will have.
 
+/// The operation context map.
+pub mod context;
 /// The dispatcher: one top-level call, one changeset.
 pub mod dispatch;
 /// The host's error type.
 pub mod error;
+/// Write-path events, subscriptions and verdicts.
+pub mod event;
 /// The [`Extension`] trait and its error.
 pub mod extension;
 /// The [`Host`] trait.
@@ -44,8 +54,13 @@ pub mod store_port;
 /// extension crate need not depend on it separately.
 pub use semver;
 
-pub use dispatch::Ports;
+pub use context::{CallContext, ContextError};
+pub use dispatch::{CallOutcome, Ports};
 pub use error::{Error, Result};
+pub use event::{
+    Change, ChangeAction, CommitInfo, DEFAULT_EVENT_DEADLINE, Delta, Event, EventDetail,
+    EventFailure, EventName, Reason, SubscriberFailure, Subscription, Verdict,
+};
 pub use extension::{ErrorClass, Extension, ExtensionError};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
