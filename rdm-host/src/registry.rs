@@ -6,7 +6,7 @@ use std::fmt;
 use std::time::Duration;
 
 use rdm_kernel::kind::KindRegistry;
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Subscription};
@@ -18,9 +18,11 @@ use crate::schema::{Schema, SchemaError};
 /// An extension the host refused to register, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
-    /// The extension's name, or `#<n>` (its position among the extensions
-    /// given, the built-in `kernel` extension being `#0`) when its manifest
-    /// could not be read.
+    /// The extension's name: the name it was given
+    /// ([`ExtensionHostBuilder::named_extension`]) or, when it was given
+    /// none, its manifest's — or `#<n>` (its position among the extensions
+    /// given, the built-in `kernel` extension being `#0`) when it was given
+    /// no name and its manifest could not be read.
     pub extension: String,
     /// Why it was refused.
     pub reason: RefusalReason,
@@ -96,6 +98,13 @@ pub enum RefusalReason {
     },
     /// It failed to produce a manifest.
     ManifestFailed(ExtensionError),
+    /// It was given one name, and its manifest gives another.
+    NameMismatch {
+        /// The name it was given.
+        expected: String,
+        /// The name its manifest gives.
+        found: String,
+    },
     /// One of its subscriptions names a kind the host does not register.
     UnknownKind {
         /// The event subscribed to.
@@ -152,11 +161,63 @@ impl fmt::Display for RefusalReason {
             RefusalReason::ManifestFailed(err) => {
                 write!(f, "it failed to describe itself: {err}")
             }
+            RefusalReason::NameMismatch { expected, found } => write!(
+                f,
+                "it was registered as `{expected}`, but its manifest names it `{found}` — \
+                 register it under the name it gives itself"
+            ),
             RefusalReason::UnknownKind { event, kind } => write!(
                 f,
                 "its `{event}` subscription names kind `{kind}`, which this rdm does not \
                  register — subscribe only to registered kinds"
             ),
+        }
+    }
+}
+
+/// A required extension the host does not satisfy, and why: see
+/// [`ExtensionHost::unmet_requirements`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnmetRequirement {
+    /// The extension's name.
+    pub name: String,
+    /// The range required.
+    pub range: VersionReq,
+    /// Why it is unmet.
+    pub reason: Unmet,
+}
+
+impl fmt::Display for UnmetRequirement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "extension `{}` {} is required, but {}",
+            self.name, self.range, self.reason
+        )
+    }
+}
+
+/// Why a required extension is unmet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum Unmet {
+    /// No extension of the name was given.
+    Absent,
+    /// An extension of the name was given and refused.
+    Refused(RefusalReason),
+    /// It is registered at a version outside the range.
+    OutOfRange {
+        /// The registered version.
+        found: Version,
+    },
+}
+
+impl fmt::Display for Unmet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unmet::Absent => f.write_str("it is not present"),
+            Unmet::Refused(reason) => write!(f, "it was not registered: {reason}"),
+            Unmet::OutOfRange { found } => write!(f, "it is version {found}"),
         }
     }
 }
@@ -208,7 +269,8 @@ pub struct ExtensionHost<'k> {
 /// Builds an [`ExtensionHost`]: see [`ExtensionHost::builder`].
 pub struct ExtensionHostBuilder<'k> {
     kinds: &'k KindRegistry,
-    extensions: Vec<Box<dyn Extension>>,
+    /// Each extension given, with the name it was given, if any.
+    extensions: Vec<(Option<String>, Box<dyn Extension>)>,
     event_deadline: Duration,
     call_deadline: Duration,
 }
@@ -315,13 +377,121 @@ impl<'k> ExtensionHost<'k> {
     pub fn call_deadline(&self) -> Duration {
         self.call_deadline
     }
+
+    /// The extensions of `required` this host does not satisfy, in name
+    /// order, each with why.
+    ///
+    /// A requirement is met when an extension of its name is registered at
+    /// a version in its range, whether it is built in or an executable.
+    /// Otherwise it is [`Unmet::OutOfRange`] when registered at another
+    /// version, [`Unmet::Refused`] with the first refusal under its name
+    /// when one was given and refused, and [`Unmet::Absent`] when none was
+    /// given.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::collections::BTreeMap;
+    ///
+    /// use rdm_host::semver::VersionReq;
+    /// use rdm_host::{ExtensionHost, Unmet};
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds).build();
+    /// let required = BTreeMap::from([
+    ///     ("kernel".to_string(), VersionReq::STAR),
+    ///     ("acme".to_string(), VersionReq::parse("^1").unwrap()),
+    /// ]);
+    /// let unmet = host.unmet_requirements(&required);
+    /// assert_eq!(unmet.len(), 1);
+    /// assert_eq!(unmet[0].name, "acme");
+    /// assert_eq!(unmet[0].reason, Unmet::Absent);
+    /// ```
+    #[must_use]
+    pub fn unmet_requirements(
+        &self,
+        required: &BTreeMap<String, VersionReq>,
+    ) -> Vec<UnmetRequirement> {
+        required
+            .iter()
+            .filter_map(|(name, range)| {
+                let reason = if let Some(manifest) = self.manifests.iter().find(|m| &m.name == name)
+                {
+                    if range.matches(&manifest.version) {
+                        return None;
+                    }
+                    Unmet::OutOfRange {
+                        found: manifest.version.clone(),
+                    }
+                } else if let Some(refusal) = self.refusals.iter().find(|r| &r.extension == name) {
+                    Unmet::Refused(refusal.reason.clone())
+                } else {
+                    Unmet::Absent
+                };
+                Some(UnmetRequirement {
+                    name: name.clone(),
+                    range: range.clone(),
+                    reason,
+                })
+            })
+            .collect()
+    }
 }
 
 impl<'k> ExtensionHostBuilder<'k> {
-    /// Adds `extension`.
+    /// Adds `extension`, registered under the name its manifest gives.
     #[must_use]
     pub fn extension(mut self, extension: Box<dyn Extension>) -> Self {
-        self.extensions.push(extension);
+        self.extensions.push((None, extension));
+        self
+    }
+
+    /// Adds `extension` under `name`, the name its configuration gives it
+    /// (for an executable, the name it is trusted as), and holds it to that
+    /// name:
+    ///
+    /// - when an extension of `name` was given before it, it is refused as
+    ///   [`RefusalReason::DuplicateExtension`] without its manifest being
+    ///   read — so an executable is not started — and the earlier one is
+    ///   unaffected;
+    /// - when its manifest cannot be read, it is refused under `name`
+    ///   ([`RefusalReason::ManifestFailed`]) rather than by position;
+    /// - when its manifest gives another name, it is refused as
+    ///   [`RefusalReason::NameMismatch`].
+    ///
+    /// Refused either of the last two ways, `name` counts as given and
+    /// refused: an extension requiring it is refused with
+    /// [`RefusalReason::RequirementRefused`], and a later one of that name
+    /// with [`RefusalReason::DuplicateExtension`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::{ExtensionHost, KernelExtension, RefusalReason};
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds)
+    ///     .named_extension("acme", Box::new(KernelExtension::new()))
+    ///     .build();
+    /// let refusal = &host.refusals()[0];
+    /// assert_eq!(refusal.extension, "acme");
+    /// assert_eq!(
+    ///     refusal.reason,
+    ///     RefusalReason::NameMismatch {
+    ///         expected: "acme".to_string(),
+    ///         found: "kernel".to_string(),
+    ///     }
+    /// );
+    /// ```
+    #[must_use]
+    pub fn named_extension(
+        mut self,
+        name: impl Into<String>,
+        extension: Box<dyn Extension>,
+    ) -> Self {
+        self.extensions.push((Some(name.into()), extension));
         self
     }
 
@@ -363,14 +533,16 @@ impl<'k> ExtensionHostBuilder<'k> {
     /// cannot be read or is invalid, a schema or hint is invalid, its `api`
     /// does not match [`API_VERSION`], a subscription names a kind the host
     /// does not register, an extension of its name was given first
-    /// (registered or not), a requirement is missing, out of range, refused
-    /// or on a cycle with it, or one of its operation names is taken; see
-    /// [`ExtensionHost::refusals`].
+    /// (registered or not), it was given a name its manifest does not give
+    /// ([`ExtensionHostBuilder::named_extension`]), a requirement is
+    /// missing, out of range, refused or on a cycle with it, or one of its
+    /// operation names is taken; see [`ExtensionHost::refusals`].
     #[must_use]
     pub fn build(self) -> ExtensionHost<'k> {
         let mut refusals = Vec::new();
         let host_api = api_version();
-        let mut given: Vec<Box<dyn Extension>> = vec![Box::new(KernelExtension::new())];
+        let mut given: Vec<(Option<String>, Box<dyn Extension>)> =
+            vec![(None, Box::new(KernelExtension::new()))];
         given.extend(self.extensions);
 
         // Read and check every manifest; the first of a name wins, even
@@ -383,19 +555,49 @@ impl<'k> ExtensionHostBuilder<'k> {
                 reason,
             });
         };
-        for (index, mut extension) in given.into_iter().enumerate() {
+        for (index, (expected, mut extension)) in given.into_iter().enumerate() {
+            // A name given is taken before the manifest is read, so an
+            // earlier extension of it — a built-in, say — is never evicted
+            // by a later one that fails, and the later one is not started.
+            if let Some(expected) = &expected
+                && (candidates.contains_key(expected) || refused.contains(expected))
+            {
+                refuse(
+                    &mut refusals,
+                    expected.clone(),
+                    RefusalReason::DuplicateExtension,
+                );
+                continue;
+            }
             let manifest = match extension.manifest() {
                 Ok(manifest) => manifest,
                 Err(err) => {
-                    refuse(
-                        &mut refusals,
-                        format!("#{index}"),
-                        RefusalReason::ManifestFailed(err),
-                    );
+                    let name = match expected {
+                        Some(expected) => {
+                            refused.insert(expected.clone());
+                            expected
+                        }
+                        None => format!("#{index}"),
+                    };
+                    refuse(&mut refusals, name, RefusalReason::ManifestFailed(err));
                     continue;
                 }
             };
             let name = manifest.name.clone();
+            if let Some(expected) = expected
+                && expected != name
+            {
+                refused.insert(expected.clone());
+                refuse(
+                    &mut refusals,
+                    expected.clone(),
+                    RefusalReason::NameMismatch {
+                        expected,
+                        found: name,
+                    },
+                );
+                continue;
+            }
             if candidates.contains_key(&name) || refused.contains(&name) {
                 refuse(&mut refusals, name, RefusalReason::DuplicateExtension);
                 continue;

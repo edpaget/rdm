@@ -83,7 +83,9 @@ pub use extension::{ErrorClass, Extension, ExtensionError, Fault};
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec};
-pub use registry::{ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason};
+pub use registry::{
+    ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason, Unmet, UnmetRequirement,
+};
 pub use schema::{Schema, SchemaError, Violation};
 pub use store_port::HostStore;
 pub use workspace::{RepoFacet, RepoLocation, RepoPorts, RepoRole, Workspace};

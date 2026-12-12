@@ -61,7 +61,40 @@ operations is callable (calling one is an unknown operation):
 | `InvalidManifest` | a bad extension or operation name, a repeated operation, a hint naming no input property, a subscription naming no kind (`EmptySubscription`), or two subscriptions to one event (`DuplicateSubscription`) |
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
+| `NameMismatch` | it was given a name (`named_extension`) and its manifest gives another |
 | `UnknownKind` | a subscription names a kind the host does not register |
+
+A refusal names the extension by its manifest's name, or by its position
+(`#<n>`, the `kernel` extension being `#0`) when its manifest could not be
+read.
+
+**A named extension.** `ExtensionHostBuilder::named_extension(name, extension)`
+adds an extension under the name its configuration gives it — an executable
+extension is named by the name it is trusted as — and holds it to
+that name, whatever the transport:
+
+- when an extension of that name was given before it — a built-in, say — it
+  is refused as `DuplicateExtension` without its manifest being read, so an
+  executable is not even started, and the earlier one stays registered;
+- when its manifest cannot be read, it is refused under its name
+  (`ManifestFailed`), not by position;
+- when its manifest gives another name, it is refused as `NameMismatch
+  { expected, found }`.
+
+Refused either of the last two ways, the name counts as given and refused:
+an extension requiring it is refused as `RequirementRefused`, and a later
+extension of the name as `DuplicateExtension`.
+
+**Requirements.** `ExtensionHost::unmet_requirements(&required)` checks a set
+of required extensions — a name and a semantic version range each — against
+the built host, and returns each one it does not satisfy, in name order, as an
+`UnmetRequirement { name, range, reason }`. A requirement is met when an
+extension of its name is registered at a version in its range, built in or
+executable alike. Otherwise `reason` is `Unmet::OutOfRange { found }` when it
+is registered at another version, `Unmet::Refused(reason)` with the first
+refusal under its name when one was given and refused, and `Unmet::Absent`
+when none was given. The host returns data and names no command; an adapter
+renders it, with whatever it knows about how to satisfy one.
 
 ## Operations
 
