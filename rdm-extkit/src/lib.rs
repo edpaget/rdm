@@ -243,6 +243,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::GateOverrideGateDisabled
         | E::RepoRequiresNewerRdm { .. }
         | E::BodyClobberRefused
+        | E::MinRdmVersionTooNew { .. }
         | E::WriteRefused { .. } => ErrorClass::Refused,
         E::InvalidChangeRevisionInput(_)
         | E::TaskMergeIntoSelf(_)
@@ -309,6 +310,12 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::StepDoesNotEscalate { .. }
         | E::ItemTierNotApplicable { .. }
         | E::KeyNotProjectScopable { .. }
+        | E::UnknownConfigKey { .. }
+        | E::RetiredConfigKey { .. }
+        | E::ConfigKeyGlobalOnly { .. }
+        | E::InvalidConfigBool { .. }
+        | E::EmptyVerifyCommand
+        | E::InvalidQuickFilters { .. }
         | E::EmptyTitle
         | E::InvalidTag(_)
         | E::ConflictingUpdate { .. }

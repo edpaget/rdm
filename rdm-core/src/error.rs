@@ -646,6 +646,46 @@ pub enum Error {
         /// The configuration key.
         key: String,
     },
+    /// A configuration key is not one of [`crate::config::KNOWN_KEYS`].
+    UnknownConfigKey {
+        /// The key that was given.
+        key: String,
+    },
+    /// A configuration key is one rdm once read and no longer does (see
+    /// [`crate::config::RETIRED_KEYS`]), so there is nothing to get or set.
+    RetiredConfigKey {
+        /// The retired key.
+        key: String,
+    },
+    /// A configuration key that only the global config may hold
+    /// ([`crate::config::GLOBAL_ONLY_KEYS`]) was set in the repo config or a
+    /// project's overrides.
+    ConfigKeyGlobalOnly {
+        /// The global-only key.
+        key: String,
+    },
+    /// A boolean configuration value is not the literal `true` or `false`.
+    InvalidConfigBool {
+        /// The value that was given.
+        value: String,
+    },
+    /// `dispatch.verify` was set to an empty (or whitespace-only) command,
+    /// which would silently disable verification.
+    EmptyVerifyCommand,
+    /// A `server.quick_filters` value is not in the `Label:tag,...` form.
+    InvalidQuickFilters {
+        /// The value that was given.
+        value: String,
+    },
+    /// A `min_rdm_version` newer than the running rdm was refused: the
+    /// write would make this rdm refuse every later command on the repo,
+    /// including the one that undoes it.
+    MinRdmVersionTooNew {
+        /// The value that was given.
+        value: String,
+        /// The running rdm's version.
+        running: String,
+    },
     /// A git operation failed.
     Git(String),
     /// The revision exists, but the requested path is not present in that
@@ -1629,6 +1669,43 @@ impl std::fmt::Display for Error {
                 f,
                 "'{key}' cannot be set per project — project-scopable keys: {}",
                 crate::config::PROJECT_SCOPABLE_KEYS.join(", ")
+            ),
+            Error::UnknownConfigKey { key } => write!(
+                f,
+                "unknown config key: {key} — valid keys: {}",
+                crate::config::KNOWN_KEYS.join(", ")
+            ),
+            Error::RetiredConfigKey { key } => write!(
+                f,
+                "config key '{key}' is retired: it no longer has any effect, so there \
+                 is nothing to get or set. A config file that still sets it loads \
+                 normally; the line can be deleted from rdm.toml and the global config."
+            ),
+            Error::ConfigKeyGlobalOnly { key } => {
+                write!(f, "'{key}' can only be set in global config — use --global")
+            }
+            Error::InvalidConfigBool { value } => {
+                write!(f, "invalid boolean value: {value} — use 'true' or 'false'")
+            }
+            Error::EmptyVerifyCommand => write!(
+                f,
+                "'dispatch.verify' requires a non-empty command — it is run once per \
+                 implementation attempt and its exit code gates the phase, so an empty \
+                 value would silently disable verification. Pass the single command to \
+                 run (e.g. 'bash scripts/ci.sh'), or delete the 'dispatch.verify' line \
+                 from rdm.toml to remove the setting."
+            ),
+            Error::InvalidQuickFilters { value } => write!(
+                f,
+                "invalid value '{value}' for 'server.quick_filters' — use the \
+                 'Label:tag,Label2:tag2' form (e.g. 'Bug:bug,Refactor:refactor'); \
+                 pass an empty string to clear all chips"
+            ),
+            Error::MinRdmVersionTooNew { value, running } => write!(
+                f,
+                "refusing to set min_rdm_version to {value}: it is newer than this rdm \
+                 ({running}), which would then refuse every command on this repo; \
+                 check the value, or run a newer rdm to set it"
             ),
             Error::Git(msg) => write!(f, "git error: {msg}"),
             Error::BodyAtRevisionMissing { path, sha } => {

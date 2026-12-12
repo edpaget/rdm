@@ -99,14 +99,13 @@ struct Configs<'a> {
 
 /// The configured verification command, if any.
 ///
-/// Reads through `rdm_core::config::resolve_scoped_value` — the same
+/// Reads through `rdm_core::config::resolve_verify` — the same
 /// project-aware resolver `rdm config get dispatch.verify --raw --project <p>`
 /// uses — so the two surfaces can never disagree about what is configured.
 /// The source is returned too, so the multi-line refusal can name the fix.
 fn configured_command(project: &str, configs: &Configs) -> Result<Option<ResolvedValue<String>>> {
-    Ok(rdm_core::config::resolve_scoped_value(
-        "dispatch.verify",
-        Some(project),
+    Ok(rdm_core::config::resolve_verify(
+        project,
         configs.raw_repo,
         configs.global,
         |k| std::env::var(k).ok(),
@@ -117,17 +116,16 @@ fn resolve(configs: &Configs, format: OutputFormat, project: Option<String>) -> 
     // Resolving the project also keeps an unknown `--project` an error here,
     // matching every other subcommand's behavior.
     let project = paths::resolve_project(project, configs.merged)?;
-    let cmd = configured_command(&project, configs)?.map(|r| r.value);
+    let resolved = configured_command(&project, configs)?;
     match format {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "resolved": cmd.is_some(),
-                "command": cmd,
-            }))?
+            serde_json::to_string_pretty(&rdm_core::json::verify_resolve_to_json(
+                resolved.as_ref()
+            ))?
         ),
-        _ => match &cmd {
-            Some(c) => println!("{c}"),
+        _ => match &resolved {
+            Some(c) => println!("{}", c.value),
             None => println!("unresolved"),
         },
     }

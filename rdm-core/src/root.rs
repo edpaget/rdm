@@ -42,16 +42,69 @@ pub fn default_data_dir() -> Option<PathBuf> {
     }
 }
 
+/// What reading the global config file ([`global_config_path`]) found.
+#[derive(Debug)]
+pub enum GlobalConfigFile {
+    /// No global config path can be determined, or nothing is at it.
+    Missing,
+    /// The file exists but could not be read.
+    Unreadable {
+        /// The file's path.
+        path: PathBuf,
+        /// Why it could not be read.
+        error: std::io::Error,
+    },
+    /// The file was read but is not a valid global config.
+    Invalid {
+        /// The file's path.
+        path: PathBuf,
+        /// Why it was rejected ([`GlobalConfig::from_toml`]'s error).
+        error: Error,
+    },
+    /// The parsed global config, boxed: it dwarfs the other variants.
+    Loaded(Box<GlobalConfig>),
+}
+
+impl GlobalConfigFile {
+    /// The loaded config, or [`GlobalConfig::default`] when the file is
+    /// missing, unreadable or invalid.
+    #[must_use]
+    pub fn or_default(self) -> GlobalConfig {
+        match self {
+            GlobalConfigFile::Loaded(config) => *config,
+            _ => GlobalConfig::default(),
+        }
+    }
+}
+
+/// Reads and parses the global config file, reporting what it found.
+///
+/// The single reader of the global config: [`load_global_config`] and every
+/// interface's loaders (lenient or strict) decide from its answer, so they
+/// all read the same file the same way.
+pub fn read_global_config() -> GlobalConfigFile {
+    let Some(path) = global_config_path() else {
+        return GlobalConfigFile::Missing;
+    };
+    // `exists()` is false for any unreachable path (e.g. a parent that is
+    // not a directory), which, like `NotFound`, means "no global config".
+    if !path.exists() {
+        return GlobalConfigFile::Missing;
+    }
+    let contents = match std::fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) => return GlobalConfigFile::Unreadable { path, error },
+    };
+    match GlobalConfig::from_toml(&contents) {
+        Ok(config) => GlobalConfigFile::Loaded(Box::new(config)),
+        Err(error) => GlobalConfigFile::Invalid { path, error },
+    }
+}
+
 /// Loads the global config from disk, returning [`GlobalConfig::default`] if
 /// the file is missing, unreadable, or fails to parse.
 pub fn load_global_config() -> GlobalConfig {
-    let Some(path) = global_config_path() else {
-        return GlobalConfig::default();
-    };
-    let Ok(contents) = std::fs::read_to_string(&path) else {
-        return GlobalConfig::default();
-    };
-    GlobalConfig::from_toml(&contents).unwrap_or_default()
+    read_global_config().or_default()
 }
 
 /// Resolves the plan repo root using the priority chain:

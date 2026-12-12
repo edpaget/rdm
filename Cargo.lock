@@ -2218,6 +2218,7 @@ dependencies = [
  "predicates",
  "rdm-core",
  "rdm-devtools",
+ "rdm-ext-projects",
  "rdm-ext-tasks",
  "rdm-git",
  "rdm-host",
@@ -2270,6 +2271,17 @@ dependencies = [
  "signal-hook",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "rdm-ext-projects"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

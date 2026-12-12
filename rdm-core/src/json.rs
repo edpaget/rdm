@@ -7,6 +7,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
 use crate::anchor::{Resolution, ResolvedComment};
+use crate::config::ResolvedValue;
 use crate::document::Document;
 use crate::item_ref::ItemRef;
 use crate::model::{
@@ -14,6 +15,7 @@ use crate::model::{
     PhaseStatus, Plan, PlanStatus, Priority, Project, Review, ReviewComment, ReviewCommentStatus,
     ReviewState, ReviewTarget, Roadmap, Run, RunDriver, RunStatus, Task, TaskStatus, Verdict,
 };
+use crate::model_policy::Profile;
 use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 use crate::search::{ItemKind, SearchResult};
 
@@ -2455,6 +2457,188 @@ impl MigrateLinksJson {
                 .collect(),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Configuration: `rdm config get`/`list`, `rdm verify resolve`
+// ---------------------------------------------------------------------------
+
+/// One resolved configuration key (`config.get`): its value and where it
+/// came from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConfigValueJson {
+    /// The configuration key.
+    pub key: String,
+    /// The resolved value, in the string form `rdm config get` prints.
+    pub value: String,
+    /// Where the value came from, as `rdm config get` names it
+    /// (`repo config`, `environment variable`, …).
+    pub source: String,
+}
+
+/// Build a [`ConfigValueJson`] from a resolved key.
+pub fn config_value_to_json(key: &str, resolved: &ResolvedValue<String>) -> ConfigValueJson {
+    ConfigValueJson {
+        key: key.to_string(),
+        value: resolved.value.clone(),
+        source: resolved.source.to_string(),
+    }
+}
+
+/// One row of `rdm config list` (`config.list`): a set key carries `value`
+/// and `source`, an unset key neither, and a key whose resolution failed
+/// (an invalid environment override) carries `error` instead.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ConfigEntryJson {
+    /// The configuration key.
+    pub key: String,
+    /// The resolved value, when the key is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// Where the value came from, when the key is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Why the key could not be resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Build a [`ConfigEntryJson`] from one key's resolution, as
+/// [`crate::config::resolve_keys`] returns it.
+pub fn config_entry_to_json(
+    key: &str,
+    resolved: &crate::error::Result<Option<ResolvedValue<String>>>,
+) -> ConfigEntryJson {
+    let (value, source, error) = match resolved {
+        Ok(Some(resolved)) => (
+            Some(resolved.value.clone()),
+            Some(resolved.source.to_string()),
+            None,
+        ),
+        Ok(None) => (None, None, None),
+        Err(e) => (None, None, Some(e.to_string())),
+    };
+    ConfigEntryJson {
+        key: key.to_string(),
+        value,
+        source,
+        error,
+    }
+}
+
+/// `rdm verify resolve --format json`: whether a verification command is
+/// configured for the project, and the command.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VerifyResolveJson {
+    /// The configured command; `null` when none is.
+    pub command: Option<String>,
+    /// Whether a command is configured — the field callers key off.
+    pub resolved: bool,
+}
+
+/// Build a [`VerifyResolveJson`] from [`crate::config::resolve_verify`]'s
+/// answer.
+pub fn verify_resolve_to_json(resolved: Option<&ResolvedValue<String>>) -> VerifyResolveJson {
+    let command = resolved.map(|r| r.value.clone());
+    VerifyResolveJson {
+        resolved: command.is_some(),
+        command,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Model policy: `rdm model show`/`resolve`
+// ---------------------------------------------------------------------------
+
+/// `rdm model resolve --format json`: one dispatch step resolved to a
+/// profile on a host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ResolvedModelJson {
+    /// The dispatch step.
+    pub step: String,
+    /// The host.
+    pub host: String,
+    /// The active preset's name; always serialized, `null` when none.
+    pub preset: Option<String>,
+    /// The tier the step resolved to (an unset step still reports the tier
+    /// it would run at).
+    pub tier: String,
+    /// `null` only for an unset review-find-cross.
+    pub model: Option<String>,
+    /// `null` only for an unset review-find-cross.
+    pub effort: Option<String>,
+    /// The model's provider label (`[models.providers]`, else the model id);
+    /// `null` only for an unset review-find-cross.
+    pub provider: Option<String>,
+    /// The agent definition a Claude dispatch on this profile goes through
+    /// ([`crate::agent_config::dispatch_agent_name`]): `rdm-effort-<effort>`
+    /// for an alias model, else the generated `rdm-m-*` definition. Present
+    /// only on the claude host for a resolved step, so the codex JSON is
+    /// unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The escalation count; present (including 0) only for the escalating
+    /// steps, so the other steps' JSON is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escalations: Option<u32>,
+}
+
+/// `rdm model show --format json`: the full resolved policy for a host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelPolicyJson {
+    /// The host.
+    pub host: String,
+    /// The active preset's name; always serialized, `null` when none.
+    pub preset: Option<String>,
+    /// Every selectable preset name, built-in and configured, sorted.
+    pub presets: Vec<String>,
+    /// The small tier's model.
+    pub small: String,
+    /// The medium tier's model.
+    pub medium: String,
+    /// The large tier's model.
+    pub large: String,
+    /// The frontier tier's model.
+    pub frontier: String,
+    /// The review steps' tier floor.
+    pub review_floor: String,
+    /// The plan step's tier floor.
+    pub plan_floor: String,
+    /// The configured escalation cap, before any per-host clamp.
+    pub escalation_cap: String,
+    /// Each tier's profile (the tier layer only).
+    pub profiles: ModelProfilesJson,
+    /// Each dispatch step, fully resolved.
+    pub steps: Vec<ModelStepJson>,
+}
+
+/// Each tier's profile in a [`ModelPolicyJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelProfilesJson {
+    /// The small tier's profile.
+    pub small: Profile,
+    /// The medium tier's profile.
+    pub medium: Profile,
+    /// The large tier's profile.
+    pub large: Profile,
+    /// The frontier tier's profile.
+    pub frontier: Profile,
+}
+
+/// One dispatch step in a [`ModelPolicyJson`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelStepJson {
+    /// The dispatch step.
+    pub step: String,
+    /// The tier the step resolves to.
+    pub tier: String,
+    /// `null` only for an unset review-find-cross.
+    pub model: Option<String>,
+    /// `null` only for an unset review-find-cross.
+    pub effort: Option<String>,
+    /// The model's provider label; `null` only for an unset
+    /// review-find-cross.
+    pub provider: Option<String>,
 }
 
 #[cfg(test)]

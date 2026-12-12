@@ -38,4 +38,5 @@ mod fixture;
 #[macro_use]
 mod harness;
 
+mod projects;
 mod tasks;

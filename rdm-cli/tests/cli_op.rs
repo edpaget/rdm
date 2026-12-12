@@ -192,6 +192,25 @@ fn op_list_includes_builtin_operations() {
 }
 
 #[test]
+fn op_list_registers_every_first_party_extension() {
+    let dir = TempDir::new().unwrap();
+    init(dir.path());
+    let listed = run_json(dir.path(), &["op", "list", "--format", "json"]);
+    let extensions: std::collections::BTreeSet<&str> = listed["operations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|op| op["extension"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        extensions,
+        ["kernel", "projects", "tasks"].into_iter().collect(),
+        "{listed}"
+    );
+    assert_eq!(listed["refused"], json!([]));
+}
+
+#[test]
 fn op_is_hidden_from_help() {
     let dir = TempDir::new().unwrap();
     let help = run(dir.path(), &["--help"]);

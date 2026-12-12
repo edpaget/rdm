@@ -497,8 +497,16 @@ impl From<&Error> for ProblemDetail {
             },
             // An unknown preset is a caller-supplied name naming no preset; an
             // escalation on a non-escalating step, or an item tier on a step
-            // other than review-verify, is a malformed resolve request.
+            // other than review-verify, is a malformed resolve request. The
+            // config-key refusals name a key or value the caller supplied.
             Error::KeyNotProjectScopable { .. }
+            | Error::UnknownConfigKey { .. }
+            | Error::RetiredConfigKey { .. }
+            | Error::ConfigKeyGlobalOnly { .. }
+            | Error::InvalidConfigBool { .. }
+            | Error::EmptyVerifyCommand
+            | Error::InvalidQuickFilters { .. }
+            | Error::MinRdmVersionTooNew { .. }
             | Error::UnknownModelPreset { .. }
             | Error::StepDoesNotEscalate { .. }
             | Error::ItemTierNotApplicable { .. } => ProblemDetail {

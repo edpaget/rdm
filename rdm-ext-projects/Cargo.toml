@@ -1,0 +1,15 @@
+[package]
+name = "rdm-ext-projects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in projects extension: the project, config, model, verify and describe commands as host operations"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+rdm-extkit = { path = "../rdm-extkit" }
+serde = { workspace = true }
+serde_json = { workspace = true }

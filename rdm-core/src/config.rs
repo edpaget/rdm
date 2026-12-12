@@ -1483,6 +1483,362 @@ fn check_min_rdm_version_against(rdm_toml: &str, running: &semver::Version) -> R
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// Key-by-key access: `rdm config get`/`list`/`set` and the `config.*`
+// operations read and write configuration one named key at a time.
+// ---------------------------------------------------------------------------
+
+/// Config keys rdm once read and no longer does. A config file that still
+/// sets one loads, because unknown keys are ignored; [`validate_key`] names
+/// it as retired rather than as a typo.
+pub const RETIRED_KEYS: &[&str] = &["plan_review", "hook_timeout_secs"];
+
+/// Validates that `key` is one of [`KNOWN_KEYS`].
+///
+/// # Errors
+///
+/// Returns [`Error::RetiredConfigKey`] if `key` is one of [`RETIRED_KEYS`],
+/// and [`Error::UnknownConfigKey`] if it is otherwise not a known key.
+pub fn validate_key(key: &str) -> Result<()> {
+    if RETIRED_KEYS.contains(&key) {
+        return Err(Error::RetiredConfigKey {
+            key: key.to_string(),
+        });
+    }
+    if !KNOWN_KEYS.contains(&key) {
+        return Err(Error::UnknownConfigKey {
+            key: key.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Whether `key` may be overridden per project ([`PROJECT_SCOPABLE_KEYS`]).
+#[must_use]
+pub fn is_scopable(key: &str) -> bool {
+    PROJECT_SCOPABLE_KEYS.contains(&key)
+}
+
+/// Whether `key` may only be set in the global config ([`GLOBAL_ONLY_KEYS`]).
+#[must_use]
+pub fn is_global_only(key: &str) -> bool {
+    GLOBAL_ONLY_KEYS.contains(&key)
+}
+
+/// The generic `RDM_<KEY>` environment override of `key`: upper-cased, with
+/// dots as underscores (`dispatch.verify` → `RDM_DISPATCH_VERIFY`).
+#[must_use]
+pub fn env_key(key: &str) -> String {
+    format!("RDM_{}", key.to_uppercase().replace('.', "_"))
+}
+
+/// The value of `key` in a repo config, in the string form `rdm config get`
+/// prints, or `None` when it is unset there (or not a repo key).
+#[must_use]
+pub fn repo_value(config: &Config, key: &str) -> Option<String> {
+    match key {
+        "default_project" => config.default_project.clone(),
+        "default_format" => config.default_format.clone(),
+        "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
+        "default_branch" | "dispatch.verify" | "gates.reviewed" | "max_refutations" => {
+            config.scopable_value(key)
+        }
+        // NOTE: a malformed RDM_SERVER_QUICK_FILTERS env value is echoed
+        // back raw with "(source: environment variable)" by the generic
+        // resolution chain in [`resolve_key`] — a pre-existing quirk of how
+        // config get/list check the env var directly, shared with every
+        // other key.
+        "min_rdm_version" => config.min_rdm_version.clone(),
+        "server.quick_filters" => config
+            .server
+            .as_ref()
+            .map(|s| format_quick_filters(&s.quick_filters)),
+        _ => None,
+    }
+}
+
+/// The value of `key` in the global config, in the string form `rdm config
+/// get` prints, or `None` when it is unset there (or not a global key).
+#[must_use]
+pub fn global_value(config: &GlobalConfig, key: &str) -> Option<String> {
+    match key {
+        "root" => config.root.as_ref().map(|p| p.display().to_string()),
+        "default_project" => config.default_project.clone(),
+        "default_format" => config.default_format.clone(),
+        "remote.default" => config.remote.as_ref().and_then(|r| r.default.clone()),
+        "default_branch" => config.default_branch.clone(),
+        "max_refutations" => config.max_refutations.map(|n| n.to_string()),
+        _ => None,
+    }
+}
+
+/// Resolves `key` across the repo and global configs only: the repo value,
+/// else the global one, else `None`. No environment layer, no project layer.
+#[must_use]
+pub fn resolve_unscoped(
+    key: &str,
+    repo: &Config,
+    global: &GlobalConfig,
+) -> Option<ResolvedValue<String>> {
+    if let Some(value) = repo_value(repo, key) {
+        return Some(ResolvedValue {
+            value,
+            source: ConfigSource::Repo,
+        });
+    }
+    global_value(global, key).map(|value| ResolvedValue {
+        value,
+        source: ConfigSource::Global,
+    })
+}
+
+/// Resolves one configuration key the way `rdm config get` reports it.
+///
+/// - A project-scopable key resolves through [`resolve_scoped_value`], for
+///   `project` when given.
+/// - Any other key refuses a `project`; otherwise its generic `RDM_<KEY>`
+///   override ([`env_key`]) wins, else [`resolve_unscoped`].
+///
+/// `repo` supplies the repo config as read from `rdm.toml` (not merged with
+/// `global`); it is called only when a layer needs it, so a key an
+/// environment override decides never reads `rdm.toml`. `env` is injected so
+/// the rule stays a pure function; pass `|k| std::env::var(k).ok()` for the
+/// process environment.
+///
+/// # Errors
+///
+/// Returns the errors of [`validate_key`] for an unknown or retired key,
+/// [`Error::KeyNotProjectScopable`] if `project` is given for a key that is
+/// not project-scopable, and the errors of [`resolve_scoped_value`].
+pub fn resolve_key(
+    key: &str,
+    project: Option<&str>,
+    repo: impl FnOnce() -> Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<ResolvedValue<String>>> {
+    validate_key(key)?;
+    if is_scopable(key) {
+        return resolve_scoped_value(key, project, &repo(), global, env);
+    }
+    if project.is_some() {
+        return Err(Error::KeyNotProjectScopable {
+            key: key.to_string(),
+        });
+    }
+    if let Some(value) = env(&env_key(key)) {
+        return Ok(Some(ResolvedValue {
+            value,
+            source: ConfigSource::Env,
+        }));
+    }
+    Ok(resolve_unscoped(key, &repo(), global))
+}
+
+/// Resolves every key `rdm config list` lists, in its order, through
+/// [`resolve_key`]: the [`PROJECT_SCOPABLE_KEYS`] when `project` is given
+/// (`--project` narrows the listing to the keys it can resolve), else every
+/// one of [`KNOWN_KEYS`].
+///
+/// One key's failure (an invalid environment override, say) is that key's
+/// entry, so it never hides the other keys' values.
+pub fn resolve_keys(
+    project: Option<&str>,
+    repo: &Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, Result<Option<ResolvedValue<String>>>)> {
+    let keys = if project.is_some() {
+        PROJECT_SCOPABLE_KEYS
+    } else {
+        KNOWN_KEYS
+    };
+    keys.iter()
+        .map(|key| {
+            (
+                *key,
+                resolve_key(key, project, || repo.clone(), global, &env),
+            )
+        })
+        .collect()
+}
+
+/// Checks that `key` may be written to the repo config, or to `project`'s
+/// `[projects.<name>]` overrides when `project` is given, before any value
+/// is looked at.
+///
+/// # Errors
+///
+/// Returns the errors of [`validate_key`];
+/// [`Error::KeyNotProjectScopable`] for a `project` write of a key that is
+/// not project-scopable; and [`Error::ConfigKeyGlobalOnly`] for a repo write
+/// of a global-only key.
+pub fn check_settable(key: &str, project: Option<&str>) -> Result<()> {
+    validate_key(key)?;
+    match project {
+        Some(_) if !is_scopable(key) => Err(Error::KeyNotProjectScopable {
+            key: key.to_string(),
+        }),
+        None if is_global_only(key) => Err(Error::ConfigKeyGlobalOnly {
+            key: key.to_string(),
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// Sets `key` to `value` in a repo config, or in `project`'s
+/// `[projects.<name>]` overrides when `project` is given, validating the
+/// value as `rdm config set` does. Save the result with
+/// [`crate::io::save_config`].
+///
+/// # Errors
+///
+/// Returns the errors of [`check_settable`], and an error naming the problem
+/// when `value` is not valid for `key`: [`Error::InvalidConfigValue`],
+/// [`Error::InvalidConfigBool`], [`Error::EmptyVerifyCommand`],
+/// [`Error::InvalidQuickFilters`] or [`Error::MinRdmVersionTooNew`].
+pub fn set_key(config: &mut Config, key: &str, value: &str, project: Option<&str>) -> Result<()> {
+    check_settable(key, project)?;
+    match project {
+        Some(project) => set_project_field(
+            config.projects.entry(project.to_string()).or_default(),
+            key,
+            value,
+        ),
+        None => set_repo_field(config, key, value),
+    }
+}
+
+/// Sets a field on a repo config by key name, with validation.
+fn set_repo_field(config: &mut Config, key: &str, value: &str) -> Result<()> {
+    match key {
+        "default_project" => config.default_project = Some(value.to_string()),
+        "default_format" => {
+            config.default_format = Some(value.to_string());
+            config.validate()?;
+        }
+        "remote.default" => {
+            config.remote.get_or_insert_with(Default::default).default = Some(value.to_string());
+        }
+        "default_branch" => config.default_branch = Some(value.to_string()),
+        "max_refutations" => {
+            config.max_refutations = Some(parse_max_refutations(key, value)?);
+        }
+        "min_rdm_version" => {
+            parse_min_rdm_version(value)?;
+            // Refuse a minimum this binary would itself fail, so the write cannot
+            // lock the user out of every later command (including the undo).
+            if check_min_rdm_version(&format!("min_rdm_version = \"{value}\"")).is_err() {
+                return Err(Error::MinRdmVersionTooNew {
+                    value: value.to_string(),
+                    running: running_version().to_string(),
+                });
+            }
+            config.min_rdm_version = Some(value.to_string());
+        }
+        "server.quick_filters" => {
+            let filters =
+                parse_quick_filters_env(value).map_err(|_| Error::InvalidQuickFilters {
+                    value: value.to_string(),
+                })?;
+            config
+                .server
+                .get_or_insert_with(Default::default)
+                .quick_filters = filters;
+        }
+        "dispatch.verify" => {
+            config.dispatch.get_or_insert_with(Default::default).verify =
+                Some(validate_verify_command(value)?);
+        }
+        "gates.reviewed" => {
+            config.gates.get_or_insert_with(Default::default).reviewed = Some(parse_bool(value)?);
+        }
+        "root" => {
+            return Err(Error::ConfigKeyGlobalOnly {
+                key: key.to_string(),
+            });
+        }
+        _ => {
+            return Err(Error::UnknownConfigKey {
+                key: key.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Sets a field on one project's overrides, with the same validation
+/// [`set_repo_field`] applies to the plan-repo-wide value.
+fn set_project_field(overrides: &mut ProjectOverrides, key: &str, value: &str) -> Result<()> {
+    match key {
+        "default_branch" => overrides.default_branch = Some(value.to_string()),
+        "dispatch.verify" => {
+            overrides
+                .dispatch
+                .get_or_insert_with(Default::default)
+                .verify = Some(validate_verify_command(value)?);
+        }
+        "gates.reviewed" => {
+            overrides
+                .gates
+                .get_or_insert_with(Default::default)
+                .reviewed = Some(parse_bool(value)?);
+        }
+        "max_refutations" => {
+            overrides.max_refutations = Some(parse_max_refutations(key, value)?);
+        }
+        _ => {
+            return Err(Error::KeyNotProjectScopable {
+                key: key.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Validates a `dispatch.verify` value, returning the trimmed command.
+fn validate_verify_command(value: &str) -> Result<String> {
+    let cmd = value.trim();
+    if cmd.is_empty() {
+        return Err(Error::EmptyVerifyCommand);
+    }
+    Ok(cmd.to_string())
+}
+
+/// Parses a config boolean: the literal `true` or `false`.
+fn parse_bool(value: &str) -> Result<bool> {
+    match value {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(Error::InvalidConfigBool {
+            value: value.to_string(),
+        }),
+    }
+}
+
+/// Resolves `project`'s verification command, `dispatch.verify`, with its
+/// source: what `rdm verify resolve` reports and `rdm verify run` runs.
+///
+/// A projection of [`resolve_scoped_value`] — the same resolver `rdm config
+/// get dispatch.verify --raw --project <p>` uses — so the two surfaces can
+/// never disagree about what is configured: `RDM_DISPATCH_VERIFY`, then
+/// `[projects.<project>]`, then the plan-repo-wide value, each trimmed and
+/// blank counting as unset. `repo` and `env` are as for
+/// [`resolve_scoped_value`].
+///
+/// # Errors
+///
+/// Returns the errors of [`resolve_scoped_value`]; for `dispatch.verify`
+/// none of its error conditions apply.
+pub fn resolve_verify(
+    project: &str,
+    repo: &Config,
+    global: &GlobalConfig,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<Option<ResolvedValue<String>>> {
+    resolve_scoped_value("dispatch.verify", Some(project), repo, global, env)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3704,5 +4060,40 @@ reviewed = true
             .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn dispatch_verify_set_then_get_roundtrip() {
+        let mut config = Config::default();
+        set_key(
+            &mut config,
+            "dispatch.verify",
+            "  bash scripts/ci.sh  ",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            repo_value(&config, "dispatch.verify"),
+            Some("bash scripts/ci.sh".to_string()),
+            "the value is trimmed on write and readable back"
+        );
+    }
+
+    #[test]
+    fn dispatch_verify_rejects_an_empty_command() {
+        for empty in ["", "   ", "\t\n"] {
+            let mut config = Config::default();
+            let err = set_key(&mut config, "dispatch.verify", empty, None)
+                .expect_err("an empty verify command must be rejected");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("dispatch.verify"),
+                "the rejection must name the key: {msg}"
+            );
+            assert!(
+                msg.contains("rdm.toml"),
+                "the rejection must say how to remove the setting: {msg}"
+            );
+        }
     }
 }

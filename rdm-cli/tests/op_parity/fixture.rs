@@ -19,7 +19,11 @@
 //! - tasks of every status, priority and several tags, with bodies that
 //!   link items, one link dangling;
 //! - a draft plan implementing a task;
+//! - `dispatch.verify` set for [`PROJECT`] only (`[projects.fbm]`);
 //! - `min_rdm_version` set to this rdm's version.
+//!
+//! A second project, `other`, has no documents and no configuration of its
+//! own.
 //!
 //! [`meta`] names the values a row needs that the template minted: the
 //! `seed` commit (before the body edit) and `head`.
@@ -196,6 +200,15 @@ fn build(parent: &Path) -> Result<Template, Failure> {
                 env!("CARGO_PKG_VERSION"),
             ],
             &["project", "update", p, "--source-repo", &code_arg],
+            &["project", "create", "other", "--title", "Other Project"],
+            &[
+                "config",
+                "set",
+                "dispatch.verify",
+                "bash scripts/ci.sh",
+                "--project",
+                p,
+            ],
             &[
                 "roadmap",
                 "create",
