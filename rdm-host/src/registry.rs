@@ -8,7 +8,9 @@ use std::time::Duration;
 use rdm_kernel::kind::KindRegistry;
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::error::Error;
 use crate::event::{DEFAULT_CALL_DEADLINE, DEFAULT_EVENT_DEADLINE, EventName, Subscription};
 use crate::extension::{Extension, ExtensionError};
 use crate::kernel_ops::KernelExtension;
@@ -344,6 +346,45 @@ impl<'k> ExtensionHost<'k> {
         let manifest = &self.manifests[entry.extension];
         let spec = manifest.operations.iter().find(|op| op.name == name)?;
         Some((manifest.name.as_str(), spec))
+    }
+
+    /// Checks `input` against operation `op`'s input schema, as
+    /// [`call`](Self::call) does before it runs anything, so an adapter can
+    /// refuse invalid input before it opens a store or starts an
+    /// extension.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnknownOperation`], or [`Error::InvalidInput`] with every
+    /// violation: exactly what `call` would refuse the input with.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::{Error, ExtensionHost};
+    /// use rdm_kernel::KindRegistry;
+    /// use serde_json::json;
+    ///
+    /// let kinds = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&kinds).build();
+    /// let err = host.check_input("doc.list", &json!({})).unwrap_err();
+    /// let Error::InvalidInput { violations, .. } = err else { panic!() };
+    /// assert_eq!(violations[0].pointer, "/project");
+    /// ```
+    pub fn check_input(&self, op: &str, input: &Value) -> crate::error::Result<()> {
+        let entry = self
+            .ops
+            .get(op)
+            .ok_or_else(|| Error::UnknownOperation { op: op.to_string() })?;
+        let violations = entry.input.validate(input);
+        if violations.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidInput {
+                op: op.to_string(),
+                violations,
+            })
+        }
     }
 
     /// The extensions refused at build, in the order they were refused.

@@ -30,10 +30,20 @@
 //! `post-write` and `post-commit`, which cannot. Every call carries a
 //! [`CallContext`]: the actor and keyed entries its caller set.
 //!
+//! An adapter — rdm's CLI, say — turns an operation into a command of its
+//! own through [`adapter`]: the operation as a [`CommandShape`] built from
+//! its spec, schema and hints, its arguments' text converted to input and
+//! checked with [`ExtensionHost::check_input`] before anything runs, and
+//! its output rendered [`Generic`]ally when the extension does not render
+//! it itself ([`ExtensionHost::render`]).
+//!
 //! The crate depends on `rdm-kernel` only, never on `rdm-core`, so it
 //! cannot see a domain kind: a built-in extension is written against
 //! exactly the API an executable extension has.
 
+/// An operation as an adapter-neutral command, its arguments as input, and
+/// its output rendered generically.
+pub mod adapter;
 /// The operation context map.
 pub mod context;
 /// The dispatcher: one top-level call, one changeset.
@@ -71,6 +81,9 @@ pub mod workspace_port;
 /// extension crate need not depend on it separately.
 pub use semver;
 
+pub use adapter::{
+    CommandShape, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
+};
 pub use context::{CallContext, ContextError};
 pub use dispatch::{CallOutcome, Ports};
 pub use error::{Error, Result};
