@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use rdm_kernel::Doc;
-use rdm_kernel::edge::{Edge, EdgeFilter, Locator};
+use rdm_kernel::edge::{Edge, EdgeFilter};
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{DocQuery, FieldPredicate};
 use semver::{Version, VersionReq};
@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::extension::{ErrorClass, Extension, ExtensionError};
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
+use crate::protocol::wire::locator_json;
 
 /// The built-in `kernel` extension, always registered first: `doc.list`,
 /// `doc.get`, `edge.list` and `doc.tags`, all read-only.
@@ -274,24 +275,6 @@ fn doc_ref(host: &dyn Host, label: &str) -> Result<DocRef, ExtensionError> {
                 "`{label}` is not a document reference `<kind>/<id>` of a registered kind"
             ))
         })
-}
-
-fn locator_json(locator: &Locator) -> Value {
-    match locator {
-        Locator::Body { byte_range } => {
-            json!({ "in": "body", "start": byte_range.start, "end": byte_range.end })
-        }
-        Locator::Part { number, byte_range } => json!({
-            "in": "part",
-            "part": number,
-            "start": byte_range.start,
-            "end": byte_range.end
-        }),
-        Locator::Field { path, part } => match part {
-            Some(part) => json!({ "in": "field", "path": path.to_string(), "part": part }),
-            None => json!({ "in": "field", "path": path.to_string() }),
-        },
-    }
 }
 
 fn edge_json(edge: &Edge) -> Value {

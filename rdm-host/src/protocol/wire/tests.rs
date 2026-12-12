@@ -1,0 +1,484 @@
+use super::*;
+use crate::event::{EventFailure, Reason, SubscriberFailure};
+use crate::extension::ErrorClass;
+use rdm_kernel::edge::EdgeFilter;
+use serde::de::DeserializeOwned;
+
+/// `value` through JSON text and back.
+fn through_json<T: Serialize + DeserializeOwned>(value: &T) -> T {
+    let text = serde_json::to_string(value).unwrap();
+    serde_json::from_str(&text).unwrap_or_else(|err| panic!("{text}: {err}"))
+}
+
+#[test]
+fn documents_and_references_round_trip() {
+    let doc = DocRef::new("widget", "top/bolt");
+    assert_eq!(encode_doc_ref(&doc), "widget/top/bolt");
+    assert_eq!(decode_doc_ref("widget/top/bolt").unwrap(), doc);
+    assert!(decode_doc_ref("widget").is_err());
+
+    let text = "---\ntitle: A\ntags: [x, y]\nn: 1.10\n---\n\nBody.\n";
+    let parsed = Doc::parse(text).unwrap();
+    let encoded = encode_doc(&parsed).unwrap();
+    assert_eq!(encoded, text);
+    assert_eq!(decode_doc(&encoded).unwrap(), parsed);
+
+    let listed = ListedDoc {
+        doc: doc.clone(),
+        path: RelPath::new("projects/p/widgets/top/bolt.md").unwrap(),
+        tags: vec!["x".to_string(), "y".to_string()],
+        content: parsed,
+    };
+    let wire = WireListedDoc::encode(&listed).unwrap();
+    assert_eq!(through_json(&wire).decode().unwrap(), listed);
+}
+
+fn edges() -> Vec<Edge> {
+    let source = DocRef::new("widget", "a");
+    let edge = |target: Link, locator: Locator| Edge {
+        source: source.clone(),
+        target,
+        rel: "links-to",
+        locator,
+    };
+    vec![
+        edge(
+            Link::Doc(DocRef::new("widget", "top/bolt")),
+            Locator::Body { byte_range: 4..21 },
+        ),
+        edge(
+            Link::Code {
+                path: "src/lib.rs".to_string(),
+                rev: Some("abc1234".to_string()),
+                lines: Some((3, Some(9))),
+            },
+            Locator::Part {
+                number: 2,
+                byte_range: 0..12,
+            },
+        ),
+        edge(
+            Link::Code {
+                path: "src/main.rs".to_string(),
+                rev: None,
+                lines: Some((7, None)),
+            },
+            Locator::Field {
+                path: FieldPath::new(vec![
+                    PathSegment::Key("notes".to_string()),
+                    PathSegment::Index(0),
+                    PathSegment::Key("see.also[1]".to_string()),
+                ]),
+                part: Some(4),
+            },
+        ),
+        edge(
+            Link::Code {
+                path: "README".to_string(),
+                rev: None,
+                lines: None,
+            },
+            Locator::Field {
+                path: FieldPath::new(vec![PathSegment::Key("depends".to_string())]),
+                part: None,
+            },
+        ),
+        edge(
+            Link::Commit {
+                rev: "deadbeef".to_string(),
+            },
+            Locator::Body { byte_range: 0..1 },
+        ),
+    ]
+}
+
+#[test]
+fn every_link_and_locator_round_trips() {
+    for edge in edges() {
+        let wire = WireEdge::encode(&edge);
+        let decoded = through_json(&wire).decode().unwrap();
+        assert_eq!(decoded, edge);
+        assert!(std::ptr::eq(decoded.rel, intern("links-to")));
+    }
+}
+
+#[test]
+fn a_locator_on_the_wire_is_the_edge_list_form_plus_segments() {
+    let locator = Locator::Field {
+        path: FieldPath::new(vec![
+            PathSegment::Key("notes".to_string()),
+            PathSegment::Index(0),
+        ]),
+        part: None,
+    };
+    assert_eq!(
+        encode_locator(&locator),
+        json!({ "in": "field", "path": "notes[0]", "segments": ["notes", 0] })
+    );
+    assert_eq!(
+        locator_json(&Locator::Body { byte_range: 1..2 }),
+        json!({ "in": "body", "start": 1, "end": 2 })
+    );
+    assert!(decode_locator(&json!({ "in": "nowhere" })).is_err());
+}
+
+#[test]
+fn tags_source_entries_worktrees_dir_entries_and_revisions_round_trip() {
+    let used = TagUse {
+        tag: "ui".to_string(),
+        count: 3,
+        by_kind: vec![("widget", 2), ("gadget", 1)],
+    };
+    assert_eq!(through_json(&WireTagUse::encode(&used)).decode(), used);
+
+    for entry in [
+        SourceEntry::RevMissing,
+        SourceEntry::PathMissing,
+        SourceEntry::Blob(vec![0xff, 0xfe, 0x00, b'a']),
+        SourceEntry::Blob(Vec::new()),
+        SourceEntry::Tree,
+        SourceEntry::Gitlink,
+    ] {
+        let wire = WireSourceEntry::encode(&entry);
+        assert_eq!(through_json(&wire).decode().unwrap(), entry);
+    }
+    assert_eq!(
+        serde_json::to_value(WireSourceEntry::encode(&SourceEntry::Blob(b"hi".to_vec()))).unwrap(),
+        json!({ "entry": "blob", "base64": "aGk=" })
+    );
+
+    let worktree = LinkedWorktree {
+        key: "roadmap/x".to_string(),
+        branch: "roadmap/x".to_string(),
+        path: PathBuf::from("/tmp/wt/x"),
+    };
+    let wire = WireLinkedWorktree::encode(&worktree).unwrap();
+    assert_eq!(through_json(&wire).decode(), worktree);
+
+    for kind in [DirEntryKind::File, DirEntryKind::Dir] {
+        let entry = DirEntry {
+            name: "a.md".to_string(),
+            kind,
+        };
+        assert_eq!(through_json(&WireDirEntry::encode(&entry)).decode(), entry);
+    }
+
+    let revision = Revision {
+        sha: "mem-3".to_string(),
+        committed_at: "2026-12-12T10:11:12.345Z".parse().unwrap(),
+        summary: "Add a".to_string(),
+    };
+    let wire = WireRevision::encode(&revision);
+    assert_eq!(through_json(&wire).decode().unwrap(), revision);
+    assert!(
+        WireRevision {
+            committed_at: "yesterday".to_string(),
+            ..wire
+        }
+        .decode()
+        .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_does_not_encode() {
+    use std::os::unix::ffi::OsStrExt;
+    let path = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/\xff"));
+    assert!(encode_path(path).is_err());
+}
+
+#[test]
+fn an_edge_filter_round_trips_and_defaults_to_everything() {
+    let filter = EdgeFilter::new()
+        .source_kind("widget")
+        .target_kind("src")
+        .rel("links-to")
+        .field("see");
+    assert_eq!(through_json(&filter), filter);
+    assert_eq!(
+        serde_json::from_value::<EdgeFilter>(json!({})).unwrap(),
+        EdgeFilter::new()
+    );
+}
+
+/// A view check that accepts everything.
+fn accept(_: &RelPath, _: &str) -> Result<(), ViewError> {
+    Ok(())
+}
+
+#[test]
+fn the_registry_round_trips() {
+    let mut registry = KindRegistry::new();
+    registry
+        .register(KindSpec {
+            name: "shelf",
+            id: "{shelf}",
+            layouts: &[Layout {
+                name: "active",
+                template: "projects/{project}/shelves/{shelf}.md",
+            }],
+            aliases: &[],
+            roles: Roles {
+                title: Some("title"),
+                status: Some("status"),
+                searchable: true,
+            },
+            references: &[],
+            view_check: Some(accept),
+            parts: Some(Parts {
+                field: "items",
+                number: "n",
+                body: "text",
+            }),
+        })
+        .unwrap();
+    registry
+        .register(KindSpec {
+            name: "widget",
+            id: "{shelf}/{widget}",
+            layouts: &[
+                Layout {
+                    name: "active",
+                    template: "projects/{project}/shelves/{shelf}/{widget}.md",
+                },
+                Layout {
+                    name: "archive",
+                    template: "projects/{project}/archive/{shelf}/{widget}.md",
+                },
+            ],
+            aliases: &[Alias {
+                var: "widget",
+                form: AliasForm::U32,
+                field: "number",
+            }],
+            roles: Roles::default(),
+            references: &[ReferenceField {
+                field: "shelf_ref",
+                rel: "on-shelf",
+                relative: "shelf/{value}",
+            }],
+            view_check: None,
+            parts: None,
+        })
+        .unwrap();
+    registry
+        .reserve("change", "a change, not a document")
+        .unwrap();
+
+    let wire = WireRegistry::encode(&registry);
+    let decoded = through_json(&wire).decode().unwrap();
+    assert_eq!(WireRegistry::encode(&decoded), wire);
+    assert_eq!(decoded.reserved("change"), Some("a change, not a document"));
+    assert!(decoded.kind("shelf").unwrap().view_check().is_none());
+    assert_eq!(
+        decoded
+            .doc_path(&DocRef::new("widget", "s/1"), "p")
+            .unwrap(),
+        registry
+            .doc_path(&DocRef::new("widget", "s/1"), "p")
+            .unwrap()
+    );
+}
+
+fn kernel_errors() -> Vec<rdm_kernel::Error> {
+    use rdm_kernel::Error as K;
+    let item = || "task/x".to_string();
+    let path = || "tasks/x.md".to_string();
+    vec![
+        K::Io(std::io::Error::new(std::io::ErrorKind::NotFound, "gone")),
+        K::InvalidPath("path must not be empty".to_string()),
+        K::Git("fatal: bad object".to_string()),
+        K::BodyAtRevisionMissing {
+            path: path(),
+            sha: "abc".to_string(),
+        },
+        K::RevisionUnknown {
+            sha: "abc".to_string(),
+        },
+        K::HistoryUnavailable,
+        K::StaleWrite {
+            item: item(),
+            path: path(),
+        },
+        K::ChangesetPathOverwritten {
+            item: item(),
+            path: path(),
+        },
+        K::ChangesetDeletePathRecreated {
+            item: item(),
+            path: path(),
+        },
+        K::FrontmatterParse(
+            FrontmatterError::new("did not find expected key", Some((3, 7)))
+                .in_document("tasks/x.md")
+                .at_revision("abc"),
+        ),
+        K::FrontmatterParse(FrontmatterError::new("not a mapping", None)),
+        K::FrontmatterMissing,
+        K::InvalidTag("  ".to_string()),
+        K::ViewRefused(ViewError::new("a task needs a status")),
+        K::InvalidRevisionInput("-x".to_string()),
+        K::WriteRefused {
+            path: path(),
+            reason: "no".to_string(),
+        },
+    ]
+}
+
+fn host_errors() -> Vec<Error> {
+    let violations = || {
+        vec![Violation {
+            pointer: "/a".to_string(),
+            problem: "is required".to_string(),
+        }]
+    };
+    let failure = || ExtensionError::new("x.failed", "it failed", ErrorClass::Conflict);
+    let mut errors = vec![
+        Error::UnknownOperation {
+            op: "a.b".to_string(),
+        },
+        Error::InvalidInput {
+            op: "a.b".to_string(),
+            violations: violations(),
+        },
+        Error::InvalidOutput {
+            op: "a.b".to_string(),
+            violations: violations(),
+        },
+        Error::Reentrant {
+            op: "a.b".to_string(),
+            extension: "a".to_string(),
+            stack: vec!["a".to_string(), "c".to_string()],
+        },
+        Error::NestedCallFailed {
+            op: "a.b".to_string(),
+            nested: "c.d".to_string(),
+            source: failure(),
+        },
+        Error::ReadOnlyOperationWrote {
+            op: "a.b".to_string(),
+            paths: vec!["x.md".to_string()],
+        },
+        Error::Extension {
+            extension: "a".to_string(),
+            op: "a.b".to_string(),
+            error: failure(),
+        },
+        Error::InvalidDocRef {
+            doc: "nope/x".to_string(),
+        },
+        Error::DocumentNotFound {
+            doc: "widget/x".to_string(),
+        },
+        Error::UnknownLayout {
+            kind: "widget".to_string(),
+            layout: "attic".to_string(),
+        },
+        Error::NoRepository {
+            role: RepoRole::Checkout,
+            facet: RepoFacet::Worktrees,
+        },
+        Error::Refused {
+            op: "a.b".to_string(),
+            event: EventName::Validate,
+            failures: vec![EventFailure {
+                extension: "guard".to_string(),
+                event: EventName::Validate,
+                failure: SubscriberFailure::Refused {
+                    reasons: vec![Reason {
+                        doc: Some("widget/a".to_string()),
+                        message: "no".to_string(),
+                    }],
+                },
+            }],
+        },
+        Error::WriteRefused {
+            path: "x.md".to_string(),
+            doc: Some("widget/x".to_string()),
+        },
+        Error::WriteInEvent {
+            event: EventName::PreWrite,
+        },
+        Error::ExtensionUnavailable {
+            extension: "a".to_string(),
+            op: "a.b".to_string(),
+        },
+        Error::DeadlineExceeded {
+            extension: "a".to_string(),
+            op: "a.b".to_string(),
+            deadline_ms: 300,
+            elapsed_ms: 301,
+        },
+        Error::ExtensionCrashed {
+            extension: "a".to_string(),
+            op: "a.b".to_string(),
+            message: "it exited".to_string(),
+        },
+    ];
+    errors.extend(kernel_errors().into_iter().map(Error::Kernel));
+    errors
+}
+
+#[test]
+fn every_host_error_survives_the_wire() {
+    for err in host_errors() {
+        let wire = WireError::from(&err);
+        assert_eq!(
+            serde_json::to_value(&wire).unwrap()["code"],
+            json!(err.code()),
+            "{err:?}"
+        );
+        let decoded = Error::from(through_json(&wire));
+        assert_eq!(decoded.to_string(), err.to_string(), "{err:?}");
+        assert_eq!(
+            ExtensionError::from(&decoded),
+            ExtensionError::from(&err),
+            "{err:?}"
+        );
+        assert_eq!(WireError::from(&decoded), wire, "{err:?}");
+    }
+}
+
+#[test]
+fn every_kernel_error_survives_the_wire() {
+    for err in kernel_errors() {
+        let wire = WireKernelError::from(&err);
+        let decoded = rdm_kernel::Error::from(through_json(&wire));
+        assert_eq!(decoded.to_string(), err.to_string(), "{err:?}");
+        assert_eq!(WireKernelError::from(&decoded), wire, "{err:?}");
+        let via_host = rdm_kernel::Error::from(WireError::from(&err));
+        assert_eq!(via_host.to_string(), err.to_string(), "{err:?}");
+    }
+}
+
+#[test]
+fn the_lossy_kernel_variants_keep_their_message() {
+    let io = rdm_kernel::Error::from(WireKernelError::from(&rdm_kernel::Error::Io(
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+    )));
+    let rdm_kernel::Error::Io(inner) = &io else {
+        panic!("{io:?}");
+    };
+    assert_eq!(inner.to_string(), "denied");
+    assert_eq!(io.to_string(), "I/O error: denied");
+
+    let view = rdm_kernel::Error::from(WireKernelError::from(&rdm_kernel::Error::ViewRefused(
+        ViewError::new("a task needs a status"),
+    )));
+    assert!(
+        matches!(view, rdm_kernel::Error::ViewRefused(_)),
+        "{view:?}"
+    );
+    assert_eq!(view.to_string(), "a task needs a status");
+}
+
+#[test]
+fn a_host_error_decoded_for_a_store_port_method_keeps_its_message() {
+    let err = Error::WriteInEvent {
+        event: EventName::Validate,
+    };
+    let kernel = rdm_kernel::Error::from(WireError::from(&err));
+    assert!(matches!(kernel, rdm_kernel::Error::Io(_)), "{kernel:?}");
+    assert!(kernel.to_string().ends_with(&err.to_string()), "{kernel}");
+}

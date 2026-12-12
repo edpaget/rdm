@@ -528,6 +528,13 @@ impl Kind {
         self.spec.layouts
     }
 
+    /// The spec the kind was registered from, so a registry can be sent
+    /// as data.
+    #[must_use]
+    pub fn spec(&self) -> &KindSpec {
+        &self.spec
+    }
+
     /// The kind's presentation roles.
     #[must_use]
     pub fn roles(&self) -> &Roles {
@@ -990,6 +997,13 @@ impl KindRegistry {
             .iter()
             .find(|(reserved, _)| *reserved == name)
             .map(|(_, note)| *note)
+    }
+
+    /// Every [`reserve`](Self::reserve)d name with its note, in the order
+    /// they were reserved; `src`, reserved on every registry, is not among
+    /// them.
+    pub fn reservations(&self) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
+        self.reserved.iter().copied()
     }
 
     /// A reference to the document of `kind` with ID `id`, or `None` when no

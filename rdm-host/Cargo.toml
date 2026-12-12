@@ -8,10 +8,12 @@ repository.workspace = true
 description = "rdm's extension host: the extension API, the operation registry and dispatcher, and the built-in transport, over rdm-kernel"
 
 [dependencies]
+base64 = { workspace = true }
 rdm-kernel = { path = "../rdm-kernel" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 semver = { workspace = true, features = ["serde"] }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 # Tests only: the worktree probe run over the host (`tests/workspace_port.rs`).

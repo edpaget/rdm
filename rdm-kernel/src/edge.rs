@@ -471,7 +471,8 @@ impl EdgeTable {
 /// assert!(!EdgeFilter::new().source_kind("gadget").matches(&edge));
 /// assert!(!EdgeFilter::new().field("see").matches(&edge));
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EdgeFilter {
     source_kinds: Vec<String>,
     target_kinds: Vec<String>,

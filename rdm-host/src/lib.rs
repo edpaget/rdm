@@ -43,6 +43,9 @@ pub mod host_api;
 pub mod kernel_ops;
 /// Manifests, operation specs and adapter hints.
 pub mod manifest;
+/// The executable extension protocol: its JSON-RPC messages, method
+/// names, params and results, and the wire forms of the kernel types.
+pub mod protocol;
 /// The operation registry.
 pub mod registry;
 /// The JSON Schema subset.

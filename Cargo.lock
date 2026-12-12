@@ -2394,12 +2394,14 @@ dependencies = [
 name = "rdm-host"
 version = "0.25.0"
 dependencies = [
+ "base64 0.22.1",
  "rdm-core",
  "rdm-kernel",
  "rdm-store-fs",
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
 ]
 
