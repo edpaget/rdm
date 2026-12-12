@@ -55,5 +55,5 @@ pub use kind::{DocRef, Kind, KindRegistry, KindSpec};
 pub use link::{Link, LinkParseError};
 pub use lock::AdvisoryLock;
 pub use session::{SessionId, SessionPaths};
-pub use source::{MemorySourceRepo, SourceEntry, SourceRepo};
+pub use source::{ChangeSource, MemorySourceRepo, SourceEntry, SourceRepo};
 pub use store::{MemoryStore, RelPath, Store, VersionedStore};

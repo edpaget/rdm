@@ -283,42 +283,12 @@ pub fn derive_file_quote(
     })
 }
 
-/// The change-review extension of the source port: the two read-only
-/// queries a `change/<sha>` review needs that resolving a revision, reading a
-/// path and diffing a path cannot answer.
-///
-/// - [`Self::merge_base`] derives a review's default `base` (the merge base of
-///   the head and the default branch) and proves a follow-up review's
-///   ancestry (the merge base of an ancestor and its descendant is the
-///   ancestor).
-/// - [`Self::current_branch`] is the branch a change review records — the
-///   name `HEAD` points at, whatever revision was given. A revision resolves
-///   to a SHA, not to a branch name, and on an unborn orphan branch the name
-///   exists while `HEAD` does not resolve.
-///
-/// They live here, with change reviews, rather than on [`SourceRepo`] so the
-/// kernel port stays the three operations every source reader needs. Only
-/// [`resolve_change_target`] and [`resolve_follow_up_target`] bound on it;
-/// every other reader takes a plain [`SourceRepo`]. Like the port, both
-/// queries take `&self` and return data: neither writes.
-pub trait ChangeSource: SourceRepo {
-    /// The best common ancestor of `a` and `b`, as a full commit SHA, or
-    /// `None` when the two histories share none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all.
-    /// Also returns [`Error::InvalidChangeRevisionInput`] for option-shaped
-    /// input, before any subprocess.
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>>;
-
-    /// The currently checked-out branch name, or `None` on a detached HEAD.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the repository cannot be queried at all.
-    fn current_branch(&self) -> Result<Option<String>>;
-}
+/// The history extension of the kernel's source port, re-exported here
+/// because change reviews are its consumer: [`resolve_change_target`] derives
+/// a review's default `base` from its merge base and records the branch it
+/// reports, and [`resolve_follow_up_target`] proves a follow-up review's
+/// ancestry with it. Every other reader takes a plain [`SourceRepo`].
+pub use crate::source::ChangeSource;
 
 /// An in-memory [`ChangeSource`] for tests: a
 /// [`MemorySourceRepo`](crate::source::MemorySourceRepo) plus the merge bases
@@ -408,14 +378,14 @@ impl SourceRepo for MemoryChangeSource {
 }
 
 impl ChangeSource for MemoryChangeSource {
-    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+    fn merge_base(&self, a: &str, b: &str) -> rdm_kernel::Result<Option<String>> {
         Ok(self
             .merge_bases
             .get(&(a.to_string(), b.to_string()))
             .cloned())
     }
 
-    fn current_branch(&self) -> Result<Option<String>> {
+    fn current_branch(&self) -> rdm_kernel::Result<Option<String>> {
         Ok(self.branch.clone())
     }
 }

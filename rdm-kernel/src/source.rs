@@ -205,6 +205,41 @@ pub trait SourceRepo {
     }
 }
 
+/// The history extension of the source port: two read-only queries that
+/// resolving a revision, reading a path and diffing a path cannot answer.
+///
+/// - [`Self::merge_base`] is the best common ancestor of two revisions —
+///   the default base of a range, and the proof that one revision descends
+///   from another (the merge base of an ancestor and its descendant is the
+///   ancestor).
+/// - [`Self::current_branch`] is the name `HEAD` points at, whatever
+///   revision was given. A revision resolves to a SHA, not to a branch name,
+///   and on an unborn orphan branch the name exists while `HEAD` does not
+///   resolve.
+///
+/// They live on their own trait rather than on [`SourceRepo`] so the base
+/// port stays the three operations every source reader needs; only a
+/// consumer that needs history bounds on this one. Like the port, both
+/// queries take `&self` and return data: neither writes.
+pub trait ChangeSource: SourceRepo {
+    /// The best common ancestor of `a` and `b`, as a full commit SHA, or
+    /// `None` when the two histories share none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all.
+    /// Also returns [`crate::error::Error::InvalidRevisionInput`] for
+    /// option-shaped input, before any subprocess.
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>>;
+
+    /// The currently checked-out branch name, or `None` on a detached HEAD.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the repository cannot be queried at all.
+    fn current_branch(&self) -> Result<Option<String>>;
+}
+
 /// Whether something is in a source repository, as far as a read can tell.
 ///
 /// The third answer is what keeps a check fail-open: a revision the

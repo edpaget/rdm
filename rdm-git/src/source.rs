@@ -1,5 +1,5 @@
 //! [`GitSourceRepo`]: the git-backed implementation of the kernel's
-//! read-only [`SourceRepo`] port, and of rdm-core's change-review extension
+//! read-only [`SourceRepo`] port, and of its history extension
 //! [`ChangeSource`].
 //!
 //! Every method here spawns `git` with a **read-only** subcommand —
@@ -10,9 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
-use rdm_core::change::ChangeSource;
-use rdm_core::source::{SourceEntry, SourceObjectKind, SourceRepo};
 use rdm_kernel::error::{Error, Result};
+use rdm_kernel::source::{ChangeSource, SourceEntry, SourceObjectKind, SourceRepo};
 
 use crate::run_git_at;
 
@@ -204,8 +203,8 @@ fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
 ///   external diff driver replaces git's own diff machinery entirely: it is
 ///   *executed*, and whatever it writes is the output. A driver that prints
 ///   nothing in git's unified format — a `difftool`-style wrapper, a
-///   graphical differ, a linting script — makes [`parse_hunks`-shaped
-///   output](rdm_core::change::parse_hunks) come back empty, so a genuinely
+///   graphical differ, a linting script — makes `rdm_core::change::parse_hunks`-shaped
+///   output come back empty, so a genuinely
 ///   modified file is refused as "not touched by `<base>..<head>`"; a driver
 ///   that exits non-zero fails the diff outright. Executing an
 ///   operator-configured script during a read rdm documents as read-only is
@@ -328,14 +327,14 @@ impl SourceRepo for GitSourceRepo {
 }
 
 impl ChangeSource for GitSourceRepo {
-    fn merge_base(&self, a: &str, b: &str) -> rdm_core::error::Result<Option<String>> {
+    fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
         validate_revision_input(a)?;
         validate_revision_input(b)?;
         Ok(run_ok(&self.root, &merge_base_argv(a, b))?.and_then(single_line))
     }
 
-    fn current_branch(&self) -> rdm_core::error::Result<Option<String>> {
-        Ok(crate::current_branch_at(&self.root)?)
+    fn current_branch(&self) -> Result<Option<String>> {
+        crate::current_branch_at(&self.root)
     }
 }
 
@@ -343,7 +342,7 @@ impl ChangeSource for GitSourceRepo {
 mod tests {
     use super::*;
     use crate::git_test_support;
-    use rdm_core::source::SourceObjectLookup;
+    use rdm_kernel::source::SourceObjectLookup;
     use tempfile::TempDir;
 
     /// The complete set of git subcommands this module is permitted to run.
@@ -937,8 +936,8 @@ mod tests {
             for operand in [attack.as_str(), "--all", "--help", "-p", "--"] {
                 let results: [rdm_core::error::Result<Option<String>>; 5] = [
                     repo.rev_parse(operand).map_err(Into::into),
-                    repo.merge_base(operand, "HEAD"),
-                    repo.merge_base("HEAD", operand),
+                    repo.merge_base(operand, "HEAD").map_err(Into::into),
+                    repo.merge_base("HEAD", operand).map_err(Into::into),
                     repo.unified_diff(operand, "HEAD", "a.txt")
                         .map_err(Into::into),
                     repo.unified_diff("HEAD", operand, "a.txt")
@@ -970,7 +969,9 @@ mod tests {
             Err(Error::InvalidRevisionInput(_))
         ));
         assert!(matches!(
-            missing.merge_base("HEAD", "--all"),
+            missing
+                .merge_base("HEAD", "--all")
+                .map_err(rdm_core::error::Error::from),
             Err(rdm_core::error::Error::InvalidChangeRevisionInput(_))
         ));
     }
