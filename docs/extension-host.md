@@ -120,7 +120,9 @@ renders it, with whatever it knows about how to satisfy one.
 - **`hints`** are advisory, for adapters: `positional` properties, in
   order; `env`, a property's default taken from an environment variable;
   `body`, the property that is the document body. Each must name a
-  top-level property of the input schema. Nothing consumes them yet.
+  top-level property of the input schema. `rdm` reads them to shape a
+  trusted extension's operation as a command: see
+  [The generated CLI](#the-generated-cli).
 - **`renders`** lists the output formats — `human`, `table`, `markdown` —
   the extension renders this operation's output in itself (empty, and left
   out of the JSON, by default). Unlike a hint it is a promise the host acts
@@ -730,8 +732,11 @@ That is why only you can make one runnable:
   committed, and safe to delete.
 
 Every command that builds the extension host registers the trusted
-executables: `rdm op list` and `rdm op call` reach their operations, and
-`rdm commit` delivers `post-commit` to their subscribers.
+executables: `rdm op list` and `rdm op call` reach their operations,
+`rdm commit` delivers `post-commit` to their subscribers, and their
+[generated commands](#the-generated-cli) — and `rdm --help`, which lists
+them — build it too. A derived command (`rdm task …` and the rest) never
+builds it: it reads no manifest and starts no extension.
 
 ### `rdm ext`
 
@@ -786,7 +791,9 @@ requirement does, rather than being skipped. A repo that requires nothing
 takes none of this path: no extension host is built.
 
 The check builds its own extension host, starting a trusted executable only
-when its manifest is not cached, and drops it before the command runs; the
+when its manifest is not cached, and drops it before the command runs (a
+[generated command](#the-generated-cli) is checked against the host it
+already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
@@ -805,5 +812,99 @@ else the OS user), and each `--context <key>=<value>` (repeatable) adds an
 entry, the value read as JSON when it parses and as a string otherwise; a
 malformed entry or key exits 1 naming it. It attaches the
 [workspace](#workspace-ports) `WorkspaceOwner` discovers — the source role
-for the project the input names, the checkout it runs in. Both are hidden from `rdm --help`: the visible generated command
-surface is decided later. `op` and `ext` are reserved command-group names.
+for the project the input names, the checkout it runs in. Both are hidden
+from `rdm --help`; a trusted extension's operations are also commands of
+their own ([The generated CLI](#the-generated-cli)). `op` and `ext` are
+reserved command-group names.
+
+## The generated CLI
+
+A trusted executable extension's operation `<group>.<verb>` runs as
+`rdm <group> <verb>`, generated from its spec, and `rdm --help` lists its
+group ("Operations of extension `acme`"). The schema-to-command rules are
+the host's (`rdm_host::adapter`: `CommandShape`, `Generic`); the CLI only
+maps them onto clap.
+
+**Which operations become commands.** Only those of extensions that are
+not compiled in. A built-in's operations with no derived command (the
+kernel's `doc.*`, `roadmap.overview`, `phase.next` and the rest) stay
+reachable through `rdm op call`: the derived CLI is rdm's first-party
+surface, and no derived command, its help or its output changes.
+
+**Naming and collisions.** A group is not generated, and each of its
+operations is skipped, when its name is a derived command of this build
+(aliases and hidden commands, `op` included) or a reserved name (`help`,
+`ext`, `op`). A verb `help` is skipped too: clap reserves it. Verbs are
+never added to a derived group. Operations of several executables may share
+a group; their verbs merge (operation names are unique registry-wide, and an
+executable can never take a built-in's — it is refused as
+`OperationConflict`). `rdm ext doctor` lists each skipped operation, with
+why, and each skipped one stays callable through `rdm op call`.
+
+**How a schema and its hints become arguments.**
+
+- Every property under the input schema's `properties` is a parameter, and
+  so is every name in `required` it does not declare (untyped). An input
+  schema that is not an object schema is not a command.
+- **Flags.** A property is `--<property>`, `_` read as `-` (`due_date` is
+  `--due-date`). A property that is not `[a-z][a-z0-9-]*` once mapped, two
+  properties that map to one flag, and a flag rdm reserves (`--format`,
+  `--no-index`, `--help`, and `--body` for any property but the body) make
+  the operation no command.
+- **Positionals.** The hinted `positional` properties, in hint order. An
+  optional positional before a required one, or a list positional that is
+  not last, makes the operation no command.
+- **Env.** An `env` hint is the variable whose value stands in for an
+  absent argument, shown in `--help` as `[env: VAR=]`.
+- **Body.** The hinted `body` property is always `--body <text>`, whatever
+  its name. A required body not given with `--body` is read from piped
+  stdin, as the create commands read one (`--body` is authoritative,
+  trailing newlines are trimmed, no editor opens); the command line never
+  requires it, and the host's validation does once it is resolved. An
+  optional body is `--body` only, and stdin is never read. A body that is
+  also positional makes the operation no command.
+- **Required.** A property in `required` is a required argument, which its
+  env variable may supply; the body is the exception above.
+- **Values,** from the property's `type` (`null` removed), `enum` and
+  `items`: an optional `boolean` flag with no env hint is a switch (present
+  is `true`); any other `boolean` takes `true` or `false`; `integer` and
+  `number` are parsed as JSON numbers; `string` is taken as given; an
+  `enum` lists its possible values; an `array` of a scalar is a list,
+  repeatable and comma-separated as a flag (`--tags a,b`), several
+  arguments as the last positional; anything else is JSON text; a property
+  with no `type` is JSON when it parses and text otherwise.
+- **Help** is the property's `description`; the verb's is the operation's
+  `summary`.
+
+**Invalid input is refused, naming the argument, before anything runs.** A
+missing required argument, a value outside an `enum` and an unknown flag
+are clap's errors (exit 2). A value that does not convert
+(`` --count: `abc` is not an integer ``) and one the input schema refuses
+(`ExtensionHost::check_input`; `--count: expected at least 1, found 0`,
+with the property named beside the flag when they differ) exit 1 under
+`` invalid input for `rdm <group> <verb>` — nothing ran: ``. None of them
+opens the plan repo or starts the extension.
+
+**A repo command.** A generated command runs on the plan repo like any
+other: refused by a repo too new for this rdm, by unmet required
+extensions and without an `rdm.toml`; it runs as one top-level call with
+the review author as actor, prints the staged notice for a mutating
+operation, and warns of each `post-write` failure, as `rdm op call` does.
+
+**Output.** `--format json` prints the operation's output, as `rdm op call`
+does. For `human`, `table` and `markdown` (the default format resolves as
+for every command), an operation that declares the format in `renders` is
+rendered by its extension, printed as given; any other is rendered
+generically: an array of objects as a table (columns: the output schema's
+item properties and the rows' keys, sorted), an object as `key: value`
+lines (a `Field`/`Value` table), an array of scalars one per line, and
+nothing as `(none)`. A rendering the extension fails is warned about on
+stderr and replaced by the generic one; the command still succeeds, since
+the operation already did.
+
+**When the host is built.** Only when the command line may name a
+generated command — no command, `--help`, `help`, or a command the derived
+CLI does not know — and the global config trusts an executable. Then the
+host is built from cached manifests, so an executable starts only on a
+cache miss, and running one generated command starts only its extension.
+A derived command, its help and `--version` never build it.

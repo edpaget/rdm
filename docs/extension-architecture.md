@@ -638,6 +638,10 @@ independently revertible. The operator has committed to the whole sequence
    [`extension-host.md`](extension-host.md).
 5. **The executable transport and trust.** JSON-RPC, deadlines, the manifest
    cache, `[extensions]` in config, `rdm ext list|trust|doctor`.
+   *The generated CLI has landed* (phase 6 of `extension-host`): a trusted
+   executable extension's operations run as `rdm <group> <verb>`, shaped
+   from their schemas and adapter hints; see
+   [`extension-host.md`](extension-host.md) § "The generated CLI".
 6. **UI contribution points, field contributions, and the DAG extension.**
    Slots in the existing templates, `/x/<extension>/`, assets, the bulk edge
    read on the host API. The proof is an executable DAG extension built

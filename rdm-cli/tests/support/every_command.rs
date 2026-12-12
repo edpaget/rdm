@@ -166,10 +166,21 @@ pub fn refusal_table(other_dir: &Path) -> Vec<(&'static str, Vec<String>)> {
     ]
 }
 
-/// The top-level subcommands the running binary lists in `--help`.
+/// The top-level subcommands the running binary lists in `--help`: the
+/// derived commands, run with an empty `HOME` and XDG config, cache and
+/// data directories and no `RDM_*` variables, so no extension the developer
+/// trusts adds its generated commands.
 pub fn listed_subcommands() -> BTreeSet<String> {
+    let home = tempfile::TempDir::new().unwrap();
     let out = Command::cargo_bin("rdm")
         .unwrap()
+        .env_remove("RDM_ROOT")
+        .env_remove("RDM_PROJECT")
+        .env_remove("RDM_FORMAT")
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
         .arg("--help")
         .output()
         .unwrap();

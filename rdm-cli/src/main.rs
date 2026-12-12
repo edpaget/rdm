@@ -8,6 +8,7 @@ use rdm_store_fs::FsStore;
 mod cli;
 mod commands;
 mod extensions;
+mod generated;
 mod paths;
 // `commands::review` and `commands::op` read the source repo, through
 // `git`-gated code: without the feature there is no repository to discover.
@@ -34,12 +35,42 @@ fn main() {
     }
 }
 
+/// What the command line asked for.
+enum Parsed {
+    /// A derived command: its matches against `Cli`.
+    Derived(clap::ArgMatches),
+    /// A generated command: an operation of a trusted executable extension.
+    Generated(Box<generated::Invoked>),
+}
+
+/// Parses the command line. Only when it may name a generated command
+/// ([`generated::wants_generated`]) and the global config trusts an
+/// executable extension is the extension host built first, its generated
+/// commands added beside the derived ones; otherwise — every derived
+/// command, its help and its errors — it is `Cli::command().get_matches()`,
+/// exactly, with no global config read and no extension involved.
+fn parse() -> Parsed {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if generated::wants_generated(args.get(1..).unwrap_or_default(), &Cli::command()) {
+        // Quietly: a malformed global config is warned about once, by the
+        // command that runs, not at parse time.
+        let global = rdm_core::root::read_global_config().or_default();
+        if global.trusted_extensions().next().is_some() {
+            return generated::parse(&args, global);
+        }
+    }
+    Parsed::Derived(Cli::command().get_matches())
+}
+
 fn run() -> Result<()> {
     // Two-step parse (instead of `Cli::parse()`) so `matches.value_source("root")`
     // is available: clap merges the `--root` flag and `RDM_ROOT` env var into a
     // single `cli.root` value, so the two are otherwise indistinguishable once
     // parsed — `info` needs to know which one actually supplied the value.
-    let matches = Cli::command().get_matches();
+    let matches = match parse() {
+        Parsed::Derived(matches) => matches,
+        Parsed::Generated(invoked) => return invoked.run(),
+    };
     let root_source = matches.value_source("root");
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 

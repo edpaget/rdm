@@ -13,6 +13,7 @@
 //! `rdm.toml`); [`ensure_requirements`] refuses every command on it but
 //! `rdm ext` while one is unmet.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use rdm_core::config::GlobalConfig;
@@ -77,6 +78,31 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
 /// trusted executable: what `rdm ext doctor` checks.
 pub(crate) fn doctor_host(global: &GlobalConfig) -> ExtensionHost<'static> {
     with_trusted(builtins(), global, None).build()
+}
+
+/// The names of the extensions this build compiles in — `kernel` and each
+/// built-in its cargo features enable — without building a host: their
+/// operations are the derived CLI's to expose, never generated commands.
+pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
+    #[allow(unused_mut)]
+    let mut names = BTreeSet::from([rdm_host::KernelExtension::NAME]);
+    #[cfg(feature = "ext-tasks")]
+    names.insert(rdm_ext_tasks::TasksExtension::NAME);
+    #[cfg(feature = "ext-projects")]
+    names.insert(rdm_ext_projects::ProjectsExtension::NAME);
+    #[cfg(feature = "ext-search")]
+    names.insert(rdm_ext_search::SearchExtension::NAME);
+    #[cfg(feature = "ext-plans")]
+    names.insert(rdm_ext_plans::PlansExtension::NAME);
+    #[cfg(feature = "ext-runs")]
+    names.insert(rdm_ext_runs::RunsExtension::NAME);
+    #[cfg(feature = "ext-links")]
+    names.insert(rdm_ext_links::LinksExtension::NAME);
+    #[cfg(feature = "ext-roadmaps")]
+    names.insert(rdm_ext_roadmaps::RoadmapsExtension::NAME);
+    #[cfg(feature = "ext-reviews")]
+    names.insert(rdm_ext_reviews::ReviewsExtension::NAME);
+    names
 }
 
 /// Whether `name` is an extension this build compiles in — `kernel` or a
@@ -172,22 +198,38 @@ pub(crate) fn trust_hint(
 /// ([`rdm_core::root::required_extensions`]) — a requirement that cannot be
 /// read refuses too, rather than being skipped.
 pub(crate) fn ensure_requirements(root: &Path, global: &GlobalConfig) -> anyhow::Result<()> {
+    if rdm_core::root::required_extensions(root)?.is_empty() {
+        return Ok(());
+    }
+    ensure_requirements_in(root, global, &host(global))
+}
+
+/// [`ensure_requirements`] against a host already built — a generated
+/// command's — instead of one built for the check.
+///
+/// # Errors
+///
+/// As [`ensure_requirements`].
+pub(crate) fn ensure_requirements_in(
+    root: &Path,
+    global: &GlobalConfig,
+    host: &ExtensionHost<'_>,
+) -> anyhow::Result<()> {
     let required = rdm_core::root::required_extensions(root)?;
     if required.is_empty() {
         return Ok(());
     }
-    let host = host(global);
     let unmet = host.unmet_requirements(&required);
     if unmet.is_empty() {
         return Ok(());
     }
     let mut message = format!("{REFUSAL_HEADING}:");
     for unmet in &unmet {
-        message.push_str(&format!("\n  {}", describe_unmet(unmet, global, &host)));
+        message.push_str(&format!("\n  {}", describe_unmet(unmet, global, host)));
     }
     let hints: Vec<String> = unmet
         .iter()
-        .filter_map(|unmet| trust_hint(unmet, global, &host))
+        .filter_map(|unmet| trust_hint(unmet, global, host))
         .collect();
     if !hints.is_empty() {
         message.push_str("\nTrust an executable for each:");

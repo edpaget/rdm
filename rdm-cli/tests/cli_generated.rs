@@ -1,0 +1,587 @@
+//! A trusted executable extension's operations run as `rdm <group> <verb>`:
+//! flags and positionals from each operation's schema and hints, listed in
+//! `rdm --help`, output in every format, invalid input refused before the
+//! extension runs — and every derived command keeps its exact interface
+//! and output.
+//!
+//! Every test runs `rdm` with its own `HOME` and XDG config, cache and data
+//! directories and its own copies of the fixture executable (see
+//! `support/ext_fixture.rs`), so no test touches the real user config or
+//! cache.
+
+#[path = "support/every_command.rs"]
+#[allow(dead_code)]
+mod every_command;
+#[path = "support/ext_fixture.rs"]
+mod ext_fixture;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use predicates::prelude::*;
+use rdm_devtools::ext_fixture::Scenario;
+use serde_json::{Value, json};
+
+use every_command::{listed_subcommands, snapshot};
+use ext_fixture::{Fixture, path_str, starts};
+
+/// How the refusal of a repo with unmet required extensions begins.
+const HEADING: &str = "this plan repo requires extensions this machine does not provide";
+
+/// Installs the fixture as `name` (scenario `scenario`) and trusts it.
+fn trust(fx: &Fixture, name: &str, scenario: Scenario) -> PathBuf {
+    let exe = fx.install(name, scenario);
+    fx.run_ok(&["ext", "trust", name, "--path", path_str(&exe)]);
+    exe
+}
+
+/// Runs `args` and returns the output, whatever the status.
+fn output(fx: &Fixture, args: &[&str]) -> Output {
+    fx.rdm().args(args).output().unwrap()
+}
+
+/// `args`' stdout, asserting success.
+fn stdout(fx: &Fixture, args: &[&str]) -> String {
+    fx.run_ok(args)
+}
+
+/// The names in a help text's `Commands:` list.
+fn commands_in(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
+const GREET: &[&str] = &[
+    "acme",
+    "greet",
+    "World",
+    "--project",
+    "p",
+    "--level",
+    "high",
+    "--count",
+    "2",
+    "--loud",
+    "--tags",
+    "a,b",
+    "--due-date",
+    "2026-12-31",
+];
+
+fn greet_with(extra: &[&str]) -> Vec<String> {
+    GREET.iter().chain(extra).map(ToString::to_string).collect()
+}
+
+fn args(owned: &[String]) -> Vec<&str> {
+    owned.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn a_trusted_operation_runs_as_group_verb_and_is_listed_in_help() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    let help = stdout(&fx, &["--help"]);
+    let line = help
+        .lines()
+        .find(|line| line.trim_start().starts_with("acme "))
+        .unwrap_or_else(|| panic!("no acme in\n{help}"));
+    assert!(line.contains("Operations of extension `acme`"), "{line}");
+    assert!(commands_in(&help).contains(&"acme".to_string()));
+
+    let group = stdout(&fx, &["acme", "--help"]);
+    let verbs = commands_in(&group);
+    for verb in ["greet", "note", "items", "echo"] {
+        assert!(verbs.contains(&verb.to_string()), "{verb} not in\n{group}");
+    }
+
+    let greet = stdout(&fx, &["acme", "greet", "--help"]);
+    for expected in [
+        "<NAME>",
+        "--level <LEVEL>",
+        "[possible values: low, high]",
+        "--project <PROJECT>",
+        "[env: RDM_PROJECT=]",
+        "--due-date <DUE_DATE>",
+        "--count <COUNT>",
+        "--loud",
+        "--tags <TAGS>",
+        "Who to greet",
+    ] {
+        assert!(greet.contains(expected), "{expected:?} not in\n{greet}");
+    }
+
+    let out = fx.run_json(&args(&greet_with(&["--format", "json"])));
+    assert_eq!(
+        out,
+        json!({
+            "name": "World", "project": "p", "level": "high", "count": 2, "loud": true,
+            "tags": ["a", "b"], "due_date": "2026-12-31"
+        })
+    );
+    // A list flag repeats as well as splitting on commas.
+    let out = fx.run_json(&[
+        "acme",
+        "greet",
+        "World",
+        "--project",
+        "p",
+        "--tags",
+        "a",
+        "--tags",
+        "b,c",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(out["tags"], json!(["a", "b", "c"]));
+
+    // An env hint stands in for the flag.
+    let out = fx
+        .rdm()
+        .env("RDM_PROJECT", "q")
+        .args(["acme", "greet", "World", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out, json!({ "name": "World", "project": "q" }));
+
+    // The body, from `--body` or piped stdin.
+    let out = fx.run_json(&["acme", "note", "n1", "--body", "hi", "--format", "json"]);
+    assert_eq!(out, json!({ "id": "n1", "text": "hi" }));
+    let out = fx
+        .rdm()
+        .args(["acme", "note", "n1", "--format", "json"])
+        .write_stdin("from stdin\n")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(out, json!({ "id": "n1", "text": "from stdin" }));
+
+    // An operation with no hints takes flags.
+    let out = fx.run_json(&["acme", "echo", "--text", "hi", "--format", "json"]);
+    assert_eq!(out["text"], "hi");
+
+    // A mutating operation stages its writes, as `rdm op call` does.
+    fx.rdm()
+        .args(["acme", "store-write", "--id", "z"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("rdm commit"));
+    let status = stdout(&fx, &["status", "--format", "json"]);
+    assert!(status.contains("notes/z.txt"), "{status}");
+}
+
+#[test]
+fn json_prints_the_output_and_other_formats_render() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    let generated = fx.run_json(&args(&greet_with(&["--format", "json"])));
+    let input = json!({
+        "name": "World", "project": "p", "level": "high", "count": 2, "loud": true,
+        "tags": ["a", "b"], "due_date": "2026-12-31"
+    })
+    .to_string();
+    let called = fx.run_json(&["op", "call", "acme.greet", "--input", &input]);
+    assert_eq!(generated, called);
+
+    // The extension's own renderings.
+    let human = stdout(
+        &fx,
+        &["acme", "note", "n1", "--body", "hi", "--format", "human"],
+    );
+    assert_eq!(human, "Note n1: hi\n");
+    let markdown = stdout(
+        &fx,
+        &["acme", "note", "n1", "--body", "hi", "--format", "markdown"],
+    );
+    assert_eq!(markdown, "### Note n1\n\nhi\n");
+    // `table` is not one it declares: the generic record table.
+    let table = stdout(
+        &fx,
+        &["acme", "note", "n1", "--body", "hi", "--format", "table"],
+    );
+    for cell in ["Field", "Value", "n1", "hi"] {
+        assert!(table.contains(cell), "{cell} not in\n{table}");
+    }
+
+    // The generic renderings.
+    let human = stdout(
+        &fx,
+        &[
+            "acme",
+            "greet",
+            "World",
+            "--project",
+            "p",
+            "--level",
+            "high",
+            "--format",
+            "human",
+        ],
+    );
+    assert_eq!(human, "level: high\nname: World\nproject: p\n");
+    let markdown = stdout(&fx, &["acme", "items", "--format", "markdown"]);
+    assert_eq!(
+        markdown,
+        "| done | id | title |\n| --- | --- | --- |\n| false | item-1 | Item 1 |\n\
+         | true | item-2 | Item 2 |\n"
+    );
+    let table = stdout(&fx, &["acme", "items", "--format", "table"]);
+    for header in ["done", "id", "title", "item-2"] {
+        assert!(table.contains(header), "{header} not in\n{table}");
+    }
+
+    // With no `--format`, the output is human.
+    assert_eq!(
+        stdout(&fx, &["acme", "note", "n1", "--body", "hi"]),
+        "Note n1: hi\n"
+    );
+    assert_eq!(
+        stdout(&fx, &["acme", "items"]),
+        stdout(&fx, &["acme", "items", "--format", "human"])
+    );
+}
+
+#[test]
+fn a_failed_rendering_falls_back_to_the_generic_one() {
+    let fx = Fixture::new();
+    trust(
+        &fx,
+        "acme",
+        Scenario {
+            fail_render: true,
+            ..Scenario::new("acme")
+        },
+    );
+    let out = output(
+        &fx,
+        &["acme", "note", "n1", "--body", "hi", "--format", "human"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), "id: n1\ntext: hi\n");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("warning: extension `acme` could not render `acme.note` as human"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("generic rendering"), "{stderr}");
+}
+
+/// An invalid invocation: its arguments, its stdin, the exit code it
+/// fails with, and what its stderr must contain.
+type Case = (
+    Vec<&'static str>,
+    Option<&'static str>,
+    i32,
+    Vec<&'static str>,
+);
+
+#[test]
+fn invalid_input_is_refused_naming_the_property_before_the_extension_runs() {
+    let fx = Fixture::new();
+    let exe = trust(&fx, "acme", Scenario::new("acme"));
+    // Warm the manifest cache, so a command that does not call the
+    // extension never starts it.
+    fx.run_ok(&["op", "list"]);
+    let started = starts(&exe);
+    let before = snapshot(fx.root.path());
+
+    let cases: Vec<Case> = vec![
+        (
+            vec!["acme", "greet", "World", "--project", "p", "--count", "0"],
+            None,
+            1,
+            vec!["--count", "expected at least 1", "nothing ran"],
+        ),
+        (
+            vec!["acme", "greet", "World", "--project", "p", "--count", "abc"],
+            None,
+            1,
+            vec!["--count: `abc` is not an integer"],
+        ),
+        (
+            vec![
+                "acme",
+                "greet",
+                "World",
+                "--project",
+                "p",
+                "--level",
+                "medium",
+            ],
+            None,
+            2,
+            vec!["--level", "medium"],
+        ),
+        (
+            vec!["acme", "greet", "--project", "p"],
+            None,
+            2,
+            vec!["<NAME>"],
+        ),
+        (vec!["acme", "greet", "World"], None, 2, vec!["--project"]),
+        (
+            vec!["acme", "note", "n1"],
+            Some(""),
+            1,
+            vec!["--body (property `text`)", "required property is missing"],
+        ),
+        (
+            vec!["acme", "note", "n1", "--body", ""],
+            None,
+            1,
+            vec!["--body (property `text`)", "at least 1 character"],
+        ),
+    ];
+    for (args, stdin, code, expected) in cases {
+        let mut cmd = fx.rdm();
+        cmd.args(&args);
+        if let Some(stdin) = stdin {
+            cmd.write_stdin(stdin);
+        }
+        let out = cmd.output().unwrap();
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {stderr}");
+        for expected in expected {
+            assert!(
+                stderr.contains(expected),
+                "{args:?}: {expected:?} not in {stderr}"
+            );
+        }
+    }
+    assert_eq!(starts(&exe), started, "the extension was started");
+    assert_eq!(snapshot(fx.root.path()), before, "a refused command wrote");
+}
+
+/// `rdm <args> --help` for every derived command `rdm --help` lists (and
+/// the hidden `op`), and every subcommand each lists, with the output of
+/// each.
+fn derived_help(fx: &Fixture) -> Vec<(Vec<String>, String)> {
+    let mut commands: Vec<String> = listed_subcommands().into_iter().collect();
+    commands.push("op".to_string());
+    let mut helps = Vec::new();
+    for command in commands {
+        let help = stdout(fx, &[&command, "--help"]);
+        for sub in commands_in(&help) {
+            if sub == "help" {
+                continue;
+            }
+            let sub_help = stdout(fx, &[&command, &sub, "--help"]);
+            helps.push((vec![command.clone(), sub], sub_help));
+        }
+        helps.push((vec![command], help));
+    }
+    helps
+}
+
+#[test]
+fn help_is_unchanged_by_a_trusted_extension_but_for_its_groups() {
+    let fx = Fixture::new();
+    let untrusted_root = stdout(&fx, &["--help"]);
+    let untrusted = derived_help(&fx);
+
+    trust(&fx, "acme", Scenario::new("acme"));
+    let trusted_root = stdout(&fx, &["--help"]);
+    assert_ne!(trusted_root, untrusted_root, "acme is listed");
+    let without_acme: String = trusted_root
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("acme "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(without_acme, untrusted_root);
+    assert_eq!(derived_help(&fx), untrusted);
+}
+
+#[test]
+fn derived_commands_never_build_the_host() {
+    let fx = Fixture::new();
+    let commands: [&[&str]; 5] = [
+        &["task", "list", "--format", "json"],
+        &["roadmap", "show", "r", "--format", "json", "--project", "p"],
+        &["phase", "list", "--roadmap", "r", "--project", "p"],
+        &["list", "--project", "p"],
+        &["task", "show", "t", "--project", "p"],
+    ];
+    let run_all = |fx: &Fixture| -> Vec<(Option<i32>, Vec<u8>, Vec<u8>)> {
+        commands
+            .iter()
+            .map(|args| {
+                let out = fx
+                    .rdm()
+                    .env("RDM_PROJECT", "p")
+                    .args(*args)
+                    .output()
+                    .unwrap();
+                (out.status.code(), out.stdout, out.stderr)
+            })
+            .collect()
+    };
+    let untrusted = run_all(&fx);
+    assert!(untrusted.iter().all(|(code, ..)| *code == Some(0)));
+
+    let exe = trust(&fx, "acme", Scenario::new("acme"));
+    let cache = fx.dir("cache").join("rdm").join("extensions");
+    if cache.exists() {
+        fs::remove_dir_all(&cache).unwrap();
+    }
+    assert_eq!(run_all(&fx), untrusted);
+    assert_eq!(starts(&exe), 0, "a derived command started the extension");
+}
+
+#[test]
+fn a_group_named_like_a_derived_command_is_not_generated() {
+    let fx = Fixture::new();
+    let task_help = output(&fx, &["task", "--help"]);
+    let task_echo = output(&fx, &["task", "echo", "--text", "hi"]);
+    let task_list = output(&fx, &["task", "list", "--project", "p", "--format", "json"]);
+
+    trust(&fx, "task", Scenario::new("task"));
+    trust(&fx, "op", Scenario::new("op"));
+    trust(
+        &fx,
+        "acme",
+        Scenario {
+            echo_as: vec!["acme.help".to_string()],
+            ..Scenario::new("acme")
+        },
+    );
+    trust(
+        &fx,
+        "aaa",
+        Scenario {
+            echo_as: vec!["task.list".to_string()],
+            ..Scenario::new("aaa")
+        },
+    );
+
+    let same = |args: &[&str], before: &Output| {
+        let after = output(&fx, args);
+        assert_eq!(after.status.code(), before.status.code(), "{args:?}");
+        assert_eq!(after.stdout, before.stdout, "{args:?}");
+        assert_eq!(after.stderr, before.stderr, "{args:?}");
+    };
+    same(&["task", "--help"], &task_help);
+    same(&["task", "echo", "--text", "hi"], &task_echo);
+    same(
+        &["task", "list", "--project", "p", "--format", "json"],
+        &task_list,
+    );
+
+    // Still reachable by name.
+    fx.run_ok(&["op", "list"]);
+    let out = fx.run_json(&["op", "call", "task.echo", "--input", r#"{"text":"hi"}"#]);
+    assert_eq!(out["text"], "hi");
+    // `task` and `op` stay the derived commands, listed once (`op` hidden).
+    let root = commands_in(&stdout(&fx, &["--help"]));
+    assert_eq!(root.iter().filter(|name| *name == "task").count(), 1);
+    assert!(!root.contains(&"op".to_string()));
+
+    // No `help` verb beyond clap's own.
+    let acme = stdout(&fx, &["acme", "--help"]);
+    let verbs = commands_in(&acme);
+    assert_eq!(
+        verbs.iter().filter(|verb| *verb == "help").count(),
+        1,
+        "{acme}"
+    );
+    assert!(verbs.contains(&"echo".to_string()), "{acme}");
+
+    // `aaa` may not take the built-in's operation.
+    let list = fx.run_json(&["op", "list", "--format", "json"]);
+    let refusal = list["refused"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|refusal| refusal["extension"] == "aaa")
+        .unwrap_or_else(|| panic!("aaa not refused: {list}"));
+    assert_eq!(
+        refusal["reason"]["reason"], "operation-conflict",
+        "{refusal}"
+    );
+    assert_eq!(refusal["reason"]["op"], "task.list", "{refusal}");
+    assert_eq!(refusal["reason"]["owner"], "tasks", "{refusal}");
+}
+
+#[test]
+fn generated_commands_start_only_their_extension() {
+    let fx = Fixture::new();
+    let acme = trust(&fx, "acme", Scenario::new("acme"));
+    let beta = trust(&fx, "beta", Scenario::new("beta"));
+    fx.run_ok(&["op", "list"]);
+    let (acme_before, beta_before) = (starts(&acme), starts(&beta));
+
+    fx.run_ok(&["acme", "echo", "--text", "hi"]);
+    assert_eq!(starts(&acme), acme_before + 1);
+    assert_eq!(starts(&beta), beta_before);
+
+    fx.run_ok(&["--help"]);
+    assert_eq!(starts(&acme), acme_before + 1);
+    assert_eq!(starts(&beta), beta_before);
+}
+
+#[test]
+fn a_generated_command_is_refused_like_any_repo_command() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    fx.set_rdm_toml_extra("[extensions.required]\nzzz = \"^1\"\n");
+    fx.rdm()
+        .args(["acme", "echo", "--text", "hi"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(HEADING))
+        .stderr(predicate::str::contains("zzz ^1"));
+    fx.rdm()
+        .arg("--help")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("acme"));
+    fx.rdm()
+        .args(["acme", "echo", "--help"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("--text"));
+
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+    set_min_rdm_version(fx.root.path(), "999.0.0");
+    let before = snapshot(fx.root.path());
+    fx.rdm()
+        .args(["acme", "store-write", "--id", "z"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("999.0.0"));
+    assert_eq!(snapshot(fx.root.path()), before);
+}
+
+/// Sets the plan repo's `min_rdm_version` to `version`.
+fn set_min_rdm_version(root: &Path, version: &str) {
+    let path = root.join("rdm.toml");
+    let mut contents: String = fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("min_rdm_version"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    contents.push_str(&format!("\nmin_rdm_version = \"{version}\"\n"));
+    fs::write(path, contents).unwrap();
+}

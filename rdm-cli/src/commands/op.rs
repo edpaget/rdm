@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use rdm_core::config::GlobalConfig;
-use rdm_host::{CallContext, ExtensionHost, Ports};
+use rdm_host::{CallContext, CallOutcome, ExtensionHost, Ports};
 use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
@@ -90,7 +90,7 @@ fn list(host: &ExtensionHost<'_>, format: OutputFormat) -> Result<()> {
 
 /// The call context: the resolved author as the actor, plus each
 /// `--context KEY=VALUE` entry, VALUE parsed as JSON when it parses.
-fn call_context(entries: &[String]) -> Result<CallContext> {
+pub(crate) fn call_context(entries: &[String]) -> Result<CallContext> {
     let mut context = CallContext::new(crate::paths::resolve_review_author(None).ok());
     for entry in entries {
         let (key, value) = entry
@@ -118,29 +118,49 @@ fn call(
     let context = call_context(context)?;
     let input: Value = serde_json::from_str(input)
         .with_context(|| format!("--input is not valid JSON: {input}"))?;
+    let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
+    let outcome = invoke(host, root, name, input, &context)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&outcome.output).context("failed to serialize the output")?
+    );
+    report(&outcome, mutates);
+    Ok(())
+}
+
+/// Runs operation `name` on `input` as one top-level call over the plan
+/// repo's store at `root`, with `context` and the workspace the invoking
+/// environment selects.
+pub(crate) fn invoke(
+    host: &mut ExtensionHost<'_>,
+    root: &Path,
+    name: &str,
+    input: Value,
+    context: &CallContext,
+) -> Result<CallOutcome> {
     let mut store = super::make_store(root)?;
     // The repositories the invoking environment selects, discovered as the
     // commands discover them; the source role for the project the input
     // names, when it names one.
     let project = input.get("project").and_then(Value::as_str);
     let workspace = crate::workspace::WorkspaceOwner::discover(&store, root, project);
-    let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
-    let outcome = host
-        .call(
-            Ports::new(&mut store, &context).with_workspace(workspace.ports()),
-            name,
-            input,
-        )
-        .map_err(|err| match err {
-            rdm_host::Error::UnknownOperation { .. } => {
-                anyhow!("{err} — list them with `rdm op list`")
-            }
-            other => anyhow!("{other}"),
-        })?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&outcome.output).context("failed to serialize the output")?
-    );
+    host.call(
+        Ports::new(&mut store, context).with_workspace(workspace.ports()),
+        name,
+        input,
+    )
+    .map_err(|err| match err {
+        rdm_host::Error::UnknownOperation { .. } => {
+            anyhow!("{err} — list them with `rdm op list`")
+        }
+        other => anyhow!("{other}"),
+    })
+}
+
+/// Reports what a successful call left behind, on stderr: that a mutating
+/// operation's writes are staged, and each `post-write` subscriber's
+/// failure as a warning.
+pub(crate) fn report(outcome: &CallOutcome, mutates: bool) {
     #[cfg(feature = "git")]
     if mutates {
         eprintln!("  (staged in this session's changeset — run `rdm commit` to persist)");
@@ -150,5 +170,4 @@ fn call(
     for report in &outcome.reports {
         eprintln!("warning: {report}");
     }
-    Ok(())
 }

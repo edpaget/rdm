@@ -14,6 +14,7 @@ pub mod cost;
 pub mod cost_report;
 pub mod describe;
 pub mod ext;
+pub mod generated;
 pub mod info;
 pub mod init;
 pub mod link;
