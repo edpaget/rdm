@@ -7,8 +7,10 @@ rdm is a Rust workspace with a layered architecture. The core library is the sou
 ```
 rdm (workspace)
 ├── rdm-kernel/       # library: the document kernel — documents, kinds, links, edges, tags, source port, store/session/lock machinery
+├── rdm-host/         # library: the extension host — extension API, operation registry and dispatcher, built-in transport, kernel query operations (over rdm-kernel)
+├── rdm-ext-tasks/    # library: the built-in `tasks` extension — task commands as host operations (over rdm-host and rdm-core)
 ├── rdm-core/         # library: data model, domain rules, parsing, validation, display (over rdm-kernel)
-├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap)
+├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, default)
 ├── rdm-server/       # binary: REST API over rdm-core (axum)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
@@ -33,13 +35,18 @@ New interfaces — whether an editor integration or a WASM module — import and
 
 ```
 rdm-kernel            (no rdm dependency)
+rdm-host          -> rdm-kernel
 rdm-core          -> rdm-kernel
+rdm-ext-tasks     -> rdm-host, rdm-core
 rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    -> rdm-core
-rdm-cli, rdm-server, rdm-devtools -> rdm-core and the backends
+rdm-cli           -> rdm-core, rdm-host, rdm-ext-tasks (feature `ext-tasks`) and the backends
+rdm-server, rdm-devtools -> rdm-core and the backends
 ```
+
+**The extension host.** `rdm-host` sits beside `rdm-core`, over the kernel alone, so it cannot see a domain kind: an extension is written against the same API whether it is compiled in or, later, a separate program. It holds the extension API (`Manifest`, `OperationSpec`, the `Extension` and `Host` traits), the operation registry and dispatcher (`ExtensionHost`), and the built-in `kernel` extension. A first-party extension is an `rdm-ext-*` crate over `rdm-host` and `rdm-core`, never over another extension crate, compiled into `rdm` behind a cargo feature. See [`extension-host.md`](extension-host.md).
 
 `rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that `rdm_core::conflict` classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel only: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in `rdm_core::worktree` over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — depend on the kernel and each other only, and every git process still runs in `rdm-git`.
 

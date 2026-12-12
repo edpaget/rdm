@@ -582,6 +582,31 @@ independently revertible. The operator has committed to the whole sequence
    family at a time without moving them. The clap-derive CLI keeps calling
    them directly; the registry runs alongside, held to parity by comparing an
    operation's output with the command's `--format json`.
+   *The operation registry has landed* (phase 1 of the `extension-host`
+   roadmap): the host is its own crate, `rdm-host`, over `rdm-kernel` alone,
+   rather than inside the kernel, so spawning executable extensions later
+   breaches no direct-I/O rule and the host still cannot see a domain kind.
+   It holds the extension API (`Manifest` with `api` and `requires`,
+   `OperationSpec` with JSON Schema input and output in a documented subset,
+   a `mutates` flag and adapter hints, the `Extension` and `Host` traits),
+   the registry, which registers extensions in dependency order and reports
+   each refusal with its reason, and the dispatcher, which runs one
+   top-level operation as one changeset, refuses re-entry into an extension
+   already on the call stack, and fails the whole call when a nested call
+   fails after staging a write. `Host` has the versioned `get`, `delete`,
+   `relocate`, the source port and field and tag predicates on `list`
+   (`rdm_kernel::query`), plus a path-level store port that `HostStore`
+   turns back into a `Store`, so `rdm_core`'s functions run inside an
+   operation unmoved. The kernel's queries are the built-in `kernel`
+   extension's operations (`doc.list`, `doc.get`, `edge.list`, `tag.list`).
+   The first family wrapped is tasks' JSON commands (`task.list`,
+   `task.show`, `task.history`, `task.create`) in the `rdm-ext-tasks`
+   crate, compiled into `rdm` behind the default `ext-tasks` feature and
+   reached through the hidden `rdm op list|call`; its outputs equal the
+   commands' `--format json`. Still owed: events (`pre-write`, `validate`,
+   `post-*`) and the operation context map (phase 2), and `task update`,
+   `task merge`, `promote` and every other family (phase 3). The contract
+   is [`extension-host.md`](extension-host.md).
 5. **The executable transport and trust.** JSON-RPC, deadlines, the manifest
    cache, `[extensions]` in config, `rdm ext list|trust|doctor`.
 6. **UI contribution points, field contributions, and the DAG extension.**
