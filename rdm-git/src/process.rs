@@ -4,7 +4,7 @@
 //! `git` command, scrubs the ambient `GIT_DIR`/`GIT_WORK_TREE`/
 //! `GIT_INDEX_FILE` environment variables once, and hardens every child to be
 //! strictly non-interactive. The two error domains in this crate
-//! ([`rdm_core::error::Error`](rdm_core::error::Error) for the store and
+//! ([`rdm_kernel::error::Error`] for the primitives and the source port, and
 //! [`WorktreeError`](crate::worktree::WorktreeError) for worktrees) each map
 //! the raw [`std::io::Result`] themselves, so behavior is identical to the
 //! previously duplicated spawners.

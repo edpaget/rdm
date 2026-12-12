@@ -743,7 +743,8 @@ with **reads only**: `rev_parse` (resolve a revision — `HEAD` included),
 directory, a submodule, or which miss occurred), `unified_diff`, and
 `location`, a label for error messages rather than a read. Change reviews
 need two further read-only queries the port cannot express, so they live on
-`rdm_core::change::ChangeSource`, the change-review extension of the port:
+`ChangeSource`, the port's history extension in the kernel source module
+(`rdm-kernel/src/source.rs`, re-exported as `rdm_core::change::ChangeSource`):
 `merge_base` (a review's default base, and a follow-up's ancestry) and
 `current_branch` (the branch a review records). Only `review start` reaches
 for them. There is no write method on either, and there never should be: the
@@ -860,7 +861,8 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | concern | module |
 |---|---|
 | the read-only port + test double | `rdm-kernel/src/source.rs` |
-| the change-review extension (`ChangeSource`) and its test double (`MemoryChangeSource`) | `rdm-core/src/change.rs` |
+| the history extension (`ChangeSource`) | `rdm-kernel/src/source.rs`, re-exported as `rdm_core::change::ChangeSource` |
+| its change-review test double (`MemoryChangeSource`) | `rdm-core/src/change.rs` |
 | hunk parsing, anchoring, resolution, permalinks | `rdm-core/src/change.rs` |
 | target pinning (`resolve_change_target`) and anchor derivation (`derive_change_anchor`) | `rdm-core/src/change.rs` |
 | a follow-up's target and its ancestry rule (`resolve_follow_up_target`) | `rdm-core/src/change.rs` |

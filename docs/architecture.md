@@ -12,7 +12,7 @@ rdm (workspace)
 ├── rdm-server/       # binary: REST API over rdm-core (axum)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
-├── rdm-git/          # library: repo-agnostic git primitives, GitSourceRepo, the worktree probe
+├── rdm-git/          # library: git primitives, GitSourceRepo, GitWorktreeRepo
 ├── rdm-transcript/   # library: filesystem TranscriptSource over Claude Code session transcripts
 └── rdm-devtools/     # repository-only tooling: smoke runs, measurement harnesses, fixtures
 ```
@@ -27,21 +27,21 @@ New interfaces — whether an editor integration or a WASM module — import and
 
 `rdm-kernel` is the mechanism `rdm-core` is built on. It depends on no other rdm crate, so nothing in it can name a domain type.
 
-**In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
+**In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port (`SourceRepo`), its history extension (`ChangeSource`), its linked-worktree extension (`WorktreeRepo`, `LinkedWorktree`) and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
 
-**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews (`ChangeSource` and its double `MemoryChangeSource`), gates, search, display, config and agent-config all stay in `rdm-core`.
+**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree and review-source policy (`rdm_core::worktree`, including `RepoWorktreeProbe` over the `WorktreeRepo` port), gates, search, display, config and agent-config all stay in `rdm-core`.
 
 ```
 rdm-kernel            (no rdm dependency)
 rdm-core          -> rdm-kernel
 rdm-store-fs      -> rdm-kernel
-rdm-git           -> rdm-core, rdm-kernel
+rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    -> rdm-core
 rdm-cli, rdm-server, rdm-devtools -> rdm-core and the backends
 ```
 
-`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that `rdm_core::conflict` classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` still keeps `rdm-core` for domain helpers such as `paths::describe_path`, so `rdm-store-git` reaches `rdm-core` transitively until `rdm-git` is split.
+`rdm-core` re-exports each kernel module at its old path (`rdm_core::store`, `rdm_core::kind`, `rdm_core::link`, …) and the crate itself as `rdm_core::kernel`, so the adapters depend on `rdm-core` alone. The backends implement the kernel's traits and so depend on `rdm-kernel` directly. `rdm-store-fs` depends on the kernel only: it names a document in an error message through the kind registry its caller attaches (`FsStore::with_kinds`, `KindRegistry::label_path`). `rdm-store-git` depends on the kernel, `rdm-git` and `rdm-store-fs` only: it names documents in errors through the registry its caller attaches (`GitStore::with_kinds`), returns merge conflicts as raw paths that `rdm_core::conflict` classifies and words, and leaves the `--format json` documents to the CLI. `rdm-git` depends on the kernel only: it implements the kernel's source ports (`GitSourceRepo` for `SourceRepo` and `ChangeSource`, `GitWorktreeRepo` for `WorktreeRepo`) and keeps its own worktree naming, while which plan items exist, which are done and how a review source is chosen live in `rdm_core::worktree` over those ports. So all three adapters — `rdm-store-fs`, `rdm-store-git` and `rdm-git` — depend on the kernel and each other only, and every git process still runs in `rdm-git`.
 
 **Errors.** `rdm_kernel::Error` is a closed enum of what the kernel and its trait implementations raise. `rdm_core::Error` converts each kernel variant into a like-named variant with the same message, so `?` carries a kernel error into core unchanged and the server's exhaustive mapping over `rdm_core::Error` covers it. A kind's view check returns a `ViewError` wrapping its own error; the kernel raises it as `Error::ViewRefused`, and the conversion downcasts it back into the `rdm_core::Error` the check raised.
 
