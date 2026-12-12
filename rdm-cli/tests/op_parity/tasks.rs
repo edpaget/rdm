@@ -21,3 +21,56 @@ write_rows! {
         "tags": ["core", "ui"], "body": "A new task linking [plain](rdm:task/plain-task)."
     },
 }
+
+write_rows! {
+    task_merge(staged): [
+        "task", "merge", "fixture-task-open", "--from", "plain-task,dropped-task", "--no-edit",
+        "--project", "fbm"
+    ] => "task.merge" {
+        "project": "fbm", "survivor": "fixture-task-open", "from": ["plain-task", "dropped-task"]
+    },
+    promote_new_roadmap(staged): [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--project", "fbm"
+    ] => "task.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap"
+    },
+    promote_into_existing(staged): [
+        "promote", "plain-task", "--into", "second-roadmap", "--body", "Folded in.", "--no-edit",
+        "--project", "fbm"
+    ] => "task.promote" {
+        "project": "fbm", "task_slug": "plain-task", "into": "second-roadmap",
+        "body": "Folded in."
+    },
+}
+
+/// Merging tasks already folded into the survivor folds nothing more, on
+/// either side.
+#[test]
+fn task_merge_idempotent() {
+    let merge = [
+        "task",
+        "merge",
+        "fixture-task-open",
+        "--from",
+        "plain-task",
+        "--no-edit",
+        "--project",
+        "fbm",
+    ]
+    .map(String::from);
+    let opts = crate::harness::Opts::default();
+    let (a, b) = (crate::harness::fresh(), crate::harness::fresh());
+    a.ok(&merge, &opts);
+    b.ok(&merge, &opts);
+    crate::harness::write_parity_in(
+        &a,
+        &b,
+        &merge.iter().map(String::as_str).collect::<Vec<_>>(),
+        "task.merge",
+        serde_json::json!({
+            "project": "fbm", "survivor": "fixture-task-open", "from": ["plain-task"]
+        }),
+        crate::harness::Compare::staged(),
+        &opts,
+    );
+}
