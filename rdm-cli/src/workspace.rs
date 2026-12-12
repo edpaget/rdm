@@ -101,6 +101,72 @@ impl WorkspaceOwner {
         WorkspaceOwner::default()
     }
 
+    /// The environment a status write reads: the invoking checkout and the
+    /// two repositories' worktrees, with git's ancestry and commit checks
+    /// run where the commands run them.
+    pub(crate) fn status_env(&self) -> rdm_core::ops::status_write::StatusWriteEnv<'_> {
+        use rdm_core::source::WorktreeRepo;
+
+        let unavailable = || "no git checkout to read".to_string();
+        #[cfg(feature = "git")]
+        let checkout_worktrees: Result<&dyn WorktreeRepo, String> = match &self.checkout_worktrees {
+            Some(repo) => Ok(repo),
+            None => Err(self
+                .checkout_distinct_error
+                .clone()
+                .unwrap_or_else(unavailable)),
+        };
+        #[cfg(feature = "git")]
+        let source_worktrees: Result<&dyn WorktreeRepo, String> =
+            match (&self.source_location, &self.source_worktrees) {
+                (Some(Err(reason)), _) => Err(reason.clone()),
+                (_, Some(repo)) => Ok(repo),
+                _ => Err(self
+                    .source_distinct_error
+                    .clone()
+                    .unwrap_or_else(unavailable)),
+            };
+        #[cfg(not(feature = "git"))]
+        let (checkout_worktrees, source_worktrees): (
+            Result<&dyn WorktreeRepo, String>,
+            Result<&dyn WorktreeRepo, String>,
+        ) = (Err(unavailable()), Err(unavailable()));
+        rdm_core::ops::status_write::StatusWriteEnv {
+            #[cfg(feature = "git")]
+            checkout: self
+                .checkout
+                .as_ref()
+                .map(|r| r as &dyn rdm_core::source::ChangeSource),
+            #[cfg(not(feature = "git"))]
+            checkout: None,
+            checkout_worktrees,
+            source_worktrees,
+            is_ancestor: Box::new(|ancestor: &str, descendant: &str| {
+                #[cfg(feature = "git")]
+                {
+                    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                    rdm_git::is_ancestor_at(&cwd, ancestor, descendant).map_err(|e| e.to_string())
+                }
+                #[cfg(not(feature = "git"))]
+                {
+                    let _ = (ancestor, descendant);
+                    Err(unavailable())
+                }
+            }),
+            commit_exists: Box::new(|path: &Path, sha: &str| {
+                #[cfg(feature = "git")]
+                {
+                    rdm_git::commit_exists_at(path, sha).map_err(|e| e.to_string())
+                }
+                #[cfg(not(feature = "git"))]
+                {
+                    let _ = (path, sha);
+                    Err(unavailable())
+                }
+            }),
+        }
+    }
+
     /// The workspace over what was discovered.
     #[allow(clippy::needless_update)]
     pub(crate) fn ports(&self) -> Workspace<'_> {

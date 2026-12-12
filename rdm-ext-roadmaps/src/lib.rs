@@ -56,6 +56,15 @@ const KIT: Kit = Kit::new(RoadmapsExtension::NAME);
 const PRIORITIES: &[&str] = &["low", "medium", "high", "critical"];
 const DIFFICULTIES: &[&str] = &["trivial", "easy", "moderate", "hard"];
 const TIERS: &[&str] = &["small", "medium", "large", "frontier"];
+const STATUSES: &[&str] = &[
+    "not-started",
+    "in-progress",
+    "needs-review",
+    "reviewed",
+    "done",
+    "blocked",
+    "wont-fix",
+];
 const SORTS: &[&str] = &["alphabetical", "priority"];
 
 /// The keys every roadmap (`roadmap show --format json`) carries.
@@ -264,6 +273,27 @@ fn operations() -> Vec<OperationSpec> {
             hints: h(&["stem"]),
         },
         Op {
+            name: "phase.update",
+            summary: "Update a phase: status (gated at reviewed), estimate, fields, body, stamps",
+            required: &["project", "roadmap", "stem"],
+            properties: json!({
+                "project": project(), "roadmap": slug(), "stem": slug(),
+                "expected_estimate_snapshot": slug(),
+                "status": enum_of(STATUSES), "title": string(),
+                "tags": strings(), "add_tag": strings(), "remove_tag": strings(),
+                "difficulty": enum_of(DIFFICULTIES), "clear_difficulty": boolean(),
+                "model": enum_of(TIERS), "clear_model": boolean(),
+                "body": string(), "clear_body": boolean(),
+                "reason": string(), "clear_reason": boolean(),
+                "commit": string(), "start_commit": string(),
+                "source": string(), "base": string(), "expected_head": string(),
+                "expected_branch": string(), "no_code": boolean()
+            }),
+            output: object_with(&["phase", "warnings"]),
+            mutates: true,
+            hints: h(&["stem"]),
+        },
+        Op {
             name: "phase.remove",
             summary: "Remove a phase from a roadmap",
             required: &["project", "roadmap", "stem"],
@@ -410,6 +440,42 @@ struct PhaseCreateInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PhaseUpdateInput {
+    project: String,
+    roadmap: String,
+    stem: String,
+    expected_estimate_snapshot: Option<String>,
+    status: Option<String>,
+    title: Option<String>,
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    add_tag: Vec<String>,
+    #[serde(default)]
+    remove_tag: Vec<String>,
+    difficulty: Option<String>,
+    #[serde(default)]
+    clear_difficulty: bool,
+    model: Option<String>,
+    #[serde(default)]
+    clear_model: bool,
+    body: Option<String>,
+    #[serde(default)]
+    clear_body: bool,
+    reason: Option<String>,
+    #[serde(default)]
+    clear_reason: bool,
+    commit: Option<String>,
+    start_commit: Option<String>,
+    source: Option<String>,
+    base: Option<String>,
+    expected_head: Option<String>,
+    expected_branch: Option<String>,
+    #[serde(default)]
+    no_code: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PhaseListInput {
     project: String,
     roadmap: String,
@@ -474,6 +540,175 @@ fn summaries(
         .iter()
         .map(|(doc, phases)| json::roadmap_summary_to_json(doc, phases))
         .collect())
+}
+
+/// The phase as `phase update` leaves it, with the needs-review warning.
+fn updated(
+    stem: &str,
+    doc: &rdm_core::document::Document<rdm_core::model::Phase>,
+    roadmap: &str,
+    warnings: Vec<String>,
+) -> Result<Value, ExtensionError> {
+    Ok(json!({
+        "phase": KIT.output(json::phase_to_json(stem, doc, roadmap, None, None, None))?,
+        "warnings": warnings,
+    }))
+}
+
+/// `phase.update`: what `rdm phase update` writes, with the stamp, source
+/// binding, start commit and gate read from the workspace and the
+/// `gate.override` context entry.
+#[allow(clippy::too_many_lines)]
+fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
+    use rdm_core::model::PhaseStatus;
+    use rdm_core::ops::ReasonUpdate;
+    use rdm_core::ops::status_write::{SourceBinding, StatusWriteError, StatusWriteRequest};
+    use rdm_extkit::status;
+
+    let PhaseUpdateInput {
+        project,
+        roadmap,
+        stem,
+        expected_estimate_snapshot,
+        status: status_raw,
+        title,
+        tags,
+        add_tag,
+        remove_tag,
+        difficulty,
+        clear_difficulty,
+        model,
+        clear_model,
+        body,
+        clear_body,
+        reason,
+        clear_reason,
+        commit,
+        start_commit,
+        source,
+        base,
+        expected_head,
+        expected_branch,
+        no_code,
+    } = KIT.input(raw)?;
+    if tags.is_some() && (!add_tag.is_empty() || !remove_tag.is_empty()) {
+        return Err(KIT.invalid_input(
+            "tags replaces the whole list; it cannot be combined with add_tag or remove_tag",
+        ));
+    }
+    let status_value = KIT.parse::<PhaseStatus>(status_raw)?;
+    if commit.is_some() && !matches!(status_value, Some(s) if s.is_terminal()) {
+        return Err(KIT.invalid_input("commit can only be used with status done or wont-fix"));
+    }
+    let override_gate = status::gate_override(
+        KIT,
+        store.host_ref(),
+        status_value == Some(PhaseStatus::Reviewed),
+    )?;
+    let difficulty = KIT.parse::<Difficulty>(difficulty)?;
+    let stem =
+        rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
+    if let Some(snapshot) = expected_estimate_snapshot {
+        let difficulty = difficulty
+            .ok_or_else(|| KIT.invalid_input("conditional estimate requires difficulty"))?;
+        let body = BodyUpdate::from_args(body, false).map_err(core)?;
+        let doc = rdm_core::ops::phase::apply_unset_phase_estimate(
+            store, &project, &roadmap, &stem, &snapshot, difficulty, body,
+        )
+        .map_err(core)?;
+        return updated(&stem, &doc, &roadmap, Vec::new());
+    }
+    let body = BodyUpdate::from_args(body, clear_body).map_err(core)?;
+    let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag).map_err(core)?;
+    let default_branch = status::default_branch(KIT, store, &project)?;
+    let item = rdm_core::item_ref::ItemRef::Phase {
+        roadmap: roadmap.clone(),
+        stem: stem.clone(),
+    };
+    let ports = status::StatusPorts::new(store.host_ref());
+    let env = ports.env();
+    let prepared = rdm_core::ops::status_write::prepare_status_write(
+        store,
+        &project,
+        &StatusWriteRequest {
+            item: item.clone(),
+            status_given: status_value.is_some(),
+            needs_review: status_value == Some(PhaseStatus::NeedsReview),
+            source: SourceBinding {
+                path: source,
+                base,
+                expected_head,
+                expected_branch,
+                no_code,
+            },
+            start_commit: start_commit.as_deref(),
+            default_branch: &default_branch,
+        },
+        &env,
+    )
+    .map_err(|err| match err {
+        StatusWriteError::Core(err) => core(err),
+        StatusWriteError::Refused(message) => KIT.invalid_input(message),
+    })?;
+    let gate_enabled = status::gate_enabled(KIT, store, &project)?;
+    // The probe reads the workspace through the host the write needs too,
+    // so the gate's one observation is taken now, before the write.
+    let observed = (gate_enabled && status_value == Some(PhaseStatus::Reviewed))
+        .then(|| {
+            prepared
+                .gate_probe
+                .as_ref()
+                .map(|probe| rdm_core::ops::status_write::ObservedProbe::observe(probe, &item))
+        })
+        .flatten();
+    let review_sha = prepared.review_sha;
+    let review_branch = prepared.review_branch;
+    let started_head = prepared.started_head;
+    let warnings: Vec<String> = prepared.warning.into_iter().collect();
+    drop(env);
+    let gate = rdm_core::ops::ReviewedGate::for_update(
+        gate_enabled,
+        observed
+            .as_ref()
+            .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
+        override_gate.as_ref().map(|(r, _)| r.as_str()),
+        override_gate.as_ref().map(|(_, a)| a.as_str()),
+    );
+    let title = TitleUpdate::from_args(title);
+    let difficulty = DifficultyUpdate::from_args(difficulty, clear_difficulty).map_err(core)?;
+    let model =
+        ModelTierUpdate::from_args(KIT.parse::<ModelTier>(model)?, clear_model).map_err(core)?;
+    let reason_update = ReasonUpdate::from_args(reason, clear_reason).map_err(core)?;
+    let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
+    let mut doc = rdm_core::ops::phase::update_phase_with_estimate_gated(
+        store,
+        &project,
+        &roadmap,
+        &stem,
+        status_value,
+        tags,
+        body,
+        commit,
+        review_sha,
+        review_branch,
+        started_head,
+        difficulty,
+        model,
+        title,
+        &gate,
+    )
+    .map_err(core)?;
+    if has_reason {
+        doc = rdm_core::ops::phase::set_phase_blocked_reason(
+            store,
+            &project,
+            &roadmap,
+            &stem,
+            reason_update,
+        )
+        .map_err(core)?;
+    }
+    updated(&stem, &doc, &roadmap, warnings)
 }
 
 impl Extension for RoadmapsExtension {
@@ -698,6 +933,7 @@ impl Extension for RoadmapsExtension {
                 let stem = doc.frontmatter.stem(&slug);
                 KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
             }
+            "phase.update" => phase_update(raw, &mut store),
             "phase.list" => {
                 let PhaseListInput {
                     project,

@@ -74,3 +74,173 @@ fn task_merge_idempotent() {
         &opts,
     );
 }
+
+write_rows! {
+    task_update_status(staged): [
+        "task", "update", "plain-task", "--status", "in-progress", "--no-edit", "--project", "fbm"
+    ] => "task.update" { "project": "fbm", "slug": "plain-task", "status": "in-progress" },
+    task_update_fields(staged): [
+        "task", "update", "plain-task", "--title", "Plain, renamed", "--priority", "critical",
+        "--add-tag", "core", "--remove-tag", "ui", "--body", "New body.", "--no-edit",
+        "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "title": "Plain, renamed",
+        "priority": "critical", "add_tag": ["core"], "remove_tag": ["ui"], "body": "New body."
+    },
+    task_update_reason(staged): [
+        "task", "update", "plain-task", "--status", "wont-fix", "--reason", "superseded",
+        "--no-edit", "--project", "fbm"
+    ] => "task.update" {
+        "project": "fbm", "slug": "plain-task", "status": "wont-fix", "reason": "superseded"
+    },
+}
+
+/// Clearing a close reason a task carries (set and committed first).
+#[test]
+fn task_update_clear_reason() {
+    let opts = crate::harness::Opts::default();
+    let set = crate::harness::args(&[
+        "task",
+        "update",
+        "dropped-task",
+        "--reason",
+        "obsolete",
+        "--no-edit",
+        "--project",
+        "fbm",
+    ]);
+    let (a, b) = (crate::harness::fresh(), crate::harness::fresh());
+    let commit = crate::harness::args(&["commit", "-m", "seed: a close reason"]);
+    for repo in [&a, &b] {
+        repo.ok(&set, &opts);
+        repo.ok(&commit, &opts);
+    }
+    crate::harness::write_parity_in(
+        &a,
+        &b,
+        &[
+            "task",
+            "update",
+            "dropped-task",
+            "--clear-reason",
+            "--no-edit",
+            "--project",
+            "fbm",
+        ],
+        "task.update",
+        serde_json::json!({ "project": "fbm", "slug": "dropped-task", "clear_reason": true }),
+        crate::harness::Compare::staged(),
+        &opts,
+    );
+}
+
+const TASK_WT: &str = "code__worktrees/task-review-task";
+
+fn task_worktree_with_commit(repo: &crate::harness::Repo) {
+    repo.commit_in(&repo.worktree("task-review-task"), "task.txt", "task\n");
+}
+
+fn task_args(extra: &[&str]) -> Vec<String> {
+    let mut args = crate::harness::args(&["task", "update", "review-task"]);
+    args.extend(crate::harness::args(extra));
+    args.extend(crate::harness::args(&["--no-edit", "--project", "fbm"]));
+    args
+}
+
+fn task_input(extra: serde_json::Value) -> serde_json::Value {
+    let mut input = serde_json::json!({ "project": "fbm", "slug": "review-task" });
+    for (k, v) in extra.as_object().unwrap() {
+        input[k] = v.clone();
+    }
+    input
+}
+
+#[test]
+fn task_update_needs_review_stamps() {
+    crate::harness::status_row(
+        task_worktree_with_commit,
+        TASK_WT,
+        &[],
+        &[],
+        |_| task_args(&["--status", "needs-review"]),
+        "task.update",
+        |_| task_input(serde_json::json!({ "status": "needs-review" })),
+    );
+}
+
+#[test]
+fn task_update_reviewed_gated() {
+    crate::harness::status_refusal(
+        task_worktree_with_commit,
+        TASK_WT,
+        &[("RDM_GATES_REVIEWED", "true")],
+        |_| task_args(&["--status", "reviewed"]),
+        "task.update",
+        |_| task_input(serde_json::json!({ "status": "reviewed" })),
+    );
+}
+
+#[test]
+fn task_update_reviewed_override() {
+    crate::harness::status_row(
+        task_worktree_with_commit,
+        TASK_WT,
+        &[("RDM_GATES_REVIEWED", "true")],
+        &[("gate.override", "reviewed by hand")],
+        |_| {
+            task_args(&[
+                "--status",
+                "reviewed",
+                "--override-gate",
+                "reviewed by hand",
+            ])
+        },
+        "task.update",
+        |_| task_input(serde_json::json!({ "status": "reviewed" })),
+    );
+}
+
+#[test]
+fn task_update_source_binding() {
+    let wt = |repo: &crate::harness::Repo| repo.worktree("task-review-task").display().to_string();
+    crate::harness::status_row(
+        task_worktree_with_commit,
+        TASK_WT,
+        &[],
+        &[],
+        |a| {
+            task_args(&[
+                "--status",
+                "needs-review",
+                "--source",
+                &wt(a),
+                "--base",
+                "main",
+            ])
+        },
+        "task.update",
+        |b| {
+            task_input(serde_json::json!({
+                "status": "needs-review", "source": wt(b), "base": "main"
+            }))
+        },
+    );
+}
+
+#[test]
+fn task_update_start_commit() {
+    let main = |repo: &crate::harness::Repo| {
+        repo.git(&repo.code(), &["rev-parse", "main"])
+            .trim()
+            .to_string()
+    };
+    crate::harness::status_row(
+        |_| {},
+        "code",
+        &[],
+        &[],
+        |a| task_args(&["--status", "in-progress", "--start-commit", &main(a)]),
+        "task.update",
+        |b| task_input(serde_json::json!({ "status": "in-progress", "start_commit": main(b) })),
+    );
+}

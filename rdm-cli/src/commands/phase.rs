@@ -52,131 +52,6 @@ fn phase_nav_footer(
     out
 }
 
-/// Builds the empty-finalize data-integrity warning for a phase entering
-/// `needs-review`, or `None` when HEAD carries a reviewable diff.
-///
-/// `review_sha` is the source-repo HEAD SHA being stamped, `review_branch` the
-/// firing checkout's branch (if resolvable), and `default_branch` the configured
-/// trunk. The check runs against the source repo discovered from the current
-/// working directory.
-///
-/// Baseline selection:
-/// - If the firing checkout is on `default_branch`, the check is skipped (a diff
-///   "vs trunk" is degenerate there).
-/// - Otherwise, the **nearest prior finalized sibling phase** in the same
-///   roadmap is the baseline. rdm's one-worktree-per-roadmap model shares a
-///   long-lived `roadmap/<slug>` branch that is never an ancestor of the default
-///   branch, so once an earlier phase lands a commit the branch is permanently a
-///   non-ancestor of trunk — making the default-branch baseline useless for
-///   phases 2..N. The sibling is selected by **recency**, not phase number: among
-///   all other stamped siblings (any phase number, not just lower ones) whose
-///   recorded SHA (`review_sha`, falling back to `commit`) is reachable from
-///   HEAD, the baseline is the one every other reachable candidate is an
-///   ancestor of — i.e. the most-recently-finalized sibling. This matters under
-///   out-of-order finalize: e.g. finalizing phase-3 before phase-2 means
-///   phase-3's commit, not phase-1's, is the true nearest-prior baseline for
-///   phase-2. If HEAD has not advanced past that sibling's commit (`review_sha
-///   == sibling_sha`), nothing new was committed for this phase and we warn.
-///   (Known limitation: an unrelated intervening commit on the shared roadmap
-///   branch — e.g. a concurrent phase's work — can still suppress the warning,
-///   since "any new commit since the baseline" is only a proxy for "this phase
-///   produced a diff.")
-/// - When there is no prior stamped sibling (the first finalized phase of a
-///   roadmap), we fall back to the default-branch baseline: warn when HEAD has
-///   no commits beyond `default_branch`.
-///
-/// Fails open (returns `None`, no warning) on any git error or when the working
-/// directory cannot be read, so a transient git state never produces a false
-/// positive.
-#[cfg(feature = "git")]
-fn empty_finalize_warning(
-    store: &AppStore,
-    project: &str,
-    roadmap: &str,
-    current_stem: &str,
-    review_sha: &str,
-    review_branch: Option<&str>,
-    default_branch: &str,
-) -> Option<String> {
-    // On the default branch itself, "diff vs trunk" is degenerate — skip.
-    if review_branch == Some(default_branch) {
-        return None;
-    }
-    let cwd = std::env::current_dir().ok()?;
-
-    let phases = rdm_core::ops::phase::list_phases(store, project, roadmap).ok()?;
-
-    // Gather every OTHER stamped sibling's SHA (any phase number — finalize
-    // order is not phase-number order) that is reachable from HEAD. Any git
-    // error comparing reachability fails the whole check open.
-    let mut candidates: Vec<String> = Vec::new();
-    for (stem, doc) in &phases {
-        if stem == current_stem {
-            continue;
-        }
-        let Some(sha) = doc
-            .frontmatter
-            .review_sha
-            .clone()
-            .or_else(|| doc.frontmatter.commit.clone())
-        else {
-            continue;
-        };
-        match rdm_git::is_ancestor_of_head_at(&cwd, &sha) {
-            Ok(true) => {
-                if !candidates.contains(&sha) {
-                    candidates.push(sha);
-                }
-            }
-            Ok(false) => {}
-            Err(_) => return None,
-        }
-    }
-
-    // Among the reachable candidates, the nearest-prior one (most recently
-    // finalized) is the candidate every OTHER candidate is an ancestor of —
-    // i.e. no other candidate is its descendant. Pairwise ancestor checks fail
-    // the whole check open on any git error.
-    let mut prior_sibling_sha: Option<String> = None;
-    'outer: for candidate in &candidates {
-        for other in &candidates {
-            if other == candidate {
-                continue;
-            }
-            match rdm_git::is_ancestor_at(&cwd, other, candidate) {
-                Ok(true) => {}
-                Ok(false) => continue 'outer,
-                Err(_) => return None,
-            }
-        }
-        prior_sibling_sha = Some(candidate.clone());
-        break;
-    }
-
-    if let Some(sibling_sha) = prior_sibling_sha {
-        // HEAD has not advanced past the previous phase's commit → no new work.
-        // (Known limitation: an unrelated intervening commit on the shared
-        // roadmap branch — e.g. a concurrent phase's work — can suppress this
-        // warning, since "any new commit since the baseline" is only a proxy
-        // for "this phase produced a diff.")
-        if review_sha == sibling_sha {
-            return Some(format!(
-                "warning: phase '{current_stem}' is now needs-review, but HEAD has no new commit since the previous finalized phase — there may be nothing to review. Confirm this phase's work was committed before finalizing."
-            ));
-        }
-        return None;
-    }
-
-    // First finalized phase of the roadmap: fall back to the default-branch
-    // baseline.
-    match rdm_git::is_ancestor_of_branch_at(&cwd, default_branch, review_sha) {
-        Ok(true) => Some(format!(
-            "warning: phase '{current_stem}' is now needs-review, but HEAD has no commits beyond '{default_branch}' — there may be nothing to review. Confirm this phase's work was committed before finalizing."
-        )),
-        _ => None,
-    }
-}
-
 pub fn run(
     command: PhaseCommand,
     store: &mut AppStore,
@@ -450,11 +325,8 @@ pub fn run(
             // `update --tags x < body.md` form; compose `--body` with `--tags`.)
             let body = BodyUpdate::from_args(body, clear_body)?;
             let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag)?;
-            let explicit_source = source.source.is_some()
-                || source.base.is_some()
-                || source.expected_head.is_some()
-                || source.expected_branch.is_some()
-                || source.no_code;
+            let binding = commands::source_binding(&source);
+            let explicit_source = binding.is_explicit();
             if explicit_source && status.is_none() {
                 anyhow::bail!("source binding requires an explicit --status");
             }
@@ -462,8 +334,10 @@ pub fn run(
             if explicit_source {
                 anyhow::bail!("explicit source binding requires git support");
             }
-            // This project's `default_branch`, shared by the `--source`
-            // binding and the needs-review warning below.
+            #[cfg(not(feature = "git"))]
+            if start_commit.is_some() {
+                anyhow::bail!("--start-commit requires git support");
+            }
             #[cfg(feature = "git")]
             let default_branch = rdm_core::config::resolve_default_branch(
                 Some(&project),
@@ -473,121 +347,29 @@ pub fn run(
             )
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .value;
-            // That resolution is this function's only reader of the global
-            // config, so a build without git has no use for it.
             #[cfg(not(feature = "git"))]
-            let _ = global_config;
-            #[cfg(feature = "git")]
-            let source_binding = if explicit_source {
-                Some(commands::resolve_source_args(
-                    store,
-                    &project,
-                    &source,
-                    &rdm_core::item_ref::ItemRef::Phase {
+            let (default_branch, _) = (String::new(), global_config);
+            let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
+            let prepared = commands::prepare_status_write(
+                store,
+                &project,
+                &workspace,
+                &rdm_core::ops::status_write::StatusWriteRequest {
+                    item: rdm_core::item_ref::ItemRef::Phase {
                         roadmap: roadmap.clone(),
                         stem: stem.clone(),
                     },
-                    &default_branch,
-                    Some(root),
-                    // A status write always refuses a moved head.
-                    false,
-                )?)
-            } else {
-                None
-            };
-            // Stamp the source-repo HEAD SHA when entering needs-review, so the
-            // review can later be scoped to the branch/worktree that produced
-            // it. No commit yet (unstamped) → fail open downstream.
-            #[cfg(feature = "git")]
-            let review_sha = if status == Some(rdm_core::model::PhaseStatus::NeedsReview) {
-                rdm_git::head_commit_info_at(&std::env::current_dir()?)
-                    .ok()
-                    .flatten()
-                    .map(|c| c.sha)
-            } else {
-                None
-            };
-            #[cfg(not(feature = "git"))]
-            let review_sha = None;
-            // Also stamp the firing checkout's branch so `review pending` can
-            // scope by identity rather than by SHA reachability alone.
-            #[cfg(feature = "git")]
-            let review_branch = if status == Some(rdm_core::model::PhaseStatus::NeedsReview) {
-                rdm_git::current_branch_at(&std::env::current_dir()?)
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-            #[cfg(not(feature = "git"))]
-            let review_branch = None;
-            #[cfg(feature = "git")]
-            let review_sha = source_binding
-                .as_ref()
-                .filter(|_| {
-                    review_sha.is_some()
-                        || status.map(|s| s.to_string()) == Some("needs-review".into())
-                })
-                .map(|(_, source)| source.head.clone())
-                .or(review_sha);
-            #[cfg(feature = "git")]
-            let review_branch = source_binding
-                .as_ref()
-                .filter(|_| review_sha.is_some())
-                .map(|(_, source)| source.branch.clone())
-                .or(review_branch);
-
-            // `--start-commit` is an explicit, write-once record of this
-            // phase's starting HEAD, independent of `--status`: it is
-            // validated (format, then existence in the item's worktree or an
-            // explicit `--source`) here, and applied unconditionally in
-            // `apply_phase_update` — refusing rather than silently skipping
-            // if the phase already has a recorded value.
-            #[cfg(feature = "git")]
-            let started_head = match start_commit.as_deref() {
-                Some(sha) => {
-                    let item = rdm_git::worktree::ItemRef::Phase {
-                        roadmap: roadmap.clone(),
-                        stem: stem.clone(),
-                    };
-                    Some(commands::resolve_start_commit(
-                        root,
-                        &item,
-                        sha,
-                        source.source.as_deref(),
-                    )?)
-                }
-                None => None,
-            };
-            #[cfg(not(feature = "git"))]
-            let started_head: Option<String> = {
-                if start_commit.is_some() {
-                    anyhow::bail!("--start-commit requires git support");
-                }
-                None
-            };
-
-            // Data-integrity guard: if a phase reaches needs-review with no
-            // committed diff worth reviewing, it would strand in review state
-            // with nothing to review. Compute a non-blocking warning here (the
-            // transition still proceeds).
-            #[cfg(feature = "git")]
-            let needs_review_warning: Option<String> = review_sha.as_deref().and_then(|sha| {
-                empty_finalize_warning(
-                    store,
-                    &project,
-                    &roadmap,
-                    &stem,
-                    sha,
-                    review_branch.as_deref(),
-                    &default_branch,
-                )
-            });
-            #[cfg(not(feature = "git"))]
-            let needs_review_warning: Option<String> = None;
-            // Build the `reviewed` transition gate BEFORE the needs-review
-            // warning is consumed below, so a gate refusal can never change
-            // whether that warning was computed.
+                    status_given: status.is_some(),
+                    needs_review: status == Some(rdm_core::model::PhaseStatus::NeedsReview),
+                    source: binding,
+                    start_commit: start_commit.as_deref(),
+                    default_branch: &default_branch,
+                },
+            )?;
+            let review_sha = prepared.review_sha;
+            let review_branch = prepared.review_branch;
+            let started_head = prepared.started_head;
+            let needs_review_warning = prepared.warning;
             let gate_enabled =
                 rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
                     std::env::var(k).ok()
@@ -598,18 +380,12 @@ pub fn run(
             } else {
                 None
             };
-            // `build_gate_probe` holds the one git/non-git split, so this arm
-            // needs no second code path. It degrades to `None` — precondition
-            // (c) skipped, (a) and (b) still enforced — whenever rdm cannot
-            // resolve a worktree.
-            let gate_probe: Option<commands::GateProbe> =
-                commands::build_gate_probe(gate_enabled, root);
-            #[cfg(feature = "git")]
-            let gate_probe = source_binding.map(|(probe, _)| probe).or(gate_probe);
-
-            let gate = commands::build_reviewed_gate(
+            let gate = rdm_core::ops::ReviewedGate::for_update(
                 gate_enabled,
-                gate_probe.as_ref(),
+                prepared
+                    .gate_probe
+                    .as_ref()
+                    .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
             );

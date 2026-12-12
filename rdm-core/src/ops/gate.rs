@@ -278,6 +278,28 @@ impl std::fmt::Debug for ReviewedGate<'_> {
 }
 
 impl<'a> ReviewedGate<'a> {
+    /// The gate one `phase update`/`task update` is evaluated against:
+    /// enforcing over `probe` when `enabled`, disabled otherwise, with an
+    /// operator override (`reason`, `actor`) attached either way — so core
+    /// can refuse an override of a disabled gate rather than drop it.
+    #[must_use]
+    pub fn for_update(
+        enabled: bool,
+        probe: Option<&'a dyn WorktreeProbe>,
+        reason: Option<&'a str>,
+        actor: Option<&'a str>,
+    ) -> Self {
+        let gate = if enabled {
+            Self::enforcing(probe)
+        } else {
+            Self::disabled()
+        };
+        match (reason, actor) {
+            (Some(r), Some(a)) => gate.with_override(r, a),
+            _ => gate,
+        }
+    }
+
     /// A gate that never fires — every `reviewed` write is
     /// [`GateDecision::NotApplicable`].
     ///

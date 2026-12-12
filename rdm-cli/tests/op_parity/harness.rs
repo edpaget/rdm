@@ -448,3 +448,216 @@ macro_rules! write_rows {
         )*
     };
 }
+
+/// The commit date every git commit a row's setup makes carries, so the
+/// two copies' commits have the same SHA.
+const FIXED_DATE: &str = "2026-01-01T00:00:00+00:00";
+
+impl Repo {
+    /// This copy's own code repo (see [`fresh_env`]).
+    pub fn code(&self) -> PathBuf {
+        self.dir.path().join("code")
+    }
+
+    /// `<copy>/code__worktrees/<name>`, where `rdm worktree add` puts a
+    /// worktree of [`Repo::code`].
+    pub fn worktree(&self, name: &str) -> PathBuf {
+        self.dir.path().join("code__worktrees").join(name)
+    }
+
+    /// `git <args>` in `cwd` under the sandbox, with fixed dates; returns
+    /// stdout.
+    pub fn git(&self, cwd: &Path, args: &[&str]) -> String {
+        let out = self
+            .sandbox
+            .command("git")
+            .args(args)
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_DATE", FIXED_DATE)
+            .env("GIT_COMMITTER_DATE", FIXED_DATE)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf-8 stdout")
+    }
+
+    /// Commits a change to `file` in `checkout`; returns the commit's SHA.
+    pub fn commit_in(&self, checkout: &Path, file: &str, content: &str) -> String {
+        std::fs::write(checkout.join(file), content).expect("write");
+        self.git(checkout, &["add", file]);
+        self.git(
+            checkout,
+            &["commit", "--quiet", "-m", &format!("feat: {file}")],
+        );
+        self.git(checkout, &["rev-parse", "HEAD"])
+            .trim()
+            .to_string()
+    }
+}
+
+/// A fresh copy with its own code repo, which project `fbm`'s source now
+/// names, and two worktrees of it registered with `rdm worktree add` on
+/// `main`: `roadmap-second-roadmap` (for `second-roadmap`'s phases) and
+/// `task-review-task`. The source path edit is made on disk, not staged, so
+/// it is in neither side's staged changes.
+pub fn fresh_env() -> Repo {
+    let template = template();
+    let repo = fresh();
+    copy_dir(&template.code, &repo.code());
+    let project = repo.plan.join("projects/fbm/project.md");
+    let text = std::fs::read_to_string(&project).expect("project.md");
+    let from = template.code.display().to_string();
+    assert!(text.contains(&from), "project.md names no template source");
+    std::fs::write(
+        &project,
+        text.replace(&from, &repo.code().display().to_string()),
+    )
+    .expect("write project.md");
+    let opts = Opts::default().cwd(repo.code());
+    for item in ["second-roadmap", "task/review-task"] {
+        repo.ok(
+            &[
+                "worktree",
+                "add",
+                item,
+                "--base",
+                "main",
+                "--project",
+                "fbm",
+            ]
+            .map(String::from),
+            &opts,
+        );
+    }
+    repo
+}
+
+/// [`write_parity_in`] for a status write: also compares the warning the
+/// command prints on stderr with the operation's `warnings`.
+pub fn status_parity_in(
+    a: &Repo,
+    b: &Repo,
+    cli: &[&str],
+    op: &str,
+    input: Value,
+    opts_a: &Opts,
+    opts_b: &Opts,
+) {
+    let cli = owned(cli);
+    let out = a.run(&cli, opts_a);
+    assert!(
+        out.status.success(),
+        "`rdm {}` failed: {}",
+        cli.join(" "),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let cli_warnings: Vec<String> = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|line| line.starts_with("warning:"))
+        .map(|line| a.redact(line))
+        .collect();
+    let output = parse(&b.op(op, &input, opts_b));
+    let op_warnings: Vec<String> = output["warnings"]
+        .as_array()
+        .expect("warnings")
+        .iter()
+        .map(|w| b.redact(w.as_str().expect("a warning")))
+        .collect();
+    assert_eq!(op_warnings, cli_warnings, "`{op}` warned differently");
+    let redacted = |repo: &Repo| -> Vec<Staged> {
+        repo.staged()
+            .into_iter()
+            .map(|s| Staged {
+                path: repo.redact(&s.path),
+                change: s.change,
+                bytes: s.bytes.map(|bytes| repo.redact(&bytes)),
+            })
+            .collect()
+    };
+    let (staged_a, staged_b) = (redacted(a), redacted(b));
+    assert!(
+        !staged_a.is_empty(),
+        "`rdm {}` staged nothing",
+        cli.join(" ")
+    );
+    assert_eq!(staged_b, staged_a, "`{op}` staged differently");
+}
+
+/// Two [`fresh_env`] copies, each prepared by `setup`.
+pub fn env_pair(setup: impl Fn(&Repo)) -> (Repo, Repo) {
+    let (a, b) = (fresh_env(), fresh_env());
+    setup(&a);
+    setup(&b);
+    (a, b)
+}
+
+/// A status write's parity over an [`env_pair`]: `cli` and `input` are
+/// built per copy (they may name the copy's own paths), and both run from
+/// `cwd` (relative to the copy) with `env` set; `context` entries go to the
+/// operation.
+pub fn status_row(
+    setup: impl Fn(&Repo),
+    cwd: &str,
+    env: &[(&str, &str)],
+    context: &[(&str, &str)],
+    cli: impl Fn(&Repo) -> Vec<String>,
+    op: &str,
+    input: impl Fn(&Repo) -> Value,
+) {
+    let (a, b) = env_pair(setup);
+    let mut opts = Opts::default().cwd(cwd);
+    for (k, v) in env {
+        opts = opts.env(k, v);
+    }
+    let mut op_opts = opts.clone();
+    for (k, v) in context {
+        op_opts = op_opts.context(k, v);
+    }
+    let cli = cli(&a);
+    let cli: Vec<&str> = cli.iter().map(String::as_str).collect();
+    status_parity_in(&a, &b, &cli, op, input(&b), &opts, &op_opts);
+}
+
+/// A status write both sides refuse, over an [`env_pair`].
+pub fn status_refusal(
+    setup: impl Fn(&Repo),
+    cwd: &str,
+    env: &[(&str, &str)],
+    cli: impl Fn(&Repo) -> Vec<String>,
+    op: &str,
+    input: impl Fn(&Repo) -> Value,
+) {
+    let (a, b) = env_pair(setup);
+    let mut opts = Opts::default().cwd(cwd);
+    for (k, v) in env {
+        opts = opts.env(k, v);
+    }
+    let out = a.run(&cli(&a), &opts);
+    assert!(
+        !out.status.success(),
+        "the command succeeded; the row expects a refusal"
+    );
+    let args = vec![
+        "op".to_string(),
+        "call".to_string(),
+        op.to_string(),
+        "--input".to_string(),
+        input(&b).to_string(),
+    ];
+    let out = b.run(&args, &opts);
+    assert!(
+        !out.status.success(),
+        "`{op}` succeeded where the command refused"
+    );
+    assert!(a.staged().is_empty(), "the command staged changes");
+    assert!(b.staged().is_empty(), "`{op}` staged changes");
+}
+
+/// `args` as owned strings.
+pub fn args(args: &[&str]) -> Vec<String> {
+    owned(args)
+}

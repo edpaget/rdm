@@ -336,6 +336,217 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
     }
 }
 
+/// The status-write environment over a host's workspace ports, the
+/// configuration a status write resolves, and the `gate.override` context
+/// entry — shared by `task.update` and `phase.update`.
+pub mod status {
+    use std::path::{Path, PathBuf};
+
+    use rdm_core::config::{Config, GlobalConfig};
+    use rdm_core::ops::status_write::StatusWriteEnv;
+    use rdm_core::source::WorktreeRepo;
+    use rdm_host::{
+        ExtensionError, Host, HostChangeSource, HostStore, HostWorktreeRepo, RepoFacet, RepoRole,
+    };
+
+    use crate::Kit;
+
+    /// The context entry carrying an operator's override of the `reviewed`
+    /// gate: the reason, a string.
+    pub const GATE_OVERRIDE: &str = "gate.override";
+
+    /// `rdm.toml` as the update commands read it: missing or unparsable is
+    /// the default config.
+    #[must_use]
+    pub fn repo_config(store: &HostStore<'_>) -> Config {
+        rdm_core::io::load_config(store).unwrap_or_default()
+    }
+
+    /// The global config as the commands read it: missing, unreadable or
+    /// invalid is the default.
+    #[must_use]
+    pub fn global_config() -> GlobalConfig {
+        rdm_core::root::read_global_config().or_default()
+    }
+
+    /// The project's default branch, as the commands resolve it.
+    ///
+    /// # Errors
+    ///
+    /// An `invalid-input` error for an invalid configured value.
+    pub fn default_branch(
+        kit: Kit,
+        store: &HostStore<'_>,
+        project: &str,
+    ) -> Result<String, ExtensionError> {
+        rdm_core::config::resolve_default_branch(
+            Some(project),
+            &repo_config(store),
+            &global_config(),
+            |k| std::env::var(k).ok(),
+        )
+        .map(|resolved| resolved.value)
+        .map_err(|e| kit.core(e))
+    }
+
+    /// Whether the `reviewed` gate is enabled for `project`.
+    ///
+    /// # Errors
+    ///
+    /// An `invalid-input` error for an invalid configured value.
+    pub fn gate_enabled(
+        kit: Kit,
+        store: &HostStore<'_>,
+        project: &str,
+    ) -> Result<bool, ExtensionError> {
+        rdm_core::config::resolve_reviewed_gate(Some(project), &repo_config(store), |k| {
+            std::env::var(k).ok()
+        })
+        .map_err(|e| kit.core(e))
+    }
+
+    /// The `gate.override` reason in the call's context, with the actor
+    /// it is recorded against; `None` without one. `reviewed` says whether
+    /// the write sets status `reviewed`, the only transition the override
+    /// applies to.
+    ///
+    /// # Errors
+    ///
+    /// An `invalid-input` error for an override without status `reviewed`,
+    /// an override that is not a string, or an override with no actor.
+    pub fn gate_override(
+        kit: Kit,
+        host: &dyn Host,
+        reviewed: bool,
+    ) -> Result<Option<(String, String)>, ExtensionError> {
+        let Some(value) = host.context().get(GATE_OVERRIDE) else {
+            return Ok(None);
+        };
+        let reason = value.as_str().ok_or_else(|| {
+            kit.invalid_input(format!(
+                "the `{GATE_OVERRIDE}` context entry must be a string"
+            ))
+        })?;
+        if !reviewed {
+            return Err(kit.invalid_input(format!(
+                "`{GATE_OVERRIDE}` can only be used with status reviewed — it bypasses the \
+                 `reviewed` transition gate, and no other transition is gated"
+            )));
+        }
+        let actor = host.context().actor().ok_or_else(|| {
+            kit.invalid_input(format!(
+                "`{GATE_OVERRIDE}` needs an actor in the call context"
+            ))
+        })?;
+        Ok(Some((reason.to_string(), actor.to_string())))
+    }
+
+    fn reason_or(host: &dyn Host, role: RepoRole, fallback: &str) -> String {
+        match host.repo_location(role) {
+            Some(Err(reason)) => reason,
+            _ => host
+                .repo_distinct_error(role)
+                .unwrap_or_else(|| fallback.to_string()),
+        }
+    }
+
+    /// Whether `ancestor` is an ancestor of `descendant` in the checkout:
+    /// through its worktrees facet when attached, else from the merge base
+    /// its changes facet reports.
+    fn is_ancestor(host: &dyn Host, ancestor: &str, descendant: &str) -> Result<bool, String> {
+        let checkout_path = host
+            .repo_location(RepoRole::Checkout)
+            .and_then(Result::ok)
+            .map(|l| PathBuf::from(l.path));
+        if let Some(path) = checkout_path.as_deref()
+            && host.repo_attached(RepoRole::Checkout, RepoFacet::Worktrees)
+        {
+            return host
+                .worktree_is_ancestor(RepoRole::Checkout, path, ancestor, descendant)
+                .map_err(|e| e.to_string());
+        }
+        let resolved = host
+            .repo_rev_parse(RepoRole::Checkout, ancestor)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("'{ancestor}' does not resolve"))?;
+        let base = host
+            .repo_merge_base(RepoRole::Checkout, ancestor, descendant)
+            .map_err(|e| e.to_string())?;
+        Ok(base.as_deref() == Some(resolved.as_str()))
+    }
+
+    /// Whether `sha` names a commit in the repository at `path`, through
+    /// whichever worktrees facet is attached.
+    fn commit_exists(host: &dyn Host, path: &Path, sha: &str) -> Result<bool, String> {
+        for role in [RepoRole::Checkout, RepoRole::Source] {
+            if host.repo_attached(role, RepoFacet::Worktrees) {
+                return Ok(host.worktree_resolve_commit(role, path, sha).is_ok());
+            }
+        }
+        Err("no git checkout is attached to this call".to_string())
+    }
+
+    /// The bridges a status write reads `host`'s workspace through, owned
+    /// so a [`StatusWriteEnv`] can borrow them.
+    pub struct StatusPorts<'a> {
+        host: &'a dyn Host,
+        checkout: HostChangeSource<'a>,
+        checkout_worktrees: HostWorktreeRepo<'a>,
+        source_worktrees: HostWorktreeRepo<'a>,
+    }
+
+    impl<'a> StatusPorts<'a> {
+        /// The bridges over `host`.
+        #[must_use]
+        pub fn new(host: &'a dyn Host) -> StatusPorts<'a> {
+            StatusPorts {
+                host,
+                checkout: HostChangeSource::new(host, RepoRole::Checkout),
+                checkout_worktrees: HostWorktreeRepo::new(host, RepoRole::Checkout),
+                source_worktrees: HostWorktreeRepo::new(host, RepoRole::Source),
+            }
+        }
+
+        /// The status-write environment: each facet the caller attached,
+        /// and for one it did not, why (as the caller recorded it).
+        #[must_use]
+        pub fn env(&self) -> StatusWriteEnv<'_> {
+            let host = self.host;
+            let checkout_worktrees: Result<&dyn WorktreeRepo, String> =
+                if host.repo_attached(RepoRole::Checkout, RepoFacet::Worktrees) {
+                    Ok(&self.checkout_worktrees)
+                } else {
+                    Err(reason_or(
+                        host,
+                        RepoRole::Checkout,
+                        "no git checkout is attached to this call",
+                    ))
+                };
+            let source_worktrees: Result<&dyn WorktreeRepo, String> =
+                match host.repo_location(RepoRole::Source) {
+                    Some(Err(reason)) => Err(reason),
+                    _ if host.repo_attached(RepoRole::Source, RepoFacet::Worktrees) => {
+                        Ok(&self.source_worktrees)
+                    }
+                    _ => Err(reason_or(
+                        host,
+                        RepoRole::Source,
+                        "no source repository is attached to this call",
+                    )),
+                };
+            StatusWriteEnv {
+                checkout: host
+                    .repo_attached(RepoRole::Checkout, RepoFacet::Changes)
+                    .then_some(&self.checkout as &dyn rdm_core::source::ChangeSource),
+                checkout_worktrees,
+                source_worktrees,
+                is_ancestor: Box::new(move |a: &str, d: &str| is_ancestor(host, a, d)),
+                commit_exists: Box::new(move |p: &Path, sha: &str| commit_exists(host, p, sha)),
+            }
+        }
+    }
+}
+
 /// JSON Schema fragments operation specs are written in.
 pub mod schema {
     use serde_json::{Value, json};

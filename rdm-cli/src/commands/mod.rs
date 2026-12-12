@@ -255,72 +255,40 @@ pub type GateProbe = rdm_core::worktree::RepoWorktreeProbe<rdm_git::worktree::Gi
 #[cfg(not(feature = "git"))]
 pub type GateProbe = rdm_core::worktree::MemoryWorktreeProbe;
 
-/// Builds the [`GateProbe`] the `reviewed` gate's worktree precondition (c)
-/// reads through, or `None` when there is nothing to probe.
-///
-/// The single place the `git`/non-`git` split is spelled out, so the `phase
-/// update` and `task update` arms stay feature-agnostic — the contract
-/// [`GateProbe`] itself documents. Without the `git` feature rdm cannot
-/// resolve a worktree at all, so precondition (c) is never applicable and the
-/// probe is always `None`; preconditions (a) and (b) are unaffected and still
-/// enforce.
-///
-/// With `git`, the probe degrades to `None` when the cwd is not a distinct
-/// project repo: rule (c) is "if `rdm worktree` knows one", and from outside a
-/// project checkout it knows nothing. A deliberate fail-open on (c) alone.
+/// Prepares a `phase update`/`task update` status write over the workspace
+/// `owner` discovered, through
+/// [`rdm_core::ops::status_write::prepare_status_write`].
 ///
 /// # Errors
 ///
-/// Never returns an error: an undiscoverable project repo is reported as
-/// "no worktree to check", not as a failure.
-#[cfg(feature = "git")]
-#[must_use]
-pub fn build_gate_probe(enabled: bool, root: &Path) -> Option<GateProbe> {
-    if !enabled {
-        return None;
-    }
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| rdm_git::worktree::discover_distinct_project_repo(&cwd, root).ok())
-        .map(rdm_git::worktree::GitWorktreeRepo::new)
-        .map(GateProbe::new)
+/// As `prepare_status_write`: a refusal with its own message, or the core
+/// error.
+pub(crate) fn prepare_status_write<'a>(
+    store: &AppStore,
+    project: &str,
+    owner: &'a crate::workspace::WorkspaceOwner,
+    request: &rdm_core::ops::status_write::StatusWriteRequest<'_>,
+) -> Result<rdm_core::ops::status_write::PreparedStatusWrite<'a>> {
+    use rdm_core::ops::status_write::StatusWriteError;
+    let env = owner.status_env();
+    rdm_core::ops::status_write::prepare_status_write(store, project, request, &env).map_err(
+        |err| match err {
+            StatusWriteError::Core(err) => anyhow::Error::new(err),
+            StatusWriteError::Refused(message) => anyhow::anyhow!("{message}"),
+        },
+    )
 }
 
-/// See the `git`-enabled builder above: without `git` there is no worktree to
-/// resolve, so precondition (c) is never applicable.
-#[cfg(not(feature = "git"))]
-#[must_use]
-pub fn build_gate_probe(_enabled: bool, _root: &Path) -> Option<GateProbe> {
-    None
-}
-
-/// Assembles the [`ReviewedGate`](rdm_core::ops::ReviewedGate) one `phase
-/// update` / `task update` invocation is evaluated against.
-///
-/// Shared by both arms so the two can never drift in *when* the gate enforces,
-/// which probe it reads through, or how an operator override is attached.
-///
-/// An operator override is attached even when `enabled` is `false`, so core
-/// can *refuse* it rather than silently drop it: an override honored as a
-/// no-op would discard the reason and actor the operator supplied, and the
-/// override exists precisely so that a bypass is an audited act. See
-/// [`Error::GateOverrideGateDisabled`](rdm_core::error::Error::GateOverrideGateDisabled).
-pub fn build_reviewed_gate<'a>(
-    enabled: bool,
-    probe: Option<&'a GateProbe>,
-    reason: Option<&'a str>,
-    actor: Option<&'a str>,
-) -> rdm_core::ops::ReviewedGate<'a> {
-    let gate = if enabled {
-        rdm_core::ops::ReviewedGate::enforcing(
-            probe.map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
-        )
-    } else {
-        rdm_core::ops::ReviewedGate::disabled()
-    };
-    match (reason, actor) {
-        (Some(r), Some(a)) => gate.with_override(r, a),
-        _ => gate,
+/// The source binding `args` asks for.
+pub(crate) fn source_binding(
+    args: &crate::cli::ReviewSourceArgs,
+) -> rdm_core::ops::status_write::SourceBinding {
+    rdm_core::ops::status_write::SourceBinding {
+        path: args.source.clone(),
+        base: args.base.clone(),
+        expected_head: args.expected_head.clone(),
+        expected_branch: args.expected_branch.clone(),
+        no_code: args.no_code,
     }
 }
 
@@ -524,75 +492,6 @@ pub fn resolve_source_args(
     Ok((probe.with_source(item.clone(), request), identity))
 }
 
-/// Resolves and validates a `--start-commit <sha>` value for `phase update`/
-/// `task update`, before it is threaded into the write-once `started_head`
-/// apply in `rdm-core`.
-///
-/// Format is checked first, reusing the same shape check already applied to
-/// stored change identities
-/// ([`rdm_core::model::ReviewTarget::validate_change_identity`]) rather than
-/// writing a second regex — `sha` must be a full 40-lowercase-hex-character
-/// commit SHA. Existence is then checked against a repository: `source_path`
-/// when an explicit `--source <path>` was also given on the same update
-/// (matching how other explicit-source flags override auto-resolution in
-/// `phase update`/`task update`), otherwise the item's registered roadmap/
-/// task worktree — the same "which worktree serves this item" composition
-/// (`discover_distinct_project_repo` → `registered_worktree_for`)
-/// `rdm-cli/src/commands/verify.rs`'s `item_worktree` uses for `rdm verify
-/// run --item`. This checks only that the object exists and is a commit
-/// (`git cat-file -e <sha>^{commit}`), not that it is reachable from any
-/// particular branch — ancestry is `review source`'s concern at read time,
-/// not this write's.
-///
-/// Unlike the old automatic `started_head` resolution this replaces, there is
-/// no best-effort path: `--start-commit` is an explicit instruction, so a
-/// resolution failure is always a hard error naming the rejected value (and,
-/// for the existence check, the repository path it was checked against)
-/// rather than a silent skip.
-///
-/// # Errors
-///
-/// Returns an error naming `sha` when it is not a full 40-lowercase-hex-character
-/// commit SHA, when no worktree is registered for `item` and no explicit
-/// `--source` was given, or when `sha` does not resolve to a commit in the
-/// resolved repository.
-#[cfg(feature = "git")]
-pub fn resolve_start_commit(
-    root: &Path,
-    item: &rdm_git::worktree::ItemRef,
-    sha: &str,
-    source_path: Option<&str>,
-) -> Result<String> {
-    rdm_core::model::ReviewTarget::validate_change_identity(sha, None)
-        .map_err(|e| anyhow::anyhow!("invalid --start-commit '{sha}': {e}"))?;
-    let repo_path: std::path::PathBuf = match source_path {
-        Some(path) => std::path::PathBuf::from(path),
-        None => {
-            let cwd = std::env::current_dir()?;
-            let repo = rdm_git::worktree::discover_distinct_project_repo(&cwd, root)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-            crate::worktree_item::registered_worktree_for(&repo, item)
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-                .map(|w| w.path)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "cannot validate --start-commit '{sha}': no rdm worktree is registered \
-                         for this item — create one with `rdm worktree add`, or pass --source to \
-                         validate against an explicit checkout"
-                    )
-                })?
-        }
-    };
-    let exists = rdm_git::commit_exists_at(&repo_path, sha).map_err(|e| anyhow::anyhow!("{e}"))?;
-    if !exists {
-        anyhow::bail!(
-            "--start-commit '{sha}' does not resolve to a commit in '{}'",
-            repo_path.display()
-        );
-    }
-    Ok(sha.to_string())
-}
-
 /// Resolves and validates a `--applied-commit <sha>` value for `review
 /// update --comment <n>`, before it is threaded into
 /// [`rdm_core::ops::reviews::UpdateComment`].
@@ -719,14 +618,15 @@ pub fn resolve_applied_commit(
 /// instead of the registry lookup" — proven only by a fixture that cannot
 /// tell it apart from the registry lookup it's supposed to override.
 ///
-/// `resolve_start_commit` itself has no such constraint: when `source_path`
-/// is `Some`, it never touches the registry (`root`/`item` go unused on that
-/// branch), so it can be exercised directly, as a plain function call,
+/// [`rdm_core::ops::status_write::validate_start_commit`] itself has no
+/// such constraint: when `source_path` is `Some`, it never touches the
+/// registry (`item` goes unused on that branch), so it can be exercised
+/// directly, as a plain function call over the CLI's environment,
 /// against two independent repositories that share no objects at all —
 /// something no `phase update`/`task update` invocation can construct.
 #[cfg(all(test, feature = "git"))]
 mod resolve_start_commit_explicit_source_tests {
-    use super::*;
+    use std::path::Path;
     use std::process::Command;
     use tempfile::TempDir;
 
@@ -787,12 +687,27 @@ mod resolve_start_commit_explicit_source_tests {
         (a, sha_a, b, sha_b)
     }
 
-    /// `root`/`item` are irrelevant on the `source_path.is_some()` branch;
-    /// any dummy value proves the point, since the branch never reads them.
-    fn dummy_item() -> rdm_git::worktree::ItemRef {
-        rdm_git::worktree::ItemRef::Task {
+    /// `item` is irrelevant on the `source_path.is_some()` branch; any dummy
+    /// value proves the point, since the branch never reads it.
+    fn dummy_item() -> rdm_core::item_ref::ItemRef {
+        rdm_core::item_ref::ItemRef::Task {
             slug: "unused".to_string(),
         }
+    }
+
+    /// `--start-commit` validated over the CLI's environment with no
+    /// workspace discovered, so only `--source` can supply the checkout.
+    fn resolve_start_commit(
+        sha: &str,
+        source_path: Option<&str>,
+    ) -> std::result::Result<String, rdm_core::ops::status_write::StatusWriteError> {
+        let workspace = crate::workspace::WorkspaceOwner::default();
+        rdm_core::ops::status_write::validate_start_commit(
+            &dummy_item(),
+            source_path,
+            &workspace.status_env(),
+            sha,
+        )
     }
 
     #[test]
@@ -803,24 +718,12 @@ mod resolve_start_commit_explicit_source_tests {
         // at `repo_a` — proving resolution used that path's repo, not some
         // other source (a registry that was never consulted, or a shared
         // object database, since none exists here).
-        let resolved = resolve_start_commit(
-            Path::new("/nonexistent-root"),
-            &dummy_item(),
-            &sha_a,
-            Some(repo_a.path().to_str().unwrap()),
-        )
-        .unwrap();
+        let resolved = resolve_start_commit(&sha_a, Some(repo_a.path().to_str().unwrap())).unwrap();
         assert_eq!(resolved, sha_a);
 
         // The reciprocal: a SHA that exists only in `repo_b` does NOT exist
         // in `repo_a`, so the same call with that SHA fails.
-        let err = resolve_start_commit(
-            Path::new("/nonexistent-root"),
-            &dummy_item(),
-            &sha_b,
-            Some(repo_a.path().to_str().unwrap()),
-        )
-        .unwrap_err();
+        let err = resolve_start_commit(&sha_b, Some(repo_a.path().to_str().unwrap())).unwrap_err();
         assert!(
             err.to_string().contains(&sha_b),
             "error must name the rejected SHA: {err}"
@@ -835,13 +738,7 @@ mod resolve_start_commit_explicit_source_tests {
         // (an entirely different, unrelated repository) must fail, and the
         // error must name the `--source` path that was actually checked —
         // `repo_b`, not `repo_a` and not some registered worktree.
-        let err = resolve_start_commit(
-            Path::new("/nonexistent-root"),
-            &dummy_item(),
-            &sha_a,
-            Some(repo_b.path().to_str().unwrap()),
-        )
-        .unwrap_err();
+        let err = resolve_start_commit(&sha_a, Some(repo_b.path().to_str().unwrap())).unwrap_err();
         let msg = err.to_string();
         assert!(
             msg.contains(&sha_a) && msg.contains(repo_b.path().to_str().unwrap()),

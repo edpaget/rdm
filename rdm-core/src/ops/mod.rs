@@ -40,6 +40,9 @@ pub mod reviews;
 pub mod roadmap;
 /// Run-record operations: record, unit start/end, close, list.
 pub mod runs;
+/// What `phase update`/`task update` read from the invoking environment
+/// before a status write.
+pub mod status_write;
 /// Tag inventory: tags in use across a project's roadmaps and tasks, with
 /// counts.
 pub mod tag;

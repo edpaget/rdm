@@ -15,7 +15,7 @@
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json;
-use rdm_core::model::{Priority, TaskStatusFilter};
+use rdm_core::model::{Priority, TaskStatus, TaskStatusFilter};
 use rdm_core::ops::task::{CreateTask, TaskFilter};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{project, string, strings};
@@ -246,6 +246,40 @@ fn operations() -> Vec<OperationSpec> {
             mutates: true,
             hints: rdm_extkit::hints(&["task_slug"], Some("body")),
         },
+        OperationSpec {
+            name: "task.update".to_string(),
+            summary: "Update a task: status (gated at reviewed), fields, body, reason, stamps"
+                .to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "slug"],
+                "additionalProperties": false,
+                "properties": {
+                    "project": project(),
+                    "slug": { "type": "string", "minLength": 1 },
+                    "title": string(),
+                    "status": { "enum": STATUSES },
+                    "priority": { "enum": PRIORITIES },
+                    "tags": strings(),
+                    "add_tag": strings(),
+                    "remove_tag": strings(),
+                    "body": string(),
+                    "clear_body": { "type": "boolean" },
+                    "commit": string(),
+                    "reason": string(),
+                    "clear_reason": { "type": "boolean" },
+                    "start_commit": string(),
+                    "source": string(),
+                    "base": string(),
+                    "expected_head": string(),
+                    "expected_branch": string(),
+                    "no_code": { "type": "boolean" }
+                }
+            }),
+            output: json!({ "type": "object", "required": ["task", "warnings"] }),
+            mutates: true,
+            hints: hints(true, false),
+        },
     ]
 }
 
@@ -280,6 +314,35 @@ struct HistoryInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct UpdateInput {
+    project: String,
+    slug: String,
+    title: Option<String>,
+    status: Option<String>,
+    priority: Option<String>,
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    add_tag: Vec<String>,
+    #[serde(default)]
+    remove_tag: Vec<String>,
+    body: Option<String>,
+    #[serde(default)]
+    clear_body: bool,
+    commit: Option<String>,
+    reason: Option<String>,
+    #[serde(default)]
+    clear_reason: bool,
+    start_commit: Option<String>,
+    source: Option<String>,
+    base: Option<String>,
+    expected_head: Option<String>,
+    expected_branch: Option<String>,
+    #[serde(default)]
+    no_code: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MergeInput {
     project: String,
     survivor: String,
@@ -305,6 +368,129 @@ struct CreateInput {
     priority: Option<String>,
     tags: Option<Vec<String>>,
     body: Option<String>,
+}
+
+/// `task.update`: what `rdm task update` writes, with the stamp, source
+/// binding, start commit and gate read from the workspace and the
+/// `gate.override` context entry.
+fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
+    use rdm_core::ops::status_write::{SourceBinding, StatusWriteError, StatusWriteRequest};
+    use rdm_core::ops::{BodyUpdate, ReasonUpdate, TagsUpdate, TitleUpdate};
+    use rdm_extkit::status;
+
+    let UpdateInput {
+        project,
+        slug,
+        title,
+        status: status_raw,
+        priority,
+        tags,
+        add_tag,
+        remove_tag,
+        body,
+        clear_body,
+        commit,
+        reason,
+        clear_reason,
+        start_commit,
+        source,
+        base,
+        expected_head,
+        expected_branch,
+        no_code,
+    } = KIT.input(raw)?;
+    if tags.is_some() && (!add_tag.is_empty() || !remove_tag.is_empty()) {
+        return Err(KIT.invalid_input(
+            "tags replaces the whole list; it cannot be combined with add_tag or remove_tag",
+        ));
+    }
+    let status_value = KIT.parse::<TaskStatus>(status_raw)?;
+    let override_gate = status::gate_override(
+        KIT,
+        store.host_ref(),
+        status_value == Some(TaskStatus::Reviewed),
+    )?;
+    let title = TitleUpdate::from_args(title);
+    let body = BodyUpdate::from_args(body, clear_body).map_err(|e| KIT.core(e))?;
+    let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag).map_err(|e| KIT.core(e))?;
+    let reason_update = ReasonUpdate::from_args(reason, clear_reason).map_err(|e| KIT.core(e))?;
+    let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
+    let priority = KIT.parse::<Priority>(priority)?;
+    let default_branch = status::default_branch(KIT, store, &project)?;
+    let ports = status::StatusPorts::new(store.host_ref());
+    let env = ports.env();
+    let prepared = rdm_core::ops::status_write::prepare_status_write(
+        store,
+        &project,
+        &StatusWriteRequest {
+            item: ItemRef::Task { slug: slug.clone() },
+            status_given: status_value.is_some(),
+            needs_review: status_value == Some(TaskStatus::NeedsReview),
+            source: SourceBinding {
+                path: source,
+                base,
+                expected_head,
+                expected_branch,
+                no_code,
+            },
+            start_commit: start_commit.as_deref(),
+            default_branch: &default_branch,
+        },
+        &env,
+    )
+    .map_err(|err| match err {
+        StatusWriteError::Core(err) => KIT.core(err),
+        StatusWriteError::Refused(message) => KIT.invalid_input(message),
+    })?;
+    let gate_enabled = status::gate_enabled(KIT, store, &project)?;
+    let item = ItemRef::Task { slug: slug.clone() };
+    // The probe reads the workspace through the host the write needs too,
+    // so the gate's one observation is taken now, before the write.
+    let observed = (gate_enabled && status_value == Some(TaskStatus::Reviewed))
+        .then(|| {
+            prepared
+                .gate_probe
+                .as_ref()
+                .map(|probe| rdm_core::ops::status_write::ObservedProbe::observe(probe, &item))
+        })
+        .flatten();
+    let review_sha = prepared.review_sha;
+    let review_branch = prepared.review_branch;
+    let started_head = prepared.started_head;
+    let warnings: Vec<String> = prepared.warning.into_iter().collect();
+    drop(env);
+    let gate = rdm_core::ops::ReviewedGate::for_update(
+        gate_enabled,
+        observed
+            .as_ref()
+            .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
+        override_gate.as_ref().map(|(r, _)| r.as_str()),
+        override_gate.as_ref().map(|(_, a)| a.as_str()),
+    );
+    let mut doc = rdm_core::ops::task::update_task_gated(
+        store,
+        &project,
+        &slug,
+        status_value,
+        priority,
+        tags,
+        body,
+        commit,
+        review_sha,
+        review_branch,
+        started_head,
+        title,
+        &gate,
+    )
+    .map_err(|e| KIT.core(e))?;
+    if has_reason {
+        doc = rdm_core::ops::task::set_task_close_reason(store, &project, &slug, reason_update)
+            .map_err(|e| KIT.core(e))?;
+    }
+    Ok(json!({
+        "task": KIT.output(json::task_to_json(&slug, &doc, None))?,
+        "warnings": warnings,
+    }))
 }
 
 impl Extension for TasksExtension {
@@ -412,6 +598,7 @@ impl Extension for TasksExtension {
                 .map_err(|e| KIT.core(e))?;
                 KIT.output(json::task_to_json(&slug, &doc, None))
             }
+            "task.update" => update(raw, &mut store),
             "task.merge" => {
                 let MergeInput {
                     project,
@@ -496,6 +683,7 @@ mod tests {
             "task.create",
             "task.merge",
             "task.promote",
+            "task.update",
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("tasks"));
         }

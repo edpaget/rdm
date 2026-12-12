@@ -2,6 +2,7 @@
 //! `next` and `tree`.
 
 use crate::fixture::meta;
+use crate::harness::Opts;
 
 read_rows! {
     roadmap_show: ["roadmap", "show", "second-roadmap", "--project", "fbm"]
@@ -147,4 +148,249 @@ write_rows! {
     phase_remove(staged): [
         "phase", "remove", "6", "--roadmap", "second-roadmap", "--project", "fbm"
     ] => "phase.remove" { "project": "fbm", "roadmap": "second-roadmap", "stem": "6" },
+}
+
+write_rows! {
+    phase_update_status(staged): [
+        "phase", "update", "6", "--status", "in-progress", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "status": "in-progress"
+    },
+    phase_update_title_tags(staged): [
+        "phase", "update", "6", "--title", "Zeta, renamed", "--tags", "core,new", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "title": "Zeta, renamed",
+        "tags": ["core", "new"]
+    },
+    phase_update_estimate(staged): [
+        "phase", "update", "6", "--difficulty", "hard", "--model", "large", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "difficulty": "hard",
+        "model": "large"
+    },
+    phase_update_clear_difficulty_model(staged): [
+        "phase", "update", "2", "--clear-difficulty", "--clear-model", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "2", "clear_difficulty": true,
+        "clear_model": true
+    },
+    phase_update_blocked_reason(staged): [
+        "phase", "update", "6", "--status", "blocked", "--reason", "waiting", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "status": "blocked",
+        "reason": "waiting"
+    },
+    phase_update_clear_reason(staged): [
+        "phase", "update", "4", "--clear-reason", "--no-edit", "--roadmap", "second-roadmap",
+        "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "4", "clear_reason": true
+    },
+    phase_update_commit(staged): [
+        "phase", "update", "6", "--status", "done", "--commit", "abc1234", "--no-edit",
+        "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.update" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "status": "done",
+        "commit": "abc1234"
+    },
+}
+
+/// `--expected-estimate-snapshot`: estimate an unestimated phase only when
+/// it still reads as the snapshot taken.
+#[test]
+fn phase_update_conditional_estimate() {
+    let snapshot = |repo: &crate::harness::Repo| -> String {
+        let shown: serde_json::Value = serde_json::from_str(&repo.cli_json(
+            &crate::harness::args(&[
+                "phase",
+                "show",
+                "3",
+                "--roadmap",
+                "sample-roadmap",
+                "--project",
+                "fbm",
+            ]),
+            &Opts::default(),
+        ))
+        .unwrap();
+        shown["estimate_snapshot"].as_str().unwrap().to_string()
+    };
+    let (a, b) = (crate::harness::fresh(), crate::harness::fresh());
+    let (sa, sb) = (snapshot(&a), snapshot(&b));
+    assert_eq!(sa, sb);
+    crate::harness::write_parity_in(
+        &a,
+        &b,
+        &[
+            "phase",
+            "update",
+            "3",
+            "--expected-estimate-snapshot",
+            &sa,
+            "--difficulty",
+            "easy",
+            "--no-edit",
+            "--roadmap",
+            "sample-roadmap",
+            "--project",
+            "fbm",
+        ],
+        "phase.update",
+        serde_json::json!({
+            "project": "fbm", "roadmap": "sample-roadmap", "stem": "3",
+            "expected_estimate_snapshot": sb, "difficulty": "easy"
+        }),
+        crate::harness::Compare::staged(),
+        &Opts::default(),
+    );
+}
+
+/// The roadmap worktree, with one commit past `main`.
+fn worktree_with_commit(repo: &crate::harness::Repo) {
+    repo.commit_in(
+        &repo.worktree("roadmap-second-roadmap"),
+        "beta.txt",
+        "beta\n",
+    );
+}
+
+const ROADMAP_WT: &str = "code__worktrees/roadmap-second-roadmap";
+
+fn phase_args(extra: &[&str]) -> Vec<String> {
+    let mut args = crate::harness::args(&["phase", "update", "2"]);
+    args.extend(crate::harness::args(extra));
+    args.extend(crate::harness::args(&[
+        "--no-edit",
+        "--roadmap",
+        "second-roadmap",
+        "--project",
+        "fbm",
+    ]));
+    args
+}
+
+fn phase_input(extra: serde_json::Value) -> serde_json::Value {
+    let mut input = serde_json::json!({
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "2"
+    });
+    for (k, v) in extra.as_object().unwrap() {
+        input[k] = v.clone();
+    }
+    input
+}
+
+#[test]
+fn phase_update_needs_review_stamps() {
+    crate::harness::status_row(
+        worktree_with_commit,
+        ROADMAP_WT,
+        &[],
+        &[],
+        |_| phase_args(&["--status", "needs-review"]),
+        "phase.update",
+        |_| phase_input(serde_json::json!({ "status": "needs-review" })),
+    );
+}
+
+#[test]
+fn phase_update_needs_review_on_default_branch_warns() {
+    crate::harness::status_row(
+        |_| {},
+        ROADMAP_WT,
+        &[],
+        &[],
+        |_| phase_args(&["--status", "needs-review"]),
+        "phase.update",
+        |_| phase_input(serde_json::json!({ "status": "needs-review" })),
+    );
+}
+
+#[test]
+fn phase_update_reviewed_gated() {
+    crate::harness::status_refusal(
+        worktree_with_commit,
+        ROADMAP_WT,
+        &[("RDM_GATES_REVIEWED", "true")],
+        |_| phase_args(&["--status", "reviewed"]),
+        "phase.update",
+        |_| phase_input(serde_json::json!({ "status": "reviewed" })),
+    );
+}
+
+#[test]
+fn phase_update_reviewed_override() {
+    crate::harness::status_row(
+        worktree_with_commit,
+        ROADMAP_WT,
+        &[("RDM_GATES_REVIEWED", "true")],
+        &[("gate.override", "reviewed by hand")],
+        |_| {
+            phase_args(&[
+                "--status",
+                "reviewed",
+                "--override-gate",
+                "reviewed by hand",
+            ])
+        },
+        "phase.update",
+        |_| phase_input(serde_json::json!({ "status": "reviewed" })),
+    );
+}
+
+#[test]
+fn phase_update_source_binding() {
+    let wt = |repo: &crate::harness::Repo| {
+        repo.worktree("roadmap-second-roadmap")
+            .display()
+            .to_string()
+    };
+    crate::harness::status_row(
+        worktree_with_commit,
+        ROADMAP_WT,
+        &[],
+        &[],
+        |a| {
+            phase_args(&[
+                "--status",
+                "needs-review",
+                "--source",
+                &wt(a),
+                "--base",
+                "main",
+            ])
+        },
+        "phase.update",
+        |b| {
+            phase_input(serde_json::json!({
+                "status": "needs-review", "source": wt(b), "base": "main"
+            }))
+        },
+    );
+}
+
+#[test]
+fn phase_update_start_commit() {
+    let main = |repo: &crate::harness::Repo| {
+        repo.git(&repo.code(), &["rev-parse", "main"])
+            .trim()
+            .to_string()
+    };
+    crate::harness::status_row(
+        |_| {},
+        "code",
+        &[],
+        &[],
+        |a| phase_args(&["--status", "in-progress", "--start-commit", &main(a)]),
+        "phase.update",
+        |b| {
+            phase_input(serde_json::json!({
+                "status": "in-progress", "start_commit": main(b)
+            }))
+        },
+    );
 }

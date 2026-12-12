@@ -195,11 +195,8 @@ pub fn run(
             let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag)?;
             let reason_update = ReasonUpdate::from_args(reason, clear_reason)?;
             let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
-            let explicit_source = source.source.is_some()
-                || source.base.is_some()
-                || source.expected_head.is_some()
-                || source.expected_branch.is_some()
-                || source.no_code;
+            let binding = commands::source_binding(&source);
+            let explicit_source = binding.is_explicit();
             if explicit_source && status.is_none() {
                 anyhow::bail!("source binding requires an explicit --status");
             }
@@ -207,8 +204,10 @@ pub fn run(
             if explicit_source {
                 anyhow::bail!("explicit source binding requires git support");
             }
-            // This project's `default_branch`, shared by the `--source`
-            // binding and the needs-review warning below.
+            #[cfg(not(feature = "git"))]
+            if start_commit.is_some() {
+                anyhow::bail!("--start-commit requires git support");
+            }
             #[cfg(feature = "git")]
             let default_branch = rdm_core::config::resolve_default_branch(
                 Some(&project),
@@ -218,116 +217,26 @@ pub fn run(
             )
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .value;
-            // That resolution is this function's only reader of the global
-            // config, so a build without git has no use for it.
             #[cfg(not(feature = "git"))]
-            let _ = global_config;
-            #[cfg(feature = "git")]
-            let source_binding = if explicit_source {
-                Some(commands::resolve_source_args(
-                    store,
-                    &project,
-                    &source,
-                    &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
-                    &default_branch,
-                    Some(root),
-                    // A status write always refuses a moved head.
-                    false,
-                )?)
-            } else {
-                None
-            };
-            // Stamp the source-repo HEAD SHA when entering needs-review, so the
-            // review can later be scoped to the branch/worktree that produced
-            // it. No commit yet (unstamped) → fail open downstream.
-            #[cfg(feature = "git")]
-            let review_sha = if status == Some(rdm_core::model::TaskStatus::NeedsReview) {
-                rdm_git::head_commit_info_at(&std::env::current_dir()?)
-                    .ok()
-                    .flatten()
-                    .map(|c| c.sha)
-            } else {
-                None
-            };
-            #[cfg(not(feature = "git"))]
-            let review_sha = None;
-            // Also stamp the firing checkout's branch so `review pending` can
-            // scope by identity rather than by SHA reachability alone.
-            #[cfg(feature = "git")]
-            let review_branch = if status == Some(rdm_core::model::TaskStatus::NeedsReview) {
-                rdm_git::current_branch_at(&std::env::current_dir()?)
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-            #[cfg(not(feature = "git"))]
-            let review_branch = None;
-            #[cfg(feature = "git")]
-            let review_sha = source_binding
-                .as_ref()
-                .filter(|_| {
-                    review_sha.is_some()
-                        || status.map(|s| s.to_string()) == Some("needs-review".into())
-                })
-                .map(|(_, source)| source.head.clone())
-                .or(review_sha);
-            #[cfg(feature = "git")]
-            let review_branch = source_binding
-                .as_ref()
-                .filter(|_| review_sha.is_some())
-                .map(|(_, source)| source.branch.clone())
-                .or(review_branch);
-
-            // `--start-commit` is an explicit, write-once record of this
-            // task's starting HEAD, independent of `--status`: it is
-            // validated (format, then existence in the item's worktree or an
-            // explicit `--source`) here, and applied unconditionally in
-            // `apply_task_update` — refusing rather than silently skipping if
-            // the task already has a recorded value.
-            #[cfg(feature = "git")]
-            let started_head = match start_commit.as_deref() {
-                Some(sha) => {
-                    let item = rdm_git::worktree::ItemRef::Task { slug: slug.clone() };
-                    Some(commands::resolve_start_commit(
-                        root,
-                        &item,
-                        sha,
-                        source.source.as_deref(),
-                    )?)
-                }
-                None => None,
-            };
-            #[cfg(not(feature = "git"))]
-            let started_head: Option<String> = {
-                if start_commit.is_some() {
-                    anyhow::bail!("--start-commit requires git support");
-                }
-                None
-            };
-
-            // Data-integrity guard: warn (non-blocking) when a task reaches
-            // needs-review with no committed diff beyond the default branch.
-            // Tasks have no sibling phases, so they always use this baseline.
-            #[cfg(feature = "git")]
-            let needs_review_warning: Option<String> = review_sha.as_deref().and_then(|sha| {
-                let default_branch = default_branch.as_str();
-                if review_branch.as_deref() == Some(default_branch) {
-                    return None;
-                }
-                let cwd = std::env::current_dir().ok()?;
-                match rdm_git::is_ancestor_of_branch_at(&cwd, default_branch, sha) {
-                    Ok(true) => Some(format!(
-                        "warning: task '{slug}' is now needs-review, but HEAD has no commits beyond '{default_branch}' — there may be nothing to review. Confirm this task's work was committed before finalizing."
-                    )),
-                    _ => None,
-                }
-            });
-            #[cfg(not(feature = "git"))]
-            let needs_review_warning: Option<String> = None;
-            // Build the `reviewed` transition gate ABOVE the mutation, and
-            // after the needs-review warning is computed, so a refusal cannot
-            // change whether that warning exists.
+            let (default_branch, _) = (String::new(), global_config);
+            let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
+            let prepared = commands::prepare_status_write(
+                store,
+                &project,
+                &workspace,
+                &rdm_core::ops::status_write::StatusWriteRequest {
+                    item: rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+                    status_given: status.is_some(),
+                    needs_review: status == Some(rdm_core::model::TaskStatus::NeedsReview),
+                    source: binding,
+                    start_commit: start_commit.as_deref(),
+                    default_branch: &default_branch,
+                },
+            )?;
+            let review_sha = prepared.review_sha;
+            let review_branch = prepared.review_branch;
+            let started_head = prepared.started_head;
+            let needs_review_warning = prepared.warning;
             let gate_enabled =
                 rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
                     std::env::var(k).ok()
@@ -338,18 +247,12 @@ pub fn run(
             } else {
                 None
             };
-            // `build_gate_probe` holds the one git/non-git split, so this arm
-            // needs no second code path. It degrades to `None` — precondition
-            // (c) skipped, (a) and (b) still enforced — whenever rdm cannot
-            // resolve a worktree.
-            let gate_probe: Option<commands::GateProbe> =
-                commands::build_gate_probe(gate_enabled, root);
-            #[cfg(feature = "git")]
-            let gate_probe = source_binding.map(|(probe, _)| probe).or(gate_probe);
-
-            let gate = commands::build_reviewed_gate(
+            let gate = rdm_core::ops::ReviewedGate::for_update(
                 gate_enabled,
-                gate_probe.as_ref(),
+                prepared
+                    .gate_probe
+                    .as_ref()
+                    .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
             );
