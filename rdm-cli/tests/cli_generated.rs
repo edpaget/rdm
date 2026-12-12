@@ -520,6 +520,65 @@ fn a_group_named_like_a_derived_command_is_not_generated() {
     );
     assert_eq!(refusal["reason"]["op"], "task.list", "{refusal}");
     assert_eq!(refusal["reason"]["owner"], "tasks", "{refusal}");
+
+    // `rdm ext doctor` names each operation that is not a command, and why.
+    let out = output(&fx, &["ext", "doctor", "--format", "json"]);
+    assert_eq!(out.status.code(), Some(1), "aaa failed");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let skipped = |name: &str, op: &str| -> String {
+        let entry = doctor_entry(&report, name);
+        assert_eq!(entry["ok"], true, "{entry}");
+        entry["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|skip| skip["op"] == op)
+            .unwrap_or_else(|| panic!("{op} not skipped: {entry}"))["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    for (name, op, why) in [
+        ("task", "task.echo", "rdm task"),
+        ("op", "op.echo", "`op` is a reserved command name"),
+        ("acme", "acme.help", "`help` is a reserved command name"),
+    ] {
+        let message = skipped(name, op);
+        assert!(message.contains(why), "{message}");
+        assert!(
+            message.contains(&format!("rdm op call {op} --input")),
+            "{message}"
+        );
+    }
+    let acme = doctor_entry(&report, "acme");
+    assert!(
+        acme["commands"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({ "op": "acme.echo", "command": "acme echo" })),
+        "{acme}"
+    );
+    let aaa = doctor_entry(&report, "aaa");
+    assert_eq!(aaa["ok"], false, "{aaa}");
+    assert_eq!(aaa["refusal"]["reason"], "operation-conflict", "{aaa}");
+    assert_eq!(aaa["refusal"]["op"], "task.list", "{aaa}");
+
+    let out = output(&fx, &["ext", "doctor"]);
+    let human = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        human.contains("  acme.help is not a command: its verb `help` is a reserved command name"),
+        "{human}"
+    );
+}
+
+/// `rdm ext doctor --format json`'s entry for extension `name`.
+fn doctor_entry<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["extensions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == name)
+        .unwrap_or_else(|| panic!("no {name} in {report}"))
 }
 
 #[test]

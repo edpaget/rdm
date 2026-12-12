@@ -13,8 +13,11 @@ use rdm_core::config::GlobalConfig;
 use rdm_host::semver::VersionReq;
 use serde_json::{Value, json};
 
-use crate::extensions::{describe_unmet, doctor_host, is_builtin, trust_hint};
-use crate::{ExtCommand, OutputFormat, paths};
+use clap::CommandFactory;
+
+use crate::extensions::{builtin_names, describe_unmet, doctor_host, is_builtin, trust_hint};
+use crate::generated::Surface;
+use crate::{Cli, ExtCommand, OutputFormat, paths};
 
 /// The reminder printed when an executable is trusted.
 const AUTHORITY: &str = "An executable extension runs with your authority: as you, with your \
@@ -182,6 +185,7 @@ fn untrust(name: &str, format: OutputFormat) -> Result<()> {
 /// the plan repo requires. Fails when anything did.
 fn doctor(root: Option<&Path>, global: &GlobalConfig, format: OutputFormat) -> Result<()> {
     let host = doctor_host(global);
+    let surface = Surface::new(&host, &Cli::command(), &builtin_names());
     let mut problems = 0;
 
     let mut extensions = Vec::new();
@@ -203,11 +207,25 @@ fn doctor(root: Option<&Path>, global: &GlobalConfig, format: OutputFormat) -> R
                     operations.join(", "),
                     path.display()
                 ));
+                // What each operation is on the command line. A skip is no
+                // problem: the operation stays callable by name.
+                let commands: Vec<Value> = surface
+                    .commands()
+                    .filter(|(op, _)| op.extension == name)
+                    .map(|(op, command)| json!({ "op": op.spec.name, "command": command }))
+                    .collect();
+                let mut skipped = Vec::new();
+                for skip in surface.skipped.iter().filter(|skip| skip.extension == name) {
+                    lines.push(format!("  {skip}"));
+                    skipped.push(json!({ "op": skip.op, "message": skip.to_string() }));
+                }
                 extensions.push(json!({
                     "name": name,
                     "path": path.display().to_string(),
                     "ok": true,
                     "manifest": manifest,
+                    "commands": commands,
+                    "skipped": skipped,
                 }));
             }
             (refusal, _) => {

@@ -125,8 +125,6 @@ struct Group {
 }
 
 /// An operation of a trusted extension that is not a command.
-// Reported by `rdm ext doctor` in the next commit.
-#[allow(dead_code)]
 pub(crate) struct Skipped {
     /// The operation.
     pub(crate) op: String,
@@ -179,8 +177,6 @@ impl fmt::Display for Skipped {
 
 /// The generated commands of a host's trusted extensions, and the
 /// operations that could not be generated.
-// `skipped` is reported by `rdm ext doctor` in the next commit.
-#[allow(dead_code)]
 pub(crate) struct Surface {
     groups: Vec<Group>,
     /// The operations of non-built-in extensions that are not commands,
@@ -267,6 +263,16 @@ impl Surface {
             group.ops.sort_by(|a, b| a.shape.verb.cmp(&b.shape.verb));
         }
         Surface { groups, skipped }
+    }
+
+    /// Every generated command, as `(operation, "<group> <verb>")`.
+    pub(crate) fn commands(&self) -> impl Iterator<Item = (&GeneratedOp, String)> {
+        self.groups.iter().flat_map(|group| {
+            group
+                .ops
+                .iter()
+                .map(|op| (op, format!("{} {}", op.shape.group, op.shape.verb)))
+        })
     }
 
     /// `derived` with one subcommand per generated group, and one per verb
