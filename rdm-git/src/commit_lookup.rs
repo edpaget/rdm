@@ -10,17 +10,21 @@
 
 use std::path::PathBuf;
 
-use rdm_core::error::Result;
-use rdm_core::model::CommitRepo;
-use rdm_core::source::SourceRepo;
+use rdm_kernel::error::Result;
+use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::link::Link;
+use rdm_kernel::source::SourceRepo;
 
 use crate::GitSourceRepo;
 
 /// One repository [`resolve_commit_in_candidates`] may look in.
+///
+/// `R` is the caller's name for each repository's role (rdm-core's
+/// `CommitRepo` in rdm's callers).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommitCandidate {
-    /// Which of the two repositories this is.
-    pub repo: CommitRepo,
+pub struct CommitCandidate<R> {
+    /// Which of the repositories this is.
+    pub repo: R,
     /// Where it is, or why it could not be located at all (the caller's own
     /// discovery failure text).
     pub location: std::result::Result<PathBuf, String>,
@@ -40,20 +44,23 @@ pub enum CandidateMiss {
 }
 
 /// What [`resolve_commit_in_candidates`] found.
+///
+/// `R` is the caller's name for each repository's role, as in
+/// [`CommitCandidate`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommitLookup {
+pub enum CommitLookup<R> {
     /// The revision resolved: the full SHA, and the repository it resolved
     /// in.
     Found {
         /// The resolved full commit SHA.
         sha: String,
         /// The repository it resolved in.
-        repo: CommitRepo,
+        repo: R,
     },
     /// The revision resolved nowhere it was looked for.
     NotFound {
         /// What happened at each repository that was looked in, in order.
-        misses: Vec<(CommitRepo, CandidateMiss)>,
+        misses: Vec<(R, CandidateMiss)>,
         /// `true` when `rev` is not commit-shaped (a name such as `HEAD` or
         /// a branch), so only the first candidate was looked in.
         primary_only: bool,
@@ -63,13 +70,14 @@ pub enum CommitLookup {
 /// Whether `rev` is commit-shaped — a hex SHA or a SHA prefix of at least
 /// seven characters — rather than a name such as `HEAD`, a branch, or a tag.
 ///
-/// The grammar is the commit link's ([`rdm_core::link::parse`]), so it lives
-/// in one place.
+/// The grammar is the commit link's ([`rdm_kernel::link::parse_in`]), so it
+/// lives in one place. The `src@` form is parsed before any kind lookup, so
+/// an empty registry answers exactly as rdm's own registry would.
 #[must_use]
 pub fn is_commit_shaped(rev: &str) -> bool {
     matches!(
-        rdm_core::link::parse(&format!("rdm:src@{rev}")),
-        Ok(rdm_core::link::Link::Commit { .. })
+        rdm_kernel::link::parse_in(&KindRegistry::new(), &format!("rdm:src@{rev}")),
+        Ok(Link::Commit { .. })
     )
 }
 
@@ -96,10 +104,10 @@ pub fn is_commit_shaped(rev: &str) -> bool {
 /// checkout, or when `rev` is not a legal revision argument (it starts with
 /// `-`). A revision that simply resolves nowhere is
 /// [`CommitLookup::NotFound`], not an error.
-pub fn resolve_commit_in_candidates(
-    candidates: &[CommitCandidate],
+pub fn resolve_commit_in_candidates<R: Copy>(
+    candidates: &[CommitCandidate<R>],
     rev: &str,
-) -> Result<CommitLookup> {
+) -> Result<CommitLookup<R>> {
     let primary_only = !is_commit_shaped(rev);
     let tried = if primary_only {
         &candidates[..candidates.len().min(1)]
@@ -139,6 +147,7 @@ pub fn resolve_commit_in_candidates(
 mod tests {
     use super::*;
     use crate::git_test_support::git;
+    use rdm_core::model::CommitRepo;
     use std::path::Path;
     use tempfile::TempDir;
 
@@ -154,7 +163,7 @@ mod tests {
         (dir, sha)
     }
 
-    fn at(repo: CommitRepo, path: &Path) -> CommitCandidate {
+    fn at(repo: CommitRepo, path: &Path) -> CommitCandidate<CommitRepo> {
         CommitCandidate {
             repo,
             location: Ok(path.to_path_buf()),
