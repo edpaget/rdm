@@ -568,9 +568,14 @@ independently revertible. The operator has committed to the whole sequence
    `rdm_core::Error` converts 1:1; a view check returns a `ViewError`
    carrying its own error, which converts back into the `rdm_core::Error`
    it raised. The fs and git store backends and `rdm-git` implement the
-   kernel's traits and depend on `rdm-kernel` directly, but stay outside it
-   and keep depending on `rdm-core` for domain helpers. `MemorySourceRepo`'s
-   merge-base and branch seeds, which only change reviews read, moved to
+   kernel's traits and stay outside it, but depend only on `rdm-kernel`
+   (and each other), not on `rdm-core`: a store names a document in its
+   errors through a kind registry the caller attaches (`with_kinds`), the
+   git backend reports conflicts as raw paths for `rdm-core` to classify,
+   and `rdm-git` answers the kernel's `ChangeSource` and `WorktreeRepo`
+   ports while the item resolution and review-source policy built on them
+   live in `rdm_core::worktree`. `MemorySourceRepo`'s merge-base and branch
+   seeds, which only change reviews read, moved to
    `rdm_core::change::MemoryChangeSource`.
 4. **The host and the built-in transport.** Operation registry, event
    dispatch, `pre-write` and `validate`, the operation context map. Wrap existing `ops::*` functions as operations one
