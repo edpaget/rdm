@@ -34,7 +34,19 @@
 //!   character; hints: `id` positional, `text` the body), and renders it
 //!   itself as `human` (`Note <id>: <text>`) and `markdown`
 //!   (`### Note <id>`, a blank line, then the text) — or fails to, with
-//!   `<n>.render-failed`, when the scenario's `fail_render` says so.
+//!   `<n>.render-failed`, when the scenario's `fail_render` says so;
+//! - `<n>.greet {name, project, level?, count?, loud?, tags?, due_date?}`
+//!   returns its input — a string, an enum (`low`, `high`), an integer of at
+//!   least 1, a boolean, a list of strings and an underscored name, each
+//!   described, `name` and `project` required and nothing else allowed;
+//!   hints: `name` positional, `project` from `RDM_PROJECT` — for the
+//!   generated command line;
+//! - `<n>.items {count?}` returns `count` (2 by default) objects
+//!   `{id: "item-<i>", title: "Item <i>", done: <i is even>}`, `i` from 1,
+//!   under an output schema of an array of objects;
+//! - each name in the scenario's `echo_as` is one more operation that
+//!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
+//!   built-in's operation name.
 //!
 //! It requires host API `^0.1.1`, the first that asks an extension to
 //! render.
@@ -100,6 +112,9 @@ pub struct Scenario {
     /// Whether it fails every render it is asked for.
     #[serde(default)]
     pub fail_render: bool,
+    /// More operations, by full name, each behaving as `<n>.echo`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub echo_as: Vec<String>,
     /// How the binary breaks the protocol, or asks the host for what it
     /// must refuse; it serves the protocol properly when absent. The
     /// built-in ignores it.
@@ -547,23 +562,50 @@ impl Extension for ScenarioExtension {
             None => Version::new(1, 0, 0),
         };
         let object = |required: &[&str]| json!({ "type": "object", "required": required });
+        let echo_input = json!({
+            "type": "object",
+            "required": ["text"],
+            "additionalProperties": false,
+            "properties": { "text": { "type": "string" } }
+        });
+        let echoes = self.scenario.echo_as.iter().map(|name| OperationSpec {
+            name: name.clone(),
+            ..self.op("echo", false, echo_input.clone(), object(&["text"]))
+        });
+        let greet_input = json!({
+            "type": "object",
+            "required": ["name", "project"],
+            "additionalProperties": false,
+            "properties": {
+                "name": { "type": "string", "minLength": 1, "description": "Who to greet" },
+                "project": { "type": "string", "description": "The project" },
+                "level": { "enum": ["low", "high"], "description": "How warmly" },
+                "count": { "type": "integer", "minimum": 1, "description": "How many times" },
+                "loud": { "type": "boolean", "description": "Whether to shout" },
+                "tags": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Tags to add"
+                },
+                "due_date": { "type": "string", "description": "When it is due" }
+            }
+        });
+        let item = json!({
+            "type": "object",
+            "required": ["id", "title"],
+            "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "done": { "type": "boolean" }
+            }
+        });
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
             api: VersionReq::parse("^0.1.1").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
-                self.op(
-                    "echo",
-                    false,
-                    json!({
-                        "type": "object",
-                        "required": ["text"],
-                        "additionalProperties": false,
-                        "properties": { "text": { "type": "string" } }
-                    }),
-                    object(&["text"]),
-                ),
+                self.op("echo", false, echo_input.clone(), object(&["text"])),
                 self.op("probe", false, object(&[]), object(&[])),
                 self.op("write", true, object(&["action", "id"]), json!({})),
                 self.op("store-write", true, object(&["id"]), json!({})),
@@ -607,7 +649,28 @@ impl Extension for ScenarioExtension {
                         }),
                     )
                 },
-            ],
+                OperationSpec {
+                    hints: AdapterHints {
+                        positional: vec!["name".to_string()],
+                        env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
+                        body: None,
+                    },
+                    ..self.op("greet", false, greet_input, json!({ "type": "object" }))
+                },
+                self.op(
+                    "items",
+                    false,
+                    json!({
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": { "count": { "type": "integer", "minimum": 0 } }
+                    }),
+                    json!({ "type": "array", "items": item }),
+                ),
+            ]
+            .into_iter()
+            .chain(echoes)
+            .collect(),
             subscriptions: self.scenario.subscriptions.clone(),
         })
     }
@@ -618,9 +681,12 @@ impl Extension for ScenarioExtension {
         input: Value,
         host: &mut dyn Host,
     ) -> Result<Value, ExtensionError> {
-        let verb = op
-            .strip_prefix(&format!("{}.", self.scenario.name))
-            .unwrap_or(op);
+        let verb = if self.scenario.echo_as.iter().any(|name| name == op) {
+            "echo"
+        } else {
+            op.strip_prefix(&format!("{}.", self.scenario.name))
+                .unwrap_or(op)
+        };
         match verb {
             "echo" => Ok(json!({ "text": input["text"], "actor": host.context().actor() })),
             "probe" => Ok(probe(host, &decode::<ProbeInput>(input)?)),
@@ -668,6 +734,12 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
+            "greet" => Ok(input),
+            "items" => Ok(Value::Array(
+                (1..=input["count"].as_u64().unwrap_or(2))
+                    .map(|i| json!({ "id": format!("item-{i}"), "title": format!("Item {i}"), "done": i % 2 == 0 }))
+                    .collect(),
+            )),
             "events" => Ok(serde_json::to_value(&self.events).unwrap_or_default()),
             "event-calls" => Ok(Value::Array(self.event_calls.clone())),
             other => Err(self.error(
