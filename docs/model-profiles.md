@@ -79,6 +79,7 @@ plan_floor = "medium"          # floor for plan and plan-revise (default medium)
 implement = "large"
 [models.escalation]
 cap = "xhigh"                  # highest effort an escalated round reaches (default xhigh)
+enabled = true                 # false: escalating steps stay at rung 0 (default true)
 [models.profiles.claude.large]
 effort = "xhigh"
 [models.profiles.codex.frontier]
@@ -273,6 +274,14 @@ escalates to `max` unless configured. It is clamped per host to the host's
 highest accepted effort: `cap = "max"` reaches `max` on `claude` and stays
 `xhigh` on `codex`. An unknown effort fails when `rdm.toml` loads.
 
+**Turning escalation off.** `[models.escalation] enabled = false` stops the
+ladder: `plan-revise` and `implement-rework` resolve their rung-0 profile on
+every round, whatever the count. The count is still computed and reported
+(`escalations` in the JSON), and a non-zero count on a non-escalating step is
+still an error. The revise and rework budgets are unchanged; only the profile
+each round runs on stays put. The key defaults to `true`; a non-boolean value
+fails when `rdm.toml` loads.
+
 Worked example, `implement-rework --tier medium` on the default `claude`
 table:
 
@@ -396,9 +405,10 @@ What the output shows:
   list does not depend on the selection.
 - `rdm model show` text output starts with `preset: <name> (from
   flag|env|config)` (or `preset: none`) and `presets: fable, fable-build, …`.
-- `rdm model show` lists `plan_floor: <tier>` and `escalation_cap: <effort>`
-  after `review_floor:` (JSON: `plan_floor`, `escalation_cap`, the configured
-  cap before the per-host clamp), and its per-step lines and `steps` entries
+- `rdm model show` lists `plan_floor: <tier>`, `escalation_cap: <effort>`
+  and `escalation_enabled: true|false` after `review_floor:` (JSON:
+  `plan_floor`, `escalation_cap`, the configured cap before the per-host
+  clamp, and `escalation_enabled`, a boolean), and its per-step lines and `steps` entries
   include `plan-revise` and `implement-rework` at rung 0.
 - In `model show`, the per-step lines and `steps` entries include the
   preset's role overrides. The tier lines (`small:` … `frontier:`, and the

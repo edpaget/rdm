@@ -581,6 +581,8 @@ pub struct ModelPolicy {
     review_floor: ModelTier,
     plan_floor: ModelTier,
     escalation_cap: Effort,
+    /// `[models.escalation] enabled` (default `true`).
+    escalation_enabled: bool,
     steps: StepTiersConfig,
     /// `[models.providers]`: model-id prefix → provider label.
     providers: BTreeMap<String, String>,
@@ -850,6 +852,10 @@ impl ModelPolicy {
             .and_then(|m| m.escalation.as_ref())
             .and_then(|e| e.cap)
             .unwrap_or(DEFAULT_ESCALATION_CAP);
+        let escalation_enabled = models
+            .and_then(|m| m.escalation.as_ref())
+            .and_then(|e| e.enabled)
+            .unwrap_or(true);
         let steps = models.and_then(|m| m.steps.clone()).unwrap_or_default();
         let providers = models.map(|m| m.providers.clone()).unwrap_or_default();
         ModelPolicy {
@@ -858,6 +864,7 @@ impl ModelPolicy {
             review_floor,
             plan_floor,
             escalation_cap,
+            escalation_enabled,
             steps,
             providers,
         }
@@ -919,6 +926,15 @@ impl ModelPolicy {
     #[must_use]
     pub fn escalation_cap(&self) -> Effort {
         self.escalation_cap
+    }
+
+    /// Returns whether the escalating steps climb the ladder
+    /// (`[models.escalation] enabled`, default `true`). When `false`,
+    /// [`ModelPolicy::resolve_request`] returns an escalating step's rung-0
+    /// profile whatever its escalation count.
+    #[must_use]
+    pub fn escalation_enabled(&self) -> bool {
+        self.escalation_enabled
     }
 
     /// Returns the escalation cap in effect on `host`: the configured cap,
@@ -1013,7 +1029,10 @@ impl ModelPolicy {
     ///   tier's effort and the effort reached so far (a tier climb never
     ///   lowers effort). At frontier with effort at the cap the ladder is
     ///   exhausted: further rungs return the same profile. An escalated
-    ///   profile's effort never exceeds the cap.
+    ///   profile's effort never exceeds the cap. With escalation turned off
+    ///   ([`ModelPolicy::escalation_enabled`] is `false`), no rung climbs:
+    ///   every count returns the count-zero profile, and the result still
+    ///   reports the count.
     ///
     /// Returns `Ok(None)` only for an unset [`DispatchStep::ReviewFindCross`]
     /// (see [`ModelPolicy::resolve`]).
@@ -1084,7 +1103,7 @@ impl ModelPolicy {
             return Ok(None);
         };
         let mut profile = start.clone();
-        if count > 0 {
+        if count > 0 && self.escalation_enabled {
             let cap = self.escalation_cap_for(host);
             for _ in 0..count {
                 if let Some(effort) =
@@ -2836,6 +2855,75 @@ mod tests {
                 ModelTier::Medium
             );
         }
+    }
+
+    #[test]
+    fn escalation_disabled_resolves_rung_zero_for_every_count_and_signal() {
+        for cfg in [
+            "[models.escalation]\nenabled = false\n",
+            "[models.escalation]\nenabled = false\ncap = \"high\"\n",
+        ] {
+            let policy = ModelPolicy::from_config(&toml(cfg));
+            assert!(!policy.escalation_enabled());
+            for (step, _) in ESCALATING {
+                for host in Host::ALL {
+                    for hint in HINTS {
+                        let zero = escalated(&policy, step, hint, host, esc(0, false, false));
+                        for n in 1..=6 {
+                            for (prior, blocking, verify) in [
+                                (n, false, false),
+                                (n - 1, true, false),
+                                (n - 1, false, true),
+                                (n - 1, true, true),
+                            ] {
+                                let r = escalated(
+                                    &policy,
+                                    step,
+                                    hint,
+                                    host,
+                                    esc(prior, blocking, verify),
+                                );
+                                let ctx = format!("{cfg} {step} {host} {hint:?} {n}");
+                                assert_eq!(r.tier, zero.tier, "{ctx}");
+                                assert_eq!(r.profile, zero.profile, "{ctx}");
+                                assert_eq!(r.escalations, n, "{ctx}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn escalation_enabled_by_default_still_climbs() {
+        let policy = default_policy();
+        assert!(policy.escalation_enabled());
+        let explicit = ModelPolicy::from_config(&toml("[models.escalation]\nenabled = true\n"));
+        assert!(explicit.escalation_enabled());
+        for p in [&policy, &explicit] {
+            for (step, _) in ESCALATING {
+                let r = escalated(p, step, None, Host::Claude, esc(3, false, false));
+                assert_eq!(
+                    (r.tier, r.profile.model.as_str(), r.profile.effort),
+                    (ModelTier::Large, "opus", Effort::Xhigh),
+                    "{step}"
+                );
+                assert_eq!(r.escalations, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn escalation_disabled_still_rejects_non_escalating_steps() {
+        let policy = ModelPolicy::from_config(&toml("[models.escalation]\nenabled = false\n"));
+        let err = policy
+            .resolve_request(&ResolveRequest {
+                escalation: esc(1, false, false),
+                ..ResolveRequest::new(DispatchStep::Implement, Host::Claude)
+            })
+            .unwrap_err();
+        assert!(matches!(err, Error::StepDoesNotEscalate { .. }), "{err:?}");
     }
 
     #[test]

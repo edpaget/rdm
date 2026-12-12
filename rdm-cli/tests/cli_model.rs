@@ -112,6 +112,125 @@ fn resolve_json_implement_rework_reports_escalations() {
         .stdout("opus\n");
 }
 
+/// `model resolve <step> [extra] --format <format>` stdout under `dir`.
+fn resolve_stdout(dir: &TempDir, step: &str, extra: &[&str], format: Option<&str>) -> Vec<u8> {
+    let mut cmd = rdm();
+    cmd.arg("--root")
+        .arg(dir.path())
+        .args(["model", "resolve", step])
+        .args(extra);
+    if let Some(f) = format {
+        cmd.args(["--format", f]);
+    }
+    cmd.assert().success().get_output().stdout.clone()
+}
+
+const ESCALATED_ROUND: [&str; 3] = ["--prior-escalations", "2", "--blocking-finding"];
+
+/// The resolved-profile fields an escalation could change.
+fn profile_fields(v: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!([
+        v["tier"],
+        v["model"],
+        v["effort"],
+        v["provider"],
+        v["agent"]
+    ])
+}
+
+#[test]
+fn escalation_disabled_resolves_the_count_zero_profile() {
+    let dir = TempDir::new().unwrap();
+    write_config(&dir, "[models.escalation]\nenabled = false\n");
+    for step in ["implement-rework", "plan-revise"] {
+        let escalated = resolve_json(
+            &dir,
+            &[step, "--prior-escalations", "2", "--blocking-finding"],
+        );
+        let zero = resolve_json(&dir, &[step, "--prior-escalations", "0"]);
+        assert_eq!(profile_fields(&escalated), profile_fields(&zero), "{step}");
+        assert_eq!(escalated["escalations"], 3, "{step}");
+        assert_eq!(zero["escalations"], 0, "{step}");
+    }
+}
+
+#[test]
+fn escalation_enabled_by_default_climbs_the_ladder() {
+    let dir = TempDir::new().unwrap();
+    for step in ["implement-rework", "plan-revise"] {
+        let escalated = resolve_json(
+            &dir,
+            &[step, "--prior-escalations", "2", "--blocking-finding"],
+        );
+        let zero = resolve_json(&dir, &[step, "--prior-escalations", "0"]);
+        assert_eq!(
+            (
+                &escalated["tier"],
+                &escalated["model"],
+                &escalated["effort"],
+                &escalated["agent"],
+                &escalated["escalations"],
+            ),
+            (
+                &serde_json::json!("large"),
+                &serde_json::json!("opus"),
+                &serde_json::json!("xhigh"),
+                &serde_json::json!("rdm-effort-xhigh"),
+                &serde_json::json!(3),
+            ),
+            "{step}"
+        );
+        assert_ne!(profile_fields(&escalated), profile_fields(&zero), "{step}");
+    }
+}
+
+/// Text output prints only the model id, so it can show the switch only when
+/// the rung a climb reaches binds a different model.
+#[test]
+fn escalation_switch_shows_in_text_output_when_rungs_differ_in_model() {
+    let large_model = "[models.profiles.claude.large]\nmodel = \"big-model\"\n";
+    let on = TempDir::new().unwrap();
+    write_config(&on, large_model);
+    let off = TempDir::new().unwrap();
+    write_config(
+        &off,
+        &format!("{large_model}[models.escalation]\nenabled = false\n"),
+    );
+    for step in ["implement-rework", "plan-revise"] {
+        assert_eq!(
+            resolve_stdout(&on, step, &ESCALATED_ROUND, None),
+            b"big-model\n",
+            "{step}"
+        );
+        assert_eq!(
+            resolve_stdout(&off, step, &ESCALATED_ROUND, None),
+            resolve_stdout(&off, step, &["--prior-escalations", "0"], None),
+            "{step}"
+        );
+        assert_eq!(
+            resolve_stdout(&off, step, &ESCALATED_ROUND, None),
+            b"opus\n",
+            "{step}"
+        );
+    }
+}
+
+#[test]
+fn show_reports_escalation_enabled() {
+    let dir = TempDir::new().unwrap();
+    let on = json_of(model_cmd(&dir, None, &["show", "--format", "json"]));
+    assert_eq!(on["escalation_enabled"], true);
+    model_cmd(&dir, None, &["show"])
+        .success()
+        .stdout(predicate::str::contains("escalation_enabled: true\n"));
+    write_config(&dir, "[models.escalation]\nenabled = false\n");
+    let off = json_of(model_cmd(&dir, None, &["show", "--format", "json"]));
+    assert_eq!(off["escalation_enabled"], false);
+    model_cmd(&dir, None, &["show"])
+        .success()
+        .stdout(predicate::str::contains("escalation_enabled: false\n"));
+}
+
 #[test]
 fn resolve_escalation_flags_rejected_on_non_escalating_step() {
     let dir = TempDir::new().unwrap();
