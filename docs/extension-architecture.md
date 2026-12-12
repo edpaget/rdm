@@ -611,8 +611,25 @@ independently revertible. The operator has committed to the whole sequence
    subscriber counts as a refusal; `post-*` failures are reported and undo
    nothing; `rdm commit` delivers `post-commit`. Every call carries a
    context map (the actor and keyed entries) that every operation and
-   subscriber reads. Still owed: `task update`, `task merge`, `promote` and
-   every other family (phase 3). The contract is
+   subscriber reads.
+   *Every first-party family is an operation* (phase 3 of
+   `extension-host`): one built-in extension crate per family
+   (`rdm-ext-{tasks,projects,search,plans,runs,links,roadmaps,reviews}`,
+   each a default `ext-*` feature), sharing the non-extension
+   `rdm-extkit` glue. Where a command's arm composed more than one core
+   call and a JSON constructor, that composition moved into `rdm-core`
+   (config resolution, model and verify views, plan/roadmap/phase/review
+   views, link-check source decisions, the status-write environment, review
+   scoping and restamping, change-review targets, applied-commit lookup), so
+   the command and its operation cannot drift. Commands that read the
+   invoking checkout or the project's worktrees get them through workspace
+   ports on `Host` (two roles, `source` and `checkout`, each with a
+   `changes` and a `worktrees` facet, plus recorded facts) that the adapter
+   attaches, and the kernel's `VersionedStore::resolve_revision` looks a
+   revision up in the plan repo. Parity is held binary against binary by
+   `op_parity`: read rows compare JSON, write rows compare what two copies
+   staged. Session, git, provisioning, process and code-repo commands stay
+   out, each for a stated reason. The contract is
    [`extension-host.md`](extension-host.md).
 5. **The executable transport and trust.** JSON-RPC, deadlines, the manifest
    cache, `[extensions]` in config, `rdm ext list|trust|doctor`.

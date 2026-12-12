@@ -117,10 +117,20 @@ An extension's `call(op, input, host)` reaches everything through
 - **Edges.** `edges(project, &EdgeQuery)`: the kernel's `EdgeFilter`, plus
   optionally only those from or to one document.
 - **Tags.** `tag_counts(project, kinds)`.
-- **Source port.** `source_rev_parse`, `source_read`, `source_diff`; they fail
-  with `NoSourceRepo` when the caller attached no source repository.
+- **Workspace ports.** The repositories the caller attached, by role — see
+  [Workspace ports](#workspace-ports): `repo_rev_parse`, `repo_read`,
+  `repo_diff`, `repo_merge_base`, `repo_current_branch` (the `changes`
+  facet); `worktree_list`, `worktree_status`, `worktree_branch`,
+  `worktree_head`, `worktree_resolve_commit`, `worktree_is_ancestor`,
+  `worktree_merge_base`, `worktree_changed_paths`, `worktree_diff`,
+  `worktree_common_dir`, `worktree_canonical_path` (the `worktrees` facet);
+  and the recorded facts `repo_attached`, `repo_location`,
+  `repo_distinct_error`, `plan_location`. An absent facet fails with
+  `NoRepository { role, facet }`.
 - **Store port.** `read_path`, `path_exists`, `list_dir`, `write_path`,
-  `delete_path`, `head`, `read_path_at`, `path_revisions`. `HostStore` turns
+  `delete_path`, `head`, `read_path_at`, `path_revisions`, and
+  `resolve_revision` (a revision to its full id in the store's history, or
+  `None`). `HostStore` turns
   these back into a `Store + VersionedStore`, so code written against the
   store traits (all of `rdm_core`) runs inside an operation unmoved, and a
   built-in extension gets no typed shortcut an executable one would lack.
@@ -128,15 +138,49 @@ An extension's `call(op, input, host)` reaches everything through
 - **Calls.** `call(op, input)` calls another operation through the host.
 - **Context.** `context()`: the call's [context](#the-call-context).
 
+Store-port writes are not restricted to document paths: first-party
+operations legitimately write `rdm.toml` (the `min_rdm_version` raise on
+roadmap writes, `config.set`). A write to a non-document path is staged
+without events. Governing what an executable extension may write is trust's
+job (phase 5), not the store port's.
+
 An extension fails with an `ExtensionError`: a code namespaced by the
 extension (`tasks.task-not-found`), an actionable message, and a status
 class (`invalid-input`, `not-found`, `conflict`, `refused`, `internal`). A
 host error converts into one with `?`, as `host.<variant>`
 (`host.reentrant`); a nested operation's own failure keeps its code.
 
+## Workspace ports
+
+An operation never runs git itself: under a server, the process's own cwd
+is not the caller's checkout. The repositories beyond the plan repo reach
+it as **workspace ports** the adapter attaches, in `Ports::workspace`
+(`Ports::new(store, context).with_workspace(..)`; nothing by default):
+
+| Role | `changes` facet (`ChangeSource`) | `worktrees` facet (`WorktreeRepo`) |
+|---|---|---|
+| `source` | the project's source repository, as `discover_source_repo` selects it | that repository's worktrees; `distinct_error` records why it was refused as distinct from the plan repo, if it was |
+| `checkout` | the checkout the adapter was invoked in (its cwd) | the worktrees of `discover_distinct_project_repo(cwd, plan root)` |
+
+Beside the facets the adapter records facts an operation reports from:
+each role's `RepoLocation` (path, and whether it is a git checkout) or why
+none was found, and where the plan repo is. These carry, for instance, the
+`--applied-commit` refusal's "(which is not a git checkout)" across the
+port.
+
+`HostChangeSource` and `HostWorktreeRepo` turn a role's facets back into
+the kernel's traits, as `HostStore` does for the store, so
+`rdm_core::worktree::RepoWorktreeProbe`, `resolve_review_source` and the
+status-write composition run inside an operation unchanged. `rdm-cli`'s
+`WorkspaceOwner` makes exactly the discoveries the commands make; both
+the CLI arms and `rdm op call` use it, so a command and its operation
+receive identical ports. An adapter with no checkout (rdm-server, when it
+adopts operations) attaches none, and a read fails with
+`NoRepository { role, facet }`. Event deliveries may read the workspace.
+
 ## One top-level operation is one changeset
 
-`ExtensionHost::call(Ports { store, source, context }, op, input)` is the
+`ExtensionHost::call(Ports { store, workspace, context }, op, input)` is the
 top-level call. It returns a `CallOutcome`: the operation's `output`, and
 `reports`, the `post-write` subscribers that failed.
 
@@ -278,10 +322,11 @@ operation reads it through `Host::context()` and every subscriber through
 
 A key is `<namespace>.<name>`, both lowercase kebab-case, the namespace
 naming who reads it; any other key is refused with
-`ContextError::InvalidKey`. Values are JSON. By convention, when
-`task update` and `phase update` become operations, `--override-gate
-<reason>` becomes the string entry `gate.override`, which the gate
-extension reads.
+`ContextError::InvalidKey`. Values are JSON. `task.update` and
+`phase.update` read `gate.override`: the string reason of an operator's
+override of the `reviewed` gate (the commands' `--override-gate <reason>`),
+recorded against the context's actor. An override without status
+`reviewed`, or without an actor, is refused.
 
 ## Re-entry is refused
 
@@ -312,26 +357,169 @@ written: `{in: "body", start, end}`, `{in: "part", part, start, end}` or
 ## Built-in extensions
 
 A built-in extension is a crate implementing `rdm_host::Extension`, named
-`rdm-ext-<name>`, depending on `rdm-host` and `rdm-core`. **Extension crates
-never depend on each other**: one that wants another's behaviour calls its
-operations through `host.call`, or publishes a thin client over it, so the
-built-in path grows no coupling the executable path cannot have.
+`rdm-ext-<name>`, depending on `rdm-host`, `rdm-core` and `rdm-extkit`.
+**Extension crates never depend on each other**: one that wants another's
+behaviour calls its operations through `host.call`, or publishes a thin
+client over it, so the built-in path grows no coupling the executable path
+cannot have. They may share `rdm-extkit`, which is not an extension: it is
+the glue every family needs — input decoding, `FromStr` parsing, output
+serialisation, the one core-error class table, schema fragments, the
+status-write environment over the workspace ports, and a recorded/replayed
+source for reads that share the host handle with a write.
 
-It is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default:
+Each is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default,
+and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`:
 
-```toml
-[dependencies]
-rdm-ext-tasks = { path = "../rdm-ext-tasks", optional = true }
+| Crate | Feature | Operations |
+|---|---|---|
+| `rdm-ext-tasks` | `ext-tasks` | `task.*`, `task.promote` |
+| `rdm-ext-projects` | `ext-projects` | `project.*`, `config.*`, `model.*`, `verify.resolve`, `describe.show` |
+| `rdm-ext-search` | `ext-search` | `search.query`, `backlog.report`, `tag.list` |
+| `rdm-ext-plans` | `ext-plans` | `plan.*` |
+| `rdm-ext-runs` | `ext-runs` | `run.*`, `cost.session`, `cost.report` |
+| `rdm-ext-links` | `ext-links` | `link.*`, `migrate.links` |
+| `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*`, `phase.*`, `tree.show` |
+| `rdm-ext-reviews` | `ext-reviews` | `review.*` |
 
-[features]
-default = ["server", "git", "ext-tasks"]
-ext-tasks = ["dep:rdm-ext-tasks"]
-```
+An operation body decodes its input, makes the same `rdm_core` calls the
+command's arm makes, and builds the same `rdm_core::json` value. Where an
+arm composed more than that, the composition lives in `rdm-core` and both
+call it. Parity is held binary against binary by the `op_parity` test
+target (see [First-party operations](#first-party-operations)).
 
-and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
-`rdm-ext-tasks` offers `task.list`, `task.show`, `task.history` and
-`task.create`, wrapping the existing `rdm_core` functions; each operation's
-output equals the matching `rdm task … --format json`.
+## First-party operations
+
+Every first-party command family is registered as operations. The
+inventory below is the denominator: each in-scope command has an operation
+whose output equals its `--format json` output (`op_parity`'s read rows),
+and each mutating command has one that stages the same changes (its write
+rows, run on two copies of one seeded repo).
+
+- **Inputs** are the command's flags in snake_case, the CLI's string
+  values, clap's defaults, `additionalProperties: false`. Conflicts the
+  schema cannot express, and the command's own refusals, are checked in the
+  operation and refused as `invalid-input` before anything is staged.
+  Adapter-only flags (`--no-edit`, `--format`, `--numbered`, `--no-index`)
+  have no input.
+- **Adapter defaults stay with the adapter.** `project` is a required input
+  wherever the command resolves `--project`; `RDM_PROJECT`/`default_project`
+  resolution is a hint. So are `run record`'s and `cost`'s
+  `CLAUDE_CODE_SESSION_ID` fallbacks, and the review author (the input, else
+  the context's actor). Configuration *resolution* is not an adapter
+  default: operations read `rdm.toml` through the store, the global config
+  through the CLI's own reader, and the documented `RDM_*` overrides from
+  the process environment, exactly as core's resolvers do.
+- **Outputs.** A command that prints only a line of text has an operation
+  returning what it wrote: the document's JSON, or `{deleted}`,
+  `{archived}`, `{unarchived}`, `{removed}`; `task.update`/`phase.update`
+  return `{task|phase, warnings}`. Error text is not held to parity.
+- **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
+  `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
+  `search.query`, `rdm describe` → `describe.show`, `rdm backlinks` →
+  `link.backlinks`, `rdm promote` → `task.promote`, `rdm cost` →
+  `cost.session`.
+
+### In scope (71)
+
+| Command | Class | Operation | Crate |
+|---|---|---|---|
+| roadmap create | mutating (+json), body from input | `roadmap.create` | roadmaps |
+| roadmap show | JSON read | `roadmap.show` | roadmaps |
+| roadmap update | mutating | `roadmap.update` | roadmaps |
+| roadmap list | JSON read | `roadmap.list` | roadmaps |
+| roadmap depend | mutating | `roadmap.depend` | roadmaps |
+| roadmap undepend | mutating | `roadmap.undepend` | roadmaps |
+| roadmap delete | mutating | `roadmap.delete` | roadmaps |
+| roadmap split | mutating | `roadmap.split` | roadmaps |
+| roadmap archive | mutating | `roadmap.archive` | roadmaps |
+| roadmap unarchive | mutating | `roadmap.unarchive` | roadmaps |
+| list | JSON read | `roadmap.overview` | roadmaps |
+| next | JSON read | `phase.next` | roadmaps |
+| tree | JSON read | `tree.show` | roadmaps |
+| phase create | mutating (+json), body from input | `phase.create` | roadmaps |
+| phase list | JSON read | `phase.list` | roadmaps |
+| phase show | JSON read | `phase.show` | roadmaps |
+| phase history | JSON read | `phase.history` | roadmaps |
+| phase update | mutating, workspace | `phase.update` | roadmaps |
+| phase remove | mutating | `phase.remove` | roadmaps |
+| task create | mutating (+json), body from input | `task.create` (phase 1) | tasks |
+| task show | JSON read | `task.show` (phase 1) | tasks |
+| task history | JSON read | `task.history` (phase 1) | tasks |
+| task list | JSON read | `task.list` (phase 1) | tasks |
+| task update | mutating, workspace | `task.update` | tasks |
+| task merge | mutating | `task.merge` | tasks |
+| promote | mutating, body from input (`--into`) | `task.promote` | tasks |
+| plan create | mutating (+json), body from input | `plan.create` | plans |
+| plan show | JSON read | `plan.show` | plans |
+| plan list | JSON read | `plan.list` | plans |
+| plan update | mutating | `plan.update` | plans |
+| plan delete | mutating | `plan.delete` | plans |
+| review source | JSON read, workspace | `review.source` | reviews |
+| review pending | JSON read, workspace | `review.pending` | reviews |
+| review restamp | mutating (+json), workspace | `review.restamp` | reviews |
+| review blocked | JSON read | `review.blocked` | reviews |
+| review start | mutating (+json), body from input; workspace for `change/` | `review.start` | reviews |
+| review comment | mutating (+json under `--on-anchor-failure whole-document`), body from input; source for `change/` | `review.comment` | reviews |
+| review submit | mutating, body from input | `review.submit` | reviews |
+| review list | JSON read | `review.list` | reviews |
+| review requests | JSON read | `review.requests` | reviews |
+| review show | JSON read | `review.show` | reviews |
+| review update | mutating (+json); workspace for `--applied-commit` | `review.update` | reviews |
+| review delete | mutating | `review.delete` | reviews |
+| run record | mutating (+json) | `run.record` | runs |
+| run unit-start | mutating (+json) | `run.unit-start` | runs |
+| run unit-end | mutating (+json) | `run.unit-end` | runs |
+| run round | mutating (+json) | `run.round` | runs |
+| run close | mutating (+json) | `run.close` | runs |
+| run list | JSON read | `run.list` | runs |
+| run show | JSON read | `run.show` | runs |
+| cost | JSON read (transcripts) | `cost.session` | runs |
+| cost report | JSON read | `cost.report` | runs |
+| search | JSON read | `search.query` | search |
+| backlog report | JSON read | `backlog.report` | search |
+| tag list | JSON read | `tag.list` | search |
+| link check | JSON read; source for code links | `link.check` | links |
+| link list | JSON read | `link.list` | links |
+| link resolve | JSON read | `link.resolve` | links |
+| backlinks | JSON read; source for `src` targets | `link.backlinks` | links |
+| migrate links | mutating (+json) | `migrate.links` | links |
+| project create | mutating | `project.create` | projects |
+| project show | JSON read | `project.show` | projects |
+| project update | mutating (+json) | `project.update` | projects |
+| project list | JSON read | `project.list` | projects |
+| config get | text read (named by the phase body: "config queries") | `config.get` | projects |
+| config list | text read (same) | `config.list` | projects |
+| config set | mutating (repo and `--project` scope; `--global` excluded below) | `config.set` | projects |
+| model resolve | JSON read | `model.resolve` | projects |
+| model show | JSON read | `model.show` | projects |
+| verify resolve | JSON read | `verify.resolve` | projects |
+| describe | JSON read | `describe.show` | projects |
+
+### Excluded (33)
+
+The common reason: an operation is one changeset over the plan repo's store, run inside a session the adapter owns. These commands act on something else: git and session machinery, the code repo, child processes, or files outside the plan repo.
+
+| Command(s) | Reason |
+|---|---|
+| status, commit, discard | Changeset and session machinery. A commit batches many operations' changesets and happens outside `ExtensionHost::call` (phase 2 decision 2). A call *is* one flush, so commit or discard as an operation would nest that machinery inside itself; `status` is its view. |
+| session id, journal, list, adopt, discard, gc | The session identity an operation runs inside is the adapter's. An operation must not observe or re-point its own changeset. |
+| conflicts, resolve | Git merge state of the plan repo, not documents. |
+| remote add, remove, list, fetch, push, pull | Git remotes and the network. |
+| hook uninstall | Git hook files. |
+| init, bootstrap, bootstrap doctor | Provisioning before a store exists (principles §1(a)). |
+| worktree add, list, current, remove, prune | Create and remove code-repo checkouts and branches, or report the invoking checkout's identity. The code repo is not plan data; the workspace ports (decision 3) are read-only on purpose. |
+| verify run | Spawns the configured verification command and passes its exit code through. A child process is not a changeset. (`verify resolve` is in scope.) |
+| serve | Process lifecycle. |
+| agent-config | Emits files into a consumer repo (principles §1(c)). Step 7 lists it as a future extension; it stays out until then. |
+| info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
+| roadmap deps | Text read with no JSON contract. Its data is each roadmap's `dependencies` in `roadmap.show`/`roadmap.list`. |
+| op list, op call | The entry point itself. |
+
+Variants excluded inside in-scope commands:
+
+- `config set --global`: it writes the user's global config file, outside the plan repo and the changeset. `config.set` refuses `global`.
+- `--numbered` show bodies: a text rendering refused under JSON; the operation's `body` is the data.
+- `--format table|markdown`: renderings.
 
 ## The `rdm op` entry point
 
@@ -341,5 +529,7 @@ runs one as a top-level call over the plan repo's store and prints its
 output. Its call context's actor is the review author (`RDM_REVIEW_AUTHOR`,
 else the OS user), and each `--context <key>=<value>` (repeatable) adds an
 entry, the value read as JSON when it parses and as a string otherwise; a
-malformed entry or key exits 1 naming it. Both are hidden from `rdm --help`: the visible generated command
+malformed entry or key exits 1 naming it. It attaches the
+[workspace](#workspace-ports) `WorkspaceOwner` discovers — the source role
+for the project the input names, the checkout it runs in. Both are hidden from `rdm --help`: the visible generated command
 surface is decided later. `op` is a reserved command-group name.
