@@ -399,3 +399,80 @@ fn a_write_to_no_document_raises_no_event() {
     assert!(events.lock().unwrap().is_empty());
     assert_eq!(store.flushes, [vec!["notes.txt".to_string()]]);
 }
+
+#[test]
+fn relocate_delivers_pre_write_for_both_sides_and_a_refused_delete_stages_nothing() {
+    let kinds = support::kinds();
+    let alpha = ScriptedExtension::new("alpha").op("alpha.archive", true, |_, host| {
+        host.relocate("p", &widget("a"), "archive")?;
+        Ok(json!(null))
+    });
+    // Accepts the write at the target, refuses the delete at the source.
+    let guard = ScriptedExtension::new("guard")
+        .subscribe(EventName::PreWrite, &["widget"], EventDetail::Full)
+        .on_event(|event, _| {
+            let deletes = event.changes.iter().any(|change| {
+                change
+                    .delta
+                    .as_ref()
+                    .is_some_and(|delta| delta.action == ChangeAction::Deleted)
+            });
+            Ok(if deletes {
+                refuse("keep it where it is")
+            } else {
+                Verdict::Accept
+            })
+        });
+    let events = guard.events();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(alpha.boxed())
+        .extension(guard.boxed())
+        .build();
+    let mut memory = MemoryStore::new();
+    memory
+        .write(&widget_path("a"), "---\ntitle: A\n---\n".to_string())
+        .unwrap();
+    memory.commit().unwrap();
+    let mut store = CountingStore::new(memory);
+
+    let err = host
+        .call(ports(&mut store), "alpha.archive", json!({}))
+        .unwrap_err();
+
+    let Error::Refused {
+        op,
+        event: EventName::PreWrite,
+        failures,
+    } = &err
+    else {
+        panic!("expected a pre-write refusal, got {err:?}");
+    };
+    assert_eq!(op, "alpha.archive");
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].extension, "guard");
+    let delivered: Vec<(String, ChangeAction)> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .flat_map(|event| &event.changes)
+        .map(|change| (change.path.clone(), change.delta.as_ref().unwrap().action))
+        .collect();
+    assert_eq!(
+        delivered,
+        [
+            (
+                "projects/p/archive/widgets/a.md".to_string(),
+                ChangeAction::Created
+            ),
+            ("projects/p/widgets/a.md".to_string(), ChangeAction::Deleted),
+        ]
+    );
+    assert_eq!(store.commits, 0);
+    assert_eq!(
+        store.read(&widget_path("a")).unwrap(),
+        "---\ntitle: A\n---\n"
+    );
+    let archived = rdm_kernel::store::RelPath::new("projects/p/archive/widgets/a.md").unwrap();
+    assert!(store.read(&archived).is_err());
+    assert_nothing_staged(&mut store);
+}

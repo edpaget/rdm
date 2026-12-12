@@ -386,3 +386,59 @@ fn a_read_only_operation_is_not_validated() {
     assert!(events.lock().unwrap().is_empty());
     assert_eq!(store.commits, 0);
 }
+
+#[test]
+fn validate_sees_a_relocate_as_a_created_target_and_a_deleted_source() {
+    let kinds = support::kinds();
+    let alpha = ScriptedExtension::new("alpha").op("alpha.archive", true, |_, host| {
+        host.relocate("p", &widget("a"), "archive")?;
+        Ok(json!(null))
+    });
+    let watcher = ScriptedExtension::new("watcher").subscribe(
+        EventName::Validate,
+        &["widget"],
+        EventDetail::Full,
+    );
+    let events = watcher.events();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(alpha.boxed())
+        .extension(watcher.boxed())
+        .build();
+    let mut memory = MemoryStore::new();
+    memory
+        .write(&widget_path("a"), "---\ntitle: A\n---\n".to_string())
+        .unwrap();
+    memory.commit().unwrap();
+    let mut store = CountingStore::new(memory);
+
+    host.call(ports(&mut store), "alpha.archive", json!({}))
+        .unwrap();
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 1);
+    let changes = &events[0].changes;
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    let created = changes
+        .iter()
+        .find(|change| change.delta.as_ref().unwrap().action == ChangeAction::Created)
+        .expect("a Created change");
+    assert_eq!(created.path, "projects/p/archive/widgets/a.md");
+    assert_eq!(created.id, "a");
+    assert_eq!(created.layout, "archive");
+    assert_eq!(
+        created.delta.as_ref().unwrap().new.as_deref(),
+        Some("---\ntitle: A\n---\n")
+    );
+    let deleted = changes
+        .iter()
+        .find(|change| change.delta.as_ref().unwrap().action == ChangeAction::Deleted)
+        .expect("a Deleted change");
+    assert_eq!(deleted.path, "projects/p/widgets/a.md");
+    assert_eq!(deleted.id, "a");
+    assert_eq!(deleted.layout, "active");
+    assert_eq!(
+        deleted.delta.as_ref().unwrap().old.as_deref(),
+        Some("---\ntitle: A\n---\n")
+    );
+    assert_eq!(store.commits, 1);
+}
