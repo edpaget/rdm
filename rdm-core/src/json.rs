@@ -4240,6 +4240,25 @@ pub fn history_entry_to_json<T: Clone>(
     }
 }
 
+/// The JSON `review show` and `review list` print for one review: the
+/// review with the resolutions, notes and targets of
+/// [`crate::ops::reviews::read_review`], and its source note.
+#[must_use]
+pub fn review_reading_to_json(
+    review_id: &str,
+    doc: &Document<Review>,
+    reading: crate::ops::reviews::ReviewResolution,
+) -> ReviewJson {
+    review_to_json(
+        review_id,
+        doc,
+        &reading.resolutions,
+        &reading.comment_notes,
+        &reading.targets,
+    )
+    .with_source_note(reading.source_note)
+}
+
 /// The JSON `rdm cost report --format json` prints: the core
 /// [`RoadmapCostReport`](crate::cost_report::RoadmapCostReport), flattened,
 /// plus the project its run records were read from.

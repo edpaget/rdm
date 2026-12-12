@@ -205,7 +205,8 @@ fn op_list_registers_every_first_party_extension() {
     assert_eq!(
         extensions,
         [
-            "kernel", "links", "plans", "projects", "roadmaps", "runs", "search", "tasks"
+            "kernel", "links", "plans", "projects", "reviews", "roadmaps", "runs", "search",
+            "tasks"
         ]
         .into_iter()
         .collect(),

@@ -1,0 +1,764 @@
+#![warn(missing_docs)]
+//! rdm-ext-reviews: rdm's built-in `reviews` extension.
+//!
+//! It offers the review commands as host operations, wrapping the same
+//! `rdm_core` functions the `rdm review …` commands call: `review.blocked`,
+//! `review.list`, `review.requests`, `review.show`, `review.start`,
+//! `review.comment`, `review.submit`, `review.update` and `review.delete`.
+//! A command that prints JSON has an operation returning that JSON;
+//! `review.submit` returns the submitted review, `review.delete` names what
+//! it deleted, and `review.comment` returns the comment it added.
+//!
+//! Documents are read and written through a [`HostStore`]. A `change/`
+//! review's anchors are read through the source the caller attached
+//! ([`HostSource`]). Starting a `change/` review, following one, deriving a
+//! comment's anchor in source, and resolving an applied commit read the
+//! caller's repositories, which reach an operation through the workspace
+//! ports; until those are attached, such input is refused as
+//! `invalid-input` before anything is staged.
+//!
+//! The review's author is the `author` input, else the call context's
+//! actor; `review.list`'s `mine` is the actor too.
+//!
+//! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
+//! and on no other extension crate. The `rdm` binary compiles it in behind
+//! its default `ext-reviews` cargo feature.
+
+use rdm_core::anchor::{LineRange, QuoteSelector};
+use rdm_core::item_ref::ItemRef;
+use rdm_core::json;
+use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_core::ops::BodyUpdate;
+use rdm_core::ops::reviews::{
+    AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, ReviewTransition,
+    UpdateComment,
+};
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{
+    array_of, boolean, enum_of, integer, object, object_with, project, slug, string,
+};
+use rdm_host::{Extension, ExtensionError, Host, HostSource, HostStore, Manifest, OperationSpec};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// The built-in `reviews` extension.
+#[derive(Debug, Default)]
+pub struct ReviewsExtension;
+
+impl ReviewsExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "reviews";
+
+    /// The extension.
+    #[must_use]
+    pub fn new() -> ReviewsExtension {
+        ReviewsExtension
+    }
+}
+
+const KIT: Kit = Kit::new(ReviewsExtension::NAME);
+
+const STATES: &[&str] = &["draft", "submitted", "addressed", "dismissed"];
+const VERDICTS: &[&str] = &["approve", "request-changes", "comment"];
+
+/// The keys every review (`review show --format json`) carries.
+fn review_schema() -> Value {
+    object_with(&["id", "author", "target", "state", "created", "comments"])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn op(
+    name: &str,
+    summary: &str,
+    required: &[&str],
+    properties: Value,
+    output: Value,
+    mutates: bool,
+    positional: &[&str],
+    body: Option<&str>,
+) -> OperationSpec {
+    OperationSpec {
+        name: name.to_string(),
+        summary: summary.to_string(),
+        input: object(required, properties),
+        output,
+        mutates,
+        hints: rdm_extkit::hints(positional, body),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn operations() -> Vec<OperationSpec> {
+    vec![
+        op(
+            "review.blocked",
+            "List the blocked phases, with the reason each is blocked",
+            &["project"],
+            json!({ "project": project() }),
+            array_of(object_with(&["identifier", "project", "title"])),
+            false,
+            &[],
+            None,
+        ),
+        op(
+            "review.list",
+            "List reviews, by target, state, verdict, author or open comments",
+            &["project"],
+            json!({
+                "project": project(), "on": slug(), "state": enum_of(STATES),
+                "verdict": enum_of(VERDICTS), "author": string(), "mine": boolean(),
+                "open_comments": boolean()
+            }),
+            array_of(review_schema()),
+            false,
+            &[],
+            None,
+        ),
+        op(
+            "review.requests",
+            "The submitted reviews requesting changes",
+            &["project"],
+            json!({ "project": project() }),
+            array_of(review_schema()),
+            false,
+            &[],
+            None,
+        ),
+        op(
+            "review.show",
+            "Show a review with each comment's anchor resolved",
+            &["project", "review_id"],
+            json!({ "project": project(), "review_id": slug(), "no_body": boolean() }),
+            review_schema(),
+            false,
+            &["review_id"],
+            None,
+        ),
+        op(
+            "review.start",
+            "Start a draft review of a roadmap, phase, task or plan",
+            &["project", "on"],
+            json!({
+                "project": project(), "on": slug(), "base": slug(), "implements": slug(),
+                "follows": slug(), "author": string(), "body": string()
+            }),
+            review_schema(),
+            true,
+            &[],
+            Some("body"),
+        ),
+        op(
+            "review.comment",
+            "Add a comment to a draft review, anchored or whole-document",
+            &["project", "review_id", "body"],
+            json!({
+                "project": project(), "review_id": slug(), "quote": string(), "path": slug(),
+                "occurrence": integer(1), "near_line": integer(1), "line": slug(),
+                "doc": slug(), "anchor_state": slug(), "intended_path": slug(),
+                "document": slug(),
+                "on_anchor_failure": enum_of(&["refuse", "whole-document"]),
+                "body": string()
+            }),
+            object_with(&["review_id", "comment_id", "anchored"]),
+            true,
+            &["review_id"],
+            Some("body"),
+        ),
+        op(
+            "review.submit",
+            "Submit a draft review with a verdict",
+            &["project", "review_id", "verdict"],
+            json!({
+                "project": project(), "review_id": slug(), "verdict": enum_of(VERDICTS),
+                "body": string()
+            }),
+            review_schema(),
+            true,
+            &["review_id"],
+            Some("body"),
+        ),
+        op(
+            "review.update",
+            "Resolve a review's comment, or close the review",
+            &["project", "review_id"],
+            json!({
+                "project": project(), "review_id": slug(),
+                "state": enum_of(&["addressed", "dismissed"]), "comment": integer(1),
+                "status": slug(), "applied_commit": slug(), "reply": string()
+            }),
+            review_schema(),
+            true,
+            &["review_id"],
+            None,
+        ),
+        op(
+            "review.delete",
+            "Delete a draft review, or a submitted one with `force`",
+            &["project", "review_id"],
+            json!({ "project": project(), "review_id": slug(), "force": boolean() }),
+            object_with(&["deleted"]),
+            true,
+            &["review_id"],
+            None,
+        ),
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectInput {
+    project: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListInput {
+    project: String,
+    on: Option<String>,
+    state: Option<String>,
+    verdict: Option<String>,
+    author: Option<String>,
+    #[serde(default)]
+    mine: bool,
+    #[serde(default)]
+    open_comments: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShowInput {
+    project: String,
+    review_id: String,
+    #[serde(default)]
+    no_body: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartInput {
+    project: String,
+    on: String,
+    base: Option<String>,
+    implements: Option<String>,
+    follows: Option<String>,
+    author: Option<String>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommentInput {
+    project: String,
+    review_id: String,
+    quote: Option<String>,
+    path: Option<String>,
+    occurrence: Option<usize>,
+    near_line: Option<u32>,
+    line: Option<String>,
+    doc: Option<String>,
+    anchor_state: Option<String>,
+    intended_path: Option<String>,
+    document: Option<String>,
+    on_anchor_failure: Option<String>,
+    body: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubmitInput {
+    project: String,
+    review_id: String,
+    verdict: String,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UpdateInput {
+    project: String,
+    review_id: String,
+    state: Option<String>,
+    comment: Option<u32>,
+    status: Option<String>,
+    applied_commit: Option<String>,
+    reply: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeleteInput {
+    project: String,
+    review_id: String,
+    #[serde(default)]
+    force: bool,
+}
+
+fn core(err: rdm_core::error::Error) -> ExtensionError {
+    KIT.core(err)
+}
+
+/// Refuses input that needs the caller's repositories until the workspace
+/// ports reach operations.
+fn needs_workspace(what: &str) -> ExtensionError {
+    KIT.invalid_input(format!(
+        "{what} reads the caller's repositories, which this operation cannot reach yet"
+    ))
+}
+
+/// Every refusal of two inputs given together, as the command's flags
+/// conflict.
+fn conflicts(pairs: &[(&str, bool, &str, bool)]) -> Result<(), ExtensionError> {
+    for (a, has_a, b, has_b) in pairs {
+        if *has_a && *has_b {
+            return Err(KIT.invalid_input(format!("{a} cannot be combined with {b}")));
+        }
+    }
+    Ok(())
+}
+
+/// Review `review_id` as `review show` prints it, its `change/` anchors
+/// read through the attached source.
+fn review_now(
+    store: &HostStore<'_>,
+    project: &str,
+    review_id: &str,
+    no_body: bool,
+) -> Result<Value, ExtensionError> {
+    let source = HostSource::new(store.host_ref());
+    KIT.output(
+        rdm_core::ops::reviews::review_view(store, project, review_id, no_body, Ok(Some(&source)))
+            .map_err(core)?,
+    )
+}
+
+/// `reviews` as `review list` prints them.
+fn review_list(
+    store: &HostStore<'_>,
+    project: &str,
+    reviews: &[(
+        String,
+        rdm_core::document::Document<rdm_core::model::Review>,
+    )],
+) -> Result<Value, ExtensionError> {
+    let source = HostSource::new(store.host_ref());
+    KIT.output(
+        reviews
+            .iter()
+            .map(|(id, doc)| {
+                json::review_reading_to_json(
+                    id,
+                    doc,
+                    rdm_core::ops::reviews::read_review(
+                        store,
+                        project,
+                        &doc.frontmatter,
+                        Ok(Some(&source)),
+                    ),
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+impl Extension for ReviewsExtension {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        let actor = host.context().actor().map(str::to_string);
+        let mut store = HostStore::new(host);
+        match op {
+            "review.blocked" => {
+                let ProjectInput { project } = KIT.input(raw)?;
+                let items =
+                    rdm_core::ops::review::blocked_phases(&store, &project).map_err(core)?;
+                Ok(Value::Array(
+                    items
+                        .iter()
+                        .map(|item| {
+                            json!({
+                                "identifier": item.identifier,
+                                "project": item.project,
+                                "title": item.title,
+                                "reason": item.reason,
+                            })
+                        })
+                        .collect(),
+                ))
+            }
+            "review.list" => {
+                let ListInput {
+                    project,
+                    on,
+                    state,
+                    verdict,
+                    author,
+                    mine,
+                    open_comments,
+                } = KIT.input(raw)?;
+                conflicts(&[("mine", mine, "author", author.is_some())])?;
+                let author = if mine {
+                    Some(actor.ok_or_else(|| {
+                        KIT.invalid_input("mine needs an actor in the call context")
+                    })?)
+                } else {
+                    author
+                };
+                let target = on
+                    .as_deref()
+                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .transpose()
+                    .map_err(core)?;
+                let filtered = rdm_core::ops::reviews::query_reviews(
+                    &store,
+                    &project,
+                    &ReviewFilter {
+                        target,
+                        state: KIT.parse::<ReviewState>(state)?,
+                        verdict: KIT.parse::<Verdict>(verdict)?,
+                        author,
+                        open_comments,
+                        ..Default::default()
+                    },
+                )
+                .map_err(core)?;
+                review_list(&store, &project, &filtered)
+            }
+            "review.requests" => {
+                let ProjectInput { project } = KIT.input(raw)?;
+                let filtered =
+                    rdm_core::ops::reviews::change_requests(&store, &project).map_err(core)?;
+                review_list(&store, &project, &filtered)
+            }
+            "review.show" => {
+                let ShowInput {
+                    project,
+                    review_id,
+                    no_body,
+                } = KIT.input(raw)?;
+                review_now(&store, &project, &review_id, no_body)
+            }
+            "review.start" => {
+                let StartInput {
+                    project,
+                    on,
+                    base,
+                    implements,
+                    follows,
+                    author,
+                    body,
+                } = KIT.input(raw)?;
+                conflicts(&[("follows", follows.is_some(), "base", base.is_some())])?;
+                let author = author.or(actor).ok_or_else(|| {
+                    KIT.invalid_input("no review author: pass author, or call with an actor")
+                })?;
+                let parsed = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
+                    .map_err(core)?;
+                if matches!(parsed, ReviewTarget::Change { .. }) {
+                    return Err(needs_workspace("a change/ review"));
+                }
+                if base.is_some() {
+                    return Err(KIT.invalid_input(
+                        "base only applies to a change review — start one on change/<sha> to use \
+                         it",
+                    ));
+                }
+                if implements.is_some() {
+                    return Err(core(rdm_core::error::Error::ReviewImplementsNotApplicable(
+                        parsed.label(),
+                    )));
+                }
+                if follows.is_some() {
+                    return Err(core(rdm_core::error::Error::ReviewFollowsNotApplicable(
+                        parsed.label(),
+                    )));
+                }
+                let doc = rdm_core::ops::reviews::create_review(
+                    &mut store,
+                    CreateReview {
+                        project: &project,
+                        author: &author,
+                        target: parsed,
+                        body: body.as_deref(),
+                        implements: None,
+                        change_branch: None,
+                        follows: None,
+                    },
+                )
+                .map_err(core)?;
+                let id = doc.frontmatter.id.clone();
+                KIT.output(json::review_to_json(&id, &doc, &[], &[], &[]))
+            }
+            "review.comment" => {
+                let CommentInput {
+                    project,
+                    review_id,
+                    quote,
+                    path,
+                    occurrence,
+                    near_line,
+                    line,
+                    doc,
+                    anchor_state,
+                    intended_path,
+                    document,
+                    on_anchor_failure,
+                    body,
+                } = KIT.input(raw)?;
+                let has_quote = quote.is_some();
+                for (name, given) in [
+                    ("path", path.is_some()),
+                    ("occurrence", occurrence.is_some()),
+                    ("near_line", near_line.is_some()),
+                ] {
+                    if given && !has_quote {
+                        return Err(KIT.invalid_input(format!("{name} requires quote")));
+                    }
+                }
+                conflicts(&[
+                    (
+                        "near_line",
+                        near_line.is_some(),
+                        "occurrence",
+                        occurrence.is_some(),
+                    ),
+                    ("line", line.is_some(), "quote", has_quote),
+                    (
+                        "line",
+                        line.is_some(),
+                        "anchor_state",
+                        anchor_state.is_some(),
+                    ),
+                    (
+                        "line",
+                        line.is_some(),
+                        "intended_path",
+                        intended_path.is_some(),
+                    ),
+                    ("anchor_state", anchor_state.is_some(), "quote", has_quote),
+                    ("intended_path", intended_path.is_some(), "quote", has_quote),
+                    ("document", document.is_some(), "quote", has_quote),
+                    ("document", document.is_some(), "path", path.is_some()),
+                    ("document", document.is_some(), "line", line.is_some()),
+                    (
+                        "document",
+                        document.is_some(),
+                        "intended_path",
+                        intended_path.is_some(),
+                    ),
+                    (
+                        "document",
+                        document.is_some(),
+                        "on_anchor_failure",
+                        on_anchor_failure.is_some(),
+                    ),
+                    (
+                        "on_anchor_failure",
+                        on_anchor_failure.is_some(),
+                        "anchor_state",
+                        anchor_state.is_some(),
+                    ),
+                ])?;
+                if on_anchor_failure.is_some() && !has_quote && line.is_none() && path.is_none() {
+                    return Err(KIT.invalid_input("on_anchor_failure requires an anchor request"));
+                }
+                let review_doc = rdm_core::ops::reviews::get_review(&store, &project, &review_id)
+                    .map_err(core)?;
+                if review_doc.frontmatter.state != ReviewState::Draft {
+                    return Err(core(rdm_core::error::Error::ReviewNotDraft(
+                        review_id.clone(),
+                    )));
+                }
+                let doc_scope = match &doc {
+                    None => None,
+                    Some(reference) => match &review_doc.frontmatter.target {
+                        ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(
+                            rdm_core::ops::reviews::parse_comment_doc_ref(
+                                &store, &project, roadmap, reference,
+                            )
+                            .map_err(core)?,
+                        ),
+                        _ => return Err(core(rdm_core::error::Error::CommentDocNotApplicable)),
+                    },
+                };
+                let document = document
+                    .as_deref()
+                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .transpose()
+                    .map_err(core)?;
+                let Some(body) = rdm_core::ops::reviews::nonblank(Some(body)) else {
+                    return Err(KIT.invalid_input("comment body must not be empty"));
+                };
+                let needs_source =
+                    matches!(review_doc.frontmatter.target, ReviewTarget::Change { .. })
+                        && (has_quote || path.is_some());
+                if needs_source {
+                    return Err(needs_workspace("anchoring a change/ review's comment"));
+                }
+                let mode = KIT
+                    .parse::<OnAnchorFailure>(on_anchor_failure)?
+                    .unwrap_or_default();
+                let selector = occurrence
+                    .map(QuoteSelector::Occurrence)
+                    .or(near_line.map(QuoteSelector::NearLine));
+                let added = rdm_core::ops::reviews::add_comment_with_anchor(
+                    &mut store,
+                    None::<&rdm_core::source::MemorySourceRepo>,
+                    AddComment {
+                        project: &project,
+                        review_id: &review_id,
+                        body: &body,
+                        doc: doc_scope,
+                        anchor: None,
+                        anchor_state: KIT.parse::<AnchorState>(anchor_state)?,
+                        intended_path: intended_path.as_deref(),
+                        document,
+                    },
+                    AnchorRequest {
+                        quote: quote.as_deref(),
+                        path: path.as_deref(),
+                        selector,
+                        lines: KIT.parse::<LineRange>(line)?,
+                    },
+                    mode,
+                )
+                .map_err(core)?;
+                KIT.output(json::comment_added_to_json(
+                    &review_id,
+                    &added.doc,
+                    added.comment_id,
+                ))
+            }
+            "review.submit" => {
+                let SubmitInput {
+                    project,
+                    review_id,
+                    verdict,
+                    body,
+                } = KIT.input(raw)?;
+                let verdict = KIT.parse::<Verdict>(Some(verdict))?;
+                if body.as_deref().is_some_and(|b| b.trim().is_empty()) {
+                    let existing = rdm_core::ops::reviews::get_review(&store, &project, &review_id)
+                        .map_err(core)?;
+                    if rdm_core::ops::reviews::blank_summary_refused(
+                        body.as_deref(),
+                        &existing.body,
+                    ) {
+                        return Err(KIT.invalid_input(
+                            "refusing to replace the review's non-empty summary with a blank body",
+                        ));
+                    }
+                }
+                if let Some(b) = rdm_core::ops::reviews::nonblank(body) {
+                    rdm_core::ops::reviews::set_summary(
+                        &mut store,
+                        &project,
+                        &review_id,
+                        BodyUpdate::Set(b),
+                    )
+                    .map_err(core)?;
+                }
+                rdm_core::ops::reviews::submit_review(&mut store, &project, &review_id, verdict)
+                    .map_err(core)?;
+                review_now(&store, &project, &review_id, false)
+            }
+            "review.update" => {
+                let UpdateInput {
+                    project,
+                    review_id,
+                    state,
+                    comment,
+                    status,
+                    applied_commit,
+                    reply,
+                } = KIT.input(raw)?;
+                if comment.is_none() && (status.is_some() || reply.is_some()) {
+                    return Err(KIT.invalid_input("status and reply require comment"));
+                }
+                if state.is_none() && comment.is_none() {
+                    return Err(KIT.invalid_input(
+                        "nothing to update — pass state and/or comment with status, \
+                         applied_commit or reply",
+                    ));
+                }
+                if comment.is_some()
+                    && status.is_none()
+                    && applied_commit.is_none()
+                    && reply.is_none()
+                {
+                    return Err(KIT.invalid_input(
+                        "pass at least one of status, applied_commit or reply with comment",
+                    ));
+                }
+                if applied_commit.is_some() {
+                    return Err(needs_workspace("resolving applied_commit"));
+                }
+                let status = KIT.parse::<ReviewCommentStatus>(status)?;
+                let transition = match state.as_deref() {
+                    None => None,
+                    Some("addressed") => Some(ReviewTransition::Addressed),
+                    Some("dismissed") => Some(ReviewTransition::Dismissed),
+                    Some(other) => {
+                        return Err(KIT.invalid_input(format!(
+                            "state '{other}' is not one of addressed, dismissed"
+                        )));
+                    }
+                };
+                if let Some(comment_id) = comment {
+                    rdm_core::ops::reviews::update_comment(
+                        &mut store,
+                        UpdateComment {
+                            project: &project,
+                            review_id: &review_id,
+                            comment_id,
+                            status,
+                            reply: reply.as_deref(),
+                            ..Default::default()
+                        },
+                    )
+                    .map_err(core)?;
+                }
+                if let Some(transition) = transition {
+                    rdm_core::ops::reviews::update_review(
+                        &mut store, &project, &review_id, transition,
+                    )
+                    .map_err(core)?;
+                }
+                review_now(&store, &project, &review_id, false)
+            }
+            "review.delete" => {
+                let DeleteInput {
+                    project,
+                    review_id,
+                    force,
+                } = KIT.input(raw)?;
+                rdm_core::ops::reviews::delete_review(&mut store, &project, &review_id, force)
+                    .map_err(core)?;
+                Ok(json!({ "deleted": format!("review/{review_id}") }))
+            }
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_manifest_registers() {
+        let kinds = rdm_core::builtin_kinds::builtin();
+        let host = rdm_host::ExtensionHost::builder(kinds)
+            .extension(Box::new(ReviewsExtension::new()))
+            .build();
+        assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+        for op in operations() {
+            assert_eq!(
+                host.operation(&op.name).map(|(ext, _)| ext),
+                Some("reviews")
+            );
+        }
+    }
+}

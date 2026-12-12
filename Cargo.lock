@@ -2221,6 +2221,7 @@ dependencies = [
  "rdm-ext-links",
  "rdm-ext-plans",
  "rdm-ext-projects",
+ "rdm-ext-reviews",
  "rdm-ext-roadmaps",
  "rdm-ext-runs",
  "rdm-ext-search",
@@ -2302,6 +2303,17 @@ dependencies = [
 
 [[package]]
 name = "rdm-ext-projects"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rdm-ext-reviews"
 version = "0.25.0"
 dependencies = [
  "rdm-core",

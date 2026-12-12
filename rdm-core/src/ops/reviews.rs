@@ -1779,6 +1779,75 @@ pub fn resolve_review(
     }
 }
 
+/// The per-review read `review show` and `review list` report: what
+/// [`resolve_review`] answers for `review`, reading a `change/` review's
+/// anchors through `source`.
+///
+/// `source` is what the caller found: `Ok(Some(_))` a source repository,
+/// `Ok(None)` none to read, `Err(note)` none, with why — the note is
+/// reported as the read's `source_note`. A review of any other target reads
+/// no source, whatever `source` is.
+pub fn read_review<S: SourceRepo>(
+    store: &impl VersionedStore,
+    project: &str,
+    review: &Review,
+    source: std::result::Result<Option<&S>, String>,
+) -> ReviewResolution {
+    let no_source = None::<&S>;
+    if !matches!(review.target, ReviewTarget::Change { .. }) {
+        return resolve_review(store, project, review, no_source);
+    }
+    match source {
+        Ok(source) => resolve_review(store, project, review, source),
+        Err(note) => ReviewResolution {
+            source_note: Some(note),
+            ..resolve_review(store, project, review, no_source)
+        },
+    }
+}
+
+/// What `review show --format json` prints for review `review_id`: the
+/// review with [`read_review`]'s resolutions, its summary and comment
+/// bodies emptied under `no_body` (after the read, which needs them).
+///
+/// # Errors
+///
+/// As [`get_review`].
+pub fn review_view<S: SourceRepo>(
+    store: &impl VersionedStore,
+    project: &str,
+    review_id: &str,
+    no_body: bool,
+    source: std::result::Result<Option<&S>, String>,
+) -> Result<crate::json::ReviewJson> {
+    let mut doc = get_review(store, project, review_id)?;
+    let reading = read_review(store, project, &doc.frontmatter, source);
+    if no_body {
+        doc.body = String::new();
+        for comment in &mut doc.frontmatter.comments {
+            comment.body = String::new();
+        }
+    }
+    Ok(crate::json::review_reading_to_json(
+        review_id, &doc, reading,
+    ))
+}
+
+/// A review summary or comment body as given: `None` when it is absent or
+/// blank (whitespace only), which the review commands treat as no text.
+#[must_use]
+pub fn nonblank(text: Option<String>) -> Option<String> {
+    text.filter(|t| !t.trim().is_empty())
+}
+
+/// Whether a submit's summary must be refused: a blank summary was given
+/// (`raw` is `Some` but blank) while the review already has a non-empty
+/// one, which a blank summary would otherwise silently keep.
+#[must_use]
+pub fn blank_summary_refused(raw: Option<&str>, existing_summary: &str) -> bool {
+    raw.is_some_and(|b| b.trim().is_empty()) && !existing_summary.trim().is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

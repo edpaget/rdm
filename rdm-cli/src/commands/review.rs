@@ -460,7 +460,7 @@ pub fn run(
                         .context("failed to resolve --document")
                 })
                 .transpose()?;
-            let Some(body) = resolve_review_body(body, no_edit)?.filter(|b| !b.trim().is_empty())
+            let Some(body) = rdm_core::ops::reviews::nonblank(resolve_review_body(body, no_edit)?)
             else {
                 bail!("comment body must not be empty — pass --body <text>");
             };
@@ -535,16 +535,19 @@ pub fn run(
             // entities (task/phase/roadmap update) already depend on.
             let raw_body = resolve_review_body(body, no_edit)?;
             let blank_body_given = raw_body.as_deref().is_some_and(|b| b.trim().is_empty());
-            let body = raw_body.filter(|b| !b.trim().is_empty());
             if blank_body_given {
                 let existing = rdm_core::ops::reviews::get_review(store, &project, &review_id)
                     .context("failed to load review")?;
-                if !existing.body.trim().is_empty() {
+                if rdm_core::ops::reviews::blank_summary_refused(
+                    raw_body.as_deref(),
+                    &existing.body,
+                ) {
                     bail!(
                         "refusing to replace the review's non-empty summary with a blank --body — pass non-empty text, or omit --body to keep the existing summary"
                     );
                 }
             }
+            let body = rdm_core::ops::reviews::nonblank(raw_body);
             let doc = commit_mutation(store, "failed to submit review", |s| {
                 if let Some(b) = &body {
                     rdm_core::ops::reviews::set_summary(
@@ -762,14 +765,7 @@ fn review_json(
     doc: &Document<Review>,
     reading: rdm_core::ops::reviews::ReviewResolution,
 ) -> json::ReviewJson {
-    json::review_to_json(
-        review_id,
-        doc,
-        &reading.resolutions,
-        &reading.comment_notes,
-        &reading.targets,
-    )
-    .with_source_note(reading.source_note)
+    json::review_reading_to_json(review_id, doc, reading)
 }
 
 /// Prints one review as [`review_json`] builds it.
@@ -808,33 +804,37 @@ fn resolve_all(
     project: &str,
     doc: &Document<Review>,
 ) -> rdm_core::ops::reviews::ReviewResolution {
-    use rdm_core::ops::reviews::resolve_review;
+    use rdm_core::ops::reviews::read_review;
     use rdm_core::source::MemorySourceRepo;
 
     let review = &doc.frontmatter;
     // `MemorySourceRepo` only names the type of `None`; it is never built.
-    let no_source = None::<&MemorySourceRepo>;
+    let no_source: std::result::Result<Option<&MemorySourceRepo>, String> = Ok(None);
     if !matches!(review.target, ReviewTarget::Change { .. }) {
-        return resolve_review(store, project, review, no_source);
+        return read_review(store, project, review, no_source);
     }
     #[cfg(feature = "git")]
     {
         match crate::source_repo::discover_source_repo(store, project) {
-            Ok(source) => resolve_review(store, project, review, Some(&source)),
-            Err(e) => rdm_core::ops::reviews::ReviewResolution {
-                source_note: Some(e.to_string()),
-                ..resolve_review(store, project, review, no_source)
-            },
+            Ok(source) => read_review(store, project, review, Ok(Some(&source))),
+            Err(e) => read_review(
+                store,
+                project,
+                review,
+                Err::<Option<&MemorySourceRepo>, _>(e.to_string()),
+            ),
         }
     }
     #[cfg(not(feature = "git"))]
     {
-        rdm_core::ops::reviews::ReviewResolution {
-            source_note: Some(
+        read_review(
+            store,
+            project,
+            review,
+            Err::<Option<&MemorySourceRepo>, _>(
                 "this build has no git support — anchor resolution skipped".to_string(),
             ),
-            ..resolve_review(store, project, review, no_source)
-        }
+        )
     }
 }
 

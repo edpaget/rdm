@@ -4,7 +4,7 @@
 //! `RDM_SESSION` and git identity), and committed in two commits — the
 //! seed, then a body edit — so `--at` and `history` have something to show.
 //! nextest runs every test in its own process, so the built template is
-//! cached under `$CARGO_TARGET_TMPDIR/op_parity/<key>`, keyed by this test
+//! cached under `$TMPDIR/rdm-op-parity/<key>`, keyed by this test
 //! binary and the `rdm` binary, and guarded by a file lock: the first
 //! process to need it builds it and every other one reuses it. The code
 //! repo inside it is shared read-only by every copy.
@@ -77,8 +77,11 @@ pub fn meta(key: &str) -> String {
         .clone()
 }
 
+/// Where built templates are cached: the system temp directory, never
+/// under the checkout (`$CARGO_TARGET_TMPDIR` is inside it), because the
+/// template is built by commands that read the git checkout they run in.
 fn cache_dir() -> PathBuf {
-    Path::new(env!("CARGO_TARGET_TMPDIR")).join("op_parity")
+    std::env::temp_dir().join("rdm-op-parity")
 }
 
 /// A key naming this test binary and the `rdm` binary, so a rebuild of
@@ -425,8 +428,23 @@ fn build(parent: &Path) -> Result<Template, Failure> {
     done_roadmap(&fixture)?;
     plans(&fixture, &mut meta)?;
     runs(&fixture, &mut meta)?;
+    fixture.ok(&[
+        "task",
+        "create",
+        "review-me",
+        "--title",
+        "Review me",
+        "--body",
+        "First line mentions alpha.\nSecond line mentions alpha.\nThird line is plain.\n",
+        "--no-edit",
+        "--project",
+        p,
+    ])?;
+    let feature_sha = feature_commit(&fixture, &code)?;
     fixture.ok(&["commit", "-m", "seed: op_parity template"])?;
     let seed = head(&fixture)?;
+    reviews(&fixture, &mut meta, &feature_sha)?;
+    meta.insert("feature_sha".to_string(), feature_sha);
     steps(
         &fixture,
         &[
@@ -821,4 +839,201 @@ fn done_roadmap(fixture: &SeededPlan) -> Result<(), Failure> {
             ],
         ],
     )
+}
+
+/// A `feature` branch in the code repo, one commit past `main`, revising
+/// `src/lib.rs`; returns that commit's SHA. The code repo is left on
+/// `main`.
+fn feature_commit(fixture: &SeededPlan, code: &Path) -> Result<String, Failure> {
+    let git = |args: &[&str]| fixture.sandbox.git(code, args);
+    git(&["checkout", "--quiet", "-b", "feature"])?;
+    std::fs::write(
+        code.join("src/lib.rs"),
+        "pub fn answer() -> u32 {\n    // the answer, revised\n    43\n}\n",
+    )
+    .map_err(infra)?;
+    git(&["commit", "--quiet", "-am", "feat: revise the answer"])?;
+    let sha = git(&["rev-parse", "HEAD"])?.trim().to_string();
+    git(&["checkout", "--quiet", "main"])?;
+    Ok(sha)
+}
+
+/// The id of the review `args` (a `review start`) started.
+fn start_review(fixture: &SeededPlan, args: &[&str]) -> Result<String, Failure> {
+    let mut all = vec!["--format", "json", "review", "start"];
+    all.extend(args);
+    all.extend(["--no-edit", "--project", PROJECT]);
+    let review = fixture.json(&all)?;
+    review["id"]
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| infra(format!("review start printed no id: {review}")))
+}
+
+/// Reviews, started on the first template commit (their `created_commit`):
+///
+/// - `review_draft`: a draft on `task/review-me`, whose body repeats a
+///   quote;
+/// - `review_rc`: submitted `request-changes` on `task/review-task`, with a
+///   quote, a line and a whole-document comment;
+/// - `review_addressed`: on `roadmap/second-roadmap`, its comment resolved
+///   and the review addressed;
+/// - `review_roadmap_draft`: a draft on `roadmap/second-roadmap`, by
+///   `fixture-author` (every other review's author is the sandbox's);
+/// - `review_change`: a submitted `change/` review of `feature_sha`, with a
+///   comment anchored in `src/lib.rs`.
+fn reviews(
+    fixture: &SeededPlan,
+    meta: &mut BTreeMap<String, String>,
+    feature_sha: &str,
+) -> Result<(), Failure> {
+    let p = PROJECT;
+    let draft = start_review(fixture, &["--on", "task/review-me"])?;
+    let rc = start_review(fixture, &["--on", "task/review-task"])?;
+    steps(
+        fixture,
+        &[
+            &[
+                "review",
+                "comment",
+                &rc,
+                "--quote",
+                "Awaiting review",
+                "--body",
+                "Say what is awaited.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "comment",
+                &rc,
+                "--line",
+                "1",
+                "--body",
+                "Line one is thin.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "comment",
+                &rc,
+                "--body",
+                "Whole document.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "submit",
+                &rc,
+                "--verdict",
+                "request-changes",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    let addressed = start_review(fixture, &["--on", "roadmap/second-roadmap"])?;
+    steps(
+        fixture,
+        &[
+            &[
+                "review",
+                "comment",
+                &addressed,
+                "--body",
+                "Tighten the plan.",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "submit",
+                &addressed,
+                "--verdict",
+                "request-changes",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "update",
+                &addressed,
+                "--comment",
+                "1",
+                "--status",
+                "addressed",
+                "--reply",
+                "Tightened.",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "update",
+                &addressed,
+                "--state",
+                "addressed",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    let roadmap_draft = start_review(
+        fixture,
+        &[
+            "--on",
+            "roadmap/second-roadmap",
+            "--author",
+            "fixture-author",
+        ],
+    )?;
+    let change_ref = format!("change/{feature_sha}");
+    let change = start_review(
+        fixture,
+        &["--on", &change_ref, "--implements", "rdm:plan/beta-plan"],
+    )?;
+    steps(
+        fixture,
+        &[
+            &[
+                "review",
+                "comment",
+                &change,
+                "--quote",
+                "the answer, revised",
+                "--path",
+                "src/lib.rs",
+                "--body",
+                "Why revise it?",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+            &[
+                "review",
+                "submit",
+                &change,
+                "--verdict",
+                "comment",
+                "--no-edit",
+                "--project",
+                p,
+            ],
+        ],
+    )?;
+    meta.insert("review_draft".to_string(), draft);
+    meta.insert("review_rc".to_string(), rc);
+    meta.insert("review_addressed".to_string(), addressed);
+    meta.insert("review_roadmap_draft".to_string(), roadmap_draft);
+    meta.insert("review_change".to_string(), change);
+    Ok(())
 }
