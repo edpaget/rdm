@@ -30,7 +30,11 @@ pub enum RenderFlavor {
 }
 
 /// Builds a `- **Label:** value` bullet item for a Markdown metadata list.
-fn meta_bullet(label: &str, value: &str) -> Vec<ast::Inline> {
+///
+/// Shared with renderers outside `rdm-core` so their metadata lists read
+/// exactly like core's.
+#[must_use]
+pub fn meta_bullet(label: &str, value: &str) -> Vec<ast::Inline> {
     vec![
         ast::Inline::bold(&format!("{label}:")),
         ast::Inline::text(&format!(" {value}")),
@@ -38,7 +42,11 @@ fn meta_bullet(label: &str, value: &str) -> Vec<ast::Inline> {
 }
 
 /// Builds header cells from plain-text column labels.
-fn header_cells(labels: &[&str]) -> Vec<Vec<ast::Inline>> {
+///
+/// Shared with renderers outside `rdm-core` so their tables read exactly like
+/// core's.
+#[must_use]
+pub fn header_cells(labels: &[&str]) -> Vec<Vec<ast::Inline>> {
     labels.iter().map(|h| vec![ast::Inline::text(h)]).collect()
 }
 

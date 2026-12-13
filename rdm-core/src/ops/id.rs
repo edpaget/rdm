@@ -1,5 +1,5 @@
 //! Timestamp-based id generation and collision probing, shared by the
-//! id-keyed document kinds (reviews and runs).
+//! id-keyed document kinds (reviews here, runs in the runs extension).
 //!
 //! An id is `YYYY-MM-DD-HHMM-xxxx`: the mint instant to the minute, plus a
 //! 4-hex-digit suffix hashed from the instant's nanoseconds, a process-local
@@ -10,10 +10,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use chrono::{DateTime, Utc};
 
-use crate::error::{Error, Result};
-
 /// Maximum attempts to find a non-colliding id before giving up.
-pub(crate) const MAX_ID_ATTEMPTS: u32 = 20;
+pub const MAX_ID_ATTEMPTS: u32 = 20;
 
 /// Process-local counter mixed into id suffixes so two ids generated at the
 /// same instant within one process still differ.
@@ -22,7 +20,21 @@ static ID_COUNTER: AtomicU32 = AtomicU32::new(0);
 /// Generates a timestamp-based id: `YYYY-MM-DD-HHMM-xxxx` where `xxxx` is a
 /// 4-hex-digit suffix derived from the timestamp, a process-local counter,
 /// and the process id.
-pub(crate) fn generate_timestamp_id(now: DateTime<Utc>) -> String {
+///
+/// The suffix is not unique on its own: probe candidates with
+/// [`next_available_id`].
+///
+/// # Examples
+///
+/// ```
+/// use chrono::TimeZone;
+/// use rdm_core::ops::id::generate_timestamp_id;
+///
+/// let now = chrono::Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 5).unwrap();
+/// assert!(generate_timestamp_id(now).starts_with("2026-09-24-1530-"));
+/// ```
+#[must_use]
+pub fn generate_timestamp_id(now: DateTime<Utc>) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     now.timestamp_nanos_opt()
@@ -39,12 +51,28 @@ pub(crate) fn generate_timestamp_id(now: DateTime<Utc>) -> String {
 ///
 /// # Errors
 ///
-/// Returns `on_exhausted` when every attempt collided.
-pub(crate) fn next_available_id(
+/// Returns `on_exhausted` when every attempt collided. The error type is the
+/// caller's, so a kind outside `rdm-core` names its own exhaustion error.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::ops::id::next_available_id;
+///
+/// let taken = ["a"];
+/// let mut ids = ["a", "b"].into_iter();
+/// let id = next_available_id(
+///     |id| taken.contains(&id),
+///     || ids.next().unwrap_or("z").to_string(),
+///     "exhausted",
+/// );
+/// assert_eq!(id, Ok("b".to_string()));
+/// ```
+pub fn next_available_id<E>(
     exists: impl Fn(&str) -> bool,
     mut candidate: impl FnMut() -> String,
-    on_exhausted: Error,
-) -> Result<String> {
+    on_exhausted: E,
+) -> std::result::Result<String, E> {
     for _ in 0..MAX_ID_ATTEMPTS {
         let id = candidate();
         if !exists(&id) {
@@ -57,6 +85,7 @@ pub(crate) fn next_available_id(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::Error;
     use chrono::TimeZone;
 
     #[test]
@@ -78,9 +107,9 @@ mod tests {
                 calls += 1;
                 "stuck".to_string()
             },
-            Error::RunIdExhausted,
+            Error::ReviewIdExhausted,
         );
-        assert!(matches!(result, Err(Error::RunIdExhausted)));
+        assert!(matches!(result, Err(Error::ReviewIdExhausted)));
         assert_eq!(calls, MAX_ID_ATTEMPTS);
     }
 }

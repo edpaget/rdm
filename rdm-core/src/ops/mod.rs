@@ -12,8 +12,9 @@ pub mod backlog;
 pub mod gate;
 /// Revision history of a phase or task: every committed revision, parsed.
 pub mod history;
-/// Shared timestamp-id generation and collision probing (reviews, runs).
-pub(crate) mod id;
+/// Shared timestamp-id generation and collision probing for id-keyed kinds
+/// (reviews here, runs in the runs extension).
+pub mod id;
 /// Plan repo initialization.
 pub mod init;
 /// Resolution of parsed `rdm:` links (item existence, code-link rev/URL)

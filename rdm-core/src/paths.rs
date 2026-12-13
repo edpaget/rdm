@@ -91,7 +91,21 @@ pub fn describe_path(path: &str) -> String {
 }
 
 /// Returns the path to a project's `project.md` file.
-pub(crate) fn project_md_path(project: &str) -> RelPath {
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(
+///     rdm_core::paths::project_md_path("fbm").as_str(),
+///     "projects/fbm/project.md"
+/// );
+/// ```
+///
+/// # Panics
+///
+/// Panics if `project` contains a `.` or `..` path component or a `\\`, or
+/// starts with `/`.
+pub fn project_md_path(project: &str) -> RelPath {
     RelPath::new(&format!("projects/{project}/project.md")).expect("valid path")
 }
 
@@ -149,7 +163,18 @@ pub fn review_path(project: &str, review_id: &str) -> RelPath {
 /// A caller-supplied name (a run id, a phase stem) that fails this check can
 /// never name a stored file, so callers map it to their not-found error
 /// before handing it to a path builder that would otherwise panic.
-pub(crate) fn is_single_component(name: &str) -> bool {
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::paths::is_single_component;
+///
+/// assert!(is_single_component("2026-09-24-1530-a1b2"));
+/// assert!(!is_single_component("../escape"));
+/// assert!(!is_single_component(""));
+/// ```
+#[must_use]
+pub fn is_single_component(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
 }
 

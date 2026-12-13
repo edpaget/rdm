@@ -12,7 +12,16 @@ use crate::store::{RelPath, Store, VersionedStore};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
 /// failure names the document it came from.
-pub(crate) fn parse_stored<T>(path: &RelPath, content: &str) -> Result<Document<T>>
+///
+/// For a kind whose loader lives outside `rdm-core` and reads the file
+/// through its own path builder.
+///
+/// # Errors
+///
+/// Returns [`Error::FrontmatterParse`] naming `path` when the frontmatter is
+/// malformed or does not fit `T`, or any other parse error
+/// [`Document::parse`] reports.
+pub fn parse_stored<T>(path: &RelPath, content: &str) -> Result<Document<T>>
 where
     T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
