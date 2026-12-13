@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
-use rdm_core::item_ref::ItemKind;
+use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK, builtin};
 use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
 
 use crate::content_type::ResponseFormat;
@@ -49,11 +49,16 @@ struct SearchResultItem {
     score: u32,
 }
 
-/// Builds the detail page href for a search result.
-fn result_href(project: &str, kind: ItemKind, identifier: &str) -> String {
+/// Builds the detail page href for a search result of the kind registered
+/// as `kind`.
+///
+/// A kind without its own page here falls back to
+/// `/projects/{project}/{kind}/{identifier}`; the builtin registry the
+/// server searches never yields one.
+fn result_href(project: &str, kind: &str, identifier: &str) -> String {
     match kind {
-        ItemKind::Roadmap => format!("/projects/{project}/roadmaps/{identifier}"),
-        ItemKind::Phase => {
+        ROADMAP => format!("/projects/{project}/roadmaps/{identifier}"),
+        PHASE => {
             // identifier is "roadmap-slug/phase-stem"
             if let Some((roadmap, phase)) = identifier.split_once('/') {
                 format!("/projects/{project}/roadmaps/{roadmap}/phases/{phase}")
@@ -61,10 +66,11 @@ fn result_href(project: &str, kind: ItemKind, identifier: &str) -> String {
                 format!("/projects/{project}/roadmaps/{identifier}")
             }
         }
-        ItemKind::Task => format!("/projects/{project}/tasks/{identifier}"),
+        TASK => format!("/projects/{project}/tasks/{identifier}"),
         // No review detail page exists yet; this is the conventional slot
         // one would live at.
-        ItemKind::Review => format!("/projects/{project}/reviews/{identifier}"),
+        REVIEW => format!("/projects/{project}/reviews/{identifier}"),
+        other => format!("/projects/{project}/{other}/{identifier}"),
     }
 }
 
@@ -134,7 +140,8 @@ pub async fn search_items(
         min_score_ratio: params.min_score_ratio,
     };
 
-    let results = search(&store, &query, &filter).map_err(|e| error_response(e, format))?;
+    let results =
+        search(&store, builtin(), &query, &filter).map_err(|e| error_response(e, format))?;
     let truncated: Vec<_> = results.into_iter().take(limit).collect();
 
     match format {
@@ -142,9 +149,9 @@ pub async fn search_items(
             let embedded: Vec<_> = truncated
                 .iter()
                 .map(|r| {
-                    let href = result_href(&project, r.kind, &r.identifier);
+                    let href = result_href(&project, &r.kind, &r.identifier);
                     let item = SearchResultItem {
-                        kind: r.kind.to_string(),
+                        kind: r.kind.clone(),
                         identifier: r.identifier.clone(),
                         title: r.title.clone(),
                         snippet: r.snippet.clone(),
@@ -172,11 +179,11 @@ pub async fn search_items(
             let rows: Vec<SearchResultRow> = truncated
                 .iter()
                 .map(|r| SearchResultRow {
-                    kind: r.kind.to_string(),
+                    kind: r.kind.clone(),
                     title: r.title.clone(),
                     identifier: r.identifier.clone(),
                     snippet: r.snippet.clone(),
-                    href: result_href(&project, r.kind, &r.identifier),
+                    href: result_href(&project, &r.kind, &r.identifier),
                 })
                 .collect();
             let page = SearchResultsPage {

@@ -29,8 +29,9 @@ pub fn run(
                 older_than_days: i64::from(older_than),
                 tag,
             };
-            let report = backlog::report(store, &project, &opts)
-                .context("failed to build backlog report")?;
+            let report =
+                backlog::report(store, rdm_core::builtin_kinds::builtin(), &project, &opts)
+                    .context("failed to build backlog report")?;
 
             match format {
                 OutputFormat::Json => {

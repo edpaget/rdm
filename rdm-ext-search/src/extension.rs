@@ -170,7 +170,8 @@ impl Extension for SearchExtension {
                     min_score_ratio: Some(min_score_ratio.unwrap_or(DEFAULT_MIN_SCORE_RATIO)),
                 };
                 let results =
-                    crate::search::search(&store, &query, &filter).map_err(|e| KIT.core(e))?;
+                    crate::search::search(&store, store.host_ref().kinds(), &query, &filter)
+                        .map_err(|e| KIT.core(e))?;
                 let limit = usize::try_from(limit.unwrap_or(DEFAULT_LIMIT)).unwrap_or(usize::MAX);
                 KIT.output(
                     results
@@ -191,7 +192,8 @@ impl Extension for SearchExtension {
                     tag,
                 };
                 let report =
-                    crate::backlog::report(&store, &project, &opts).map_err(|e| KIT.core(e))?;
+                    crate::backlog::report(&store, store.host_ref().kinds(), &project, &opts)
+                        .map_err(|e| KIT.core(e))?;
                 KIT.output(report)
             }
             "tag.list" => {

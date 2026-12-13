@@ -197,7 +197,7 @@ pub fn format_search_table(results: &[SearchResult]) -> String {
         .map(|(i, r)| {
             [
                 (i + 1).to_string(),
-                format!("{:?}", r.kind),
+                capitalized(&r.kind),
                 r.title.clone(),
                 r.identifier.clone(),
                 r.snippet.clone(),
@@ -205,6 +205,16 @@ pub fn format_search_table(results: &[SearchResult]) -> String {
         })
         .collect();
     build_table(["#", "Type", "Title", "Identifier", "Snippet"], rows)
+}
+
+/// A kind name with its first character uppercased, as the search table's
+/// Type column shows it (`task` is `Task`).
+#[cfg(feature = "ext-search")]
+fn capitalized(kind: &str) -> String {
+    let mut chars = kind.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
 }
 
 /// Returns whether `tags` holds at least one tag — the gate for emitting a

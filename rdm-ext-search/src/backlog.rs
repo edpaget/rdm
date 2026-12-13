@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use rdm_core::error::Result;
 use rdm_core::item_ref::ItemKind;
+use rdm_core::kind::KindRegistry;
 use rdm_core::model::TaskStatus;
 use rdm_core::ops::roadmap::{RoadmapStatus, computed_status};
 use rdm_core::store::Store;
@@ -167,7 +168,15 @@ pub struct BacklogReport {
 /// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
 /// exist. Propagates I/O and frontmatter errors from the underlying
 /// task/roadmap/phase reads.
-pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result<BacklogReport> {
+///
+/// `kinds` is the registry the duplicate scan searches over; only its task
+/// kind is searched.
+pub fn report(
+    store: &impl Store,
+    kinds: &KindRegistry,
+    project: &str,
+    opts: &ReportOptions,
+) -> Result<BacklogReport> {
     let required_tag = opts.tag.as_deref();
 
     let all_tasks = rdm_core::ops::task::list_tasks(store, project)?;
@@ -197,7 +206,7 @@ pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result
         .collect();
 
     let stale_tasks = stale_tasks(&tasks, opts.older_than_days);
-    let duplicate_clusters = duplicate_clusters(store, project, &tasks, required_tag)?;
+    let duplicate_clusters = duplicate_clusters(store, kinds, project, &tasks, required_tag)?;
     let tag_clusters = tag_clusters(&tasks);
     let archivable_roadmaps = archivable_roadmaps(store, project, &roadmaps)?;
 
@@ -248,6 +257,7 @@ fn stale_tasks(
 /// results, sorted by first member slug ascending.
 fn duplicate_clusters(
     store: &impl Store,
+    kinds: &KindRegistry,
     project: &str,
     tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
     required_tag: Option<&str>,
@@ -283,7 +293,7 @@ fn duplicate_clusters(
             tags: tag_filter.clone(),
             min_score_ratio: Some(0.0),
         };
-        let results = crate::search::search(store, &doc_i.frontmatter.title, &filter)?;
+        let results = crate::search::search(store, kinds, &doc_i.frontmatter.title, &filter)?;
         let Some(self_score) = results
             .iter()
             .find(|r| &r.identifier == slug_i)
@@ -405,6 +415,7 @@ fn archivable_roadmaps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::builtin_kinds::builtin;
     use rdm_core::error::Error;
     use rdm_core::model::{Priority, TaskStatus};
     use rdm_core::store::MemoryStore;
@@ -449,7 +460,7 @@ mod tests {
     fn stale_task_past_threshold_is_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "old-task", "Old Task", None, 90);
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "old-task"));
     }
 
@@ -457,7 +468,7 @@ mod tests {
     fn fresh_task_under_threshold_not_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "new-task", "New Task", None, 5);
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "new-task"));
     }
 
@@ -465,7 +476,7 @@ mod tests {
     fn stale_boundary_inclusive_at_exact_threshold() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "boundary-task", "Boundary Task", None, 60);
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "boundary-task"));
     }
 
@@ -488,7 +499,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "wip-task"));
     }
 
@@ -511,7 +522,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "nr-task"));
     }
 
@@ -534,7 +545,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "done-task"));
     }
 
@@ -550,8 +561,8 @@ mod tests {
             older_than_days: 100,
             tag: None,
         };
-        let narrow_report = report(&store, "acme", &narrow).unwrap();
-        let wide_report = report(&store, "acme", &wide).unwrap();
+        let narrow_report = report(&store, builtin(), "acme", &narrow).unwrap();
+        let wide_report = report(&store, builtin(), "acme", &wide).unwrap();
         assert!(
             narrow_report
                 .stale_tasks
@@ -609,7 +620,7 @@ mod tests {
         )
         .unwrap();
 
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -647,7 +658,7 @@ mod tests {
             )
             .unwrap();
         }
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -699,7 +710,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "a terminal task must not participate in clustering: {:?}",
@@ -738,7 +749,7 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("search".to_string()),
         };
-        let report = report(&store, "acme", &opts).unwrap();
+        let report = report(&store, builtin(), "acme", &opts).unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "untagged candidate must be excluded by tag scope: {:?}",
@@ -796,7 +807,7 @@ mod tests {
         )
         .unwrap();
 
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -851,7 +862,7 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "distinct tasks that merely share vocabulary must not cluster: {:?}",
@@ -878,7 +889,7 @@ mod tests {
             )
             .unwrap();
         }
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         let cluster = report
             .tag_clusters
             .iter()
@@ -919,7 +930,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             !report.tag_clusters.iter().any(|c| c.tag == "billing"),
             "only one active task carries billing; must not cluster: {:?}",
@@ -942,7 +953,7 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.tag_clusters.is_empty());
     }
 
@@ -961,7 +972,7 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.tag_clusters.iter().any(|c| c.tag == "unique"));
     }
 
@@ -999,7 +1010,7 @@ mod tests {
             .unwrap();
         }
         // Without scoping, both a billing and an auth cluster exist.
-        let unscoped = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let unscoped = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(unscoped.tag_clusters.iter().any(|c| c.tag == "billing"));
         assert!(unscoped.tag_clusters.iter().any(|c| c.tag == "auth"));
         // Scoped to "auth": the billing tasks are out of scope, so no billing
@@ -1008,7 +1019,7 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("auth".to_string()),
         };
-        let scoped = report(&store, "acme", &opts).unwrap();
+        let scoped = report(&store, builtin(), "acme", &opts).unwrap();
         assert!(
             !scoped.tag_clusters.iter().any(|c| c.tag == "billing"),
             "out-of-scope tag must not cluster under --tag auth: {:?}",
@@ -1063,7 +1074,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             report
                 .archivable_roadmaps
@@ -1114,7 +1125,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             report
                 .archivable_roadmaps
@@ -1175,7 +1186,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1197,7 +1208,7 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1248,7 +1259,7 @@ mod tests {
         .unwrap();
 
         // Sanity: flagged before archiving.
-        let before = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let before = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             before
                 .archivable_roadmaps
@@ -1258,7 +1269,7 @@ mod tests {
 
         rdm_core::ops::roadmap::archive_roadmap(&mut store, "acme", "archive-me", false).unwrap();
 
-        let after = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let after = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             !after
                 .archivable_roadmaps
@@ -1315,7 +1326,7 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("nonexistent-tag".to_string()),
         };
-        let report = report(&store, "acme", &opts).unwrap();
+        let report = report(&store, builtin(), "acme", &opts).unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1330,7 +1341,7 @@ mod tests {
     #[test]
     fn empty_project_returns_empty_report() {
         let store = setup_store();
-        let report = report(&store, "acme", &ReportOptions::default()).unwrap();
+        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.stale_tasks.is_empty());
         assert!(report.duplicate_clusters.is_empty());
         assert!(report.tag_clusters.is_empty());
@@ -1340,7 +1351,7 @@ mod tests {
     #[test]
     fn report_errors_on_missing_project() {
         let store = MemoryStore::new();
-        let err = report(&store, "nope", &ReportOptions::default()).unwrap_err();
+        let err = report(&store, builtin(), "nope", &ReportOptions::default()).unwrap_err();
         assert!(matches!(err, Error::ProjectNotFound(_)));
     }
 }

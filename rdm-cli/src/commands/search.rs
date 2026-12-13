@@ -40,7 +40,8 @@ pub fn run(
         tags: Some(tags),
         min_score_ratio: Some(min_score_ratio),
     };
-    let results = search::search(&store, &query, &filter).context("search failed")?;
+    let results = search::search(&store, rdm_core::builtin_kinds::builtin(), &query, &filter)
+        .context("search failed")?;
     let results: Vec<_> = results.into_iter().take(limit).collect();
 
     match format {

@@ -15,6 +15,12 @@
 //! a [`HostStore`](rdm_host::HostStore), so every read goes through the
 //! host, and returns the value the command prints with `--format json`.
 //!
+//! Search reads the kinds it searches from a kind registry: every kind
+//! marked searchable. The commands pass the built-in registry; the
+//! operations pass the registry the host was built over
+//! ([`Host::kinds`](rdm_host::Host::kinds)), so a searchable kind
+//! registered there is searched with no change here.
+//!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-search` cargo feature.

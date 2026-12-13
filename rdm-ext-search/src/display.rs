@@ -29,7 +29,7 @@ fn build_search_results(results: &[SearchResult], flavor: RenderFlavor) -> ast::
             let snippet = truncate_snippet(&r.snippet, 40);
             vec![
                 vec![ast::Inline::Text((i + 1).to_string())],
-                vec![ast::Inline::Text(r.kind.to_string())],
+                vec![ast::Inline::Text(r.kind.clone())],
                 vec![ast::Inline::Text(r.title.clone())],
                 vec![ast::Inline::Text(r.identifier.clone())],
                 vec![ast::Inline::Text(snippet)],
@@ -59,12 +59,11 @@ pub fn format_search_results_md(results: &[SearchResult]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::item_ref::ItemKind;
 
     #[test]
     fn search_results_md_with_results() {
         let results = vec![SearchResult {
-            kind: ItemKind::Task,
+            kind: "task".to_string(),
             identifier: "fix-bug".to_string(),
             project: "acme".to_string(),
             title: "Fix Bug".to_string(),

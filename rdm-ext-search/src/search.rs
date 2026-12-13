@@ -1,8 +1,9 @@
 //! Fuzzy search across plan repo content.
 //!
-//! Provides a [`search()`] function that finds roadmaps, phases, tasks and
-//! reviews by fuzzy-matching their titles and body content using the
-//! `nucleo-matcher` crate.
+//! Provides a [`search()`] function that finds the documents of every kind a
+//! [`KindRegistry`] marks searchable — roadmaps, phases, tasks, reviews, and
+//! any other kind registered as searchable — by fuzzy-matching their titles
+//! and body content using the `nucleo-matcher` crate.
 
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -10,9 +11,12 @@ use serde::Serialize;
 
 use std::str::FromStr;
 
+use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_core::error::Result;
 use rdm_core::item_ref::{ItemKind, ItemRef};
+use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
+use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
@@ -214,14 +218,19 @@ const DEFAULT_MIN_SCORE_RATIO: f64 = 0.25;
 /// Filters to narrow search results.
 #[derive(Debug, Clone, Default)]
 pub struct SearchFilter {
-    /// Restrict results to these item kinds; empty keeps every kind.
+    /// Restrict results to these item kinds; empty keeps every searchable
+    /// kind.
     ///
     /// Applied while results are collected, so a caller's limit counts only
-    /// items of these kinds.
+    /// items of these kinds. A non-empty list names only plan kinds, so it
+    /// also leaves out every other registered kind.
     pub kinds: Vec<ItemKind>,
     /// Restrict results to a specific project.
     pub project: Option<String>,
     /// Restrict results to items matching a specific status.
+    ///
+    /// A status filter speaks the phase and task vocabulary, so it leaves
+    /// out roadmaps, reviews and every other registered kind.
     pub status: Option<ItemStatus>,
     /// Restrict results to items carrying every listed tag (AND semantics).
     ///
@@ -247,9 +256,12 @@ impl SearchFilter {
 /// A single search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchResult {
-    /// The kind of item matched.
-    pub kind: ItemKind,
-    /// Identifier for the item (slug for tasks/roadmaps, `roadmap-slug/phase-stem` for phases).
+    /// The name the matched item's kind is registered under (`roadmap`,
+    /// `phase`, `task`, `review`, or any other searchable kind's name).
+    pub kind: String,
+    /// Identifier for the item: the slug of a task or roadmap,
+    /// `roadmap-slug/phase-stem` for a phase, the id of a review, and the
+    /// document's id for any other kind.
     pub identifier: String,
     /// The project this item belongs to.
     pub project: String,
@@ -262,22 +274,35 @@ pub struct SearchResult {
     /// Tags carried by the matched item, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
-    /// The item's status, for a phase or task hit; `None` otherwise.
+    /// The item's status: a phase or task hit's, or the value of another
+    /// kind's status role; `None` otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// The matched roadmap, phase, or task as a structured reference;
-    /// `None` for a review hit.
+    /// `None` for a review hit or a hit of any other kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<ItemRef>,
 }
 
 /// Searches the plan repo for items matching `query` with optional filters.
 ///
-/// Performs fuzzy matching against titles and body content of roadmaps, phases,
-/// and tasks. Results are sorted by score in descending order, then trimmed by
-/// a relevance cutoff: any result whose score falls below
-/// [`SearchFilter::min_score_ratio`] × the top result's score is dropped
-/// (default 0.25). Set the ratio to `0.0` to disable the cutoff.
+/// Searches every kind `kinds` marks searchable (its
+/// [`Roles::searchable`](rdm_core::kind::Roles::searchable)), project by
+/// project, in registration order. Roadmaps, phases, tasks and reviews are
+/// read through their typed views: a title and body each, a review's
+/// comment bodies with its summary, and the filters described on
+/// [`SearchFilter`]. Any other searchable kind is read generically: its
+/// title role's value (else its `<kind>/<id>` label), its body and its
+/// tags. Such a kind is skipped when [`SearchFilter::kinds`] is non-empty
+/// or [`SearchFilter::status`] is set, since both speak the four plan
+/// kinds' vocabulary.
+///
+/// Matching is fuzzy, against titles and body content. Results are sorted
+/// by score in descending order (a stable sort, so ties keep the order
+/// they were found in), then trimmed by a relevance cutoff: any result
+/// whose score falls below [`SearchFilter::min_score_ratio`] × the top
+/// result's score is dropped (default 0.25). Set the ratio to `0.0` to
+/// disable the cutoff.
 ///
 /// # Errors
 ///
@@ -285,17 +310,17 @@ pub struct SearchResult {
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
 /// Returns an error if the plan repo cannot be read (e.g., missing projects
-/// directory, unreadable files, or invalid frontmatter).
-pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<Vec<SearchResult>> {
+/// directory, unreadable files, or invalid frontmatter). A roadmap, phase or
+/// task listing that fails is skipped; a review, or a document of any other
+/// kind, that cannot be read fails the search.
+pub fn search(
+    store: &impl Store,
+    kinds: &KindRegistry,
+    query: &str,
+    filter: &SearchFilter,
+) -> Result<Vec<SearchResult>> {
+    let mut scorer = Scorer::new(query);
     let mut results = Vec::new();
-    let mut matcher = Matcher::new(Config::DEFAULT);
-    let pattern = Pattern::new(
-        query,
-        CaseMatching::Ignore,
-        Normalization::Smart,
-        AtomKind::Fuzzy,
-    );
-    let mut buf = Vec::new();
 
     let projects = rdm_core::ops::project::list_projects(store)?;
     let required_tags: &[String] = filter.tags.as_deref().unwrap_or(&[]);
@@ -306,152 +331,19 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
         {
             continue;
         }
-
-        // Search roadmaps (roadmaps have no status; skip when a status filter is active)
-        if filter.wants(ItemKind::Roadmap)
-            && filter.status.is_none()
-            && let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)
-        {
-            for doc in &roadmaps {
-                let rm = &doc.frontmatter;
-                if !rdm_core::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
-                    continue;
-                }
-                if let Some(result) = score_item(
-                    &pattern,
-                    &mut matcher,
-                    &mut buf,
-                    ItemKind::Roadmap,
-                    &rm.roadmap,
-                    project,
-                    &rm.title,
-                    &doc.body,
-                    rm.tags.as_deref(),
-                ) {
-                    results.push(result.with_item(
-                        None,
-                        ItemRef::Roadmap {
-                            roadmap: rm.roadmap.clone(),
-                        },
-                    ));
-                }
-            }
-        }
-
-        // Search phases
-        if filter.wants(ItemKind::Phase)
-            && let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)
-        {
-            for roadmap_doc in &roadmaps {
-                let roadmap_slug = &roadmap_doc.frontmatter.roadmap;
-                if let Ok(phases) = rdm_core::ops::phase::list_phases(store, project, roadmap_slug)
-                {
-                    for (stem, phase_doc) in &phases {
-                        if let Some(fs) = filter.status
-                            && !fs.matches_phase(phase_doc.frontmatter.status)
-                        {
-                            continue;
-                        }
-                        if !rdm_core::tags::matches_all_tags(
-                            phase_doc.frontmatter.tags.as_deref(),
-                            required_tags,
-                        ) {
-                            continue;
-                        }
-                        let identifier = format!("{roadmap_slug}/{stem}");
-                        if let Some(result) = score_item(
-                            &pattern,
-                            &mut matcher,
-                            &mut buf,
-                            ItemKind::Phase,
-                            &identifier,
-                            project,
-                            &phase_doc.frontmatter.title,
-                            &phase_doc.body,
-                            phase_doc.frontmatter.tags.as_deref(),
-                        ) {
-                            results.push(result.with_item(
-                                Some(phase_doc.frontmatter.status.to_string()),
-                                ItemRef::Phase {
-                                    roadmap: roadmap_slug.clone(),
-                                    stem: stem.clone(),
-                                },
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Search tasks
-        if filter.wants(ItemKind::Task)
-            && let Ok(tasks) = rdm_core::ops::task::list_tasks(store, project)
-        {
-            for (slug, task_doc) in &tasks {
-                if let Some(fs) = filter.status
-                    && !fs.matches_task(task_doc.frontmatter.status)
-                {
-                    continue;
-                }
-                if !rdm_core::tags::matches_all_tags(
-                    task_doc.frontmatter.tags.as_deref(),
-                    required_tags,
-                ) {
-                    continue;
-                }
-                if let Some(result) = score_item(
-                    &pattern,
-                    &mut matcher,
-                    &mut buf,
-                    ItemKind::Task,
-                    slug,
-                    project,
-                    &task_doc.frontmatter.title,
-                    &task_doc.body,
-                    task_doc.frontmatter.tags.as_deref(),
-                ) {
-                    results.push(result.with_item(
-                        Some(task_doc.frontmatter.status.to_string()),
-                        ItemRef::Task { slug: slug.clone() },
-                    ));
-                }
-            }
-        }
-
-        // Search reviews. Their searchable text is the summary body plus
-        // every comment body, so a match inside a comment surfaces the
-        // review. Reviews carry no tags and their lifecycle states are not
-        // part of the phase/task `ItemStatus` vocabulary, so both a status
-        // filter and a tag filter skip them (mirroring how roadmaps skip
-        // status filters); narrow reviews with `rdm review list
-        // --state/--verdict` instead.
-        if filter.wants(ItemKind::Review) && filter.status.is_none() && required_tags.is_empty() {
-            let reviews = rdm_core::ops::reviews::list_reviews(store, project)?;
-            for (id, review_doc) in &reviews {
-                let title = format!("review of {}", review_doc.frontmatter.target.label());
-                let text: String = std::iter::once(review_doc.body.as_str())
-                    .chain(
-                        review_doc
-                            .frontmatter
-                            .comments
-                            .iter()
-                            .map(|c| c.body.as_str()),
-                    )
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                if let Some(result) = score_item(
-                    &pattern,
-                    &mut matcher,
-                    &mut buf,
-                    ItemKind::Review,
-                    id,
-                    project,
-                    &title,
-                    &text,
-                    None,
-                ) {
-                    results.push(result);
-                }
+        let scope = Scope {
+            store,
+            project,
+            filter,
+            required_tags,
+        };
+        for kind in kinds.kinds().filter(|kind| kind.roles().searchable) {
+            match kind.name() {
+                ROADMAP => search_roadmaps(&scope, &mut scorer, &mut results),
+                PHASE => search_phases(&scope, &mut scorer, &mut results),
+                TASK => search_tasks(&scope, &mut scorer, &mut results),
+                REVIEW => search_reviews(&scope, &mut scorer, &mut results)?,
+                _ => search_registered(&scope, kinds, kind, &mut scorer, &mut results)?,
             }
         }
     }
@@ -473,50 +365,325 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
     Ok(results)
 }
 
-/// Scores a single item against the pattern and returns a `SearchResult` if it matches.
-///
-/// `tags` are passed through to the result for display/JSON output but are
-/// not part of the score — tag filtering is handled before this call as a
-/// hard pre-filter.
-#[allow(clippy::too_many_arguments)]
-fn score_item(
-    pattern: &Pattern,
-    matcher: &mut Matcher,
-    buf: &mut Vec<char>,
-    kind: ItemKind,
-    identifier: &str,
-    project: &str,
-    title: &str,
-    body: &str,
-    tags: Option<&[String]>,
-) -> Option<SearchResult> {
-    let title_score = pattern.score(Utf32Str::new(title, buf), matcher);
-    let body_score = pattern.score(Utf32Str::new(body, buf), matcher);
+/// What one project's search reads, and how it is filtered.
+struct Scope<'a, S> {
+    store: &'a S,
+    project: &'a str,
+    filter: &'a SearchFilter,
+    required_tags: &'a [String],
+}
 
-    let best_score = match (title_score, body_score) {
-        (Some(ts), Some(bs)) => Some(ts.max(bs)),
-        (Some(ts), None) => Some(ts),
-        (None, Some(bs)) => Some(bs),
-        (None, None) => None,
-    }?;
-
-    let snippet = if title_score >= body_score {
-        title.to_string()
-    } else {
-        rdm_core::display::truncate_snippet(body, 80)
+/// Searches a project's roadmaps. Roadmaps have no status, so a status
+/// filter skips them.
+fn search_roadmaps<S: Store>(
+    scope: &Scope<'_, S>,
+    scorer: &mut Scorer,
+    results: &mut Vec<SearchResult>,
+) {
+    let Scope {
+        store,
+        project,
+        filter,
+        required_tags,
+    } = *scope;
+    if !filter.wants(ItemKind::Roadmap) || filter.status.is_some() {
+        return;
+    }
+    let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None) else {
+        return;
     };
+    for doc in &roadmaps {
+        let rm = &doc.frontmatter;
+        if !rdm_core::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
+            continue;
+        }
+        if let Some(result) = scorer.score(
+            ROADMAP,
+            &rm.roadmap,
+            project,
+            &rm.title,
+            &doc.body,
+            rm.tags.as_deref(),
+        ) {
+            results.push(result.with_item(
+                None,
+                ItemRef::Roadmap {
+                    roadmap: rm.roadmap.clone(),
+                },
+            ));
+        }
+    }
+}
 
-    Some(SearchResult {
-        kind,
-        identifier: identifier.to_string(),
-        project: project.to_string(),
-        title: title.to_string(),
-        snippet,
-        score: best_score,
-        tags: tags.map(|t| t.to_vec()),
-        status: None,
-        item: None,
-    })
+/// Searches the phases of a project's roadmaps.
+fn search_phases<S: Store>(
+    scope: &Scope<'_, S>,
+    scorer: &mut Scorer,
+    results: &mut Vec<SearchResult>,
+) {
+    let Scope {
+        store,
+        project,
+        filter,
+        required_tags,
+    } = *scope;
+    if !filter.wants(ItemKind::Phase) {
+        return;
+    }
+    let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None) else {
+        return;
+    };
+    for roadmap_doc in &roadmaps {
+        let roadmap_slug = &roadmap_doc.frontmatter.roadmap;
+        let Ok(phases) = rdm_core::ops::phase::list_phases(store, project, roadmap_slug) else {
+            continue;
+        };
+        for (stem, phase_doc) in &phases {
+            if let Some(fs) = filter.status
+                && !fs.matches_phase(phase_doc.frontmatter.status)
+            {
+                continue;
+            }
+            if !rdm_core::tags::matches_all_tags(
+                phase_doc.frontmatter.tags.as_deref(),
+                required_tags,
+            ) {
+                continue;
+            }
+            let identifier = format!("{roadmap_slug}/{stem}");
+            if let Some(result) = scorer.score(
+                PHASE,
+                &identifier,
+                project,
+                &phase_doc.frontmatter.title,
+                &phase_doc.body,
+                phase_doc.frontmatter.tags.as_deref(),
+            ) {
+                results.push(result.with_item(
+                    Some(phase_doc.frontmatter.status.to_string()),
+                    ItemRef::Phase {
+                        roadmap: roadmap_slug.clone(),
+                        stem: stem.clone(),
+                    },
+                ));
+            }
+        }
+    }
+}
+
+/// Searches a project's tasks.
+fn search_tasks<S: Store>(
+    scope: &Scope<'_, S>,
+    scorer: &mut Scorer,
+    results: &mut Vec<SearchResult>,
+) {
+    let Scope {
+        store,
+        project,
+        filter,
+        required_tags,
+    } = *scope;
+    if !filter.wants(ItemKind::Task) {
+        return;
+    }
+    let Ok(tasks) = rdm_core::ops::task::list_tasks(store, project) else {
+        return;
+    };
+    for (slug, task_doc) in &tasks {
+        if let Some(fs) = filter.status
+            && !fs.matches_task(task_doc.frontmatter.status)
+        {
+            continue;
+        }
+        if !rdm_core::tags::matches_all_tags(task_doc.frontmatter.tags.as_deref(), required_tags) {
+            continue;
+        }
+        if let Some(result) = scorer.score(
+            TASK,
+            slug,
+            project,
+            &task_doc.frontmatter.title,
+            &task_doc.body,
+            task_doc.frontmatter.tags.as_deref(),
+        ) {
+            results.push(result.with_item(
+                Some(task_doc.frontmatter.status.to_string()),
+                ItemRef::Task { slug: slug.clone() },
+            ));
+        }
+    }
+}
+
+/// Searches a project's reviews. Their searchable text is the summary body
+/// plus every comment body, so a match inside a comment surfaces the
+/// review. Reviews carry no tags and their lifecycle states are not part of
+/// the phase/task [`ItemStatus`] vocabulary, so both a status filter and a
+/// tag filter skip them (mirroring how roadmaps skip status filters);
+/// narrow reviews with `rdm review list --state/--verdict` instead.
+fn search_reviews<S: Store>(
+    scope: &Scope<'_, S>,
+    scorer: &mut Scorer,
+    results: &mut Vec<SearchResult>,
+) -> Result<()> {
+    let Scope {
+        store,
+        project,
+        filter,
+        required_tags,
+    } = *scope;
+    if !filter.wants(ItemKind::Review) || filter.status.is_some() || !required_tags.is_empty() {
+        return Ok(());
+    }
+    let reviews = rdm_core::ops::reviews::list_reviews(store, project)?;
+    for (id, review_doc) in &reviews {
+        let title = format!("review of {}", review_doc.frontmatter.target.label());
+        let text: String = std::iter::once(review_doc.body.as_str())
+            .chain(
+                review_doc
+                    .frontmatter
+                    .comments
+                    .iter()
+                    .map(|c| c.body.as_str()),
+            )
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if let Some(result) = scorer.score(REVIEW, id, project, &title, &text, None) {
+            results.push(result);
+        }
+    }
+    Ok(())
+}
+
+/// Searches a project's documents of a searchable kind that has no typed
+/// view here, read through the kernel's generic document query.
+///
+/// The title is the kind's title role's value, else the document's
+/// `<kind>/<id>` label; the status is its status role's value. Only the
+/// title, the status, the tags and the body are read: no other field and
+/// no part body. The kind is skipped under a kind or status filter, whose
+/// vocabulary names only the four plan kinds.
+fn search_registered<S: Store>(
+    scope: &Scope<'_, S>,
+    kinds: &KindRegistry,
+    kind: &Kind,
+    scorer: &mut Scorer,
+    results: &mut Vec<SearchResult>,
+) -> Result<()> {
+    let Scope {
+        store,
+        project,
+        filter,
+        required_tags,
+    } = *scope;
+    if !filter.kinds.is_empty() || filter.status.is_some() {
+        return Ok(());
+    }
+    let listed = query::list(
+        kinds,
+        store,
+        &DocQuery {
+            project: project.to_string(),
+            kinds: vec![kind.name().to_string()],
+            tags: required_tags.to_vec(),
+            fields: Vec::new(),
+        },
+    )?;
+    let roles = kind.roles();
+    for listed in listed {
+        let title = match roles.title {
+            Some(field) => query::scalar(&listed.content, field)?,
+            None => None,
+        }
+        .unwrap_or_else(|| listed.doc.label());
+        let status = match roles.status {
+            Some(field) => query::scalar(&listed.content, field)?,
+            None => None,
+        };
+        let tags = (!listed.tags.is_empty()).then_some(listed.tags.as_slice());
+        if let Some(mut result) = scorer.score(
+            kind.name(),
+            listed.doc.id(),
+            project,
+            &title,
+            listed.content.body(),
+            tags,
+        ) {
+            result.status = status;
+            results.push(result);
+        }
+    }
+    Ok(())
+}
+
+/// The compiled query and the matcher's scratch space, shared by every
+/// item a search scores.
+struct Scorer {
+    pattern: Pattern,
+    matcher: Matcher,
+    buf: Vec<char>,
+}
+
+impl Scorer {
+    fn new(query: &str) -> Scorer {
+        Scorer {
+            pattern: Pattern::new(
+                query,
+                CaseMatching::Ignore,
+                Normalization::Smart,
+                AtomKind::Fuzzy,
+            ),
+            matcher: Matcher::new(Config::DEFAULT),
+            buf: Vec::new(),
+        }
+    }
+
+    /// Scores a single item against the pattern and returns a `SearchResult`
+    /// if it matches.
+    ///
+    /// `tags` are passed through to the result for display/JSON output but
+    /// are not part of the score — tag filtering is handled before this call
+    /// as a hard pre-filter.
+    fn score(
+        &mut self,
+        kind: &str,
+        identifier: &str,
+        project: &str,
+        title: &str,
+        body: &str,
+        tags: Option<&[String]>,
+    ) -> Option<SearchResult> {
+        let title_score = self
+            .pattern
+            .score(Utf32Str::new(title, &mut self.buf), &mut self.matcher);
+        let body_score = self
+            .pattern
+            .score(Utf32Str::new(body, &mut self.buf), &mut self.matcher);
+
+        let best_score = match (title_score, body_score) {
+            (Some(ts), Some(bs)) => Some(ts.max(bs)),
+            (Some(ts), None) => Some(ts),
+            (None, Some(bs)) => Some(bs),
+            (None, None) => None,
+        }?;
+
+        let snippet = if title_score >= body_score {
+            title.to_string()
+        } else {
+            rdm_core::display::truncate_snippet(body, 80)
+        };
+
+        Some(SearchResult {
+            kind: kind.to_string(),
+            identifier: identifier.to_string(),
+            project: project.to_string(),
+            title: title.to_string(),
+            snippet,
+            score: best_score,
+            tags: tags.map(<[String]>::to_vec),
+            status: None,
+            item: None,
+        })
+    }
 }
 
 impl SearchResult {
@@ -531,6 +698,7 @@ impl SearchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rdm_core::builtin_kinds::builtin;
     use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
     use rdm_core::store::MemoryStore;
 
@@ -674,7 +842,7 @@ mod tests {
     fn exact_title_match() {
         let store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, "Fix Login Bug", &filter).unwrap();
+        let results = search(&store, builtin(), "Fix Login Bug", &filter).unwrap();
         assert!(!results.is_empty());
         assert_eq!(results[0].title, "Fix Login Bug");
     }
@@ -683,7 +851,7 @@ mod tests {
     fn fuzzy_title_match() {
         let store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, "fx logn bg", &filter).unwrap();
+        let results = search(&store, builtin(), "fx logn bg", &filter).unwrap();
         assert!(
             results.iter().any(|r| r.title == "Fix Login Bug"),
             "Expected fuzzy match for 'Fix Login Bug', got: {results:?}"
@@ -694,7 +862,7 @@ mod tests {
     fn body_content_match() {
         let store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, "special characters", &filter).unwrap();
+        let results = search(&store, builtin(), "special characters", &filter).unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Expected body match for task with 'special characters', got: {results:?}"
@@ -705,7 +873,7 @@ mod tests {
     fn no_results() {
         let store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, "xyzzy-nonexistent-qqq", &filter).unwrap();
+        let results = search(&store, builtin(), "xyzzy-nonexistent-qqq", &filter).unwrap();
         assert!(results.is_empty(), "Expected no results, got: {results:?}");
     }
 
@@ -716,9 +884,9 @@ mod tests {
             kinds: vec![ItemKind::Task],
             ..Default::default()
         };
-        let results = search(&store, "widget", &filter).unwrap();
+        let results = search(&store, builtin(), "widget", &filter).unwrap();
         for r in &results {
-            assert_eq!(r.kind, ItemKind::Task, "Expected only tasks, got: {r:?}");
+            assert_eq!(r.kind, "task", "Expected only tasks, got: {r:?}");
         }
     }
 
@@ -729,10 +897,10 @@ mod tests {
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, "widget", &filter).unwrap();
+        let results = search(&store, builtin(), "widget", &filter).unwrap();
         assert!(!results.is_empty(), "Expected phase results for 'widget'");
         for r in &results {
-            assert_eq!(r.kind, ItemKind::Phase, "Expected only phases, got: {r:?}");
+            assert_eq!(r.kind, "phase", "Expected only phases, got: {r:?}");
         }
     }
 
@@ -743,7 +911,7 @@ mod tests {
             status: Some(ItemStatus::Task(TaskStatus::Done)),
             ..Default::default()
         };
-        let results = search(&store, "bug", &filter).unwrap();
+        let results = search(&store, builtin(), "bug", &filter).unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Expected done task 'fix-login-bug', got: {results:?}"
@@ -780,7 +948,7 @@ mod tests {
             status: Some(ItemStatus::Phase(PhaseStatus::NeedsReview)),
             ..Default::default()
         };
-        let results = search(&store, "widget", &filter).unwrap();
+        let results = search(&store, builtin(), "widget", &filter).unwrap();
         assert!(
             results
                 .iter()
@@ -814,7 +982,7 @@ mod tests {
             status: Some(ItemStatus::Task(TaskStatus::Reviewed)),
             ..Default::default()
         };
-        let results = search(&store, "search", &filter).unwrap();
+        let results = search(&store, builtin(), "search", &filter).unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "add-search"),
             "Expected reviewed task, got: {results:?}"
@@ -864,7 +1032,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let results = search(&store, "", &filter).unwrap();
+        let results = search(&store, builtin(), "", &filter).unwrap();
         assert!(
             results
                 .iter()
@@ -889,7 +1057,7 @@ mod tests {
             )),
             ..Default::default()
         };
-        let results = search(&store, "", &filter).unwrap();
+        let results = search(&store, builtin(), "", &filter).unwrap();
         assert!(
             !results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Done task should be excluded by needs-review Either filter, got: {results:?}"
@@ -919,7 +1087,7 @@ mod tests {
             project: Some("acme".to_string()),
             ..Default::default()
         };
-        let results = search(&store, "task", &filter).unwrap();
+        let results = search(&store, builtin(), "task", &filter).unwrap();
         for r in &results {
             assert_eq!(r.project, "acme", "Expected only acme results, got: {r:?}");
         }
@@ -931,7 +1099,7 @@ mod tests {
         let filter = SearchFilter::default();
         // "search" appears in the title of "Add Search Feature" and in the body
         // The title match should score higher.
-        let results = search(&store, "search", &filter).unwrap();
+        let results = search(&store, builtin(), "search", &filter).unwrap();
         assert!(!results.is_empty(), "Expected at least one result");
 
         // Verify descending score order
@@ -949,11 +1117,11 @@ mod tests {
     fn searches_roadmaps() {
         let store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, "Widget Launch", &filter).unwrap();
+        let results = search(&store, builtin(), "Widget Launch", &filter).unwrap();
         assert!(
             results
                 .iter()
-                .any(|r| r.kind == ItemKind::Roadmap && r.identifier == "widget-launch"),
+                .any(|r| r.kind == "roadmap" && r.identifier == "widget-launch"),
             "Expected roadmap result for 'Widget Launch', got: {results:?}"
         );
     }
@@ -995,7 +1163,7 @@ mod tests {
             project: Some("p".to_string()),
             ..Default::default()
         };
-        let results_default = search(&store, "authentication", &filter_default).unwrap();
+        let results_default = search(&store, builtin(), "authentication", &filter_default).unwrap();
 
         // With cutoff disabled, all matching results are kept
         let filter_no_cutoff = SearchFilter {
@@ -1003,7 +1171,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results_all = search(&store, "authentication", &filter_no_cutoff).unwrap();
+        let results_all = search(&store, builtin(), "authentication", &filter_no_cutoff).unwrap();
 
         // Disabling cutoff should keep at least as many results
         assert!(
@@ -1022,7 +1190,7 @@ mod tests {
             ..Default::default()
         };
         // A vague query that matches many items with varying scores
-        let results = search(&store, "w", &filter).unwrap();
+        let results = search(&store, builtin(), "w", &filter).unwrap();
         // With 0.0 ratio, nothing is cut — every scored item remains
         assert!(!results.is_empty(), "Expected results with cutoff disabled");
         // Compare with strict cutoff
@@ -1030,7 +1198,7 @@ mod tests {
             min_score_ratio: Some(0.9),
             ..Default::default()
         };
-        let strict_results = search(&store, "w", &strict_filter).unwrap();
+        let strict_results = search(&store, builtin(), "w", &strict_filter).unwrap();
         assert!(
             results.len() >= strict_results.len(),
             "Zero cutoff should keep at least as many results as strict cutoff"
@@ -1046,7 +1214,7 @@ mod tests {
             min_score_ratio: Some(5.0),
             ..Default::default()
         };
-        let results = search(&store, "Widget", &filter_high).unwrap();
+        let results = search(&store, builtin(), "Widget", &filter_high).unwrap();
         // Should not be empty — top result always survives at ratio 1.0
         assert!(
             !results.is_empty(),
@@ -1058,12 +1226,12 @@ mod tests {
             min_score_ratio: Some(-1.0),
             ..Default::default()
         };
-        let results_neg = search(&store, "Widget", &filter_neg).unwrap();
+        let results_neg = search(&store, builtin(), "Widget", &filter_neg).unwrap();
         let filter_zero = SearchFilter {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results_zero = search(&store, "Widget", &filter_zero).unwrap();
+        let results_zero = search(&store, builtin(), "Widget", &filter_zero).unwrap();
         assert_eq!(
             results_neg.len(),
             results_zero.len(),
@@ -1080,7 +1248,7 @@ mod tests {
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, "Widget", &filter).unwrap();
+        let results = search(&store, builtin(), "Widget", &filter).unwrap();
         // Both phases have "Widget" in the title, scores should be close enough
         // that neither is dropped at 0.25 ratio
         assert!(
@@ -1203,7 +1371,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "task", &filter).unwrap();
+        let results = search(&store, builtin(), "task", &filter).unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "bug-fix"),
             "Expected tagged task 'bug-fix' to match, got: {results:?}"
@@ -1222,10 +1390,13 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "rust", &filter).unwrap();
+        let results = search(&store, builtin(), "rust", &filter).unwrap();
 
-        let has =
-            |kind: ItemKind, id: &str| results.iter().any(|r| r.kind == kind && r.identifier == id);
+        let has = |kind: ItemKind, id: &str| {
+            results
+                .iter()
+                .any(|r| r.kind == kind.to_string() && r.identifier == id)
+        };
 
         assert!(
             has(ItemKind::Roadmap, "rust-cleanup"),
@@ -1255,7 +1426,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "rust", &filter).unwrap();
+        let results = search(&store, builtin(), "rust", &filter).unwrap();
         assert!(
             results
                 .iter()
@@ -1283,10 +1454,10 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "task", &filter).unwrap();
+        let results = search(&store, builtin(), "task", &filter).unwrap();
         // Only the bug-fix task carries `refactor`; phases/roadmaps are excluded by kind.
         for r in &results {
-            assert_eq!(r.kind, ItemKind::Task);
+            assert_eq!(r.kind, "task");
         }
         assert!(results.iter().any(|r| r.identifier == "bug-fix"));
     }
@@ -1301,7 +1472,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "", &filter).unwrap();
+        let results = search(&store, builtin(), "", &filter).unwrap();
         let has_id = |id: &str| results.iter().any(|r| r.identifier == id);
         assert!(has_id("rust-cleanup"), "got: {results:?}");
         assert!(has_id("rust-cleanup/phase-1-fmt"));
@@ -1319,7 +1490,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "task", &filter).unwrap();
+        let results = search(&store, builtin(), "task", &filter).unwrap();
         let bug = results
             .iter()
             .find(|r| r.identifier == "bug-fix")
@@ -1339,7 +1510,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "task", &filter).unwrap();
+        let results = search(&store, builtin(), "task", &filter).unwrap();
         // Should include the untagged task too since no constraint.
         assert!(
             results.iter().any(|r| r.identifier == "untagged-task"),
@@ -1354,7 +1525,7 @@ mod tests {
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, "Design", &filter).unwrap();
+        let results = search(&store, builtin(), "Design", &filter).unwrap();
         assert!(!results.is_empty(), "Expected phase results for 'Design'");
         let phase_result = &results[0];
         assert!(
@@ -1450,14 +1621,14 @@ mod tests {
             ..Default::default()
         };
         for query in ["aardvark", "wombat"] {
-            let results = search(&store, query, &filter).unwrap();
+            let results = search(&store, builtin(), query, &filter).unwrap();
             assert!(
                 results.iter().any(|r| r.identifier == id),
                 "expected the change review in results for {query:?}: {results:?}"
             );
         }
         // The title names the change target like any other kind.
-        let results = search(&store, "aardvark", &filter).unwrap();
+        let results = search(&store, builtin(), "aardvark", &filter).unwrap();
         assert!(
             results[0].title.starts_with("review of change/"),
             "unexpected title: {}",
@@ -1484,7 +1655,7 @@ mod tests {
                 doc.render().unwrap(),
             )
             .unwrap();
-        let err = search(&store, "Review", &SearchFilter::default()).unwrap_err();
+        let err = search(&store, builtin(), "Review", &SearchFilter::default()).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -1503,9 +1674,9 @@ mod tests {
             kinds: vec![ItemKind::Review],
             ..Default::default()
         };
-        let results = search(&store, "zanzibar", &filter).unwrap();
+        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
         assert_eq!(results.len(), 1, "expected one review hit: {results:?}");
-        assert_eq!(results[0].kind, ItemKind::Review);
+        assert_eq!(results[0].kind, "review");
         assert_eq!(results[0].identifier, id);
         assert_eq!(results[0].title, "review of task/fix-login-bug");
     }
@@ -1518,7 +1689,7 @@ mod tests {
             kinds: vec![ItemKind::Review],
             ..Default::default()
         };
-        let results = search(&store, "quokka", &filter).unwrap();
+        let results = search(&store, builtin(), "quokka", &filter).unwrap();
         assert_eq!(
             results.len(),
             1,
@@ -1537,9 +1708,9 @@ mod tests {
             ..Default::default()
         };
         // "widget" matches roadmap/phase content but no review text.
-        let results = search(&store, "widget", &filter).unwrap();
+        let results = search(&store, builtin(), "widget", &filter).unwrap();
         assert!(
-            results.iter().all(|r| r.kind == ItemKind::Review),
+            results.iter().all(|r| r.kind == "review"),
             "kind filter must keep only reviews: {results:?}"
         );
     }
@@ -1548,9 +1719,9 @@ mod tests {
     fn search_reviews_appear_in_unfiltered_results() {
         let mut store = setup_test_store();
         add_review(&mut store);
-        let results = search(&store, "zanzibar", &SearchFilter::default()).unwrap();
+        let results = search(&store, builtin(), "zanzibar", &SearchFilter::default()).unwrap();
         assert!(
-            results.iter().any(|r| r.kind == ItemKind::Review),
+            results.iter().any(|r| r.kind == "review"),
             "reviews must be indexed without a kind filter too: {results:?}"
         );
     }
@@ -1565,9 +1736,9 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "zanzibar", &filter).unwrap();
+        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
         assert!(
-            results.iter().all(|r| r.kind != ItemKind::Review),
+            results.iter().all(|r| r.kind != "review"),
             "status filter must skip reviews: {results:?}"
         );
         // Same for a tag filter — reviews carry no tags.
@@ -1576,9 +1747,9 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "zanzibar", &filter).unwrap();
+        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
         assert!(
-            results.iter().all(|r| r.kind != ItemKind::Review),
+            results.iter().all(|r| r.kind != "review"),
             "tag filter must skip reviews: {results:?}"
         );
     }
@@ -1597,9 +1768,9 @@ mod tests {
             },
         )
         .unwrap();
-        let unfiltered = search(&store, "quokka", &SearchFilter::default()).unwrap();
+        let unfiltered = search(&store, builtin(), "quokka", &SearchFilter::default()).unwrap();
         assert!(
-            unfiltered.iter().any(|r| r.kind == ItemKind::Review),
+            unfiltered.iter().any(|r| r.kind == "review"),
             "precondition: the review matches the query: {unfiltered:?}"
         );
 
@@ -1607,9 +1778,9 @@ mod tests {
             kinds: vec![ItemKind::Roadmap, ItemKind::Phase, ItemKind::Task],
             ..Default::default()
         };
-        let results = search(&store, "quokka", &filter).unwrap();
+        let results = search(&store, builtin(), "quokka", &filter).unwrap();
         assert!(
-            results.iter().all(|r| r.kind != ItemKind::Review),
+            results.iter().all(|r| r.kind != "review"),
             "a review is never a hit of roadmap,phase,task: {results:?}"
         );
         let first = results.first().expect("the task still matches");
@@ -1668,7 +1839,7 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, "widget", &filter).unwrap();
+        let results = search(&store, builtin(), "widget", &filter).unwrap();
         let phase = results
             .iter()
             .find(|r| r.identifier == "widget-launch/phase-1-design")
@@ -1683,7 +1854,7 @@ mod tests {
         );
         let roadmap = results
             .iter()
-            .find(|r| r.kind == ItemKind::Roadmap)
+            .find(|r| r.kind == "roadmap")
             .expect("roadmap hit");
         assert_eq!(roadmap.status, None);
         assert_eq!(
@@ -1693,11 +1864,8 @@ mod tests {
             })
         );
 
-        let results = search(&store, "Fix Login Bug", &filter).unwrap();
-        let task = results
-            .iter()
-            .find(|r| r.kind == ItemKind::Task)
-            .expect("task hit");
+        let results = search(&store, builtin(), "Fix Login Bug", &filter).unwrap();
+        let task = results.iter().find(|r| r.kind == "task").expect("task hit");
         assert_eq!(task.status.as_deref(), Some("done"));
         assert_eq!(
             task.item,
@@ -1706,10 +1874,10 @@ mod tests {
             })
         );
 
-        let results = search(&store, "zanzibar", &filter).unwrap();
+        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
         let review = results
             .iter()
-            .find(|r| r.kind == ItemKind::Review)
+            .find(|r| r.kind == "review")
             .expect("review hit");
         assert_eq!((review.status.as_ref(), review.item.as_ref()), (None, None));
     }

@@ -1,7 +1,7 @@
 //! The JSON form of a search hit: what `rdm search --format json` prints
 //! and the `search.query` operation returns.
 
-use rdm_core::item_ref::{ItemKind, ItemRef};
+use rdm_core::item_ref::ItemRef;
 use serde::Serialize;
 
 use crate::search::SearchResult;
@@ -9,8 +9,8 @@ use crate::search::SearchResult;
 /// A single search result in JSON format.
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchResultJson {
-    /// The kind of item matched.
-    pub kind: ItemKind,
+    /// The name the matched item's kind is registered under.
+    pub kind: String,
     /// Identifier for the item.
     pub identifier: String,
     /// The project this item belongs to.
@@ -59,7 +59,7 @@ pub fn search_result_to_json(result: &SearchResult) -> SearchResultJson {
         _ => (None, None, None),
     };
     SearchResultJson {
-        kind: result.kind,
+        kind: result.kind.clone(),
         identifier: result.identifier.clone(),
         project: result.project.clone(),
         title: result.title.clone(),
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn search_result_to_json_fields() {
         let result = SearchResult {
-            kind: ItemKind::Task,
+            kind: "task".to_string(),
             identifier: "fix-bug".to_string(),
             project: "acme".to_string(),
             title: "Fix Bug".to_string(),
@@ -95,7 +95,7 @@ mod tests {
             }),
         };
         let json = search_result_to_json(&result);
-        assert_eq!(json.kind, ItemKind::Task);
+        assert_eq!(json.kind, "task");
         assert_eq!(json.identifier, "fix-bug");
         assert_eq!(json.project, "acme");
         assert_eq!(json.title, "Fix Bug");
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn search_result_to_json_structures_a_phase_hit_and_leaves_a_review_bare() {
         let phase = SearchResult {
-            kind: ItemKind::Phase,
+            kind: "phase".to_string(),
             identifier: "alpha/phase-1-setup".to_string(),
             project: "acme".to_string(),
             title: "Setup".to_string(),
@@ -136,7 +136,7 @@ mod tests {
         );
 
         let review = SearchResult {
-            kind: ItemKind::Review,
+            kind: "review".to_string(),
             identifier: "r1".to_string(),
             item: None,
             status: None,
