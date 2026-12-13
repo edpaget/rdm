@@ -9,11 +9,13 @@
 //! ([`Error`]). The `rdm model` commands call these functions directly.
 //!
 //! [`ModelsExtension`] offers the policy as host operations:
-//! `model.resolve` (`rdm model resolve`), `model.show` (`rdm model show`)
-//! and `model.step`, which checks a dispatch step name for an extension
-//! that records one. Each reads `[models]` as `rdm model` does: the repo
-//! `rdm.toml` through the host's store, the global config through
-//! [`rdm_core::root::read_global_config_text`].
+//! `model.resolve` (`rdm model resolve`), `model.show` (`rdm model show`),
+//! `model.agents`, the model-specific agents the policy dispatches through
+//! (what `rdm agent-config` renders), and `model.step`, which checks a
+//! dispatch step name for an extension that records one. Other extensions
+//! reach model policy only through these operations. Each reads `[models]`
+//! as `rdm model` does: the repo `rdm.toml` through the host's store, the
+//! global config through [`rdm_core::root::read_global_config_text`].
 //!
 //! rdm-core keeps a config file's `[models]` table only as an opaque value,
 //! so that rewriting the file keeps it; this crate is its one reader.

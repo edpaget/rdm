@@ -3,10 +3,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::CommandFactory;
 use rdm_core::config::GlobalConfig;
+use rdm_core::store::MemoryStore;
 use rdm_ext_agent_config::{
     self as agent_config, AgentConfigOptions, CommandReference, ModelAgent, ModelAgentFile,
     Platform, SkillOptions,
 };
+use rdm_host::{CallContext, Ports};
 
 use crate::command_reference::command_reference;
 use crate::{Cli, extensions, paths};
@@ -16,13 +18,14 @@ use crate::{Cli, extensions, paths};
 /// `global` is the global config: in instruction mode the extension host
 /// built from it ([`extensions::host`]) supplies the guide's command
 /// reference, every operation registered with it beside the command that
-/// runs it. The other modes build no host.
+/// runs it. `--skills` (Claude, `--out`) and `--agents` build the same host
+/// to ask the models extension for the model-specific agent definitions to
+/// emit; `--plugin` builds none.
 ///
-/// `root` is the resolved plan repo root. Its `[models]` policy (loaded
+/// `root` is the resolved plan repo root. Its `[models]` policy (checked
 /// strictly, with the global config's, by
-/// [`paths::load_model_config_strict`]) drives the model-specific agent
-/// definitions `--skills` (Claude, `--out`) and `--agents` emit; no other
-/// mode reads config.
+/// [`paths::load_model_config_strict`]) drives those model-specific agent
+/// definitions; no other mode reads config.
 ///
 /// # Errors
 ///
@@ -72,7 +75,7 @@ pub fn run(
         let dir = out
             .as_ref()
             .ok_or_else(|| anyhow!("--agents requires --out"))?;
-        let model_agents = generate_model_agents(root)?;
+        let model_agents = generate_model_agents(root, global)?;
         if model_agents.is_empty() {
             eprintln!(
                 "note: the [models] policy resolves only to Claude aliases; no model-specific \
@@ -91,7 +94,7 @@ pub fn run(
         // Generated before anything is written, so a `[models]` config error
         // aborts the whole emit.
         let model_agents = if platform == Platform::Claude && !user {
-            generate_model_agents(root)?
+            generate_model_agents(root, global)?
         } else {
             Vec::new()
         };
@@ -112,23 +115,40 @@ pub fn run(
     Ok(())
 }
 
-/// Loads the plan repo's `[models]` policy at `root` strictly and renders
-/// the model-specific agent definitions it needs
-/// ([`agent_config::render_model_agents`]).
+/// Renders the model-specific agent definitions the plan repo's
+/// `[models]` policy at `root` needs ([`agent_config::render_model_agents`]),
+/// asking the models extension which they are (its `model.agents`
+/// operation).
+///
+/// The policy is first checked strictly ([`paths::load_model_config_strict`]),
+/// so a rejected `[models]` table is reported as `rdm model` reports it. The
+/// operation runs over a memory store holding only `root`'s `rdm.toml`, so
+/// it needs no plan repo: agent-config runs before `rdm init` too.
 ///
 /// # Errors
 ///
-/// Returns an error if the repo or global config is invalid.
-fn generate_model_agents(root: &Path) -> Result<Vec<ModelAgentFile>> {
-    let config = paths::load_model_config_strict(root)?;
-    let agents: Vec<ModelAgent> = rdm_ext_models::policy::model_agents(&config)?
-        .into_iter()
-        .map(|(name, profile)| ModelAgent {
-            name,
-            model: profile.model,
-            effort: profile.effort.to_string(),
-        })
-        .collect();
+/// Returns an error if the repo or global config is invalid, or the
+/// operation fails or returns something other than a list of agents.
+fn generate_model_agents(root: &Path, global: &GlobalConfig) -> Result<Vec<ModelAgentFile>> {
+    paths::load_model_config_strict(root)?;
+    let config_path = root.join("rdm.toml");
+    let mut store = match std::fs::read_to_string(&config_path) {
+        Ok(text) => MemoryStore::with_contents(vec![("rdm.toml", text.as_str())]),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => MemoryStore::new(),
+        Err(e) => {
+            return Err(e).with_context(|| format!("failed to read {}", config_path.display()));
+        }
+    };
+    let context = CallContext::new(None);
+    let outcome = extensions::host(global)
+        .call(
+            Ports::new(&mut store, &context),
+            "model.agents",
+            serde_json::json!({}),
+        )
+        .map_err(|err| anyhow!("{err}"))?;
+    let agents: Vec<ModelAgent> = serde_json::from_value(outcome.output["agents"].clone())
+        .context("model.agents returned no list of agents")?;
     Ok(agent_config::render_model_agents(&agents))
 }
 

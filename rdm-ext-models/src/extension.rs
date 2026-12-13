@@ -7,7 +7,7 @@ use rdm_core::model::{ModelTier, ParseError};
 use rdm_core::root::GlobalConfigText;
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{boolean, integer, object, object_with, string};
+use rdm_extkit::schema::{array_of, boolean, integer, object, object_with, string};
 use rdm_host::{
     AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
 };
@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use crate::config::{ModelsConfig, effective};
 use crate::policy::{
-    DispatchStep, Escalation, Host, PresetRequest, ResolveRequest, available_presets, resolve_view,
-    select_policy, show_view,
+    DispatchStep, Escalation, Host, PresetRequest, ResolveRequest, available_presets, model_agents,
+    resolve_view, select_policy, show_view,
 };
 
 /// The built-in `models` extension.
@@ -115,6 +115,22 @@ fn operations() -> Vec<OperationSpec> {
             renders: Vec::new(),
         },
         OperationSpec {
+            name: "model.agents".to_string(),
+            summary: "List the model-specific agents the model policy dispatches through"
+                .to_string(),
+            input: object(&[], json!({})),
+            output: json!({
+                "type": "object",
+                "required": ["agents"],
+                "properties": {
+                    "agents": array_of(object_with(&["name", "model", "effort"]))
+                }
+            }),
+            mutates: false,
+            hints: positional(&[]),
+            renders: Vec::new(),
+        },
+        OperationSpec {
             name: "model.step".to_string(),
             summary: "Check a dispatch step name and return its canonical form".to_string(),
             input: object(&["step"], json!({ "step": string() })),
@@ -152,6 +168,10 @@ struct ModelShowInput {
     #[serde(default)]
     no_preset: bool,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NoInput {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -291,6 +311,22 @@ impl Extension for ModelsExtension {
                     available_presets(&models),
                     host,
                 ))
+            }
+            "model.agents" => {
+                let NoInput {} = KIT.input(raw)?;
+                let models = strict_models(&store)?;
+                let agents: Vec<Value> = model_agents(&models)
+                    .map_err(|e| e.into_extension_error(KIT))?
+                    .into_iter()
+                    .map(|(name, profile)| {
+                        json!({
+                            "name": name,
+                            "model": profile.model,
+                            "effort": profile.effort.to_string(),
+                        })
+                    })
+                    .collect();
+                KIT.output(json!({ "agents": agents }))
             }
             "model.step" => {
                 let ModelStepInput { step } = KIT.input(raw)?;
