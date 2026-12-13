@@ -256,3 +256,21 @@ const REFUSAL_HEADING: &str = "this plan repo requires extensions this machine d
 fn trust_command(name: &str) -> String {
     format!("rdm ext trust {name} --path <executable>")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(feature = "ext-agent-config")]
+    #[test]
+    fn agent_config_is_a_registered_builtin() {
+        let host = host(&GlobalConfig::default());
+        assert!(
+            host.extensions()
+                .iter()
+                .any(|manifest| manifest.name == "agent-config"),
+            "the host does not register agent-config"
+        );
+        assert!(builtin_names().contains("agent-config"));
+    }
+}

@@ -667,3 +667,17 @@ fn a_builtin_shadowing_a_trusted_executable_is_named_as_the_cause() {
     assert_eq!(entry["trust"], Value::Null);
     assert_eq!(starts(&exe), 0, "the shadowed executable was started");
 }
+
+#[cfg(feature = "ext-agent-config")]
+#[test]
+fn trusting_an_executable_as_agent_config_warns_it_is_a_builtin() {
+    let fx = Fixture::new();
+    let exe = fx.install("agent-config", Scenario::new("agent-config"));
+    fx.rdm()
+        .args(["ext", "trust", "agent-config", "--path", path_str(&exe)])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "warning: `agent-config` is a built-in extension of this rdm",
+        ));
+}
