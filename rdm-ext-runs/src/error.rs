@@ -206,6 +206,16 @@ mod tests {
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
         assert!(std::error::Error::source(&err).is_none());
+
+        let core = rdm_core::error::Error::Io(std::io::Error::other("disk"));
+        let cause = std::error::Error::source(&core)
+            .expect("a core I/O error has a source")
+            .to_string();
+        let err = Error::from(core);
+        let source =
+            std::error::Error::source(&err).expect("Error::Core passes the source through");
+        assert_eq!(source.to_string(), cause);
+        assert_eq!(source.to_string(), "disk");
     }
 
     #[test]
