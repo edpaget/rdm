@@ -652,6 +652,18 @@ independently revertible. The operator has committed to the whole sequence
    roadmaps. Each becomes an `rdm-ext-*` crate behind the trait,
    still compiled in. The generated CLI replaces the derived one family by
    family once its hints reproduce the existing surface.
+   *Runs and cost have moved* (phase 1 of `extract-first-party-extensions`):
+   run operations, run-file I/O, run refusals, run JSON and rendering, the
+   roadmap cost report and the spend commands' human output live in
+   `rdm-ext-runs`, and `rdm run`/`rdm cost` call only that crate, so they
+   exist only with the `ext-runs` feature. Transcript reading and token
+   accounting live in `rdm-transcript`, which depends on no rdm crate. The
+   `run` kind's declaration stays in `rdm_core::builtin_kinds` — its
+   registry entry, the typed `Run` view (`Run`, `RunUnit`, `RunRound`,
+   `RunDriver`, `RunStatus`, `RunTarget`) and its `rdm describe` entry —
+   because no extension can contribute a kind yet, and core's link parsing,
+   edge table, tag listing and stale-write naming read the registry. It moves
+   when extensions can register their own kinds.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

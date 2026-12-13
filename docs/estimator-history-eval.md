@@ -24,9 +24,9 @@ Everything is read through rdm-core, never by parsing plan-repo files:
   committed revision of an item, parsed: the status, difficulty and body at
   each step. Archived roadmaps' phases join their live and archive paths.
 - `ops::plan::plans_implementing`, `ops::reviews::list_reviews` and
-  `ops::runs::list_runs` give plans, review verdicts and comments, and run
+  `rdm_ext_runs::ops::list_runs` give plans, review verdicts and comments, and run
   units.
-- With `--with-tokens`, `cost_report::cost_report` joins each roadmap's run
+- With `--with-tokens`, `rdm_ext_runs::cost_report::cost_report` joins each roadmap's run
   records to Claude Code transcripts (`FsTranscriptSource::from_env`).
 
 ## The corpus

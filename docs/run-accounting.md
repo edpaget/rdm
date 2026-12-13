@@ -12,10 +12,10 @@ rdm cost --session <uuid> --format json
 rdm cost report --roadmap <slug> --project <p>   # a roadmap's runs, joined to spend (needs the plan repo)
 ```
 
-The rules live in `rdm-core` (`rdm_core::transcript`, over the pure token accounting in
-`rdm_core::usage`). The filesystem reader is the `rdm-transcript` crate. [Run records](#run-records)
+The rules live in the `rdm-transcript` crate (`rdm_transcript::transcript`, over the pure
+token accounting in `rdm_transcript::usage`), next to its filesystem reader. [Run records](#run-records)
 say what ran when, and [`rdm cost report`](#cost-report-joining-runs-to-spend)
-(`rdm_core::cost_report`) joins them to spend by time window.
+(`rdm_ext_runs::cost_report`) joins them to spend by time window.
 
 ## Where the data is
 
@@ -154,8 +154,9 @@ sessions by time. Unlike bare `rdm cost` it reads the plan repo, so it resolves 
 any other command (`--project` > `RDM_PROJECT` > `default_project`). It exits 0 even when some
 sessions are missing, and prints a one-line report when no run targets the roadmap.
 
-The join lives in `rdm_core::cost_report`, which reads transcripts only through the
-`TranscriptSource` port. The CLI loads the runs, builds the filesystem source and renders.
+The join lives in `rdm_ext_runs::cost_report`, which reads transcripts only through the
+`TranscriptSource` port. The CLI loads the runs, builds the filesystem source and prints the
+report as `rdm_ext_runs::render` renders it.
 
 ### Identifier spaces
 

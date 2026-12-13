@@ -13,7 +13,7 @@ rdm (workspace)
 ├── rdm-ext-projects/ # library: the built-in `projects` extension — project, config, model, verify and describe operations
 ├── rdm-ext-search/   # library: the built-in `search` extension — search, backlog report and tag list operations
 ├── rdm-ext-plans/    # library: the built-in `plans` extension — plan operations
-├── rdm-ext-runs/     # library: the built-in `runs` extension — run-record and cost operations (also over rdm-transcript)
+├── rdm-ext-runs/     # library: the built-in `runs` extension — run records and cost reporting, and their operations (also over rdm-transcript)
 ├── rdm-ext-links/    # library: the built-in `links` extension — link, backlinks and link-migration operations
 ├── rdm-ext-roadmaps/ # library: the built-in `roadmaps` extension — roadmap, phase, list, next and tree operations
 ├── rdm-ext-reviews/  # library: the built-in `reviews` extension — review operations
@@ -23,7 +23,7 @@ rdm (workspace)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
 ├── rdm-git/          # library: git primitives, GitSourceRepo, GitWorktreeRepo
-├── rdm-transcript/   # library: filesystem TranscriptSource over Claude Code session transcripts
+├── rdm-transcript/   # library: Claude Code session transcripts — the TranscriptSource port, token accounting, the filesystem reader
 └── rdm-devtools/     # repository-only tooling: smoke runs, measurement harnesses, fixtures
 ```
 
@@ -50,9 +50,10 @@ rdm-ext-*         -> rdm-host, rdm-core, rdm-extkit (rdm-ext-runs also rdm-trans
 rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
-rdm-transcript    -> rdm-core
+rdm-transcript    (no rdm dependency)
 rdm-cli           -> rdm-core, rdm-host, each rdm-ext-* (feature `ext-*`) and the backends
-rdm-server, rdm-devtools -> rdm-core and the backends
+rdm-server        -> rdm-core and the backends
+rdm-devtools      -> rdm-core, rdm-ext-runs, rdm-transcript and the backends
 ```
 
 **The extension host.** `rdm-host` sits beside `rdm-core`, over the kernel alone, so it cannot see a domain kind: an extension is written against the same API whether it is compiled in or, later, a separate program. It holds the extension API (`Manifest`, `OperationSpec`, the `Extension` and `Host` traits), the operation registry and dispatcher (`ExtensionHost`), and the built-in `kernel` extension. A first-party extension is an `rdm-ext-*` crate over `rdm-host`, `rdm-core` and the shared `rdm-extkit` (not an extension), never over another extension crate, compiled into `rdm` behind a cargo feature; every first-party command family is one. The repositories an operation reads beyond the plan repo reach it as workspace ports the adapter attaches. See [`extension-host.md`](extension-host.md).

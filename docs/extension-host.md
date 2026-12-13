@@ -478,7 +478,8 @@ status-write environment over the workspace ports, and a recorded/replayed
 source for reads that share the host handle with a write.
 
 Each is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default,
-and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`:
+and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
+`rdm-ext-runs` also depends on `rdm-transcript`, the transcript reader:
 
 | Crate | Feature | Operations |
 |---|---|---|
@@ -496,6 +497,14 @@ command's arm makes, and builds the same `rdm_core::json` value. Where an
 arm composed more than that, the composition lives in `rdm-core` and both
 call it. Parity is held binary against binary by the `op_parity` test
 target (see [First-party operations](#first-party-operations)).
+
+A family moved out of `rdm-core` (step 7 of the
+[migration](extension-architecture.md)) keeps its logic in its own crate
+instead, and both the command and the operation call that crate. Runs are
+the first: the `run.*`, `cost.session` and `cost.report` operations call
+`rdm_ext_runs`' own functions, not `rdm_core`, and the `rdm run` and
+`rdm cost` commands call the same functions and exist only when the
+`ext-runs` feature compiles the crate in.
 
 ## First-party operations
 

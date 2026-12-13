@@ -434,7 +434,7 @@ The split comes from the Claude Code trace files SCBench copies to
 `<checkpoint>/agent/workspace/projects/` (`agent/stdout.jsonl` cannot be
 used: it repeats one event per content block with a stale output count and
 never shows workflow agents). The trace tree is read by `rdm-core`'s
-transcript reader (`rdm_core::transcript`), so which files make up a
+transcript reader (`rdm_transcript::transcript`), so which files make up a
 session, how a request's tokens split into classes and how requests are
 deduplicated are the same rules `rdm cost` uses. The rule on top of it,
 defined once in `rdm-devtools/src/measure/scbench/stages.rs`:
