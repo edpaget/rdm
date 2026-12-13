@@ -1,0 +1,11 @@
+## Run 2026-09-25-0900-c3d4
+
+- **Driver:** dispatch-phase
+- **Target:** task/fix-bug
+- **Session:** none (cannot be joined to spend)
+- **Status:** open — incomplete (never closed)
+- **Started:** 2026-09-25T09:00:00.000Z
+
+### Units
+
+- fix-bug (attempt 1): 2026-09-25T09:01:30.500Z → — incomplete
