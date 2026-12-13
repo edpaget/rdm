@@ -6,7 +6,7 @@
 //! instruction guide ([`generate_agent_config`]), the skills
 //! ([`generate_skills`], [`generate_codex_skills`]), the Workflow-tool
 //! scripts ([`generate_workflows`]), the custom agent definitions
-//! ([`generate_agents`], [`generate_model_agents`]), the Codex runtime
+//! ([`generate_agents`], [`render_model_agents`]), the Codex runtime
 //! ([`generate_codex_runtime`]) and the Claude Code plugin tree
 //! ([`generate_plugin_files`]), together with every template they embed.
 //! The `rdm agent-config` command calls these functions directly. The

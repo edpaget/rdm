@@ -11,6 +11,7 @@ description = "rdm's built-in agent-config extension: the instruction guide, ski
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit" }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 

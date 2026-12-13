@@ -7,8 +7,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use rdm_core::model_policy::{EFFORT_AGENT_PREFIX, dispatch_agent_name, is_claude_agent_alias};
-
 use crate::reference::CommandReference;
 
 /// Target platform for agent configuration output.
@@ -562,10 +560,10 @@ pub fn generate_workflows() -> Vec<WorkflowFile> {
 ///   `--plugin`. See `docs/workflow-schemas.md` § "Planner/implementer effort
 ///   route spike".
 ///
-/// These are the static definitions. The model-specific `rdm-m-*`
-/// definitions a `[models]` policy with non-alias model ids needs are
-/// config-driven, so they are not listed here: [`generate_model_agents`]
-/// renders them, and the static plugin tree cannot ship them.
+/// These are the static definitions. The model-specific definitions a
+/// `[models]` policy with non-alias model ids needs are config-driven, so
+/// they are not listed here: [`render_model_agents`] renders them from the
+/// agents the caller names, and the static plugin tree cannot ship them.
 const SHIPPED_AGENTS: [(&str, &str); 6] = [
     (
         "rdm-mechanical.md",
@@ -622,8 +620,26 @@ pub fn generate_agents() -> Vec<AgentFile> {
         .collect()
 }
 
+/// File-name (and agent-name) prefix of the static per-effort agent
+/// definitions this crate ships (`rdm-effort-<effort>.md`, one per Claude
+/// reasoning effort): the definitions a dispatch on an alias model goes
+/// through.
+pub const EFFORT_AGENT_PREFIX: &str = "rdm-effort-";
+
+/// One model-specific agent to render (see [`render_model_agents`]): the
+/// definition's name, and the model id and reasoning effort it runs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct ModelAgent {
+    /// The agent's name, which is also its file stem.
+    pub name: String,
+    /// The model id its `model:` frontmatter carries.
+    pub model: String,
+    /// The reasoning effort its `effort:` frontmatter carries.
+    pub effort: String,
+}
+
 /// A generated model-specific Claude Code agent definition (see
-/// [`generate_model_agents`]), with its relative path and content.
+/// [`render_model_agents`]), with its relative path and content.
 ///
 /// Unlike [`AgentFile`], both fields are owned: the definition is rendered
 /// from config at run time, not embedded.
@@ -649,84 +665,61 @@ fn dispatch_agent_body() -> &'static str {
     &frontmatter[end + "\n---\n".len()..]
 }
 
-/// Renders the generated definition `name` for `profile`.
+/// Renders the generated definition for `agent`.
 ///
 /// The model id and description are JSON-quoted, which is valid YAML
 /// double-quoted scalar syntax, so an id containing `:`, `#` or `[` survives.
-fn render_model_agent(name: &str, profile: &rdm_core::model_policy::Profile) -> String {
+fn render_model_agent(agent: &ModelAgent) -> String {
     let quote = |s: &str| serde_json::to_string(s).expect("a string always serializes");
     let description = format!(
         "General-purpose agent for rdm's dispatch lane, generated from the plan repo's \
          [models] policy, that runs model {} at {} reasoning effort; does exactly the task \
          in its prompt.",
-        profile.model, profile.effort
+        agent.model, agent.effort
     );
     format!(
-        "---\nname: {name}\ndescription: {}\nmodel: {}\neffort: {}\n---\n{}",
+        "---\nname: {}\ndescription: {}\nmodel: {}\neffort: {}\n---\n{}",
+        agent.name,
         quote(&description),
-        quote(&profile.model),
-        profile.effort,
+        quote(&agent.model),
+        agent.effort,
         dispatch_agent_body()
     )
 }
 
-/// Returns one model-specific agent definition per (non-alias model,
-/// effort) pair the `[models]` policy in `config` can resolve to on the
-/// Claude host, sorted by name.
+/// Renders one model-specific agent definition per entry of `agents`, in
+/// the order given.
 ///
-/// The set covers the policy with no preset and with every preset in
-/// [`available_presets`](rdm_core::model_policy::available_presets) — every
-/// preset a run can select — and, under each, every profile
-/// [`ModelPolicy::reachable_profiles`](rdm_core::model_policy::ModelPolicy::reachable_profiles)
-/// reports: every step, tier hint, item tier and escalation rung up to the
-/// cap. Profiles on an alias model
-/// ([`is_claude_agent_alias`](rdm_core::model_policy::is_claude_agent_alias)) go through the
-/// static `rdm-effort-*` definitions and are skipped. Each definition is
-/// named by [`dispatch_agent_name`](rdm_core::model_policy::dispatch_agent_name), carries `model:` and `effort:`
-/// frontmatter, and has the same body as the `rdm-effort-*` definitions.
-///
-/// Generation is driven by config, so it is an emission to re-run after
-/// changing `[models]`; the static plugin tree cannot ship it.
-///
-/// # Errors
-///
-/// Returns [`rdm_core::error::Error::UnknownModelPreset`] if a listed preset
-/// cannot be built, which cannot happen for the names
-/// [`available_presets`](rdm_core::model_policy::available_presets) returns.
+/// Each definition is `<name>.md`, carries the agent's `model:` and
+/// `effort:` frontmatter, and has the same body as the `rdm-effort-*`
+/// definitions. The caller says which agents the plan repo's `[models]`
+/// policy needs (the `rdm` binary asks the models extension); generation
+/// is driven by config, so it is an emission to re-run after changing
+/// `[models]`, and the static plugin tree cannot ship it.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_ext_agent_config::generate_model_agents;
-/// use rdm_core::config::Config;
+/// use rdm_ext_agent_config::{ModelAgent, render_model_agents};
 ///
-/// // The default policy resolves only to Claude aliases.
-/// assert!(generate_model_agents(&Config::default()).unwrap().is_empty());
+/// assert!(render_model_agents(&[]).is_empty());
+/// let files = render_model_agents(&[ModelAgent {
+///     name: "rdm-m-gateway-high".to_string(),
+///     model: "openai/gpt-x".to_string(),
+///     effort: "high".to_string(),
+/// }]);
+/// assert_eq!(files[0].relative_path, "rdm-m-gateway-high.md");
+/// assert!(files[0].content.contains("model: \"openai/gpt-x\"\neffort: high\n"));
 /// ```
-pub fn generate_model_agents(
-    config: &rdm_core::config::Config,
-) -> rdm_core::error::Result<Vec<ModelAgentFile>> {
-    use rdm_core::model_policy::{Host, ModelPolicy, Profile, available_presets};
-    let mut policies = vec![ModelPolicy::for_preset(config, None)?];
-    for name in available_presets(config) {
-        policies.push(ModelPolicy::for_preset(config, Some(&name))?);
-    }
-    let mut by_name: std::collections::BTreeMap<String, Profile> =
-        std::collections::BTreeMap::new();
-    for policy in &policies {
-        for profile in policy.reachable_profiles(Host::Claude) {
-            if !is_claude_agent_alias(&profile.model) {
-                by_name.insert(dispatch_agent_name(&profile), profile);
-            }
-        }
-    }
-    Ok(by_name
-        .into_iter()
-        .map(|(name, profile)| ModelAgentFile {
-            content: render_model_agent(&name, &profile),
-            relative_path: format!("{name}.md"),
+#[must_use]
+pub fn render_model_agents(agents: &[ModelAgent]) -> Vec<ModelAgentFile> {
+    agents
+        .iter()
+        .map(|agent| ModelAgentFile {
+            relative_path: format!("{}.md", agent.name),
+            content: render_model_agent(agent),
         })
-        .collect())
+        .collect()
 }
 
 /// A previously-emitted `.claude/workflows/` file that a newer emission may
@@ -1705,7 +1698,6 @@ Read `{path}` before starting implementation work. It contains project conventio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model_policy::MODEL_AGENT_PREFIX;
 
     #[test]
     fn codex_runtime_assets_match_canonical_production_sources() {
@@ -2101,7 +2093,6 @@ mod tests {
     #[test]
     fn effort_agents_cover_every_claude_effort_and_name_their_file() {
         use rdm_core::model::Effort;
-        use rdm_core::model_policy::Host;
         let agents = generate_agents();
         let effort_agents: Vec<&AgentFile> = agents
             .iter()
@@ -2133,57 +2124,55 @@ mod tests {
             );
             covered.push(effort);
         }
-        assert_eq!(covered, Host::Claude.valid_efforts().to_vec());
+        // Claude accepts every effort level, least effort first.
+        let every_effort: Vec<Effort> = ["low", "medium", "high", "xhigh", "max"]
+            .iter()
+            .map(|level| level.parse().unwrap())
+            .collect();
+        assert_eq!(covered, every_effort);
     }
 
     #[test]
-    fn generate_model_agents_default_config_is_empty() {
-        assert!(
-            generate_model_agents(&rdm_core::config::Config::default())
-                .unwrap()
-                .is_empty()
-        );
+    fn render_model_agents_of_none_is_empty() {
+        assert!(render_model_agents(&[]).is_empty());
     }
 
     #[test]
-    fn generated_model_agent_frontmatter_names_its_file_and_profile() {
-        use rdm_core::model::Effort;
-        let config = rdm_core::config::Config::from_toml(
-            "[models.profiles.claude.medium]\nmodel = \"openai/gpt:x#1\"\n",
-        )
-        .unwrap();
-        let agents = generate_model_agents(&config).unwrap();
-        assert!(!agents.is_empty());
+    fn rendered_model_agent_frontmatter_names_its_file_and_profile() {
+        let agent = |name: &str, effort: &str| ModelAgent {
+            name: name.to_string(),
+            model: "openai/gpt:x#1".to_string(),
+            effort: effort.to_string(),
+        };
+        // Out of name order, to show the input order is kept.
+        let given = [
+            agent("rdm-m-openai-gpt-x-1-0a1b2c3d-xhigh", "xhigh"),
+            agent("rdm-m-openai-gpt-x-1-0a1b2c3d-high", "high"),
+        ];
+        let agents = render_model_agents(&given);
         let effort_body = generate_agents()
             .into_iter()
             .find(|a| a.relative_path == "rdm-effort-high.md")
             .map(|a| a.content.split_once("\n---\n").unwrap().1.to_string())
             .unwrap();
-        let mut efforts = Vec::new();
-        for agent in &agents {
+        assert_eq!(agents.len(), given.len());
+        for (agent, given) in agents.iter().zip(&given) {
             let stem = agent.relative_path.strip_suffix(".md").unwrap();
-            assert!(stem.starts_with(MODEL_AGENT_PREFIX), "{stem}");
+            assert_eq!(stem, given.name);
             assert_eq!(frontmatter_value(&agent.content, "name"), Some(stem));
             let model: String =
                 serde_json::from_str(frontmatter_value(&agent.content, "model").unwrap()).unwrap();
             assert_eq!(model, "openai/gpt:x#1");
-            let effort: Effort = frontmatter_value(&agent.content, "effort")
-                .unwrap()
-                .parse()
-                .unwrap();
             assert_eq!(
-                stem,
-                dispatch_agent_name(&rdm_core::model_policy::Profile { model, effort })
+                frontmatter_value(&agent.content, "effort"),
+                Some(given.effort.as_str())
             );
             assert_eq!(
                 agent.content.split_once("\n---\n").unwrap().1,
                 effort_body,
                 "{stem}: body is the effort agents' body"
             );
-            efforts.push(effort);
         }
-        // Implement at medium climbs medium -> high -> xhigh under rework.
-        assert_eq!(efforts, vec![Effort::High, Effort::Medium, Effort::Xhigh]);
     }
 
     #[test]

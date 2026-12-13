@@ -1419,6 +1419,47 @@ pub fn dispatch_agent_name(profile: &Profile) -> String {
     format!("{MODEL_AGENT_PREFIX}{slug}-{}-{effort}", &hash[..8])
 }
 
+/// Returns every model-specific agent the `[models]` policy in `config`
+/// can dispatch through on the Claude host, keyed by its
+/// [`dispatch_agent_name`] and sorted by it.
+///
+/// The set covers the policy with no preset and with every preset in
+/// [`available_presets`] — every preset a run can select — and, under each,
+/// every profile [`ModelPolicy::reachable_profiles`] reports: every step,
+/// tier hint, item tier and escalation rung up to the cap. Profiles on an
+/// alias model ([`is_claude_agent_alias`]) go through the static
+/// `rdm-effort-*` definitions and are skipped.
+///
+/// # Errors
+///
+/// Returns [`Error::UnknownModelPreset`] if a listed preset cannot be
+/// built, which cannot happen for the names [`available_presets`] returns.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::config::Config;
+/// use rdm_core::model_policy::model_agents;
+///
+/// // The default policy resolves only to Claude aliases.
+/// assert!(model_agents(&Config::default()).unwrap().is_empty());
+/// ```
+pub fn model_agents(config: &Config) -> crate::error::Result<Vec<(String, Profile)>> {
+    let mut policies = vec![ModelPolicy::for_preset(config, None)?];
+    for name in available_presets(config) {
+        policies.push(ModelPolicy::for_preset(config, Some(&name))?);
+    }
+    let mut by_name: BTreeMap<String, Profile> = BTreeMap::new();
+    for policy in &policies {
+        for profile in policy.reachable_profiles(Host::Claude) {
+            if !is_claude_agent_alias(&profile.model) {
+                by_name.insert(dispatch_agent_name(&profile), profile);
+            }
+        }
+    }
+    Ok(by_name.into_iter().collect())
+}
+
 /// Computes the lowercase hex-encoded SHA-256 digest of `bytes`.
 fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
