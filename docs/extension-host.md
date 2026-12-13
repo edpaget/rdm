@@ -491,6 +491,7 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 | `rdm-ext-links` | `ext-links` | `link.*`, `migrate.links` |
 | `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*`, `phase.*`, `tree.show` |
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` |
+| `rdm-ext-agent-config` | `ext-agent-config` | (none) |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -504,7 +505,9 @@ instead, and both the command and the operation call that crate. Runs are
 the first: the `run.*`, `cost.session` and `cost.report` operations call
 `rdm_ext_runs`' own functions, not `rdm_core`, and the `rdm run` and
 `rdm cost` commands call the same functions and exist only when the
-`ext-runs` feature compiles the crate in.
+`ext-runs` feature compiles the crate in. Agent-config followed: `rdm
+agent-config` calls only `rdm_ext_agent_config` and exists only with the
+`ext-agent-config` feature; the crate registers no operation.
 
 ## First-party operations
 
@@ -629,7 +632,7 @@ The common reason: an operation is one changeset over the plan repo's store, run
 | worktree add, list, current, remove, prune | Create and remove code-repo checkouts and branches, or report the invoking checkout's identity. The code repo is not plan data; the workspace ports (decision 3) are read-only on purpose. |
 | verify run | Spawns the configured verification command and passes its exit code through. A child process is not a changeset. (`verify resolve` is in scope.) |
 | serve | Process lifecycle. |
-| agent-config | Emits files into a consumer repo (principles §1(c)). Step 7 lists it as a future extension; it stays out until then. |
+| agent-config | Emits files into a consumer repo, not a changeset over the plan repo (principles §1). It is served by `rdm-ext-agent-config`, a built-in extension with no operations; which command runs an operation, for the guide's generated command reference, is the adapter's knowledge. |
 | info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
 | roadmap deps | Text read with no JSON contract. Its data is each roadmap's `dependencies` in `roadmap.show`/`roadmap.list`. |
 | op list, op call | The entry point itself. |

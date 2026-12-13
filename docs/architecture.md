@@ -17,8 +17,9 @@ rdm (workspace)
 ├── rdm-ext-links/    # library: the built-in `links` extension — link, backlinks and link-migration operations
 ├── rdm-ext-roadmaps/ # library: the built-in `roadmaps` extension — roadmap, phase, list, next and tree operations
 ├── rdm-ext-reviews/  # library: the built-in `reviews` extension — review operations
+├── rdm-ext-agent-config/ # library: the built-in `agent-config` extension — the guide, skills, workflows, agents and plugin tree `rdm agent-config` emits (no operations)
 ├── rdm-core/         # library: data model, domain rules, parsing, validation, display (over rdm-kernel)
-├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, all default)
+├── rdm-cli/          # binary: CLI porcelain over rdm-core (clap); compiles built-in extensions in by cargo feature (`ext-tasks`, `ext-projects`, `ext-search`, `ext-plans`, `ext-runs`, `ext-links`, `ext-roadmaps`, `ext-reviews`, `ext-agent-config`, all default)
 ├── rdm-server/       # binary: REST API over rdm-core (axum)
 ├── rdm-store-fs/     # library: filesystem Store implementation (atomic writes)
 ├── rdm-store-git/    # library: git-backed Store implementation (wraps rdm-store-fs)
@@ -39,7 +40,7 @@ New interfaces — whether an editor integration or a WASM module — import and
 
 **In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port (`SourceRepo`), its history extension (`ChangeSource`), its linked-worktree extension (`WorktreeRepo`, `LinkedWorktree`) and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
 
-**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree and review-source policy (`rdm_core::worktree`, including `RepoWorktreeProbe` over the `WorktreeRepo` port), gates, search, display, config and agent-config all stay in `rdm-core`.
+**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree and review-source policy (`rdm_core::worktree`, including `RepoWorktreeProbe` over the `WorktreeRepo` port), gates, search, display and config all stay in `rdm-core`; agent-config has moved out, to the `rdm-ext-agent-config` crate.
 
 ```
 rdm-kernel            (no rdm dependency)

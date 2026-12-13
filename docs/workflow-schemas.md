@@ -25,7 +25,7 @@ the canonical schema contracts they exchange.
 > unshipped set is now exactly: `lib/*.mjs` (no regeneration script travels
 > downstream to consume it) and the generator scripts
 > (`scripts/gen-workflow-review.sh` and friends). rdm's shipped autonomous skills
-> (`rdm-core/src/templates/skill-{autopilot,dispatch-phase}-cli.md`, and the
+> (`rdm-ext-agent-config/src/templates/skill-{autopilot,dispatch-phase}-cli.md`, and the
 > `--auto` section of `skill-do-cli.md`) are the user-facing autonomous
 > lane: `skill-autopilot-cli.md` is a **prose** skill that itself
 > drives the roadmap loop, entering the prose `rdm-dispatch-phase` orchestrator with
@@ -88,7 +88,7 @@ behavioural form.
 The prefix only pays off if the **rendered** listing shows it, and that listing
 is produced by the Claude Code client from `.claude/`, not by anything in this
 repo — so no hermetic check here can confirm it. What this repo gates
-hermetically (`rdm-core/src/agent_config.rs`,
+hermetically (`rdm-ext-agent-config/src/emit.rs`,
 `generate_workflows_are_byte_identical_to_source`) is that the shipped template
 copies stay byte-identical to the local engines; the old filename-set listing
 check went with `verify-workflow-review.sh`. Confirming the client agrees is a
@@ -2763,7 +2763,7 @@ driver's returned commands carry no `Done:` directive).
 - the **skill-renderable spec** — a `review-spec` region nested *inside* the
   stamped block plus a `review-gate-spec` region *after* it, whose `//| `
   literate comment lines `scripts/gen-skill-review.sh` renders into
-  `rdm-core/src/templates/skill-review-cli.md` between
+  `rdm-ext-agent-config/src/templates/skill-review-cli.md` between
   `<!-- rdm:review-spec:begin/end -->` markers. It is mode-dispatched
   (`--mode code|plan`), and `--mode plan` renders the SAME regions into
   `skill-plan-review-cli.md` — one source, one emitter, two skills. The
@@ -2785,7 +2785,7 @@ mistagged line leaking across; they were already gone before that script was.
 
 `gen-skill-review.sh` also carries an orthogonal **`--target shipped|local`**
 axis (default `shipped`), independent of `--mode`: `shipped` renders the
-`rdm-core/src/templates/skill-{review,plan-review}-cli.md` files baked
+`rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md` files baked
 into released binaries; `local` renders this repo's own dogfood skill copies,
 `.claude/skills/{rdm-review,rdm-plan-review}/SKILL.md` — nothing else
 re-stamps them, so without this target they drift silently behind the
@@ -3151,13 +3151,13 @@ the result down as an argument; the JS-side change is only the absent-value
 default. The three-step order is `--rdm-bin` → `RDM_BIN` → a plain `rdm` on
 `PATH`, and it is stated in exactly **two** places, never in a skill body:
 
-- `PLUGIN_RDM_BIN_NOTE` in `rdm-core/src/agent_config.rs`, appended verbatim by
+- `PLUGIN_RDM_BIN_NOTE` in `rdm-ext-agent-config/src/emit.rs`, appended verbatim by
   `append_plugin_rdm_bin_note()` to every emitted **plugin** skill whose body
   mentions `rdmBin`. That appended section is authoritative for a
   plugin-installed consumer.
 - this section, which the repo-local `.claude/skills/` copies cite by name.
 
-Every skill body — the `rdm-core/src/templates/skill-*.md` base templates, their
+Every skill body — the `rdm-ext-agent-config/src/templates/skill-*.md` base templates, their
 emitted `--skills`/`--plugin` renderings, and this repo's dogfood copies — states
 only the **default** (`rdmBin` is optional; omitted, a plain `rdm` on `PATH` is
 used), that an explicit value wins verbatim, and a pointer to one of the two
@@ -3587,7 +3587,7 @@ the item from `not-started` straight to `blocked` with no in-progress signal.
 ### Which caller surfaces supply them today
 
 - **`rdm-wf-dispatch-phase`, `rdm-do --auto`** — supplied by the *distributed*
-  skill shims (`rdm-core/src/templates/skill-{dispatch-phase,do}-cli.md`)
+  skill shims (`rdm-ext-agent-config/src/templates/skill-{dispatch-phase,do}-cli.md`)
   and their local copies.
 - **`rdm-wf-plan-review`, `rdm-wf-backlog`, `rdm-wf-document`, `rdm-wf-review-refute-fix`, `rdm-wf-estimate`** — supplied
   only by this repo's **local** `.claude/skills/*/SKILL.md` dogfood copies. Their

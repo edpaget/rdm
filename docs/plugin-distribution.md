@@ -146,7 +146,7 @@ Workflow({
 
 Official precedent: `claude-security` plugin uses `Workflow({ name: "claude-security:<engine-name>", args: {…} })` throughout its skill shims.
 
-**Consequence for shipped skill-body prose:** the four distributed skill templates that describe a `Workflow` invocation (`skill-{autopilot,dispatch-phase}-cli.md`) never spell it out as literal JS — no `Workflow({ scriptPath: … })` code block, and no bare occurrence of the word `scriptPath` — even where they describe the primary dispatch call, not just the crash-recovery path. This is not stylistic caution; it is load-bearing. `generate_plugin_skills` runs the *same* template body (raw skill content, unmodified except for `rewrite_workflow_refs`'s path/stem rewrite) through the plugin transform, and `rdm-core/src/agent_config.rs`'s `plugin_skill_bodies_use_namespaced_workflow_refs` test asserts **zero** literal `scriptPath` occurrences survive in the transformed plugin body — a raw-mode `scriptPath` key would leak untransformed into the plugin skill, where the correct invocation form is `name: "rdm:<engine>"` (Decision 3), not a path. Each template instead names the real file explicitly in prose (e.g. "the `rdm-wf-dispatch-phase` Workflow call … (`.claude/workflows/rdm-wf-dispatch-phase.js`)"), which `rewrite_workflow_refs` correctly rewrites to `rdm:rdm-wf-dispatch-phase` for the plugin variant. The two hand-maintained local copies (`.claude/skills/rdm-autopilot/SKILL.md`, `.claude/skills/rdm-dispatch-phase/SKILL.md`) are outside this pipeline — they never ship to the plugin transform — so they may use a literal `Workflow({ scriptPath: … })` code block. (They used to, naming the `rdm-wf-dispatch-phase` engine; `agent-orchestrated-dispatch` phase 7 retired that engine, so no local copy carries such a block today. The permission stands for any future one.)
+**Consequence for shipped skill-body prose:** the four distributed skill templates that describe a `Workflow` invocation (`skill-{autopilot,dispatch-phase}-cli.md`) never spell it out as literal JS — no `Workflow({ scriptPath: … })` code block, and no bare occurrence of the word `scriptPath` — even where they describe the primary dispatch call, not just the crash-recovery path. This is not stylistic caution; it is load-bearing. `generate_plugin_skills` runs the *same* template body (raw skill content, unmodified except for `rewrite_workflow_refs`'s path/stem rewrite) through the plugin transform, and `rdm-ext-agent-config/src/emit.rs`'s `plugin_skill_bodies_use_namespaced_workflow_refs` test asserts **zero** literal `scriptPath` occurrences survive in the transformed plugin body — a raw-mode `scriptPath` key would leak untransformed into the plugin skill, where the correct invocation form is `name: "rdm:<engine>"` (Decision 3), not a path. Each template instead names the real file explicitly in prose (e.g. "the `rdm-wf-dispatch-phase` Workflow call … (`.claude/workflows/rdm-wf-dispatch-phase.js`)"), which `rewrite_workflow_refs` correctly rewrites to `rdm:rdm-wf-dispatch-phase` for the plugin variant. The two hand-maintained local copies (`.claude/skills/rdm-autopilot/SKILL.md`, `.claude/skills/rdm-dispatch-phase/SKILL.md`) are outside this pipeline — they never ship to the plugin transform — so they may use a literal `Workflow({ scriptPath: … })` code block. (They used to, naming the `rdm-wf-dispatch-phase` engine; `agent-orchestrated-dispatch` phase 7 retired that engine, so no local copy carries such a block today. The permission stands for any future one.)
 
 ## Decision 4: Runtime Arguments Delivery
 
@@ -229,7 +229,7 @@ parameter, so `rdm:dispatch-phase` runs its planner and implementer as one of th
 Claude Code scopes a plugin's agents with the plugin name (plugins reference, "Agents": an agent
 loads as `<plugin>:<name>`, where `name` is the frontmatter `name`), so these load as
 `rdm:rdm-effort-<level>`. The plugin-mode skill transform (`rewrite_effort_agent_refs` in
-`rdm-core/src/agent_config.rs`) rewrites every `rdm-effort-` reference in an emitted skill to that
+`rdm-ext-agent-config/src/emit.rs`) rewrites every `rdm-effort-` reference in an emitted skill to that
 scoped form. `rdm-mechanical.md` is **not** shipped in the plugin; it stays a `--skills`-only
 definition.
 
@@ -261,7 +261,7 @@ The naming decisions above are **plugin-mode transformations applied at emission
 
 ### Source-Tree Gates (Unchanged)
 
-`rdm-core/src/agent_config.rs`
+`rdm-ext-agent-config/src/emit.rs`
 (`generate_workflows_are_byte_identical_to_source`) asserts byte-identity of the
 shipped template copies against the source tree, and `scripts/observe-workflow-listing.sh` runs `claude -p` to
 capture the real listing (non-hermetic, run deliberately, not CI-run). Both
@@ -347,7 +347,7 @@ Two details are load-bearing:
 
 Emission is deterministic — two runs are byte-identical — and needs no plan repo.
 
-This adds a **third** in-repo copy of each shipped Workflow engine script, alongside `.claude/workflows/` and `rdm-core/src/templates/workflows/`. Unlike the skill markdown and manifest, this third copy does not depend on this full-tree command staying in sync: each `scripts/gen-workflow-*.sh` generator also whole-file-syncs `plugins/rdm/workflows/<engine>.js` directly, in the same run that syncs the embedded `rdm-core/src/templates/workflows/` copy (see "Generated with hand-maintained code outside the markers" below), so an engine-only edit needs no separate `--plugin` regeneration. This full-tree command remains the one way to refresh the skill markdown and the manifest, and is still the right thing to run after any change under `plugins/rdm/`'s scope. After regenerating, re-run `cargo nextest run -p rdm-cli --test distribution` and `cargo nextest run -p rdm-cli --test workflow_review`, plus the live observer below when you want a real install.
+This adds a **third** in-repo copy of each shipped Workflow engine script, alongside `.claude/workflows/` and `rdm-ext-agent-config/src/templates/workflows/`. Unlike the skill markdown and manifest, this third copy does not depend on this full-tree command staying in sync: each `scripts/gen-workflow-*.sh` generator also whole-file-syncs `plugins/rdm/workflows/<engine>.js` directly, in the same run that syncs the embedded `rdm-ext-agent-config/src/templates/workflows/` copy (see "Generated with hand-maintained code outside the markers" below), so an engine-only edit needs no separate `--plugin` regeneration. This full-tree command remains the one way to refresh the skill markdown and the manifest, and is still the right thing to run after any change under `plugins/rdm/`'s scope. After regenerating, re-run `cargo nextest run -p rdm-cli --test distribution` and `cargo nextest run -p rdm-cli --test workflow_review`, plus the live observer below when you want a real install.
 
 ### Why the Drift Gate is Version-Normalized
 
@@ -520,12 +520,12 @@ EXIT=2
 
 rdm is distributed via three surfaces, each with a distinct purpose and audience:
 
-### 1. Source of Truth: `rdm-core/src/templates/`
+### 1. Source of Truth: `rdm-ext-agent-config/src/templates/`
 
 The **authoritative source** for all distributed artifacts — the skills, workflow engines, and templates that all other surfaces derive from. When you modify a skill or workflow, you edit the template in this tree:
 
-- **Skills:** `rdm-core/src/templates/skill-*.md` (11 skills: autopilot, backlog, dispatch-phase, do, document, estimate, land, plan-review, review, revise, roadmap)
-- **Workflows:** `rdm-core/src/templates/workflows/rdm-wf-*.js` (1 engine: rdm-wf-review-refute-fix.js)
+- **Skills:** `rdm-ext-agent-config/src/templates/skill-*.md` (11 skills: autopilot, backlog, dispatch-phase, do, document, estimate, land, plan-review, review, revise, roadmap)
+- **Workflows:** `rdm-ext-agent-config/src/templates/workflows/rdm-wf-*.js` (1 engine: rdm-wf-review-refute-fix.js)
 - **Generators:** `rdm-cli`'s `agent-config` command emits these templates verbatim (with substitutions for `{rdm_bin}`, `{project}`, etc.) to create downstream artifacts.
 
 Invocation: the emitted skills invoke bare `rdm` (e.g., `./target/debug/rdm phase list …`).
@@ -565,7 +565,7 @@ These are hand-edited to accommodate repo-local paths, hoisted arguments, and wo
 - `.claude/workflows/rdm-wf-backlog.js` — stamped block generated by `scripts/gen-workflow-backlog.sh` from `.claude/workflows/lib/backlog.mjs` (its `--check`, including the embedded and plugin copies, is run by `rdm-cli/tests/workflow_passes/backlog.rs`'s `generator_*` tests); the surrounding code stays hand-maintained
 - `.claude/workflows/rdm-wf-document.js` — stamped block generated by `scripts/gen-workflow-document.sh` from `.claude/workflows/lib/document.mjs` (its `--check`, including the embedded and plugin copies, is run by `rdm-cli/tests/workflow_passes/document.rs`'s `generator_*` tests); the surrounding code stays hand-maintained
 
-Each of these generator scripts (`gen-workflow-review.sh`, `gen-workflow-backlog.sh`, `gen-workflow-document.sh`, and `gen-workflow-estimate.sh` above) also whole-file-syncs its consumer's embedded `rdm-core/src/templates/workflows/` copy AND its checked-in `plugins/rdm/workflows/<engine>.js` copy, both in the same run (shared logic lives in `scripts/lib/gen-workflow-block.sh`), so neither copy needs a separate regeneration step. The rest of `plugins/rdm/` — the 11 skills' markdown and the manifest — is untouched by these generators and still needs the "Canonical Regeneration Command" above.
+Each of these generator scripts (`gen-workflow-review.sh`, `gen-workflow-backlog.sh`, `gen-workflow-document.sh`, and `gen-workflow-estimate.sh` above) also whole-file-syncs its consumer's embedded `rdm-ext-agent-config/src/templates/workflows/` copy AND its checked-in `plugins/rdm/workflows/<engine>.js` copy, both in the same run (shared logic lives in `scripts/lib/gen-workflow-block.sh`), so neither copy needs a separate regeneration step. The rest of `plugins/rdm/` — the 11 skills' markdown and the manifest — is untouched by these generators and still needs the "Canonical Regeneration Command" above.
 
 When you hand-edit a stamped block (lines between the `// >>> … <<<` markers) or an embedded/plugin copy, the corresponding drift gate turns red. Regenerate with the canonical generator script (e.g., `scripts/gen-workflow-review.sh`, no `--check`), then the gate passes again.
 
@@ -579,7 +579,7 @@ This repo runs its local `.claude/` lane and never installs the distributed plug
 
 1. **Development-build requirement:** rdm's own development is guided by the hard rule "ALWAYS run `cargo build` before any rdm command; ALWAYS use `./target/debug/rdm`, never a globally installed `rdm`." The plugin surface is designed for distributed consumers who have no local source repo — it has no way to invoke an unbuilt binary. Installing the plugin here would break this invariant and cause silent use of a stale installed version instead of the freshly built one.
 
-2. **Generated-artifact drift-gate root:** The `.claude/` tree is the drift-gate root for the stamping scripts and their CI harnesses. Every harness verifies that committed generated files are byte-identical to fresh output; this verification is anchored to the repo-local committed copies. If this repo installed the plugin (which replaces the source-tree paths), the harnesses would have no local copy to check against and could not enforce drift detection. Downstream consumers, by contrast, never see `rdm-core/src/templates/` and don't need to run the generators — they install the pre-built plugin as-is.
+2. **Generated-artifact drift-gate root:** The `.claude/` tree is the drift-gate root for the stamping scripts and their CI harnesses. Every harness verifies that committed generated files are byte-identical to fresh output; this verification is anchored to the repo-local committed copies. If this repo installed the plugin (which replaces the source-tree paths), the harnesses would have no local copy to check against and could not enforce drift detection. Downstream consumers, by contrast, never see `rdm-ext-agent-config/src/templates/` and don't need to run the generators — they install the pre-built plugin as-is.
 
 ---
 
@@ -587,6 +587,6 @@ This repo runs its local `.claude/` lane and never installs the distributed plug
 
 | Surface | Purpose | Consumer | Invocation | Binary Path |
 |---------|---------|----------|-----------|-------------|
-| `rdm-core/src/templates/` | Authoritative source | Generator input | N/A | N/A |
+| `rdm-ext-agent-config/src/templates/` | Authoritative source | Generator input | N/A | N/A |
 | Emitted plugin (`plugins/rdm/`) | Distributed installation | End users | `rdm:<skill>`, `rdm:rdm-wf-<engine>` | Resolved at runtime from `--rdm-bin` flag, `RDM_BIN` env var, or `rdm` on PATH |
 | Local `.claude/` lane | Development & testing | This repo | `./target/debug/rdm` | Built local binary |

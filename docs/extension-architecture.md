@@ -397,7 +397,7 @@ Points that need care:
 | **Plan-review status** | — | — | — | — | The `needs-plan-review` tag stamp is already retired (`plan_review` is a tolerated dead key). What remains is plan `status` and the gate's precondition (a). Nothing to port. |
 | **Search** | — | — | `search` | — | Needs presentation roles on kinds (title, status, searchable). Extension fields are searchable only if the kind or the contribution says so. Works over a bulk `list`; no index. |
 | **Runs / cost** | `run` | — | `run.*`, `cost.report` | — | Reads Claude Code transcripts outside the store. Self-contained; a good first extraction. |
-| **agent-config** | — | — | `agent-config.*` | — | Writes into a consumer's repo, not the plan repo. Should render its CLI guide from the operation registry. |
+| **agent-config** | — | — | — (none yet) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is rendered from the operation registry by the adapter, which knows which command runs each operation. |
 
 The six strain points the brief asked about:
 
@@ -664,6 +664,15 @@ independently revertible. The operator has committed to the whole sequence
    because no extension can contribute a kind yet, and core's link parsing,
    edge table, tag listing and stale-write naming read the registry. It moves
    when extensions can register their own kinds.
+   *Agent-config has moved* (phase 2): the emitter, every template it
+   embeds and the raw-skills baseline live in `rdm-ext-agent-config`, and
+   `rdm agent-config` calls only that crate, so it exists only with the
+   `ext-agent-config` feature. The extension registers no operations. The
+   guide's `## Command reference` lists every registered operation beside
+   the command that runs it; the CLI resolves that pairing from its host and
+   passes it in. The dispatch agent naming `rdm model resolve` reports
+   stays in `rdm_core::model_policy`, since core cannot depend on an
+   extension crate.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

@@ -118,9 +118,9 @@ depend on workflow behavior. The manual Codex `rdm-do` is a deliberate bounded
 alternative, not a claim that its Claude finalization workflow was ported.
 
 Audit sources: distributed prose lives in
-`rdm-core/src/templates/skill-<name>-cli.md`; local Claude entrypoints are
+`rdm-ext-agent-config/src/templates/skill-<name>-cli.md`; local Claude entrypoints are
 `.claude/skills/rdm-<name>/SKILL.md`. Codex templates live in
-`rdm-core/src/templates/codex/rdm-<name>.md` and generate the local
+`rdm-ext-agent-config/src/templates/codex/rdm-<name>.md` and generate the local
 `.agents/skills` copies. Claude's one shipped engine is
 `rdm-wf-review-refute-fix` (`rdm-wf-dispatch-phase` was a second until
 `agent-orchestrated-dispatch` phase 7 retired it in favour of the prose

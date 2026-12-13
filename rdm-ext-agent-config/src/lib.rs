@@ -14,7 +14,7 @@
 //! with the running rdm beside the commands that run them; the command
 //! resolves that list from its extension host ([`CommandReference`]).
 //!
-//! This is the consumer-repo emitter of `docs/principles.md` §1(c): what it
+//! This is the consumer-repo emitter of `docs/principles.md` §1: what it
 //! produces is files for a consumer's source repo, not plan-repo data. Its
 //! one direct filesystem path is [`resolve_superseded_workflows`], which
 //! removes the workflow files an earlier emission wrote under names a newer
