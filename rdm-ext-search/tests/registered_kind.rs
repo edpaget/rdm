@@ -192,6 +192,49 @@ fn kind_and_status_filters_leave_a_registered_kind_out_and_tags_select_it() {
     }));
 }
 
+/// The store of [`store()`] with one more widget, `bad`, written as `text`.
+fn store_with_widget(text: &str) -> MemoryStore {
+    let mut store = store();
+    store
+        .write(
+            &RelPath::new("projects/p/widgets/bad.md").unwrap(),
+            text.to_string(),
+        )
+        .unwrap();
+    store
+}
+
+#[test]
+fn a_registered_kind_s_unreadable_document_fails_the_search() {
+    for text in [
+        // Frontmatter that is not YAML.
+        "---\ntitle: [Lantern\n---\n\nA widget.\n",
+        // YAML whose tagged value the frontmatter reader rejects.
+        "---\ntitle: !!int Lantern\nstatus: open\n---\n\nA widget.\n",
+    ] {
+        let store = store_with_widget(text);
+        assert!(
+            search(&store, &registry(), "lantern", &every_hit()).is_err(),
+            "{text:?}"
+        );
+        // Over the built-in registry the widget is not searched, so the
+        // same store searches cleanly.
+        let results = search(&store, builtin(), "lantern", &every_hit()).unwrap();
+        assert!(hit(&results, "task").is_some(), "{results:?}");
+    }
+}
+
+#[test]
+fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
+    let store = store_with_widget("---\ntitle:\n- Lantern\nstatus: open\n---\n\nA lantern.\n");
+    let results = search(&store, &registry(), "lantern", &every_hit()).unwrap();
+    let bad = results
+        .iter()
+        .find(|r| r.kind == "widget" && r.identifier == "bad")
+        .unwrap_or_else(|| panic!("a hit for widget bad in {results:?}"));
+    assert_eq!(bad.title, "widget/bad");
+}
+
 #[test]
 fn a_kind_without_a_title_role_is_titled_by_its_label() {
     let store = store();
