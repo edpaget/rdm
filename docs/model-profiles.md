@@ -1,8 +1,9 @@
 # Model + effort profiles
 
 `rdm model resolve <step>` turns a dispatch step into a **profile**: a model id
-plus a reasoning effort, for one host. The policy lives in
-`rdm-core/src/model_policy.rs`; the CLI is a thin view over it.
+plus a reasoning effort, for one host. The policy lives in the `models`
+extension's crate, `rdm-ext-models/src/policy.rs`; the CLI is a thin view
+over it.
 
 Where the effort is consumed: `rdm-dispatch-phase` resolves every role with
 `--format json` and runs the planner and implementer as the `rdm-effort-<effort>`
@@ -210,7 +211,7 @@ clamp and sits outside it: the profile is the clamped tier's profile with the
 refuter on a different model or effort than the implementer's.
 
 `--item-tier` on any other step fails with `--item-tier applies only to
-review-verify, not '<step>'` (`Error::ItemTierNotApplicable`).
+review-verify, not '<step>'` (`rdm_ext_models::Error::ItemTierNotApplicable`).
 
 ## Escalating steps (plan-revise, implement-rework)
 
@@ -250,7 +251,7 @@ it.
 
 Passing any of the three to a step that does not escalate fails with
 `step '<step>' does not escalate — only plan-revise and implement-rework take
-an escalation count` (`Error::StepDoesNotEscalate`).
+an escalation count` (`rdm_ext_models::Error::StepDoesNotEscalate`).
 
 ### The ladder
 

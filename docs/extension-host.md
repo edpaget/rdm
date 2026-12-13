@@ -484,7 +484,8 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 | Crate | Feature | Operations |
 |---|---|---|
 | `rdm-ext-tasks` | `ext-tasks` | `task.*`, `task.promote` |
-| `rdm-ext-projects` | `ext-projects` | `project.*`, `config.*`, `model.*`, `verify.resolve`, `describe.show` |
+| `rdm-ext-projects` | `ext-projects` | `project.*`, `config.*`, `verify.resolve`, `describe.show` |
+| `rdm-ext-models` | `ext-models` | `model.resolve`, `model.show`, `model.agents`, `model.step` |
 | `rdm-ext-search` | `ext-search` | `search.query`, `backlog.report`, `tag.list` |
 | `rdm-ext-plans` | `ext-plans` | `plan.*` |
 | `rdm-ext-runs` | `ext-runs` | `run.*`, `cost.session`, `cost.report` |
@@ -507,7 +508,13 @@ the first: the `run.*`, `cost.session` and `cost.report` operations call
 `rdm cost` commands call the same functions and exist only when the
 `ext-runs` feature compiles the crate in. Agent-config followed: `rdm
 agent-config` calls only `rdm_ext_agent_config` and exists only with the
-`ext-agent-config` feature; the crate registers no operation.
+`ext-agent-config` feature; the crate registers no operation. Search
+followed, then model policy: `rdm model` calls only `rdm_ext_models` and
+exists only with the `ext-models` feature. Model policy is also the first
+family other extensions reach through the host rather than by linking it:
+`run.round` checks its step with `model.step`, and the `rdm agent-config`
+adapter asks `model.agents` which model-specific agents to render, so
+`ext-runs` and `ext-agent-config` each imply `ext-models`.
 
 ## First-party operations
 
@@ -612,10 +619,17 @@ rows, run on two copies of one seeded repo).
 | config get | text read (named by the phase body: "config queries") | `config.get` | projects |
 | config list | text read (same) | `config.list` | projects |
 | config set | mutating (repo and `--project` scope; `--global` excluded below) | `config.set` | projects |
-| model resolve | JSON read | `model.resolve` | projects |
-| model show | JSON read | `model.show` | projects |
+| model resolve | JSON read | `model.resolve` | models |
+| model show | JSON read | `model.show` | models |
 | verify resolve | JSON read | `verify.resolve` | projects |
 | describe | JSON read | `describe.show` | projects |
+
+Two operations of the `models` extension have no command: other
+extensions and adapters call them. `model.agents` lists the model-specific
+agents the `[models]` policy dispatches through on the Claude host (what
+`rdm agent-config claude --skills`/`--agents` render), and `model.step`
+checks a dispatch step name and returns its canonical form (what
+`run.round` calls). Both are listed on the guide's `rdm op call` line.
 
 ### Excluded (33)
 

@@ -398,6 +398,7 @@ Points that need care:
 | **Search** | — | — | `search` | — | Needs presentation roles on kinds (title, status, searchable). Extension fields are searchable only if the kind or the contribution says so. Works over a bulk `list`; no index. Landed in `rdm-ext-search`: search reads the `searchable` role (step 7). |
 | **Runs / cost** | `run` | — | `run.*`, `cost.report` | — | Reads Claude Code transcripts outside the store. Self-contained; a good first extraction. |
 | **agent-config** | — | — | — (none yet) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is rendered from the operation registry by the adapter, which knows which command runs each operation. |
+| **Model policy** | — | — | `model.resolve`, `model.show`, `model.agents`, `model.step` | — | Owns the `[models]` config table, which core must still carry opaquely so config rewrites keep it. Runs and agent-config need the policy too and reach it through the host (`model.step`, `model.agents`). The difficulty→tier default and the tier and effort vocabulary stay with the phase and run fields. Landed in `rdm-ext-models` (step 7). |
 
 The six strain points the brief asked about:
 
@@ -671,8 +672,9 @@ independently revertible. The operator has committed to the whole sequence
    guide's `## Command reference` lists every registered operation beside
    the command that runs it; the CLI resolves that pairing from its host and
    passes it in. The dispatch agent naming `rdm model resolve` reports
-   stays in `rdm_core::model_policy`, since core cannot depend on an
-   extension crate.
+   lives with model policy in `rdm-ext-models` (phase 4); agent-config
+   keeps its own `rdm-effort-` prefix for the definitions it ships, and
+   renders the model-specific ones it is handed.
    *Search has moved* (phase 3): the search engine and its filters, the
    backlog report built on it, a hit's JSON and its rendering live in
    `rdm-ext-search`, and `rdm search` and `rdm backlog report` call only
@@ -696,6 +698,30 @@ independently revertible. The operator has committed to the whole sequence
    registry), and field contributions — a contributed field is not searched
    until its contribution says so, and the generic source reads no field
    beyond the title and status roles and `tags`.
+   *Model policy has moved* (phase 4): the policy (hosts, dispatch steps,
+   profiles, presets, the escalation ladder and the dispatch agent naming),
+   the `[models]` config schema and its validation, the model JSON and the
+   policy's three refusals live in `rdm-ext-models`. Its `models` extension
+   offers `model.resolve` and `model.show` (moved from `projects`, names
+   unchanged), `model.agents` and `model.step`; `rdm model` calls only that
+   crate, so it exists only with the `ext-models` feature, which `ext-runs`
+   and `ext-agent-config` imply. No other extension links the policy:
+   `run.round` checks a round's step through `model.step`, and the
+   `rdm agent-config` adapter asks `model.agents` for the model-specific
+   agents and hands them to `rdm-ext-agent-config` to render. `Difficulty`,
+   `ModelTier` and `Effort` stay in `rdm_core::model`, with
+   `Difficulty::model_tier`, the phase estimate's default tier: they are
+   the field vocabulary of phases and run rounds, and the default is
+   applied inside core's single phase write, so they move with the phase
+   and run kinds, not with model policy. Core still carries a config
+   file's `[models]` table, as an opaque `toml::Value` it never reads, so
+   `rdm config set` and `rdm ext trust` write it back; `toml`'s
+   `preserve_order` feature keeps its key order. Two error paths change
+   with that: a malformed `[models]` table no longer makes commands that
+   do not use model policy warn and ignore the file (it is reported, with
+   the same message, by everything that reads the policy), and a rewrite
+   keeps a table's unknown keys and key order rather than normalising
+   them.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 
