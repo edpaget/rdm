@@ -169,6 +169,7 @@ pub(crate) enum Command {
         project: Option<String>,
     },
     /// Generate agent configuration for AI coding assistants.
+    #[cfg(feature = "ext-agent-config")]
     AgentConfig {
         /// Target platform (claude, agents-md, codex, cursor, copilot, pi).
         #[arg(default_value = "agents-md")]

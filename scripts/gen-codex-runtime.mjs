@@ -5,7 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const output = path.join(root, 'rdm-core/src/templates/codex-runtime');
+const output = path.join(root, 'rdm-ext-agent-config/src/templates/codex-runtime');
 const files = [
   ['scripts/rdm-codex.mjs', 'rdm-codex.mjs'],
   ...['codex-runtime', 'codex-runtime-estimate', 'codex-runtime-state', 'codex-process']

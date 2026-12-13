@@ -27,7 +27,7 @@
 #
 # Target axis: --target shipped|local (default: shipped).
 #
-#   shipped — rdm-core/src/templates/skill-{review,plan-review}-cli.md,
+#   shipped — rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md,
 #             the templates baked into released binaries.
 #   local   — this repo's own dogfood skill copies,
 #             .claude/skills/{rdm-review,rdm-plan-review}/SKILL.md. Nothing else
@@ -55,7 +55,7 @@
 #   plan           — consumers: skill-plan-review-cli.md / rdm-plan-review/SKILL.md
 #
 # Targets:
-#   shipped (default) — rdm-core/src/templates/skill-{review,plan-review}-cli.md
+#   shipped (default) — rdm-ext-agent-config/src/templates/skill-{review,plan-review}-cli.md
 #   local              — .claude/skills/{rdm-review,rdm-plan-review}/SKILL.md
 #
 # `--check` is what the Rust `workflow_review` tests
@@ -69,7 +69,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 
 SOURCE="$REPO_ROOT/.claude/workflows/lib/review.mjs"
-TEMPLATES="$REPO_ROOT/rdm-core/src/templates"
+TEMPLATES="$REPO_ROOT/rdm-ext-agent-config/src/templates"
 SKILLS="$REPO_ROOT/.claude/skills"
 MARKER_BEGIN='<!-- rdm:review-spec:begin'
 MARKER_END='<!-- rdm:review-spec:end -->'

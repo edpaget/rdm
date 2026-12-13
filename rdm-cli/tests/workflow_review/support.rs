@@ -24,7 +24,7 @@ pub const REVIEW_ENGINE: &str = ".claude/workflows/rdm-wf-review-refute-fix.js";
 pub const PLAN_ENGINE: &str = ".claude/workflows/rdm-wf-plan-review.js";
 /// The engine's shipped (embedded template) copy.
 pub const REVIEW_ENGINE_TEMPLATE: &str =
-    "rdm-core/src/templates/workflows/rdm-wf-review-refute-fix.js";
+    "rdm-ext-agent-config/src/templates/workflows/rdm-wf-review-refute-fix.js";
 
 impl Lib {
     /// A copy of the review core and the plan-review module with each

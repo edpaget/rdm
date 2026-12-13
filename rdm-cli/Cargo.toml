@@ -20,6 +20,7 @@ rdm-ext-reviews = { path = "../rdm-ext-reviews", optional = true }
 rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps", optional = true }
 rdm-ext-links = { path = "../rdm-ext-links", optional = true }
 rdm-ext-runs = { path = "../rdm-ext-runs", optional = true }
+rdm-ext-agent-config = { path = "../rdm-ext-agent-config", optional = true }
 rdm-ext-plans = { path = "../rdm-ext-plans", optional = true }
 rdm-ext-search = { path = "../rdm-ext-search", optional = true }
 rdm-ext-projects = { path = "../rdm-ext-projects", optional = true }
@@ -41,7 +42,7 @@ tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 
 [features]
-default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews"]
+default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config"]
 # First-party extensions are cargo features of the binary: each compiles
 # one built-in extension crate into `rdm`.
 ext-tasks = ["dep:rdm-ext-tasks"]
@@ -49,6 +50,7 @@ ext-reviews = ["dep:rdm-ext-reviews"]
 ext-roadmaps = ["dep:rdm-ext-roadmaps"]
 ext-links = ["dep:rdm-ext-links"]
 ext-runs = ["dep:rdm-ext-runs", "dep:rdm-transcript"]
+ext-agent-config = ["dep:rdm-ext-agent-config"]
 ext-plans = ["dep:rdm-ext-plans"]
 ext-search = ["dep:rdm-ext-search"]
 ext-projects = ["dep:rdm-ext-projects"]

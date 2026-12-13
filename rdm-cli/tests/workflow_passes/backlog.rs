@@ -26,7 +26,7 @@ const GEN: Generator = Generator {
     script: "scripts/gen-workflow-backlog.sh",
     lib: LIB,
     engine: ENGINE,
-    template: "rdm-core/src/templates/workflows/rdm-wf-backlog.js",
+    template: "rdm-ext-agent-config/src/templates/workflows/rdm-wf-backlog.js",
     plugin: "plugins/rdm/workflows/rdm-wf-backlog.js",
     begin: ">>> backlog-groom:begin",
 };

@@ -2218,6 +2218,7 @@ dependencies = [
  "predicates",
  "rdm-core",
  "rdm-devtools",
+ "rdm-ext-agent-config",
  "rdm-ext-links",
  "rdm-ext-plans",
  "rdm-ext-projects",
@@ -2278,6 +2279,20 @@ dependencies = [
  "serde_json",
  "sha2",
  "signal-hook",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "rdm-ext-agent-config"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "rdm-kernel",
+ "serde_json",
+ "sha2",
  "tempfile",
  "toml",
 ]

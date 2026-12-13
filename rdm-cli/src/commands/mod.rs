@@ -6,6 +6,7 @@ use is_terminal::IsTerminal;
 
 use crate::{AppStore, OutputFormat};
 
+#[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
 pub mod backlinks;
 pub mod backlog;

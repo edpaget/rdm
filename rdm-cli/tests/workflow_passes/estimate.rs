@@ -29,7 +29,7 @@ const GEN: Generator = Generator {
     script: "scripts/gen-workflow-estimate.sh",
     lib: LIB,
     engine: ENGINE,
-    template: "rdm-core/src/templates/workflows/rdm-wf-estimate.js",
+    template: "rdm-ext-agent-config/src/templates/workflows/rdm-wf-estimate.js",
     plugin: "plugins/rdm/workflows/rdm-wf-estimate.js",
     begin: ">>> estimate-core:begin",
 };

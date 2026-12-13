@@ -1,7 +1,7 @@
 //! The shared generator gate for the three passes. Each pass's canonical
 //! `lib/<pass>.mjs` block is stamped into `.claude/workflows/rdm-wf-<pass>.js`
 //! by `scripts/gen-workflow-<pass>.sh`, which also syncs the engine's
-//! embedded template copy (`rdm-core/src/templates/workflows/`) and its
+//! embedded template copy (`rdm-ext-agent-config/src/templates/workflows/`) and its
 //! plugin copy (`plugins/rdm/workflows/`). These helpers run the real
 //! generator: `--check` on the real tree, and a drift → red → heal control in
 //! a scratch copy, so the real tree is never edited.

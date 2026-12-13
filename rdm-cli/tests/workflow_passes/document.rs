@@ -25,7 +25,7 @@ const GEN: Generator = Generator {
     script: "scripts/gen-workflow-document.sh",
     lib: LIB,
     engine: ENGINE,
-    template: "rdm-core/src/templates/workflows/rdm-wf-document.js",
+    template: "rdm-ext-agent-config/src/templates/workflows/rdm-wf-document.js",
     plugin: "plugins/rdm/workflows/rdm-wf-document.js",
     begin: ">>> document-core:begin",
 };

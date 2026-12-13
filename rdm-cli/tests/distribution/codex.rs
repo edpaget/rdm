@@ -287,7 +287,7 @@ fn local_skills_match_gen_codex_skills_output() {
     )
     .expect("copy principles into scratch");
     // gen-codex-skills.sh first runs gen-codex-runtime.mjs, which packages
-    // scripts/ and .claude/workflows/lib/ modules into rdm-core's templates.
+    // scripts/ and .claude/workflows/lib/ modules into rdm-ext-agent-config's templates.
     for rel in ["scripts", ".claude/workflows/lib"] {
         copy_tree(&repo_root().join(rel), &scratch.join(rel));
     }
@@ -329,7 +329,7 @@ fn local_skills_match_gen_codex_skills_output() {
             ".agents".to_owned(),
             ".claude".to_owned(),
             "docs".to_owned(),
-            "rdm-core".to_owned(),
+            "rdm-ext-agent-config".to_owned(),
             "scripts".to_owned()
         ]),
         "the generators write only the skills tree and the Codex runtime templates into scratch"

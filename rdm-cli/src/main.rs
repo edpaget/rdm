@@ -131,9 +131,10 @@ fn run() -> Result<()> {
         // repo here" rather than being blocked by this guard first.
         Command::Init { .. }
         | Command::Describe { .. }
-        | Command::AgentConfig { .. }
         | Command::Model { .. }
         | Command::Info { .. } => true,
+        #[cfg(feature = "ext-agent-config")]
+        Command::AgentConfig { .. } => true,
         #[cfg(feature = "git")]
         Command::Bootstrap { .. } | Command::Hook { .. } => true,
         // All other commands require rdm.toml.
@@ -263,6 +264,7 @@ fn run() -> Result<()> {
 
         Command::Describe { entity } => commands::describe::run(format, entity)?,
 
+        #[cfg(feature = "ext-agent-config")]
         Command::AgentConfig {
             platform,
             project,

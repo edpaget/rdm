@@ -19,8 +19,8 @@ const WORKFLOW_TREE: &[&str] = &[
     ".claude/workflows/lib/plan-review.mjs",
     ".claude/workflows/rdm-wf-review-refute-fix.js",
     ".claude/workflows/rdm-wf-plan-review.js",
-    "rdm-core/src/templates/workflows/rdm-wf-review-refute-fix.js",
-    "rdm-core/src/templates/workflows/rdm-wf-plan-review.js",
+    "rdm-ext-agent-config/src/templates/workflows/rdm-wf-review-refute-fix.js",
+    "rdm-ext-agent-config/src/templates/workflows/rdm-wf-plan-review.js",
     "plugins/rdm/workflows/rdm-wf-review-refute-fix.js",
     "plugins/rdm/workflows/rdm-wf-plan-review.js",
 ];
@@ -28,8 +28,8 @@ const WORKFLOW_TREE: &[&str] = &[
 const SKILL_TREE: &[&str] = &[
     SKILL_GEN,
     ".claude/workflows/lib/review.mjs",
-    "rdm-core/src/templates/skill-review-cli.md",
-    "rdm-core/src/templates/skill-plan-review-cli.md",
+    "rdm-ext-agent-config/src/templates/skill-review-cli.md",
+    "rdm-ext-agent-config/src/templates/skill-plan-review-cli.md",
     ".claude/skills/rdm-review/SKILL.md",
     ".claude/skills/rdm-plan-review/SKILL.md",
 ];

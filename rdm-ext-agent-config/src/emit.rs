@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use crate::model_policy::{EFFORT_AGENT_PREFIX, dispatch_agent_name, is_claude_agent_alias};
+use rdm_core::model_policy::{EFFORT_AGENT_PREFIX, dispatch_agent_name, is_claude_agent_alias};
 
 /// Target platform for agent configuration output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub struct AgentConfigOptions {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::{AgentConfigOptions, Platform, generate_agent_config};
+/// use rdm_ext_agent_config::{AgentConfigOptions, Platform, generate_agent_config};
 ///
 /// let content = generate_agent_config(&AgentConfigOptions {
 ///     platform: Platform::AgentsMd,
@@ -304,7 +304,7 @@ pub struct SkillOptions {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::{SkillOptions, generate_skills};
+/// use rdm_ext_agent_config::{SkillOptions, generate_skills};
 ///
 /// let skills = generate_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
@@ -498,7 +498,7 @@ const SHIPPED_WORKFLOWS: [(&str, &str); 5] = [
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_workflows;
+/// use rdm_ext_agent_config::generate_workflows;
 ///
 /// let workflows = generate_workflows();
 /// assert_eq!(workflows.len(), 5);
@@ -579,7 +579,7 @@ const SHIPPED_AGENTS: [(&str, &str); 6] = [
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_agents;
+/// use rdm_ext_agent_config::generate_agents;
 ///
 /// let agents = generate_agents();
 /// assert_eq!(agents.len(), 6);
@@ -627,7 +627,7 @@ fn dispatch_agent_body() -> &'static str {
 ///
 /// The model id and description are JSON-quoted, which is valid YAML
 /// double-quoted scalar syntax, so an id containing `:`, `#` or `[` survives.
-fn render_model_agent(name: &str, profile: &crate::model_policy::Profile) -> String {
+fn render_model_agent(name: &str, profile: &rdm_core::model_policy::Profile) -> String {
     let quote = |s: &str| serde_json::to_string(s).expect("a string always serializes");
     let description = format!(
         "General-purpose agent for rdm's dispatch lane, generated from the plan repo's \
@@ -649,14 +649,14 @@ fn render_model_agent(name: &str, profile: &crate::model_policy::Profile) -> Str
 /// Claude host, sorted by name.
 ///
 /// The set covers the policy with no preset and with every preset in
-/// [`available_presets`](crate::model_policy::available_presets) — every
+/// [`available_presets`](rdm_core::model_policy::available_presets) — every
 /// preset a run can select — and, under each, every profile
-/// [`ModelPolicy::reachable_profiles`](crate::model_policy::ModelPolicy::reachable_profiles)
+/// [`ModelPolicy::reachable_profiles`](rdm_core::model_policy::ModelPolicy::reachable_profiles)
 /// reports: every step, tier hint, item tier and escalation rung up to the
 /// cap. Profiles on an alias model
-/// ([`is_claude_agent_alias`](crate::model_policy::is_claude_agent_alias)) go through the
+/// ([`is_claude_agent_alias`](rdm_core::model_policy::is_claude_agent_alias)) go through the
 /// static `rdm-effort-*` definitions and are skipped. Each definition is
-/// named by [`dispatch_agent_name`](crate::model_policy::dispatch_agent_name), carries `model:` and `effort:`
+/// named by [`dispatch_agent_name`](rdm_core::model_policy::dispatch_agent_name), carries `model:` and `effort:`
 /// frontmatter, and has the same body as the `rdm-effort-*` definitions.
 ///
 /// Generation is driven by config, so it is an emission to re-run after
@@ -664,23 +664,23 @@ fn render_model_agent(name: &str, profile: &crate::model_policy::Profile) -> Str
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::UnknownModelPreset`] if a listed preset
+/// Returns [`rdm_core::error::Error::UnknownModelPreset`] if a listed preset
 /// cannot be built, which cannot happen for the names
-/// [`available_presets`](crate::model_policy::available_presets) returns.
+/// [`available_presets`](rdm_core::model_policy::available_presets) returns.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_model_agents;
+/// use rdm_ext_agent_config::generate_model_agents;
 /// use rdm_core::config::Config;
 ///
 /// // The default policy resolves only to Claude aliases.
 /// assert!(generate_model_agents(&Config::default()).unwrap().is_empty());
 /// ```
 pub fn generate_model_agents(
-    config: &crate::config::Config,
-) -> crate::error::Result<Vec<ModelAgentFile>> {
-    use crate::model_policy::{Host, ModelPolicy, Profile, available_presets};
+    config: &rdm_core::config::Config,
+) -> rdm_core::error::Result<Vec<ModelAgentFile>> {
+    use rdm_core::model_policy::{Host, ModelPolicy, Profile, available_presets};
     let mut policies = vec![ModelPolicy::for_preset(config, None)?];
     for name in available_presets(config) {
         policies.push(ModelPolicy::for_preset(config, Some(&name))?);
@@ -1051,7 +1051,7 @@ pub const PLUGIN_NAME: &str = "rdm";
 /// The `description` field of the emitted plugin manifest.
 ///
 /// Deliberately a dedicated literal rather than `env!("CARGO_PKG_DESCRIPTION")`:
-/// that one describes the `rdm-core` library ("Core library for rdm: …"),
+/// that one describes this crate ("rdm's built-in agent-config extension: …"),
 /// which is the wrong thing to show a user browsing installable plugins.
 const PLUGIN_DESCRIPTION: &str = "rdm's planning lane for Claude Code: skills for creating roadmaps, implementing and \
      reviewing phases and tasks, and landing finished work, plus the Workflow engines they \
@@ -1342,7 +1342,7 @@ fn append_plugin_rdm_bin_note(body: String) -> String {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_plugin_manifest;
+/// use rdm_ext_agent_config::generate_plugin_manifest;
 ///
 /// let manifest = generate_plugin_manifest();
 /// let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
@@ -1383,7 +1383,7 @@ pub fn generate_plugin_manifest() -> String {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::{SkillOptions, generate_plugin_skills};
+/// use rdm_ext_agent_config::{SkillOptions, generate_plugin_skills};
 ///
 /// let skills = generate_plugin_skills(&SkillOptions {
 ///     project: Some("myproj".to_string()),
@@ -1438,7 +1438,7 @@ pub fn generate_plugin_skills(opts: &SkillOptions) -> Vec<PluginFile> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_plugin_workflows;
+/// use rdm_ext_agent_config::generate_plugin_workflows;
 ///
 /// let workflows = generate_plugin_workflows();
 /// assert_eq!(workflows.len(), 5);
@@ -1469,7 +1469,7 @@ pub fn generate_plugin_workflows() -> Vec<PluginFile> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::generate_plugin_agents;
+/// use rdm_ext_agent_config::generate_plugin_agents;
 ///
 /// let agents = generate_plugin_agents();
 /// assert_eq!(agents.len(), 5);
@@ -1498,7 +1498,7 @@ pub fn generate_plugin_agents() -> Vec<PluginFile> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::agent_config::{SkillOptions, generate_plugin_files};
+/// use rdm_ext_agent_config::{SkillOptions, generate_plugin_files};
 ///
 /// let files = generate_plugin_files(&SkillOptions {
 ///     project: None,
@@ -1679,7 +1679,7 @@ Read `{path}` before starting implementation work. It contains project conventio
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model_policy::MODEL_AGENT_PREFIX;
+    use rdm_core::model_policy::MODEL_AGENT_PREFIX;
 
     #[test]
     fn codex_runtime_assets_match_canonical_production_sources() {
@@ -1736,7 +1736,8 @@ mod tests {
             assert_eq!(skills.len(), 4);
             for skill in skills {
                 let yaml = skill.content.split("---").nth(1).unwrap();
-                let meta: serde_json::Value = crate::frontmatter::from_str(yaml).unwrap();
+                let meta: serde_json::Value =
+                    rdm_kernel::frontmatter::from_frontmatter(yaml).unwrap();
                 assert_eq!(
                     format!("{}/SKILL.md", meta["name"].as_str().unwrap()),
                     skill.relative_path
@@ -2018,7 +2019,7 @@ mod tests {
         // that isn't mirrored to the other fails CI immediately.
         let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("rdm-core manifest dir has a parent");
+            .expect("rdm-ext-agent-config manifest dir has a parent");
         for workflow in generate_workflows() {
             let source_path = repo_root
                 .join(".claude/workflows")
@@ -2065,8 +2066,8 @@ mod tests {
 
     #[test]
     fn effort_agents_cover_every_claude_effort_and_name_their_file() {
-        use crate::model::Effort;
-        use crate::model_policy::Host;
+        use rdm_core::model::Effort;
+        use rdm_core::model_policy::Host;
         let agents = generate_agents();
         let effort_agents: Vec<&AgentFile> = agents
             .iter()
@@ -2104,7 +2105,7 @@ mod tests {
     #[test]
     fn generate_model_agents_default_config_is_empty() {
         assert!(
-            generate_model_agents(&crate::config::Config::default())
+            generate_model_agents(&rdm_core::config::Config::default())
                 .unwrap()
                 .is_empty()
         );
@@ -2112,8 +2113,8 @@ mod tests {
 
     #[test]
     fn generated_model_agent_frontmatter_names_its_file_and_profile() {
-        use crate::model::Effort;
-        let config = crate::config::Config::from_toml(
+        use rdm_core::model::Effort;
+        let config = rdm_core::config::Config::from_toml(
             "[models.profiles.claude.medium]\nmodel = \"openai/gpt:x#1\"\n",
         )
         .unwrap();
@@ -2138,7 +2139,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 stem,
-                dispatch_agent_name(&crate::model_policy::Profile { model, effort })
+                dispatch_agent_name(&rdm_core::model_policy::Profile { model, effort })
             );
             assert_eq!(
                 agent.content.split_once("\n---\n").unwrap().1,
@@ -2239,7 +2240,7 @@ mod tests {
         // fails CI immediately.
         let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("rdm-core manifest dir has a parent");
+            .expect("rdm-ext-agent-config manifest dir has a parent");
         for agent in generate_agents() {
             let source_path = repo_root.join(".claude/agents").join(agent.relative_path);
             let source = std::fs::read_to_string(&source_path)
@@ -2824,7 +2825,7 @@ mod tests {
     /// diff with no source diff beside it.
     ///
     /// Run with:
-    /// `cargo test -p rdm-core regenerate_raw_skills_baseline -- --ignored`
+    /// `cargo test -p rdm-ext-agent-config regenerate_raw_skills_baseline -- --ignored`
     #[test]
     #[ignore = "generator: rewrites the committed baseline fixture; run deliberately only"]
     fn regenerate_raw_skills_baseline() {
@@ -2842,7 +2843,7 @@ mod tests {
         let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| {
             panic!(
                 "failed to read {}: {e}\n\
-                 regenerate with: cargo test -p rdm-core regenerate_raw_skills_baseline -- --ignored",
+                 regenerate with: cargo test -p rdm-ext-agent-config regenerate_raw_skills_baseline -- --ignored",
                 path.display()
             )
         });
@@ -3671,7 +3672,7 @@ mod tests {
     fn plugin_workflow_bytes_are_byte_identical_to_source() {
         let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("rdm-core manifest dir has a parent");
+            .expect("rdm-ext-agent-config manifest dir has a parent");
         let raw = generate_workflows();
         let plugin = generate_plugin_workflows();
         assert_eq!(plugin.len(), 5);
@@ -3824,7 +3825,7 @@ mod tests {
         // the tautology this test exists to avoid.
         let workspace_manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
-            .expect("rdm-core manifest dir has a parent")
+            .expect("rdm-ext-agent-config manifest dir has a parent")
             .join("Cargo.toml");
         let text = std::fs::read_to_string(&workspace_manifest)
             .unwrap_or_else(|e| panic!("read {}: {e}", workspace_manifest.display()));

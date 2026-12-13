@@ -48,7 +48,7 @@ Landing follows [landing policy](docs/landing.md) with the explicit Codex
 boundaries above; Claude-specific runtime and permission advice does not
 apply. `.claude/` workflows are not executable Codex tools.
 
-Local Codex skills are generated: change `rdm-core/src/templates/codex/`, then
+Local Codex skills are generated: change `rdm-ext-agent-config/src/templates/codex/`, then
 run `sh scripts/gen-codex-skills.sh`. Do not hand-maintain a second policy copy.
 Runtime templates are generated from canonical production modules by
 `node scripts/gen-codex-runtime.mjs` (also run by the skill generator).

@@ -580,7 +580,7 @@ fn agent_config_agents_are_byte_identical_to_source() {
     let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap();
-    for agent in rdm_core::agent_config::generate_agents() {
+    for agent in rdm_ext_agent_config::generate_agents() {
         let name = agent.relative_path;
         let emitted = std::fs::read(dir.path().join(".claude/agents").join(name)).unwrap();
         let source = std::fs::read(repo_root.join(".claude/agents").join(name)).unwrap();

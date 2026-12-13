@@ -1,7 +1,7 @@
 #!/bin/sh
 # Stamp the review-refute-fix and plan-review-driver blocks into every
 # workflow-script consumer, then sync each consumer's embedded
-# rdm-core/src/templates/workflows/ copy and its checked-in
+# rdm-ext-agent-config/src/templates/workflows/ copy and its checked-in
 # plugins/rdm/workflows/ copy to match.
 #
 # The Claude Code Workflow runtime cannot import/require a helper module (proven
@@ -16,7 +16,7 @@
 # `scripts/gen-skill-review.sh` renders the review pipeline's `//|` spec prose
 # from the SAME review.mjs source into the shipped review skill templates.
 #
-# The embedded copies under `rdm-core/src/templates/workflows/` — what
+# The embedded copies under `rdm-ext-agent-config/src/templates/workflows/` — what
 # `include_str!` ships into `rdm agent-config claude --skills`/`--plugin` — AND
 # the checked-in plugin-tree copies under `plugins/rdm/workflows/` are both
 # kept in sync with the `.claude/workflows/` consumers this script writes, as a
@@ -42,7 +42,7 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 . "$REPO_ROOT/scripts/lib/gen-workflow-block.sh"
 
 WORKFLOWS_DIR="$REPO_ROOT/.claude/workflows"
-EMBEDDED_DIR="$REPO_ROOT/rdm-core/src/templates/workflows"
+EMBEDDED_DIR="$REPO_ROOT/rdm-ext-agent-config/src/templates/workflows"
 PLUGIN_DIR="$REPO_ROOT/plugins/rdm/workflows"
 
 # Detect --check from the ORIGINAL args.
@@ -74,7 +74,7 @@ stamp_block \
     "$WORKFLOWS_DIR/rdm-wf-plan-review.js" || status=1
 
 # Sync every consumer this script writes into its embedded
-# rdm-core/src/templates/workflows/ copy and its checked-in
+# rdm-ext-agent-config/src/templates/workflows/ copy and its checked-in
 # plugins/rdm/workflows/ copy.
 for basename in rdm-wf-review-refute-fix.js rdm-wf-plan-review.js; do
     sync_full_copy \

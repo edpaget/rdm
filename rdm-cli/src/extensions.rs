@@ -26,8 +26,9 @@ use rdm_host::{
 /// extension this build compiled in: the `kernel` extension always,
 /// `reviews` under `ext-reviews`, `roadmaps` under `ext-roadmaps`, `links`
 /// under `ext-links`, `runs` under `ext-runs`, `plans` under `ext-plans`,
-/// `search` under `ext-search`, `tasks` under the `ext-tasks` feature and
-/// `projects` under `ext-projects`.
+/// `search` under `ext-search`, `tasks` under the `ext-tasks` feature,
+/// `projects` under `ext-projects` and `agent-config` under
+/// `ext-agent-config`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
     #[cfg(feature = "ext-tasks")]
@@ -46,6 +47,8 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()));
     #[cfg(feature = "ext-reviews")]
     let builder = builder.extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
+    #[cfg(feature = "ext-agent-config")]
+    let builder = builder.extension(Box::new(rdm_ext_agent_config::AgentConfigExtension::new()));
     builder
 }
 
@@ -102,6 +105,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_roadmaps::RoadmapsExtension::NAME);
     #[cfg(feature = "ext-reviews")]
     names.insert(rdm_ext_reviews::ReviewsExtension::NAME);
+    #[cfg(feature = "ext-agent-config")]
+    names.insert(rdm_ext_agent_config::AgentConfigExtension::NAME);
     names
 }
 

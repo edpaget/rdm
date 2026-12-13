@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use rdm_core::agent_config::{self, AgentConfigOptions, ModelAgentFile, Platform, SkillOptions};
+use rdm_ext_agent_config::{
+    self as agent_config, AgentConfigOptions, ModelAgentFile, Platform, SkillOptions,
+};
 
 use crate::paths;
 

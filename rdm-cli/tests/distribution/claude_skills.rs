@@ -6,7 +6,7 @@
 //! Byte identity of the emitted workflows and agent definition with this
 //! checkout's `.claude/` copies is `cli_agent_config.rs`'s
 //! `agent_config_workflows_are_byte_identical_to_source` and
-//! `agent_config_agents_are_byte_identical_to_source` (and rdm-core's
+//! `agent_config_agents_are_byte_identical_to_source` (and rdm-ext-agent-config's
 //! `generate_workflows_are_byte_identical_to_source`).
 
 use std::collections::BTreeSet;

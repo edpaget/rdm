@@ -3,7 +3,7 @@
 //! `--skills` and the `--plugin` adapter, and leaves everything else alone.
 //!
 //! The cleanup is gated by content fingerprint (`SUPERSEDED_WORKFLOWS` in
-//! `rdm-core/src/agent_config.rs` records the SHA-256 of every body each
+//! `rdm-ext-agent-config/src/emit.rs` records the SHA-256 of every body each
 //! retired path ever held), so the seeds must be genuine historical bodies.
 //! They are committed under `tests/fixtures/superseded-workflows/` — one
 //! recorded body per retired name, extracted once with `git show`; the

@@ -1,8 +1,6 @@
 #![warn(missing_docs)]
 //! rdm-core: data model, parsing, file I/O, and index generation for rdm.
 
-/// Agent configuration generation for AI coding assistants.
-pub mod agent_config;
 /// Anchor resolution: locating a review comment's span in a body,
 /// including after the body has been edited.
 pub mod anchor;

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stamp the backlog-groom block into its workflow-script consumer, then sync
-# the consumer's embedded rdm-core/src/templates/workflows/ copy and its
+# the consumer's embedded rdm-ext-agent-config/src/templates/workflows/ copy and its
 # checked-in plugins/rdm/workflows/ copy to match.
 #
 # The Claude Code Workflow runtime cannot import/require a helper module (proven
@@ -10,7 +10,7 @@
 # VERBATIM into `rdm-wf-backlog.js` between matching marker comments. Edit the
 # lib, then run this script.
 #
-# The embedded copy under `rdm-core/src/templates/workflows/` — what
+# The embedded copy under `rdm-ext-agent-config/src/templates/workflows/` — what
 # `include_str!` ships into `rdm agent-config claude --skills`/`--plugin` — AND
 # the checked-in plugin-tree copy under `plugins/rdm/workflows/` are both kept
 # in sync with the `.claude/workflows/rdm-wf-backlog.js` consumer this script
@@ -38,7 +38,7 @@ REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 . "$REPO_ROOT/scripts/lib/gen-workflow-block.sh"
 
 WORKFLOWS_DIR="$REPO_ROOT/.claude/workflows"
-EMBEDDED_DIR="$REPO_ROOT/rdm-core/src/templates/workflows"
+EMBEDDED_DIR="$REPO_ROOT/rdm-ext-agent-config/src/templates/workflows"
 PLUGIN_DIR="$REPO_ROOT/plugins/rdm/workflows"
 
 # Detect --check from the ORIGINAL args.
