@@ -152,7 +152,7 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let step: DispatchStep = step.parse()?;
+            let step = step.parse::<DispatchStep>()?.to_string();
             let effort: Effort = effort.parse()?;
             let doc = commit_mutation(store, "failed to record run round", |s| {
                 runs::record_round(
@@ -160,7 +160,7 @@ pub fn run(
                     RecordRound {
                         project: &project,
                         run_id: &id,
-                        step,
+                        step: &step,
                         model: &model,
                         effort,
                         round,

@@ -336,7 +336,8 @@ impl Extension for RunsExtension {
                 } = KIT.input(raw)?;
                 let step = step
                     .parse::<DispatchStep>()
-                    .map_err(|err| KIT.invalid_input(err.to_string()))?;
+                    .map_err(|err| KIT.invalid_input(err.to_string()))?
+                    .to_string();
                 let effort = effort
                     .parse::<Effort>()
                     .map_err(|err| KIT.invalid_input(err.to_string()))?;
@@ -345,7 +346,7 @@ impl Extension for RunsExtension {
                     RecordRound {
                         project: &project,
                         run_id: &id,
-                        step,
+                        step: &step,
                         model: &model,
                         effort,
                         round,

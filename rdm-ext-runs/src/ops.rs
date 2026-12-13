@@ -22,7 +22,6 @@ use rdm_core::builtin_kinds::{ACTIVE, RUN, builtin};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
-use rdm_core::model_policy::DispatchStep;
 use rdm_core::store::{RelPath, Store};
 
 use crate::error::{Error, Result};
@@ -439,8 +438,10 @@ pub struct RecordRound<'a> {
     pub project: &'a str,
     /// The run to record on.
     pub run_id: &'a str,
-    /// The dispatch step the round resolved; stored in its `Display` form.
-    pub step: DispatchStep,
+    /// The dispatch step the round resolved, stored verbatim. The caller
+    /// has validated it against the dispatch-step vocabulary
+    /// (`rdm model resolve`'s steps).
+    pub step: &'a str,
     /// The model id rdm requested for the round (never the transcript's
     /// `message.model`). Must be non-empty; stored verbatim.
     pub model: &'a str,
@@ -473,7 +474,6 @@ pub struct RecordRound<'a> {
 /// ```
 /// use chrono::Utc;
 /// use rdm_core::model::{Effort, RunDriver, RunTarget};
-/// use rdm_core::model_policy::DispatchStep;
 /// use rdm_ext_runs::ops::{CreateRun, RecordRound, create_run, record_round, start_unit};
 /// use rdm_core::store::MemoryStore;
 ///
@@ -505,7 +505,7 @@ pub struct RecordRound<'a> {
 ///     RecordRound {
 ///         project: "demo",
 ///         run_id: &id,
-///         step: DispatchStep::Implement,
+///         step: "implement",
 ///         model: "opus",
 ///         effort: Effort::Medium,
 ///         round: 0,
@@ -1122,7 +1122,7 @@ mod tests {
 
     fn round_req<'a>(
         id: &'a str,
-        step: DispatchStep,
+        step: &'a str,
         model: &'a str,
         round: u32,
         provider: Option<&'a str>,
@@ -1145,20 +1145,10 @@ mod tests {
         start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
         end_unit(&mut store, "test", &id, "rework", t(32, 0)).unwrap();
         start_unit(&mut store, "test", &id, "1", t(33, 0)).unwrap();
+        record_round(&mut store, round_req(&id, "implement", "opus", 0, None)).unwrap();
         record_round(
             &mut store,
-            round_req(&id, DispatchStep::Implement, "opus", 0, None),
-        )
-        .unwrap();
-        record_round(
-            &mut store,
-            round_req(
-                &id,
-                DispatchStep::ImplementRework,
-                "fable",
-                1,
-                Some("anthropic"),
-            ),
+            round_req(&id, "implement-rework", "fable", 1, Some("anthropic")),
         )
         .unwrap();
         let doc = get_run(&store, "test", &id).unwrap();
@@ -1190,19 +1180,13 @@ mod tests {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
         assert!(matches!(
-            record_round(
-                &mut store,
-                round_req(&id, DispatchStep::Implement, "opus", 0, None)
-            ),
+            record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
             Err(Error::RunNoOpenUnit(_))
         ));
         start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
         end_unit(&mut store, "test", &id, "reviewed", t(32, 0)).unwrap();
         assert!(matches!(
-            record_round(
-                &mut store,
-                round_req(&id, DispatchStep::Implement, "opus", 0, None)
-            ),
+            record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
             Err(Error::RunNoOpenUnit(_))
         ));
     }
@@ -1214,10 +1198,7 @@ mod tests {
         start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
         close_run(&mut store, "test", &id, RunEnd::Closed, "done", t(40, 0)).unwrap();
         assert!(matches!(
-            record_round(
-                &mut store,
-                round_req(&id, DispatchStep::Implement, "opus", 0, None)
-            ),
+            record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
             Err(Error::RunNotOpen {
                 status: RunStatus::Closed,
                 ..
@@ -1232,10 +1213,7 @@ mod tests {
         start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
         for model in ["", "   "] {
             assert!(matches!(
-                record_round(
-                    &mut store,
-                    round_req(&id, DispatchStep::Implement, model, 0, None)
-                ),
+                record_round(&mut store, round_req(&id, "implement", model, 0, None)),
                 Err(Error::RunRoundModelEmpty)
             ));
         }
@@ -1251,7 +1229,7 @@ mod tests {
         for provider in ["", "  "] {
             record_round(
                 &mut store,
-                round_req(&id, DispatchStep::Implement, "opus", 0, Some(provider)),
+                round_req(&id, "implement", "opus", 0, Some(provider)),
             )
             .unwrap();
         }
