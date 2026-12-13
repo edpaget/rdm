@@ -6,6 +6,8 @@ use clap::{CommandFactory, FromArgMatches};
 use rdm_store_fs::FsStore;
 
 mod cli;
+#[cfg(feature = "ext-agent-config")]
+mod command_reference;
 mod commands;
 mod extensions;
 mod generated;
@@ -284,6 +286,7 @@ fn run() -> Result<()> {
             plugin,
             agents,
             &root,
+            &global_config,
         )?,
 
         Command::Search {

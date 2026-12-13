@@ -9,6 +9,8 @@ use std::str::FromStr;
 
 use rdm_core::model_policy::{EFFORT_AGENT_PREFIX, dispatch_agent_name, is_claude_agent_alias};
 
+use crate::reference::CommandReference;
+
 /// Target platform for agent configuration output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -189,6 +191,10 @@ pub struct AgentConfigOptions {
     pub project: Option<String>,
     /// Optional path to a principles file to reference in generated output.
     pub principles_file: Option<String>,
+    /// The registered operations and their commands, rendered as the
+    /// guide's `## Command reference` section, before any principles
+    /// section; an empty reference renders no section.
+    pub reference: CommandReference,
 }
 
 /// Generates agent configuration content for the given options.
@@ -199,17 +205,24 @@ pub struct AgentConfigOptions {
 /// # Examples
 ///
 /// ```
-/// use rdm_ext_agent_config::{AgentConfigOptions, Platform, generate_agent_config};
+/// use rdm_ext_agent_config::{
+///     AgentConfigOptions, CommandReference, Platform, generate_agent_config,
+/// };
 ///
 /// let content = generate_agent_config(&AgentConfigOptions {
 ///     platform: Platform::AgentsMd,
 ///     project: Some("myproj".to_string()),
 ///     principles_file: None,
+///     reference: CommandReference::default(),
 /// });
 /// assert!(content.contains("--project myproj"));
 /// ```
 pub fn generate_agent_config(opts: &AgentConfigOptions) -> String {
-    let instructions = agent_instructions(opts.project.as_deref(), opts.principles_file.as_deref());
+    let instructions = agent_instructions(
+        opts.project.as_deref(),
+        opts.principles_file.as_deref(),
+        &opts.reference,
+    );
 
     match opts.platform {
         Platform::Codex => format!(
@@ -232,13 +245,26 @@ fn proj_flag_str(project: Option<&str>) -> String {
 }
 
 /// Generates the core instruction content shared across all platforms.
-fn agent_instructions(project: Option<&str>, principles_file: Option<&str>) -> String {
+///
+/// A non-empty `reference` renders as a section after a blank line, in
+/// place of `{command_reference}`; an empty one leaves nothing there, so
+/// the guide is the template alone.
+fn agent_instructions(
+    project: Option<&str>,
+    principles_file: Option<&str>,
+    reference: &CommandReference,
+) -> String {
     let proj_flag = proj_flag_str(project);
     let principles = principles_file
         .map(|p| format!("\n\n{}", section_principles(p)))
         .unwrap_or_default();
+    let reference = match reference.render() {
+        section if section.is_empty() => section,
+        section => format!("\n{section}"),
+    };
     include_str!("templates/instructions-cli.md")
         .replace("{proj_flag}", &proj_flag)
+        .replace("{command_reference}", &reference)
         .replace("\n{principles}", &principles)
 }
 
@@ -1872,6 +1898,7 @@ mod tests {
             platform: Platform::AgentsMd,
             project: Some("myproj".to_string()),
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(content.contains("--project myproj"));
         assert!(!content.contains("<PROJECT>"));
@@ -1883,6 +1910,7 @@ mod tests {
             platform: Platform::AgentsMd,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(content.contains("rdm link check --on <ref> --project <PROJECT>"));
         // No accidental hardcoded project name leaking into the section.
@@ -1902,6 +1930,7 @@ mod tests {
             platform: Platform::AgentsMd,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(content.contains("--project <PROJECT>"));
     }
@@ -1912,6 +1941,7 @@ mod tests {
             platform: Platform::Cursor,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(content.starts_with("---\n"));
         assert!(content.contains("description:"));
@@ -1924,6 +1954,7 @@ mod tests {
             platform: Platform::Claude,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(!content.starts_with("---"));
     }
@@ -1934,6 +1965,7 @@ mod tests {
             platform: Platform::Copilot,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(!content.starts_with("---"));
     }
@@ -1944,6 +1976,7 @@ mod tests {
             platform: Platform::AgentsMd,
             project: None,
             principles_file: Some("docs/principles.md".to_string()),
+            reference: CommandReference::default(),
         });
         assert!(content.contains("## Principles"));
         assert!(content.contains("docs/principles.md"));
@@ -1955,6 +1988,7 @@ mod tests {
             platform: Platform::AgentsMd,
             project: None,
             principles_file: None,
+            reference: CommandReference::default(),
         });
         assert!(!content.contains("## Principles"));
     }
@@ -2625,13 +2659,67 @@ mod tests {
 
     #[test]
     fn instructions_leave_no_unsubstituted_placeholders() {
+        let reference = sample_reference();
         for content in [
-            agent_instructions(None, None),
-            agent_instructions(Some("myproj"), None),
+            agent_instructions(None, None, &CommandReference::default()),
+            agent_instructions(Some("myproj"), None, &CommandReference::default()),
+            agent_instructions(Some("myproj"), Some("docs/principles.md"), &reference),
         ] {
             assert!(!content.contains("{proj_flag}"));
             assert!(!content.contains("{proj_param}"));
+            assert!(!content.contains("{command_reference}"));
+            assert!(!content.contains("{principles}"));
         }
+    }
+
+    /// A small reference with commands and an operation that has none.
+    fn sample_reference() -> CommandReference {
+        let entry = |operation: &str, command: Option<&str>| crate::ReferenceEntry {
+            operation: operation.to_string(),
+            command: command.map(str::to_string),
+        };
+        CommandReference {
+            entries: vec![
+                entry("task.list", Some("task list")),
+                entry("roadmap.overview", Some("list")),
+                entry("doc.list", None),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_reference_is_inserted_after_one_blank_line_and_changes_nothing_else() {
+        let reference = sample_reference();
+        let section = reference.render();
+        for platform in [Platform::Claude, Platform::Cursor, Platform::Codex] {
+            for principles_file in [None, Some("docs/principles.md".to_string())] {
+                let render = |reference: CommandReference| {
+                    generate_agent_config(&AgentConfigOptions {
+                        platform,
+                        project: Some("myproj".to_string()),
+                        principles_file: principles_file.clone(),
+                        reference,
+                    })
+                };
+                let without = render(CommandReference::default());
+                let with = render(reference.clone());
+                assert_eq!(with.matches(section.as_str()).count(), 1);
+                assert_eq!(
+                    with.replacen(&format!("\n{section}"), "", 1),
+                    without,
+                    "{platform:?}, principles {principles_file:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_principles_the_reference_ends_the_guide_with_one_newline() {
+        let reference = sample_reference();
+        let without = agent_instructions(None, None, &CommandReference::default());
+        let with = agent_instructions(None, None, &reference);
+        assert_eq!(with, format!("{without}\n{}", reference.render()));
+        assert!(with.ends_with("`doc.list`\n") && !with.ends_with("\n\n"));
     }
 
     #[test]
@@ -2785,6 +2873,7 @@ mod tests {
                 platform: Platform::Claude,
                 project: opts.project.clone(),
                 principles_file: opts.principles_file.clone(),
+                reference: CommandReference::default(),
             });
             map.insert(
                 format!("{key}/CLAUDE.md"),

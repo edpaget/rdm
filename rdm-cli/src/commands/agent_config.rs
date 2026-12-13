@@ -1,13 +1,22 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
+use clap::CommandFactory;
+use rdm_core::config::GlobalConfig;
 use rdm_ext_agent_config::{
-    self as agent_config, AgentConfigOptions, ModelAgentFile, Platform, SkillOptions,
+    self as agent_config, AgentConfigOptions, CommandReference, ModelAgentFile, Platform,
+    SkillOptions,
 };
 
-use crate::paths;
+use crate::command_reference::command_reference;
+use crate::{Cli, extensions, paths};
 
 /// Generates agent configuration for AI coding assistants.
+///
+/// `global` is the global config: in instruction mode the extension host
+/// built from it ([`extensions::host`]) supplies the guide's command
+/// reference, every operation registered with it beside the command that
+/// runs it. The other modes build no host.
 ///
 /// `root` is the resolved plan repo root. Its `[models]` policy (loaded
 /// strictly, with the global config's, by
@@ -32,6 +41,7 @@ pub fn run(
     plugin: bool,
     agents: bool,
     root: &Path,
+    global: &GlobalConfig,
 ) -> Result<()> {
     let platform: Platform = platform.parse().map_err(|e: String| anyhow!(e))?;
     if plugin && platform == Platform::Codex {
@@ -95,7 +105,8 @@ pub fn run(
             &model_agents,
         )?;
     } else {
-        write_instruction(platform, project, principles_file, user, &out)?;
+        let reference = command_reference(&extensions::host(global), &Cli::command());
+        write_instruction(platform, project, principles_file, reference, user, &out)?;
     }
 
     Ok(())
@@ -351,7 +362,7 @@ fn write_plugin(
 }
 
 /// Writes the instruction file, or prints the instruction content to stdout
-/// when no output directory is resolved.
+/// when no output directory is resolved, its guide ending with `reference`.
 ///
 /// # Errors
 ///
@@ -361,6 +372,7 @@ fn write_instruction(
     platform: Platform,
     project: Option<String>,
     principles_file: Option<String>,
+    reference: CommandReference,
     user: bool,
     out: &Option<PathBuf>,
 ) -> Result<()> {
@@ -382,6 +394,7 @@ fn write_instruction(
         platform,
         project,
         principles_file,
+        reference,
     });
     if let Some(path) = resolved {
         write_output(&path, content.as_bytes())?;
@@ -660,6 +673,7 @@ mod tests {
             true,
             false,
             Path::new("."),
+            &GlobalConfig::default(),
         )
         .unwrap_err();
         assert!(
@@ -681,6 +695,7 @@ mod tests {
             true,
             false,
             Path::new("."),
+            &GlobalConfig::default(),
         )
         .unwrap_err();
         let msg = err.to_string();

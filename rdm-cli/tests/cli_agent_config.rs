@@ -1,7 +1,15 @@
+#[path = "support/ext_fixture.rs"]
+mod ext_fixture;
+
+use std::collections::BTreeSet;
+
 use assert_cmd::Command;
 use predicates::prelude::*;
+use rdm_devtools::ext_fixture::Scenario;
 use serde_json::Value;
 use tempfile::TempDir;
+
+use ext_fixture::{Fixture, path_str};
 
 fn rdm() -> Command {
     let mut cmd = Command::cargo_bin("rdm").unwrap();
@@ -1325,4 +1333,116 @@ fn agent_config_pi_mcp_is_unknown_argument() {
         .failure()
         .stderr(predicate::str::contains("unexpected argument '--mcp'"))
         .stderr(predicate::str::contains("Pi does not support MCP").not());
+}
+
+/// The `## Command reference` section of `rdm agent-config claude` run in
+/// `fx`'s isolated environment, as `(operation, command)` pairs: the command
+/// words after `rdm`, or `None` for an operation on the `rdm op call` line.
+fn command_reference(fx: &Fixture) -> Vec<(String, Option<String>)> {
+    let guide = fx.run_ok(&["agent-config", "claude"]);
+    let section = guide
+        .split_once("\n## Command reference\n")
+        .unwrap_or_else(|| panic!("no command reference in\n{guide}"))
+        .1;
+    let section = section.split("\n## ").next().unwrap();
+    let mut pairs = Vec::new();
+    for line in section.lines().filter(|line| line.starts_with("- ")) {
+        if let Some(rest) = line.strip_prefix("- `rdm ") {
+            let (command, operation) = rest
+                .split_once("` — `")
+                .unwrap_or_else(|| panic!("malformed line {line:?}"));
+            let operation = operation.strip_suffix('`').unwrap();
+            pairs.push((operation.to_string(), Some(command.to_string())));
+        } else {
+            let (_, names) = line
+                .split_once("`: ")
+                .unwrap_or_else(|| panic!("malformed line {line:?}"));
+            for name in names.split(", ") {
+                let name = name.trim_matches('`');
+                pairs.push((name.to_string(), None));
+            }
+        }
+    }
+    pairs
+}
+
+/// The operation names `rdm op list --format json` lists in `fx`, sorted.
+fn registered(fx: &Fixture) -> Vec<String> {
+    let mut names: Vec<String> = fx.operations().into_iter().map(|(name, _)| name).collect();
+    names.sort();
+    names
+}
+
+/// The names in a help text's `Commands:` list.
+fn commands_in(help: &str) -> Vec<String> {
+    help.lines()
+        .skip_while(|line| !line.starts_with("Commands:"))
+        .skip(1)
+        .take_while(|line| !line.trim().is_empty())
+        .filter_map(|line| line.split_whitespace().next().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn agent_config_command_reference_lists_exactly_the_registered_operations() {
+    let fx = Fixture::new();
+    let mut named: Vec<String> = command_reference(&fx)
+        .into_iter()
+        .map(|(operation, _)| operation)
+        .collect();
+    named.sort();
+    // Sorted lists, so an operation named twice would show as a duplicate.
+    assert_eq!(named, registered(&fx));
+}
+
+#[test]
+fn agent_config_command_reference_includes_a_trusted_extensions_commands() {
+    let fx = Fixture::new();
+    let exe = fx.install(
+        "acme",
+        Scenario {
+            echo_as: vec!["acme.help".to_string()],
+            ..Scenario::new("acme")
+        },
+    );
+    fx.run_ok(&["ext", "trust", "acme", "--path", path_str(&exe)]);
+
+    let reference = command_reference(&fx);
+    let mut named: Vec<String> = reference.iter().map(|(op, _)| op.clone()).collect();
+    named.sort();
+    assert_eq!(named, registered(&fx));
+
+    // What `rdm acme --help` lists is what the reference gives acme's
+    // operations; the rest, `acme.help` among them, are on the op-call line.
+    let verbs: BTreeSet<String> = commands_in(&fx.run_ok(&["acme", "--help"]))
+        .into_iter()
+        .filter(|verb| verb != "help")
+        .collect();
+    assert!(!verbs.is_empty());
+    let acme: Vec<String> = fx
+        .operations()
+        .into_iter()
+        .filter(|(_, extension)| extension == "acme")
+        .map(|(name, _)| name)
+        .collect();
+    let mut generated = BTreeSet::new();
+    for operation in &acme {
+        let verb = operation.strip_prefix("acme.").unwrap();
+        let command = reference
+            .iter()
+            .find(|(op, _)| op == operation)
+            .map(|(_, command)| command.clone())
+            .unwrap();
+        if verbs.contains(verb) {
+            assert_eq!(command, Some(format!("acme {verb}")), "{operation}");
+            generated.insert(verb.to_string());
+        } else {
+            assert_eq!(command, None, "{operation}");
+        }
+    }
+    assert_eq!(generated, verbs);
+    assert!(
+        reference.contains(&("acme.help".to_string(), None)),
+        "{reference:?}"
+    );
 }

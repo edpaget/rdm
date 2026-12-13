@@ -334,5 +334,5 @@ below is the intended review lifecycle, offered as guidance.
 - `in-progress` → `wont-fix` — decided not to do
 - `open` → `wont-fix` — decided not to do before starting
 - `done` and `wont-fix` are terminal
-
+{command_reference}
 {principles}
