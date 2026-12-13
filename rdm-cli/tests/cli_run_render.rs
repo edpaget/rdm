@@ -6,6 +6,10 @@
 //! output does not depend on the clock. Stdout is a pipe, so the table
 //! renders at its fixed fallback width. The goldens are written only by the
 //! ignored [`bless_run_render_goldens`] case, which runs the binary.
+//!
+//! The same goldens pin how a round's dispatch step is checked and stored:
+//! `rdm run round` and `rdm op call run.round` refusing an unknown step
+//! (stderr and exit status), and the run file a valid round writes.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,6 +110,22 @@ fn rdm(root: &Path, state: &Path) -> Command {
     cmd
 }
 
+/// The exit status, stdout and stderr of one run of the binary.
+fn outcome(root: &Path, state: &Path, args: &[&str]) -> String {
+    let out = rdm(root, state).args(args).output().expect("run rdm");
+    let status = out
+        .status
+        .code()
+        .map_or_else(|| "signal".to_string(), |code| code.to_string());
+    let text = format!(
+        "$ rdm {}\nstatus: {status}\n--- stdout\n{}--- stderr\n{}",
+        args.join(" "),
+        String::from_utf8(out.stdout).expect("stdout is UTF-8"),
+        String::from_utf8(out.stderr).expect("stderr is UTF-8"),
+    );
+    text.replace(&root.display().to_string(), "<root>")
+}
+
 fn stdout(root: &Path, state: &Path, args: &[&str]) -> String {
     let out = rdm(root, state).args(args).output().expect("run rdm");
     assert!(
@@ -171,7 +191,122 @@ fn capture() -> Vec<(String, String)> {
         );
         out.push((format!("list-none.{format}.txt"), list));
     }
+    out.extend(capture_rounds(state));
     out
+}
+
+/// A round's step refused by the command and by the operation, and the run
+/// file a valid round writes, over a plan repo holding the open run.
+fn capture_rounds(state: &Path) -> Vec<(String, String)> {
+    let dir = TempDir::new().expect("temp plan repo");
+    let root = dir.path();
+    stdout(root, state, &["init"]);
+    stdout(
+        root,
+        state,
+        &["project", "create", "test", "--title", "Test"],
+    );
+    let runs = root.join("projects/test/runs");
+    fs::create_dir_all(&runs).expect("create runs dir");
+    let path = runs.join(format!("{OPEN_ID}.md"));
+    fs::write(&path, OPEN).expect("write run");
+
+    let mut out = vec![
+        (
+            "round-bogus-step.txt".to_string(),
+            outcome(
+                root,
+                state,
+                &[
+                    "run",
+                    "round",
+                    OPEN_ID,
+                    "--project",
+                    "test",
+                    "--step",
+                    "bogus",
+                    "--model",
+                    "opus",
+                    "--effort",
+                    "high",
+                    "--round",
+                    "0",
+                ],
+            ),
+        ),
+        (
+            "round-op-bogus-step.txt".to_string(),
+            outcome(
+                root,
+                state,
+                &["op", "call", "run.round", "--input", &round_input("bogus")],
+            ),
+        ),
+    ];
+    let mut recorded = outcome(
+        root,
+        state,
+        &[
+            "run",
+            "round",
+            OPEN_ID,
+            "--project",
+            "test",
+            "--step",
+            "implement-rework",
+            "--model",
+            "opus",
+            "--effort",
+            "high",
+            "--round",
+            "1",
+        ],
+    );
+    recorded.push_str("--- file\n");
+    recorded.push_str(&fs::read_to_string(&path).expect("read run"));
+    out.push(("round-recorded.txt".to_string(), recorded));
+    out
+}
+
+/// `run.round`'s input for a round of the open run on `step`.
+fn round_input(step: &str) -> String {
+    serde_json::json!({
+        "project": "test",
+        "id": OPEN_ID,
+        "step": step,
+        "model": "opus",
+        "effort": "high",
+        "round": 0
+    })
+    .to_string()
+}
+
+/// `run.round` refuses an unknown step as invalid input, before it writes
+/// anything.
+#[test]
+fn run_round_refuses_an_unknown_step_as_invalid_input() {
+    let kinds = rdm_core::builtin_kinds::builtin();
+    let mut host = rdm_host::ExtensionHost::builder(kinds)
+        .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
+        .build();
+    let run_path = format!("projects/test/runs/{OPEN_ID}.md");
+    let mut store = rdm_core::store::MemoryStore::with_contents(vec![(run_path.as_str(), OPEN)]);
+    let context = rdm_host::CallContext::new(None);
+
+    let err = host
+        .call(
+            rdm_host::Ports::new(&mut store, &context),
+            "run.round",
+            serde_json::from_str(&round_input("bogus")).expect("round input is JSON"),
+        )
+        .unwrap_err();
+
+    assert_eq!(err.class(), rdm_host::ErrorClass::InvalidInput, "{err}");
+    let run = rdm_core::store::RelPath::new(&run_path).expect("run path");
+    assert_eq!(
+        rdm_core::store::Store::read(&store, &run).expect("run file"),
+        OPEN
+    );
 }
 
 #[test]

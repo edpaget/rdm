@@ -1,0 +1,61 @@
+$ rdm config set default_project x
+status: 0
+--- stdout
+Set default_project = x in repo config
+--- stderr
+--- file rdm.toml
+default_project = "x"
+
+[models]
+small = "haiku"
+medium = "sonnet"
+large = "opus"
+review_floor = "large"
+plan_floor = "medium"
+preset = "team"
+
+[models.escalation]
+cap = "high"
+
+[models.steps]
+plan = "large"
+implement = "small"
+mechanical = "small"
+implement-rework = "medium"
+
+[models.profiles.claude.small]
+model = "claude-haiku-4-5"
+effort = "low"
+
+[models.profiles.claude.frontier]
+model = "fable"
+effort = "max"
+
+[models.profiles.codex.small]
+model = "gpt-5-mini"
+effort = "low"
+
+[models.profiles.codex.large]
+effort = "xhigh"
+
+[models.presets.team.claude.tiers.medium]
+model = "claude-sonnet-4-6"
+effort = "high"
+
+[models.presets.team.claude.steps.review-verify]
+effort = "xhigh"
+
+[models.presets.team.codex.steps.implement]
+model = "gpt-5-codex"
+
+[models.presets.zeta.claude.tiers.large]
+model = "opus"
+effort = "medium"
+
+[models.cross_find]
+model = "openai/gpt-5"
+effort = "high"
+
+[models.providers]
+claude- = "anthropic"
+"openai/" = "openai"

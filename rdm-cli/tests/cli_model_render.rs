@@ -1,12 +1,15 @@
-//! `rdm model show` and `rdm model resolve`, pinned byte for byte against
+//! `rdm model show` and `rdm model resolve`, and the other surfaces that
+//! read or carry the `[models]` policy (`rdm agent-config claude --agents`
+//! and `--skills`, `rdm op call model.*`, and `rdm config set` rewriting a
+//! config that holds a `[models]` table), pinned byte for byte against
 //! goldens under `tests/fixtures/model-render/expected/`.
 //!
 //! Each case runs the binary once in its own plan root and its own
 //! `XDG_CONFIG_HOME`, with `RDM_MODEL_PRESET` unset unless the case sets it,
-//! and its golden records the exit status, stdout and stderr. The temporary
-//! paths in the output are replaced by `<root>` and `<config>`. The goldens
-//! are written only by the ignored [`bless_model_render_goldens`] case,
-//! which runs the binary.
+//! and its golden records the exit status, stdout and stderr, then any files
+//! the case reads back. The temporary paths in the output are replaced by
+//! `<root>` and `<config>`. The goldens are written only by the ignored
+//! [`bless_model_render_goldens`] case, which runs the binary.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,6 +82,22 @@ claude- = "anthropic"
 "openai/" = "openai"
 "#;
 
+/// A global config carrying a `[models]` table beside other keys, in the
+/// order `GlobalConfig` and `ModelsConfig` serialize them.
+const GLOBAL_RICH: &str = r#"default_project = "home"
+
+[models]
+medium = "sonnet"
+review_floor = "large"
+
+[models.profiles.claude.large]
+model = "claude-opus-4-7"
+effort = "high"
+
+[models.presets.night.codex.tiers.small]
+model = "gpt-5-mini"
+"#;
+
 /// A `[models]` table selecting a built-in preset by key.
 const PRESET_KEY: &str = "[models]\npreset = \"fable\"\n";
 
@@ -111,11 +130,22 @@ const STEPS: &[&str] = &[
     "review-find-cross",
 ];
 
+/// A file or directory a case reads back after the run.
+enum Dump {
+    /// A file under the plan root.
+    Root(&'static str),
+    /// A file under `XDG_CONFIG_HOME`.
+    Config(&'static str),
+    /// Every file under a directory of the plan root, sorted by path.
+    Tree(&'static str),
+}
+
 /// One pinned run of the binary.
 struct Case {
     /// The golden's file stem.
     name: String,
-    /// The arguments after `rdm --root <root>`.
+    /// The arguments after `rdm --root <root>`; `<root>` in an argument is
+    /// the plan root.
     args: Vec<String>,
     /// The plan root's `rdm.toml`, if any.
     repo: Option<&'static str>,
@@ -123,6 +153,12 @@ struct Case {
     global: Option<&'static str>,
     /// `RDM_MODEL_PRESET`, if set.
     preset_env: Option<&'static str>,
+    /// Whether the plan root is made a plan repo (`rdm init`) first.
+    init: bool,
+    /// Keep only the stdout lines containing this, when set.
+    stdout_filter: Option<&'static str>,
+    /// What to read back after the run.
+    dumps: Vec<Dump>,
 }
 
 impl Case {
@@ -133,7 +169,25 @@ impl Case {
             repo: None,
             global: None,
             preset_env: None,
+            init: false,
+            stdout_filter: None,
+            dumps: Vec::new(),
         }
+    }
+
+    fn init(mut self) -> Case {
+        self.init = true;
+        self
+    }
+
+    fn stdout_filter(mut self, needle: &'static str) -> Case {
+        self.stdout_filter = Some(needle);
+        self
+    }
+
+    fn dump(mut self, dump: Dump) -> Case {
+        self.dumps.push(dump);
+        self
     }
 
     fn repo(mut self, text: &'static str) -> Case {
@@ -177,12 +231,66 @@ fn normalize(text: &str, paths: &[(&Path, &str)]) -> String {
     text
 }
 
+/// `rdm` with the case environment: the host's plan-repo, format, preset
+/// and session variables cleared, and state and config in temp dirs.
+fn rdm(root: &Path, config: &Path, state: &Path) -> Command {
+    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
+    cmd.env_remove("RDM_ROOT")
+        .env_remove("RDM_PROJECT")
+        .env_remove("RDM_FORMAT")
+        .env_remove("RDM_MODEL_PRESET")
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env("RDM_SESSION", "cli-model-render-test")
+        .env("XDG_STATE_HOME", state)
+        .env("XDG_CONFIG_HOME", config)
+        .arg("--root")
+        .arg(root);
+    cmd
+}
+
+/// Every file under `dir`, relative to it, sorted.
+fn files_under(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next).expect("read dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                files.push(path.strip_prefix(dir).expect("under dir").to_path_buf());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Renders one read-back file, or notes that it is absent.
+fn dump_file(text: &mut String, label: &str, path: &Path) {
+    match fs::read_to_string(path) {
+        Ok(contents) => text.push_str(&format!("--- file {label}\n{contents}")),
+        Err(_) => text.push_str(&format!("--- file {label}: absent\n")),
+    }
+}
+
 /// Runs `case` and renders its golden: the command, the exit status,
-/// stdout and stderr.
+/// stdout and stderr, then each file read back.
 fn run(case: &Case) -> String {
     let root = TempDir::new().expect("temp plan root");
     let config = TempDir::new().expect("temp config home");
     let state = TempDir::new().expect("temp state dir");
+    if case.init {
+        let out = rdm(root.path(), config.path(), state.path())
+            .arg("init")
+            .output()
+            .expect("run rdm init");
+        assert!(
+            out.status.success(),
+            "rdm init failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
     if let Some(text) = case.repo {
         fs::write(root.path().join("rdm.toml"), text).expect("write rdm.toml");
     }
@@ -191,18 +299,13 @@ fn run(case: &Case) -> String {
         fs::create_dir_all(&dir).expect("create global config dir");
         fs::write(dir.join("config.toml"), text).expect("write global config");
     }
-    let mut cmd = Command::cargo_bin("rdm").expect("rdm binary");
-    cmd.env_remove("RDM_ROOT")
-        .env_remove("RDM_PROJECT")
-        .env_remove("RDM_FORMAT")
-        .env_remove("RDM_MODEL_PRESET")
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env("RDM_SESSION", "cli-model-render-test")
-        .env("XDG_STATE_HOME", state.path())
-        .env("XDG_CONFIG_HOME", config.path())
-        .arg("--root")
-        .arg(root.path())
-        .args(&case.args);
+    let mut cmd = rdm(root.path(), config.path(), state.path());
+    let root_text = root.path().display().to_string();
+    cmd.args(
+        case.args
+            .iter()
+            .map(|arg| arg.replace("<root>", &root_text)),
+    );
     if let Some(preset) = case.preset_env {
         cmd.env("RDM_MODEL_PRESET", preset);
     }
@@ -215,12 +318,40 @@ fn run(case: &Case) -> String {
     if let Some(preset) = case.preset_env {
         env = format!("RDM_MODEL_PRESET={preset} ");
     }
-    let text = format!(
-        "$ {env}rdm {}\nstatus: {status}\n--- stdout\n{}--- stderr\n{}",
+    let mut stdout = String::from_utf8(out.stdout).expect("stdout is UTF-8");
+    if let Some(needle) = case.stdout_filter {
+        stdout = stdout
+            .lines()
+            .filter(|line| line.contains(needle))
+            .map(|line| format!("{line}\n"))
+            .collect();
+    }
+    let mut text = format!(
+        "$ {env}rdm {}\nstatus: {status}\n--- stdout\n{stdout}--- stderr\n{}",
         case.args.join(" "),
-        String::from_utf8(out.stdout).expect("stdout is UTF-8"),
         String::from_utf8(out.stderr).expect("stderr is UTF-8"),
     );
+    for dump in &case.dumps {
+        match dump {
+            Dump::Root(rel) => dump_file(&mut text, rel, &root.path().join(rel)),
+            Dump::Config(rel) => dump_file(
+                &mut text,
+                &format!("<config>/{rel}"),
+                &config.path().join(rel),
+            ),
+            Dump::Tree(rel) => {
+                let dir = root.path().join(rel);
+                if dir.is_dir() {
+                    for file in files_under(&dir) {
+                        let label = format!("{rel}/{}", file.display());
+                        dump_file(&mut text, &label, &dir.join(&file));
+                    }
+                } else {
+                    text.push_str(&format!("--- tree {rel}: absent\n"));
+                }
+            }
+        }
+    }
     normalize(
         &text,
         &[(root.path(), "<root>"), (config.path(), "<config>")],
@@ -394,9 +525,103 @@ fn model_cases() -> Vec<Case> {
     cases
 }
 
+/// The surfaces outside `rdm model` that read or carry `[models]`:
+/// agent-config's model agents, the `model.*` operations, and config
+/// rewrites over a `[models]` table.
+fn surface_cases() -> Vec<Case> {
+    let mut cases = vec![
+        Case::new(
+            "agents-rich",
+            &["agent-config", "claude", "--agents", "--out", "<root>/out"],
+        )
+        .repo(RICH)
+        .dump(Dump::Tree("out")),
+        Case::new(
+            "agents-default",
+            &["agent-config", "claude", "--agents", "--out", "<root>/out"],
+        )
+        .dump(Dump::Tree("out")),
+        Case::new(
+            "skills-default",
+            &["agent-config", "claude", "--skills", "--out", "<root>/out"],
+        )
+        .stdout_filter("/.claude/agents/rdm-m-"),
+        Case::new(
+            "skills-rich",
+            &["agent-config", "claude", "--skills", "--out", "<root>/out"],
+        )
+        .repo(RICH)
+        .stdout_filter("/.claude/agents/rdm-m-"),
+    ];
+    for flag in ["--agents", "--skills"] {
+        let stem = flag.trim_start_matches('-');
+        for (bad, text) in [("type", BAD_TYPE), ("codex", BAD_CODEX)] {
+            let args = ["agent-config", "claude", flag, "--out", "<root>/out"];
+            cases.push(
+                Case::new(format!("{stem}-repo-{bad}"), &args)
+                    .repo(text)
+                    .dump(Dump::Tree("out")),
+            );
+            cases.push(
+                Case::new(format!("{stem}-global-{bad}"), &args)
+                    .global(text)
+                    .dump(Dump::Tree("out")),
+            );
+        }
+    }
+
+    let ops: [(&str, &str, &str); 2] = [
+        ("op-resolve", "model.resolve", r#"{"step":"review-verify"}"#),
+        ("op-show", "model.show", "{}"),
+    ];
+    for (stem, op, input) in ops {
+        let args = ["op", "call", op, "--input", input];
+        cases.push(Case::new(format!("{stem}-rich"), &args).init().repo(RICH));
+        for (bad, text) in [
+            ("type", BAD_TYPE),
+            ("codex", BAD_CODEX),
+            ("not-table", NOT_TABLE),
+        ] {
+            cases.push(
+                Case::new(format!("{stem}-repo-{bad}"), &args)
+                    .init()
+                    .repo(text),
+            );
+        }
+        for (bad, text) in [("type", BAD_TYPE), ("codex", BAD_CODEX)] {
+            cases.push(
+                Case::new(format!("{stem}-global-{bad}"), &args)
+                    .init()
+                    .global(text),
+            );
+        }
+    }
+
+    cases.extend([
+        Case::new(
+            "config-set-rich",
+            &["config", "set", "default_project", "x"],
+        )
+        .init()
+        .repo(RICH)
+        .dump(Dump::Root("rdm.toml")),
+        Case::new(
+            "config-set-global-rich",
+            &["config", "set", "--global", "default_format", "json"],
+        )
+        .init()
+        .global(GLOBAL_RICH)
+        .dump(Dump::Config("rdm/config.toml")),
+    ]);
+    cases
+}
+
 /// Every case's golden, by file name.
 fn capture() -> Vec<(String, String)> {
     model_cases()
+        .into_iter()
+        .chain(surface_cases())
+        .collect::<Vec<_>>()
         .iter()
         .map(|case| (format!("{}.txt", case.name), run(case)))
         .collect()

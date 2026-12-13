@@ -1,0 +1,6 @@
+$ rdm op call model.resolve --input {"step":"review-verify"}
+status: 1
+--- stdout
+--- stderr
+warning: ignoring malformed config at <root>/rdm.toml: invalid value 'max' for 'models.profiles.codex.small.effort' — valid values: low, medium, high, xhigh
+error: invalid value 'max' for 'models.profiles.codex.small.effort' — valid values: low, medium, high, xhigh

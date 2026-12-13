@@ -1,0 +1,16 @@
+$ rdm op call model.show --input {}
+status: 1
+--- stdout
+--- stderr
+warning: ignoring malformed config at <root>/rdm.toml: failed to parse config: TOML parse error at line 1, column 10
+  |
+1 | models = 3
+  |          ^
+invalid type: integer `3`, expected struct ModelsConfig
+
+error: failed to parse config: TOML parse error at line 1, column 10
+  |
+1 | models = 3
+  |          ^
+invalid type: integer `3`, expected struct ModelsConfig
+

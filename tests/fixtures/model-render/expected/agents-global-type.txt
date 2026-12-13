@@ -1,0 +1,17 @@
+$ rdm agent-config claude --agents --out <root>/out
+status: 1
+--- stdout
+--- stderr
+warning: ignoring malformed config at <config>/rdm/config.toml: failed to parse config: TOML parse error at line 2, column 10
+  |
+2 | effort = "ultra"
+  |          ^^^^^^^
+unknown variant `ultra`, expected one of `low`, `medium`, `high`, `xhigh`, `max`
+
+error: invalid config at <config>/rdm/config.toml: failed to parse config: TOML parse error at line 2, column 10
+  |
+2 | effort = "ultra"
+  |          ^^^^^^^
+unknown variant `ultra`, expected one of `low`, `medium`, `high`, `xhigh`, `max`
+
+--- tree out: absent

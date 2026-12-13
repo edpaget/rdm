@@ -1,0 +1,9 @@
+$ rdm agent-config claude --skills --out <root>/out
+status: 0
+--- stdout
+Wrote <root>/out/.claude/agents/rdm-m-claude-haiku-4-5-f72e9fec-high.md
+Wrote <root>/out/.claude/agents/rdm-m-claude-haiku-4-5-f72e9fec-low.md
+Wrote <root>/out/.claude/agents/rdm-m-claude-haiku-4-5-f72e9fec-medium.md
+Wrote <root>/out/.claude/agents/rdm-m-claude-sonnet-4-6-7d811269-high.md
+Wrote <root>/out/.claude/agents/rdm-m-openai-gpt-5-3ada7776-high.md
+--- stderr
