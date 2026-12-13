@@ -1,0 +1,16 @@
+╭───┬─────────┬──────────────────────────┬───────────────────────┬─────────────────────────────────────────────────────╮
+│ # │ Type    │ Title                    │ Identifier            │ Snippet                                             │
+├───┼─────────┼──────────────────────────┼───────────────────────┼─────────────────────────────────────────────────────┤
+│ 1 │ Roadmap │ Lantern Repairs          │ lantern               │ Lantern Repairs                                     │
+│ 2 │ Phase   │ Trim the lantern wick    │ lantern/phase-1-wick  │ Trim the lantern wick                               │
+│ 3 │ Phase   │ Polish the lantern glass │ lantern/phase-2-glass │ Polish the lantern glass                            │
+│ 4 │ Task    │ Buy lantern oil          │ buy-oil               │ Buy lantern oil                                     │
+│ 5 │ Task    │ Clean the shed           │ clean-shed            │ Sweep the floor, sort the shelves, oil the hinges,  │
+│ 6 │ Task    │ Lantern hood             │ lantern-hood          │ Lantern hood                                        │
+│ 7 │ Task    │ Lantern hook             │ lantern-hook          │ Lantern hook                                        │
+│ 8 │ Review  │ review of task/buy-oil   │ 2026-01-09-1000-abcd  │ Looks fine.                                         │
+│   │         │                          │                       │                                                     │
+│   │         │                          │                       │                                                     │
+│   │         │                          │                       │ The lantern takes a smaller can.                    │
+│ 9 │ Task    │ Plan the entire run      │ a-loose-match         │ Plan the entire run                                 │
+╰───┴─────────┴──────────────────────────┴───────────────────────┴─────────────────────────────────────────────────────╯

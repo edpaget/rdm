@@ -1,0 +1,5 @@
+| # | Type | Title | Identifier | Snippet |
+|---|---|---|---|---|
+| 1 | phase | Trim the lantern wick | lantern/phase-1-wick | Trim the lantern wick |
+| 2 | task | Clean the shed | clean-shed | Sweep the floor, sort the shelves, oil t... |
+| 3 | task | Lantern hook | lantern-hook | Lantern hook |

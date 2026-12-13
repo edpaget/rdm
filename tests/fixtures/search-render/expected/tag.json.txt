@@ -1,0 +1,63 @@
+[
+  {
+    "kind": "roadmap",
+    "identifier": "lantern",
+    "project": "test",
+    "title": "Lantern Repairs",
+    "snippet": "Lantern Repairs",
+    "score": 192,
+    "tags": [
+      "light"
+    ],
+    "roadmap": "lantern",
+    "ref": "lantern",
+    "review_ref": "roadmap/lantern"
+  },
+  {
+    "kind": "phase",
+    "identifier": "lantern/phase-1-wick",
+    "project": "test",
+    "title": "Trim the lantern wick",
+    "snippet": "Trim the lantern wick",
+    "score": 192,
+    "tags": [
+      "light"
+    ],
+    "status": "done",
+    "roadmap": "lantern",
+    "stem": "phase-1-wick",
+    "ref": "lantern/phase-1-wick",
+    "review_ref": "phase/lantern/phase-1-wick"
+  },
+  {
+    "kind": "task",
+    "identifier": "buy-oil",
+    "project": "test",
+    "title": "Buy lantern oil",
+    "snippet": "Buy lantern oil",
+    "score": 192,
+    "tags": [
+      "light",
+      "shop"
+    ],
+    "status": "open",
+    "slug": "buy-oil",
+    "ref": "task/buy-oil",
+    "review_ref": "task/buy-oil"
+  },
+  {
+    "kind": "task",
+    "identifier": "lantern-hood",
+    "project": "test",
+    "title": "Lantern hood",
+    "snippet": "Lantern hood",
+    "score": 192,
+    "tags": [
+      "light"
+    ],
+    "status": "open",
+    "slug": "lantern-hood",
+    "ref": "task/lantern-hood",
+    "review_ref": "task/lantern-hood"
+  }
+]
