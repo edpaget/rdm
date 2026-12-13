@@ -495,6 +495,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn each_hit_links_to_its_kinds_page() {
+        let (dir, state) = setup();
+        let reviews = dir.path().join("projects/demo/reviews");
+        std::fs::create_dir_all(&reviews).unwrap();
+        std::fs::write(
+            reviews.join("2026-01-09-1000-abcd.md"),
+            "---
+id: 2026-01-09-1000-abcd
+author: ed
+target:
+  kind: task
+  slug: fix-login
+state: draft
+created: 2026-01-09T10:00:00Z
+comments: []
+---
+
+The widget login needs a second look.
+",
+        )
+        .unwrap();
+        let hits = |state: AppState, uri: &'static str| async move {
+            let response = build_router(state)
+                .oneshot(
+                    Request::get(uri)
+                        .header("accept", "application/hal+json")
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            let body = to_bytes(response.into_body(), 16384).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            json["_embedded"]["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r["kind"].as_str().unwrap().to_string(),
+                        r["_links"]["self"]["href"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let links = hits(
+            state.clone(),
+            "/projects/demo/search?q=widget&min_score_ratio=0",
+        )
+        .await;
+        for (kind, href) in [
+            (
+                "phase",
+                "/projects/demo/roadmaps/widget-launch/phases/phase-1-design",
+            ),
+            ("review", "/projects/demo/reviews/2026-01-09-1000-abcd"),
+            ("roadmap", "/projects/demo/roadmaps/widget-launch"),
+        ] {
+            assert!(
+                links.contains(&(kind.to_string(), href.to_string())),
+                "missing ({kind}, {href}) in {links:?}"
+            );
+        }
+
+        let links = hits(state, "/projects/demo/search?q=login&type=task").await;
+        assert_eq!(
+            links.first(),
+            Some(&(
+                "task".to_string(),
+                "/projects/demo/tasks/fix-login".to_string()
+            ))
+        );
+    }
+
+    #[tokio::test]
     async fn search_multi_type_with_a_bad_member_returns_400() {
         let (_dir, state) = setup();
         let app = build_router(state);
