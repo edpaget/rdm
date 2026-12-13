@@ -22,10 +22,9 @@ use crate::{Cli, extensions, paths};
 /// to ask the models extension for the model-specific agent definitions to
 /// emit; `--plugin` builds none.
 ///
-/// `root` is the resolved plan repo root. Its `[models]` policy (checked
-/// strictly, with the global config's, by
-/// [`paths::load_model_config_strict`]) drives those model-specific agent
-/// definitions; no other mode reads config.
+/// `root` is the resolved plan repo root. Its `[models]` policy (loaded
+/// strictly, with the global config's, as `rdm model` loads it) drives
+/// those model-specific agent definitions; no other mode reads config.
 ///
 /// # Errors
 ///
@@ -120,17 +119,19 @@ pub fn run(
 /// asking the models extension which they are (its `model.agents`
 /// operation).
 ///
-/// The policy is first checked strictly ([`paths::load_model_config_strict`]),
-/// so a rejected `[models]` table is reported as `rdm model` reports it. The
-/// operation runs over a memory store holding only `root`'s `rdm.toml`, so
-/// it needs no plan repo: agent-config runs before `rdm init` too.
+/// The operation runs over a memory store holding only `root`'s `rdm.toml`,
+/// so it needs no plan repo: agent-config runs before `rdm init` too. It
+/// loads the `[models]` table strictly, with the loader `rdm model` uses
+/// ([`rdm_ext_models::config::load_strict`]). When it fails, that loader
+/// is run again through [`paths::load_model_config_strict`] to word the
+/// failure, so a refused config is reported as `rdm model` reports it,
+/// naming the file; the operation's own error names only a global one.
 ///
 /// # Errors
 ///
 /// Returns an error if the repo or global config is invalid, or the
 /// operation fails or returns something other than a list of agents.
 fn generate_model_agents(root: &Path, global: &GlobalConfig) -> Result<Vec<ModelAgentFile>> {
-    paths::load_model_config_strict(root)?;
     let config_path = root.join("rdm.toml");
     let mut store = match std::fs::read_to_string(&config_path) {
         Ok(text) => MemoryStore::with_contents(vec![("rdm.toml", text.as_str())]),
@@ -140,13 +141,17 @@ fn generate_model_agents(root: &Path, global: &GlobalConfig) -> Result<Vec<Model
         }
     };
     let context = CallContext::new(None);
-    let outcome = extensions::host(global)
-        .call(
-            Ports::new(&mut store, &context),
-            "model.agents",
-            serde_json::json!({}),
-        )
-        .map_err(|err| anyhow!("{err}"))?;
+    let outcome = match extensions::host(global).call(
+        Ports::new(&mut store, &context),
+        "model.agents",
+        serde_json::json!({}),
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            paths::load_model_config_strict(root)?;
+            return Err(anyhow!("{err}"));
+        }
+    };
     let agents: Vec<ModelAgent> = serde_json::from_value(outcome.output["agents"].clone())
         .context("model.agents returned no list of agents")?;
     Ok(agent_config::render_model_agents(&agents))

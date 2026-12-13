@@ -4,13 +4,18 @@
 //! rdm-core keeps a configuration file's `[models]` table as an opaque value
 //! it never reads, so `rdm config set` and `rdm ext trust` write it back as
 //! it was. This module is the table's one reader: [`ModelsConfig::from_document`]
-//! parses and validates it from the whole document text, and [`effective`]
-//! picks the table a run uses from the repo and global configs.
+//! parses and validates it from the whole document text, [`effective`]
+//! picks the table a run uses from the repo and global configs, and
+//! [`load_strict`] does both over the two config files' text.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
 
+use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::error::{Error, Result};
 use rdm_core::model::{Effort, ModelTier};
+use rdm_core::root::GlobalConfigText;
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{DispatchStep, Host};
@@ -486,6 +491,140 @@ impl ModelsConfig {
 #[must_use]
 pub fn effective(repo: Option<ModelsConfig>, global: Option<ModelsConfig>) -> ModelsConfig {
     repo.or(global).unwrap_or_default()
+}
+
+/// Why [`load_strict`] refused the configuration: which file, and the
+/// error.
+///
+/// It prints as the `model.*` operations report it: a repo file's error is
+/// core's own, a global file's names the file. A caller that names the repo
+/// file too wraps [`LoadError::Repo`] itself.
+#[derive(Debug)]
+pub enum LoadError {
+    /// The repo `rdm.toml` does not parse or validate (any key, `[models]`
+    /// included).
+    Repo(Error),
+    /// The global config file exists but could not be read.
+    GlobalUnreadable {
+        /// The global config file's path.
+        path: PathBuf,
+        /// Why it could not be read.
+        error: std::io::Error,
+    },
+    /// The global config does not parse or validate (any key, `[models]`
+    /// included).
+    GlobalInvalid {
+        /// The global config file's path.
+        path: PathBuf,
+        /// The parse or validation error, boxed to keep the error small.
+        error: Box<Error>,
+    },
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoadError::Repo(error) => fmt::Display::fmt(error, f),
+            LoadError::GlobalUnreadable { path, error } => {
+                write!(f, "failed to read {}: {error}", path.display())
+            }
+            LoadError::GlobalInvalid { path, error } => {
+                write!(f, "invalid config at {}: {error}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for LoadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        // The wrapped error's own source, not the wrapped error, which the
+        // message already prints, so a chain does not print it twice.
+        match self {
+            LoadError::Repo(error) => std::error::Error::source(error),
+            LoadError::GlobalUnreadable { error, .. } => std::error::Error::source(error),
+            LoadError::GlobalInvalid { error, .. } => std::error::Error::source(&**error),
+        }
+    }
+}
+
+/// Loads the `[models]` table a run uses, strictly: the repo config's, else
+/// the global config's, else the default ([`effective`]).
+///
+/// `repo` is the repo `rdm.toml`'s text, `None` when there is no such file;
+/// `global` is the global config file as
+/// [`rdm_core::root::read_global_config_text`] read it. Each file is checked
+/// whole: rdm-core's own config type ([`Config`] for the repo file,
+/// [`GlobalConfig`] for the global one) checks every other key, then
+/// [`ModelsConfig::from_document`] the `[models]` table. A missing file is
+/// no table. The repo file is checked first, so when both are refused the
+/// repo's error is returned.
+///
+/// This is the table's one loader: the `model.*` operations and the `rdm`
+/// binary's `rdm model` and `rdm agent-config` call it, each reporting a
+/// [`LoadError`] in its own words.
+///
+/// # Errors
+///
+/// - [`LoadError::Repo`] if `repo` does not parse or validate.
+/// - [`LoadError::GlobalUnreadable`] if `global` is
+///   [`GlobalConfigText::Unreadable`].
+/// - [`LoadError::GlobalInvalid`] if the global config's text does not parse
+///   or validate.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::root::GlobalConfigText;
+/// use rdm_ext_models::config::{LoadError, load_strict};
+///
+/// let global = || GlobalConfigText::Read {
+///     path: "config.toml".into(),
+///     text: "[models]\nsmall = \"haiku\"\n".to_string(),
+/// };
+/// // With no repo table, the global table applies.
+/// let models = load_strict(None, global()).unwrap();
+/// assert_eq!(models.small.as_deref(), Some("haiku"));
+/// // A repo table replaces it wholesale.
+/// let models = load_strict(Some("[models]\nmedium = \"sonnet\"\n"), global()).unwrap();
+/// assert_eq!(models.small, None);
+/// // A refused file is named by the error's variant.
+/// let bad = "[models.profiles.codex.small]\neffort = \"max\"\n";
+/// assert!(matches!(
+///     load_strict(Some(bad), GlobalConfigText::Missing),
+///     Err(LoadError::Repo(_))
+/// ));
+/// let refused = load_strict(
+///     None,
+///     GlobalConfigText::Read { path: "config.toml".into(), text: bad.to_string() },
+/// );
+/// assert!(matches!(refused, Err(LoadError::GlobalInvalid { .. })));
+/// ```
+pub fn load_strict(
+    repo: Option<&str>,
+    global: GlobalConfigText,
+) -> std::result::Result<ModelsConfig, LoadError> {
+    let repo = match repo {
+        Some(text) => {
+            Config::from_toml(text).map_err(LoadError::Repo)?;
+            ModelsConfig::from_document(text).map_err(LoadError::Repo)?
+        }
+        None => None,
+    };
+    let global = match global {
+        GlobalConfigText::Missing => None,
+        GlobalConfigText::Unreadable { path, error } => {
+            return Err(LoadError::GlobalUnreadable { path, error });
+        }
+        GlobalConfigText::Read { path, text } => {
+            let invalid = |error: Error| LoadError::GlobalInvalid {
+                path: path.clone(),
+                error: Box::new(error),
+            };
+            GlobalConfig::from_toml(&text).map_err(invalid)?;
+            ModelsConfig::from_document(&text).map_err(invalid)?
+        }
+    };
+    Ok(effective(repo, global))
 }
 
 #[cfg(test)]

@@ -13,9 +13,10 @@
 //! `model.agents`, the model-specific agents the policy dispatches through
 //! (what `rdm agent-config` renders), and `model.step`, which checks a
 //! dispatch step name for an extension that records one. Other extensions
-//! reach model policy only through these operations. Each reads `[models]`
-//! as `rdm model` does: the repo `rdm.toml` through the host's store, the
-//! global config through [`rdm_core::root::read_global_config_text`].
+//! reach model policy only through these operations. Each loads `[models]`
+//! with [`config::load_strict`], as `rdm model` does: the repo `rdm.toml`
+//! read through the host's store, the global config through
+//! [`rdm_core::root::read_global_config_text`].
 //!
 //! rdm-core keeps a config file's `[models]` table only as an opaque value,
 //! so that rewriting the file keeps it; this crate is its one reader.

@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::model::{ModelTier, ParseError};
-use rdm_core::root::GlobalConfigText;
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, integer, object, object_with, string};
@@ -14,7 +12,7 @@ use rdm_host::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::config::{ModelsConfig, effective};
+use crate::config::{LoadError, ModelsConfig, load_strict};
 use crate::policy::{
     DispatchStep, Escalation, Host, PresetRequest, ResolveRequest, available_presets, model_agents,
     resolve_view, select_policy, show_view,
@@ -184,42 +182,28 @@ fn env(key: &str) -> Option<String> {
     std::env::var(key).ok()
 }
 
-/// The `[models]` table the `model.*` operations run on, read strictly as
-/// `rdm model` reads it: the repo `rdm.toml` (through the host's store),
-/// else the global config, else the default.
+/// The `[models]` table the `model.*` operations run on, loaded by
+/// [`load_strict`] as `rdm model` loads it, with the repo `rdm.toml` read
+/// through the host's store.
 ///
-/// A missing file counts as no table. A file that does not parse or
-/// validate — any key, `[models]` included — is an error: the repo file's
-/// is core's error, the global file's an `internal` error naming the file.
+/// A refused repo file is core's error; a refused global file is an
+/// `internal` error naming the file (`models.global-config-unreadable` or
+/// `models.global-config-invalid`).
 fn strict_models(store: &impl Store) -> Result<ModelsConfig, ExtensionError> {
     let path = rdm_core::paths::config_path();
     let repo = if store.exists(&path) {
-        let text = store.read(&path).map_err(|e| KIT.core(e.into()))?;
-        Config::from_toml(&text).map_err(|e| KIT.core(e))?;
-        ModelsConfig::from_document(&text).map_err(|e| KIT.core(e))?
+        Some(store.read(&path).map_err(|e| KIT.core(e.into()))?)
     } else {
         None
     };
-    let global = match rdm_core::root::read_global_config_text() {
-        GlobalConfigText::Missing => None,
-        GlobalConfigText::Unreadable { path, error } => {
-            return Err(KIT.internal(
-                "global-config-unreadable",
-                format!("failed to read {}: {error}", path.display()),
-            ));
+    let global = rdm_core::root::read_global_config_text();
+    load_strict(repo.as_deref(), global).map_err(|err| match err {
+        LoadError::Repo(e) => KIT.core(e),
+        LoadError::GlobalUnreadable { .. } => {
+            KIT.internal("global-config-unreadable", err.to_string())
         }
-        GlobalConfigText::Read { path, text } => {
-            let invalid = |e: rdm_core::error::Error| {
-                KIT.internal(
-                    "global-config-invalid",
-                    format!("invalid config at {}: {e}", path.display()),
-                )
-            };
-            GlobalConfig::from_toml(&text).map_err(invalid)?;
-            ModelsConfig::from_document(&text).map_err(invalid)?
-        }
-    };
-    Ok(effective(repo, global))
+        LoadError::GlobalInvalid { .. } => KIT.internal("global-config-invalid", err.to_string()),
+    })
 }
 
 /// The preset request the `preset`/`no_preset` inputs make, refusing both
