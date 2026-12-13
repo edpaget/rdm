@@ -3,7 +3,7 @@
 //! roadmap, [`render_cost_report`]), as aligned plain-text tables.
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use rdm_core::transcript::{ReportScope, SessionReport, UsageSummary};
+use rdm_transcript::transcript::{ReportScope, SessionReport, UsageSummary};
 
 use crate::cost_report::{RoadmapCostReport, RunJoin};
 

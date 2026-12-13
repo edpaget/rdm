@@ -6,10 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-description = "Filesystem TranscriptSource for rdm: reads Claude Code session transcripts"
+description = "Claude Code session transcripts for rdm: the TranscriptSource port, the token ledger, and the filesystem reader"
 
 [dependencies]
-rdm-core = { path = "../rdm-core" }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

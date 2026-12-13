@@ -905,7 +905,7 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
             exclusions,
             tokens: source
                 .as_ref()
-                .map(|s| s as &dyn rdm_core::transcript::TranscriptSource),
+                .map(|s| s as &dyn rdm_transcript::transcript::TranscriptSource),
         },
     )?;
     emit(a.out.as_deref(), &est_corpus::to_jsonl(&result.items)?)?;

@@ -7,7 +7,7 @@
 //! across sources. It performs no I/O itself. Reading goes through the
 //! [`TranscriptSource`] trait, whose implementations only know how to list a
 //! directory and read a file: [`MemoryTranscriptSource`] here, and the
-//! filesystem implementation in the `rdm-transcript` crate.
+//! filesystem implementation, [`FsTranscriptSource`](crate::FsTranscriptSource).
 //!
 //! # Layout
 //!
@@ -87,13 +87,13 @@ pub const WORKFLOW_NESTED_UNVERIFIED: &str = "workflow-nested agents unverified"
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::TranscriptPath;
+/// use rdm_transcript::transcript::TranscriptPath;
 ///
 /// let p = TranscriptPath::parse("-proj/abc.jsonl")?;
 /// assert_eq!(p.to_string(), "-proj/abc.jsonl");
 /// assert!(TranscriptPath::root().join("../etc").is_err());
 /// assert!(TranscriptPath::root().join("a/b").is_err());
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TranscriptPath {
@@ -216,7 +216,7 @@ pub trait TranscriptSource {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, TranscriptPath, TranscriptSource};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, TranscriptPath, TranscriptSource};
 ///
 /// let src = MemoryTranscriptSource::new()
 ///     .with_file("-proj/s1.jsonl", "")
@@ -227,7 +227,7 @@ pub trait TranscriptSource {
 ///     .map(|e| e.name)
 ///     .collect();
 /// assert_eq!(names, ["s1", "s1.jsonl"]);
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemoryTranscriptSource {
@@ -458,14 +458,14 @@ fn child(dir: &TranscriptPath, name: &str) -> TranscriptPath {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, locate_session};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_session};
 ///
 /// let src = MemoryTranscriptSource::new()
 ///     .with_file("-proj/s1.jsonl", "")
 ///     .with_file("-proj--worktrees-demo/s2.jsonl", "");
 /// assert_eq!(locate_session(&src, "s2")?.project_slug, "-proj--worktrees-demo");
 /// assert!(locate_session(&src, "nope").is_err());
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 pub fn locate_session<S: TranscriptSource + ?Sized>(
     src: &S,
@@ -522,7 +522,7 @@ pub fn locate_session<S: TranscriptSource + ?Sized>(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, list_sessions};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, list_sessions};
 ///
 /// let src = MemoryTranscriptSource::new()
 ///     .with_file("-proj/s2.jsonl", "")
@@ -538,7 +538,7 @@ pub fn locate_session<S: TranscriptSource + ?Sized>(
 ///     ("-proj".to_owned(), "s1".to_owned()),
 ///     ("-proj".to_owned(), "s2".to_owned()),
 /// ]);
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 pub fn list_sessions<S: TranscriptSource + ?Sized>(
     src: &S,
@@ -589,12 +589,12 @@ fn normalize_run_id(run_id: &str) -> String {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, locate_workflow_run};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_workflow_run};
 ///
 /// let src = MemoryTranscriptSource::new().with_file("-proj/s1/workflows/wf_r1.json", "{}");
 /// let loc = locate_workflow_run(&src, "r1")?;
 /// assert_eq!((loc.run_id.as_str(), loc.session.session_id.as_str()), ("wf_r1", "s1"));
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 pub fn locate_workflow_run<S: TranscriptSource + ?Sized>(
     src: &S,
@@ -942,7 +942,7 @@ impl SessionReport {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::transcript::{MemoryTranscriptSource, locate_session, reap_session};
+    /// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_session, reap_session};
     ///
     /// let src = MemoryTranscriptSource::new()
     ///     .with_file("-p/s.jsonl", r#"{"type":"assistant","requestId":"m","message":{"model":"opus","usage":{"output_tokens":5}}}"#)
@@ -953,7 +953,7 @@ impl SessionReport {
     /// let run = full.for_workflow_run("r").unwrap_or_else(|| unreachable!());
     /// assert_eq!(run.totals.total, 2);
     /// assert_eq!(run.models.iter().map(|m| m.model.as_str()).collect::<Vec<_>>(), ["haiku"]);
-    /// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+    /// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
     /// ```
     #[must_use]
     pub fn for_workflow_run(&self, run_id: &str) -> Option<SessionReport> {
@@ -1190,7 +1190,7 @@ fn parse_into(pending: &mut Pending, raw: &str, warnings: &mut Warnings) {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, locate_session, reap_session};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_session, reap_session};
 ///
 /// let src = MemoryTranscriptSource::new()
 ///     .with_file("-p/s.jsonl", concat!(
@@ -1203,7 +1203,7 @@ fn parse_into(pending: &mut Pending, raw: &str, warnings: &mut Warnings) {
 /// assert_eq!(report.sources[1].label, "look around");
 /// assert_eq!(report.sources[1].anchor, report.sources[0].anchor);
 /// assert!(report.unanchored.is_empty());
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 pub fn reap_session<S: TranscriptSource + ?Sized>(
     src: &S,
@@ -1574,13 +1574,13 @@ pub fn reap_session<S: TranscriptSource + ?Sized>(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::transcript::{MemoryTranscriptSource, locate_workflow_run, reap_workflow_run};
+/// use rdm_transcript::transcript::{MemoryTranscriptSource, locate_workflow_run, reap_workflow_run};
 ///
 /// let src = MemoryTranscriptSource::new()
 ///     .with_file("-p/s/workflows/wf_r.json", r#"{"runId":"wf_r","workflowProgress":[]}"#);
 /// let report = reap_workflow_run(&src, &locate_workflow_run(&src, "wf_r")?)?;
 /// assert_eq!(report.workflow_runs.len(), 1);
-/// # Ok::<(), rdm_core::transcript::TranscriptError>(())
+/// # Ok::<(), rdm_transcript::transcript::TranscriptError>(())
 /// ```
 pub fn reap_workflow_run<S: TranscriptSource + ?Sized>(
     src: &S,

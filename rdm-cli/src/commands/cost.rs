@@ -6,9 +6,11 @@
 //! `rdm_ext_runs::render` renders.
 
 use anyhow::{Result, bail};
-use rdm_core::transcript::{locate_session, locate_workflow_run, reap_session, reap_workflow_run};
 use rdm_ext_runs::render::render_session_report;
 use rdm_transcript::FsTranscriptSource;
+use rdm_transcript::transcript::{
+    locate_session, locate_workflow_run, reap_session, reap_workflow_run,
+};
 
 use super::CLAUDE_SESSION_ENV as SESSION_ENV;
 use crate::OutputFormat;

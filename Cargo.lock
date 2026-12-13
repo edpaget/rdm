@@ -2473,7 +2473,9 @@ dependencies = [
 name = "rdm-transcript"
 version = "0.1.0"
 dependencies = [
- "rdm-core",
+ "chrono",
+ "serde",
+ "serde_json",
  "tempfile",
 ]
 

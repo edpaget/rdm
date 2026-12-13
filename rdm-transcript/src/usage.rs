@@ -78,7 +78,7 @@ pub const UNKNOWN_MODEL: &str = "unknown";
 /// # Examples
 ///
 /// ```
-/// use rdm_core::usage::TokenUsage;
+/// use rdm_transcript::usage::TokenUsage;
 ///
 /// let a = TokenUsage { input: 10, output: 5, cache_write_5m: 100, cache_write_1h: 20, cache_read: 1000 };
 /// let b = TokenUsage { output: 7, ..TokenUsage::default() };
@@ -108,7 +108,7 @@ impl TokenUsage {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::usage::TokenUsage;
+    /// use rdm_transcript::usage::TokenUsage;
     ///
     /// let u = TokenUsage { cache_write_5m: 3, cache_write_1h: 4, ..TokenUsage::default() };
     /// assert_eq!(u.cache_write(), 7);
@@ -123,7 +123,7 @@ impl TokenUsage {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::usage::TokenUsage;
+    /// use rdm_transcript::usage::TokenUsage;
     ///
     /// let u = TokenUsage { input: 1, output: 2, cache_write_5m: 3, cache_write_1h: 4, cache_read: 5 };
     /// assert_eq!(u.total(), 15);
@@ -141,7 +141,7 @@ impl TokenUsage {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::usage::TokenUsage;
+    /// use rdm_transcript::usage::TokenUsage;
     ///
     /// assert!(TokenUsage::default().is_zero());
     /// assert!(!TokenUsage { cache_read: 1, ..TokenUsage::default() }.is_zero());
@@ -203,7 +203,7 @@ impl<'a> Sum<&'a TokenUsage> for TokenUsage {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::usage::parse_transcript;
+/// use rdm_transcript::usage::parse_transcript;
 ///
 /// let raw = concat!(
 ///     r#"{"type":"assistant","requestId":"r1","message":{"content":[{"type":"text","text":"ok"}],"usage":{"output_tokens":1}}}"#, "\n",
@@ -333,7 +333,7 @@ fn usage_from(usage: &Value) -> TokenUsage {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::usage::parse_transcript;
+/// use rdm_transcript::usage::parse_transcript;
 ///
 /// let raw = concat!(
 ///     r#"{"type":"assistant","requestId":"r1","message":{"model":"claude-opus","usage":{"input_tokens":3,"output_tokens":1}}}"#, "\n",
@@ -439,7 +439,7 @@ pub struct ModelUsage {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::usage::{parse_transcript, UsageLedger};
+/// use rdm_transcript::usage::{parse_transcript, UsageLedger};
 ///
 /// let raw = concat!(
 ///     r#"{"type":"assistant","requestId":"a","message":{"model":"opus","usage":{"output_tokens":5}}}"#, "\n",
@@ -482,7 +482,7 @@ impl UsageLedger {
     ///
     /// ```
     /// use chrono::{DateTime, Utc};
-    /// use rdm_core::usage::{parse_transcript, UsageLedger};
+    /// use rdm_transcript::usage::{parse_transcript, UsageLedger};
     ///
     /// let raw = concat!(
     ///     r#"{"type":"assistant","requestId":"a","timestamp":"2026-01-01T00:00:00Z","message":{"model":"m","usage":{"output_tokens":1}}}"#, "\n",

@@ -59,14 +59,8 @@ pub mod search;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
-/// Locating a Claude Code session on disk and building its anchored token
-/// ledger, behind the read-only `TranscriptSource` port.
-pub mod transcript;
 /// Hierarchical tree view of plan repo contents.
 pub mod tree;
-/// Per-model, per-token-class token accounting over already-read transcript
-/// text.
-pub mod usage;
 /// The read-only worktree port the `reviewed` transition gate's cleanliness
 /// precondition reads through, plus a fail-closed `git status --porcelain`
 /// parser and an in-memory double for tests.
@@ -80,15 +74,4 @@ pub use rdm_kernel as kernel;
 /// `rdm-kernel` at the paths they had in this crate.
 pub use rdm_kernel::{doc, edge, kind, lock, markdown, query, session, source, store, tags};
 
-pub use transcript::{
-    EntryKind, MemoryTranscriptSource, ModelRow, ReportScope, ReportWarning, SessionLocation,
-    SessionReport, SourceKind, SourceReport, TranscriptEntry, TranscriptError, TranscriptPath,
-    TranscriptSource, UnanchoredEntry, UnanchoredKind, UsageSummary, WarningScope,
-    WorkflowRunLocation, WorkflowRunReport, list_sessions, locate_session, locate_workflow_run,
-    reap_session, reap_workflow_run,
-};
-pub use usage::{
-    ModelUsage, ParsedTranscript, RequestUsage, TokenUsage, ToolUse, UsageLedger, UsageWarning,
-    parse_transcript,
-};
 pub use worktree::{ReviewSource, ReviewSourceRequest, resolve_review_source};

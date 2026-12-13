@@ -4,11 +4,13 @@
 use chrono::Utc;
 use rdm_core::model::{Effort, Run, RunDriver, RunTarget};
 use rdm_core::model_policy::DispatchStep;
-use rdm_core::transcript::{locate_session, locate_workflow_run, reap_session, reap_workflow_run};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, enum_of, integer, object, object_with, project, slug, string};
 use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
 use rdm_transcript::FsTranscriptSource;
+use rdm_transcript::transcript::{
+    locate_session, locate_workflow_run, reap_session, reap_workflow_run,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -400,7 +402,7 @@ impl Extension for RunsExtension {
                     session,
                     workflow_run,
                 } = KIT.input(raw)?;
-                let failed = |err: rdm_core::transcript::TranscriptError| {
+                let failed = |err: rdm_transcript::transcript::TranscriptError| {
                     KIT.internal("transcript", err.to_string())
                 };
                 let report = match (session, workflow_run) {

@@ -8,9 +8,9 @@
 //! `output_tokens`, and never shows workflow agents. Its final `result` stays
 //! the recorded total. The trace files under [`PROJECTS_DIR`] are a Claude
 //! Code projects tree holding every request with its final usage, and
-//! reading them is [`rdm_core::transcript`]'s job: every session it lists
-//! ([`rdm_core::transcript::list_sessions`]) is reaped with
-//! [`rdm_core::transcript::reap_session`]. Which files make up a session,
+//! reading them is [`rdm_transcript::transcript`]'s job: every session it lists
+//! ([`rdm_transcript::transcript::list_sessions`]) is reaped with
+//! [`rdm_transcript::transcript::reap_session`]. Which files make up a session,
 //! how requests are deduped (by `requestId`, the first source in canonical
 //! order owning a request), how a request's tokens split into classes, and
 //! which subagent hangs off which main-thread `tool_use` are therefore core's
@@ -71,9 +71,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use rdm_core::transcript::{SessionReport, SourceKind, SourceReport, list_sessions, reap_session};
-use rdm_core::usage::{RequestUsage, TokenUsage, ToolUse};
 use rdm_transcript::FsTranscriptSource;
+use rdm_transcript::transcript::{
+    SessionReport, SourceKind, SourceReport, list_sessions, reap_session,
+};
+use rdm_transcript::usage::{RequestUsage, TokenUsage, ToolUse};
 use serde::{Deserialize, Serialize};
 
 /// Where SCBench copies Claude Code's `~/.claude/projects`, under a
@@ -470,7 +472,7 @@ pub fn read_checkpoint(dir: &Path, pricing: Option<&Pricing>) -> Result<Option<B
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::transcript::{MemoryTranscriptSource, locate_session};
+    use rdm_transcript::transcript::{MemoryTranscriptSource, locate_session};
     use serde_json::json;
 
     const MODEL: &str = "claude-test-1";

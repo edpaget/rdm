@@ -20,7 +20,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{PhaseStatus, Plan, Review, Run, TaskStatus};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
-use rdm_core::transcript::TranscriptSource;
+use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
 
 use super::corpus::{CorpusItem, Outcome, split_of};
@@ -634,8 +634,8 @@ mod tests {
     fn with_tokens_joins_input_plus_output_to_the_spending_phase_only() {
         use rdm_core::model::{RunDriver, RunTarget};
         use rdm_core::ops::CreateTask;
-        use rdm_core::transcript::MemoryTranscriptSource;
         use rdm_ext_runs::ops::CreateRun;
+        use rdm_transcript::transcript::MemoryTranscriptSource;
 
         let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
         let mut s = store_at(t("2026-11-01T00:00:00Z"));

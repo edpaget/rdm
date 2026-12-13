@@ -52,11 +52,11 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use rdm_core::model::{Run, RunDriver, RunStatus, RunUnit};
-use rdm_core::transcript::{
+use rdm_transcript::transcript::{
     ModelRow, SessionReport, SourceKind, SourceReport, TranscriptError, TranscriptSource,
     UsageSummary, locate_session, model_rows, reap_session,
 };
-use rdm_core::usage::{RequestUsage, UsageLedger};
+use rdm_transcript::usage::{RequestUsage, UsageLedger};
 
 /// What a roadmap's recorded runs spent, joined by time window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -665,7 +665,7 @@ impl Join<'_> {
 /// use chrono::{DateTime, Utc};
 /// use rdm_ext_runs::cost_report::{cost_report, RunJoin};
 /// use rdm_core::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
-/// use rdm_core::transcript::MemoryTranscriptSource;
+/// use rdm_transcript::transcript::MemoryTranscriptSource;
 ///
 /// let t = |s: &str| -> DateTime<Utc> { s.parse().unwrap_or_default() };
 /// let src = MemoryTranscriptSource::new().with_file("-p/s1.jsonl", concat!(
@@ -987,7 +987,7 @@ mod tests {
 
     use super::*;
     use rdm_core::model::RunTarget;
-    use rdm_core::transcript::{
+    use rdm_transcript::transcript::{
         MemoryTranscriptSource, TranscriptEntry, TranscriptPath, TranscriptSource,
     };
 
@@ -1485,7 +1485,7 @@ mod tests {
             report.totals,
             UsageSummary {
                 requests: session.totals.requests - session.excluded.usage.requests,
-                usage: rdm_core::usage::TokenUsage {
+                usage: rdm_transcript::usage::TokenUsage {
                     input: session.totals.usage.input - session.excluded.usage.usage.input,
                     output: session.totals.usage.output - session.excluded.usage.usage.output,
                     cache_write_5m: session.totals.usage.cache_write_5m

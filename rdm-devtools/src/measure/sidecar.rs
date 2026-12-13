@@ -18,7 +18,7 @@
 //! - `user` lines carry no `requestId`/`usage` and are skipped.
 //!
 //! Transcript parsing, `requestId` dedupe and the all-zero-usage exclusion are
-//! owned by [`rdm_core::usage`]; this module reads the file and only adapts the
+//! owned by [`rdm_transcript::usage`]; this module reads the file and only adapts the
 //! core's five integer token classes to the four `f64` report classes
 //! (`cache_write` is the core's 5m + 1h cache write).
 //!
@@ -28,7 +28,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rdm_core::{ParsedTranscript, TokenUsage};
+use rdm_transcript::{ParsedTranscript, TokenUsage};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -357,7 +357,7 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 }
 
 /// Reads and parses one `agent-*.jsonl` transcript with
-/// [`rdm_core::parse_transcript`]: deduped requests (last write wins, first
+/// [`rdm_transcript::parse_transcript`]: deduped requests (last write wins, first
 /// position kept), with all-zero requests excluded and reported as warnings.
 ///
 /// # Errors
@@ -365,7 +365,7 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
 /// The read error's message when the file cannot be read.
 pub fn parse_agent_transcript(path: &Path) -> Result<ParsedTranscript, String> {
     let raw = read_text(path).map_err(|e| io_message(&e))?;
-    Ok(rdm_core::parse_transcript(&raw))
+    Ok(rdm_transcript::parse_transcript(&raw))
 }
 
 /// One agent of one run, joined with its transcript's deduped usage.
