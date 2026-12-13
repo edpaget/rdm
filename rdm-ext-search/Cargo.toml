@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rdm's built-in search extension: search, backlog report and tag list as host operations"
+description = "rdm's built-in search extension: fuzzy search and the backlog report, offered with the tag list as host operations"
 
 [dependencies]
 rdm-host = { path = "../rdm-host" }
@@ -13,3 +13,5 @@ rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+nucleo-matcher = { workspace = true }
+chrono = { workspace = true }

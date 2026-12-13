@@ -2,7 +2,7 @@
 //!
 //! Surfaces four signals over a project's active tasks and roadmaps without
 //! mutating anything: stale tasks, likely-duplicate task clusters (via the
-//! existing fuzzy [`search`](crate::search) infrastructure), thematic tag
+//! fuzzy [`search`](crate::search) engine), thematic tag
 //! clusters, and archivable roadmaps. This is a sensor, not an actuator — it
 //! never writes, and callers decide what (if anything) to do with the
 //! results.
@@ -10,11 +10,13 @@
 use chrono::NaiveDate;
 use serde::Serialize;
 
-use crate::error::Result;
-use crate::model::TaskStatus;
-use crate::ops::roadmap::{RoadmapStatus, computed_status};
-use crate::search::{ItemKind, SearchFilter};
-use crate::store::Store;
+use rdm_core::error::Result;
+use rdm_core::item_ref::ItemKind;
+use rdm_core::model::TaskStatus;
+use rdm_core::ops::roadmap::{RoadmapStatus, computed_status};
+use rdm_core::store::Store;
+
+use crate::search::SearchFilter;
 
 /// Default staleness threshold, in days, used by [`ReportOptions::default`].
 ///
@@ -162,18 +164,18 @@ pub struct BacklogReport {
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if `project` does not
+/// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
 /// exist. Propagates I/O and frontmatter errors from the underlying
 /// task/roadmap/phase reads.
 pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result<BacklogReport> {
     let required_tag = opts.tag.as_deref();
 
-    let all_tasks = crate::ops::task::list_tasks(store, project)?;
+    let all_tasks = rdm_core::ops::task::list_tasks(store, project)?;
     let tasks: Vec<_> = all_tasks
         .into_iter()
         .filter(|(_, doc)| {
             opts.tag.as_ref().is_none_or(|t| {
-                crate::tags::matches_all_tags(
+                rdm_core::tags::matches_all_tags(
                     doc.frontmatter.tags.as_deref(),
                     std::slice::from_ref(t),
                 )
@@ -181,12 +183,12 @@ pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result
         })
         .collect();
 
-    let all_roadmaps = crate::ops::roadmap::list_roadmaps(store, project, None, None)?;
+    let all_roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     let roadmaps: Vec<_> = all_roadmaps
         .into_iter()
         .filter(|doc| {
             opts.tag.as_ref().is_none_or(|t| {
-                crate::tags::matches_all_tags(
+                rdm_core::tags::matches_all_tags(
                     doc.frontmatter.tags.as_deref(),
                     std::slice::from_ref(t),
                 )
@@ -209,7 +211,7 @@ pub fn report(store: &impl Store, project: &str, opts: &ReportOptions) -> Result
 
 /// Computes the stale-tasks section, sorted by age descending.
 fn stale_tasks(
-    tasks: &[(String, crate::document::Document<crate::model::Task>)],
+    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
     older_than_days: i64,
 ) -> Vec<StaleTask> {
     let today = chrono::Local::now().date_naive();
@@ -247,10 +249,10 @@ fn stale_tasks(
 fn duplicate_clusters(
     store: &impl Store,
     project: &str,
-    tasks: &[(String, crate::document::Document<crate::model::Task>)],
+    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
     required_tag: Option<&str>,
 ) -> Result<Vec<DuplicateCluster>> {
-    let candidates: Vec<&(String, crate::document::Document<crate::model::Task>)> = tasks
+    let candidates: Vec<&(String, rdm_core::document::Document<rdm_core::model::Task>)> = tasks
         .iter()
         .filter(|(_, doc)| !doc.frontmatter.status.is_terminal())
         .collect();
@@ -346,7 +348,7 @@ fn duplicate_clusters(
 
 /// Computes the tag-clusters section, sorted by tag ascending.
 fn tag_clusters(
-    tasks: &[(String, crate::document::Document<crate::model::Task>)],
+    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
 ) -> Vec<TagCluster> {
     let mut by_tag: std::collections::BTreeMap<String, Vec<TagClusterMember>> =
         std::collections::BTreeMap::new();
@@ -381,12 +383,12 @@ fn tag_clusters(
 fn archivable_roadmaps(
     store: &impl Store,
     project: &str,
-    roadmaps: &[crate::document::Document<crate::model::Roadmap>],
+    roadmaps: &[rdm_core::document::Document<rdm_core::model::Roadmap>],
 ) -> Result<Vec<ArchivableRoadmap>> {
     let mut out = Vec::new();
     for doc in roadmaps {
         let slug = &doc.frontmatter.roadmap;
-        let phases = crate::ops::phase::list_phases(store, project, slug)?;
+        let phases = rdm_core::ops::phase::list_phases(store, project, slug)?;
         let statuses: Vec<_> = phases.iter().map(|(_, d)| d.frontmatter.status).collect();
         if computed_status(&statuses) == RoadmapStatus::Done {
             out.push(ArchivableRoadmap {
@@ -403,15 +405,15 @@ fn archivable_roadmaps(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Error;
-    use crate::model::{Priority, TaskStatus};
-    use crate::store::MemoryStore;
+    use rdm_core::error::Error;
+    use rdm_core::model::{Priority, TaskStatus};
+    use rdm_core::store::MemoryStore;
 
     /// Sets up a store with a single project, ready for task/roadmap setup.
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
-        crate::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
         store
     }
 
@@ -423,9 +425,9 @@ mod tests {
         tags: Option<Vec<String>>,
         days_ago: i64,
     ) {
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug,
                 title,
@@ -435,10 +437,10 @@ mod tests {
             },
         )
         .unwrap();
-        let mut doc = crate::io::load_task(store, "acme", slug).unwrap();
+        let mut doc = rdm_core::io::load_task(store, "acme", slug).unwrap();
         doc.frontmatter.created =
             chrono::Local::now().date_naive() - chrono::Duration::days(days_ago);
-        crate::io::write_task(store, "acme", slug, &doc).unwrap();
+        rdm_core::io::write_task(store, "acme", slug, &doc).unwrap();
     }
 
     // -- stale tasks --
@@ -471,19 +473,19 @@ mod tests {
     fn in_progress_task_past_threshold_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "wip-task", "WIP Task", None, 90);
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "wip-task",
             Some(TaskStatus::InProgress),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -494,19 +496,19 @@ mod tests {
     fn needs_review_or_reviewed_never_stale() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "nr-task", "NR Task", None, 90);
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "nr-task",
             Some(TaskStatus::NeedsReview),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -517,19 +519,19 @@ mod tests {
     fn terminal_task_never_stale() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "done-task", "Done Task", None, 90);
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "done-task",
             Some(TaskStatus::Done),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -570,9 +572,9 @@ mod tests {
     #[test]
     fn near_duplicate_titles_cluster() {
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix login bug on mobile",
@@ -582,9 +584,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "fix-login-bug-2",
                 title: "Fix login bug on mobile devices",
@@ -594,9 +596,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "unrelated-task",
                 title: "Write quarterly financial report",
@@ -632,9 +634,9 @@ mod tests {
             ("auth-b", "Fix authentication timeout errors"),
             ("auth-c", "Fix authentication timeout errors urgently"),
         ] {
-            crate::ops::task::create_task(
+            rdm_core::ops::task::create_task(
                 &mut store,
-                crate::ops::task::CreateTask {
+                rdm_core::ops::task::CreateTask {
                     project: "acme",
                     slug,
                     title,
@@ -658,9 +660,9 @@ mod tests {
     #[test]
     fn terminal_tasks_excluded_from_clustering() {
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "dup-1",
                 title: "Refactor payment gateway module",
@@ -670,9 +672,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "dup-2",
                 title: "Refactor payment gateway modules",
@@ -682,19 +684,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "dup-2",
             Some(TaskStatus::Done),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -708,9 +710,9 @@ mod tests {
     #[test]
     fn duplicate_clusters_respect_tag_scope() {
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "scoped-1",
                 title: "Improve search relevance ranking",
@@ -720,9 +722,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "scoped-2",
                 title: "Improve search relevance rankings",
@@ -752,9 +754,9 @@ mod tests {
         // filtering matches to those actually driven by title similarity,
         // this chains unrelated tasks into the same cluster.
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix login bug on mobile",
@@ -764,9 +766,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "fix-login-bug-2",
                 title: "Fix login bug on mobile devices",
@@ -776,9 +778,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "unrelated-long-body",
                 title: "Write quarterly financial report",
@@ -825,9 +827,9 @@ mod tests {
         // near-identical (one trailing word) positives and wildly-dissimilar
         // negatives — nothing in the 0.0..RATIO band that this guards.
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "dark-mode-toggle",
                 title: "Add dark mode toggle to settings screen",
@@ -837,9 +839,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "export-csv",
                 title: "Add CSV export button to reports screen",
@@ -863,9 +865,9 @@ mod tests {
     fn tag_cluster_groups_sharing_tag() {
         let mut store = setup_store();
         for slug in ["t1", "t2"] {
-            crate::ops::task::create_task(
+            rdm_core::ops::task::create_task(
                 &mut store,
-                crate::ops::task::CreateTask {
+                rdm_core::ops::task::CreateTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -889,9 +891,9 @@ mod tests {
     fn tag_cluster_excludes_terminal() {
         let mut store = setup_store();
         for slug in ["t1", "t2"] {
-            crate::ops::task::create_task(
+            rdm_core::ops::task::create_task(
                 &mut store,
-                crate::ops::task::CreateTask {
+                rdm_core::ops::task::CreateTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -902,19 +904,19 @@ mod tests {
             )
             .unwrap();
         }
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "t2",
             Some(TaskStatus::Done),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -928,9 +930,9 @@ mod tests {
     #[test]
     fn untagged_never_in_tag_clusters() {
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "untagged",
                 title: "Untagged",
@@ -947,9 +949,9 @@ mod tests {
     #[test]
     fn single_task_unique_tag_not_clustered() {
         let mut store = setup_store();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "lonely",
                 title: "Lonely",
@@ -969,9 +971,9 @@ mod tests {
         // a cluster for a tag carried only by out-of-scope tasks must not appear.
         let mut store = setup_store();
         for slug in ["billing-1", "billing-2"] {
-            crate::ops::task::create_task(
+            rdm_core::ops::task::create_task(
                 &mut store,
-                crate::ops::task::CreateTask {
+                rdm_core::ops::task::CreateTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -983,9 +985,9 @@ mod tests {
             .unwrap();
         }
         for slug in ["auth-1", "auth-2"] {
-            crate::ops::task::create_task(
+            rdm_core::ops::task::create_task(
                 &mut store,
-                crate::ops::task::CreateTask {
+                rdm_core::ops::task::CreateTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -1024,9 +1026,9 @@ mod tests {
     #[test]
     fn fully_terminal_roadmap_flagged() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "done-roadmap",
                 title: "Done Roadmap",
@@ -1034,9 +1036,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "done-roadmap",
                 slug: "only",
@@ -1046,19 +1048,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "done-roadmap",
             "phase-1-only",
-            Some(crate::model::PhaseStatus::Done),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            Some(rdm_core::model::PhaseStatus::Done),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -1075,9 +1077,9 @@ mod tests {
     #[test]
     fn wont_fix_counts_as_terminal() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "wf-roadmap",
                 title: "WF Roadmap",
@@ -1085,9 +1087,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "wf-roadmap",
                 slug: "only",
@@ -1097,19 +1099,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "wf-roadmap",
             "phase-1-only",
-            Some(crate::model::PhaseStatus::WontFix),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            Some(rdm_core::model::PhaseStatus::WontFix),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -1124,9 +1126,9 @@ mod tests {
     #[test]
     fn partially_done_not_archivable() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "partial-roadmap",
                 title: "Partial Roadmap",
@@ -1134,9 +1136,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "partial-roadmap",
                 slug: "one",
@@ -1146,9 +1148,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "partial-roadmap",
                 slug: "two",
@@ -1158,19 +1160,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "partial-roadmap",
             "phase-1-one",
-            Some(crate::model::PhaseStatus::Done),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            Some(rdm_core::model::PhaseStatus::Done),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
         let report = report(&store, "acme", &ReportOptions::default()).unwrap();
@@ -1185,9 +1187,9 @@ mod tests {
     #[test]
     fn roadmap_with_no_phases_not_archivable() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "empty-roadmap",
                 title: "Empty Roadmap",
@@ -1207,9 +1209,9 @@ mod tests {
     #[test]
     fn already_archived_excluded() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "archive-me",
                 title: "Archive Me",
@@ -1217,9 +1219,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "archive-me",
                 slug: "only",
@@ -1229,19 +1231,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "archive-me",
             "phase-1-only",
-            Some(crate::model::PhaseStatus::Done),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            Some(rdm_core::model::PhaseStatus::Done),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
@@ -1254,7 +1256,7 @@ mod tests {
                 .any(|r| r.roadmap == "archive-me")
         );
 
-        crate::ops::roadmap::archive_roadmap(&mut store, "acme", "archive-me", false).unwrap();
+        rdm_core::ops::roadmap::archive_roadmap(&mut store, "acme", "archive-me", false).unwrap();
 
         let after = report(&store, "acme", &ReportOptions::default()).unwrap();
         assert!(
@@ -1270,9 +1272,9 @@ mod tests {
     #[test]
     fn archivable_respect_tag_scope() {
         let mut store = setup_store();
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "tagged-done",
                 title: "Tagged Done",
@@ -1281,9 +1283,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "tagged-done",
                 slug: "only",
@@ -1293,19 +1295,19 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "tagged-done",
             "phase-1-only",
-            Some(crate::model::PhaseStatus::Done),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            Some(rdm_core::model::PhaseStatus::Done),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 

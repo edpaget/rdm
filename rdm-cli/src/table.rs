@@ -5,7 +5,8 @@ use rdm_core::model::Review;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::Run;
 use rdm_core::model::{Phase, Plan, Task};
-use rdm_core::search::SearchResult;
+#[cfg(feature = "ext-search")]
+use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
 use tabled::settings::{Style, Width};
@@ -185,6 +186,7 @@ pub fn format_review_table(reviews: &[(String, Document<Review>)]) -> String {
     )
 }
 
+#[cfg(feature = "ext-search")]
 pub fn format_search_table(results: &[SearchResult]) -> String {
     if results.is_empty() {
         return "No results found.\n".to_string();

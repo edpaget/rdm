@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
-use rdm_core::ops::backlog::{self, BacklogReport, ReportOptions};
+use rdm_ext_search::backlog::{self, BacklogReport, ReportOptions};
 
 use crate::paths;
 use crate::{AppStore, BacklogCommand, OutputFormat};

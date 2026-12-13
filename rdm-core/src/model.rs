@@ -24,8 +24,19 @@ impl ParseError {
     /// `value`, listing the `expected` accepted values.
     ///
     /// `expected` is usually a literal, but may be built at run time from a
-    /// single source of truth (see [`AnchorState::KNOWN`]).
-    pub(crate) fn new(
+    /// single source of truth (see [`AnchorState::KNOWN`]). Public so a
+    /// parser outside `rdm-core` words its refusals exactly like core's.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::model::ParseError;
+    ///
+    /// let err = ParseError::new("colour", "teal", "red or blue");
+    /// assert_eq!(err.to_string(), "invalid colour: 'teal' (expected red or blue)");
+    /// ```
+    #[must_use]
+    pub fn new(
         kind: &'static str,
         value: &str,
         expected: impl Into<std::borrow::Cow<'static, str>>,

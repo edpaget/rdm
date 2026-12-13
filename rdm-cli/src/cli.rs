@@ -8,6 +8,8 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(feature = "ext-search")]
+use rdm_core::item_ref::ItemKind;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::RunDriver;
 #[cfg(feature = "git")]
@@ -18,7 +20,6 @@ use rdm_core::model::{
 };
 #[cfg(feature = "git")]
 use rdm_core::ops::reviews::OnAnchorFailure;
-use rdm_core::search::ItemKind;
 
 #[derive(Parser)]
 #[command(
@@ -217,6 +218,7 @@ pub(crate) enum Command {
         active: bool,
     },
     /// Search across roadmaps, phases, and tasks.
+    #[cfg(feature = "ext-search")]
     Search {
         /// The search query (fuzzy matched against titles and body content).
         query: String,
@@ -384,6 +386,7 @@ pub(crate) enum Command {
         command: ModelCommand,
     },
     /// Backlog grooming signals (stale tasks, duplicates, tag clusters, archivable roadmaps).
+    #[cfg(feature = "ext-search")]
     Backlog {
         #[command(subcommand)]
         command: BacklogCommand,
@@ -565,6 +568,7 @@ pub(crate) enum TagCommand {
     },
 }
 
+#[cfg(feature = "ext-search")]
 #[derive(Subcommand)]
 pub(crate) enum BacklogCommand {
     /// Print a read-only backlog grooming report.
@@ -575,7 +579,7 @@ pub(crate) enum BacklogCommand {
     Report {
         /// Staleness threshold in days: a task is flagged once its `created`
         /// date is at least this many days in the past. Default: 60.
-        #[arg(long, default_value_t = rdm_core::ops::backlog::DEFAULT_STALE_THRESHOLD_DAYS as u32)]
+        #[arg(long, default_value_t = rdm_ext_search::backlog::DEFAULT_STALE_THRESHOLD_DAYS as u32)]
         older_than: u32,
         /// Restrict every section to items carrying this tag.
         #[arg(long)]
@@ -2209,6 +2213,7 @@ pub(crate) enum ConfigCommand {
 }
 
 /// Item type argument for `--type` flag.
+#[cfg(feature = "ext-search")]
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(crate) enum ItemKindArg {
     Roadmap,
@@ -2217,6 +2222,7 @@ pub(crate) enum ItemKindArg {
     Review,
 }
 
+#[cfg(feature = "ext-search")]
 impl From<ItemKindArg> for ItemKind {
     fn from(arg: ItemKindArg) -> Self {
         match arg {

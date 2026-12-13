@@ -3811,14 +3811,6 @@ mod tests {
                 is_expected(change_requests(&store, "test").unwrap_err());
                 is_expected(count_open_reviews(&store, "test").unwrap_err());
                 is_expected(
-                    crate::search::search(
-                        &store,
-                        "Review",
-                        &crate::search::SearchFilter::default(),
-                    )
-                    .unwrap_err(),
-                );
-                is_expected(
                     add_comment(
                         &mut store,
                         AddComment {

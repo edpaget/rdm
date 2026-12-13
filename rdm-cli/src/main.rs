@@ -289,6 +289,7 @@ fn run() -> Result<()> {
             &global_config,
         )?,
 
+        #[cfg(feature = "ext-search")]
         Command::Search {
             query,
             kinds,
@@ -416,6 +417,7 @@ fn run() -> Result<()> {
             commands::model::run(command, &model_config, format)?;
         }
 
+        #[cfg(feature = "ext-search")]
         Command::Backlog { command } => {
             let mut store = commands::make_store(&root)?;
             commands::backlog::run(command, &mut store, &repo_config, format)?;

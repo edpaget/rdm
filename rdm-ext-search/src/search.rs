@@ -1,7 +1,8 @@
 //! Fuzzy search across plan repo content.
 //!
-//! Provides a [`search()`] function that finds roadmaps, phases, and tasks by
-//! fuzzy-matching their titles and body content using the `nucleo-matcher` crate.
+//! Provides a [`search()`] function that finds roadmaps, phases, tasks and
+//! reviews by fuzzy-matching their titles and body content using the
+//! `nucleo-matcher` crate.
 
 use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -9,53 +10,10 @@ use serde::Serialize;
 
 use std::str::FromStr;
 
-use crate::error::Result;
-use crate::item_ref::ItemRef;
-use crate::model::{ParseError, PhaseStatus, TaskStatus};
-use crate::store::Store;
-
-/// The kind of plan item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum ItemKind {
-    /// A roadmap.
-    Roadmap,
-    /// A roadmap phase.
-    Phase,
-    /// A standalone task.
-    Task,
-    /// A document review.
-    Review,
-}
-
-impl std::fmt::Display for ItemKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ItemKind::Roadmap => write!(f, "roadmap"),
-            ItemKind::Phase => write!(f, "phase"),
-            ItemKind::Task => write!(f, "task"),
-            ItemKind::Review => write!(f, "review"),
-        }
-    }
-}
-
-impl FromStr for ItemKind {
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s {
-            "roadmap" => Ok(ItemKind::Roadmap),
-            "phase" => Ok(ItemKind::Phase),
-            "task" => Ok(ItemKind::Task),
-            "review" => Ok(ItemKind::Review),
-            other => Err(ParseError::new(
-                "item kind",
-                other,
-                "roadmap, phase, task, or review",
-            )),
-        }
-    }
-}
+use rdm_core::error::Result;
+use rdm_core::item_ref::{ItemKind, ItemRef};
+use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
+use rdm_core::store::Store;
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
 ///
@@ -71,7 +29,8 @@ impl FromStr for ItemKind {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::search::{ItemKind, parse_kinds};
+/// use rdm_core::item_ref::ItemKind;
+/// use rdm_ext_search::search::parse_kinds;
 ///
 /// assert_eq!(
 ///     parse_kinds("roadmap, phase").unwrap(),
@@ -197,8 +156,9 @@ impl ItemStatus {
     /// # Examples
     ///
     /// ```
+    /// use rdm_core::item_ref::ItemKind;
     /// use rdm_core::model::TaskStatus;
-    /// use rdm_core::search::{ItemKind, ItemStatus};
+    /// use rdm_ext_search::search::ItemStatus;
     ///
     /// assert_eq!(
     ///     ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap, ItemKind::Task]).unwrap(),
@@ -321,7 +281,7 @@ pub struct SearchResult {
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::InvalidStoredChangeRevision`] for malformed resolved change
+/// Returns [`rdm_core::error::Error::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
 /// Returns an error if the plan repo cannot be read (e.g., missing projects
@@ -337,7 +297,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
     );
     let mut buf = Vec::new();
 
-    let projects = crate::ops::project::list_projects(store)?;
+    let projects = rdm_core::ops::project::list_projects(store)?;
     let required_tags: &[String] = filter.tags.as_deref().unwrap_or(&[]);
 
     for project in &projects {
@@ -350,11 +310,11 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
         // Search roadmaps (roadmaps have no status; skip when a status filter is active)
         if filter.wants(ItemKind::Roadmap)
             && filter.status.is_none()
-            && let Ok(roadmaps) = crate::ops::roadmap::list_roadmaps(store, project, None, None)
+            && let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)
         {
             for doc in &roadmaps {
                 let rm = &doc.frontmatter;
-                if !crate::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
+                if !rdm_core::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
                     continue;
                 }
                 if let Some(result) = score_item(
@@ -380,18 +340,19 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
 
         // Search phases
         if filter.wants(ItemKind::Phase)
-            && let Ok(roadmaps) = crate::ops::roadmap::list_roadmaps(store, project, None, None)
+            && let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)
         {
             for roadmap_doc in &roadmaps {
                 let roadmap_slug = &roadmap_doc.frontmatter.roadmap;
-                if let Ok(phases) = crate::ops::phase::list_phases(store, project, roadmap_slug) {
+                if let Ok(phases) = rdm_core::ops::phase::list_phases(store, project, roadmap_slug)
+                {
                     for (stem, phase_doc) in &phases {
                         if let Some(fs) = filter.status
                             && !fs.matches_phase(phase_doc.frontmatter.status)
                         {
                             continue;
                         }
-                        if !crate::tags::matches_all_tags(
+                        if !rdm_core::tags::matches_all_tags(
                             phase_doc.frontmatter.tags.as_deref(),
                             required_tags,
                         ) {
@@ -424,7 +385,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
 
         // Search tasks
         if filter.wants(ItemKind::Task)
-            && let Ok(tasks) = crate::ops::task::list_tasks(store, project)
+            && let Ok(tasks) = rdm_core::ops::task::list_tasks(store, project)
         {
             for (slug, task_doc) in &tasks {
                 if let Some(fs) = filter.status
@@ -432,7 +393,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
                 {
                     continue;
                 }
-                if !crate::tags::matches_all_tags(
+                if !rdm_core::tags::matches_all_tags(
                     task_doc.frontmatter.tags.as_deref(),
                     required_tags,
                 ) {
@@ -465,7 +426,7 @@ pub fn search(store: &impl Store, query: &str, filter: &SearchFilter) -> Result<
         // status filters); narrow reviews with `rdm review list
         // --state/--verdict` instead.
         if filter.wants(ItemKind::Review) && filter.status.is_none() && required_tags.is_empty() {
-            let reviews = crate::ops::reviews::list_reviews(store, project)?;
+            let reviews = rdm_core::ops::reviews::list_reviews(store, project)?;
             for (id, review_doc) in &reviews {
                 let title = format!("review of {}", review_doc.frontmatter.target.label());
                 let text: String = std::iter::once(review_doc.body.as_str())
@@ -542,7 +503,7 @@ fn score_item(
     let snippet = if title_score >= body_score {
         title.to_string()
     } else {
-        crate::display::truncate_snippet(body, 80)
+        rdm_core::display::truncate_snippet(body, 80)
     };
 
     Some(SearchResult {
@@ -570,25 +531,8 @@ impl SearchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{PhaseStatus, Priority, TaskStatus};
-    use crate::store::MemoryStore;
-
-    #[test]
-    fn item_kind_from_str_round_trips_and_rejects_unknown() {
-        for kind in [
-            ItemKind::Roadmap,
-            ItemKind::Phase,
-            ItemKind::Task,
-            ItemKind::Review,
-        ] {
-            assert_eq!(kind.to_string().parse::<ItemKind>().unwrap(), kind);
-        }
-        let err = "bogus".parse::<ItemKind>().unwrap_err();
-        assert_eq!(
-            err.to_string(),
-            "invalid item kind: 'bogus' (expected roadmap, phase, task, or review)"
-        );
-    }
+    use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
+    use rdm_core::store::MemoryStore;
 
     #[test]
     fn item_status_from_str_resolves_kind() {
@@ -617,15 +561,15 @@ mod tests {
     /// Sets up a store with sample data for testing.
     fn setup_test_store() -> MemoryStore {
         let mut store = MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::init::init(&mut store).unwrap();
 
         // Create a project
-        crate::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
+        rdm_core::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
 
         // Create a roadmap with body
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "acme",
                 slug: "widget-launch",
                 title: "Widget Launch",
@@ -636,9 +580,9 @@ mod tests {
         .unwrap();
 
         // Create phases
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "widget-launch",
                 slug: "design",
@@ -649,9 +593,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "acme",
                 roadmap: "widget-launch",
                 slug: "implementation",
@@ -664,26 +608,26 @@ mod tests {
         .unwrap();
 
         // Mark phase 1 as done
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "widget-launch",
             "phase-1-design",
             Some(PhaseStatus::Done),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
         // Create tasks
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix Login Bug",
@@ -693,9 +637,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "add-search",
                 title: "Add Search Feature",
@@ -707,19 +651,19 @@ mod tests {
         .unwrap();
 
         // Mark one task as done
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "fix-login-bug",
             Some(TaskStatus::Done),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
@@ -816,19 +760,19 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move the implementation phase to needs-review.
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "widget-launch",
             "phase-2-implementation",
             Some(PhaseStatus::NeedsReview),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
@@ -850,19 +794,19 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move the add-search task to reviewed.
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "add-search",
             Some(TaskStatus::Reviewed),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
@@ -882,34 +826,34 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move a phase and a task both to needs-review.
-        crate::ops::phase::update_phase(
+        rdm_core::ops::phase::update_phase(
             &mut store,
             "acme",
             "widget-launch",
             "phase-2-implementation",
             Some(PhaseStatus::NeedsReview),
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        crate::ops::task::update_task(
+        rdm_core::ops::task::update_task(
             &mut store,
             "acme",
             "add-search",
             Some(TaskStatus::NeedsReview),
             None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
             None,
             None,
             None,
             None,
-            crate::ops::TitleUpdate::Keep,
+            rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
 
@@ -957,10 +901,10 @@ mod tests {
         let mut store = setup_test_store();
 
         // Create a second project
-        crate::ops::project::create_project(&mut store, "other", "Other Project").unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::project::create_project(&mut store, "other", "Other Project").unwrap();
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "other",
                 slug: "other-task",
                 title: "Other Task",
@@ -1017,13 +961,13 @@ mod tests {
     #[test]
     fn relevance_cutoff_drops_low_scoring_results() {
         let mut store = MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
-        crate::ops::project::create_project(&mut store, "p", "P").unwrap();
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
 
         // One task with a title that exactly matches the query
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "p",
                 slug: "exact-match",
                 title: "authentication",
@@ -1033,9 +977,9 @@ mod tests {
         )
         .unwrap();
         // Another task whose body vaguely matches (low score)
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "p",
                 slug: "vague-match",
                 title: "Unrelated Topic",
@@ -1157,12 +1101,12 @@ mod tests {
     /// - task `untagged-task` (no tags)
     fn setup_tag_store() -> MemoryStore {
         let mut store = MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
-        crate::ops::project::create_project(&mut store, "p", "P").unwrap();
+        rdm_core::ops::init::init(&mut store).unwrap();
+        rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
 
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "p",
                 slug: "rust-cleanup",
                 title: "Rust Cleanup",
@@ -1172,9 +1116,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "p",
                 roadmap: "rust-cleanup",
                 slug: "fmt",
@@ -1186,9 +1130,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "p",
                 roadmap: "rust-cleanup",
                 slug: "clippy",
@@ -1201,9 +1145,9 @@ mod tests {
         )
         .unwrap();
 
-        crate::ops::roadmap::create_roadmap(
+        rdm_core::ops::roadmap::create_roadmap(
             &mut store,
-            crate::ops::roadmap::CreateRoadmap {
+            rdm_core::ops::roadmap::CreateRoadmap {
                 project: "p",
                 slug: "untagged-roadmap",
                 title: "Untagged Roadmap",
@@ -1211,9 +1155,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        rdm_core::ops::phase::create_phase(
             &mut store,
-            crate::ops::phase::CreatePhase {
+            rdm_core::ops::phase::CreatePhase {
                 project: "p",
                 roadmap: "untagged-roadmap",
                 slug: "phase",
@@ -1224,9 +1168,9 @@ mod tests {
         )
         .unwrap();
 
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "p",
                 slug: "bug-fix",
                 title: "Bug Fix Task",
@@ -1236,9 +1180,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "p",
                 slug: "untagged-task",
                 title: "Untagged Task",
@@ -1425,12 +1369,12 @@ mod tests {
     /// Adds a review of `fix-login-bug` with a distinctive summary and one
     /// distinctive comment body, returning its id.
     fn add_review(store: &mut MemoryStore) -> String {
-        let doc = crate::ops::reviews::create_review(
+        let doc = rdm_core::ops::reviews::create_review(
             store,
-            crate::ops::reviews::CreateReview {
+            rdm_core::ops::reviews::CreateReview {
                 project: "acme",
                 author: "ed",
-                target: crate::model::ReviewTarget::Item(ItemRef::Task {
+                target: rdm_core::model::ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login-bug".to_string(),
                 }),
                 body: Some("Summary mentions zanzibar explicitly."),
@@ -1441,9 +1385,9 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        crate::ops::reviews::add_comment(
+        rdm_core::ops::reviews::add_comment(
             store,
-            crate::ops::reviews::AddComment {
+            rdm_core::ops::reviews::AddComment {
                 project: "acme",
                 review_id: &id,
                 body: "Comment mentions quokka explicitly.",
@@ -1460,15 +1404,15 @@ mod tests {
     /// directly (its target needs a source repo the ops layer never sees).
     fn add_change_review(store: &mut MemoryStore) -> String {
         let id = "2026-07-01-1200-cccc".to_string();
-        let doc = crate::document::Document {
-            frontmatter: crate::model::Review {
+        let doc = rdm_core::document::Document {
+            frontmatter: rdm_core::model::Review {
                 id: id.clone(),
                 author: "ed".to_string(),
-                target: crate::model::ReviewTarget::Change {
+                target: rdm_core::model::ReviewTarget::Change {
                     head: "a".repeat(40),
                     base: Some("b".repeat(40)),
                 },
-                state: crate::model::ReviewState::Draft,
+                state: rdm_core::model::ReviewState::Draft,
                 verdict: None,
                 created: chrono::Utc::now(),
                 submitted: None,
@@ -1476,13 +1420,13 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
-                comments: vec![crate::model::ReviewComment {
+                comments: vec![rdm_core::model::ReviewComment {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
                     id: 1,
                     doc: None,
-                    status: crate::model::ReviewCommentStatus::Open,
+                    status: rdm_core::model::ReviewCommentStatus::Open,
                     applied_commit: None,
                     applied_commit_repo: None,
                     anchor: None,
@@ -1491,9 +1435,9 @@ mod tests {
                 }],
             },
             body: "Summary mentions aardvark explicitly.".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
-        crate::io::write_review(store, "acme", &id, &doc).unwrap();
+        rdm_core::io::write_review(store, "acme", &id, &doc).unwrap();
         id
     }
 
@@ -1518,6 +1462,36 @@ mod tests {
             results[0].title.starts_with("review of change/"),
             "unexpected title: {}",
             results[0].title
+        );
+    }
+
+    /// A stored change review with a malformed head fails the search, as it
+    /// fails every other review consumer, rather than being skipped.
+    #[test]
+    fn a_malformed_change_identity_fails_the_search() {
+        let mut store = setup_test_store();
+        let id = add_change_review(&mut store);
+        let mut doc =
+            rdm_core::io::load_review(&store, "acme", &id).expect("the valid change review loads");
+        doc.frontmatter.id = "bad".to_string();
+        doc.frontmatter.target = rdm_core::model::ReviewTarget::Change {
+            head: "abc123".to_string(),
+            base: Some("b".repeat(40)),
+        };
+        store
+            .write(
+                &rdm_core::paths::review_path("acme", "bad"),
+                doc.render().unwrap(),
+            )
+            .unwrap();
+        let err = search(&store, "Review", &SearchFilter::default()).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                rdm_core::error::Error::InvalidStoredChangeRevision { field, ref value }
+                    if field == "head" && value == "abc123"
+            ),
+            "{err:?}"
         );
     }
 
@@ -1613,9 +1587,9 @@ mod tests {
     fn multi_kind_filter_drops_reviews_before_any_limit() {
         let mut store = setup_test_store();
         add_review(&mut store);
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "acme",
                 slug: "quokka-habitat",
                 title: "Quokka habitat",

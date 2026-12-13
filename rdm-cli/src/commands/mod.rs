@@ -9,6 +9,7 @@ use crate::{AppStore, OutputFormat};
 #[cfg(feature = "ext-agent-config")]
 pub mod agent_config;
 pub mod backlinks;
+#[cfg(feature = "ext-search")]
 pub mod backlog;
 pub mod config;
 #[cfg(feature = "ext-runs")]
@@ -33,6 +34,7 @@ pub mod promote;
 pub mod roadmap;
 #[cfg(feature = "ext-runs")]
 pub mod run;
+#[cfg(feature = "ext-search")]
 pub mod search;
 pub mod session;
 pub mod tag;

@@ -4,9 +4,6 @@
 //! All functions take `&impl Store` or `&mut impl Store` and are
 //! usable with any [`Store`](crate::store::Store) implementation.
 
-/// Read-only backlog grooming report: stale tasks, duplicate clusters, tag
-/// clusters, archivable roadmaps.
-pub mod backlog;
 /// The write-time `reviewed` transition gate: approved plan, approving change
 /// review, clean worktree.
 pub mod gate;

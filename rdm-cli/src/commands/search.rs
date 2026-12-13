@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rdm_core::display;
-use rdm_core::json;
-use rdm_core::search::{self, ItemKind, ItemStatus, SearchFilter};
+use rdm_core::item_ref::ItemKind;
+use rdm_ext_search::search::{self, ItemStatus, SearchFilter};
+use rdm_ext_search::{display, json};
 
 use crate::commands;
 use crate::table;

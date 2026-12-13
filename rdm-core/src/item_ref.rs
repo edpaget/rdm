@@ -7,14 +7,17 @@
 //! it, and turns it back into a `DocRef` with [`ItemRef::doc_ref`]. A review
 //! target is an `ItemRef` or a code change
 //! ([`ReviewTarget`](crate::model::ReviewTarget)).
+//!
+//! [`ItemKind`] names the kind of plan item a JSON view or a search hit is.
 
 use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::builtin_kinds::{PHASE, PLAN, ROADMAP, TASK, builtin};
 use crate::kind::DocRef;
-use crate::model::ReviewTargetKind;
+use crate::model::{ParseError, ReviewTargetKind};
 
 /// A reference to a roadmap, phase, task or implementation plan.
 ///
@@ -167,9 +170,70 @@ impl fmt::Display for ItemRef {
     }
 }
 
+/// The kind of plan item: the `kind` a roadmap, phase or task JSON view
+/// carries, and the kinds a search can be restricted to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ItemKind {
+    /// A roadmap.
+    Roadmap,
+    /// A roadmap phase.
+    Phase,
+    /// A standalone task.
+    Task,
+    /// A document review.
+    Review,
+}
+
+impl fmt::Display for ItemKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ItemKind::Roadmap => write!(f, "roadmap"),
+            ItemKind::Phase => write!(f, "phase"),
+            ItemKind::Task => write!(f, "task"),
+            ItemKind::Review => write!(f, "review"),
+        }
+    }
+}
+
+impl FromStr for ItemKind {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "roadmap" => Ok(ItemKind::Roadmap),
+            "phase" => Ok(ItemKind::Phase),
+            "task" => Ok(ItemKind::Task),
+            "review" => Ok(ItemKind::Review),
+            other => Err(ParseError::new(
+                "item kind",
+                other,
+                "roadmap, phase, task, or review",
+            )),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_kind_from_str_round_trips_and_rejects_unknown() {
+        for kind in [
+            ItemKind::Roadmap,
+            ItemKind::Phase,
+            ItemKind::Task,
+            ItemKind::Review,
+        ] {
+            assert_eq!(kind.to_string().parse::<ItemKind>().unwrap(), kind);
+        }
+        let err = "bogus".parse::<ItemKind>().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid item kind: 'bogus' (expected roadmap, phase, task, or review)"
+        );
+    }
 
     fn every_variant() -> [ItemRef; 4] {
         [

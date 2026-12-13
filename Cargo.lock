@@ -2248,7 +2248,6 @@ name = "rdm-core"
 version = "0.25.0"
 dependencies = [
  "chrono",
- "nucleo-matcher",
  "rdm-kernel",
  "semver",
  "serde",
@@ -2369,6 +2368,8 @@ dependencies = [
 name = "rdm-ext-search"
 version = "0.25.0"
 dependencies = [
+ "chrono",
+ "nucleo-matcher",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
@@ -2449,6 +2450,7 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "rdm-core",
+ "rdm-ext-search",
  "rdm-git",
  "rdm-store-fs",
  "rdm-store-git",

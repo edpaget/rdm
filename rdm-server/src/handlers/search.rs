@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
-use rdm_core::search::{ItemKind, ItemStatus, SearchFilter, parse_kinds, search};
+use rdm_core::item_ref::ItemKind;
+use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{error_response, problem_detail_into_response};

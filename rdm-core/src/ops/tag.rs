@@ -13,8 +13,8 @@
 //!   kind's primary layout, never the archive.
 //! - **Every task status is counted**, including terminal (`done`,
 //!   `wont-fix`) and `blocked` ones. This is an inventory of tags in use, not
-//!   an active-work view — a deliberate divergence from
-//!   [`ops::backlog`](crate::ops::backlog), which filters to active tasks.
+//!   an active-work view — a deliberate divergence from the backlog report
+//!   in `rdm-ext-search`, which filters to active tasks.
 //! - **Every tag is counted alike.** A tag a workflow treats as reserved by
 //!   convention (`depends-unlanded`, say) is a real tag in use and is not
 //!   special-cased or filtered.
