@@ -152,7 +152,8 @@ pub struct BacklogReport {
 ///   body overlap — see [`DUPLICATE_SCORE_RATIO`]'s doc comment) are grouped
 ///   by transitive union. This is `O(n^2)` in the number of active tasks
 ///   (one search per candidate) — acceptable for a phase-1 backlog sensor,
-///   but a scaling caveat for large backlogs.
+///   but a scaling caveat for large backlogs. `kinds` is the registry this
+///   scan searches over; only its task kind is searched.
 /// - **Tag clusters**: active tasks grouped by each individual tag they
 ///   carry (a task with two tags contributes to two clusters). Groups of one
 ///   are not reported.
@@ -168,9 +169,6 @@ pub struct BacklogReport {
 /// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
 /// exist. Propagates I/O and frontmatter errors from the underlying
 /// task/roadmap/phase reads.
-///
-/// `kinds` is the registry the duplicate scan searches over; only its task
-/// kind is searched.
 pub fn report(
     store: &impl Store,
     kinds: &KindRegistry,
