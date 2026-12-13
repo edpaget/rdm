@@ -97,23 +97,62 @@ impl GlobalConfigFile {
     }
 }
 
-/// Reads and parses the global config file, reporting what it found.
+/// What reading the global config file's text ([`read_global_config_text`])
+/// found.
+#[derive(Debug)]
+pub enum GlobalConfigText {
+    /// No global config path can be determined, or nothing is at it.
+    Missing,
+    /// The file exists but could not be read.
+    Unreadable {
+        /// The file's path.
+        path: PathBuf,
+        /// Why it could not be read.
+        error: std::io::Error,
+    },
+    /// The file's path and text, not yet parsed.
+    Read {
+        /// The file's path.
+        path: PathBuf,
+        /// The file's text.
+        text: String,
+    },
+}
+
+/// Reads the global config file ([`global_config_path`]) as text, without
+/// parsing it.
 ///
-/// The single reader of the global config: [`load_global_config`] and every
-/// interface's loaders (lenient or strict) decide from its answer, so they
-/// all read the same file the same way.
-pub fn read_global_config() -> GlobalConfigFile {
+/// [`read_global_config`] parses what this reads, so a caller that reads a
+/// section core does not interpret (the `[models]` table, which core keeps
+/// opaque) reads the same file the same way.
+pub fn read_global_config_text() -> GlobalConfigText {
     let Some(path) = global_config_path() else {
-        return GlobalConfigFile::Missing;
+        return GlobalConfigText::Missing;
     };
     // `exists()` is false for any unreachable path (e.g. a parent that is
     // not a directory), which, like `NotFound`, means "no global config".
     if !path.exists() {
-        return GlobalConfigFile::Missing;
+        return GlobalConfigText::Missing;
     }
-    let contents = match std::fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(error) => return GlobalConfigFile::Unreadable { path, error },
+    match std::fs::read_to_string(&path) {
+        Ok(text) => GlobalConfigText::Read { path, text },
+        Err(error) => GlobalConfigText::Unreadable { path, error },
+    }
+}
+
+/// Reads and parses the global config file, reporting what it found.
+///
+/// The single reader of the global config: [`load_global_config`] and every
+/// interface's loaders (lenient or strict) decide from its answer, and it
+/// reads the file through [`read_global_config_text`], so they all read the
+/// same file the same way.
+pub fn read_global_config() -> GlobalConfigFile {
+    let (path, contents) = match read_global_config_text() {
+        GlobalConfigText::Missing => return GlobalConfigFile::Missing,
+        GlobalConfigText::Unreadable { path, error } => {
+            return GlobalConfigFile::Unreadable { path, error };
+        }
+        GlobalConfigText::Read { path, text } => (path, text),
     };
     match GlobalConfig::from_toml(&contents) {
         Ok(config) => GlobalConfigFile::Loaded(Box::new(config)),

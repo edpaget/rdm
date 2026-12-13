@@ -24,6 +24,7 @@ pub mod init;
 pub mod link;
 pub mod list;
 pub mod migrate;
+#[cfg(feature = "ext-models")]
 pub mod model;
 pub mod next;
 pub mod op;

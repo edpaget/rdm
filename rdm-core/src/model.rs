@@ -349,9 +349,10 @@ impl FromStr for Difficulty {
 }
 
 impl Difficulty {
-    /// Maps this difficulty to the model tier that should run the phase.
+    /// Maps this difficulty to the model tier that should run the phase: the
+    /// phase estimate's default tier.
     ///
-    /// This is the single source of truth for the difficulty→tier policy:
+    /// This is the single source of truth for the difficulty→tier default:
     /// `Trivial`/`Easy` → [`ModelTier::Small`], `Moderate` →
     /// [`ModelTier::Medium`], `Hard` → [`ModelTier::Large`]. It backs the
     /// auto-derive in
@@ -370,9 +371,9 @@ impl Difficulty {
 /// Model tier that should run a roadmap phase.
 ///
 /// Variants are ordered from smallest to largest:
-/// `Small < Medium < Large < Frontier`. Each tier resolves, per host, to a
-/// model id plus a reasoning [`Effort`] through
-/// [`ModelPolicy`](crate::model_policy::ModelPolicy). `Frontier` is never
+/// `Small < Medium < Large < Frontier`. It is the field vocabulary of a
+/// phase's `model`; the models extension's policy resolves each tier, per
+/// host, to a model id plus a reasoning [`Effort`]. `Frontier` is never
 /// produced by a built-in default or by [`Difficulty::model_tier`]; it is
 /// reached only when an operator writes it explicitly (a `--tier` hint, a
 /// phase `model`, `[models.steps]`, or `review_floor`).
@@ -421,9 +422,9 @@ impl FromStr for ModelTier {
 /// Reasoning effort a model runs at.
 ///
 /// The union of the effort levels both supported hosts' CLIs accept
-/// (`claude --effort`, `codex -c model_reasoning_effort`). Not every host
-/// accepts every level — see
-/// [`Host::valid_efforts`](crate::model_policy::Host::valid_efforts).
+/// (`claude --effort`, `codex -c model_reasoning_effort`), and the field
+/// vocabulary of a run round's `effort`. Not every host accepts every level;
+/// which host accepts which is the models extension's policy.
 /// Variants are ordered from least to most effort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

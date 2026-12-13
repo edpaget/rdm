@@ -1,0 +1,302 @@
+//! [`ModelsExtension`]: the model policy as host operations.
+
+use std::collections::BTreeMap;
+
+use rdm_core::config::{Config, GlobalConfig};
+use rdm_core::model::{ModelTier, ParseError};
+use rdm_core::root::GlobalConfigText;
+use rdm_core::store::Store;
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{boolean, integer, object, object_with, string};
+use rdm_host::{
+    AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::config::{ModelsConfig, effective};
+use crate::policy::{
+    DispatchStep, Escalation, Host, PresetRequest, ResolveRequest, available_presets, resolve_view,
+    select_policy, show_view,
+};
+
+/// The built-in `models` extension.
+#[derive(Debug, Default)]
+pub struct ModelsExtension;
+
+impl ModelsExtension {
+    /// The extension's name.
+    pub const NAME: &'static str = "models";
+
+    /// The extension.
+    #[must_use]
+    pub fn new() -> ModelsExtension {
+        ModelsExtension
+    }
+}
+
+const KIT: Kit = Kit::new(ModelsExtension::NAME);
+
+const TIERS: &[&str] = &["small", "medium", "large", "frontier"];
+
+const HOSTS: &[&str] = &["claude", "codex"];
+
+/// Hints for an operation that takes `positional` positionally and has no
+/// `project` input to default from `RDM_PROJECT`.
+fn positional(positional: &[&str]) -> AdapterHints {
+    AdapterHints {
+        positional: positional.iter().map(ToString::to_string).collect(),
+        env: BTreeMap::new(),
+        body: None,
+    }
+}
+
+/// The keys `model resolve --format json` always carries.
+fn resolved_model_schema() -> Value {
+    object_with(&[
+        "step", "host", "preset", "tier", "model", "effort", "provider",
+    ])
+}
+
+/// The keys `model show --format json` always carries.
+fn model_policy_schema() -> Value {
+    object_with(&[
+        "host",
+        "preset",
+        "presets",
+        "small",
+        "medium",
+        "large",
+        "frontier",
+        "review_floor",
+        "plan_floor",
+        "escalation_cap",
+        "profiles",
+        "steps",
+    ])
+}
+
+/// The preset-selection inputs `model resolve` and `model show` share.
+fn preset_properties(properties: &mut Value) {
+    properties["preset"] = string();
+    properties["no_preset"] = boolean();
+}
+
+fn operations() -> Vec<OperationSpec> {
+    let mut resolve_properties = json!({
+        "step": string(),
+        "tier": { "enum": TIERS },
+        "item_tier": { "enum": TIERS },
+        "host": { "enum": HOSTS },
+        "prior_escalations": integer(0),
+        "blocking_finding": boolean(),
+        "verify_failed": boolean()
+    });
+    preset_properties(&mut resolve_properties);
+    let mut show_properties = json!({ "host": { "enum": HOSTS } });
+    preset_properties(&mut show_properties);
+    vec![
+        OperationSpec {
+            name: "model.resolve".to_string(),
+            summary: "Resolve a dispatch step to a model and effort".to_string(),
+            input: object(&["step"], resolve_properties),
+            output: resolved_model_schema(),
+            mutates: false,
+            hints: positional(&["step"]),
+            renders: Vec::new(),
+        },
+        OperationSpec {
+            name: "model.show".to_string(),
+            summary: "Show the resolved model policy for a host".to_string(),
+            input: object(&[], show_properties),
+            output: model_policy_schema(),
+            mutates: false,
+            hints: positional(&[]),
+            renders: Vec::new(),
+        },
+        OperationSpec {
+            name: "model.step".to_string(),
+            summary: "Check a dispatch step name and return its canonical form".to_string(),
+            input: object(&["step"], json!({ "step": string() })),
+            output: object_with(&["step"]),
+            mutates: false,
+            hints: positional(&["step"]),
+            renders: Vec::new(),
+        },
+    ]
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelResolveInput {
+    step: String,
+    tier: Option<String>,
+    item_tier: Option<String>,
+    host: Option<String>,
+    preset: Option<String>,
+    #[serde(default)]
+    no_preset: bool,
+    #[serde(default)]
+    prior_escalations: u32,
+    #[serde(default)]
+    blocking_finding: bool,
+    #[serde(default)]
+    verify_failed: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelShowInput {
+    host: Option<String>,
+    preset: Option<String>,
+    #[serde(default)]
+    no_preset: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelStepInput {
+    step: String,
+}
+
+/// The process environment, as the preset selection reads it.
+fn env(key: &str) -> Option<String> {
+    std::env::var(key).ok()
+}
+
+/// The `[models]` table the `model.*` operations run on, read strictly as
+/// `rdm model` reads it: the repo `rdm.toml` (through the host's store),
+/// else the global config, else the default.
+///
+/// A missing file counts as no table. A file that does not parse or
+/// validate — any key, `[models]` included — is an error: the repo file's
+/// is core's error, the global file's an `internal` error naming the file.
+fn strict_models(store: &impl Store) -> Result<ModelsConfig, ExtensionError> {
+    let path = rdm_core::paths::config_path();
+    let repo = if store.exists(&path) {
+        let text = store.read(&path).map_err(|e| KIT.core(e.into()))?;
+        Config::from_toml(&text).map_err(|e| KIT.core(e))?;
+        ModelsConfig::from_document(&text).map_err(|e| KIT.core(e))?
+    } else {
+        None
+    };
+    let global = match rdm_core::root::read_global_config_text() {
+        GlobalConfigText::Missing => None,
+        GlobalConfigText::Unreadable { path, error } => {
+            return Err(KIT.internal(
+                "global-config-unreadable",
+                format!("failed to read {}: {error}", path.display()),
+            ));
+        }
+        GlobalConfigText::Read { path, text } => {
+            let invalid = |e: rdm_core::error::Error| {
+                KIT.internal(
+                    "global-config-invalid",
+                    format!("invalid config at {}: {e}", path.display()),
+                )
+            };
+            GlobalConfig::from_toml(&text).map_err(invalid)?;
+            ModelsConfig::from_document(&text).map_err(invalid)?
+        }
+    };
+    Ok(effective(repo, global))
+}
+
+/// The preset request the `preset`/`no_preset` inputs make, refusing both
+/// at once as the command's flags conflict.
+fn preset_request(
+    preset: Option<&str>,
+    no_preset: bool,
+) -> Result<PresetRequest<'_>, ExtensionError> {
+    match (preset, no_preset) {
+        (Some(_), true) => Err(KIT.invalid_input("`preset` and `no_preset` conflict")),
+        (_, true) => Ok(PresetRequest::NoPreset),
+        (Some(name), false) => Ok(PresetRequest::Named(name)),
+        (None, false) => Ok(PresetRequest::Unspecified),
+    }
+}
+
+/// Parses a dispatch step, refusing an unknown one as invalid input with
+/// the step vocabulary's own message.
+fn parse_step(step: &str) -> Result<DispatchStep, ExtensionError> {
+    step.parse()
+        .map_err(|e: ParseError| KIT.invalid_input(e.to_string()))
+}
+
+impl Extension for ModelsExtension {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        raw: Value,
+        host: &mut dyn HostApi,
+    ) -> Result<Value, ExtensionError> {
+        let store = HostStore::new(host);
+        match op {
+            "model.resolve" => {
+                let ModelResolveInput {
+                    step,
+                    tier,
+                    item_tier,
+                    host,
+                    preset,
+                    no_preset,
+                    prior_escalations,
+                    blocking_finding,
+                    verify_failed,
+                } = KIT.input(raw)?;
+                let request = preset_request(preset.as_deref(), no_preset)?;
+                let models = strict_models(&store)?;
+                let (policy, selected) = select_policy(request, &models, env)
+                    .map_err(|e| e.into_extension_error(KIT))?;
+                let step = parse_step(&step)?;
+                let hint = KIT.parse::<ModelTier>(tier)?;
+                let item_tier = KIT.parse::<ModelTier>(item_tier)?;
+                let host = KIT.parse::<Host>(host)?.unwrap_or_default();
+                let view = resolve_view(
+                    &policy,
+                    selected.as_ref(),
+                    &ResolveRequest {
+                        step,
+                        hint,
+                        host,
+                        escalation: Escalation {
+                            prior: prior_escalations,
+                            blocking_finding,
+                            verify_failed,
+                        },
+                        item_tier,
+                    },
+                )
+                .map_err(|e| e.into_extension_error(KIT))?;
+                KIT.output(view)
+            }
+            "model.show" => {
+                let ModelShowInput {
+                    host,
+                    preset,
+                    no_preset,
+                } = KIT.input(raw)?;
+                let request = preset_request(preset.as_deref(), no_preset)?;
+                let models = strict_models(&store)?;
+                let (policy, selected) = select_policy(request, &models, env)
+                    .map_err(|e| e.into_extension_error(KIT))?;
+                let host = KIT.parse::<Host>(host)?.unwrap_or_default();
+                KIT.output(show_view(
+                    &policy,
+                    selected.as_ref(),
+                    available_presets(&models),
+                    host,
+                ))
+            }
+            "model.step" => {
+                let ModelStepInput { step } = KIT.input(raw)?;
+                KIT.output(json!({ "step": parse_step(&step)?.to_string() }))
+            }
+            other => Err(KIT.unknown_operation(other)),
+        }
+    }
+}

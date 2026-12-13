@@ -2,30 +2,30 @@
 //!
 //! This is the single source of truth for turning a dispatch step (plus an
 //! optional caller tier hint) into a concrete
-//! [`Profile`](crate::model_policy::Profile) — a model id and a reasoning
-//! [`Effort`](crate::model::Effort) — for a given
-//! [`Host`](crate::model_policy::Host), applying the `[models]` policy from
-//! [`crate::config`] with the built-in
-//! [`default_profile`](crate::model_policy::default_profile) table layered
+//! [`Profile`](crate::policy::Profile) — a model id and a reasoning
+//! [`Effort`](rdm_core::model::Effort) — for a given
+//! [`Host`](crate::policy::Host), applying the `[models]` policy
+//! ([`crate::config::ModelsConfig`]) with the built-in
+//! [`default_profile`](crate::policy::default_profile) table layered
 //! underneath. CLI and skill consumers should call
-//! [`ModelPolicy::resolve`](crate::model_policy::ModelPolicy::resolve) rather
+//! [`ModelPolicy::resolve`](crate::policy::ModelPolicy::resolve) rather
 //! than re-implementing this table.
 //!
 //! Resolution runs in two stages:
-//! [`ModelPolicy::resolve_tier`](crate::model_policy::ModelPolicy::resolve_tier)
-//! picks a [`ModelTier`](crate::model::ModelTier) (caller hint →
+//! [`ModelPolicy::resolve_tier`](crate::policy::ModelPolicy::resolve_tier)
+//! picks a [`ModelTier`](rdm_core::model::ModelTier) (caller hint →
 //! `[models.steps]` → step default, then a per-step floor), and
-//! [`ModelPolicy::profile`](crate::model_policy::ModelPolicy::profile) maps
+//! [`ModelPolicy::profile`](crate::policy::ModelPolicy::profile) maps
 //! that tier to the host's configured-or-default profile. No built-in default
-//! ever resolves to [`ModelTier::Frontier`](crate::model::ModelTier::Frontier).
+//! ever resolves to [`ModelTier::Frontier`](rdm_core::model::ModelTier::Frontier).
 //!
-//! [`ModelPolicy::resolve_request`](crate::model_policy::ModelPolicy::resolve_request)
+//! [`ModelPolicy::resolve_request`](crate::policy::ModelPolicy::resolve_request)
 //! is the one entry point for a full request
-//! ([`ResolveRequest`](crate::model_policy::ResolveRequest)); its result
-//! carries the profile's [`provider`](crate::model_policy::ModelPolicy::provider)
+//! ([`ResolveRequest`](crate::policy::ResolveRequest)); its result
+//! carries the profile's [`provider`](crate::policy::ModelPolicy::provider)
 //! label (`[models.providers]`). Two steps, [`DispatchStep::PlanRevise`] and
 //! [`DispatchStep::ImplementRework`], **escalate**: the request's escalation
-//! count (see [`Escalation`](crate::model_policy::Escalation)) climbs their
+//! count (see [`Escalation`](crate::policy::Escalation)) climbs their
 //! base step's profile — effort first, then tier once effort reaches the
 //! `[models.escalation] cap`. The refuter ([`DispatchStep::ReviewVerify`])
 //! takes an **item tier** that clamps its tier up to at least the
@@ -34,15 +34,15 @@
 //! for it (`[models.cross_find]` or a preset role override).
 //!
 //! A policy may also be built for a named **preset**
-//! ([`ModelPolicy::for_preset`](crate::model_policy::ModelPolicy::for_preset)):
+//! ([`ModelPolicy::for_preset`](crate::policy::ModelPolicy::for_preset)):
 //! a sparse overlay that changes what a tier or a role *runs on*, never which
 //! tier is picked. Each field (model, effort) of the profile a step resolves
 //! to is layered independently: the preset's role (step) override, else the
 //! preset's override for the resolved tier, else the configured-or-default
 //! profile. Presets come from config (`[models.presets.<name>]`) or are built
-//! in ([`BUILTIN_PRESETS`](crate::model_policy::BUILTIN_PRESETS)); a
+//! in ([`BUILTIN_PRESETS`](crate::policy::BUILTIN_PRESETS)); a
 //! configured preset replaces a built-in one of the same name.
-//! [`select_preset`](crate::model_policy::select_preset) picks the preset for
+//! [`select_preset`](crate::policy::select_preset) picks the preset for
 //! one run: the `--preset` / `--no-preset` flag, else `RDM_MODEL_PRESET`, else
 //! the `[models] preset` key, else none.
 
@@ -52,11 +52,13 @@ use std::str::FromStr;
 
 use serde::Serialize;
 
+use rdm_core::model::{Effort, ModelTier, ParseError};
+
 use crate::config::{
-    Config, PresetConfig, PresetHostConfig, ProfileConfig, StepProfilesConfig, StepTiersConfig,
+    ModelsConfig, PresetConfig, PresetHostConfig, ProfileConfig, StepProfilesConfig,
+    StepTiersConfig,
 };
 use crate::error::Error;
-use crate::model::{Effort, ModelTier, ParseError};
 
 /// Built-in minimum tier review steps may run on when `[models]` does not
 /// override it.
@@ -341,7 +343,7 @@ impl FromStr for DispatchStep {
 /// The Claude model id the built-in presets put roles on.
 const FABLE_MODEL: &str = "fable";
 
-/// The names of the presets built into core, sorted.
+/// The names of the built-in presets, sorted.
 ///
 /// - `fable`: on the `claude` host, `plan`, `implement`, `review-find`,
 ///   `review-verify` and `review-consolidate` run on Fable at the effort of
@@ -356,7 +358,7 @@ const FABLE_MODEL: &str = "fable";
 /// override, so neither preset turns the cross-provider finder on.
 pub const BUILTIN_PRESETS: [&str; 2] = ["fable", "fable-build"];
 
-/// Returns the built-in preset named `name`, or `None` if core ships no
+/// Returns the built-in preset named `name`, or `None` if rdm ships no
 /// preset of that name (see [`BUILTIN_PRESETS`]).
 ///
 /// This ignores config: a configured `[models.presets.<name>]` table of the
@@ -397,15 +399,13 @@ pub fn builtin_preset(name: &str) -> Option<PresetConfig> {
     })
 }
 
-/// Returns every preset name available under `config`: the built-in presets
-/// ([`BUILTIN_PRESETS`]) and the configured `[models.presets.<name>]` tables,
-/// sorted and deduplicated.
+/// Returns every preset name available under the `[models]` table
+/// `models`: the built-in presets ([`BUILTIN_PRESETS`]) and the configured
+/// `[models.presets.<name>]` tables, sorted and deduplicated.
 #[must_use]
-pub fn available_presets(config: &Config) -> Vec<String> {
+pub fn available_presets(models: &ModelsConfig) -> Vec<String> {
     let mut names: Vec<String> = BUILTIN_PRESETS.iter().map(ToString::to_string).collect();
-    if let Some(models) = config.models.as_ref() {
-        names.extend(models.presets.keys().cloned());
-    }
+    names.extend(models.presets.keys().cloned());
     names.sort();
     names.dedup();
     names
@@ -491,23 +491,24 @@ pub struct SelectedPreset {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::config::Config;
-/// use rdm_core::model_policy::{PresetRequest, PresetSource, select_preset};
+/// use rdm_ext_models::config::ModelsConfig;
+/// use rdm_ext_models::policy::{PresetRequest, PresetSource, select_preset};
 ///
 /// let env = |k: &str| (k == "RDM_MODEL_PRESET").then(|| "fable".to_string());
-/// let flag = select_preset(PresetRequest::Named("fable-build"), &Config::default(), env)
+/// let models = ModelsConfig::default();
+/// let flag = select_preset(PresetRequest::Named("fable-build"), &models, env)
 ///     .unwrap()
 ///     .unwrap();
 /// assert_eq!((flag.name.as_str(), flag.source), ("fable-build", PresetSource::Flag));
 ///
-/// let from_env = select_preset(PresetRequest::Unspecified, &Config::default(), env)
+/// let from_env = select_preset(PresetRequest::Unspecified, &models, env)
 ///     .unwrap()
 ///     .unwrap();
 /// assert_eq!((from_env.name.as_str(), from_env.source), ("fable", PresetSource::Env));
 /// ```
 pub fn select_preset(
     request: PresetRequest<'_>,
-    config: &Config,
+    models: &ModelsConfig,
     env: impl Fn(&str) -> Option<String>,
 ) -> crate::error::Result<Option<SelectedPreset>> {
     let picked = match request {
@@ -516,18 +517,12 @@ pub fn select_preset(
         PresetRequest::Unspecified => env(MODEL_PRESET_ENV)
             .filter(|v| !v.trim().is_empty())
             .map(|v| (v, PresetSource::Env))
-            .or_else(|| {
-                config
-                    .models
-                    .as_ref()
-                    .and_then(|m| m.preset.clone())
-                    .map(|v| (v, PresetSource::Config))
-            }),
+            .or_else(|| models.preset.clone().map(|v| (v, PresetSource::Config))),
     };
     let Some((name, source)) = picked else {
         return Ok(None);
     };
-    let available = available_presets(config);
+    let available = available_presets(models);
     if !available.contains(&name) {
         return Err(Error::UnknownModelPreset {
             name,
@@ -541,19 +536,20 @@ pub fn select_preset(
 /// Resolves a [`DispatchStep`] (plus an optional caller tier hint) to a
 /// concrete [`Profile`] for a [`Host`].
 ///
-/// Built from the `[models]` table of a [`Config`] via
+/// Built from a `[models]` table ([`ModelsConfig`]) via
 /// [`ModelPolicy::from_config`], filling every unset field with a built-in
-/// default so callers never need to special-case an absent `[models]` table,
-/// or via [`ModelPolicy::for_preset`] with a named preset layered on top.
+/// default so callers never need to special-case an absent `[models]` table
+/// (pass [`ModelsConfig::default`]), or via [`ModelPolicy::for_preset`] with
+/// a named preset layered on top.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::config::Config;
+/// use rdm_ext_models::config::ModelsConfig;
 /// use rdm_core::model::{Effort, ModelTier};
-/// use rdm_core::model_policy::{DispatchStep, Host, ModelPolicy};
+/// use rdm_ext_models::policy::{DispatchStep, Host, ModelPolicy};
 ///
-/// let policy = ModelPolicy::from_config(&Config::default());
+/// let policy = ModelPolicy::from_config(&ModelsConfig::default());
 /// let p = policy
 ///     .resolve(DispatchStep::Implement, Some(ModelTier::Small), Host::Claude)
 ///     .unwrap();
@@ -596,7 +592,7 @@ pub struct ModelPolicy {
 ///
 /// ```
 /// use rdm_core::model::ModelTier;
-/// use rdm_core::model_policy::{DispatchStep, Host, ResolveRequest};
+/// use rdm_ext_models::policy::{DispatchStep, Host, ResolveRequest};
 ///
 /// let req = ResolveRequest {
 ///     item_tier: Some(ModelTier::Frontier),
@@ -731,20 +727,20 @@ fn layer(base: &Profile, overlay: Option<&ProfileConfig>) -> Profile {
 }
 
 impl ModelPolicy {
-    /// Builds a `ModelPolicy` from a repo [`Config`], filling every field the
-    /// `[models]` table leaves unset with its built-in default.
+    /// Builds a `ModelPolicy` from the `[models]` table `models`, filling
+    /// every field it leaves unset with its built-in default.
     ///
     /// Per host and tier, the model is the profile `model`, else (`claude`
     /// only) the legacy `[models] small/medium/large` key, else the built-in
     /// table; the effort is the profile `effort`, else the built-in table.
-    /// Efforts are validated when the config is loaded
-    /// ([`Config::validate`]), so this never fails.
+    /// Efforts are validated when the table is loaded
+    /// ([`ModelsConfig::from_document`]), so this never fails.
     #[must_use]
-    pub fn from_config(config: &Config) -> Self {
-        Self::build(config, None)
+    pub fn from_config(models: &ModelsConfig) -> Self {
+        Self::build(models, None)
     }
 
-    /// Builds a `ModelPolicy` from a repo [`Config`] with the named preset
+    /// Builds a `ModelPolicy` from the `[models]` table `models` with the named preset
     /// layered over the profile table, or with no preset when `preset` is
     /// `None` (identical to [`ModelPolicy::from_config`]).
     ///
@@ -762,36 +758,32 @@ impl ModelPolicy {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::config::Config;
-    /// use rdm_core::model_policy::{DispatchStep, Host, ModelPolicy};
+    /// use rdm_ext_models::config::ModelsConfig;
+    /// use rdm_ext_models::policy::{DispatchStep, Host, ModelPolicy};
     ///
-    /// let policy = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
+    /// let policy = ModelPolicy::for_preset(&ModelsConfig::default(), Some("fable")).unwrap();
     /// let p = policy.resolve(DispatchStep::Implement, None, Host::Claude).unwrap();
     /// assert_eq!(p.model, "fable");
     /// ```
-    pub fn for_preset(config: &Config, preset: Option<&str>) -> crate::error::Result<Self> {
+    pub fn for_preset(models: &ModelsConfig, preset: Option<&str>) -> crate::error::Result<Self> {
         let Some(name) = preset else {
-            return Ok(Self::build(config, None));
+            return Ok(Self::build(models, None));
         };
-        let configured = config
-            .models
-            .as_ref()
-            .and_then(|m| m.presets.get(name))
-            .cloned();
+        let configured = models.presets.get(name).cloned();
         let Some(resolved) = configured.or_else(|| builtin_preset(name)) else {
             return Err(Error::UnknownModelPreset {
                 name: name.to_string(),
                 source: None,
-                available: available_presets(config),
+                available: available_presets(models),
             });
         };
-        Ok(Self::build(config, Some(&resolved)))
+        Ok(Self::build(models, Some(&resolved)))
     }
 
     /// The one builder behind [`ModelPolicy::from_config`] and
     /// [`ModelPolicy::for_preset`].
-    fn build(config: &Config, preset: Option<&PresetConfig>) -> Self {
-        let models = config.models.as_ref();
+    fn build(models: &ModelsConfig, preset: Option<&PresetConfig>) -> Self {
+        let models = Some(models);
         let build = |host: Host, tier: ModelTier| -> Profile {
             let (default_model, default_effort) = default_profile(host, tier);
             let configured = models
@@ -879,11 +871,13 @@ impl ModelPolicy {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::config::Config;
-    /// use rdm_core::model_policy::ModelPolicy;
+    /// use rdm_ext_models::config::ModelsConfig;
+    /// use rdm_ext_models::policy::ModelPolicy;
     ///
-    /// let config = Config::from_toml("[models.providers]\n\"openai/\" = \"openai\"\n").unwrap();
-    /// let policy = ModelPolicy::from_config(&config);
+    /// let models = ModelsConfig::from_document("[models.providers]\n\"openai/\" = \"openai\"\n")
+    ///     .unwrap()
+    ///     .unwrap();
+    /// let policy = ModelPolicy::from_config(&models);
     /// assert_eq!(policy.provider("openai/gpt-x"), "openai");
     /// assert_eq!(policy.provider("opus"), "opus");
     /// ```
@@ -1035,11 +1029,11 @@ impl ModelPolicy {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::config::Config;
+    /// use rdm_ext_models::config::ModelsConfig;
     /// use rdm_core::model::{Effort, ModelTier};
-    /// use rdm_core::model_policy::{DispatchStep, Escalation, Host, ModelPolicy, ResolveRequest};
+    /// use rdm_ext_models::policy::{DispatchStep, Escalation, Host, ModelPolicy, ResolveRequest};
     ///
-    /// let policy = ModelPolicy::from_config(&Config::default());
+    /// let policy = ModelPolicy::from_config(&ModelsConfig::default());
     /// let rework = ResolveRequest {
     ///     hint: Some(ModelTier::Medium),
     ///     escalation: Escalation { prior: 0, blocking_finding: true, verify_failed: false },
@@ -1139,11 +1133,11 @@ impl ModelPolicy {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::config::Config;
+    /// use rdm_ext_models::config::ModelsConfig;
     /// use rdm_core::model::Effort;
-    /// use rdm_core::model_policy::{Host, ModelPolicy};
+    /// use rdm_ext_models::policy::{Host, ModelPolicy};
     ///
-    /// let policy = ModelPolicy::from_config(&Config::default());
+    /// let policy = ModelPolicy::from_config(&ModelsConfig::default());
     /// let opus: Vec<Effort> = policy
     ///     .reachable_profiles(Host::Claude)
     ///     .iter()
@@ -1229,11 +1223,11 @@ const SHOW_STEPS: [DispatchStep; 9] = [
 /// built-in nor a configured one.
 pub fn select_policy(
     request: PresetRequest<'_>,
-    config: &Config,
+    models: &ModelsConfig,
     env: impl Fn(&str) -> Option<String>,
 ) -> crate::error::Result<(ModelPolicy, Option<SelectedPreset>)> {
-    let selected = select_preset(request, config, env)?;
-    let policy = ModelPolicy::for_preset(config, selected.as_ref().map(|s| s.name.as_str()))?;
+    let selected = select_preset(request, models, env)?;
+    let policy = ModelPolicy::for_preset(models, selected.as_ref().map(|s| s.name.as_str()))?;
     Ok((policy, selected))
 }
 
@@ -1347,7 +1341,7 @@ pub const CLAUDE_AGENT_MODEL_ALIASES: [&str; 4] = ["fable", "haiku", "opus", "so
 /// # Examples
 ///
 /// ```
-/// use rdm_core::model_policy::is_claude_agent_alias;
+/// use rdm_ext_models::policy::is_claude_agent_alias;
 ///
 /// assert!(is_claude_agent_alias("opus"));
 /// assert!(!is_claude_agent_alias("claude-opus-5-5"));
@@ -1385,9 +1379,9 @@ const MODEL_SLUG_MAX: usize = 32;
 /// # Examples
 ///
 /// ```
-/// use rdm_core::model_policy::dispatch_agent_name;
+/// use rdm_ext_models::policy::dispatch_agent_name;
 /// use rdm_core::model::Effort;
-/// use rdm_core::model_policy::Profile;
+/// use rdm_ext_models::policy::Profile;
 ///
 /// let alias = Profile { model: "opus".to_string(), effort: Effort::High };
 /// assert_eq!(dispatch_agent_name(&alias), "rdm-effort-high");
@@ -1419,8 +1413,8 @@ pub fn dispatch_agent_name(profile: &Profile) -> String {
     format!("{MODEL_AGENT_PREFIX}{slug}-{}-{effort}", &hash[..8])
 }
 
-/// Returns every model-specific agent the `[models]` policy in `config`
-/// can dispatch through on the Claude host, keyed by its
+/// Returns every model-specific agent the `[models]` policy `models` can
+/// dispatch through on the Claude host, keyed by its
 /// [`dispatch_agent_name`] and sorted by it.
 ///
 /// The set covers the policy with no preset and with every preset in
@@ -1438,16 +1432,16 @@ pub fn dispatch_agent_name(profile: &Profile) -> String {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::config::Config;
-/// use rdm_core::model_policy::model_agents;
+/// use rdm_ext_models::config::ModelsConfig;
+/// use rdm_ext_models::policy::model_agents;
 ///
 /// // The default policy resolves only to Claude aliases.
-/// assert!(model_agents(&Config::default()).unwrap().is_empty());
+/// assert!(model_agents(&ModelsConfig::default()).unwrap().is_empty());
 /// ```
-pub fn model_agents(config: &Config) -> crate::error::Result<Vec<(String, Profile)>> {
-    let mut policies = vec![ModelPolicy::for_preset(config, None)?];
-    for name in available_presets(config) {
-        policies.push(ModelPolicy::for_preset(config, Some(&name))?);
+pub fn model_agents(models: &ModelsConfig) -> crate::error::Result<Vec<(String, Profile)>> {
+    let mut policies = vec![ModelPolicy::for_preset(models, None)?];
+    for name in available_presets(models) {
+        policies.push(ModelPolicy::for_preset(models, Some(&name))?);
     }
     let mut by_name: BTreeMap<String, Profile> = BTreeMap::new();
     for policy in &policies {
@@ -1472,20 +1466,18 @@ fn sha256_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use crate::config::{
-        Config, HostProfilesConfig, ModelsConfig, PresetConfig, PresetHostConfig, ProfileConfig,
+        HostProfilesConfig, ModelsConfig, PresetConfig, PresetHostConfig, ProfileConfig,
         ProfilesConfig, StepProfilesConfig, StepTiersConfig,
     };
     use crate::error::Error;
-    use crate::model::{Effort, ModelTier};
-    use crate::model_policy::{
+    use crate::policy::{
         BUILTIN_PRESETS, DEFAULT_ESCALATION_CAP, DEFAULT_PLAN_FLOOR, DispatchStep, Escalation,
         Host, MODEL_PRESET_ENV, ModelPolicy, PresetRequest, PresetSource, Profile, ResolveRequest,
         ResolvedProfile, SelectedPreset, available_presets, builtin_preset, default_profile,
         select_preset, show_view,
     };
-    use crate::model_policy::{
-        CLAUDE_AGENT_MODEL_ALIASES, MODEL_AGENT_PREFIX, dispatch_agent_name,
-    };
+    use crate::policy::{CLAUDE_AGENT_MODEL_ALIASES, MODEL_AGENT_PREFIX, dispatch_agent_name};
+    use rdm_core::model::{Effort, ModelTier};
 
     /// Every step that always resolves: [`DispatchStep::ALL`] minus the
     /// cross-provider finder, which is unset unless configured.
@@ -1507,7 +1499,7 @@ mod tests {
     ];
 
     fn default_policy() -> ModelPolicy {
-        ModelPolicy::from_config(&Config::default())
+        ModelPolicy::from_config(&ModelsConfig::default())
     }
 
     fn pair(policy: &ModelPolicy, host: Host, tier: ModelTier) -> (String, Effort) {
@@ -1529,11 +1521,8 @@ mod tests {
         (model.to_string(), effort)
     }
 
-    fn models(m: ModelsConfig) -> Config {
-        Config {
-            models: Some(m),
-            ..Default::default()
-        }
+    fn models(m: ModelsConfig) -> ModelsConfig {
+        m
     }
 
     #[test]
@@ -2053,7 +2042,7 @@ mod tests {
         }
     }
 
-    fn with_preset(mut m: ModelsConfig, name: &str, preset: PresetConfig) -> Config {
+    fn with_preset(mut m: ModelsConfig, name: &str, preset: PresetConfig) -> ModelsConfig {
         m.presets.insert(name.to_string(), preset);
         models(m)
     }
@@ -2067,7 +2056,7 @@ mod tests {
 
     #[test]
     fn no_preset_resolves_as_before_the_phase() {
-        for cfg in [Config::default(), models(nontrivial_models())] {
+        for cfg in [ModelsConfig::default(), models(nontrivial_models())] {
             let policy = ModelPolicy::for_preset(&cfg, None).unwrap();
             for step in TABLE_STEPS {
                 for hint in HINTS {
@@ -2260,7 +2249,7 @@ mod tests {
 
     #[test]
     fn builtin_fable_puts_every_judgment_role_on_fable() {
-        let cfg = Config::default();
+        let cfg = ModelsConfig::default();
         let base = ModelPolicy::from_config(&cfg);
         let policy = ModelPolicy::for_preset(&cfg, Some("fable")).unwrap();
         for step in TABLE_STEPS {
@@ -2289,7 +2278,7 @@ mod tests {
 
     #[test]
     fn builtin_fable_build_puts_only_plan_and_implement_on_fable() {
-        let cfg = Config::default();
+        let cfg = ModelsConfig::default();
         let base = ModelPolicy::from_config(&cfg);
         let policy = ModelPolicy::for_preset(&cfg, Some("fable-build")).unwrap();
         for hint in HINTS {
@@ -2329,7 +2318,7 @@ mod tests {
     #[test]
     fn configured_preset_replaces_builtin_of_the_same_name() {
         let cfg =
-            Config::from_toml("[models.presets.fable.claude.steps.mechanical]\nmodel = \"y\"\n")
+            models_from_document("[models.presets.fable.claude.steps.mechanical]\nmodel = \"y\"\n")
                 .unwrap();
         let base = ModelPolicy::from_config(&cfg);
         let policy = ModelPolicy::for_preset(&cfg, Some("fable")).unwrap();
@@ -2387,7 +2376,7 @@ mod tests {
             ["fable", "fable-build", "zeta"]
         );
         assert_eq!(
-            available_presets(&Config::default()),
+            available_presets(&ModelsConfig::default()),
             ["fable", "fable-build"]
         );
         for name in BUILTIN_PRESETS {
@@ -2406,7 +2395,7 @@ mod tests {
     }
 
     /// Config with presets `a`, `b`, `c` and `[models] preset = config_preset`.
-    fn abc_config(config_preset: Option<&str>) -> Config {
+    fn abc_config(config_preset: Option<&str>) -> ModelsConfig {
         let mut m = ModelsConfig {
             preset: config_preset.map(ToString::to_string),
             ..Default::default()
@@ -2446,7 +2435,7 @@ mod tests {
             None
         );
         assert_eq!(
-            select_preset(none, &Config::default(), preset_env(None)).unwrap(),
+            select_preset(none, &ModelsConfig::default(), preset_env(None)).unwrap(),
             None
         );
     }
@@ -2509,7 +2498,7 @@ mod tests {
         assert!(matches!(
             select_preset(
                 PresetRequest::Named(""),
-                &Config::default(),
+                &ModelsConfig::default(),
                 preset_env(None)
             ),
             Err(Error::UnknownModelPreset {
@@ -2587,8 +2576,14 @@ mod tests {
         }
     }
 
-    fn toml(s: &str) -> Config {
-        Config::from_toml(s).unwrap()
+    fn toml(s: &str) -> ModelsConfig {
+        models_from_document(s).unwrap()
+    }
+
+    /// The `[models]` table of the TOML document `s`, the default when it
+    /// has none.
+    fn models_from_document(s: &str) -> rdm_core::error::Result<ModelsConfig> {
+        Ok(ModelsConfig::from_document(s)?.unwrap_or_default())
     }
 
     fn escalated(
@@ -2945,7 +2940,7 @@ mod tests {
 
     #[test]
     fn rework_step_inherits_base_preset_role_override_and_layers_its_own() {
-        let fable = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
+        let fable = ModelPolicy::for_preset(&ModelsConfig::default(), Some("fable")).unwrap();
         for (step, _) in ESCALATING {
             assert_eq!(
                 fable.resolve(step, None, Host::Claude).unwrap().model,
@@ -2984,7 +2979,8 @@ mod tests {
 
     #[test]
     fn builtin_fable_build_puts_escalating_steps_on_fable_at_rung_zero() {
-        let policy = ModelPolicy::for_preset(&Config::default(), Some("fable-build")).unwrap();
+        let policy =
+            ModelPolicy::for_preset(&ModelsConfig::default(), Some("fable-build")).unwrap();
         for (step, _) in ESCALATING {
             for hint in HINTS {
                 let zero = escalated(&policy, step, hint, Host::Claude, Escalation::default());
@@ -3079,7 +3075,7 @@ mod tests {
 
     #[test]
     fn review_find_cross_is_unset_without_a_configured_model() {
-        let cfg = Config::default();
+        let cfg = ModelsConfig::default();
         for policy in [
             ModelPolicy::from_config(&cfg),
             ModelPolicy::for_preset(&cfg, Some("fable")).unwrap(),
@@ -3281,7 +3277,7 @@ mod tests {
     #[test]
     fn refuter_clamp_never_below_implementer_tier() {
         for cfg in [
-            Config::default(),
+            ModelsConfig::default(),
             toml("[models.steps]\nreview-verify = \"small\"\n"),
             toml("[models]\nreview_floor = \"small\"\n[models.steps]\nreview-verify = \"small\"\n"),
         ] {
@@ -3339,7 +3335,7 @@ mod tests {
 
     #[test]
     fn refuter_clamp_applies_preset_role_override_after_the_clamp() {
-        let policy = ModelPolicy::for_preset(&Config::default(), Some("fable")).unwrap();
+        let policy = ModelPolicy::for_preset(&ModelsConfig::default(), Some("fable")).unwrap();
         let r = refuter(&policy, Host::Claude, ModelTier::Frontier);
         assert_eq!(r.tier, ModelTier::Frontier);
         assert_eq!(
@@ -3408,11 +3404,11 @@ mod tests {
 
     #[test]
     fn show_view_reflects_default_bindings_and_all_nine_steps() {
-        let policy = ModelPolicy::from_config(&Config::default());
+        let policy = ModelPolicy::from_config(&ModelsConfig::default());
         let view = show_view(
             &policy,
             None,
-            available_presets(&Config::default()),
+            available_presets(&ModelsConfig::default()),
             Host::Claude,
         );
         assert_eq!(view.host, "claude");
@@ -3460,7 +3456,7 @@ mod tests {
 
     #[test]
     fn show_view_codex_host() {
-        let policy = ModelPolicy::from_config(&Config::default());
+        let policy = ModelPolicy::from_config(&ModelsConfig::default());
         let view = show_view(&policy, None, Vec::new(), Host::Codex);
         assert_eq!(view.host, "codex");
         assert_eq!(view.small, "gpt-6-sol");
@@ -3471,7 +3467,7 @@ mod tests {
 
     #[test]
     fn show_view_steps_carry_preset_role_overrides_but_tiers_do_not() {
-        let cfg = Config::default();
+        let cfg = ModelsConfig::default();
         let policy = ModelPolicy::for_preset(&cfg, Some("fable-build")).unwrap();
         let selected = SelectedPreset {
             name: "fable-build".to_string(),

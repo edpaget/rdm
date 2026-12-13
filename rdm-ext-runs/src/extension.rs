@@ -3,7 +3,6 @@
 
 use chrono::Utc;
 use rdm_core::model::{Effort, Run, RunDriver, RunTarget};
-use rdm_core::model_policy::DispatchStep;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, enum_of, integer, object, object_with, project, slug, string};
 use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
@@ -260,6 +259,30 @@ fn run_json(doc: &rdm_core::document::Document<Run>) -> Result<Value, ExtensionE
     KIT.output(json::run_to_json(doc))
 }
 
+/// `step` as the models extension's `model.step` operation canonicalises
+/// it: the dispatch-step vocabulary is model policy, which this extension
+/// reaches only through the host.
+///
+/// A step the operation refuses as invalid input is refused here as this
+/// extension's invalid input, with the same message; any other failure
+/// (no extension offering `model.step`, for one) is passed on.
+fn checked_step(host: &mut dyn Host, step: &str) -> Result<String, ExtensionError> {
+    let output = host
+        .call("model.step", json!({ "step": step }))
+        .map_err(|err| {
+            let err = ExtensionError::from(err);
+            if err.class == rdm_host::ErrorClass::InvalidInput {
+                KIT.invalid_input(err.message)
+            } else {
+                err
+            }
+        })?;
+    output["step"]
+        .as_str()
+        .map(ToString::to_string)
+        .ok_or_else(|| KIT.internal("model-step", "model.step returned no step"))
+}
+
 /// The transcript source the commands read, from the environment.
 fn transcripts() -> Result<FsTranscriptSource, ExtensionError> {
     FsTranscriptSource::from_env().map_err(|err| KIT.internal("transcripts", err.to_string()))
@@ -334,10 +357,7 @@ impl Extension for RunsExtension {
                     round,
                     provider,
                 } = KIT.input(raw)?;
-                let step = step
-                    .parse::<DispatchStep>()
-                    .map_err(|err| KIT.invalid_input(err.to_string()))?
-                    .to_string();
+                let step = checked_step(store.host(), &step)?;
                 let effort = effort
                     .parse::<Effort>()
                     .map_err(|err| KIT.invalid_input(err.to_string()))?;

@@ -585,33 +585,6 @@ pub enum Error {
         /// The running rdm's version.
         running: String,
     },
-    /// A model policy was requested for a preset name that is neither a
-    /// built-in preset nor a configured `[models.presets.<name>]` table.
-    UnknownModelPreset {
-        /// The preset name that was requested.
-        name: String,
-        /// Where the name came from when it was picked by
-        /// [`crate::model_policy::select_preset`]; `None` when the name was
-        /// passed to [`crate::model_policy::ModelPolicy::for_preset`] directly.
-        source: Option<crate::model_policy::PresetSource>,
-        /// Every preset name that is available, sorted (see
-        /// [`crate::model_policy::available_presets`]).
-        available: Vec<String>,
-    },
-    /// A non-zero escalation count was given for a dispatch step that does
-    /// not escalate (only `plan-revise` and `implement-rework` do; see
-    /// [`crate::model_policy::ModelPolicy::resolve_request`]).
-    StepDoesNotEscalate {
-        /// The dispatch step that was given the escalation.
-        step: String,
-    },
-    /// An item tier (the refuter clamp's input, `--item-tier`) was given for
-    /// a dispatch step other than `review-verify` (see
-    /// [`crate::model_policy::ModelPolicy::resolve_request`]).
-    ItemTierNotApplicable {
-        /// The dispatch step that was given the item tier.
-        step: String,
-    },
     /// A key was used with a project scope (`[projects.<name>]`,
     /// `rdm config ... --project`) but is not one of
     /// [`crate::config::PROJECT_SCOPABLE_KEYS`].
@@ -1589,24 +1562,6 @@ impl std::fmt::Display for Error {
                     f,
                     "invalid value '{value}' for '{key}' — valid values: {valid}"
                 )
-            }
-            Error::UnknownModelPreset {
-                name,
-                source,
-                available,
-            } => {
-                write!(f, "unknown model preset '{name}'")?;
-                if let Some(source) = source {
-                    write!(f, " (from the {source})")?;
-                }
-                write!(f, " — available presets: {}", available.join(", "))
-            }
-            Error::StepDoesNotEscalate { step } => write!(
-                f,
-                "step '{step}' does not escalate — only plan-revise and implement-rework take an escalation count"
-            ),
-            Error::ItemTierNotApplicable { step } => {
-                write!(f, "--item-tier applies only to review-verify, not '{step}'")
             }
             Error::KeyNotProjectScopable { key } => write!(
                 f,

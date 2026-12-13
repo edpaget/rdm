@@ -1,8 +1,8 @@
-//! `rdm model` — thin CLI porcelain over `rdm_core::model_policy::ModelPolicy`.
+//! `rdm model` — thin CLI porcelain over `rdm_ext_models::policy::ModelPolicy`.
 use anyhow::{Result, bail};
-use rdm_core::config::Config;
 use rdm_core::model::ModelTier;
-use rdm_core::model_policy::{
+use rdm_ext_models::config::ModelsConfig;
+use rdm_ext_models::policy::{
     DispatchStep, Escalation, Host, ModelPolicy, PresetRequest, ResolveRequest, SelectedPreset,
     available_presets, resolve_view, select_policy, show_view,
 };
@@ -13,19 +13,20 @@ use crate::{ModelCommand, OutputFormat};
 /// concrete model id (or, with `--format json`, a model + effort profile),
 /// or showing the full resolved policy for a host.
 ///
-/// The preset is selected by core's [`select_policy`]: `--preset` /
+/// The preset is selected by the models extension's [`select_policy`]: `--preset` /
 /// `--no-preset`, else `RDM_MODEL_PRESET`, else the `[models] preset` key.
 ///
 /// # Errors
 ///
-/// Returns an error if the selected preset is unknown (core's message, naming
-/// the source and the available presets), if `step`, `--tier`, `--item-tier`,
-/// or `--host` fail to parse, if an escalation signal is given for a step that
-/// does not escalate (core's `StepDoesNotEscalate`), if `--item-tier` is given
-/// for a step other than review-verify (core's `ItemTierNotApplicable`), or if
+/// Returns an error if the selected preset is unknown (the policy's message,
+/// naming the source and the available presets), if `step`, `--tier`,
+/// `--item-tier`, or `--host` fail to parse, if an escalation signal is given
+/// for a step that does not escalate (`rdm_ext_models::Error`'s
+/// `StepDoesNotEscalate`), if `--item-tier` is given for a step other than
+/// review-verify (`rdm_ext_models::Error`'s `ItemTierNotApplicable`), or if
 /// `--format table` is requested for `model show`
 /// (unsupported), or if the resolved policy cannot be serialized as JSON.
-pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) -> Result<()> {
+pub fn run(command: ModelCommand, models: &ModelsConfig, format: OutputFormat) -> Result<()> {
     let (preset, no_preset) = match &command {
         ModelCommand::Resolve {
             preset, no_preset, ..
@@ -39,7 +40,7 @@ pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) ->
         (Some(name), false) => PresetRequest::Named(name),
         (None, false) => PresetRequest::Unspecified,
     };
-    let (policy, selected) = select_policy(request, repo_config, |k| std::env::var(k).ok())?;
+    let (policy, selected) = select_policy(request, models, |k| std::env::var(k).ok())?;
     match command {
         ModelCommand::Resolve {
             step,
@@ -69,7 +70,7 @@ pub fn run(command: ModelCommand, repo_config: &Config, format: OutputFormat) ->
         ModelCommand::Show { host, .. } => run_show(
             &policy,
             selected.as_ref(),
-            available_presets(repo_config),
+            available_presets(models),
             parse_host(host)?,
             format,
         ),
@@ -117,8 +118,8 @@ fn run_resolve(
     let item_tier = parse_tier(args.item_tier)?;
     let host = parse_host(args.host)?;
     // The policy checks (an escalation on a step that does not escalate, an
-    // item tier on a step other than review-verify) are core's errors,
-    // verbatim.
+    // item tier on a step other than review-verify) are the policy's
+    // errors, verbatim.
     let view = resolve_view(
         policy,
         selected,

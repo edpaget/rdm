@@ -24,6 +24,7 @@ rdm-ext-agent-config = { path = "../rdm-ext-agent-config", optional = true }
 rdm-ext-plans = { path = "../rdm-ext-plans", optional = true }
 rdm-ext-search = { path = "../rdm-ext-search", optional = true }
 rdm-ext-projects = { path = "../rdm-ext-projects", optional = true }
+rdm-ext-models = { path = "../rdm-ext-models", optional = true }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-transcript = { path = "../rdm-transcript", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
@@ -42,18 +43,21 @@ tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 
 [features]
-default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config"]
+default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models"]
 # First-party extensions are cargo features of the binary: each compiles
 # one built-in extension crate into `rdm`.
 ext-tasks = ["dep:rdm-ext-tasks"]
 ext-reviews = ["dep:rdm-ext-reviews"]
 ext-roadmaps = ["dep:rdm-ext-roadmaps"]
 ext-links = ["dep:rdm-ext-links"]
-ext-runs = ["dep:rdm-ext-runs", "dep:rdm-transcript"]
-ext-agent-config = ["dep:rdm-ext-agent-config"]
+ext-runs = ["dep:rdm-ext-runs", "dep:rdm-transcript", "ext-models"]
+ext-agent-config = ["dep:rdm-ext-agent-config", "ext-models"]
 ext-plans = ["dep:rdm-ext-plans"]
 ext-search = ["dep:rdm-ext-search"]
 ext-projects = ["dep:rdm-ext-projects"]
+# The models extension: `rdm model` and the model.* operations. The runs
+# and agent-config extensions reach model policy through its operations.
+ext-models = ["dep:rdm-ext-models"]
 git = ["dep:rdm-git", "dep:rdm-store-git", "rdm-server?/git"]
 server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 

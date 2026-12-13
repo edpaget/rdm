@@ -78,8 +78,10 @@ mod tests {
     use crate::Cli;
 
     /// The built-in operations no derived command serves: the kernel's
-    /// queries.
-    const KERNEL_ONLY: [&str; 4] = ["doc.list", "doc.get", "edge.list", "doc.tags"];
+    /// queries, and the models extension's operations other extensions
+    /// call through the host.
+    const OPERATION_ONLY: [&str; 5] =
+        ["doc.list", "doc.get", "edge.list", "doc.tags", "model.step"];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party
     /// operations" lists them, as `(command, operation)`.
@@ -95,12 +97,12 @@ mod tests {
     ];
 
     /// The command documented to run built-in operation `name`: its
-    /// top-level verb, none for a kernel query, else `<group> <verb>`.
+    /// top-level verb, none for an operation-only one, else `<group> <verb>`.
     fn documented(name: &str) -> Option<String> {
         if let Some((command, _)) = DOCUMENTED_TOP_LEVEL.iter().find(|(_, op)| *op == name) {
             return Some((*command).to_string());
         }
-        if KERNEL_ONLY.contains(&name) {
+        if OPERATION_ONLY.contains(&name) {
             return None;
         }
         Some(name.replacen('.', " ", 1))

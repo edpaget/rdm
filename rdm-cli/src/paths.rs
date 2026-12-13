@@ -40,9 +40,8 @@ pub fn load_global_config() -> GlobalConfig {
 /// Loads the global config strictly: a missing file is `Default`, but a file
 /// that cannot be read, parsed, or validated is an error.
 ///
-/// Used by `rdm model`, parallel to [`load_repo_config_strict`] — a rejected
-/// global `[models]` table must fail loudly rather than resolve built-in
-/// defaults behind a warning.
+/// Used by `rdm ext trust` and `rdm ext untrust`, which rewrite the file:
+/// rewriting one that does not parse would lose what it holds.
 ///
 /// # Errors
 ///
@@ -172,48 +171,56 @@ pub fn resolve_remote_name(
     bail!("no remote specified — pass a remote name or set remote.default in rdm.toml")
 }
 
-/// Loads the repo config from `<root>/rdm.toml` strictly: returns `Default`
-/// if the file is missing, but fails (rather than warning and falling back)
-/// when it is present and invalid.
+/// Loads the `[models]` table the policy is read from, strictly: the repo
+/// `<root>/rdm.toml`'s, else the global config's, else the default
+/// ([`rdm_ext_models::config::effective`]).
 ///
-/// Used by `rdm model`, whose `[models]` output feeds a host runtime
-/// directly — silently resolving built-in defaults over a rejected
-/// `[models]` table would hide the error naming the valid values.
-///
-/// # Errors
-///
-/// Returns an error if `rdm.toml` exists but cannot be read, parsed, or
-/// validated.
-pub fn load_repo_config_strict(root: &Path) -> Result<rdm_core::config::Config> {
-    let config_path = root.join("rdm.toml");
-    let contents = match std::fs::read_to_string(&config_path) {
-        Ok(contents) => contents,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(rdm_core::config::Config::default());
-        }
-        Err(e) => {
-            return Err(e).with_context(|| format!("failed to read {}", config_path.display()));
-        }
-    };
-    rdm_core::config::Config::from_toml(&contents)
-        .map_err(|e| anyhow::anyhow!("invalid config at {}: {e}", config_path.display()))
-}
-
-/// Loads the config the `[models]` policy is read from: the repo
-/// `<root>/rdm.toml` strictly ([`load_repo_config_strict`]) with the global
-/// config, also loaded strictly ([`load_global_config_strict`]), filling the
-/// fields it leaves unset.
-///
-/// Shared by `rdm model` and `rdm agent-config claude --skills` / `--agents`,
-/// so the definitions agent-config generates are for the same policy
+/// Each file is checked whole: a missing file counts as no table, but one
+/// that cannot be read, or whose keys (any key, `[models]` included) do not
+/// parse or validate, is an error naming the file. Shared by `rdm model`
+/// and `rdm agent-config claude --skills` / `--agents`, whose output feeds a
+/// host runtime directly — silently resolving built-in defaults over a
+/// rejected table would hide the error naming the valid values — so the
+/// definitions agent-config generates are for the same policy
 /// `rdm model resolve` reports.
 ///
 /// # Errors
 ///
 /// Returns an error if either config file exists but cannot be read,
 /// parsed, or validated.
-pub fn load_model_config_strict(root: &Path) -> Result<rdm_core::config::Config> {
-    Ok(load_repo_config_strict(root)?.with_global_defaults(&load_global_config_strict()?))
+#[cfg(feature = "ext-models")]
+pub fn load_model_config_strict(root: &Path) -> Result<rdm_ext_models::config::ModelsConfig> {
+    use rdm_ext_models::config::{ModelsConfig, effective};
+    let config_path = root.join("rdm.toml");
+    let repo = match std::fs::read_to_string(&config_path) {
+        Ok(text) => {
+            let invalid = |e: rdm_core::error::Error| {
+                anyhow::anyhow!("invalid config at {}: {e}", config_path.display())
+            };
+            rdm_core::config::Config::from_toml(&text).map_err(invalid)?;
+            ModelsConfig::from_document(&text).map_err(invalid)?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| format!("failed to read {}", config_path.display()));
+        }
+    };
+    let global = match rdm_core::root::read_global_config_text() {
+        rdm_core::root::GlobalConfigText::Missing => None,
+        rdm_core::root::GlobalConfigText::Unreadable { path, error } => {
+            return Err(
+                anyhow::Error::new(error).context(format!("failed to read {}", path.display()))
+            );
+        }
+        rdm_core::root::GlobalConfigText::Read { path, text } => {
+            let invalid = |e: rdm_core::error::Error| {
+                anyhow::anyhow!("invalid config at {}: {e}", path.display())
+            };
+            GlobalConfig::from_toml(&text).map_err(invalid)?;
+            ModelsConfig::from_document(&text).map_err(invalid)?
+        }
+    };
+    Ok(effective(repo, global))
 }
 
 /// Loads the repo config from `<root>/rdm.toml`, returning `Default` if missing.

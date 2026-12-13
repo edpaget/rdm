@@ -282,12 +282,14 @@ fn round_input(step: &str) -> String {
 }
 
 /// `run.round` refuses an unknown step as invalid input, before it writes
-/// anything.
+/// anything. It checks the step through the models extension's
+/// `model.step`, so the host carries both.
 #[test]
 fn run_round_refuses_an_unknown_step_as_invalid_input() {
     let kinds = rdm_core::builtin_kinds::builtin();
     let mut host = rdm_host::ExtensionHost::builder(kinds)
         .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
+        .extension(Box::new(rdm_ext_models::ModelsExtension::new()))
         .build();
     let run_path = format!("projects/test/runs/{OPEN_ID}.md");
     let mut store = rdm_core::store::MemoryStore::with_contents(vec![(run_path.as_str(), OPEN)]);

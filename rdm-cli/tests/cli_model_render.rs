@@ -98,6 +98,21 @@ effort = "high"
 model = "gpt-5-mini"
 "#;
 
+/// A `[models]` table out of `ModelsConfig`'s serialization order, its
+/// provider names out of sorted order, carrying a key rdm does not read.
+const UNORDERED: &str = r#"[models]
+zeta = 1
+preset = "team"
+small = "haiku"
+
+[models.providers]
+"openai/" = "openai"
+claude- = "anthropic"
+
+[models.escalation]
+cap = "high"
+"#;
+
 /// A `[models]` table selecting a built-in preset by key.
 const PRESET_KEY: &str = "[models]\npreset = \"fable\"\n";
 
@@ -604,6 +619,13 @@ fn surface_cases() -> Vec<Case> {
         )
         .init()
         .repo(RICH)
+        .dump(Dump::Root("rdm.toml")),
+        Case::new(
+            "config-set-unordered",
+            &["config", "set", "default_project", "x"],
+        )
+        .init()
+        .repo(UNORDERED)
         .dump(Dump::Root("rdm.toml")),
         Case::new(
             "config-set-global-rich",

@@ -2220,6 +2220,7 @@ dependencies = [
  "rdm-devtools",
  "rdm-ext-agent-config",
  "rdm-ext-links",
+ "rdm-ext-models",
  "rdm-ext-plans",
  "rdm-ext-projects",
  "rdm-ext-reviews",
@@ -2252,7 +2253,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "toml",
 ]
@@ -2266,6 +2266,7 @@ dependencies = [
  "flate2",
  "minijinja",
  "rdm-core",
+ "rdm-ext-models",
  "rdm-ext-runs",
  "rdm-host",
  "rdm-kernel",
@@ -2306,6 +2307,19 @@ dependencies = [
  "rdm-host",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "rdm-ext-models"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml",
 ]
 
 [[package]]

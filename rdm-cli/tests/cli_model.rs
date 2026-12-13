@@ -34,7 +34,7 @@ fn resolve_json(dir: &TempDir, args: &[&str]) -> serde_json::Value {
 
 /// The `agent` core names for a Claude dispatch on `model` at `effort`.
 fn agent(model: &str, effort: &str) -> String {
-    rdm_core::model_policy::dispatch_agent_name(&rdm_core::model_policy::Profile {
+    rdm_ext_models::policy::dispatch_agent_name(&rdm_ext_models::policy::Profile {
         model: model.to_string(),
         effort: effort.parse().unwrap(),
     })

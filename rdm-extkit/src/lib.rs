@@ -304,9 +304,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::InvalidPhaseSelection(_)
         | E::InvalidConfigValue { .. }
         | E::RepoExtensionKeyNotAllowed { .. }
-        | E::UnknownModelPreset { .. }
-        | E::StepDoesNotEscalate { .. }
-        | E::ItemTierNotApplicable { .. }
         | E::KeyNotProjectScopable { .. }
         | E::UnknownConfigKey { .. }
         | E::RetiredConfigKey { .. }

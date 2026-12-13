@@ -39,6 +39,7 @@ mod fixture;
 mod harness;
 
 mod links;
+mod models;
 mod plans;
 mod projects;
 mod reviews;

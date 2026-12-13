@@ -1,0 +1,17 @@
+[package]
+name = "rdm-ext-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in models extension: model-tier sizing policy, offered as the model host operations"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+rdm-extkit = { path = "../rdm-extkit" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+sha2 = { workspace = true }

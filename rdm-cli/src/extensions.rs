@@ -27,14 +27,16 @@ use rdm_host::{
 /// `reviews` under `ext-reviews`, `roadmaps` under `ext-roadmaps`, `links`
 /// under `ext-links`, `runs` under `ext-runs`, `plans` under `ext-plans`,
 /// `search` under `ext-search`, `tasks` under the `ext-tasks` feature,
-/// `projects` under `ext-projects` and `agent-config` under
-/// `ext-agent-config`.
+/// `projects` under `ext-projects`, `models` under `ext-models` and
+/// `agent-config` under `ext-agent-config`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
     #[cfg(feature = "ext-tasks")]
     let builder = builder.extension(Box::new(rdm_ext_tasks::TasksExtension::new()));
     #[cfg(feature = "ext-projects")]
     let builder = builder.extension(Box::new(rdm_ext_projects::ProjectsExtension::new()));
+    #[cfg(feature = "ext-models")]
+    let builder = builder.extension(Box::new(rdm_ext_models::ModelsExtension::new()));
     #[cfg(feature = "ext-search")]
     let builder = builder.extension(Box::new(rdm_ext_search::SearchExtension::new()));
     #[cfg(feature = "ext-plans")]
@@ -93,6 +95,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_tasks::TasksExtension::NAME);
     #[cfg(feature = "ext-projects")]
     names.insert(rdm_ext_projects::ProjectsExtension::NAME);
+    #[cfg(feature = "ext-models")]
+    names.insert(rdm_ext_models::ModelsExtension::NAME);
     #[cfg(feature = "ext-search")]
     names.insert(rdm_ext_search::SearchExtension::NAME);
     #[cfg(feature = "ext-plans")]

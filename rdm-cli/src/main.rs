@@ -131,10 +131,9 @@ fn run() -> Result<()> {
         // Info is diagnostic, like Describe/Model — it must work pre-`rdm
         // init` so a plugin resolving its environment can detect "no plan
         // repo here" rather than being blocked by this guard first.
-        Command::Init { .. }
-        | Command::Describe { .. }
-        | Command::Model { .. }
-        | Command::Info { .. } => true,
+        Command::Init { .. } | Command::Describe { .. } | Command::Info { .. } => true,
+        #[cfg(feature = "ext-models")]
+        Command::Model { .. } => true,
         #[cfg(feature = "ext-agent-config")]
         Command::AgentConfig { .. } => true,
         #[cfg(feature = "git")]
@@ -409,6 +408,7 @@ fn run() -> Result<()> {
             project,
         )?,
 
+        #[cfg(feature = "ext-models")]
         Command::Model { command } => {
             // Strict: a rejected `[models]` table — in the repo `rdm.toml` or
             // the global config — must fail loudly here, not resolve built-in

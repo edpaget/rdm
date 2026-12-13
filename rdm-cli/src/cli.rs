@@ -381,6 +381,7 @@ pub(crate) enum Command {
         project: Option<String>,
     },
     /// Resolve or inspect the model-tier sizing policy for dispatch steps.
+    #[cfg(feature = "ext-models")]
     Model {
         #[command(subcommand)]
         command: ModelCommand,
@@ -590,6 +591,7 @@ pub(crate) enum BacklogCommand {
     },
 }
 
+#[cfg(feature = "ext-models")]
 #[derive(Subcommand)]
 pub(crate) enum ModelCommand {
     /// Resolve a dispatch step (plus optional tier hint) to a concrete model id

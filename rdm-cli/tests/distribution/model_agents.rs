@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use rdm_core::model_policy::is_claude_agent_alias;
+use rdm_ext_models::policy::is_claude_agent_alias;
 
 use crate::support::{Emit, entries, frontmatter, tree};
 

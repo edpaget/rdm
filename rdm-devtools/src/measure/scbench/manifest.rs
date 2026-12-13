@@ -14,9 +14,10 @@
 //!
 //! An arm's `models` table ([`Arm::models`], deep-merged over its base's) is
 //! written into the arm plan repo's `rdm.toml` as its `[models]` section. It
-//! is validated strictly at load through rdm-core's own config types: core's
-//! parser and validation, then refusal of any key core does not read and of a
-//! `preset` name that is neither built in nor defined by the table.
+//! is validated strictly at load through the models extension's own config
+//! types: its `[models]` parser and validation, then refusal of any key it
+//! does not read and of a `preset` name that is neither built in nor defined
+//! by the table.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -451,16 +452,19 @@ fn models_document(models: &toml::Table) -> String {
     doc.to_string()
 }
 
-/// Validates arm `name`'s `models` table strictly through rdm-core's own
-/// config types: core's parser and `[models]` validation, then any key core
-/// does not read (found by a round trip through core's `ModelsConfig`), then
-/// the `preset` name against the built-in and the table's own presets.
+/// Validates arm `name`'s `models` table strictly through the models
+/// extension's own config types: its `[models]` parser and validation, then
+/// any key it does not read (found by a round trip through its
+/// `ModelsConfig`), then the `preset` name against the built-in and the
+/// table's own presets.
 fn validate_models(name: &str, models: &toml::Table) -> Result<(), String> {
-    use rdm_core::model_policy::{PresetRequest, select_preset};
-    let config = rdm_core::config::Config::from_toml(&models_document(models))
-        .map_err(|e| format!("arm {name}: models: {e}"))?;
-    let read = toml::Value::try_from(config.models.clone().unwrap_or_default())
-        .map_err(|e| format!("arm {name}: models: {e}"))?;
+    use rdm_ext_models::config::ModelsConfig;
+    use rdm_ext_models::policy::{PresetRequest, select_preset};
+    let config = ModelsConfig::from_document(&models_document(models))
+        .map_err(|e| format!("arm {name}: models: {e}"))?
+        .unwrap_or_default();
+    let read =
+        toml::Value::try_from(config.clone()).map_err(|e| format!("arm {name}: models: {e}"))?;
     if let Some(path) = unread_key(models, read.as_table(), "models") {
         return Err(format!(
             "arm {name}: {path} is not a [models] key rdm reads"
@@ -474,8 +478,8 @@ fn validate_models(name: &str, models: &toml::Table) -> Result<(), String> {
 }
 
 /// The dotted path (under `path`) of the first key of `input` that `read`
-/// (the same table after a round trip through core's types) lacks: a
-/// non-table value, or a non-empty sub-table, core dropped.
+/// (the same table after a round trip through the models extension's
+/// types) lacks: a non-table value, or a non-empty sub-table, they dropped.
 fn unread_key(input: &toml::Table, read: Option<&toml::Table>, path: &str) -> Option<String> {
     for (key, value) in input {
         let here = format!("{path}.{key}");

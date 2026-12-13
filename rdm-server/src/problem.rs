@@ -475,10 +475,7 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("cannot set both '{field}' and 'clear_{field}'")),
                 instance: None,
             },
-            // An unknown preset is a caller-supplied name naming no preset; an
-            // escalation on a non-escalating step, or an item tier on a step
-            // other than review-verify, is a malformed resolve request. The
-            // config-key refusals name a key or value the caller supplied.
+            // The config-key refusals name a key or value the caller supplied.
             Error::KeyNotProjectScopable { .. }
             | Error::UnknownConfigKey { .. }
             | Error::RetiredConfigKey { .. }
@@ -486,10 +483,7 @@ impl From<&Error> for ProblemDetail {
             | Error::InvalidConfigBool { .. }
             | Error::EmptyVerifyCommand
             | Error::InvalidQuickFilters { .. }
-            | Error::MinRdmVersionTooNew { .. }
-            | Error::UnknownModelPreset { .. }
-            | Error::StepDoesNotEscalate { .. }
-            | Error::ItemTierNotApplicable { .. } => ProblemDetail {
+            | Error::MinRdmVersionTooNew { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -670,47 +664,6 @@ mod tests {
         for key in rdm_core::config::PROJECT_SCOPABLE_KEYS {
             assert!(detail.contains(key), "{key} missing from: {detail}");
         }
-    }
-
-    #[test]
-    fn from_unknown_model_preset_is_bad_request() {
-        let err = Error::UnknownModelPreset {
-            name: "nope".to_string(),
-            source: None,
-            available: vec!["fable".to_string(), "fable-build".to_string()],
-        };
-        let pd = ProblemDetail::from(&err);
-        assert_eq!(pd.status, 400);
-        assert_eq!(pd.title, "Bad Request");
-        let detail = pd.detail.unwrap();
-        assert!(detail.contains("nope"), "{detail}");
-        assert!(detail.contains("fable, fable-build"), "{detail}");
-    }
-
-    #[test]
-    fn from_step_does_not_escalate_is_bad_request() {
-        let err = Error::StepDoesNotEscalate {
-            step: "plan".to_string(),
-        };
-        let pd = ProblemDetail::from(&err);
-        assert_eq!(pd.status, 400);
-        assert_eq!(pd.title, "Bad Request");
-        let detail = pd.detail.unwrap();
-        assert!(detail.contains("'plan' does not escalate"), "{detail}");
-    }
-
-    #[test]
-    fn item_tier_not_applicable_maps_to_400() {
-        let err = Error::ItemTierNotApplicable {
-            step: "implement".to_string(),
-        };
-        let pd = ProblemDetail::from(&err);
-        assert_eq!(pd.status, 400);
-        assert_eq!(pd.title, "Bad Request");
-        assert_eq!(
-            pd.detail.as_deref(),
-            Some("--item-tier applies only to review-verify, not 'implement'")
-        );
     }
 
     #[test]

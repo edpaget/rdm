@@ -121,7 +121,7 @@ pub fn run(
 /// Returns an error if the repo or global config is invalid.
 fn generate_model_agents(root: &Path) -> Result<Vec<ModelAgentFile>> {
     let config = paths::load_model_config_strict(root)?;
-    let agents: Vec<ModelAgent> = rdm_core::model_policy::model_agents(&config)?
+    let agents: Vec<ModelAgent> = rdm_ext_models::policy::model_agents(&config)?
         .into_iter()
         .map(|(name, profile)| ModelAgent {
             name,

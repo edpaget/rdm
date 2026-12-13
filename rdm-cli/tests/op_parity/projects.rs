@@ -1,6 +1,5 @@
 //! The projects family (`rdm-ext-projects`): project documents, the plan
-//! repo's configuration, the model policy, the verification command and
-//! the data model.
+//! repo's configuration, the verification command and the data model.
 //!
 //! `config get` and `config list` print text only, so their rows compare
 //! the operation's values with that text: `config get <key> --raw` prints
@@ -14,21 +13,6 @@ use crate::harness::{Opts, Repo, fresh};
 read_rows! {
     project_show: ["project", "show", "fbm"] => "project.show" { "name": "fbm" },
     project_list: ["project", "list"] => "project.list" {},
-    model_show: ["model", "show"] => "model.show" {},
-    model_show_preset: ["model", "show", "--preset", "fable-build"]
-        => "model.show" { "preset": "fable-build" },
-    model_show_codex_host: ["model", "show", "--host", "codex"]
-        => "model.show" { "host": "codex" },
-    model_resolve_plan: ["model", "resolve", "plan"] => "model.resolve" { "step": "plan" },
-    model_resolve_tier_hint: ["model", "resolve", "implement", "--tier", "large"]
-        => "model.resolve" { "step": "implement", "tier": "large" },
-    model_resolve_escalation: [
-        "model", "resolve", "plan-revise", "--prior-escalations", "1", "--blocking-finding"
-    ] => "model.resolve" {
-        "step": "plan-revise", "prior_escalations": 1, "blocking_finding": true
-    },
-    model_resolve_cross_unset: ["model", "resolve", "review-find-cross"]
-        => "model.resolve" { "step": "review-find-cross" },
     verify_resolve_set: ["verify", "resolve", "--project", "fbm"]
         => "verify.resolve" { "project": "fbm" },
     verify_resolve_unresolved: ["verify", "resolve", "--project", "other"]
@@ -55,11 +39,6 @@ write_rows! {
 }
 
 refusal_rows! {
-    model_show_preset_and_no_preset: ["model", "show", "--preset", "fable-build", "--no-preset"]
-        => "model.show" { "preset": "fable-build", "no_preset": true },
-    model_resolve_preset_and_no_preset: [
-        "model", "resolve", "plan", "--preset", "fable-build", "--no-preset"
-    ] => "model.resolve" { "step": "plan", "preset": "fable-build", "no_preset": true },
     project_update_source_and_clear_source: [
         "project", "update", "fbm", "--source-repo", "https://example.com/fbm.git",
         "--clear-source"

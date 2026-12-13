@@ -4,13 +4,13 @@
 //! It offers the project-level commands as host operations — the project
 //! documents (`project.create`, `project.show`, `project.update`,
 //! `project.list`), the plan repo's configuration (`config.get`,
-//! `config.list`, `config.set`), the model policy (`model.resolve`,
-//! `model.show`), the configured verification command (`verify.resolve`)
-//! and the data model (`describe.show`) — by wrapping the same `rdm_core`
-//! functions the matching commands call. Each operation runs them over a
-//! [`HostStore`], so every read and write of the plan repo goes through the
-//! host, and returns the `rdm_core::json` value the command prints with
-//! `--format json`.
+//! `config.list`, `config.set`), the configured verification command
+//! (`verify.resolve`) and the data model (`describe.show`) — by wrapping
+//! the same `rdm_core` functions the matching commands call. Each operation
+//! runs them over a [`HostStore`], so every read and write of the plan repo
+//! goes through the host, and returns the `rdm_core::json` value the command
+//! prints with `--format json`. The model policy operations belong to the
+//! `models` extension.
 //!
 //! Configuration is resolved as the commands resolve it: `rdm.toml` is read
 //! through the host's store, the global config through
@@ -28,18 +28,12 @@
 
 use std::collections::BTreeMap;
 
-use rdm_core::config::{Config, GlobalConfig};
-use rdm_core::error::Error as CoreError;
+use rdm_core::config::Config;
 use rdm_core::json;
-use rdm_core::model::ModelTier;
-use rdm_core::model_policy::{DispatchStep, Escalation, Host, PresetRequest, ResolveRequest};
 use rdm_core::ops::project::SourceUpdate;
-use rdm_core::root::GlobalConfigFile;
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{
-    array_of, boolean, integer, object, object_with, project, slug, string, strings,
-};
+use rdm_extkit::schema::{array_of, boolean, object, project, slug, string, strings};
 use rdm_host::{
     AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
 };
@@ -62,10 +56,6 @@ impl ProjectsExtension {
 }
 
 const KIT: Kit = Kit::new(ProjectsExtension::NAME);
-
-const TIERS: &[&str] = &["small", "medium", "large", "frontier"];
-
-const HOSTS: &[&str] = &["claude", "codex"];
 
 /// Hints for an operation that takes `positional` positionally and has no
 /// `project` input to default from `RDM_PROJECT`.
@@ -104,50 +94,7 @@ fn config_value_schema() -> Value {
     })
 }
 
-/// The keys `model resolve --format json` always carries.
-fn resolved_model_schema() -> Value {
-    object_with(&[
-        "step", "host", "preset", "tier", "model", "effort", "provider",
-    ])
-}
-
-/// The keys `model show --format json` always carries.
-fn model_policy_schema() -> Value {
-    object_with(&[
-        "host",
-        "preset",
-        "presets",
-        "small",
-        "medium",
-        "large",
-        "frontier",
-        "review_floor",
-        "plan_floor",
-        "escalation_cap",
-        "profiles",
-        "steps",
-    ])
-}
-
-/// The preset-selection inputs `model resolve` and `model show` share.
-fn preset_properties(properties: &mut Value) {
-    properties["preset"] = string();
-    properties["no_preset"] = boolean();
-}
-
 fn operations() -> Vec<OperationSpec> {
-    let mut resolve_properties = json!({
-        "step": string(),
-        "tier": { "enum": TIERS },
-        "item_tier": { "enum": TIERS },
-        "host": { "enum": HOSTS },
-        "prior_escalations": integer(0),
-        "blocking_finding": boolean(),
-        "verify_failed": boolean()
-    });
-    preset_properties(&mut resolve_properties);
-    let mut show_properties = json!({ "host": { "enum": HOSTS } });
-    preset_properties(&mut show_properties);
     vec![
         OperationSpec {
             name: "project.create".to_string(),
@@ -241,24 +188,6 @@ fn operations() -> Vec<OperationSpec> {
             renders: Vec::new(),
         },
         OperationSpec {
-            name: "model.resolve".to_string(),
-            summary: "Resolve a dispatch step to a model and effort".to_string(),
-            input: object(&["step"], resolve_properties),
-            output: resolved_model_schema(),
-            mutates: false,
-            hints: positional(&["step"]),
-            renders: Vec::new(),
-        },
-        OperationSpec {
-            name: "model.show".to_string(),
-            summary: "Show the resolved model policy for a host".to_string(),
-            input: object(&[], show_properties),
-            output: model_policy_schema(),
-            mutates: false,
-            hints: positional(&[]),
-            renders: Vec::new(),
-        },
-        OperationSpec {
             name: "verify.resolve".to_string(),
             summary: "Resolve a project's configured verification command".to_string(),
             input: object(&["project"], json!({ "project": project() })),
@@ -338,33 +267,6 @@ struct ConfigSetInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ModelResolveInput {
-    step: String,
-    tier: Option<String>,
-    item_tier: Option<String>,
-    host: Option<String>,
-    preset: Option<String>,
-    #[serde(default)]
-    no_preset: bool,
-    #[serde(default)]
-    prior_escalations: u32,
-    #[serde(default)]
-    blocking_finding: bool,
-    #[serde(default)]
-    verify_failed: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ModelShowInput {
-    host: Option<String>,
-    preset: Option<String>,
-    #[serde(default)]
-    no_preset: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct VerifyResolveInput {
     project: String,
 }
@@ -384,46 +286,6 @@ fn env(key: &str) -> Option<String> {
 /// counts as the default config.
 fn repo_config_lenient(store: &impl Store) -> Config {
     rdm_core::io::load_config(store).unwrap_or_default()
-}
-
-/// `rdm.toml` as `rdm model` reads it: missing is the default config, but a
-/// file that does not parse or validate is an error.
-fn repo_config_strict(store: &impl Store) -> Result<Config, ExtensionError> {
-    match rdm_core::io::load_config(store) {
-        Err(CoreError::ConfigNotFound) => Ok(Config::default()),
-        other => other.map_err(|e| KIT.core(e)),
-    }
-}
-
-/// The global config as `rdm model` reads it: missing is the default, an
-/// unreadable or invalid file an error.
-fn global_config_strict() -> Result<GlobalConfig, ExtensionError> {
-    match rdm_core::root::read_global_config() {
-        GlobalConfigFile::Missing => Ok(GlobalConfig::default()),
-        GlobalConfigFile::Loaded(config) => Ok(*config),
-        GlobalConfigFile::Unreadable { path, error } => Err(KIT.internal(
-            "global-config-unreadable",
-            format!("failed to read {}: {error}", path.display()),
-        )),
-        GlobalConfigFile::Invalid { path, error } => Err(KIT.internal(
-            "global-config-invalid",
-            format!("invalid config at {}: {error}", path.display()),
-        )),
-    }
-}
-
-/// The preset request the `preset`/`no_preset` inputs make, refusing both
-/// at once as the command's flags conflict.
-fn preset_request(
-    preset: Option<&str>,
-    no_preset: bool,
-) -> Result<PresetRequest<'_>, ExtensionError> {
-    match (preset, no_preset) {
-        (Some(_), true) => Err(KIT.invalid_input("`preset` and `no_preset` conflict")),
-        (_, true) => Ok(PresetRequest::NoPreset),
-        (Some(name), false) => Ok(PresetRequest::Named(name)),
-        (None, false) => Ok(PresetRequest::Unspecified),
-    }
 }
 
 impl Extension for ProjectsExtension {
@@ -533,68 +395,6 @@ impl Extension for ProjectsExtension {
                     },
                 ))
             }
-            "model.resolve" => {
-                let ModelResolveInput {
-                    step,
-                    tier,
-                    item_tier,
-                    host,
-                    preset,
-                    no_preset,
-                    prior_escalations,
-                    blocking_finding,
-                    verify_failed,
-                } = KIT.input(raw)?;
-                let request = preset_request(preset.as_deref(), no_preset)?;
-                let config =
-                    repo_config_strict(&store)?.with_global_defaults(&global_config_strict()?);
-                let (policy, selected) =
-                    rdm_core::model_policy::select_policy(request, &config, env)
-                        .map_err(|e| KIT.core(e))?;
-                let step: DispatchStep = step
-                    .parse()
-                    .map_err(|e: rdm_core::model::ParseError| KIT.invalid_input(e.to_string()))?;
-                let hint = KIT.parse::<ModelTier>(tier)?;
-                let item_tier = KIT.parse::<ModelTier>(item_tier)?;
-                let host = KIT.parse::<Host>(host)?.unwrap_or_default();
-                let view = rdm_core::model_policy::resolve_view(
-                    &policy,
-                    selected.as_ref(),
-                    &ResolveRequest {
-                        step,
-                        hint,
-                        host,
-                        escalation: Escalation {
-                            prior: prior_escalations,
-                            blocking_finding,
-                            verify_failed,
-                        },
-                        item_tier,
-                    },
-                )
-                .map_err(|e| KIT.core(e))?;
-                KIT.output(view)
-            }
-            "model.show" => {
-                let ModelShowInput {
-                    host,
-                    preset,
-                    no_preset,
-                } = KIT.input(raw)?;
-                let request = preset_request(preset.as_deref(), no_preset)?;
-                let config =
-                    repo_config_strict(&store)?.with_global_defaults(&global_config_strict()?);
-                let (policy, selected) =
-                    rdm_core::model_policy::select_policy(request, &config, env)
-                        .map_err(|e| KIT.core(e))?;
-                let host = KIT.parse::<Host>(host)?.unwrap_or_default();
-                KIT.output(rdm_core::model_policy::show_view(
-                    &policy,
-                    selected.as_ref(),
-                    rdm_core::model_policy::available_presets(&config),
-                    host,
-                ))
-            }
             "verify.resolve" => {
                 let VerifyResolveInput { project } = KIT.input(raw)?;
                 let global = rdm_core::root::load_global_config();
@@ -644,8 +444,6 @@ mod tests {
             "config.get",
             "config.list",
             "config.set",
-            "model.resolve",
-            "model.show",
             "verify.resolve",
             "describe.show",
         ] {
