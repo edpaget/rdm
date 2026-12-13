@@ -6,7 +6,9 @@
 //! it was. This module is the table's one reader: [`ModelsConfig::from_document`]
 //! parses and validates it from the whole document text, [`effective`]
 //! picks the table a run uses from the repo and global configs, and
-//! [`load_strict`] does both over the two config files' text.
+//! [`load_strict`] does both over the two config files' text, reporting
+//! each key in a `[models]` table that the schema does not know as an
+//! [`UnknownKey`]: still ignored, never an error.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -465,12 +467,88 @@ impl ModelsConfig {
     /// assert!(ModelsConfig::from_document("[models.profiles.codex.small]\neffort = \"max\"\n").is_err());
     /// ```
     pub fn from_document(text: &str) -> Result<Option<ModelsConfig>> {
-        let document: ModelsDocument = toml::from_str(text).map_err(Error::from)?;
-        if let Some(models) = &document.models {
-            validate_models(models)?;
-        }
-        Ok(document.models)
+        parse_document(text).map(|(models, _)| models)
     }
+}
+
+/// Parses and validates the `[models]` table of `text`, as
+/// [`ModelsConfig::from_document`] does, and returns with it the dotted
+/// path of each key inside the table the schema does not know
+/// (`models.profiles.claude.small.modle`), in the order the deserializer
+/// met them. Keys outside `[models]` are rdm-core's and not reported.
+fn parse_document(text: &str) -> Result<(Option<ModelsConfig>, Vec<String>)> {
+    let mut unknown = Vec::new();
+    let deserializer = toml::Deserializer::parse(text).map_err(Error::from)?;
+    let document: ModelsDocument = serde_ignored::deserialize(deserializer, |path| {
+        let mut segments = Vec::new();
+        key_segments(&path, &mut segments);
+        if segments.first().map(String::as_str) == Some("models") {
+            unknown.push(segments.join("."));
+        }
+    })
+    .map_err(Error::from)?;
+    if let Some(models) = &document.models {
+        validate_models(models)?;
+    }
+    Ok((document.models, unknown))
+}
+
+/// Appends `path`'s key segments to `segments`, outermost first: each map
+/// key and sequence index, skipping the `Option` and newtype layers
+/// `serde_ignored` records between them (its own `Display` prints each as
+/// a `?` segment).
+fn key_segments(path: &serde_ignored::Path<'_>, segments: &mut Vec<String>) {
+    use serde_ignored::Path;
+    match path {
+        Path::Root => {}
+        Path::Seq { parent, index } => {
+            key_segments(parent, segments);
+            segments.push(index.to_string());
+        }
+        Path::Map { parent, key } => {
+            key_segments(parent, segments);
+            segments.push(key.clone());
+        }
+        Path::Some { parent }
+        | Path::NewtypeStruct { parent }
+        | Path::NewtypeVariant { parent } => key_segments(parent, segments),
+    }
+}
+
+/// A key in a `[models]` table that the schema does not know: ignored, and
+/// reported so a misspelling does not go unnoticed.
+///
+/// It prints as the `model.*` operations warn of it:
+/// ``unknown key `models.smal` in rdm.toml is ignored — check its spelling``.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownKey {
+    /// The file it is in: `rdm.toml` for the repo config, else the global
+    /// config file's path.
+    pub file: String,
+    /// Its dotted path in the document, starting `models.`.
+    pub key: String,
+}
+
+impl fmt::Display for UnknownKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unknown key `{}` in {} is ignored — check its spelling",
+            self.key, self.file
+        )
+    }
+}
+
+/// What [`load_strict`] loads: the `[models]` table a run uses, and every
+/// key the repo and global tables hold that the schema does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Loaded {
+    /// The effective table ([`effective`]).
+    pub models: ModelsConfig,
+    /// The unknown keys: the repo file's, then the global file's, each in
+    /// the order the deserializer met them. Both files are checked, even
+    /// when the repo table shadows the global one.
+    pub unknown_keys: Vec<UnknownKey>,
 }
 
 /// The `[models]` table a run uses: the repo config's, else the global
@@ -559,6 +637,10 @@ impl std::error::Error for LoadError {
 /// no table. The repo file is checked first, so when both are refused the
 /// repo's error is returned.
 ///
+/// A key inside either file's `[models]` table that the schema does not
+/// know is ignored, as it always was, and reported in
+/// [`Loaded::unknown_keys`].
+///
 /// This is the table's one loader: the `model.*` operations and the `rdm`
 /// binary's `rdm model` and `rdm agent-config` call it, each reporting a
 /// [`LoadError`] in its own words.
@@ -582,11 +664,17 @@ impl std::error::Error for LoadError {
 ///     text: "[models]\nsmall = \"haiku\"\n".to_string(),
 /// };
 /// // With no repo table, the global table applies.
-/// let models = load_strict(None, global()).unwrap();
-/// assert_eq!(models.small.as_deref(), Some("haiku"));
+/// let loaded = load_strict(None, global()).unwrap();
+/// assert_eq!(loaded.models.small.as_deref(), Some("haiku"));
 /// // A repo table replaces it wholesale.
-/// let models = load_strict(Some("[models]\nmedium = \"sonnet\"\n"), global()).unwrap();
-/// assert_eq!(models.small, None);
+/// let loaded = load_strict(Some("[models]\nmedium = \"sonnet\"\n"), global()).unwrap();
+/// assert_eq!(loaded.models.small, None);
+/// // An unknown key is ignored and reported.
+/// let loaded = load_strict(Some("[models]\nsmal = \"haiku\"\n"), GlobalConfigText::Missing).unwrap();
+/// assert_eq!(
+///     loaded.unknown_keys[0].to_string(),
+///     "unknown key `models.smal` in rdm.toml is ignored — check its spelling"
+/// );
 /// // A refused file is named by the error's variant.
 /// let bad = "[models.profiles.codex.small]\neffort = \"max\"\n";
 /// assert!(matches!(
@@ -602,11 +690,20 @@ impl std::error::Error for LoadError {
 pub fn load_strict(
     repo: Option<&str>,
     global: GlobalConfigText,
-) -> std::result::Result<ModelsConfig, LoadError> {
+) -> std::result::Result<Loaded, LoadError> {
+    let mut unknown_keys = Vec::new();
+    let unknown = |file: String, keys: Vec<String>| {
+        keys.into_iter().map(move |key| UnknownKey {
+            file: file.clone(),
+            key,
+        })
+    };
     let repo = match repo {
         Some(text) => {
             Config::from_toml(text).map_err(LoadError::Repo)?;
-            ModelsConfig::from_document(text).map_err(LoadError::Repo)?
+            let (models, keys) = parse_document(text).map_err(LoadError::Repo)?;
+            unknown_keys.extend(unknown("rdm.toml".to_string(), keys));
+            models
         }
         None => None,
     };
@@ -621,10 +718,15 @@ pub fn load_strict(
                 error: Box::new(error),
             };
             GlobalConfig::from_toml(&text).map_err(invalid)?;
-            ModelsConfig::from_document(&text).map_err(invalid)?
+            let (models, keys) = parse_document(&text).map_err(invalid)?;
+            unknown_keys.extend(unknown(path.display().to_string(), keys));
+            models
         }
     };
-    Ok(effective(repo, global))
+    Ok(Loaded {
+        models: effective(repo, global),
+        unknown_keys,
+    })
 }
 
 #[cfg(test)]
@@ -1303,5 +1405,58 @@ effort = "medium"
         };
         // A repo error prints as core's own error, without a file name.
         assert_eq!(err.to_string(), error.to_string());
+    }
+
+    /// A `[models]` table with an unknown key at its top and one in a
+    /// nested profile.
+    const UNKNOWN_KEY: &str =
+        "[models]\nsmal = \"haiku\"\n\n[models.profiles.claude.small]\nmodle = \"x\"\n";
+
+    #[test]
+    fn an_unknown_models_key_is_reported_not_refused() {
+        let global = GlobalConfigText::Read {
+            path: PathBuf::from("/home/me/.config/rdm/config.toml"),
+            text: "[models.presets.fast.claude]\ntier = \"x\"\n".to_string(),
+        };
+        let loaded = load_strict(Some(UNKNOWN_KEY), global).unwrap();
+        assert_eq!(loaded.models.small, None, "the unknown key is ignored");
+        let messages: Vec<String> = loaded
+            .unknown_keys
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            messages,
+            [
+                "unknown key `models.smal` in rdm.toml is ignored — check its spelling",
+                "unknown key `models.profiles.claude.small.modle` in rdm.toml is ignored — \
+                 check its spelling",
+                "unknown key `models.presets.fast.claude.tier` in \
+                 /home/me/.config/rdm/config.toml is ignored — check its spelling",
+            ]
+        );
+    }
+
+    #[test]
+    fn keys_outside_models_are_not_reported() {
+        let text = "default_project = \"x\"\nunknown_top = 1\n[models]\nsmall = \"haiku\"\n";
+        let (models, unknown) = parse_document(text).unwrap();
+        assert_eq!(models.unwrap().small.as_deref(), Some("haiku"));
+        assert!(unknown.is_empty(), "{unknown:?}");
+    }
+
+    #[test]
+    fn an_invalid_models_value_still_refuses() {
+        // An effort its host does not accept.
+        assert!(matches!(
+            load_strict(Some(INVALID), GlobalConfigText::Missing),
+            Err(LoadError::Repo(Error::InvalidConfigValue { .. }))
+        ));
+        // A type error, beside an unknown key.
+        let typed = "[models]\nsmal = \"haiku\"\nsmall = 3\n";
+        assert!(matches!(
+            load_strict(Some(typed), GlobalConfigText::Missing),
+            Err(LoadError::Repo(Error::ConfigParse(_)))
+        ));
     }
 }

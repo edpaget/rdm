@@ -544,3 +544,64 @@ fn task_create_operation_defaults_title_and_priority_like_the_command() {
     );
     assert_eq!(operation, command);
 }
+
+/// A plan repo whose `rdm.toml` carries a `[models]` table with the
+/// unknown key `smal`.
+fn with_an_unknown_models_key() -> TempDir {
+    let dir = TempDir::new().unwrap();
+    run(dir.path(), &["init"]);
+    let config = dir.path().join("rdm.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[models]\nsmal = \"haiku\"\n");
+    std::fs::write(&config, text).unwrap();
+    dir
+}
+
+const UNKNOWN_KEY_WARNING: &str =
+    "unknown key `models.smal` in rdm.toml is ignored — check its spelling";
+
+#[test]
+fn op_call_prints_an_operations_warning_on_stderr_and_exits_zero() {
+    let dir = with_an_unknown_models_key();
+    let out = rdm(dir.path())
+        .args(["op", "call", "model.show", "--input", "{}"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == format!("warning: {UNKNOWN_KEY_WARNING}")),
+        "{stderr}"
+    );
+    let stdout: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stdout["host"], "claude", "the bare model.show output");
+    assert!(stdout.get("warnings").is_none(), "{stdout}");
+}
+
+#[test]
+fn op_call_json_carries_warnings_in_a_warnings_array() {
+    let dir = with_an_unknown_models_key();
+    let out = rdm(dir.path())
+        .args([
+            "op",
+            "call",
+            "model.show",
+            "--input",
+            "{}",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("warning:"), "{stderr}");
+    let stdout: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(stdout["output"]["host"], "claude", "{stdout}");
+    assert_eq!(
+        stdout["warnings"],
+        json!([{ "code": "models.unknown-key", "message": UNKNOWN_KEY_WARNING }])
+    );
+}

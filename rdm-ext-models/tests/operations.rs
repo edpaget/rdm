@@ -8,7 +8,7 @@ use rdm_core::store::MemoryStore;
 use rdm_ext_models::ModelsExtension;
 use rdm_ext_models::config::ModelsConfig;
 use rdm_ext_models::policy::{DispatchStep, model_agents};
-use rdm_host::{CallContext, ErrorClass, ExtensionHost, Ports};
+use rdm_host::{CallContext, ErrorClass, ExtensionHost, Ports, Warning};
 use serde_json::{Value, json};
 
 /// A `[models]` table that reaches non-alias models on the Claude host
@@ -189,4 +189,34 @@ fn model_step_refuses_an_unknown_step_with_the_step_list() {
     assert_eq!(err.class(), ErrorClass::InvalidInput, "{err}");
     let message = "bogus".parse::<DispatchStep>().unwrap_err().to_string();
     assert!(err.to_string().contains(&message), "{err}");
+}
+
+/// A global config file with an unknown `[models]` key.
+fn global_config_with_an_unknown_key() -> GlobalConfigText {
+    GlobalConfigText::Read {
+        path: "config.toml".into(),
+        text: "[models]\nlarge = \"opus\"\nlrage = \"opus\"\n".to_string(),
+    }
+}
+
+#[test]
+fn model_show_warns_of_an_unknown_key() {
+    let mut store = MemoryStore::with_contents(vec![("rdm.toml", "[models]\nsmal = \"haiku\"\n")]);
+    let context = CallContext::new(None);
+    let outcome = host_with(global_config_with_an_unknown_key)
+        .call(Ports::new(&mut store, &context), "model.show", json!({}))
+        .unwrap();
+    assert_eq!(
+        outcome.warnings,
+        vec![
+            Warning::new(
+                "models.unknown-key",
+                "unknown key `models.smal` in rdm.toml is ignored — check its spelling"
+            ),
+            Warning::new(
+                "models.unknown-key",
+                "unknown key `models.lrage` in config.toml is ignored — check its spelling"
+            ),
+        ]
+    );
 }

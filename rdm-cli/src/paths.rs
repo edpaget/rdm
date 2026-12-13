@@ -199,7 +199,7 @@ pub fn load_model_config_strict(root: &Path) -> Result<rdm_ext_models::config::M
         }
     };
     let global = rdm_core::root::read_global_config_text();
-    load_strict(repo.as_deref(), global).map_err(|err| match err {
+    let loaded = load_strict(repo.as_deref(), global).map_err(|err| match err {
         LoadError::Repo(e) => anyhow::anyhow!("invalid config at {}: {e}", config_path.display()),
         LoadError::GlobalUnreadable { path, error } => {
             anyhow::Error::new(error).context(format!("failed to read {}", path.display()))
@@ -207,7 +207,10 @@ pub fn load_model_config_strict(root: &Path) -> Result<rdm_ext_models::config::M
         LoadError::GlobalInvalid { path, error } => {
             anyhow::anyhow!("invalid config at {}: {error}", path.display())
         }
-    })
+    })?;
+    // `rdm model` reaches no operation, so it reports no unknown key: only
+    // the `model.*` operations warn of them.
+    Ok(loaded.models)
 }
 
 /// Loads the repo config from `<root>/rdm.toml`, returning `Default` if missing.

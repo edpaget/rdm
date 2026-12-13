@@ -9,6 +9,7 @@ use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, integer, object, object_with, string};
 use rdm_host::{
     AdapterHints, Extension, ExtensionError, Host as HostApi, HostStore, Manifest, OperationSpec,
+    Warning,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -217,24 +218,41 @@ fn env(key: &str) -> Option<String> {
 ///
 /// A refused repo file is core's error; a refused global file is an
 /// `internal` error naming the file (`models.global-config-unreadable` or
-/// `models.global-config-invalid`).
+/// `models.global-config-invalid`). Each key in either file's `[models]`
+/// table the schema does not know comes back as a `models.unknown-key`
+/// warning, for the operation to record once it has succeeded.
 fn strict_models(
     store: &impl Store,
     global: GlobalConfigText,
-) -> Result<ModelsConfig, ExtensionError> {
+) -> Result<(ModelsConfig, Vec<Warning>), ExtensionError> {
     let path = rdm_core::paths::config_path();
     let repo = if store.exists(&path) {
         Some(store.read(&path).map_err(|e| KIT.core(e.into()))?)
     } else {
         None
     };
-    load_strict(repo.as_deref(), global).map_err(|err| match err {
+    let loaded = load_strict(repo.as_deref(), global).map_err(|err| match err {
         LoadError::Repo(e) => KIT.core(e),
         LoadError::GlobalUnreadable { .. } => {
             KIT.internal("global-config-unreadable", err.to_string())
         }
         LoadError::GlobalInvalid { .. } => KIT.internal("global-config-invalid", err.to_string()),
-    })
+    })?;
+    let warnings = loaded
+        .unknown_keys
+        .iter()
+        .map(|key| KIT.warning("unknown-key", key.to_string()))
+        .collect();
+    Ok((loaded.models, warnings))
+}
+
+/// Records each of `warnings` through the store's host, and returns
+/// `output`: what an operation does once it has succeeded.
+fn warned(store: &mut HostStore<'_>, warnings: Vec<Warning>, output: Value) -> Value {
+    for warning in warnings {
+        store.host().warn(warning);
+    }
+    output
 }
 
 /// The preset request the `preset`/`no_preset` inputs make, refusing both
@@ -269,7 +287,7 @@ impl Extension for ModelsExtension {
         raw: Value,
         host: &mut dyn HostApi,
     ) -> Result<Value, ExtensionError> {
-        let store = HostStore::new(host);
+        let mut store = HostStore::new(host);
         match op {
             "model.resolve" => {
                 let ModelResolveInput {
@@ -284,7 +302,7 @@ impl Extension for ModelsExtension {
                     verify_failed,
                 } = KIT.input(raw)?;
                 let request = preset_request(preset.as_deref(), no_preset)?;
-                let models = strict_models(&store, (self.global_config)())?;
+                let (models, warnings) = strict_models(&store, (self.global_config)())?;
                 let (policy, selected) = select_policy(request, &models, env)
                     .map_err(|e| e.into_extension_error(KIT))?;
                 let step = parse_step(&step)?;
@@ -307,7 +325,7 @@ impl Extension for ModelsExtension {
                     },
                 )
                 .map_err(|e| e.into_extension_error(KIT))?;
-                KIT.output(view)
+                Ok(warned(&mut store, warnings, KIT.output(view)?))
             }
             "model.show" => {
                 let ModelShowInput {
@@ -316,20 +334,21 @@ impl Extension for ModelsExtension {
                     no_preset,
                 } = KIT.input(raw)?;
                 let request = preset_request(preset.as_deref(), no_preset)?;
-                let models = strict_models(&store, (self.global_config)())?;
+                let (models, warnings) = strict_models(&store, (self.global_config)())?;
                 let (policy, selected) = select_policy(request, &models, env)
                     .map_err(|e| e.into_extension_error(KIT))?;
                 let host = KIT.parse::<Host>(host)?.unwrap_or_default();
-                KIT.output(show_view(
+                let output = KIT.output(show_view(
                     &policy,
                     selected.as_ref(),
                     available_presets(&models),
                     host,
-                ))
+                ))?;
+                Ok(warned(&mut store, warnings, output))
             }
             "model.agents" => {
                 let NoInput {} = KIT.input(raw)?;
-                let models = strict_models(&store, (self.global_config)())?;
+                let (models, warnings) = strict_models(&store, (self.global_config)())?;
                 let agents: Vec<Value> = model_agents(&models)
                     .map_err(|e| e.into_extension_error(KIT))?
                     .into_iter()
@@ -341,7 +360,8 @@ impl Extension for ModelsExtension {
                         })
                     })
                     .collect();
-                KIT.output(json!({ "agents": agents }))
+                let output = KIT.output(json!({ "agents": agents }))?;
+                Ok(warned(&mut store, warnings, output))
             }
             "model.step" => {
                 let ModelStepInput { step } = KIT.input(raw)?;

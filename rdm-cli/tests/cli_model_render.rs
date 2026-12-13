@@ -125,6 +125,11 @@ const BAD_TYPE: &str = "[models.profiles.claude.small]\neffort = \"ultra\"\n";
 /// A `[models]` validation error: `max` is not a codex effort.
 const BAD_CODEX: &str = "[models.profiles.codex.small]\neffort = \"max\"\n";
 
+/// A `[models]` table with two keys rdm does not know: one at its top,
+/// one in a profile. Each is ignored and warned of.
+const UNKNOWN_KEY: &str =
+    "[models]\nsmal = \"haiku\"\n\n[models.profiles.claude.small]\nmodle = \"x\"\n";
+
 /// A `[models]` key that is not a table.
 const NOT_TABLE: &str = "models = 3\n";
 
@@ -638,6 +643,24 @@ fn surface_cases() -> Vec<Case> {
             );
         }
     }
+
+    // An unknown `[models]` key is a warning, not an error, wherever an
+    // operation reads the table.
+    let show = ["op", "call", "model.show", "--input", "{}"];
+    cases.extend([
+        Case::new("op-show-repo-unknown-key", &show)
+            .init()
+            .repo(UNKNOWN_KEY),
+        Case::new("op-show-global-unknown-key", &show)
+            .init()
+            .global(UNKNOWN_KEY),
+        Case::new(
+            "agents-repo-unknown-key",
+            &["agent-config", "claude", "--agents", "--out", "<root>/out"],
+        )
+        .repo(UNKNOWN_KEY)
+        .dump(Dump::Tree("out")),
+    ]);
 
     cases.extend([
         Case::new(

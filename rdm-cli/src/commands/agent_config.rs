@@ -126,6 +126,8 @@ pub fn run(
 /// is run again through [`paths::load_model_config_strict`] to word the
 /// failure, so a refused config is reported as `rdm model` reports it,
 /// naming the file; the operation's own error names only a global one.
+/// The operation's warnings (an unknown `[models]` key) are printed on
+/// stderr here, before anything is written.
 ///
 /// # Errors
 ///
@@ -152,6 +154,8 @@ fn generate_model_agents(root: &Path, global: &GlobalConfig) -> Result<Vec<Model
             return Err(anyhow!("{err}"));
         }
     };
+    // Before any file is written or `Wrote …` line printed.
+    super::op::print_warnings(&outcome.warnings);
     let agents: Vec<ModelAgent> = serde_json::from_value(outcome.output["agents"].clone())
         .context("model.agents returned no list of agents")?;
     Ok(agent_config::render_model_agents(&agents))
