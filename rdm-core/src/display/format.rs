@@ -51,7 +51,21 @@ pub fn header_cells(labels: &[&str]) -> Vec<Vec<ast::Inline>> {
 }
 
 /// Right-align the first (`#`) column in Markdown; plain in the terminal.
-fn first_col_right(flavor: RenderFlavor) -> Vec<ast::Alignment> {
+///
+/// Shared with renderers outside `rdm-core` so their ranked tables align
+/// exactly like core's.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::ast::Alignment;
+/// use rdm_core::display::{RenderFlavor, first_col_right};
+///
+/// assert_eq!(first_col_right(RenderFlavor::Markdown), vec![Alignment::Right]);
+/// assert!(first_col_right(RenderFlavor::Terminal).is_empty());
+/// ```
+#[must_use]
+pub fn first_col_right(flavor: RenderFlavor) -> Vec<ast::Alignment> {
     match flavor {
         RenderFlavor::Markdown => vec![ast::Alignment::Right],
         RenderFlavor::Terminal => vec![],

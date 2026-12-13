@@ -26,7 +26,20 @@ pub fn roadmap_progress_label(done: usize, total: usize) -> String {
 ///
 /// The input is trimmed first. Truncation respects UTF-8 char boundaries: the
 /// cut point is moved back to the nearest boundary at or before `max_len`.
-pub(crate) fn truncate_snippet(s: &str, max_len: usize) -> String {
+///
+/// Shared with renderers outside `rdm-core` so their snippets read exactly
+/// like core's.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::display::truncate_snippet;
+///
+/// assert_eq!(truncate_snippet("  short  ", 40), "short");
+/// assert_eq!(truncate_snippet("abcdefghij", 5), "abcde...");
+/// ```
+#[must_use]
+pub fn truncate_snippet(s: &str, max_len: usize) -> String {
     let trimmed = s.trim();
     if trimmed.len() <= max_len {
         return trimmed.to_string();
