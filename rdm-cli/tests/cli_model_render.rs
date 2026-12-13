@@ -537,6 +537,16 @@ fn model_cases() -> Vec<Case> {
         Case::new("error-not-table", &["model", "show"]).repo(NOT_TABLE),
         Case::new("error-with-project", &["model", "show"]).repo(BAD_WITH_PROJECT),
     ]);
+
+    // A valid global `[models]` table applies when the repo sets none, and a
+    // repo table replaces it wholesale.
+    let show = ["model", "show", "--format", "human"];
+    cases.extend([
+        Case::new("show-global-rich.human", &show).global(RICH),
+        Case::new("show-repo-over-global.human", &show)
+            .repo(PRESET_KEY)
+            .global(RICH),
+    ]);
     cases
 }
 
@@ -550,6 +560,12 @@ fn surface_cases() -> Vec<Case> {
             &["agent-config", "claude", "--agents", "--out", "<root>/out"],
         )
         .repo(RICH)
+        .dump(Dump::Tree("out")),
+        Case::new(
+            "agents-global-rich",
+            &["agent-config", "claude", "--agents", "--out", "<root>/out"],
+        )
+        .global(RICH)
         .dump(Dump::Tree("out")),
         Case::new(
             "agents-default",
@@ -592,6 +608,17 @@ fn surface_cases() -> Vec<Case> {
     for (stem, op, input) in ops {
         let args = ["op", "call", op, "--input", input];
         cases.push(Case::new(format!("{stem}-rich"), &args).init().repo(RICH));
+        cases.push(
+            Case::new(format!("{stem}-global-rich"), &args)
+                .init()
+                .global(RICH),
+        );
+        cases.push(
+            Case::new(format!("{stem}-repo-over-global"), &args)
+                .init()
+                .repo(PRESET_KEY)
+                .global(RICH),
+        );
         for (bad, text) in [
             ("type", BAD_TYPE),
             ("codex", BAD_CODEX),

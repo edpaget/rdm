@@ -1,0 +1,102 @@
+$ rdm op call model.show --input {}
+status: 0
+--- stdout
+{
+  "escalation_cap": "xhigh",
+  "frontier": "opus",
+  "host": "claude",
+  "large": "opus",
+  "medium": "opus",
+  "plan_floor": "medium",
+  "preset": "fable",
+  "presets": [
+    "fable",
+    "fable-build"
+  ],
+  "profiles": {
+    "frontier": {
+      "effort": "xhigh",
+      "model": "opus"
+    },
+    "large": {
+      "effort": "high",
+      "model": "opus"
+    },
+    "medium": {
+      "effort": "medium",
+      "model": "opus"
+    },
+    "small": {
+      "effort": "low",
+      "model": "opus"
+    }
+  },
+  "review_floor": "medium",
+  "small": "opus",
+  "steps": [
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "plan",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "implement",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "review-find",
+      "tier": "medium"
+    },
+    {
+      "effort": "high",
+      "model": "fable",
+      "provider": "fable",
+      "step": "review-verify",
+      "tier": "large"
+    },
+    {
+      "effort": "low",
+      "model": "opus",
+      "provider": "opus",
+      "step": "mechanical",
+      "tier": "small"
+    },
+    {
+      "effort": "high",
+      "model": "fable",
+      "provider": "fable",
+      "step": "review-consolidate",
+      "tier": "large"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "plan-revise",
+      "tier": "medium"
+    },
+    {
+      "effort": "medium",
+      "model": "fable",
+      "provider": "fable",
+      "step": "implement-rework",
+      "tier": "medium"
+    },
+    {
+      "effort": null,
+      "model": null,
+      "provider": null,
+      "step": "review-find-cross",
+      "tier": "medium"
+    }
+  ]
+}
+--- stderr
