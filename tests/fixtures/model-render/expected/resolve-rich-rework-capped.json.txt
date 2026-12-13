@@ -1,0 +1,15 @@
+$ rdm model resolve implement-rework --prior-escalations 3 --blocking-finding --format json
+status: 0
+--- stdout
+{
+  "step": "implement-rework",
+  "host": "claude",
+  "preset": "team",
+  "tier": "frontier",
+  "model": "fable",
+  "effort": "high",
+  "provider": "fable",
+  "agent": "rdm-effort-high",
+  "escalations": 4
+}
+--- stderr

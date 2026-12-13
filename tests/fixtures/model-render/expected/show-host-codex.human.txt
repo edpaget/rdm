@@ -1,0 +1,24 @@
+$ rdm model show --host codex --format human
+status: 0
+--- stdout
+preset: none
+presets: fable, fable-build
+host: codex
+small: gpt-6-sol @ medium
+medium: gpt-6-sol @ high
+large: gpt-6-astra @ medium
+frontier: gpt-6-astra @ xhigh
+review_floor: medium
+plan_floor: medium
+escalation_cap: xhigh
+
+plan: gpt-6-sol @ high
+implement: gpt-6-sol @ high
+review-find: gpt-6-sol @ high
+review-verify: gpt-6-astra @ medium
+mechanical: gpt-6-sol @ medium
+review-consolidate: gpt-6-astra @ medium
+plan-revise: gpt-6-sol @ high
+implement-rework: gpt-6-sol @ high
+review-find-cross: unset
+--- stderr

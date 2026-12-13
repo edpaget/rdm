@@ -1,0 +1,6 @@
+$ rdm model show
+status: 1
+--- stdout
+--- stderr
+warning: ignoring malformed config at <config>/rdm/config.toml: invalid value 'max' for 'models.profiles.codex.small.effort' — valid values: low, medium, high, xhigh
+error: invalid config at <config>/rdm/config.toml: invalid value 'max' for 'models.profiles.codex.small.effort' — valid values: low, medium, high, xhigh

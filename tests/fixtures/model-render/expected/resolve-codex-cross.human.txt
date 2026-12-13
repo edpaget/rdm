@@ -1,0 +1,5 @@
+$ rdm model resolve review-find-cross --host codex --format human
+status: 0
+--- stdout
+--- stderr
+note: review-find-cross is unset — configure a model in [models.cross_find] or a preset's steps.review-find-cross to turn it on

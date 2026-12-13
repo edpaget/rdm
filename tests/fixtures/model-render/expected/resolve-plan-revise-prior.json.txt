@@ -1,0 +1,15 @@
+$ rdm model resolve plan-revise --prior-escalations 1 --format json
+status: 0
+--- stdout
+{
+  "step": "plan-revise",
+  "host": "claude",
+  "preset": null,
+  "tier": "medium",
+  "model": "opus",
+  "effort": "high",
+  "provider": "opus",
+  "agent": "rdm-effort-high",
+  "escalations": 1
+}
+--- stderr

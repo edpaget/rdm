@@ -1,0 +1,14 @@
+$ rdm model resolve review-find --format json
+status: 0
+--- stdout
+{
+  "step": "review-find",
+  "host": "claude",
+  "preset": "team",
+  "tier": "large",
+  "model": "opus",
+  "effort": "high",
+  "provider": "opus",
+  "agent": "rdm-effort-high"
+}
+--- stderr

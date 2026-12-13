@@ -1,0 +1,14 @@
+$ rdm model resolve review-consolidate --format json
+status: 0
+--- stdout
+{
+  "step": "review-consolidate",
+  "host": "claude",
+  "preset": null,
+  "tier": "large",
+  "model": "opus",
+  "effort": "high",
+  "provider": "opus",
+  "agent": "rdm-effort-high"
+}
+--- stderr

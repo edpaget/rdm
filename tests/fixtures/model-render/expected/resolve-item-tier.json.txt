@@ -1,0 +1,14 @@
+$ rdm model resolve review-verify --item-tier frontier --format json
+status: 0
+--- stdout
+{
+  "step": "review-verify",
+  "host": "claude",
+  "preset": null,
+  "tier": "frontier",
+  "model": "opus",
+  "effort": "xhigh",
+  "provider": "opus",
+  "agent": "rdm-effort-xhigh"
+}
+--- stderr

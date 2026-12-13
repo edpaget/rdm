@@ -1,0 +1,5 @@
+$ rdm model resolve implement --item-tier large
+status: 1
+--- stdout
+--- stderr
+error: --item-tier applies only to review-verify, not 'implement'

@@ -1,0 +1,24 @@
+$ rdm model show --preset fable --format human
+status: 0
+--- stdout
+preset: fable (from flag)
+presets: fable, fable-build
+host: claude
+small: opus @ low
+medium: opus @ medium
+large: opus @ high
+frontier: opus @ xhigh
+review_floor: medium
+plan_floor: medium
+escalation_cap: xhigh
+
+plan: fable @ medium
+implement: fable @ medium
+review-find: fable @ medium
+review-verify: fable @ high
+mechanical: opus @ low
+review-consolidate: fable @ high
+plan-revise: fable @ medium
+implement-rework: fable @ medium
+review-find-cross: unset
+--- stderr

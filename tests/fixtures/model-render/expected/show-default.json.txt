@@ -1,0 +1,102 @@
+$ rdm model show --format json
+status: 0
+--- stdout
+{
+  "host": "claude",
+  "preset": null,
+  "presets": [
+    "fable",
+    "fable-build"
+  ],
+  "small": "opus",
+  "medium": "opus",
+  "large": "opus",
+  "frontier": "opus",
+  "review_floor": "medium",
+  "plan_floor": "medium",
+  "escalation_cap": "xhigh",
+  "profiles": {
+    "small": {
+      "model": "opus",
+      "effort": "low"
+    },
+    "medium": {
+      "model": "opus",
+      "effort": "medium"
+    },
+    "large": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "frontier": {
+      "model": "opus",
+      "effort": "xhigh"
+    }
+  },
+  "steps": [
+    {
+      "step": "plan",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "implement",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "review-find",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "review-verify",
+      "tier": "large",
+      "model": "opus",
+      "effort": "high",
+      "provider": "opus"
+    },
+    {
+      "step": "mechanical",
+      "tier": "small",
+      "model": "opus",
+      "effort": "low",
+      "provider": "opus"
+    },
+    {
+      "step": "review-consolidate",
+      "tier": "large",
+      "model": "opus",
+      "effort": "high",
+      "provider": "opus"
+    },
+    {
+      "step": "plan-revise",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "implement-rework",
+      "tier": "medium",
+      "model": "opus",
+      "effort": "medium",
+      "provider": "opus"
+    },
+    {
+      "step": "review-find-cross",
+      "tier": "medium",
+      "model": null,
+      "effort": null,
+      "provider": null
+    }
+  ]
+}
+--- stderr

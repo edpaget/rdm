@@ -1,0 +1,13 @@
+$ rdm model resolve implement --host codex --format json
+status: 0
+--- stdout
+{
+  "step": "implement",
+  "host": "codex",
+  "preset": "team",
+  "tier": "small",
+  "model": "gpt-5-codex",
+  "effort": "low",
+  "provider": "gpt-5-codex"
+}
+--- stderr

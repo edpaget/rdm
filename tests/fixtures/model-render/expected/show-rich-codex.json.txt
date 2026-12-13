@@ -1,0 +1,104 @@
+$ rdm model show --host codex --format json
+status: 0
+--- stdout
+{
+  "host": "codex",
+  "preset": "team",
+  "presets": [
+    "fable",
+    "fable-build",
+    "team",
+    "zeta"
+  ],
+  "small": "gpt-5-mini",
+  "medium": "gpt-6-sol",
+  "large": "gpt-6-astra",
+  "frontier": "gpt-6-astra",
+  "review_floor": "large",
+  "plan_floor": "medium",
+  "escalation_cap": "high",
+  "profiles": {
+    "small": {
+      "model": "gpt-5-mini",
+      "effort": "low"
+    },
+    "medium": {
+      "model": "gpt-6-sol",
+      "effort": "high"
+    },
+    "large": {
+      "model": "gpt-6-astra",
+      "effort": "xhigh"
+    },
+    "frontier": {
+      "model": "gpt-6-astra",
+      "effort": "xhigh"
+    }
+  },
+  "steps": [
+    {
+      "step": "plan",
+      "tier": "large",
+      "model": "gpt-6-astra",
+      "effort": "xhigh",
+      "provider": "gpt-6-astra"
+    },
+    {
+      "step": "implement",
+      "tier": "small",
+      "model": "gpt-5-codex",
+      "effort": "low",
+      "provider": "gpt-5-codex"
+    },
+    {
+      "step": "review-find",
+      "tier": "large",
+      "model": "gpt-6-astra",
+      "effort": "xhigh",
+      "provider": "gpt-6-astra"
+    },
+    {
+      "step": "review-verify",
+      "tier": "large",
+      "model": "gpt-6-astra",
+      "effort": "xhigh",
+      "provider": "gpt-6-astra"
+    },
+    {
+      "step": "mechanical",
+      "tier": "small",
+      "model": "gpt-5-mini",
+      "effort": "low",
+      "provider": "gpt-5-mini"
+    },
+    {
+      "step": "review-consolidate",
+      "tier": "large",
+      "model": "gpt-6-astra",
+      "effort": "xhigh",
+      "provider": "gpt-6-astra"
+    },
+    {
+      "step": "plan-revise",
+      "tier": "large",
+      "model": "gpt-6-astra",
+      "effort": "xhigh",
+      "provider": "gpt-6-astra"
+    },
+    {
+      "step": "implement-rework",
+      "tier": "medium",
+      "model": "gpt-5-codex",
+      "effort": "high",
+      "provider": "gpt-5-codex"
+    },
+    {
+      "step": "review-find-cross",
+      "tier": "large",
+      "model": "openai/gpt-5",
+      "effort": "high",
+      "provider": "openai"
+    }
+  ]
+}
+--- stderr

@@ -1,0 +1,5 @@
+$ rdm model show --format table
+status: 1
+--- stdout
+--- stderr
+error: --format table is not supported for 'model show'; use --format human, --format json, --format markdown, or omit --format

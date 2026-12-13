@@ -1,0 +1,14 @@
+$ rdm model resolve review-find-cross --format json
+status: 0
+--- stdout
+{
+  "step": "review-find-cross",
+  "host": "claude",
+  "preset": "team",
+  "tier": "large",
+  "model": "openai/gpt-5",
+  "effort": "high",
+  "provider": "openai",
+  "agent": "rdm-m-openai-gpt-5-3ada7776-high"
+}
+--- stderr

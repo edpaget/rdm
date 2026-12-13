@@ -1,0 +1,15 @@
+$ rdm model resolve implement-rework --verify-failed --format json
+status: 0
+--- stdout
+{
+  "step": "implement-rework",
+  "host": "claude",
+  "preset": null,
+  "tier": "medium",
+  "model": "opus",
+  "effort": "high",
+  "provider": "opus",
+  "agent": "rdm-effort-high",
+  "escalations": 1
+}
+--- stderr

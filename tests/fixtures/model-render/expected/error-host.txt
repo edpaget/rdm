@@ -1,0 +1,5 @@
+$ rdm model resolve implement --host gemini
+status: 1
+--- stdout
+--- stderr
+error: invalid host: 'gemini' (expected claude or codex)

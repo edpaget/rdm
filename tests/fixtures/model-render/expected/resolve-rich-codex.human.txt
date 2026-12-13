@@ -1,0 +1,5 @@
+$ rdm model resolve implement --host codex --format human
+status: 0
+--- stdout
+gpt-5-codex
+--- stderr

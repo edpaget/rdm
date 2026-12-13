@@ -1,0 +1,14 @@
+$ rdm model resolve implement --format json
+status: 0
+--- stdout
+{
+  "step": "implement",
+  "host": "claude",
+  "preset": "team",
+  "tier": "small",
+  "model": "claude-haiku-4-5",
+  "effort": "low",
+  "provider": "anthropic",
+  "agent": "rdm-m-claude-haiku-4-5-f72e9fec-low"
+}
+--- stderr

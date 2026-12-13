@@ -1,0 +1,15 @@
+$ rdm model resolve implement-rework --format json
+status: 0
+--- stdout
+{
+  "step": "implement-rework",
+  "host": "claude",
+  "preset": "team",
+  "tier": "medium",
+  "model": "claude-sonnet-4-6",
+  "effort": "high",
+  "provider": "anthropic",
+  "agent": "rdm-m-claude-sonnet-4-6-7d811269-high",
+  "escalations": 0
+}
+--- stderr

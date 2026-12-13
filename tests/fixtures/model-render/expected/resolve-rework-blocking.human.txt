@@ -1,0 +1,5 @@
+$ rdm model resolve implement-rework --blocking-finding --format human
+status: 0
+--- stdout
+opus
+--- stderr

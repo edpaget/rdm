@@ -1,0 +1,5 @@
+$ rdm model resolve plan-revise --verify-failed --format human
+status: 0
+--- stdout
+opus
+--- stderr

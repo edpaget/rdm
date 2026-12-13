@@ -1,0 +1,13 @@
+$ rdm model resolve review-find-cross --host codex --format json
+status: 0
+--- stdout
+{
+  "step": "review-find-cross",
+  "host": "codex",
+  "preset": null,
+  "tier": "medium",
+  "model": null,
+  "effort": null,
+  "provider": null
+}
+--- stderr
