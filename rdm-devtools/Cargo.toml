@@ -32,6 +32,7 @@ chrono = { workspace = true }
 clap = { workspace = true }
 flate2 = { workspace = true }
 rdm-core = { path = "../rdm-core" }
+rdm-ext-runs = { path = "../rdm-ext-runs" }
 rdm-host = { path = "../rdm-host" }
 rdm-kernel = { path = "../rdm-kernel" }
 rdm-store-fs = { path = "../rdm-store-fs" }

@@ -51,12 +51,12 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use crate::model::{Run, RunDriver, RunStatus, RunUnit};
-use crate::transcript::{
+use rdm_core::model::{Run, RunDriver, RunStatus, RunUnit};
+use rdm_core::transcript::{
     ModelRow, SessionReport, SourceKind, SourceReport, TranscriptError, TranscriptSource,
     UsageSummary, locate_session, model_rows, reap_session,
 };
-use crate::usage::{RequestUsage, UsageLedger};
+use rdm_core::usage::{RequestUsage, UsageLedger};
 
 /// What a roadmap's recorded runs spent, joined by time window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -663,7 +663,7 @@ impl Join<'_> {
 ///
 /// ```
 /// use chrono::{DateTime, Utc};
-/// use rdm_core::cost_report::{cost_report, RunJoin};
+/// use rdm_ext_runs::cost_report::{cost_report, RunJoin};
 /// use rdm_core::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
 /// use rdm_core::transcript::MemoryTranscriptSource;
 ///
@@ -908,7 +908,7 @@ pub fn cost_report<S: TranscriptSource + ?Sized>(
             id: run.id.clone(),
             driver: run.driver,
             status: run.status,
-            status_label: run.status_label(),
+            status_label: crate::display::status_label(run),
             complete: run.is_complete(),
             session_uuid: run.session_uuid.clone(),
             join: state,
@@ -986,8 +986,8 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::model::RunTarget;
-    use crate::transcript::{
+    use rdm_core::model::RunTarget;
+    use rdm_core::transcript::{
         MemoryTranscriptSource, TranscriptEntry, TranscriptPath, TranscriptSource,
     };
 
@@ -1485,7 +1485,7 @@ mod tests {
             report.totals,
             UsageSummary {
                 requests: session.totals.requests - session.excluded.usage.requests,
-                usage: crate::usage::TokenUsage {
+                usage: rdm_core::usage::TokenUsage {
                     input: session.totals.usage.input - session.excluded.usage.usage.input,
                     output: session.totals.usage.output - session.excluded.usage.usage.output,
                     cache_write_5m: session.totals.usage.cache_write_5m

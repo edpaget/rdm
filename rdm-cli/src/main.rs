@@ -82,6 +82,7 @@ fn run() -> Result<()> {
     // no root, no `rdm.toml` and no project, so no check below refuses it.
     // `cost report` reads run records, so it opens the plan repo like any
     // other command.
+    #[cfg(feature = "ext-runs")]
     if let Command::Cost {
         command: None,
         session,
@@ -149,9 +150,12 @@ fn run() -> Result<()> {
     } = repo;
 
     match cli.command {
-        Command::Config { .. } | Command::Cost { command: None, .. } | Command::Ext { .. } => {
+        Command::Config { .. } | Command::Ext { .. } => {
             unreachable!("handled above")
         }
+        #[cfg(feature = "ext-runs")]
+        Command::Cost { command: None, .. } => unreachable!("handled above"),
+        #[cfg(feature = "ext-runs")]
         Command::Cost {
             command: Some(CostCommand::Report { roadmap, project }),
             ..
@@ -229,6 +233,7 @@ fn run() -> Result<()> {
             commands::plan::run(command, &mut store, &repo_config, format)?;
         }
 
+        #[cfg(feature = "ext-runs")]
         Command::Run { command } => {
             let mut store = commands::make_store(&root)?;
             commands::run::run(command, &mut store, &repo_config, format)?;

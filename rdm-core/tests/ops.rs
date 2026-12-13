@@ -2493,11 +2493,10 @@ const TASK_TEXT: &str =
     "---\nproject: fbm\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n---\n";
 const PLAN_TEXT: &str = "---\nproject: fbm\nplan: x\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n";
 const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments: []\n---\n";
-const RUN_TEXT: &str = "---\nid: r1\nproject: fbm\ndriver: autopilot\nroadmap: two-way\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n";
 
 #[test]
 fn listing_skips_what_is_not_a_document_of_the_kind() {
-    use rdm_core::ops::{phase, plan, reviews, roadmap, runs, task};
+    use rdm_core::ops::{phase, plan, reviews, roadmap, task};
 
     let mut store = setup_with_roadmap();
     let p = "projects/fbm";
@@ -2522,7 +2521,6 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         ("tasks", TASK_TEXT),
         ("plans", PLAN_TEXT),
         ("reviews", REVIEW_TEXT),
-        ("runs", RUN_TEXT),
     ] {
         for slug in ["foo-bar", "foo", "a", "B"] {
             put(&mut store, &format!("{p}/{dir}/{slug}.md"), text);
@@ -2553,12 +2551,6 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         .map(|(id, _)| id)
         .collect();
     assert_eq!(listed, expected, "reviews::list_reviews");
-    let listed: Vec<String> = runs::list_runs(&store, "fbm")
-        .unwrap()
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect();
-    assert_eq!(listed, expected, "runs::list_runs");
 
     // Phases: `roadmap.md`, non-`.md` files and subdirectories are not
     // phases, and phases sort by their frontmatter number.
@@ -2675,7 +2667,7 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
     use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
-    use rdm_core::ops::{phase, plan, project, reviews, roadmap, runs, task};
+    use rdm_core::ops::{phase, plan, project, reviews, roadmap, task};
     use rdm_core::paths::describe_path;
     use rdm_core::store::{DirEntryKind, RelPath};
 
@@ -2745,19 +2737,32 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     )
     .unwrap();
     let review_id = review.frontmatter.id;
-    let run = runs::create_run(
-        &mut store,
-        rdm_core::ops::CreateRun {
-            project: "p",
+    // A run record is written as its kind's typed view: the run operations
+    // live in the runs extension, outside rdm-core.
+    let run_id = "2026-09-24-1530-a1b2".to_string();
+    let run = Document {
+        frontmatter: Run {
+            id: run_id.clone(),
+            project: "p".to_string(),
             driver: RunDriver::Autopilot,
             target: RunTarget::Roadmap("live".to_string()),
             session_uuid: None,
             args: None,
-            now: Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap(),
+            status: RunStatus::Open,
+            started: Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap(),
+            ended: None,
+            stop_reason: None,
+            units: vec![],
         },
-    )
-    .unwrap();
-    let run_id = run.frontmatter.id;
+        body: String::new(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    store
+        .write(
+            &RelPath::new(&format!("projects/p/runs/{run_id}.md")).unwrap(),
+            run.render().unwrap(),
+        )
+        .unwrap();
     roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
 
     let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {

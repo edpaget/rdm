@@ -2691,25 +2691,11 @@ impl Run {
     /// Returns `true` once the run has been closed or abandoned.
     ///
     /// A run still `open` is incomplete — either in flight or left behind by
-    /// an interrupted session. The single definition shared by CLI rendering
-    /// and the spend join.
+    /// an interrupted session. The single definition shared by run
+    /// rendering and the spend join.
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.status.is_terminal()
-    }
-
-    /// The run's status as list and detail output render it: an incomplete
-    /// (still `open`) run reads `open (incomplete)`, a finished run its bare
-    /// status.
-    ///
-    /// The single label rule shared by the core renderers and the CLI table.
-    #[must_use]
-    pub fn status_label(&self) -> String {
-        if self.is_complete() {
-            self.status.to_string()
-        } else {
-            format!("{} (incomplete)", self.status)
-        }
     }
 }
 

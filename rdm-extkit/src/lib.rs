@@ -205,7 +205,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ReviewImplementsMissing(_)
         | E::ReviewNotFound(_)
         | E::ReviewTargetMissing(_)
-        | E::RunNotFound(_)
         | E::CommentNotFound { .. }
         | E::ChangeRevisionNotFound(_)
         | E::ChangeBaseNotFound(_)
@@ -221,10 +220,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::TaskAlreadyConsolidated(_)
         | E::CyclicDependency(_)
         | E::RoadmapHasIncompletePhases(_)
-        | E::RunNotOpen { .. }
-        | E::RunUnitAlreadyOpen { .. }
-        | E::RunNoOpenUnit(_)
-        | E::RunUnitMismatch { .. }
         | E::ReviewNotDraft(_)
         | E::ReviewNotSubmitted(_)
         | E::ReviewClosed { .. }
@@ -269,9 +264,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ReviewSourceItemMismatch { .. }
         | E::ReviewSourceBranchChanged { .. }
         | E::ReviewSourceDetached { .. }
-        | E::RunOutcomeEmpty
-        | E::RunRoundModelEmpty
-        | E::RunStopReasonEmpty
         | E::InvalidAppliedCommit(_)
         | E::CommentDocOutOfScope(_)
         | E::CommentDocNotApplicable

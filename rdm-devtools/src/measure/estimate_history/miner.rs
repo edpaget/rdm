@@ -302,8 +302,8 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         move |err: rdm_core::error::Error| format!("{what}: {err}")
     };
     let reviews = ops::reviews::list_reviews(store, project).map_err(e("listing reviews"))?;
-    let runs: Vec<Run> = ops::runs::list_runs(store, project)
-        .map_err(e("listing runs"))?
+    let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(store, project)
+        .map_err(|err| format!("listing runs: {err}"))?
         .into_iter()
         .map(|(_, d)| d.frontmatter)
         .collect();
@@ -333,7 +333,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
     let mut phase_tokens: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
     for (slug, phases) in &roadmaps {
         if let Some(src) = opts.tokens {
-            let report = rdm_core::cost_report::cost_report(slug, &runs, src);
+            let report = rdm_ext_runs::cost_report::cost_report(slug, &runs, src);
             phase_tokens.insert(
                 slug.clone(),
                 report
@@ -633,8 +633,9 @@ mod tests {
     #[test]
     fn with_tokens_joins_input_plus_output_to_the_spending_phase_only() {
         use rdm_core::model::{RunDriver, RunTarget};
-        use rdm_core::ops::{CreateRun, CreateTask};
+        use rdm_core::ops::CreateTask;
         use rdm_core::transcript::MemoryTranscriptSource;
+        use rdm_ext_runs::ops::CreateRun;
 
         let t = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
         let mut s = store_at(t("2026-11-01T00:00:00Z"));
@@ -719,7 +720,7 @@ mod tests {
             .unwrap();
             s.commit().unwrap();
         }
-        let run = ops::runs::create_run(
+        let run = rdm_ext_runs::ops::create_run(
             &mut s,
             CreateRun {
                 project: "p",
@@ -733,13 +734,15 @@ mod tests {
         .unwrap()
         .frontmatter
         .id;
-        ops::runs::start_unit(&mut s, "p", &run, &spent, t("2026-11-02T10:01:00Z")).unwrap();
-        ops::runs::end_unit(&mut s, "p", &run, "reviewed", t("2026-11-02T10:03:00Z")).unwrap();
-        ops::runs::close_run(
+        rdm_ext_runs::ops::start_unit(&mut s, "p", &run, &spent, t("2026-11-02T10:01:00Z"))
+            .unwrap();
+        rdm_ext_runs::ops::end_unit(&mut s, "p", &run, "reviewed", t("2026-11-02T10:03:00Z"))
+            .unwrap();
+        rdm_ext_runs::ops::close_run(
             &mut s,
             "p",
             &run,
-            ops::runs::RunEnd::Closed,
+            rdm_ext_runs::ops::RunEnd::Closed,
             "done",
             t("2026-11-02T10:05:00Z"),
         )

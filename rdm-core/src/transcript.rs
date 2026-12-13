@@ -693,7 +693,10 @@ pub struct ModelRow {
     pub usage: UsageSummary,
 }
 
-pub(crate) fn model_rows(ledger: &UsageLedger) -> Vec<ModelRow> {
+/// The per-model rows of `ledger`, in model-string order: one
+/// [`ModelRow`] per model, with its request count and token usage.
+#[must_use]
+pub fn model_rows(ledger: &UsageLedger) -> Vec<ModelRow> {
     ledger
         .iter()
         .map(|(model, m)| ModelRow {

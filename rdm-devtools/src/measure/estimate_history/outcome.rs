@@ -160,8 +160,9 @@ fn count<I: Iterator>(it: I) -> u32 {
 mod tests {
     use super::*;
     use rdm_core::model::{Priority, RunDriver, RunTarget};
-    use rdm_core::ops::{self, CreatePlan, CreateRoadmap, CreateRun, CreateTask};
+    use rdm_core::ops::{self, CreatePlan, CreateRoadmap, CreateTask};
     use rdm_core::store::MemoryStore;
+    use rdm_ext_runs::ops::CreateRun;
 
     /// A store with project `p`, roadmap `r` and tasks `chore` and `other`.
     fn store() -> MemoryStore {
@@ -319,7 +320,7 @@ mod tests {
     fn a_task_run_escalation_counts_for_its_task_only() {
         let mut s = store();
         let at = DateTime::<Utc>::UNIX_EPOCH;
-        let run = ops::runs::create_run(
+        let run = rdm_ext_runs::ops::create_run(
             &mut s,
             CreateRun {
                 project: "p",
@@ -334,10 +335,10 @@ mod tests {
         .frontmatter
         .id;
         for outcome in ["rework", "escalated"] {
-            ops::runs::start_unit(&mut s, "p", &run, "chore", at).unwrap();
-            ops::runs::end_unit(&mut s, "p", &run, outcome, at).unwrap();
+            rdm_ext_runs::ops::start_unit(&mut s, "p", &run, "chore", at).unwrap();
+            rdm_ext_runs::ops::end_unit(&mut s, "p", &run, outcome, at).unwrap();
         }
-        let runs: Vec<Run> = ops::runs::list_runs(&s, "p")
+        let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(&s, "p")
             .unwrap()
             .into_iter()
             .map(|(_, d)| d.frontmatter)

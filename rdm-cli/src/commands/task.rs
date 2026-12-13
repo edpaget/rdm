@@ -280,7 +280,7 @@ pub fn run(
                         reason_update,
                     )?;
                 }
-                Ok(doc)
+                Ok::<_, rdm_core::error::Error>(doc)
             })
             .map_err(map_body_clobber)?;
             println!(

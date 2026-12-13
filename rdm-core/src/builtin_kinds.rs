@@ -281,11 +281,14 @@ pub fn builtin() -> &'static KindRegistry {
 pub(crate) mod every_kind_support {
     use chrono::{TimeZone, Utc};
 
-    use crate::model::{ReviewTarget, RunDriver, RunTarget, Verdict};
+    use crate::document::{Document, UnknownKeys};
+    use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
     use crate::ops::{
-        CreatePhase, CreatePlan, CreateReview, CreateRoadmap, CreateRun, CreateTask, ReasonUpdate,
+        CreatePhase, CreatePlan, CreateReview, CreateRoadmap, CreateTask, ReasonUpdate,
     };
-    use crate::store::MemoryStore;
+    use crate::store::{MemoryStore, Store};
+
+    use super::{ACTIVE, RUN, builtin};
 
     /// The minted ids of the documents [`store_with_every_kind`] writes.
     pub(crate) struct Ids {
@@ -300,7 +303,7 @@ pub(crate) mod every_kind_support {
     /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
     /// a run with an ended unit.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
-        use crate::ops::{phase, plan, project, reviews, roadmap, runs, task};
+        use crate::ops::{phase, plan, project, reviews, roadmap, task};
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
@@ -399,21 +402,37 @@ pub(crate) mod every_kind_support {
         .unwrap();
         reviews::submit_review(&mut store, "p", &review_id, Some(Verdict::Comment)).unwrap();
         let now = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
-        let run = runs::create_run(
-            &mut store,
-            CreateRun {
-                project: "p",
+        // A run record is written as its kind's typed view: the run
+        // operations live in the runs extension, outside this crate.
+        let run_id = "2026-09-24-1530-a1b2".to_string();
+        let run = Document {
+            frontmatter: Run {
+                id: run_id.clone(),
+                project: "p".to_string(),
                 driver: RunDriver::Autopilot,
                 target: RunTarget::Roadmap("live".to_string()),
                 session_uuid: None,
-                args: Some("live"),
-                now,
+                args: Some("live".to_string()),
+                status: RunStatus::Open,
+                started: now,
+                ended: None,
+                stop_reason: None,
+                units: vec![RunUnit {
+                    unit: "phase-1-first".to_string(),
+                    attempt: 1,
+                    started: now,
+                    ended: Some(now),
+                    outcome: Some("reviewed\nwith notes".to_string()),
+                    rounds: Vec::new(),
+                }],
             },
-        )
-        .unwrap();
-        let run_id = run.frontmatter.id;
-        runs::start_unit(&mut store, "p", &run_id, "phase-1-first", now).unwrap();
-        runs::end_unit(&mut store, "p", &run_id, "reviewed\nwith notes", now).unwrap();
+            body: String::new(),
+            unknown: UnknownKeys::default(),
+        };
+        let run_path = builtin()
+            .path(RUN, ACTIVE, &[("project", "p"), ("run", &run_id)])
+            .unwrap();
+        store.write(&run_path, run.render().unwrap()).unwrap();
         roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
 
         (
@@ -633,7 +652,7 @@ mod tests {
 
     #[test]
     fn every_document_rdm_writes_is_enumerated_through_a_registered_kind() {
-        use crate::ops::{phase, plan, reviews, roadmap, runs, task};
+        use crate::ops::{phase, plan, reviews, roadmap, task};
 
         let (store, ids_written) = store_with_every_kind();
         let p = [("project", "p")];
@@ -704,10 +723,6 @@ mod tests {
         assert_eq!(
             ids(reviews::list_reviews(&store, "p").unwrap()),
             [ids_written.review]
-        );
-        assert_eq!(
-            ids(runs::list_runs(&store, "p").unwrap()),
-            [ids_written.run]
         );
     }
 

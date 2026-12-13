@@ -8,10 +8,12 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
+#[cfg(feature = "ext-runs")]
+use rdm_core::model::RunDriver;
 #[cfg(feature = "git")]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_core::model::{
-    Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, RoadmapSort, RunDriver, TaskStatus,
+    Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, RoadmapSort, TaskStatus,
     TaskStatusFilter,
 };
 #[cfg(feature = "git")]
@@ -138,6 +140,7 @@ pub(crate) enum Command {
     },
     /// Record what an autonomous-lane run drove, in which session, and each
     /// dispatched unit's time window and outcome.
+    #[cfg(feature = "ext-runs")]
     Run {
         #[command(subcommand)]
         command: RunCommand,
@@ -436,6 +439,7 @@ pub(crate) enum Command {
     /// `rdm cost report --roadmap <slug>` instead joins the roadmap's run
     /// records to their sessions' spend by time window: tokens per roadmap
     /// and per phase. Unlike bare `rdm cost`, it reads the plan repo.
+    #[cfg(feature = "ext-runs")]
     #[command(args_conflicts_with_subcommands = true)]
     Cost {
         #[command(subcommand)]
@@ -450,6 +454,7 @@ pub(crate) enum Command {
     },
 }
 
+#[cfg(feature = "ext-runs")]
 #[derive(Subcommand)]
 pub(crate) enum CostCommand {
     /// What a roadmap's recorded runs spent: roadmap totals, a per-phase
@@ -1165,6 +1170,7 @@ pub(crate) enum PlanCommand {
     },
 }
 
+#[cfg(feature = "ext-runs")]
 #[derive(Subcommand)]
 pub(crate) enum RunCommand {
     /// Record a new open run and print its id.
@@ -1296,6 +1302,7 @@ pub(crate) enum RunCommand {
 
 /// Terminal statuses accepted by `rdm run close --status`; `open` is
 /// deliberately unrepresentable.
+#[cfg(feature = "ext-runs")]
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(crate) enum RunEndArg {
     /// The driver finished.
@@ -1304,7 +1311,8 @@ pub(crate) enum RunEndArg {
     Abandoned,
 }
 
-impl From<RunEndArg> for rdm_core::ops::runs::RunEnd {
+#[cfg(feature = "ext-runs")]
+impl From<RunEndArg> for rdm_ext_runs::ops::RunEnd {
     fn from(arg: RunEndArg) -> Self {
         match arg {
             RunEndArg::Closed => Self::Closed,

@@ -8,17 +8,101 @@
 //! naming the profile (step, model, effort, round, provider) each of its
 //! rounds ran on.
 //! Every operation here is commit-free and takes the clock as a parameter:
-//! core never reads the clock or the environment for run data, so the
-//! caller (the CLI) supplies `now` and the session uuid.
+//! the runs extension never reads the clock or the environment for run data,
+//! so the caller (the CLI, or the extension's operation) supplies `now` and
+//! the session uuid.
+//!
+//! The run record's typed view ([`Run`]) and its `run` kind stay declared in
+//! `rdm-core`; reading and writing a run file ([`load_run`], [`write_run`],
+//! [`run_path`]) is here.
 
 use chrono::{DateTime, Utc};
 
-use crate::builtin_kinds::{ACTIVE, RUN, builtin};
-use crate::document::Document;
+use rdm_core::builtin_kinds::{ACTIVE, RUN, builtin};
+use rdm_core::document::Document;
+use rdm_core::error::Error as CoreError;
+use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
+use rdm_core::model_policy::DispatchStep;
+use rdm_core::store::{RelPath, Store};
+
 use crate::error::{Error, Result};
-use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
-use crate::model_policy::DispatchStep;
-use crate::store::Store;
+
+/// Returns the path to a run-record file.
+///
+/// # Panics
+///
+/// Panics if `project` or `run_id` contains a `.` or `..` path component or
+/// a `\\`, or `project` starts with `/`. A `run_id` taken from user input
+/// must be validated first; the public run operations do so and return
+/// [`Error::RunNotFound`] instead.
+///
+/// # Examples
+///
+/// ```
+/// assert_eq!(
+///     rdm_ext_runs::ops::run_path("fbm", "2026-09-24-1530-a1b2").as_str(),
+///     "projects/fbm/runs/2026-09-24-1530-a1b2.md"
+/// );
+/// ```
+#[must_use]
+pub fn run_path(project: &str, run_id: &str) -> RelPath {
+    builtin()
+        .path(RUN, ACTIVE, &[("project", project), ("run", run_id)])
+        .expect("valid path")
+}
+
+/// Builds a run file's path from a caller-supplied id, refusing any id that
+/// is not a single path component.
+///
+/// A run id is user input (`rdm run show <id>`), so an id such as `../x`
+/// must surface as [`Error::RunNotFound`] — no run can carry it — rather
+/// than reach [`run_path`], which panics on a path-escaping component.
+fn run_file_path(project: &str, run_id: &str) -> Result<RelPath> {
+    if !rdm_core::paths::is_single_component(run_id) {
+        return Err(Error::RunNotFound(run_id.to_string()));
+    }
+    Ok(run_path(project, run_id))
+}
+
+/// Loads and parses a run record from the store.
+///
+/// It does not check target existence: a run whose roadmap or task has
+/// since been deleted or archived (a dangling target) still loads.
+///
+/// # Errors
+///
+/// Returns [`Error::RunNotFound`] if the run file does not exist or
+/// `run_id` is not a single path component (it contains `/` or `\\`, is
+/// empty, or is `.`/`..`) and so can never name a run, [`CoreError::Io`] on
+/// read failure, or [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`]
+/// if the YAML is invalid.
+pub fn load_run(store: &impl Store, project: &str, run_id: &str) -> Result<Document<Run>> {
+    let path = run_file_path(project, run_id)?;
+    if !store.exists(&path) {
+        return Err(Error::RunNotFound(run_id.to_string()));
+    }
+    let content = store.read(&path)?;
+    Ok(rdm_core::io::parse_stored(&path, &content)?)
+}
+
+/// Writes a run record to the store.
+///
+/// # Errors
+///
+/// Returns [`Error::RunNotFound`] if `run_id` is not a single path
+/// component (see [`load_run`]), [`CoreError::Io`] if writing fails, or
+/// [`CoreError::FrontmatterParse`] if the frontmatter cannot be serialized.
+pub fn write_run(
+    store: &mut impl Store,
+    project: &str,
+    run_id: &str,
+    doc: &Document<Run>,
+) -> Result<()> {
+    let path = run_file_path(project, run_id)?;
+    let content = doc.render()?;
+    store.write(&path, content)?;
+    Ok(())
+}
 
 /// Request describing a new run to record.
 #[derive(Debug, Clone)]
@@ -46,18 +130,18 @@ pub struct CreateRun<'a> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
-/// [`Error::RoadmapNotFound`] / [`Error::TaskNotFound`] if the target
+/// Returns [`CoreError::ProjectNotFound`] if the project doesn't exist,
+/// [`CoreError::RoadmapNotFound`] / [`CoreError::TaskNotFound`] if the target
 /// doesn't exist, [`Error::RunIdExhausted`] if repeated id-generation
-/// attempts all collided, [`Error::Io`] if the write fails, or
-/// [`Error::FrontmatterParse`] if serialization fails.
+/// attempts all collided, [`CoreError::Io`] if the write fails, or
+/// [`CoreError::FrontmatterParse`] if serialization fails.
 ///
 /// # Examples
 ///
 /// ```
 /// use chrono::Utc;
 /// use rdm_core::model::{RunDriver, RunStatus, RunTarget};
-/// use rdm_core::ops::runs::{CreateRun, create_run};
+/// use rdm_ext_runs::ops::{CreateRun, create_run};
 /// use rdm_core::store::MemoryStore;
 ///
 /// let mut store = MemoryStore::new();
@@ -93,24 +177,24 @@ pub fn create_run(store: &mut impl Store, req: CreateRun<'_>) -> Result<Document
         args,
         now,
     } = req;
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
+    if !store.exists(&rdm_core::paths::project_md_path(project)) {
+        return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
     match &target {
         RunTarget::Roadmap(slug) => {
-            if !store.exists(&crate::paths::roadmap_path(project, slug)) {
-                return Err(Error::RoadmapNotFound(slug.clone()));
+            if !store.exists(&rdm_core::paths::roadmap_path(project, slug)) {
+                return Err(CoreError::RoadmapNotFound(slug.clone()).into());
             }
         }
         RunTarget::Task(slug) => {
-            if !store.exists(&crate::paths::task_path(project, slug)) {
-                return Err(Error::TaskNotFound(slug.clone()));
+            if !store.exists(&rdm_core::paths::task_path(project, slug)) {
+                return Err(CoreError::TaskNotFound(slug.clone()).into());
             }
         }
     }
 
     let id = next_available_run_id(store, project, || {
-        crate::ops::id::generate_timestamp_id(now)
+        rdm_core::ops::id::generate_timestamp_id(now)
     })?;
     let non_empty = |s: Option<&str>| s.filter(|v| !v.is_empty()).map(str::to_string);
     let doc = Document {
@@ -128,22 +212,22 @@ pub fn create_run(store: &mut impl Store, req: CreateRun<'_>) -> Result<Document
             units: Vec::new(),
         },
         body: String::new(),
-        unknown: crate::document::UnknownKeys::default(),
+        unknown: rdm_core::document::UnknownKeys::default(),
     };
-    crate::io::write_run(store, project, &id, &doc)?;
+    write_run(store, project, &id, &doc)?;
     Ok(doc)
 }
 
 /// Returns the first candidate id that does not collide with an existing
 /// run file, retrying up to
-/// [`MAX_ID_ATTEMPTS`](crate::ops::id::MAX_ID_ATTEMPTS) times.
+/// [`MAX_ID_ATTEMPTS`](rdm_core::ops::id::MAX_ID_ATTEMPTS) times.
 fn next_available_run_id(
     store: &impl Store,
     project: &str,
     candidate: impl FnMut() -> String,
 ) -> Result<String> {
-    crate::ops::id::next_available_id(
-        |id| store.exists(&crate::paths::run_path(project, id)),
+    rdm_core::ops::id::next_available_id(
+        |id| store.exists(&run_path(project, id)),
         candidate,
         Error::RunIdExhausted,
     )
@@ -155,11 +239,11 @@ fn next_available_run_id(
 ///
 /// Returns [`Error::RunNotFound`] if the run doesn't exist — including an
 /// id that can never name a run because it is not a single path component
-/// (such as `../x`) — [`Error::Io`] on read failure, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] on a malformed
+/// (such as `../x`) — [`CoreError::Io`] on read failure, or
+/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] on a malformed
 /// run file.
 pub fn get_run(store: &impl Store, project: &str, run_id: &str) -> Result<Document<Run>> {
-    crate::io::load_run(store, project, run_id)
+    load_run(store, project, run_id)
 }
 
 /// Lists all runs for a project, sorted by id — which is chronological,
@@ -170,18 +254,18 @@ pub fn get_run(store: &impl Store, project: &str, run_id: &str) -> Result<Docume
 ///
 /// # Errors
 ///
-/// Returns [`Error::ProjectNotFound`] if the project does not exist,
-/// [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a run file
+/// Returns [`CoreError::ProjectNotFound`] if the project does not exist,
+/// [`CoreError::Io`] if the directory cannot be read, or
+/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if a run file
 /// has invalid frontmatter.
 pub fn list_runs(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Run>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
+    if !store.exists(&rdm_core::paths::project_md_path(project)) {
+        return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
     let mut runs = Vec::new();
     for found in builtin().enumerate(store, RUN, Some(ACTIVE), &[("project", project)])? {
         let id = found.at.id();
-        let doc = crate::io::load_run(store, project, id)?;
+        let doc = load_run(store, project, id)?;
         runs.push((id.to_string(), doc));
     }
     runs.sort_by(|(a, _), (b, _)| a.cmp(b));
@@ -227,7 +311,7 @@ pub fn filter_runs(
 
 /// Loads a run and refuses when it is already closed or abandoned.
 fn load_open_run(store: &impl Store, project: &str, run_id: &str) -> Result<Document<Run>> {
-    let doc = crate::io::load_run(store, project, run_id)?;
+    let doc = load_run(store, project, run_id)?;
     if doc.frontmatter.status.is_terminal() {
         return Err(Error::RunNotOpen {
             run_id: run_id.to_string(),
@@ -251,11 +335,11 @@ fn load_open_run(store: &impl Store, project: &str, run_id: &str) -> Result<Docu
 /// Returns [`Error::RunNotFound`] if the run doesn't exist,
 /// [`Error::RunNotOpen`] if it is closed or abandoned,
 /// [`Error::RunUnitAlreadyOpen`] while another unit entry is still open,
-/// [`Error::PhaseNotFound`] / [`Error::RoadmapNotFound`] if a roadmap run's
+/// [`CoreError::PhaseNotFound`] / [`CoreError::RoadmapNotFound`] if a roadmap run's
 /// unit does not resolve to an existing phase — including a unit that is not
 /// a single path component (such as `../x`) — [`Error::RunUnitMismatch`] if
-/// a task run's unit is not its task, or [`Error::Io`] /
-/// [`Error::FrontmatterParse`] on read or write failure.
+/// a task run's unit is not its task, or [`CoreError::Io`] /
+/// [`CoreError::FrontmatterParse`] on read or write failure.
 pub fn start_unit(
     store: &mut impl Store,
     project: &str,
@@ -273,13 +357,13 @@ pub fn start_unit(
     }
     let resolved = match &doc.frontmatter.target {
         RunTarget::Roadmap(roadmap) => {
-            let stem = crate::ops::phase::resolve_phase_stem(store, project, roadmap, unit)?;
+            let stem = rdm_core::ops::phase::resolve_phase_stem(store, project, roadmap, unit)?;
             // A stem that is not a single path component (`../x`) can never
             // name a phase, and would panic in `phase_path`.
-            if !crate::paths::is_single_component(&stem)
-                || !store.exists(&crate::paths::phase_path(project, roadmap, &stem))
+            if !rdm_core::paths::is_single_component(&stem)
+                || !store.exists(&rdm_core::paths::phase_path(project, roadmap, &stem))
             {
-                return Err(Error::PhaseNotFound(unit.to_string()));
+                return Err(CoreError::PhaseNotFound(unit.to_string()).into());
             }
             stem
         }
@@ -309,7 +393,7 @@ pub fn start_unit(
         outcome: None,
         rounds: Vec::new(),
     });
-    crate::io::write_run(store, project, run_id, &doc)?;
+    write_run(store, project, run_id, &doc)?;
     Ok(doc)
 }
 
@@ -323,8 +407,8 @@ pub fn start_unit(
 /// Returns [`Error::RunNotFound`] if the run doesn't exist,
 /// [`Error::RunNotOpen`] if it is closed or abandoned,
 /// [`Error::RunOutcomeEmpty`] if `outcome` is empty or whitespace,
-/// [`Error::RunNoOpenUnit`] if no unit entry is open, or [`Error::Io`] /
-/// [`Error::FrontmatterParse`] on read or write failure.
+/// [`Error::RunNoOpenUnit`] if no unit entry is open, or [`CoreError::Io`] /
+/// [`CoreError::FrontmatterParse`] on read or write failure.
 pub fn end_unit(
     store: &mut impl Store,
     project: &str,
@@ -344,7 +428,7 @@ pub fn end_unit(
         .ok_or_else(|| Error::RunNoOpenUnit(run_id.to_string()))?;
     open.ended = Some(now);
     open.outcome = Some(outcome.to_string());
-    crate::io::write_run(store, project, run_id, &doc)?;
+    write_run(store, project, run_id, &doc)?;
     Ok(doc)
 }
 
@@ -381,8 +465,8 @@ pub struct RecordRound<'a> {
 /// Returns [`Error::RunNotFound`] if the run doesn't exist,
 /// [`Error::RunNotOpen`] if it is closed or abandoned,
 /// [`Error::RunRoundModelEmpty`] if `model` is empty or whitespace,
-/// [`Error::RunNoOpenUnit`] if no unit entry is open, or [`Error::Io`] /
-/// [`Error::FrontmatterParse`] on read or write failure.
+/// [`Error::RunNoOpenUnit`] if no unit entry is open, or [`CoreError::Io`] /
+/// [`CoreError::FrontmatterParse`] on read or write failure.
 ///
 /// # Examples
 ///
@@ -390,7 +474,7 @@ pub struct RecordRound<'a> {
 /// use chrono::Utc;
 /// use rdm_core::model::{Effort, RunDriver, RunTarget};
 /// use rdm_core::model_policy::DispatchStep;
-/// use rdm_core::ops::runs::{CreateRun, RecordRound, create_run, record_round, start_unit};
+/// use rdm_ext_runs::ops::{CreateRun, RecordRound, create_run, record_round, start_unit};
 /// use rdm_core::store::MemoryStore;
 ///
 /// let mut store = MemoryStore::new();
@@ -460,7 +544,7 @@ pub fn record_round(store: &mut impl Store, req: RecordRound<'_>) -> Result<Docu
             .filter(|p| !p.trim().is_empty())
             .map(str::to_string),
     });
-    crate::io::write_run(store, project, run_id, &doc)?;
+    write_run(store, project, run_id, &doc)?;
     Ok(doc)
 }
 
@@ -494,7 +578,7 @@ impl From<RunEnd> for RunStatus {
 /// Returns [`Error::RunNotFound`] if the run doesn't exist,
 /// [`Error::RunNotOpen`] if it is already closed or abandoned,
 /// [`Error::RunStopReasonEmpty`] if `stop_reason` is empty or whitespace,
-/// or [`Error::Io`] / [`Error::FrontmatterParse`] on read or write failure.
+/// or [`CoreError::Io`] / [`CoreError::FrontmatterParse`] on read or write failure.
 pub fn close_run(
     store: &mut impl Store,
     project: &str,
@@ -510,16 +594,16 @@ pub fn close_run(
     doc.frontmatter.status = end.into();
     doc.frontmatter.ended = Some(now);
     doc.frontmatter.stop_reason = Some(stop_reason.to_string());
-    crate::io::write_run(store, project, run_id, &doc)?;
+    write_run(store, project, run_id, &doc)?;
     Ok(doc)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::id::MAX_ID_ATTEMPTS;
-    use crate::store::MemoryStore;
     use chrono::TimeZone;
+    use rdm_core::ops::id::MAX_ID_ATTEMPTS;
+    use rdm_core::store::MemoryStore;
 
     fn t(min: u32, sec: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 9, 24, 15, min, sec).unwrap()
@@ -527,11 +611,11 @@ mod tests {
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
-        crate::ops::project::create_project(&mut store, "test", "Test Project").unwrap();
+        rdm_core::ops::project::create_project(&mut store, "test", "Test Project").unwrap();
         for slug in ["alpha", "beta"] {
-            crate::ops::roadmap::create_roadmap(
+            rdm_core::ops::roadmap::create_roadmap(
                 &mut store,
-                crate::ops::roadmap::CreateRoadmap {
+                rdm_core::ops::roadmap::CreateRoadmap {
                     project: "test",
                     slug,
                     title: slug,
@@ -541,9 +625,9 @@ mod tests {
             .unwrap();
         }
         for (n, slug) in [(1, "one"), (2, "two")] {
-            crate::ops::phase::create_phase(
+            rdm_core::ops::phase::create_phase(
                 &mut store,
-                crate::ops::phase::CreatePhase {
+                rdm_core::ops::phase::CreatePhase {
                     project: "test",
                     roadmap: "alpha",
                     slug,
@@ -554,9 +638,9 @@ mod tests {
             )
             .unwrap();
         }
-        crate::ops::task::create_task(
+        rdm_core::ops::task::create_task(
             &mut store,
-            crate::ops::task::CreateTask {
+            rdm_core::ops::task::CreateTask {
                 project: "test",
                 slug: "fix-bug",
                 title: "Fix bug",
@@ -693,15 +777,15 @@ mod tests {
         };
         assert!(matches!(
             req("nope", alpha()),
-            Err(Error::ProjectNotFound(_))
+            Err(Error::Core(CoreError::ProjectNotFound(_)))
         ));
         assert!(matches!(
             req("test", RunTarget::Roadmap("ghost".to_string())),
-            Err(Error::RoadmapNotFound(_))
+            Err(Error::Core(CoreError::RoadmapNotFound(_)))
         ));
         assert!(matches!(
             req("test", RunTarget::Task("ghost".to_string())),
-            Err(Error::TaskNotFound(_))
+            Err(Error::Core(CoreError::TaskNotFound(_)))
         ));
     }
 
@@ -716,7 +800,7 @@ mod tests {
         let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec![early.as_str(), task.as_str(), late.as_str()]);
 
-        crate::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
+        rdm_core::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
         let alpha_runs = filter_runs(
             list_runs(&store, "test").unwrap(),
             &RunFilter {
@@ -743,7 +827,7 @@ mod tests {
         assert!(list_runs(&store, "test").unwrap().is_empty());
         assert!(matches!(
             list_runs(&store, "nope"),
-            Err(Error::ProjectNotFound(_))
+            Err(Error::Core(CoreError::ProjectNotFound(_)))
         ));
     }
 
@@ -751,7 +835,7 @@ mod tests {
     fn get_run_survives_its_roadmap_being_deleted() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        crate::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
+        rdm_core::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
         let doc = get_run(&store, "test", &id).unwrap();
         assert_eq!(doc.frontmatter.target, alpha());
         assert!(matches!(
@@ -793,7 +877,7 @@ mod tests {
         let id = record(&mut store, alpha(), t(30, 0));
         let doc = get_run(&store, "test", &id).unwrap();
         assert!(matches!(
-            crate::io::write_run(&mut store, "test", "../x", &doc),
+            write_run(&mut store, "test", "../x", &doc),
             Err(Error::RunNotFound(_))
         ));
     }
@@ -807,7 +891,7 @@ mod tests {
             assert!(
                 matches!(
                     start_unit(&mut store, "test", &roadmap_run, bad, t(31, 0)),
-                    Err(Error::PhaseNotFound(ref u)) if u == bad
+                    Err(Error::Core(CoreError::PhaseNotFound(ref u))) if u == bad
                 ),
                 "roadmap run {bad:?}"
             );
@@ -885,7 +969,7 @@ mod tests {
         for bad in ["9", "phase-9-typo"] {
             assert!(matches!(
                 start_unit(&mut store, "test", &id, bad, t(31, 0)),
-                Err(Error::PhaseNotFound(_))
+                Err(Error::Core(CoreError::PhaseNotFound(_)))
             ));
         }
     }
@@ -945,16 +1029,24 @@ mod tests {
 
     #[test]
     fn close_run_keeps_unknown_frontmatter() {
-        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+        // Top-level keys no frontmatter type declares, as another tool might
+        // write them.
+        const BLOCK: &str = "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n";
+        // Where the frontmatter ends: the start of the line of its closing `---`.
+        let frontmatter_end = |content: &str| content[3..].find("\n---\n").unwrap() + 4;
 
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        let path = crate::paths::run_path("test", &id);
-        add_unknown_keys(&mut store, &path);
+        let path = run_path("test", &id);
+        let content = store.read(&path).unwrap();
+        let end = frontmatter_end(&content);
+        let with_block = format!("{}{BLOCK}{}", &content[..end], &content[end..]);
+        store.write(&path, with_block).unwrap();
 
         close_run(&mut store, "test", &id, RunEnd::Closed, "done", t(50, 0)).unwrap();
 
-        let frontmatter = stored_frontmatter(&store, &path);
+        let content = store.read(&path).unwrap();
+        let frontmatter = content[4..frontmatter_end(&content)].to_string();
         assert!(frontmatter.contains("status: closed\n"), "{frontmatter}");
         assert!(frontmatter.contains("stop_reason: done\n"), "{frontmatter}");
         assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
@@ -1170,5 +1262,283 @@ mod tests {
                 .iter()
                 .all(|r| r.provider.is_none())
         );
+    }
+
+    // -- run-file I/O --
+
+    /// An RFC 3339 instant.
+    fn at(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    #[test]
+    fn write_and_load_run_round_trip() {
+        use rdm_core::model::{RunDriver, RunStatus, RunTarget, RunUnit};
+        let mut store = MemoryStore::new();
+        let id = "2026-09-24-1530-a1b2";
+        let doc = Document {
+            frontmatter: Run {
+                id: id.to_string(),
+                project: "test".to_string(),
+                driver: RunDriver::Autopilot,
+                target: RunTarget::Roadmap("alpha".to_string()),
+                session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
+                args: Some("alpha --max 3".to_string()),
+                status: RunStatus::Closed,
+                started: at("2026-09-24T15:30:12.345Z"),
+                ended: Some(at("2026-09-24T16:40:00.001Z")),
+                stop_reason: Some("all phases reviewed".to_string()),
+                units: vec![
+                    RunUnit {
+                        unit: "phase-1-one".to_string(),
+                        attempt: 1,
+                        started: at("2026-09-24T15:31:00.000Z"),
+                        ended: Some(at("2026-09-24T15:58:10.250Z")),
+                        outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
+                    },
+                    RunUnit {
+                        unit: "phase-2-two".to_string(),
+                        attempt: 1,
+                        started: at("2026-09-24T15:59:00.000Z"),
+                        ended: None,
+                        outcome: None,
+                        rounds: vec![],
+                    },
+                ],
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        };
+        write_run(&mut store, "test", id, &doc).unwrap();
+        assert!(store.exists(&run_path("test", id)));
+        let loaded = load_run(&store, "test", id).unwrap();
+        assert_eq!(loaded.frontmatter, doc.frontmatter);
+        assert_eq!(loaded.body, "");
+    }
+
+    #[test]
+    fn minimal_run_round_trips_without_absent_keys() {
+        use rdm_core::model::{RunDriver, RunStatus, RunTarget};
+        let mut store = MemoryStore::new();
+        let id = "2026-09-24-1530-ffff";
+        let doc = Document {
+            frontmatter: Run {
+                id: id.to_string(),
+                project: "test".to_string(),
+                driver: RunDriver::DispatchPhase,
+                target: RunTarget::Task("fix-bug".to_string()),
+                session_uuid: None,
+                args: None,
+                status: RunStatus::Open,
+                started: at("2026-09-24T15:30:12.345Z"),
+                ended: None,
+                stop_reason: None,
+                units: vec![],
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        };
+        write_run(&mut store, "test", id, &doc).unwrap();
+        let raw = store.read(&run_path("test", id)).unwrap();
+        for absent in ["session_uuid", "args", "ended", "stop_reason", "roadmap"] {
+            assert!(!raw.contains(absent), "{absent} must not be emitted: {raw}");
+        }
+        let loaded = load_run(&store, "test", id).unwrap();
+        assert_eq!(loaded.frontmatter, doc.frontmatter);
+    }
+
+    #[test]
+    fn load_run_not_found() {
+        let store = MemoryStore::new();
+        assert!(matches!(
+            load_run(&store, "test", "nonexistent"),
+            Err(Error::RunNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn a_path_escaping_id_is_not_found_and_never_reaches_the_path_builder() {
+        let store = MemoryStore::new();
+        for bad in ["", ".", "..", "../x", "a/b", "a\\b"] {
+            assert!(
+                matches!(load_run(&store, "test", bad), Err(Error::RunNotFound(ref id)) if id == bad),
+                "{bad:?}"
+            );
+        }
+    }
+
+    const PREVIOUS_RUN: &str = "\
+---
+id: 2026-09-24-1530-a1b2
+project: rdm
+driver: autopilot
+roadmap: alpha
+session_uuid: 0f3c9a1e-1111-4222-8333-444455556666
+args: alpha --max 3
+status: closed
+started: 2026-09-24T15:30:12.345Z
+ended: 2026-09-24T16:40:00.001Z
+stop_reason: 'blocked: phase-2-two'
+units:
+- unit: phase-1-one
+  attempt: 1
+  started: 2026-09-24T15:31:00Z
+  ended: 2026-09-24T15:58:10.250Z
+  outcome: reviewed
+- unit: phase-2-two
+  attempt: 2
+  started: 2026-09-24T15:59:00Z
+  outcome: 'blocked: needs a decision'
+---
+";
+
+    const PREVIOUS_RUN_WITHOUT_UNITS: &str = "\
+---
+id: 2026-09-24-1530-ffff
+project: rdm
+driver: dispatch-phase
+task: fix-login
+args: ''
+status: open
+started: 2026-09-24T15:30:12.345Z
+units: []
+---
+";
+
+    /// What [`PREVIOUS_RUN`] holds.
+    fn previous_run() -> Document<Run> {
+        use rdm_core::model::{RunDriver, RunStatus, RunTarget, RunUnit};
+        Document {
+            frontmatter: Run {
+                id: "2026-09-24-1530-a1b2".to_string(),
+                project: "rdm".to_string(),
+                driver: RunDriver::Autopilot,
+                target: RunTarget::Roadmap("alpha".to_string()),
+                session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
+                args: Some("alpha --max 3".to_string()),
+                status: RunStatus::Closed,
+                started: at("2026-09-24T15:30:12.345Z"),
+                ended: Some(at("2026-09-24T16:40:00.001Z")),
+                stop_reason: Some("blocked: phase-2-two".to_string()),
+                units: vec![
+                    RunUnit {
+                        unit: "phase-1-one".to_string(),
+                        attempt: 1,
+                        started: at("2026-09-24T15:31:00Z"),
+                        ended: Some(at("2026-09-24T15:58:10.250Z")),
+                        outcome: Some("reviewed".to_string()),
+                        rounds: vec![],
+                    },
+                    RunUnit {
+                        unit: "phase-2-two".to_string(),
+                        attempt: 2,
+                        started: at("2026-09-24T15:59:00Z"),
+                        ended: None,
+                        outcome: Some("blocked: needs a decision".to_string()),
+                        rounds: vec![],
+                    },
+                ],
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        }
+    }
+
+    /// What [`PREVIOUS_RUN_WITHOUT_UNITS`] holds.
+    fn previous_run_without_units() -> Document<Run> {
+        use rdm_core::model::{RunDriver, RunStatus, RunTarget};
+        Document {
+            frontmatter: Run {
+                id: "2026-09-24-1530-ffff".to_string(),
+                project: "rdm".to_string(),
+                driver: RunDriver::DispatchPhase,
+                target: RunTarget::Task("fix-login".to_string()),
+                session_uuid: None,
+                args: Some(String::new()),
+                status: RunStatus::Open,
+                started: at("2026-09-24T15:30:12.345Z"),
+                ended: None,
+                stop_reason: None,
+                units: vec![],
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        }
+    }
+
+    /// Stores `file`, a file the previous writer wrote, at `path` and
+    /// asserts that it is read to `expected`, that writing what was read
+    /// and reading it again gives the same document, and that writing that
+    /// a second time leaves the stored bytes as the first write left them.
+    /// Both run files hold single quotes, which the writer in use now puts
+    /// in double quotes, so neither is written back as it was: the first
+    /// write reformats it, and only the first.
+    fn assert_previous_file_keeps_its_document<T>(
+        path: &RelPath,
+        file: &str,
+        expected: &Document<T>,
+        load: impl Fn(&MemoryStore) -> Result<Document<T>>,
+        write: impl Fn(&mut MemoryStore, &Document<T>) -> Result<()>,
+    ) where
+        T: PartialEq + std::fmt::Debug,
+    {
+        let mut store = MemoryStore::new();
+        store.write(path, file.to_string()).unwrap();
+
+        let loaded = load(&store).unwrap();
+        assert_eq!(&loaded, expected, "{path}: as the previous writer left it");
+
+        write(&mut store, &loaded).unwrap();
+        let first = store.read(path).unwrap();
+        let reloaded = load(&store).unwrap();
+        assert_eq!(&reloaded, expected, "{path}: once rewritten\n{first}");
+        assert_ne!(first, file, "{path}: rewritten as it was");
+
+        write(&mut store, &reloaded).unwrap();
+        let second = store.read(path).unwrap();
+        assert_eq!(second, first, "{path}: written a second time");
+    }
+
+    #[test]
+    fn a_run_file_the_previous_writer_wrote_keeps_its_document_through_a_rewrite() {
+        assert_previous_file_keeps_its_document(
+            &run_path("rdm", "2026-09-24-1530-a1b2"),
+            PREVIOUS_RUN,
+            &previous_run(),
+            |store| load_run(store, "rdm", "2026-09-24-1530-a1b2"),
+            |store, doc| write_run(store, "rdm", "2026-09-24-1530-a1b2", doc),
+        );
+        assert_previous_file_keeps_its_document(
+            &run_path("rdm", "2026-09-24-1530-ffff"),
+            PREVIOUS_RUN_WITHOUT_UNITS,
+            &previous_run_without_units(),
+            |store| load_run(store, "rdm", "2026-09-24-1530-ffff"),
+            |store, doc| write_run(store, "rdm", "2026-09-24-1530-ffff", doc),
+        );
+    }
+
+    #[test]
+    fn listing_skips_what_is_not_a_run_and_sorts_by_id() {
+        const RUN_TEXT: &str = "---\nid: r1\nproject: test\ndriver: autopilot\nroadmap: alpha\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n";
+        let mut store = setup_store();
+        let put = |store: &mut MemoryStore, path: &str, text: &str| {
+            store
+                .write(&RelPath::new(path).unwrap(), text.to_string())
+                .unwrap();
+        };
+        // Ids sort byte-wise, so `foo` comes before `foo-bar` (whose file
+        // name sorts first) and `B` before `a`.
+        for id in ["foo-bar", "foo", "a", "B"] {
+            put(&mut store, &format!("projects/test/runs/{id}.md"), RUN_TEXT);
+        }
+        put(&mut store, "projects/test/runs/notes.txt", "not a document");
+        put(&mut store, "projects/test/runs/sub/nested.md", RUN_TEXT);
+        let listed: Vec<String> = list_runs(&store, "test")
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(listed, ["B", "a", "foo", "foo-bar"]);
     }
 }

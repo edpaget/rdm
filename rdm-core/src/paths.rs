@@ -10,7 +10,7 @@
 //! and `project.md` — are spelled here, because a project is the scope
 //! documents live in, not a kind.
 
-use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, RUN, TASK, builtin};
+use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, TASK, builtin};
 use crate::store::RelPath;
 
 /// The path of the document of `kind` in `layout` that `bindings` names.
@@ -178,18 +178,6 @@ pub fn is_single_component(name: &str) -> bool {
     !name.is_empty() && !name.contains(['/', '\\']) && name != "." && name != ".."
 }
 
-/// Returns the path to a run-record file.
-///
-/// # Panics
-///
-/// Panics if `project` or `run_id` contains a `.` or `..` path component or
-/// a `\\`, or `project` starts with `/`. A `run_id` taken from user input
-/// must be validated first; the public run operations do so and return
-/// [`Error::RunNotFound`](crate::error::Error::RunNotFound) instead.
-pub fn run_path(project: &str, run_id: &str) -> RelPath {
-    document_path(RUN, ACTIVE, &[("project", project), ("run", run_id)])
-}
-
 /// Returns the path to a specific archived roadmap directory.
 pub fn archived_roadmap_dir(project: &str, roadmap: &str) -> RelPath {
     archived_roadmap_path(project, roadmap)
@@ -259,7 +247,7 @@ mod tests {
             "plan/impl-auth-v2"
         );
         assert_eq!(
-            describe_path(run_path("rdm", "2026-09-24-1530-a1b2").as_str()),
+            describe_path("projects/rdm/runs/2026-09-24-1530-a1b2.md"),
             "run/2026-09-24-1530-a1b2"
         );
 
@@ -387,14 +375,6 @@ mod tests {
         assert_eq!(
             review_path("fbm", "2026-07-01-1430-a1b2").as_str(),
             "projects/fbm/reviews/2026-07-01-1430-a1b2.md"
-        );
-    }
-
-    #[test]
-    fn run_path_is_correct() {
-        assert_eq!(
-            run_path("fbm", "2026-09-24-1530-a1b2").as_str(),
-            "projects/fbm/runs/2026-09-24-1530-a1b2.md"
         );
     }
 

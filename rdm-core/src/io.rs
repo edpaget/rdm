@@ -7,7 +7,7 @@
 use crate::config::Config;
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::model::{Phase, Plan, Project, Review, Roadmap, Run, Task};
+use crate::model::{Phase, Plan, Project, Review, Roadmap, Task};
 use crate::store::{RelPath, Store, VersionedStore};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
@@ -203,41 +203,6 @@ pub fn load_review(store: &impl Store, project: &str, review_id: &str) -> Result
     let doc: Document<Review> = parse_stored(&path, &content)?;
     doc.frontmatter.target.validate_stored_identity()?;
     Ok(doc)
-}
-
-/// Builds a run file's path from a caller-supplied id, refusing any id that
-/// is not a single path component.
-///
-/// A run id is user input (`rdm run show <id>`), so an id such as `../x`
-/// must surface as [`Error::RunNotFound`] — no run can carry it — rather
-/// than reach [`crate::paths::run_path`], which panics on a path-escaping
-/// component.
-fn run_file_path(project: &str, run_id: &str) -> Result<crate::store::RelPath> {
-    if !crate::paths::is_single_component(run_id) {
-        return Err(Error::RunNotFound(run_id.to_string()));
-    }
-    Ok(crate::paths::run_path(project, run_id))
-}
-
-/// Loads and parses a run record from the store.
-///
-/// It does not check target existence: a run whose roadmap or task has
-/// since been deleted or archived (a dangling target) still loads.
-///
-/// # Errors
-///
-/// Returns [`Error::RunNotFound`] if the run file does not exist or
-/// `run_id` is not a single path component (it contains `/` or `\\`, is
-/// empty, or is `.`/`..`) and so can never name a run, [`Error::Io`] on
-/// read failure, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
-/// if the YAML is invalid.
-pub fn load_run(store: &impl Store, project: &str, run_id: &str) -> Result<Document<Run>> {
-    let path = run_file_path(project, run_id)?;
-    if !store.exists(&path) {
-        return Err(Error::RunNotFound(run_id.to_string()));
-    }
-    let content = store.read(&path)?;
-    parse_stored(&path, &content)
 }
 
 /// Loads and parses an archived roadmap document from the store.
@@ -534,25 +499,6 @@ pub fn write_review(
 ) -> Result<()> {
     doc.frontmatter.target.validate_stored_identity()?;
     let path = crate::paths::review_path(project, review_id);
-    let content = doc.render()?;
-    store.write(&path, content)?;
-    Ok(())
-}
-
-/// Writes a run record to the store.
-///
-/// # Errors
-///
-/// Returns [`Error::RunNotFound`] if `run_id` is not a single path
-/// component (see [`load_run`]), [`Error::Io`] if writing fails, or
-/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized.
-pub fn write_run(
-    store: &mut impl Store,
-    project: &str,
-    run_id: &str,
-    doc: &Document<Run>,
-) -> Result<()> {
-    let path = run_file_path(project, run_id)?;
     let content = doc.render()?;
     store.write(&path, content)?;
     Ok(())
@@ -915,92 +861,6 @@ mod tests {
         chrono::DateTime::parse_from_rfc3339(s)
             .unwrap()
             .with_timezone(&chrono::Utc)
-    }
-
-    #[test]
-    fn write_and_load_run_round_trip() {
-        use crate::model::{RunDriver, RunStatus, RunTarget, RunUnit};
-        let mut store = setup_store();
-        let id = "2026-09-24-1530-a1b2";
-        let doc = Document {
-            frontmatter: Run {
-                id: id.to_string(),
-                project: "test".to_string(),
-                driver: RunDriver::Autopilot,
-                target: RunTarget::Roadmap("alpha".to_string()),
-                session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
-                args: Some("alpha --max 3".to_string()),
-                status: RunStatus::Closed,
-                started: run_time("2026-09-24T15:30:12.345Z"),
-                ended: Some(run_time("2026-09-24T16:40:00.001Z")),
-                stop_reason: Some("all phases reviewed".to_string()),
-                units: vec![
-                    RunUnit {
-                        unit: "phase-1-one".to_string(),
-                        attempt: 1,
-                        started: run_time("2026-09-24T15:31:00.000Z"),
-                        ended: Some(run_time("2026-09-24T15:58:10.250Z")),
-                        outcome: Some("reviewed".to_string()),
-                        rounds: vec![],
-                    },
-                    RunUnit {
-                        unit: "phase-2-two".to_string(),
-                        attempt: 1,
-                        started: run_time("2026-09-24T15:59:00.000Z"),
-                        ended: None,
-                        outcome: None,
-                        rounds: vec![],
-                    },
-                ],
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        write_run(&mut store, "test", id, &doc).unwrap();
-        assert!(store.exists(&crate::paths::run_path("test", id)));
-        let loaded = load_run(&store, "test", id).unwrap();
-        assert_eq!(loaded.frontmatter, doc.frontmatter);
-        assert_eq!(loaded.body, "");
-    }
-
-    #[test]
-    fn minimal_run_round_trips_without_absent_keys() {
-        use crate::model::{RunDriver, RunStatus, RunTarget};
-        let mut store = setup_store();
-        let id = "2026-09-24-1530-ffff";
-        let doc = Document {
-            frontmatter: Run {
-                id: id.to_string(),
-                project: "test".to_string(),
-                driver: RunDriver::DispatchPhase,
-                target: RunTarget::Task("fix-bug".to_string()),
-                session_uuid: None,
-                args: None,
-                status: RunStatus::Open,
-                started: run_time("2026-09-24T15:30:12.345Z"),
-                ended: None,
-                stop_reason: None,
-                units: vec![],
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        write_run(&mut store, "test", id, &doc).unwrap();
-        let raw = store.read(&crate::paths::run_path("test", id)).unwrap();
-        for absent in ["session_uuid", "args", "ended", "stop_reason", "roadmap"] {
-            assert!(!raw.contains(absent), "{absent} must not be emitted: {raw}");
-        }
-        let loaded = load_run(&store, "test", id).unwrap();
-        assert_eq!(loaded.frontmatter, doc.frontmatter);
-    }
-
-    #[test]
-    fn load_run_not_found() {
-        let store = setup_store();
-        assert!(matches!(
-            load_run(&store, "test", "nonexistent"),
-            Err(Error::RunNotFound(_))
-        ));
     }
 
     #[test]
@@ -1666,44 +1526,6 @@ comments: []
 Draft in progress.
 ";
 
-    const PREVIOUS_RUN: &str = "\
----
-id: 2026-09-24-1530-a1b2
-project: rdm
-driver: autopilot
-roadmap: alpha
-session_uuid: 0f3c9a1e-1111-4222-8333-444455556666
-args: alpha --max 3
-status: closed
-started: 2026-09-24T15:30:12.345Z
-ended: 2026-09-24T16:40:00.001Z
-stop_reason: 'blocked: phase-2-two'
-units:
-- unit: phase-1-one
-  attempt: 1
-  started: 2026-09-24T15:31:00Z
-  ended: 2026-09-24T15:58:10.250Z
-  outcome: reviewed
-- unit: phase-2-two
-  attempt: 2
-  started: 2026-09-24T15:59:00Z
-  outcome: 'blocked: needs a decision'
----
-";
-
-    const PREVIOUS_RUN_WITHOUT_UNITS: &str = "\
----
-id: 2026-09-24-1530-ffff
-project: rdm
-driver: dispatch-phase
-task: fix-login
-args: ''
-status: open
-started: 2026-09-24T15:30:12.345Z
-units: []
----
-";
-
     fn day(date: &str) -> chrono::NaiveDate {
         date.parse().unwrap()
     }
@@ -1958,67 +1780,6 @@ units: []
         }
     }
 
-    /// What [`PREVIOUS_RUN`] holds.
-    fn previous_run() -> Document<Run> {
-        use crate::model::{RunDriver, RunStatus, RunTarget, RunUnit};
-        Document {
-            frontmatter: Run {
-                id: "2026-09-24-1530-a1b2".to_string(),
-                project: "rdm".to_string(),
-                driver: RunDriver::Autopilot,
-                target: RunTarget::Roadmap("alpha".to_string()),
-                session_uuid: Some("0f3c9a1e-1111-4222-8333-444455556666".to_string()),
-                args: Some("alpha --max 3".to_string()),
-                status: RunStatus::Closed,
-                started: run_time("2026-09-24T15:30:12.345Z"),
-                ended: Some(run_time("2026-09-24T16:40:00.001Z")),
-                stop_reason: Some("blocked: phase-2-two".to_string()),
-                units: vec![
-                    RunUnit {
-                        unit: "phase-1-one".to_string(),
-                        attempt: 1,
-                        started: run_time("2026-09-24T15:31:00Z"),
-                        ended: Some(run_time("2026-09-24T15:58:10.250Z")),
-                        outcome: Some("reviewed".to_string()),
-                        rounds: vec![],
-                    },
-                    RunUnit {
-                        unit: "phase-2-two".to_string(),
-                        attempt: 2,
-                        started: run_time("2026-09-24T15:59:00Z"),
-                        ended: None,
-                        outcome: Some("blocked: needs a decision".to_string()),
-                        rounds: vec![],
-                    },
-                ],
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        }
-    }
-
-    /// What [`PREVIOUS_RUN_WITHOUT_UNITS`] holds.
-    fn previous_run_without_units() -> Document<Run> {
-        use crate::model::{RunDriver, RunStatus, RunTarget};
-        Document {
-            frontmatter: Run {
-                id: "2026-09-24-1530-ffff".to_string(),
-                project: "rdm".to_string(),
-                driver: RunDriver::DispatchPhase,
-                target: RunTarget::Task("fix-login".to_string()),
-                session_uuid: None,
-                args: Some(String::new()),
-                status: RunStatus::Open,
-                started: run_time("2026-09-24T15:30:12.345Z"),
-                ended: None,
-                stop_reason: None,
-                units: vec![],
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        }
-    }
-
     /// Whether a file the previous writer wrote holds a string in single
     /// quotes, which the writer in use now puts in double quotes.
     #[derive(Clone, Copy, PartialEq)]
@@ -2122,22 +1883,6 @@ units: []
             &previous_review_without_comments(),
             |store| load_review(store, "rdm", "2026-07-01-0900-c3d4"),
             |store, doc| write_review(store, "rdm", "2026-07-01-0900-c3d4", doc),
-        );
-        assert_previous_file_keeps_its_document(
-            &crate::paths::run_path("rdm", "2026-09-24-1530-a1b2"),
-            PREVIOUS_RUN,
-            Quotes::Single,
-            &previous_run(),
-            |store| load_run(store, "rdm", "2026-09-24-1530-a1b2"),
-            |store, doc| write_run(store, "rdm", "2026-09-24-1530-a1b2", doc),
-        );
-        assert_previous_file_keeps_its_document(
-            &crate::paths::run_path("rdm", "2026-09-24-1530-ffff"),
-            PREVIOUS_RUN_WITHOUT_UNITS,
-            Quotes::Single,
-            &previous_run_without_units(),
-            |store| load_run(store, "rdm", "2026-09-24-1530-ffff"),
-            |store, doc| write_run(store, "rdm", "2026-09-24-1530-ffff", doc),
         );
     }
 }

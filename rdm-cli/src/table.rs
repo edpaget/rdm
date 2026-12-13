@@ -2,7 +2,9 @@ use rdm_core::display::RoadmapWithPhases;
 use rdm_core::document::Document;
 #[cfg(feature = "git")]
 use rdm_core::model::Review;
-use rdm_core::model::{Phase, Plan, Run, Task};
+#[cfg(feature = "ext-runs")]
+use rdm_core::model::Run;
+use rdm_core::model::{Phase, Plan, Task};
 use rdm_core::search::SearchResult;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
@@ -127,6 +129,7 @@ pub fn format_plan_table(plans: &[(String, Document<Plan>)]) -> String {
 }
 
 /// Renders runs as a table; an `open` run's status reads `open (incomplete)`.
+#[cfg(feature = "ext-runs")]
 pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
     if runs.is_empty() {
         return "No runs found.\n".to_string();
@@ -139,7 +142,7 @@ pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
                 id.clone(),
                 fm.driver.to_string(),
                 fm.target.label(),
-                fm.status_label(),
+                rdm_ext_runs::display::status_label(fm),
                 fm.started
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 fm.units.len().to_string(),

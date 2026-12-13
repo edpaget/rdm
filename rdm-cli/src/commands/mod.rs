@@ -10,7 +10,9 @@ pub mod agent_config;
 pub mod backlinks;
 pub mod backlog;
 pub mod config;
+#[cfg(feature = "ext-runs")]
 pub mod cost;
+#[cfg(feature = "ext-runs")]
 pub mod cost_report;
 pub mod describe;
 pub mod ext;
@@ -28,6 +30,7 @@ pub mod plan;
 pub mod project;
 pub mod promote;
 pub mod roadmap;
+#[cfg(feature = "ext-runs")]
 pub mod run;
 pub mod search;
 pub mod session;
@@ -70,6 +73,7 @@ pub mod serve;
 /// Read raw by `rdm cost` (its default session) and `rdm run record` (the
 /// session a run is recorded against); neither hashes it or consults any
 /// other harness variable.
+#[cfg(feature = "ext-runs")]
 pub const CLAUDE_SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
 /// Opens a store for an existing plan repo.
@@ -283,20 +287,29 @@ pub(crate) fn source_binding(
 
 /// Runs a mutating op as a single transaction and prints the staging hint.
 ///
-/// Wraps `f` in [`rdm_core::ops::mutate`], so the entity write and the single
-/// staged flush happen together. `context` labels any failure.
+/// Runs `f`, then flushes the store once, as [`rdm_core::ops::mutate`] does,
+/// so the entity write and the single staged flush happen together.
+/// `context` labels any failure. `f` may fail with any error type — a core
+/// error, or an extension's own — and the failure's chain prints as that
+/// error's own.
 ///
 /// The trailing `rdm commit` hint is always printed — staging is the only
 /// workflow, and the hint names the caller's *changeset* rather than the
 /// working tree because that is what the eventual `rdm commit` will land:
 /// this is the first place an agent meets the concept, so it must not imply
 /// the whole plan repo is about to be swept up.
-pub fn commit_mutation<T>(
+pub fn commit_mutation<T, E>(
     store: &mut AppStore,
     context: &str,
-    f: impl FnOnce(&mut AppStore) -> rdm_core::error::Result<T>,
-) -> Result<T> {
-    let out = rdm_core::ops::mutate(store, f).with_context(|| context.to_string())?;
+    f: impl FnOnce(&mut AppStore) -> std::result::Result<T, E>,
+) -> Result<T>
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    let out = f(store).with_context(|| context.to_string())?;
+    rdm_core::store::Store::commit(store)
+        .map_err(rdm_core::error::Error::from)
+        .with_context(|| context.to_string())?;
     #[cfg(feature = "git")]
     eprintln!("  (staged in this session's changeset — run `rdm commit` to persist)");
     Ok(out)

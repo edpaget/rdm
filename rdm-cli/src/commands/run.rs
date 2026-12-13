@@ -1,19 +1,19 @@
 //! `rdm run` — run records: what an autonomous-lane run drove, in which
 //! Claude Code session, and each dispatched unit's time window and outcome.
 //!
-//! The CLI owns the two inputs core never reads for itself: the clock
-//! (`Utc::now()` at each call) and the session uuid (`--session-uuid`, else
-//! the raw [`CLAUDE_SESSION_ENV`]).
+//! A thin adapter over the runs extension's functions (`rdm_ext_runs`).
+//! The CLI owns the two inputs the extension never reads for itself: the
+//! clock (`Utc::now()` at each call) and the session uuid
+//! (`--session-uuid`, else the raw [`CLAUDE_SESSION_ENV`]).
 
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use rdm_core::config::Config;
-use rdm_core::display;
 use rdm_core::document::Document;
-use rdm_core::json;
 use rdm_core::model::{Effort, Run, RunTarget};
 use rdm_core::model_policy::DispatchStep;
-use rdm_core::ops::runs::{self, CreateRun, RecordRound, RunFilter};
+use rdm_ext_runs::ops::{self as runs, CreateRun, RecordRound, RunFilter};
+use rdm_ext_runs::{display, json};
 
 use super::{CLAUDE_SESSION_ENV, commit_mutation, maybe_print_uncommitted_hint};
 use crate::paths;

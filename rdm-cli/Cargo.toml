@@ -24,7 +24,7 @@ rdm-ext-plans = { path = "../rdm-ext-plans", optional = true }
 rdm-ext-search = { path = "../rdm-ext-search", optional = true }
 rdm-ext-projects = { path = "../rdm-ext-projects", optional = true }
 rdm-store-fs = { path = "../rdm-store-fs" }
-rdm-transcript = { path = "../rdm-transcript" }
+rdm-transcript = { path = "../rdm-transcript", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
 rdm-store-git = { path = "../rdm-store-git", optional = true }
 rdm-server = { path = "../rdm-server", optional = true }
@@ -48,7 +48,7 @@ ext-tasks = ["dep:rdm-ext-tasks"]
 ext-reviews = ["dep:rdm-ext-reviews"]
 ext-roadmaps = ["dep:rdm-ext-roadmaps"]
 ext-links = ["dep:rdm-ext-links"]
-ext-runs = ["dep:rdm-ext-runs"]
+ext-runs = ["dep:rdm-ext-runs", "dep:rdm-transcript"]
 ext-plans = ["dep:rdm-ext-plans"]
 ext-search = ["dep:rdm-ext-search"]
 ext-projects = ["dep:rdm-ext-projects"]

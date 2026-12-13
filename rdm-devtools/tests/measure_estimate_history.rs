@@ -12,8 +12,7 @@ use rdm_core::model::{
     PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
 };
 use rdm_core::ops::{
-    self, BodyUpdate, CreatePhase, CreatePlan, CreateRoadmap, CreateRun, CreateTask, TagsUpdate,
-    TitleUpdate,
+    self, BodyUpdate, CreatePhase, CreatePlan, CreateRoadmap, CreateTask, TagsUpdate, TitleUpdate,
 };
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -23,6 +22,7 @@ use rdm_devtools::measure::estimate_history::prompt::{
     EstimatorPrompt, NodeEstimatorPrompt, default_estimator_lib,
 };
 use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
+use rdm_ext_runs::ops::CreateRun;
 use rdm_store_git::GitStore;
 use serde_json::Value;
 
@@ -209,7 +209,7 @@ fn plan_repo() -> tempfile::TempDir {
         Verdict::Approve,
         false,
     );
-    let run = ops::runs::create_run(
+    let run = rdm_ext_runs::ops::create_run(
         &mut store,
         CreateRun {
             project: "p",
@@ -223,8 +223,8 @@ fn plan_repo() -> tempfile::TempDir {
     .expect("run")
     .frontmatter
     .id;
-    ops::runs::start_unit(&mut store, "p", &run, &bouncy, Utc::now()).expect("unit");
-    ops::runs::end_unit(&mut store, "p", &run, "escalated", Utc::now()).expect("unit end");
+    rdm_ext_runs::ops::start_unit(&mut store, "p", &run, &bouncy, Utc::now()).expect("unit");
+    rdm_ext_runs::ops::end_unit(&mut store, "p", &run, "escalated", Utc::now()).expect("unit end");
     land(&mut store, "run");
     set_phase(&mut store, &bouncy, PhaseStatus::Done, BodyUpdate::Keep);
 

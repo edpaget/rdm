@@ -149,7 +149,7 @@ fn a_rewriting_command_keeps_unknown_frontmatter_for_every_kind() {
     let task = paths::task_path("test", "fix");
     let plan = paths::plan_path("test", "impl");
     let review = paths::review_path("test", &review_id);
-    let run = paths::run_path("test", &run_id);
+    let run = rdm_ext_runs::ops::run_path("test", &run_id);
     for path in [&roadmap, &phase, &task, &plan, &review, &run] {
         repo.add_unknown_keys(path);
     }

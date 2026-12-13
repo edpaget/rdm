@@ -39,8 +39,6 @@ pub mod review;
 pub mod reviews;
 /// Roadmap operations: create, update, delete, list, archive, split, dependencies.
 pub mod roadmap;
-/// Run-record operations: record, unit start/end, close, list.
-pub mod runs;
 /// What `phase update`/`task update` read from the invoking environment
 /// before a status write.
 pub mod status_write;
@@ -60,7 +58,6 @@ pub use phase::CreatePhase;
 pub use plan::CreatePlan;
 pub use reviews::CreateReview;
 pub use roadmap::CreateRoadmap;
-pub use runs::CreateRun;
 pub use task::CreateTask;
 pub use update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, PriorityUpdate,

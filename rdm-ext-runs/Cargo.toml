@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rdm's built-in runs extension: the run-record and cost commands as host operations"
+description = "rdm's built-in runs extension: run records and cost reporting, offered as the run and cost host operations"
 
 [dependencies]
 rdm-host = { path = "../rdm-host" }
