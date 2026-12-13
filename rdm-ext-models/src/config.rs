@@ -1225,4 +1225,83 @@ effort = "medium"
         assert_eq!(models.review_floor, Some(ModelTier::Frontier));
         assert_eq!(models.steps.unwrap().plan, Some(ModelTier::Frontier));
     }
+
+    /// A `[models]` table the validation refuses.
+    const INVALID: &str = "[models.profiles.codex.small]\neffort = \"max\"\n";
+
+    /// A global config file that exists but cannot be read.
+    fn unreadable() -> GlobalConfigText {
+        GlobalConfigText::Unreadable {
+            path: PathBuf::from("/home/me/.config/rdm/config.toml"),
+            error: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied"),
+        }
+    }
+
+    #[test]
+    fn an_unreadable_global_config_is_global_unreadable_naming_the_file() {
+        let err = load_strict(None, unreadable()).unwrap_err();
+        let LoadError::GlobalUnreadable { path, error } = &err else {
+            panic!("expected GlobalUnreadable, got {err:?}");
+        };
+        assert_eq!(path, &PathBuf::from("/home/me/.config/rdm/config.toml"));
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(
+            err.to_string(),
+            "failed to read /home/me/.config/rdm/config.toml: permission denied"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_global_config_is_refused_even_under_a_repo_table() {
+        let err = load_strict(Some("[models]\nsmall = \"haiku\"\n"), unreadable()).unwrap_err();
+        assert!(matches!(err, LoadError::GlobalUnreadable { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn a_global_unreadable_source_does_not_repeat_the_io_error() {
+        use std::error::Error as _;
+        // The message already prints the io error, so the chain does not
+        // carry it again: this io error has no source of its own.
+        let err = load_strict(None, unreadable()).unwrap_err();
+        assert!(err.source().is_none(), "{:?}", err.source());
+    }
+
+    #[test]
+    fn a_global_invalid_source_does_not_repeat_the_parse_error() {
+        use std::error::Error as _;
+        let global = GlobalConfigText::Read {
+            path: PathBuf::from("config.toml"),
+            text: INVALID.to_string(),
+        };
+        let err = load_strict(None, global).unwrap_err();
+        let LoadError::GlobalInvalid { error, .. } = &err else {
+            panic!("expected GlobalInvalid, got {err:?}");
+        };
+        assert_eq!(
+            err.to_string(),
+            format!("invalid config at config.toml: {error}")
+        );
+        let repeated = err.source().map(ToString::to_string);
+        assert_ne!(repeated, Some(error.to_string()));
+    }
+
+    #[test]
+    fn an_invalid_repo_config_wins_over_an_unreadable_global_one() {
+        let err = load_strict(Some(INVALID), unreadable()).unwrap_err();
+        assert!(matches!(err, LoadError::Repo(_)), "{err:?}");
+    }
+
+    #[test]
+    fn an_invalid_repo_config_wins_over_an_invalid_global_one() {
+        let global = GlobalConfigText::Read {
+            path: PathBuf::from("config.toml"),
+            text: INVALID.to_string(),
+        };
+        let err = load_strict(Some(INVALID), global).unwrap_err();
+        let LoadError::Repo(error) = &err else {
+            panic!("expected Repo, got {err:?}");
+        };
+        // A repo error prints as core's own error, without a file name.
+        assert_eq!(err.to_string(), error.to_string());
+    }
 }

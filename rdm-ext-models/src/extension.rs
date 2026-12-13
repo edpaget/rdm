@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use rdm_core::model::{ModelTier, ParseError};
+use rdm_core::root::{GlobalConfigText, read_global_config_text};
 use rdm_core::store::Store;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, integer, object, object_with, string};
@@ -19,17 +20,45 @@ use crate::policy::{
 };
 
 /// The built-in `models` extension.
-#[derive(Debug, Default)]
-pub struct ModelsExtension;
+#[derive(Debug)]
+pub struct ModelsExtension {
+    /// Reads the global config file the `[models]` table falls back to.
+    global_config: fn() -> GlobalConfigText,
+}
 
 impl ModelsExtension {
     /// The extension's name.
     pub const NAME: &'static str = "models";
 
-    /// The extension.
+    /// The extension, reading the machine's global config file
+    /// ([`read_global_config_text`]).
     #[must_use]
     pub fn new() -> ModelsExtension {
-        ModelsExtension
+        ModelsExtension::with_global_config(read_global_config_text)
+    }
+
+    /// The extension, reading the global config through `global_config`
+    /// instead of the machine's file, so a caller (a test) decides what the
+    /// `[models]` table falls back to.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::root::GlobalConfigText;
+    /// use rdm_ext_models::ModelsExtension;
+    ///
+    /// let extension = ModelsExtension::with_global_config(|| GlobalConfigText::Missing);
+    /// # let _ = extension;
+    /// ```
+    #[must_use]
+    pub fn with_global_config(global_config: fn() -> GlobalConfigText) -> ModelsExtension {
+        ModelsExtension { global_config }
+    }
+}
+
+impl Default for ModelsExtension {
+    fn default() -> ModelsExtension {
+        ModelsExtension::new()
     }
 }
 
@@ -184,19 +213,21 @@ fn env(key: &str) -> Option<String> {
 
 /// The `[models]` table the `model.*` operations run on, loaded by
 /// [`load_strict`] as `rdm model` loads it, with the repo `rdm.toml` read
-/// through the host's store.
+/// through the host's store and the global config as `global` read it.
 ///
 /// A refused repo file is core's error; a refused global file is an
 /// `internal` error naming the file (`models.global-config-unreadable` or
 /// `models.global-config-invalid`).
-fn strict_models(store: &impl Store) -> Result<ModelsConfig, ExtensionError> {
+fn strict_models(
+    store: &impl Store,
+    global: GlobalConfigText,
+) -> Result<ModelsConfig, ExtensionError> {
     let path = rdm_core::paths::config_path();
     let repo = if store.exists(&path) {
         Some(store.read(&path).map_err(|e| KIT.core(e.into()))?)
     } else {
         None
     };
-    let global = rdm_core::root::read_global_config_text();
     load_strict(repo.as_deref(), global).map_err(|err| match err {
         LoadError::Repo(e) => KIT.core(e),
         LoadError::GlobalUnreadable { .. } => {
@@ -253,7 +284,7 @@ impl Extension for ModelsExtension {
                     verify_failed,
                 } = KIT.input(raw)?;
                 let request = preset_request(preset.as_deref(), no_preset)?;
-                let models = strict_models(&store)?;
+                let models = strict_models(&store, (self.global_config)())?;
                 let (policy, selected) = select_policy(request, &models, env)
                     .map_err(|e| e.into_extension_error(KIT))?;
                 let step = parse_step(&step)?;
@@ -285,7 +316,7 @@ impl Extension for ModelsExtension {
                     no_preset,
                 } = KIT.input(raw)?;
                 let request = preset_request(preset.as_deref(), no_preset)?;
-                let models = strict_models(&store)?;
+                let models = strict_models(&store, (self.global_config)())?;
                 let (policy, selected) = select_policy(request, &models, env)
                     .map_err(|e| e.into_extension_error(KIT))?;
                 let host = KIT.parse::<Host>(host)?.unwrap_or_default();
@@ -298,7 +329,7 @@ impl Extension for ModelsExtension {
             }
             "model.agents" => {
                 let NoInput {} = KIT.input(raw)?;
-                let models = strict_models(&store)?;
+                let models = strict_models(&store, (self.global_config)())?;
                 let agents: Vec<Value> = model_agents(&models)
                     .map_err(|e| e.into_extension_error(KIT))?
                     .into_iter()

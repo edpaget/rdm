@@ -3,6 +3,7 @@
 //! through, what agent-config renders) and `model.step` (the dispatch-step
 //! check the runs extension calls).
 
+use rdm_core::root::GlobalConfigText;
 use rdm_core::store::MemoryStore;
 use rdm_ext_models::ModelsExtension;
 use rdm_ext_models::config::ModelsConfig;
@@ -28,21 +29,80 @@ model = "openai/gpt-5"
 effort = "high"
 "#;
 
-fn host() -> ExtensionHost<'static> {
+/// A global config holding only a `[models]` table, which applies when the
+/// repo `rdm.toml` has none.
+const GLOBAL: &str = r#"[models.profiles.claude.small]
+model = "claude-haiku-4-5"
+effort = "low"
+"#;
+
+/// No global config file, whatever the machine running the tests has.
+fn no_global_config() -> GlobalConfigText {
+    GlobalConfigText::Missing
+}
+
+/// A global config file whose text is [`GLOBAL`].
+fn global_config() -> GlobalConfigText {
+    GlobalConfigText::Read {
+        path: "config.toml".into(),
+        text: GLOBAL.to_string(),
+    }
+}
+
+/// A global config file that exists but cannot be read.
+fn unreadable_global_config() -> GlobalConfigText {
+    GlobalConfigText::Unreadable {
+        path: "config.toml".into(),
+        error: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "permission denied"),
+    }
+}
+
+/// A host whose models extension reads the global config through `global`.
+fn host_with(global: fn() -> GlobalConfigText) -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
-        .extension(Box::new(ModelsExtension::new()))
+        .extension(Box::new(ModelsExtension::with_global_config(global)))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     host
 }
 
-/// Calls `op` with `input` over a plan repo whose `rdm.toml` is `config`.
-fn call(config: &str, op: &str, input: Value) -> Result<Value, rdm_host::Error> {
+fn host() -> ExtensionHost<'static> {
+    host_with(no_global_config)
+}
+
+/// Calls `op` with `input` over a plan repo whose `rdm.toml` is `config`,
+/// with the global config `global` reads.
+fn call_with(
+    global: fn() -> GlobalConfigText,
+    config: &str,
+    op: &str,
+    input: Value,
+) -> Result<Value, rdm_host::Error> {
     let mut store = MemoryStore::with_contents(vec![("rdm.toml", config)]);
     let context = CallContext::new(None);
-    host()
+    host_with(global)
         .call(Ports::new(&mut store, &context), op, input)
         .map(|outcome| outcome.output)
+}
+
+/// Calls `op` with `input` over a plan repo whose `rdm.toml` is `config`,
+/// with no global config.
+fn call(config: &str, op: &str, input: Value) -> Result<Value, rdm_host::Error> {
+    call_with(no_global_config, config, op, input)
+}
+
+/// The `model.agents` output for the `[models]` table `document` holds.
+fn agents_of(document: &str) -> Value {
+    let models = ModelsConfig::from_document(document).unwrap().unwrap();
+    let agents: Vec<Value> = model_agents(&models)
+        .unwrap()
+        .into_iter()
+        .map(|(name, profile)| {
+            json!({ "name": name, "model": profile.model, "effort": profile.effort.to_string() })
+        })
+        .collect();
+    assert!(!agents.is_empty());
+    json!({ "agents": agents })
 }
 
 #[test]
@@ -68,17 +128,40 @@ fn the_manifest_registers_exactly_the_model_operations() {
 
 #[test]
 fn model_agents_are_the_policys_reachable_agents() {
-    let output = call(RICH, "model.agents", json!({})).unwrap();
-    let models = ModelsConfig::from_document(RICH).unwrap().unwrap();
-    let expected: Vec<Value> = model_agents(&models)
-        .unwrap()
-        .into_iter()
-        .map(|(name, profile)| {
-            json!({ "name": name, "model": profile.model, "effort": profile.effort.to_string() })
-        })
-        .collect();
-    assert!(!expected.is_empty());
-    assert_eq!(output, json!({ "agents": expected }));
+    assert_eq!(
+        call(RICH, "model.agents", json!({})).unwrap(),
+        agents_of(RICH)
+    );
+}
+
+#[test]
+fn model_agents_fall_back_to_the_global_models_table() {
+    assert_eq!(
+        call_with(global_config, "", "model.agents", json!({})).unwrap(),
+        agents_of(GLOBAL)
+    );
+}
+
+#[test]
+fn a_repo_models_table_replaces_the_global_one() {
+    assert_eq!(
+        call_with(global_config, RICH, "model.agents", json!({})).unwrap(),
+        agents_of(RICH)
+    );
+}
+
+#[test]
+fn an_unreadable_global_config_is_an_internal_error_naming_the_file() {
+    let err = call_with(unreadable_global_config, "", "model.agents", json!({})).unwrap_err();
+    let rdm_host::Error::Extension { error, .. } = &err else {
+        panic!("expected an extension error, got {err:?}");
+    };
+    assert_eq!(error.code, "models.global-config-unreadable");
+    assert_eq!(error.class, ErrorClass::Internal);
+    assert_eq!(
+        error.message,
+        "failed to read config.toml: permission denied"
+    );
 }
 
 #[test]
