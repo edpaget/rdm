@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use rdm_host::{
     CallOutcome, Error, Event, EventDetail, EventName, Extension, ExtensionError, ExtensionHost,
-    Fault, Host, Manifest, Ports, SubscriberFailure, Verdict,
+    Fault, Host, Manifest, Ports, SubscriberFailure, Verdict, Warning,
 };
 use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
@@ -416,4 +416,46 @@ fn a_built_in_is_not_judged_by_the_call_deadline() {
 
     assert_eq!(outcome.output, json!({ "done": true }));
     assert_eq!(store.commits, 1);
+}
+
+#[test]
+fn a_nested_call_that_crashes_drops_its_subtrees_warnings() {
+    let kinds = support::kinds();
+    let pending = Arc::new(Mutex::new(None));
+    let set = Arc::clone(&pending);
+    let flaky = ScriptedExtension::new("flaky").op("flaky.read", false, move |_, host| {
+        host.warn(Warning::new("test.warning", "flaky"));
+        host.call("leaf.look", json!({}))?;
+        *set.lock().unwrap() = Some(crashed());
+        Ok(json!({}))
+    });
+    let leaf = ScriptedExtension::new("leaf").op("leaf.look", false, |_, host| {
+        host.warn(Warning::new("test.warning", "leaf"));
+        Ok(json!(null))
+    });
+    let caller = ScriptedExtension::new("caller").op("caller.run", false, |_, host| {
+        host.warn(Warning::new("test.warning", "before"));
+        // The caller handles the crash; the crashed subtree's warnings go with it.
+        let nested = host.call("flaky.read", json!({}));
+        assert!(nested.is_err());
+        host.warn(Warning::new("test.warning", "after"));
+        Ok(json!(null))
+    });
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Faulty::boxed(flaky, &pending))
+        .extension(leaf.boxed())
+        .extension(caller.boxed())
+        .build();
+    let mut store = CountingStore::new(MemoryStore::new());
+
+    let outcome: CallOutcome = host
+        .call(ports(&mut store), "caller.run", json!({}))
+        .unwrap();
+
+    let messages: Vec<&str> = outcome
+        .warnings
+        .iter()
+        .map(|w| w.message.as_str())
+        .collect();
+    assert_eq!(messages, ["before", "after"]);
 }
