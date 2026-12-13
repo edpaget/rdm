@@ -52,6 +52,8 @@
 //!                            [--stop-grace-secs N] [--baseline NAME] [--dry-run]
 //! rdm-measure scbench report --run DIR [--baseline NAME] [--save-baseline NAME]
 //!                            [--lift-against ARM] [--format markdown|json]
+//! rdm-measure scbench rescore --run DIR [--cache-dir DIR] [--uv-bin PATH]
+//!                             [--docker-bin PATH] [--stop-grace-secs N] [--dry-run]
 //! rdm-measure scbench power [--effect X --variance V [--seed-variance W]]
 //!                           [--token-difference T --token-variance V
 //!                            [--token-seed-variance W]]
@@ -94,6 +96,10 @@
 //!
 //! `scbench image build` makes no paid call but is slow: it runs a release
 //! build of rdm and builds SCBench's base and agent images.
+//!
+//! `scbench rescore` makes no model call: it re-runs SCBench's Docker
+//! graders over a copy of each unit whose checkpoints hit the dependency trap
+//! (bench/scbench/README.md); `--dry-run` prints what it would re-score.
 //!
 //! Run through Cargo from the checkout:
 //! `cargo run -q -p rdm-devtools --bin rdm-measure -- <subcommand> ...`.
@@ -466,6 +472,12 @@ enum ScbenchCmd {
     /// arm against every control arm; save or compare a baseline. Writes
     /// <run>/rdm-scbench-report.{json,md}; never gates. No paid call.
     Report(ScbenchReportArgs),
+    /// Re-score an existing run's dependency-trapped checkpoints: copy each
+    /// affected unit's output to <arm>/seed-<n>/rescored/, remove the
+    /// trapping pyproject.toml from the trapped snapshots only, and run the
+    /// unit's own `slop-code eval` there. Never touches the official output
+    /// or score. Runs SCBench's Docker graders; no model call.
+    Rescore(ScbenchRescoreArgs),
     /// Build or smoke-check the rdm-equipped agent image that arms with
     /// `image = "rdm"` run in. No paid call.
     Image(ScbenchImageArgs),
@@ -621,6 +633,31 @@ struct ScbenchReportArgs {
     /// What to print (both are always written).
     #[arg(long, value_enum, default_value = "markdown")]
     format: MarkdownOrJson,
+}
+
+#[derive(clap::Args)]
+struct ScbenchRescoreArgs {
+    /// The run directory (`scbench run --out`), holding rdm-scbench-run.json.
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    run: String,
+    /// Where the run's pinned checkouts are kept (default: the checkout's
+    /// bench/scbench/cache).
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    cache_dir: Option<String>,
+    /// The `uv` executable.
+    #[arg(long, value_name = "PATH", value_parser = flag_value, default_value = "uv")]
+    uv_bin: String,
+    /// The `docker` executable (removes a stopped eval's containers).
+    #[arg(long, value_name = "PATH", value_parser = flag_value, default_value = "docker")]
+    docker_bin: String,
+    /// How long a stopped eval waits for slop-code to exit after forwarding
+    /// SIGINT/SIGTERM/SIGHUP to it, before killing its process group.
+    #[arg(long, value_name = "N", default_value = "10")]
+    stop_grace_secs: u64,
+    /// Print the units and their eval commands as JSON; spawn nothing and
+    /// create nothing.
+    #[arg(long)]
+    dry_run: bool,
 }
 
 #[derive(clap::Args)]
@@ -1527,6 +1564,23 @@ fn scbench_report_cmd(a: &ScbenchReportArgs) -> Result<ExitCode, String> {
     Ok(ExitCode::from(code))
 }
 
+fn scbench_rescore_cmd(a: &ScbenchRescoreArgs) -> Result<ExitCode, String> {
+    let bench = checkout_root().join("bench/scbench");
+    let options = scbench::rescore::RescoreOptions {
+        run: PathBuf::from(&a.run),
+        cache_dir: a
+            .cache_dir
+            .as_ref()
+            .map_or_else(|| bench.join("cache"), PathBuf::from),
+        uv: a.uv_bin.clone(),
+        docker: a.docker_bin.clone(),
+        dry_run: a.dry_run,
+        stop_grace: Duration::from_secs(a.stop_grace_secs),
+    };
+    let code = scbench::rescore::run(&options, &mut std::io::stdout(), &mut std::io::stderr())?;
+    Ok(ExitCode::from(code))
+}
+
 fn scbench_power_cmd(a: &ScbenchPowerArgs) -> Result<ExitCode, String> {
     let target = |effect: Option<f64>, variance: Option<f64>, seed_variance: Option<f64>| {
         Some(scbench::power::Target {
@@ -1552,6 +1606,7 @@ fn scbench_cmd(a: &ScbenchArgs) -> Result<ExitCode, String> {
     let r = match &a.command {
         ScbenchCmd::Run(r) => r,
         ScbenchCmd::Report(r) => return scbench_report_cmd(r),
+        ScbenchCmd::Rescore(r) => return scbench_rescore_cmd(r),
         ScbenchCmd::Ladder(l) => return scbench_ladder_cmd(l),
         ScbenchCmd::Image(i) => return scbench_image_cmd(i),
         ScbenchCmd::Power(p) => return scbench_power_cmd(p),

@@ -17,6 +17,7 @@ use super::lane::{self, LaneRecord};
 use super::manifest::{ArmGroup, ArmImage, Manifest, Overrides};
 use super::plan::{self, CommandSpec, Paths, RunPlan, Tools};
 use super::redact;
+use super::rescore;
 use crate::process::{self, Interrupts};
 
 /// The run record's schema version: 2 records one [`ArmRecord`] per arm and
@@ -135,7 +136,9 @@ pub struct ArmRecord {
 pub struct Interruption {
     /// `SIGINT`, `SIGTERM` or `SIGHUP`.
     pub signal: String,
-    /// The step it arrived in: `run`, `lane` or `eval`.
+    /// The step it arrived in: `run`, `lane`, `eval` or `rescore` (the
+    /// dependency-trap re-score, [`super::rescore`], after the unit
+    /// finished).
     pub step: String,
     /// RFC 3339 time the interruption was recorded.
     pub at: String,
@@ -312,21 +315,8 @@ impl Executor<'_> {
     /// forwarding a signal to it ([`process::run_forwarding`]), and records
     /// it.
     fn spawn_slop_code(&mut self, spec: &CommandSpec, scratch: &Path) -> Result<Ran, String> {
-        let mut cmd = command(spec);
-        cmd.stdin(Stdio::null()).env("TMPDIR", scratch);
         let started = now();
-        let ran = match process::run_forwarding(&mut cmd, self.interrupts, self.stop_grace) {
-            Ok(f) => Ran {
-                interrupted: f.interrupted,
-                killed: f.killed,
-                grace: self.stop_grace,
-                ..Ran::spawned(f.status.code(), String::new())
-            },
-            Err(e) => Ran {
-                interrupted: self.interrupts.received(),
-                ..Ran::spawn_failed_with(&e)
-            },
-        };
+        let ran = forwarded(spec, scratch, self.interrupts, self.stop_grace);
         self.record.commands.push(CommandRecord {
             argv: spec.argv(),
             cwd: spec.cwd.clone(),
@@ -359,18 +349,7 @@ impl Executor<'_> {
         if let Some(sig) = self.interrupts.received() {
             return Err(self.interrupted(stop, step, sig, None));
         }
-        let base = std::env::temp_dir();
-        let scratch = tempfile::Builder::new()
-            .prefix("scb")
-            .rand_bytes(6)
-            .tempdir_in(&base)
-            .map_err(|e| {
-                format!(
-                    "arm {}: cannot create a scratch directory under {}: {e}",
-                    stop.unit,
-                    base.display()
-                )
-            })?;
+        let scratch = scratch_dir().map_err(|e| format!("arm {}: {e}", stop.unit))?;
         let ran = self.spawn_slop_code(spec, scratch.path());
         let interrupted = match &ran {
             Ok(r) => r.interrupted,
@@ -382,16 +361,7 @@ impl Executor<'_> {
             Vec::new()
         };
         redact::scrub_tree(stop.seed_dir, secret, "scbench run", stderr);
-        let path = scratch.path().to_path_buf();
-        if let Err(e) = scratch.close() {
-            redact::scrub_tree(&path, secret, "scbench run", stderr);
-            let _ = writeln!(
-                stderr,
-                "scbench run: could not remove scratch dir {} ({}); remove it by hand",
-                path.display(),
-                e.kind()
-            );
-        }
+        close_scratch(scratch, secret, "scbench run", stderr);
         let ran = ran?;
         if let Some(sig) = interrupted {
             let killed = ran.killed;
@@ -436,14 +406,24 @@ impl Executor<'_> {
             killed,
             removed_containers,
         });
+        let after = if step == "rescore" {
+            format!(
+                "the unit's official output is complete and reported; its re-score did not \
+                 finish (rdm-measure scbench rescore --run {} re-runs it)",
+                stop.out.display()
+            )
+        } else {
+            format!(
+                "the partial output stays under {}; rdm-measure scbench report --run {} lists \
+                 the unit as not finished",
+                stop.seed_dir.display(),
+                stop.out.display()
+            )
+        };
         let mut message = format!(
-            "arm {}: interrupted by {signal} during {step} (problems {}); {what}; the partial \
-             output stays under {}; rdm-measure scbench report --run {} lists the unit as not \
-             finished",
+            "arm {}: interrupted by {signal} during {step} (problems {}); {what}; {after}",
             stop.unit,
             stop.problems.join(", "),
-            stop.seed_dir.display(),
-            stop.out.display()
         );
         if let Err(e) = self.save() {
             message.push_str(&format!("; the run record could not be updated: {e}"));
@@ -451,96 +431,13 @@ impl Executor<'_> {
         message
     }
 
-    /// Removes the containers that mount `scratch` (see [`containers`]) and
-    /// returns the ids actually removed. A docker failure is reported on
-    /// `stderr` and the teardown carries on as far as it can; it never fails
-    /// the caller. A container that vanished between the listing and the
-    /// inspection, or a malformed inspect line, does not stop the others from
-    /// being attributed, and each attributed container is removed on its own.
+    /// Removes the containers that mount `scratch` ([`teardown_containers`]),
+    /// recording each docker call.
     fn teardown_containers(&mut self, scratch: &Path, stderr: &mut dyn Write) -> Vec<String> {
         let docker = self.docker.clone();
-        let listed = match self.spawn_teardown(&containers::list(&docker), Io::Capture) {
-            Ok(r) if r.ok() => r
-                .stdout
-                .split_whitespace()
-                .map(str::to_owned)
-                .collect::<Vec<_>>(),
-            Ok(r) => {
-                teardown_note(stderr, "list", &r.describe(), scratch);
-                return Vec::new();
-            }
-            Err(e) => {
-                teardown_note(stderr, "list", &e, scratch);
-                return Vec::new();
-            }
-        };
-        let mut ours = Vec::new();
-        if !listed.is_empty() {
-            let r = match self.spawn_teardown(&containers::inspect(&docker, &listed), Io::Capture) {
-                Ok(r) => r,
-                Err(e) => {
-                    teardown_note(stderr, "inspect", &e, scratch);
-                    return Vec::new();
-                }
-            };
-            if !r.ok() {
-                if r.stdout.trim().is_empty() {
-                    teardown_note(stderr, "inspect", &r.describe(), scratch);
-                    return Vec::new();
-                }
-                // Exits non-zero when any listed container is gone by now,
-                // but still prints the others.
-                teardown_note(
-                    stderr,
-                    "inspect all the listed",
-                    &format!("{}; the ones it printed are still attributed", r.describe()),
-                    scratch,
-                );
-            }
-            let found = containers::attributed(&r.stdout, scratch);
-            if !found.malformed.is_empty() {
-                let lines: Vec<String> = found.malformed.iter().map(usize::to_string).collect();
-                teardown_note(
-                    stderr,
-                    "inspect",
-                    &format!(
-                        "line(s) {} of the output were not `<id> <mounts JSON>` and were skipped",
-                        lines.join(", ")
-                    ),
-                    scratch,
-                );
-            }
-            ours = found.ours;
-        }
-        if ours.is_empty() {
-            let _ = writeln!(
-                stderr,
-                "scbench run: no container mounted the scratch directory {}; none removed",
-                scratch.display()
-            );
-            return Vec::new();
-        }
-        let mut removed = Vec::new();
-        let mut failures = Vec::new();
-        for id in &ours {
-            match self.spawn_teardown(&containers::remove(&docker, id), Io::Capture) {
-                Ok(r) if r.ok() => removed.push(id.clone()),
-                Ok(r) => failures.push(format!("{id} {}", r.describe())),
-                Err(e) => failures.push(format!("{id}: {e}")),
-            }
-        }
-        if !failures.is_empty() {
-            teardown_note(stderr, "remove", &failures.join("; "), scratch);
-        }
-        if !removed.is_empty() {
-            let _ = writeln!(
-                stderr,
-                "scbench run: removed {} container(s) mounting {}",
-                removed.len(),
-                scratch.display()
-            );
-        }
-        removed
+        teardown_containers(&docker, scratch, "scbench run", stderr, &mut |spec| {
+            self.spawn_teardown(spec, Io::Capture)
+        })
     }
 
     fn probe(&mut self, tool: &str, spec: &CommandSpec) -> Result<String, String> {
@@ -557,13 +454,216 @@ impl Executor<'_> {
 }
 
 /// Reports a docker teardown step that could not `what` the containers.
-fn teardown_note(stderr: &mut dyn Write, what: &str, how: &str, scratch: &Path) {
+fn teardown_note(stderr: &mut dyn Write, who: &str, what: &str, how: &str, scratch: &Path) {
     let _ = writeln!(
         stderr,
-        "scbench run: could not {what} containers ({how}); check `docker ps` for SlopCodeBench \
+        "{who}: could not {what} containers ({how}); check `docker ps` for SlopCodeBench \
          containers mounting {}",
         scratch.display()
     );
+}
+
+/// Removes the containers that mount `scratch` (see [`containers`]) and
+/// returns the ids actually removed, spawning each docker call with
+/// `spawn`; `who` prefixes every note. A docker failure is reported on
+/// `stderr` and the teardown carries on as far as it can; it never fails
+/// the caller. A container that vanished between the listing and the
+/// inspection, or a malformed inspect line, does not stop the others from
+/// being attributed, and each attributed container is removed on its own.
+pub(super) fn teardown_containers(
+    docker: &str,
+    scratch: &Path,
+    who: &str,
+    stderr: &mut dyn Write,
+    spawn: &mut dyn FnMut(&CommandSpec) -> Result<Ran, String>,
+) -> Vec<String> {
+    let listed = match spawn(&containers::list(docker)) {
+        Ok(r) if r.ok() => r
+            .stdout
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>(),
+        Ok(r) => {
+            teardown_note(stderr, who, "list", &r.describe(), scratch);
+            return Vec::new();
+        }
+        Err(e) => {
+            teardown_note(stderr, who, "list", &e, scratch);
+            return Vec::new();
+        }
+    };
+    let mut ours = Vec::new();
+    if !listed.is_empty() {
+        let r = match spawn(&containers::inspect(docker, &listed)) {
+            Ok(r) => r,
+            Err(e) => {
+                teardown_note(stderr, who, "inspect", &e, scratch);
+                return Vec::new();
+            }
+        };
+        if !r.ok() {
+            if r.stdout.trim().is_empty() {
+                teardown_note(stderr, who, "inspect", &r.describe(), scratch);
+                return Vec::new();
+            }
+            // Exits non-zero when any listed container is gone by now,
+            // but still prints the others.
+            teardown_note(
+                stderr,
+                who,
+                "inspect all the listed",
+                &format!("{}; the ones it printed are still attributed", r.describe()),
+                scratch,
+            );
+        }
+        let found = containers::attributed(&r.stdout, scratch);
+        if !found.malformed.is_empty() {
+            let lines: Vec<String> = found.malformed.iter().map(usize::to_string).collect();
+            teardown_note(
+                stderr,
+                who,
+                "inspect",
+                &format!(
+                    "line(s) {} of the output were not `<id> <mounts JSON>` and were skipped",
+                    lines.join(", ")
+                ),
+                scratch,
+            );
+        }
+        ours = found.ours;
+    }
+    if ours.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "{who}: no container mounted the scratch directory {}; none removed",
+            scratch.display()
+        );
+        return Vec::new();
+    }
+    let mut removed = Vec::new();
+    let mut failures = Vec::new();
+    for id in &ours {
+        match spawn(&containers::remove(docker, id)) {
+            Ok(r) if r.ok() => removed.push(id.clone()),
+            Ok(r) => failures.push(format!("{id} {}", r.describe())),
+            Err(e) => failures.push(format!("{id}: {e}")),
+        }
+    }
+    if !failures.is_empty() {
+        teardown_note(stderr, who, "remove", &failures.join("; "), scratch);
+    }
+    if !removed.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "{who}: removed {} container(s) mounting {}",
+            removed.len(),
+            scratch.display()
+        );
+    }
+    removed
+}
+
+/// A fresh scratch directory under the system temp directory, given to one
+/// `slop-code` spawn as `TMPDIR`.
+fn scratch_dir() -> Result<tempfile::TempDir, String> {
+    let base = std::env::temp_dir();
+    tempfile::Builder::new()
+        .prefix("scb")
+        .rand_bytes(6)
+        .tempdir_in(&base)
+        .map_err(|e| {
+            format!(
+                "cannot create a scratch directory under {}: {e}",
+                base.display()
+            )
+        })
+}
+
+/// Removes `scratch`; when it cannot, scrubs it and says so on `stderr`.
+fn close_scratch(
+    scratch: tempfile::TempDir,
+    secret: Option<&redact::Secret>,
+    who: &str,
+    stderr: &mut dyn Write,
+) {
+    let path = scratch.path().to_path_buf();
+    if let Err(e) = scratch.close() {
+        redact::scrub_tree(&path, secret, who, stderr);
+        let _ = writeln!(
+            stderr,
+            "{who}: could not remove scratch dir {} ({}); remove it by hand",
+            path.display(),
+            e.kind()
+        );
+    }
+}
+
+/// Spawns `spec` in its own process group with stdin at `/dev/null`,
+/// inherited stdout/stderr and `TMPDIR` at `scratch`, forwarding a signal
+/// `interrupts` records to it and killing the group `stop_grace` later
+/// ([`process::run_forwarding`]).
+fn forwarded(
+    spec: &CommandSpec,
+    scratch: &Path,
+    interrupts: &Interrupts,
+    stop_grace: Duration,
+) -> Ran {
+    let mut cmd = command(spec);
+    cmd.stdin(Stdio::null()).env("TMPDIR", scratch);
+    match process::run_forwarding(&mut cmd, interrupts, stop_grace) {
+        Ok(f) => Ran {
+            interrupted: f.interrupted,
+            killed: f.killed,
+            grace: stop_grace,
+            ..Ran::spawned(f.status.code(), String::new())
+        },
+        Err(e) => Ran {
+            interrupted: interrupts.received(),
+            ..Ran::spawn_failed_with(&e)
+        },
+    }
+}
+
+/// Runs one `slop-code` command outside a run record (`scbench rescore`), as
+/// a run's step runs one: refuses to start once a signal has arrived; spawns
+/// it with a fresh scratch `TMPDIR`, forwarding a signal
+/// ([`forwarded`]); when it was interrupted, removes the containers mounting
+/// the scratch ([`teardown_containers`]); scrubs `scrub` of `secret`
+/// whatever happened; removes the scratch. The caller reads an interruption
+/// off the returned [`Ran`].
+///
+/// # Errors
+///
+/// When a signal arrived before the spawn, or the scratch directory cannot
+/// be created.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn slop_code_once(
+    spec: &CommandSpec,
+    docker: &str,
+    interrupts: &Interrupts,
+    stop_grace: Duration,
+    scrub: &Path,
+    secret: Option<&redact::Secret>,
+    who: &str,
+    stderr: &mut dyn Write,
+) -> Result<Ran, String> {
+    if let Some(sig) = interrupts.received() {
+        return Err(format!(
+            "interrupted by {} before `{}`",
+            signal_name(sig),
+            spec.argv().join(" ")
+        ));
+    }
+    let scratch = scratch_dir()?;
+    let ran = forwarded(spec, scratch.path(), interrupts, stop_grace);
+    if ran.interrupted.is_some() {
+        teardown_containers(docker, scratch.path(), who, stderr, &mut |s| {
+            Ok(spawn_command(s, Io::Capture).0)
+        });
+    }
+    redact::scrub_tree(scrub, secret, who, stderr);
+    close_scratch(scratch, secret, who, stderr);
+    Ok(ran)
 }
 
 /// The unit a step belongs to, for an interruption's record and message.
@@ -922,6 +1022,74 @@ pub fn execute(
         }
         ex.record.arms[i].finished = Some(now());
         ex.save()?;
+        rescore_unit(
+            &mut ex,
+            &stop,
+            arm,
+            &manifest.problems.subset,
+            secret.as_ref(),
+            stderr,
+        )?;
     }
     Ok(plan)
+}
+
+/// The dependency-trap re-score of `arm`'s finished unit ([`super::rescore`]):
+/// when a checkpoint of its output hits the trap, builds the re-scored copy,
+/// runs the unit's eval there and marks it finished. The official output and
+/// score are never touched, so anything but a signal going wrong is reported
+/// on `stderr` and the run carries on: the unit's report then says its
+/// re-score was not run, and `scbench rescore` can retry it.
+///
+/// # Errors
+///
+/// When a signal stops the eval or arrived before it, recorded as an
+/// interruption during `rescore` ([`Executor::slop_code_step`]).
+fn rescore_unit(
+    ex: &mut Executor<'_>,
+    stop: &Stop<'_>,
+    arm: &plan::ArmPlan,
+    problems: &[String],
+    secret: Option<&redact::Secret>,
+    stderr: &mut dyn Write,
+) -> Result<(), String> {
+    let unit = stop.unit;
+    let skip = |stderr: &mut dyn Write, why: &str| {
+        let _ = writeln!(
+            stderr,
+            "scbench run: {unit}: dependency-trap re-score not run: {why}; the official score is \
+             unaffected; rdm-measure scbench rescore --run {} retries it",
+            stop.out.display()
+        );
+    };
+    let trapped = match rescore::find_traps(&arm.run_dir, problems) {
+        Ok(t) if t.is_empty() => return Ok(()),
+        Ok(t) => t,
+        Err(e) => {
+            skip(stderr, &e);
+            return Ok(());
+        }
+    };
+    if let Err(e) = rescore::prepare(&arm.run_dir, &arm.rescore.dir, &trapped) {
+        skip(stderr, &e);
+        return Ok(());
+    }
+    let ran = ex.slop_code_step(stop, "rescore", &arm.rescore.eval, secret, stderr)?;
+    if !ran.ok() {
+        skip(stderr, &format!("its eval {}", ran.describe()));
+        return Ok(());
+    }
+    if let Err(e) = rescore::write_marker(&arm.rescore.dir, &trapped, &arm.rescore.eval) {
+        skip(stderr, &e);
+        return Ok(());
+    }
+    let labels: Vec<String> = trapped.iter().map(rescore::Trapped::label).collect();
+    let _ = writeln!(
+        stderr,
+        "scbench run: {unit}: {} checkpoint(s) hit the dependency trap ({}); re-scored into {}",
+        trapped.len(),
+        labels.join(", "),
+        arm.rescore.dir.display()
+    );
+    Ok(())
 }

@@ -33,7 +33,10 @@
 //!    `uv run slop-code --seed <n> run --no-evaluate`; for an rdm arm, copies
 //!    each checkpoint's plan repo to `<out>/<arm>/seed-<n>/plan-repos/` and
 //!    classifies the checkpoint ([`lane`]); then runs
-//!    `uv run slop-code --seed <n> eval`. After each `slop-code` run and
+//!    `uv run slop-code --seed <n> eval`; then, when a checkpoint hits the
+//!    dependency trap, re-scores the unit on a copy of its output beside the
+//!    official score ([`rescore`]; a re-score failure other than a signal is
+//!    reported and the run carries on). After each `slop-code` run and
 //!    eval, whatever its exit status, the unit's `seed-<n>` directory is
 //!    scrubbed of the provider's credential ([`redact`]). Each `slop-code`
 //!    command runs in its own process group with `TMPDIR` at a fresh scratch
@@ -62,6 +65,10 @@
 //! ([`slopes`]), with the Cognitive Complexity of each checkpoint's
 //! snapshot ([`cognitive`]) as one of them. It makes no call at all.
 //!
+//! `scbench rescore` ([`rescore::run`]) re-scores an existing run's
+//! dependency-trapped units without running any agent; the report sets the
+//! re-scored figures beside the official ones as a sensitivity figure.
+//!
 //! `scbench power` ([`power`]) is the dry-run projection of the problems and
 //! seeds a paired slope or token difference needs at 80% power; it reads no
 //! run and makes no call.
@@ -86,6 +93,7 @@ pub mod power;
 pub mod rdm_image;
 pub mod redact;
 pub mod report;
+pub mod rescore;
 pub mod slopes;
 pub mod stages;
 pub mod stats;

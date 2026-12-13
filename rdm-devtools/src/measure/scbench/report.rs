@@ -41,6 +41,14 @@
 //! Schema 5 gives every arm, alone, the spread of the same per-problem,
 //! per-seed slopes and of its tokens ([`ArmReport::variance`],
 //! [`slopes::arm_variance`]), so a one-arm pilot can size a paired sweep.
+//!
+//! Schema 6 reports the dependency trap ([`super::rescore`]) per arm
+//! ([`ArmReport::dependency_trap`]): which checkpoints hit it, whether their
+//! re-score ran, and the headline solve figures ([`SENSITIVITY_METRICS`])
+//! recomputed with the re-scored evaluations substituted for the trapped
+//! checkpoints. Those are a sensitivity figure beside the official ones,
+//! which they never replace; without a finished re-score of every trapped
+//! unit there is no sensitivity figure, only the status saying so.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -54,6 +62,7 @@ use super::lane::{Outcome, Reason};
 use super::manifest::{self, ArmGroup, ArmImage};
 use super::outputs::{self, EROSION, PassPolicy, ProblemOutput};
 use super::plan::RECORD_FILE;
+use super::rescore::{self, Trapped};
 use super::slopes::{
     self, ArmVariance, PairedDelta, PerMillionTokens, PerTokenStatus, ProblemSeries, StageSeries,
 };
@@ -65,7 +74,7 @@ pub const REPORT_JSON: &str = "rdm-scbench-report.json";
 /// The rendered markdown report's file name, beside the run record.
 pub const REPORT_MD: &str = "rdm-scbench-report.md";
 /// The report JSON's schema version.
-pub const REPORT_SCHEMA: u32 = 5;
+pub const REPORT_SCHEMA: u32 = 6;
 /// The arm lift is priced against when `--lift-against` is not given.
 pub const DEFAULT_LIFT_AGAINST: &str = "just-solve";
 /// The summary metrics lift is priced on, in report order.
@@ -429,6 +438,78 @@ pub struct ArmReport {
     /// schema 5.
     #[serde(default)]
     pub variance: Option<BTreeMap<String, ArmVariance>>,
+    /// The checkpoints that hit the dependency trap and the sensitivity
+    /// figures their re-score gives; `null` in a report saved before
+    /// schema 6.
+    #[serde(default)]
+    pub dependency_trap: Option<DependencyTrap>,
+}
+
+/// Whether an arm's trapped checkpoints were re-scored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RescoreStatus {
+    /// No checkpoint of the arm hit the trap.
+    NotNeeded,
+    /// Every unit with a trapped checkpoint has a finished re-score.
+    Complete,
+    /// At least one unit with a trapped checkpoint has no finished re-score.
+    NotRun,
+}
+
+impl RescoreStatus {
+    /// The status as the JSON spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotNeeded => "not_needed",
+            Self::Complete => "complete",
+            Self::NotRun => "not_run",
+        }
+    }
+}
+
+/// One unit's trapped checkpoints and its solve counts, official and
+/// re-scored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrapUnit {
+    /// The seed.
+    pub seed: Option<u64>,
+    /// The trapped checkpoints, `<problem>/<checkpoint>`.
+    pub trapped: Vec<String>,
+    /// Whether its re-score finished.
+    pub rescored: bool,
+    /// The checkpoints the rates divide by (each problem's expected count,
+    /// or its observed count when greater).
+    pub checkpoints: u64,
+    /// Checkpoints passed under the pass policy, officially.
+    pub passed: u64,
+    /// Checkpoints strictly solved, officially.
+    pub strict_solved: u64,
+    /// Checkpoints passed with the re-scored evaluations; `null` without a
+    /// finished re-score.
+    pub rescored_passed: Option<u64>,
+    /// Checkpoints strictly solved with the re-scored evaluations; `null`
+    /// without a finished re-score.
+    pub rescored_strict_solved: Option<u64>,
+}
+
+/// An arm's dependency trap ([`super::rescore`]): a failure type of its own,
+/// beside the lane's failure reasons, and the sensitivity of the headline
+/// figures to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DependencyTrap {
+    /// Trapped checkpoints, summed over seeds.
+    pub trapped: u64,
+    /// Whether they were re-scored.
+    pub rescore: RescoreStatus,
+    /// Every unit with a trapped checkpoint, in seed order.
+    pub units: Vec<TrapUnit>,
+    /// Each of [`SENSITIVITY_METRICS`] recomputed with the re-scored
+    /// evaluations substituted for the trapped checkpoints: a sensitivity
+    /// figure, never the official one ([`ArmReport::summary`] holds that).
+    /// Equal to the official figure when the status is `not_needed`; `null`
+    /// when it is `not_run`.
+    pub sensitivity: Option<BTreeMap<String, Option<Stat>>>,
 }
 
 /// One rdm arm against one control arm.
@@ -498,6 +579,39 @@ pub struct Report {
 
 // --- The run record, read leniently --------------------------------------
 
+impl RecordView {
+    /// The pass policy every checkpoint is judged by.
+    pub(super) fn pass_policy(&self) -> Option<&str> {
+        self.manifest.agent.pass_policy.as_deref()
+    }
+
+    /// The SCBench provider the agents ran under.
+    pub(super) fn provider(&self) -> Option<&str> {
+        self.manifest.agent.provider.as_deref()
+    }
+
+    /// The problems the run ran.
+    pub(super) fn problems(&self) -> &[String] {
+        &self.manifest.problems.subset
+    }
+
+    /// Whether the report includes unit `a`: in a schema-2 record, a unit
+    /// whose eval finished; in an older one, a unit whose run directory
+    /// exists.
+    fn included(&self, a: &ArmView) -> bool {
+        if self.schema.is_some_and(|s| s >= 2) {
+            a.finished.is_some()
+        } else {
+            a.run_dir.is_dir()
+        }
+    }
+
+    /// The units the report includes, in record order.
+    pub(super) fn finished_units(&self) -> impl Iterator<Item = &ArmView> {
+        self.arms.iter().filter(|a| self.included(a))
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct RecordView {
@@ -543,6 +657,7 @@ struct ProblemsView {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct AgentView {
+    provider: Option<String>,
     model: Option<String>,
     claude_code_version: Option<String>,
     pass_policy: Option<String>,
@@ -556,12 +671,12 @@ pub(super) struct ObservedView {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct ArmView {
-    name: String,
+pub(super) struct ArmView {
+    pub(super) name: String,
     group: Option<ArmGroup>,
     image: Option<ArmImage>,
-    seed: Option<u64>,
-    run_dir: PathBuf,
+    pub(super) seed: Option<u64>,
+    pub(super) run_dir: PathBuf,
     lane: Option<LaneView>,
     finished: Option<String>,
     interrupted: Option<InterruptionView>,
@@ -608,6 +723,10 @@ impl LaneView {
 const PASS_RATE: &str = "pass_rate";
 const STRICT_SOLVE_RATE: &str = "strict_solve_rate";
 const LAST_CHECKPOINT_SOLVE_RATE: &str = "last_checkpoint_solve_rate";
+/// The headline figures the dependency trap's re-score recomputes
+/// ([`DependencyTrap::sensitivity`]), in report order.
+pub const SENSITIVITY_METRICS: [&str; 3] =
+    [PASS_RATE, STRICT_SOLVE_RATE, LAST_CHECKPOINT_SOLVE_RATE];
 /// Cognitive Complexity per thousand source lines ([`super::cognitive`]).
 const COGNITIVE: &str = "cognitive_per_kloc";
 /// The paired comparison's slope metrics, in report order.
@@ -737,6 +856,99 @@ struct Unit {
     seed: Option<u64>,
     problems: Vec<ProblemOutput>,
     lane: Option<LaneView>,
+    /// Its checkpoints that hit the dependency trap.
+    trapped: Vec<Trapped>,
+    /// Its re-scored copy's checkpoints, when the re-score finished.
+    rescored: Option<Vec<ProblemOutput>>,
+}
+
+impl Unit {
+    /// Its problems with each trapped checkpoint replaced by the re-scored
+    /// one; `None` without a finished re-score.
+    fn substituted(&self) -> Option<Vec<ProblemOutput>> {
+        let rescored = self.rescored.as_ref()?;
+        let mut problems = self.problems.clone();
+        for t in &self.trapped {
+            let new = rescored
+                .iter()
+                .filter(|p| p.problem == t.problem)
+                .flat_map(|p| &p.checkpoints)
+                .find(|c| c.name == t.checkpoint);
+            let slot = problems
+                .iter_mut()
+                .filter(|p| p.problem == t.problem)
+                .flat_map(|p| &mut p.checkpoints)
+                .find(|c| c.name == t.checkpoint);
+            if let (Some(new), Some(slot)) = (new, slot) {
+                *slot = new.clone();
+            }
+        }
+        Some(problems)
+    }
+}
+
+/// A unit's checkpoint solve counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SolveCounts {
+    /// Passed under the pass policy.
+    passed: u64,
+    /// Strictly solved.
+    strict: u64,
+    /// The checkpoints the rates divide by: per problem, its expected count
+    /// or its observed count when greater.
+    denominator: u64,
+    /// Problems whose last checkpoint was reached and strictly solved.
+    last_solved: u64,
+    /// The problems counted.
+    problems: u64,
+}
+
+/// The solve counts of `problems`, each expected to have the checkpoint
+/// count `expected` gives it (its observed count when absent).
+fn solve_counts(
+    problems: &[ProblemOutput],
+    expected: Option<&BTreeMap<String, u64>>,
+) -> SolveCounts {
+    let mut n = SolveCounts {
+        problems: problems.len() as u64,
+        ..SolveCounts::default()
+    };
+    for p in problems {
+        let observed = p.checkpoints.len() as u64;
+        let want = expected
+            .and_then(|m| m.get(&p.problem))
+            .copied()
+            .unwrap_or(observed);
+        n.denominator += want.max(observed);
+        n.passed += p.checkpoints.iter().filter(|c| c.passed).count() as u64;
+        n.strict += p.checkpoints.iter().filter(|c| c.strict_passed).count() as u64;
+        // The last checkpoint counts only when the problem reached it.
+        if observed > 0 && observed >= want && p.checkpoints.last().is_some_and(|c| c.strict_passed)
+        {
+            n.last_solved += 1;
+        }
+    }
+    n
+}
+
+/// The [`SENSITIVITY_METRICS`] of `n`: each rate with a denominator.
+#[allow(clippy::cast_precision_loss)]
+fn solve_rates(n: SolveCounts) -> BTreeMap<String, f64> {
+    let mut v = BTreeMap::new();
+    if n.denominator > 0 {
+        v.insert(PASS_RATE.to_owned(), n.passed as f64 / n.denominator as f64);
+        v.insert(
+            STRICT_SOLVE_RATE.to_owned(),
+            n.strict as f64 / n.denominator as f64,
+        );
+    }
+    if n.problems > 0 {
+        v.insert(
+            LAST_CHECKPOINT_SOLVE_RATE.to_owned(),
+            n.last_solved as f64 / n.problems as f64,
+        );
+    }
+    v
 }
 
 struct ArmUnits {
@@ -748,41 +960,7 @@ struct ArmUnits {
 
 /// The unit's value of every summary metric it has.
 fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMap<String, f64> {
-    let mut v = BTreeMap::new();
-    let (mut passed, mut strict, mut last_solved) = (0u64, 0u64, 0u64);
-    let mut denominator = 0u64;
-    for p in &unit.problems {
-        let observed = p.checkpoints.len() as u64;
-        let want = expected
-            .and_then(|m| m.get(&p.problem))
-            .copied()
-            .unwrap_or(observed);
-        denominator += want.max(observed);
-        passed += p.checkpoints.iter().filter(|c| c.passed).count() as u64;
-        strict += p.checkpoints.iter().filter(|c| c.strict_passed).count() as u64;
-        // The last checkpoint counts only when the problem reached it.
-        if observed > 0 && observed >= want && p.checkpoints.last().is_some_and(|c| c.strict_passed)
-        {
-            last_solved += 1;
-        }
-    }
-    if denominator > 0 {
-        #[allow(clippy::cast_precision_loss)]
-        {
-            v.insert(PASS_RATE.to_owned(), passed as f64 / denominator as f64);
-            v.insert(
-                STRICT_SOLVE_RATE.to_owned(),
-                strict as f64 / denominator as f64,
-            );
-        }
-    }
-    if !unit.problems.is_empty() {
-        #[allow(clippy::cast_precision_loss)]
-        v.insert(
-            LAST_CHECKPOINT_SOLVE_RATE.to_owned(),
-            last_solved as f64 / unit.problems.len() as f64,
-        );
-    }
+    let mut v = solve_rates(solve_counts(&unit.problems, expected));
     let checkpoints = || unit.problems.iter().flat_map(|p| &p.checkpoints);
     let (mut regression_passed, mut regression_total) = (0u64, 0u64);
     for r in checkpoints().filter_map(|c| c.regression) {
@@ -872,6 +1050,72 @@ fn unit_values(unit: &Unit, expected: Option<&BTreeMap<String, u64>>) -> BTreeMa
         v.insert(LANE_FAILURES.to_owned(), lane.failures().count() as f64);
     }
     v
+}
+
+/// `arm`'s dependency trap: its trapped checkpoints, unit by unit, and
+/// [`SENSITIVITY_METRICS`] recomputed with each unit's re-scored
+/// evaluations substituted for its trapped checkpoints (a unit with none
+/// keeps its official figures).
+fn dependency_trap(arm: &ArmUnits, expected: Option<&BTreeMap<String, u64>>) -> DependencyTrap {
+    let trapped_units: Vec<&Unit> = arm.units.iter().filter(|u| !u.trapped.is_empty()).collect();
+    let rescore = if trapped_units.is_empty() {
+        RescoreStatus::NotNeeded
+    } else if trapped_units.iter().all(|u| u.rescored.is_some()) {
+        RescoreStatus::Complete
+    } else {
+        RescoreStatus::NotRun
+    };
+    let units = trapped_units
+        .iter()
+        .map(|u| {
+            let official = solve_counts(&u.problems, expected);
+            let rescored = u.substituted().map(|p| solve_counts(&p, expected));
+            TrapUnit {
+                seed: u.seed,
+                trapped: u.trapped.iter().map(Trapped::label).collect(),
+                rescored: rescored.is_some(),
+                checkpoints: official.denominator,
+                passed: official.passed,
+                strict_solved: official.strict,
+                rescored_passed: rescored.map(|r| r.passed),
+                rescored_strict_solved: rescored.map(|r| r.strict),
+            }
+        })
+        .collect();
+    let sensitivity = (rescore != RescoreStatus::NotRun).then(|| {
+        let values: Vec<(Option<u64>, BTreeMap<String, f64>)> = arm
+            .units
+            .iter()
+            .map(|u| {
+                let problems = u.substituted().unwrap_or_else(|| u.problems.clone());
+                (u.seed, solve_rates(solve_counts(&problems, expected)))
+            })
+            .collect();
+        SENSITIVITY_METRICS
+            .iter()
+            .map(|&key| {
+                let samples = values
+                    .iter()
+                    .filter_map(|(seed, v)| {
+                        Some(Sample {
+                            seed: *seed,
+                            value: *v.get(key)?,
+                        })
+                    })
+                    .collect();
+                (
+                    key.to_owned(),
+                    stat(&format!("arm/{}/rescored/{key}", arm.name), samples),
+                )
+            })
+            .collect()
+    });
+    DependencyTrap {
+        trapped: arm.units.iter().map(|u| u.trapped.len() as u64).sum(),
+        rescore,
+        units,
+        sensitivity,
+    }
 }
 
 fn stat(key: &str, samples: Vec<Sample>) -> Option<Stat> {
@@ -1560,6 +1804,7 @@ pub(super) fn build(
     let policy =
         PassPolicy::parse(&policy_name).map_err(|e| format!("manifest.agent.pass_policy: {e}"))?;
     let schema2 = record.schema.is_some_and(|s| s >= 2);
+    let expected = m.problems.checkpoints.as_ref();
     let pricing = match record.model_file.as_ref().and_then(|f| f.source.as_ref()) {
         Some(source) => Pricing::read(source)?,
         None => None,
@@ -1567,12 +1812,7 @@ pub(super) fn build(
     let mut arms: Vec<ArmUnits> = Vec::new();
     let mut skipped = Vec::new();
     for a in &record.arms {
-        let included = if schema2 {
-            a.finished.is_some()
-        } else {
-            a.run_dir.is_dir()
-        };
-        if !included {
+        if !record.included(a) {
             skipped.push(Skipped {
                 arm: a.name.clone(),
                 seed: a.seed,
@@ -1592,6 +1832,13 @@ pub(super) fn build(
         }
         let problems =
             outputs::read_unit(&a.run_dir, &m.problems.subset, policy, pricing.as_ref())?;
+        let trapped = rescore::find_traps(&a.run_dir, &m.problems.subset)?;
+        let dir = rescore::rescored_dir(&a.run_dir);
+        let rescored = if !trapped.is_empty() && rescore::read_marker(&dir)?.is_some() {
+            Some(outputs::read_unit(&dir, &m.problems.subset, policy, None)?)
+        } else {
+            None
+        };
         let idx = arms
             .iter()
             .position(|x| x.name == a.name)
@@ -1610,6 +1857,8 @@ pub(super) fn build(
             seed: a.seed,
             problems,
             lane: a.lane.clone(),
+            trapped,
+            rescored,
         });
     }
     for arm in &mut arms {
@@ -1622,7 +1871,7 @@ pub(super) fn build(
         let values: Vec<(Option<u64>, BTreeMap<String, f64>)> = arm
             .units
             .iter()
-            .map(|u| (u.seed, unit_values(u, m.problems.checkpoints.as_ref())))
+            .map(|u| (u.seed, unit_values(u, expected)))
             .collect();
         let summary = infos
             .iter()
@@ -1665,6 +1914,7 @@ pub(super) fn build(
                 None
             },
             variance: Some(arm_variances(arm)),
+            dependency_trap: Some(dependency_trap(arm, expected)),
         });
     }
 
@@ -2288,6 +2538,98 @@ fn render_stage_costs(out: &mut String, report: &Report) {
     );
 }
 
+/// The `## Dependency trap` section: per arm, its trapped checkpoints, its
+/// re-score status and the official headline figures beside the re-scored
+/// sensitivity ones; then each trapped unit's counts.
+fn render_dependency_trap(out: &mut String, report: &Report) {
+    out.push_str("## Dependency trap (sensitivity, not the official score)\n\n");
+    let traps: Vec<(&ArmReport, &DependencyTrap)> = report
+        .arms
+        .iter()
+        .filter_map(|a| Some((a, a.dependency_trap.as_ref()?)))
+        .collect();
+    if traps.is_empty() {
+        out.push_str("Not reported for this run.\n\n");
+        return;
+    }
+    if traps.iter().all(|(_, t)| t.trapped == 0) {
+        out.push_str("No checkpoint hit the dependency trap; nothing to re-score.\n\n");
+        return;
+    }
+    out.push_str(
+        "A checkpoint hits the dependency trap when its snapshot has a `pyproject.toml` \
+         declaring no project dependencies beside a `requirements.txt` naming at least one: \
+         SCBench launches the program with `uv run`, which then builds the environment from \
+         `pyproject.toml` and never installs `requirements.txt`. The re-score runs the same \
+         `slop-code eval` on a copy with that `pyproject.toml` removed from the trapped \
+         snapshots only. Re-scored figures are a sensitivity check; the official figures are \
+         SCBench's scores as run and remain the result.\n\n",
+    );
+    let mut header = strings(&["arm", "trapped checkpoints", "re-score"]);
+    let labels = [
+        (PASS_RATE, "pass rate"),
+        (STRICT_SOLVE_RATE, "strict solve rate"),
+        (LAST_CHECKPOINT_SOLVE_RATE, "last-checkpoint solve rate"),
+    ];
+    for (_, label) in labels {
+        header.push(format!("{label} (official)"));
+        header.push(format!("{label} (re-scored)"));
+    }
+    let rows: Vec<Vec<String>> = traps
+        .iter()
+        .map(|(a, t)| {
+            let status = match t.rescore {
+                RescoreStatus::NotNeeded => "not needed",
+                RescoreStatus::Complete => "done",
+                RescoreStatus::NotRun => "not run",
+            };
+            let mut row = vec![a.name.clone(), t.trapped.to_string(), status.to_owned()];
+            for (key, _) in labels {
+                row.push(cell(summary_of(a, key)));
+                row.push(match &t.sensitivity {
+                    Some(s) => cell(s.get(key).and_then(Option::as_ref)),
+                    None => "not run".to_owned(),
+                });
+            }
+            row
+        })
+        .collect();
+    table(out, &header, &rows);
+    for (a, t) in &traps {
+        for u in &t.units {
+            let seed = u.seed.map_or_else(|| "-".to_owned(), |n| n.to_string());
+            let rescored = match (u.rescored_passed, u.rescored_strict_solved) {
+                (Some(p), Some(s)) => format!(
+                    "re-scored passed {p}/{n}, strict solved {s}/{n}",
+                    n = u.checkpoints
+                ),
+                _ => "re-score not run".to_owned(),
+            };
+            out.push_str(&format!(
+                "- {} seed {seed}: {} trapped ({}); official passed {}/{n}, strict solved {}/{n}; \
+                 {rescored}\n",
+                a.name,
+                u.trapped.len(),
+                u.trapped.join(", "),
+                u.passed,
+                u.strict_solved,
+                n = u.checkpoints
+            ));
+        }
+    }
+    if traps
+        .iter()
+        .any(|(_, t)| t.rescore == RescoreStatus::NotRun)
+    {
+        out.push_str(&format!(
+            "\nThe re-score was not run for some trapped checkpoints: `rdm-measure scbench \
+             rescore --run {}` runs it (no model calls).\n",
+            report.run.display()
+        ));
+    }
+    out.push('\n');
+}
+
 /// Renders `report` as markdown.
 pub fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
@@ -2330,6 +2672,11 @@ pub fn render_markdown(report: &Report) -> String {
             ] {
                 row.push(cell(summary_of(a, key)));
             }
+            row.push(
+                a.dependency_trap
+                    .as_ref()
+                    .map_or_else(|| "—".to_owned(), |t| t.trapped.to_string()),
+            );
             row
         })
         .collect();
@@ -2346,9 +2693,11 @@ pub fn render_markdown(report: &Report) -> String {
             "tokens",
             "wall-clock (s)",
             "lane failures",
+            "dependency traps",
         ]),
         &rows,
     );
+    render_dependency_trap(&mut out, report);
 
     let has_split = report.arms.iter().any(|a| {
         EROSION
@@ -2761,6 +3110,8 @@ mod tests {
                 problem("missing", Vec::new()),
             ],
             lane: None,
+            trapped: Vec::new(),
+            rescored: None,
         };
         let expected: BTreeMap<String, u64> = ["done", "stopped", "failed", "missing"]
             .into_iter()
@@ -2784,6 +3135,8 @@ mod tests {
                 checkpoints,
             }],
             lane: None,
+            trapped: Vec::new(),
+            rescored: None,
         };
         // Two priced checkpoints and one without an inference record: the
         // mean is over the two.

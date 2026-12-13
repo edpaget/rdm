@@ -232,6 +232,67 @@ SCBENCH_PROBLEMS_PATH="$PWD/../scb-problems" SCBENCH_HOME="$PWD/../scbench-home"
   uv run slop-code --seed <n> eval <out>/<arm>/seed-<n>/output --overwrite
 ```
 
+### The dependency trap and its re-score
+
+SCBench launches a Python program as `uv run <entry>.py`. When the
+checkpoint's snapshot holds a `pyproject.toml`, `uv` builds the environment
+from it and ignores `requirements.txt`. So a `pyproject.toml` that only
+configures tools (say `[tool.pytest.ini_options]`) leaves every requirement
+uninstalled, and every test fails on the import. The task prompt asks for
+dependencies in `requirements.txt` and never says how the program is
+launched, so an agent can fall into this with correct code. A full-lane
+calibration on xjq scored 0 of 5 checkpoints this way; the same eval with
+that one file removed solved 2 of 5.
+
+A checkpoint **hits the dependency trap** when its `snapshot/` has both:
+
+- a `pyproject.toml` that declares no project dependencies: no `[project]`
+  table, or a `[project]` whose `dependencies` is missing or empty (the file
+  is parsed as TOML; one that does not parse is not counted as a trap), and
+- a `requirements.txt` naming at least one requirement: a line that, without
+  its `#` comment, is neither empty nor an option such as `-r` or
+  `--index-url`.
+
+The rule reads only those two files.
+
+After a unit's eval, `scbench run` checks its checkpoints. When any hits the
+trap it re-scores the unit:
+
+1. it copies `seed-<n>/output/` to `seed-<n>/rescored/`, leaving out every
+   earlier `evaluation*` entry and `quality_analysis/` at the top and in each
+   checkpoint directory, so the eval does not skip the copy as already
+   evaluated;
+2. it deletes `pyproject.toml` from the trapped checkpoints' snapshots, and
+   only those;
+3. it runs the unit's own eval command, with the same cwd and environment,
+   against the copy:
+   `uv run slop-code --seed <n> eval <out>/<arm>/seed-<n>/rescored --pass-policy <policy> --no-live-progress`;
+4. once that eval exits 0, it writes `rescored/rdm-rescore.json` naming the
+   trapped checkpoints, the eval argv and the time.
+
+The original `output/` is never written to, so the official score never
+changes. A re-score that fails for any reason other than a signal is reported
+on stderr, and the run carries on: the report then says the re-score was not
+run. A signal during the re-score stops the run as it would during any
+other step. `--dry-run` shows each unit's `rescore` step (`dir`, `eval`,
+`when`) in the plan.
+
+To re-score an existing run without running any agent, for example one made
+before this step existed:
+
+```bash
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+cargo run -q -p rdm-devtools --bin rdm-measure -- scbench rescore \
+  --run bench/scbench/runs/<name> --cache-dir bench/scbench/cache [--dry-run]
+```
+
+`scbench rescore` re-scores every finished unit that has a trapped
+checkpoint, as above, replacing an earlier `rescored/` copy. It makes no
+model call, but it runs SCBench's Docker graders. `--dry-run` prints each
+unit's trapped checkpoints and eval command as JSON and creates nothing.
+`--cache-dir` must be the cache the run used. It stops on Ctrl-C as
+`scbench run` does.
+
 ## Where output lands
 
 ```
@@ -249,6 +310,7 @@ bench/scbench/
       seed-<n>/               # one per seed
         run.yaml              # the generated run config (save_dir is seed-<n>)
         output/               # SCBench's own run directory, layout untouched
+        rescored/             # only for a dependency-trapped unit: the re-scored copy
         plan-repos/<problem>/<checkpoint>/  # rdm arms only: each checkpoint's plan repo
 ```
 
@@ -317,6 +379,31 @@ or the name already exists. `--baseline <name>` renders the run beside that
 baseline and flags any non-rdm pin that differs, and a differing problem set
 (a `--problems` run against a full one, say) as `problems`. Neither changes
 the exit code.
+
+### The dependency trap in the report
+
+The report (schema 6) gives every arm a `dependency_trap` entry, a failure
+type of its own next to `lane_failure_reasons`:
+
+- `trapped`: the checkpoints that hit the trap, summed over seeds;
+- `rescore`: `not_needed` (none hit it), `complete` (every unit with a
+  trapped checkpoint has a finished re-score, its `rdm-rescore.json`), or
+  `not_run`;
+- `units`: per unit with a trapped checkpoint, the checkpoints
+  (`<problem>/<checkpoint>`) and its passed and strictly solved counts,
+  official and re-scored, out of the same denominator the rates use;
+- `sensitivity`: `pass_rate`, `strict_solve_rate` and
+  `last_checkpoint_solve_rate` recomputed with the re-scored evaluations
+  substituted for the trapped checkpoints only. A checkpoint that was not
+  trapped keeps its official result, even though the copy re-evaluated it.
+  These equal the official figures under `not_needed`, and are `null` under
+  `not_run`.
+
+The official figures in `summary` are never changed. The markdown adds a
+"dependency traps" column to the summary table and a "Dependency trap
+(sensitivity, not the official score)" section that puts each official
+figure beside its re-scored one, lists each trapped unit's counts, and,
+under `not_run`, names the `scbench rescore` command to run.
 
 ### Application code, tests and regressions
 

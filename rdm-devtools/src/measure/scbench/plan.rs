@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use super::lane;
 use super::manifest::{Agent, ArmGroup, ArmImage, Limits, Manifest, Overrides};
 use super::rdm_image;
+use super::rescore;
 
 /// The directories a plan is built against (all absolute).
 #[derive(Debug, Clone)]
@@ -160,7 +161,30 @@ pub struct ArmPlan {
     pub run: CommandSpec,
     /// `uv run slop-code --seed <n> eval ...`.
     pub eval: CommandSpec,
+    /// The dependency-trap re-score that follows the eval
+    /// ([`super::rescore`]); it runs only when a checkpoint of the unit hits
+    /// the trap.
+    pub rescore: RescoreStep,
 }
+
+/// The conditional re-score after a unit's eval: the same `slop-code eval`
+/// over a copy of the unit's output in which each trapped checkpoint's
+/// `pyproject.toml` is removed ([`super::rescore`]). The original output is
+/// never touched.
+#[derive(Debug, Clone, Serialize)]
+pub struct RescoreStep {
+    /// When it runs.
+    pub when: &'static str,
+    /// The copy it evaluates (`<out>/<arm>/seed-<n>/rescored`).
+    pub dir: PathBuf,
+    /// `uv run slop-code --seed <n> eval <dir> ...`, the unit's own eval
+    /// invocation pointed at the copy.
+    pub eval: CommandSpec,
+}
+
+/// [`RescoreStep::when`].
+pub const RESCORE_WHEN: &str =
+    "only when a checkpoint hits the dependency trap; official scores are never changed";
 
 /// Everything a run spawns and writes, in order.
 #[derive(Debug, Clone, Serialize)]
@@ -252,6 +276,51 @@ pub fn rdm_sha_command(paths: &Paths) -> CommandSpec {
     CommandSpec::new("git", &["-C", &s(&paths.manifest_dir), "rev-parse", "HEAD"])
 }
 
+/// The environment every `slop-code` command runs with:
+/// `SCBENCH_PROBLEMS_PATH` and `SCBENCH_HOME` under `cache_dir`.
+fn slop_code_env(cache_dir: &Path) -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            "SCBENCH_PROBLEMS_PATH".to_owned(),
+            s(&cache_dir.join("scb-problems")),
+        ),
+        (
+            "SCBENCH_HOME".to_owned(),
+            s(&cache_dir.join("scbench-home")),
+        ),
+    ])
+}
+
+/// `uv run slop-code --seed <seed> eval <dir> --pass-policy <policy>
+/// --no-live-progress`, run in the SCBench checkout under `cache_dir` with
+/// its environment: the eval of one unit's output directory `dir`.
+pub fn eval_command(
+    uv: &str,
+    cache_dir: &Path,
+    seed: u64,
+    dir: &Path,
+    pass_policy: &str,
+) -> CommandSpec {
+    CommandSpec {
+        cwd: Some(scbench_dir(cache_dir)),
+        env: slop_code_env(cache_dir),
+        ..CommandSpec::new(
+            uv,
+            &[
+                "run",
+                "slop-code",
+                "--seed",
+                &seed.to_string(),
+                "eval",
+                &s(dir),
+                "--pass-policy",
+                pass_policy,
+                "--no-live-progress",
+            ],
+        )
+    }
+}
+
 /// The SCBench checkout's directory under `cache_dir`.
 pub fn scbench_dir(cache_dir: &Path) -> PathBuf {
     cache_dir.join("slop-code-bench")
@@ -323,12 +392,7 @@ pub fn build_plan(
         .map_or_else(|| "model.yaml".into(), std::ffi::OsStr::to_os_string);
     let installed = scbench_dir.join("configs/models").join(file_name);
 
-    let mut env = BTreeMap::new();
-    env.insert("SCBENCH_PROBLEMS_PATH".to_owned(), s(&problems_dir));
-    env.insert(
-        "SCBENCH_HOME".to_owned(),
-        s(&paths.cache_dir.join("scbench-home")),
-    );
+    let env = slop_code_env(&paths.cache_dir);
     let a = &manifest.agent;
     let workers_arg = workers.to_string();
     let num_workers: Vec<&str> = if workers >= 2 {
@@ -422,17 +486,18 @@ pub fn build_plan(
                     &num_workers[..],
                 ]
                 .concat()),
-                eval: uv(&[
-                    "run",
-                    "slop-code",
-                    "--seed",
-                    &seed_arg,
-                    "eval",
-                    &s(&run_dir),
-                    "--pass-policy",
-                    &a.pass_policy,
-                    "--no-live-progress",
-                ]),
+                eval: eval_command(&tools.uv, &paths.cache_dir, seed, &run_dir, &a.pass_policy),
+                rescore: RescoreStep {
+                    when: RESCORE_WHEN,
+                    eval: eval_command(
+                        &tools.uv,
+                        &paths.cache_dir,
+                        seed,
+                        &rescore::rescored_dir(&run_dir),
+                        &a.pass_policy,
+                    ),
+                    dir: rescore::rescored_dir(&run_dir),
+                },
                 agent_config_path,
                 agent_config,
                 run_config_path,
@@ -620,6 +685,24 @@ prompt = "configs/prompts/a2.jinja"
                 "--no-live-progress"
             ]
         );
+        assert_eq!(a.rescore.dir, PathBuf::from("/o/a1/seed-1/rescored"));
+        assert_eq!(
+            a.rescore.eval.argv(),
+            [
+                "UV",
+                "run",
+                "slop-code",
+                "--seed",
+                "1",
+                "eval",
+                "/o/a1/seed-1/rescored",
+                "--pass-policy",
+                "core-cases",
+                "--no-live-progress"
+            ]
+        );
+        assert_eq!(a.rescore.eval.cwd, a.eval.cwd);
+        assert_eq!(a.rescore.eval.env, a.eval.env);
         assert_eq!(a.run.cwd.as_deref(), Some(Path::new("/c/slop-code-bench")));
         assert_eq!(a.run.env["SCBENCH_PROBLEMS_PATH"], "/c/scb-problems");
         assert_eq!(a.eval.env["SCBENCH_HOME"], "/c/scbench-home");

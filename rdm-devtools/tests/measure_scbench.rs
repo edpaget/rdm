@@ -440,6 +440,23 @@ verify = "{STAND_IN_VERIFY}"
         cmd
     }
 
+    /// Runs `scbench rescore --run <out>` with the fakes and `extra`.
+    fn rescore(&self, extra: &[&str]) -> Output {
+        let mut cmd = Command::new(measure_bin());
+        cmd.args(["scbench", "rescore", "--run"])
+            .arg(&self.out)
+            .arg("--cache-dir")
+            .arg(&self.cache)
+            .arg("--uv-bin")
+            .arg(self.bin("uv"))
+            .arg("--docker-bin")
+            .arg(self.bin("docker"))
+            .args(extra)
+            .current_dir(&self.root);
+        hermetic(&mut cmd, &self.home());
+        cmd.output().expect("rdm-measure runs")
+    }
+
     /// Runs `scbench report --run <run>` with `extra`.
     fn report(&self, run: &Path, extra: &[&str]) -> Output {
         let mut cmd = Command::new(measure_bin());
@@ -4561,4 +4578,293 @@ fn committed_plan_floor_arms_load_and_set_their_models_tables() {
         );
     }
     assert!(!cache.exists() && !out.exists());
+}
+
+// --- The dependency trap's re-score -----------------------------------------
+
+/// A `pyproject.toml` that only configures pytest: no project dependencies.
+const TOOL_ONLY_PYPROJECT: &str = "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n";
+
+/// Has the fake `uv`'s `just-solve/seed-1` unit leave problem xjq's two
+/// checkpoints: its run places their `checkpoint.yaml` and snapshots
+/// (checkpoint_1's hits the dependency trap, checkpoint_2's declares its
+/// dependencies); its eval places a failing `evaluation.json` in each; its
+/// re-score eval places a passing one in the copy's checkpoint_1 only, then
+/// exits `rescore_exit`. Every other call exits 0.
+fn trap_bench(b: &Bench, rescore_exit: u64) {
+    let staged = b.root.join("staged-trap");
+    let unit = b.out.join("just-solve/seed-1");
+    let stage = |name: &str, text: &str| {
+        let path = staged.join(name);
+        write(&path, text);
+        path
+    };
+    let eval_json = |c: &scbench_support::Checkpoint| -> String {
+        scbench_support::files(Path::new("/unused"), c)
+            .into_iter()
+            .find(|(rel, _)| rel.ends_with("evaluation.json"))
+            .expect("evaluation")
+            .1
+    };
+    let checkpoint = |name: &str, order: u32, passed: bool| {
+        let mut c = scbench_support::simple("xjq", name, order);
+        c.eval = Some(scbench_support::Eval {
+            passed,
+            infra: false,
+        });
+        c
+    };
+    let mut run_place = Vec::new();
+    let mut eval_place = Vec::new();
+    for (name, order, pyproject) in [
+        ("checkpoint_1", 1, TOOL_ONLY_PYPROJECT),
+        (
+            "checkpoint_2",
+            2,
+            "[project]\nname = \"xjq\"\ndependencies = [\"lxml\"]\n",
+        ),
+    ] {
+        let dir = unit.join("output/xjq").join(name);
+        let yaml = stage(
+            &format!("{name}.yaml"),
+            &format!("name: {name}\norder: {order}\nstate: Core Tests\nspecification: spec.md\n"),
+        );
+        run_place.push(json!({ "from": yaml, "to": dir.join("checkpoint.yaml") }));
+        let py = stage(&format!("{name}.pyproject.toml"), pyproject);
+        run_place.push(json!({ "from": py, "to": dir.join("snapshot/pyproject.toml") }));
+        let req = stage(&format!("{name}.requirements.txt"), "lxml\npytest\n");
+        run_place.push(json!({ "from": req, "to": dir.join("snapshot/requirements.txt") }));
+        let failing = stage(
+            &format!("{name}.failing.json"),
+            &eval_json(&checkpoint(name, order, false)),
+        );
+        eval_place.push(json!({ "from": failing, "to": dir.join("evaluation.json") }));
+    }
+    let passing = stage(
+        "checkpoint_1.passing.json",
+        &eval_json(&checkpoint("checkpoint_1", 1, true)),
+    );
+    let rescore_place = json!([{
+        "from": passing,
+        "to": unit.join("rescored/xjq/checkpoint_1/evaluation.json"),
+    }]);
+    let run_needle = p(&unit.join("run.yaml"));
+    let eval_needle = p(&unit.join("output"));
+    let rescore_needle = p(&unit.join("rescored"));
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&[run_needle.as_str()], json!({ "place": run_place })),
+            (
+                &[rescore_needle.as_str()],
+                json!({ "place": rescore_place, "exit": rescore_exit }),
+            ),
+            (&[eval_needle.as_str()], json!({ "place": eval_place })),
+        ],
+    );
+}
+
+/// The fake `uv`'s argv for `arm` at `seed`'s re-score eval.
+fn rescore_argv(out: &Path, arm: &str, seed: u64, policy: &str) -> Vec<String> {
+    let dir = out.join(arm).join(format!("seed-{seed}/rescored"));
+    [
+        "run",
+        "slop-code",
+        "--seed",
+        &seed.to_string(),
+        "eval",
+        &p(&dir),
+        "--pass-policy",
+        policy,
+        "--no-live-progress",
+    ]
+    .iter()
+    .map(|&a| a.to_owned())
+    .collect()
+}
+
+#[test]
+fn run_rescores_a_trapped_unit_after_its_eval_and_leaves_the_output_alone() {
+    let b = Bench::new(&Spec::default());
+    trap_bench(&b, 0);
+    let o = b.run(&[]);
+    ok(&o);
+    let mut expected = vec![vec!["--version".to_owned()]];
+    expected.extend(unit_argvs(&b.out, "just-solve", 1, "all-cases"));
+    expected.push(rescore_argv(&b.out, "just-solve", 1, "all-cases"));
+    // anti_slop's output has no trap, so it gets no re-score.
+    expected.extend(unit_argvs(&b.out, "anti_slop", 1, "all-cases"));
+    assert_eq!(b.argvs("uv"), expected);
+    let calls = b.calls("uv").expect("uv called");
+    // The re-score is the unit's own eval: same cwd and environment.
+    assert_eq!(calls[3]["cwd"], calls[2]["cwd"]);
+    assert_eq!(calls[3]["scbench"], calls[2]["scbench"]);
+
+    let unit = b.out.join("just-solve/seed-1");
+    let (output, copy) = (unit.join("output/xjq"), unit.join("rescored/xjq"));
+    // The official output keeps everything it had.
+    for rel in [
+        "checkpoint_1/snapshot/pyproject.toml",
+        "checkpoint_1/evaluation.json",
+        "checkpoint_2/evaluation.json",
+    ] {
+        assert!(output.join(rel).is_file(), "{rel}");
+    }
+    // The copy lost only the trapped snapshot's pyproject.toml, and none of
+    // the official evaluations came with it.
+    assert!(!copy.join("checkpoint_1/snapshot/pyproject.toml").exists());
+    assert!(
+        copy.join("checkpoint_1/snapshot/requirements.txt")
+            .is_file()
+    );
+    assert!(copy.join("checkpoint_2/snapshot/pyproject.toml").is_file());
+    assert!(copy.join("checkpoint_2/checkpoint.yaml").is_file());
+    assert!(!copy.join("checkpoint_2/evaluation.json").exists());
+    let marker =
+        json(&std::fs::read_to_string(unit.join("rescored/rdm-rescore.json")).expect("marker"));
+    assert_eq!(
+        marker["trapped"],
+        json!([{ "problem": "xjq", "checkpoint": "checkpoint_1" }])
+    );
+    assert!(
+        stderr(&o).contains(
+            "scbench run: just-solve seed 1: 1 checkpoint(s) hit the dependency trap \
+             (xjq/checkpoint_1); re-scored into "
+        ),
+        "{}",
+        stderr(&o)
+    );
+
+    let r = json(&ok(&b.report(&b.out, &["--format", "json"])));
+    let arm = &r["arms"][0];
+    assert_eq!(arm["name"], "just-solve");
+    assert_eq!(arm["summary"]["strict_solve_rate"]["mean"], 0.0);
+    let t = &arm["dependency_trap"];
+    assert_eq!(t["rescore"], "complete");
+    assert_eq!(t["units"][0]["rescored_strict_solved"], 1);
+    assert_eq!(t["units"][0]["strict_solved"], 0);
+}
+
+#[test]
+fn a_failed_rescore_eval_leaves_the_run_finished_and_the_copy_unmarked() {
+    let b = Bench::new(&Spec::default());
+    trap_bench(&b, 1);
+    let o = b.run(&[]);
+    ok(&o);
+    let err = stderr(&o);
+    assert!(
+        err.contains(
+            "scbench run: just-solve seed 1: dependency-trap re-score not run: its eval exited 1"
+        ),
+        "{err}"
+    );
+    let record = b.record();
+    for unit in record["arms"].as_array().expect("arms") {
+        assert!(unit["finished"].is_string(), "{unit}");
+    }
+    assert!(
+        !b.out
+            .join("just-solve/seed-1/rescored/rdm-rescore.json")
+            .exists()
+    );
+    let r = json(&ok(&b.report(&b.out, &["--format", "json"])));
+    assert_eq!(r["arms"][0]["dependency_trap"]["rescore"], "not_run");
+}
+
+#[test]
+fn dry_run_plan_shows_each_units_rescore_step() {
+    let b = Bench::new(&Spec::default());
+    let plan = json(&ok(&b.run(&["--dry-run"])));
+    let unit = &plan["plan"]["arms"][0];
+    assert_eq!(unit["name"], "just-solve");
+    let r = &unit["rescore"];
+    assert_eq!(r["dir"], p(&b.out.join("just-solve/seed-1/rescored")));
+    assert_eq!(
+        strs(&r["eval"]["args"]),
+        rescore_argv(&b.out, "just-solve", 1, "all-cases")
+    );
+    assert_eq!(r["eval"]["cwd"], unit["eval"]["cwd"]);
+    assert_eq!(r["eval"]["env"], unit["eval"]["env"]);
+    assert!(
+        r["when"]
+            .as_str()
+            .expect("when")
+            .contains("dependency trap"),
+        "{r}"
+    );
+}
+
+#[test]
+fn rescore_command_rescores_an_existing_run_without_running_an_agent() {
+    let b = Bench::new(&Spec::default());
+    trap_bench(&b, 1);
+    ok(&b.run(&[]));
+    let before = b.argvs("uv").len();
+    trap_bench(&b, 0);
+    let o = b.rescore(&[]);
+    ok(&o);
+    // One spawn: the re-score eval. No run, no probe.
+    assert_eq!(
+        b.argvs("uv")[before..],
+        [rescore_argv(&b.out, "just-solve", 1, "all-cases")]
+    );
+    let call = &b.calls("uv").expect("uv called")[before];
+    assert_eq!(call["cwd"], p(&b.scbench_dir()));
+    assert!(
+        stderr(&o)
+            .contains("scbench rescore: just-solve seed 1: re-scored 1 trapped checkpoint(s)"),
+        "{}",
+        stderr(&o)
+    );
+    let unit = b.out.join("just-solve/seed-1");
+    assert!(unit.join("rescored/rdm-rescore.json").is_file());
+    assert!(
+        unit.join("output/xjq/checkpoint_1/snapshot/pyproject.toml")
+            .is_file()
+    );
+    let r = json(&ok(&b.report(&b.out, &["--format", "json"])));
+    assert_eq!(r["arms"][0]["dependency_trap"]["rescore"], "complete");
+}
+
+#[test]
+fn rescore_dry_run_lists_the_trapped_units_and_creates_nothing() {
+    let b = Bench::new(&Spec::default());
+    trap_bench(&b, 1);
+    ok(&b.run(&[]));
+    let copy = b.out.join("just-solve/seed-1/rescored");
+    std::fs::remove_dir_all(&copy).expect("drop the failed copy");
+    let before = b.argvs("uv").len();
+    let plan = json(&ok(&b.rescore(&["--dry-run"])));
+    assert_eq!(b.argvs("uv").len(), before, "uv was spawned");
+    assert!(!copy.exists(), "the copy was created");
+    let units = plan["units"].as_array().expect("units");
+    assert_eq!(units.len(), 1, "{plan}");
+    assert_eq!(units[0]["arm"], "just-solve");
+    assert_eq!(units[0]["seed"], 1);
+    assert_eq!(
+        units[0]["trapped"],
+        json!([{ "problem": "xjq", "checkpoint": "checkpoint_1" }])
+    );
+    assert_eq!(units[0]["dir"], p(&copy));
+    assert_eq!(
+        strs(&units[0]["eval"]["args"]),
+        rescore_argv(&b.out, "just-solve", 1, "all-cases")
+    );
+}
+
+#[test]
+fn rescore_without_a_trap_spawns_nothing() {
+    let b = Bench::new(&Spec::default());
+    ok(&b.run(&[]));
+    let before = b.argvs("uv").len();
+    let o = b.rescore(&[]);
+    ok(&o);
+    assert_eq!(b.argvs("uv").len(), before);
+    assert!(
+        stderr(&o).contains("no finished checkpoint hit the dependency trap; nothing to re-score"),
+        "{}",
+        stderr(&o)
+    );
 }

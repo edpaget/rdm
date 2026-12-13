@@ -323,6 +323,28 @@ each reason. A lane failure separates "the lane produced worse code" from
 "the lane did not finish". File each one a live run exposes as an rdm task
 tagged `benchmark`, and fix it in rdm proper, never in bench config.
 
+### The dependency trap
+
+SCBench runs a program with `uv run`. When the agent leaves a
+`pyproject.toml` that declares no project dependencies beside a
+`requirements.txt` that names some, `uv` never installs them and every test
+fails on the import. The code can be correct and still score 0. The report
+counts these checkpoints per arm as `dependency_trap.trapped`, a failure
+type of its own.
+
+`scbench run` re-scores each trapped unit after its eval. It runs the same
+eval on a copy of the unit's output with that `pyproject.toml` removed from
+the trapped snapshots only. For a run made without it, use
+`scbench rescore --run <dir> --cache-dir <cache>`, which runs SCBench's
+Docker graders but no agent and makes no model call. The report then shows
+each arm's pass rate, strict solve rate and last-checkpoint solve rate twice:
+official and re-scored. The re-scored figures are a sensitivity check, so
+read them as "how much of this arm's score the trap cost". The official
+figures are the result, and the comparisons, lift and paired tables use only
+them. When a trapped unit was not re-scored, the report says so and gives no
+re-scored figure. See [`bench/scbench/README.md`](../bench/scbench/README.md)
+§ "The dependency trap and its re-score" for the detection rule.
+
 ### Paired comparison
 
 The report (schema 4) also sets every arm against the `--lift-against` arm

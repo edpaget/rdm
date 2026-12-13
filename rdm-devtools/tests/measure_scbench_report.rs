@@ -872,7 +872,7 @@ fn report_writes_markdown_and_json() {
     assert_eq!(stdout, md);
     let report =
         json(&std::fs::read_to_string(run.join("rdm-scbench-report.json")).expect("json report"));
-    assert_eq!(report["schema"], 5);
+    assert_eq!(report["schema"], 6);
     assert_eq!(report["run"], json!(run));
 }
 
@@ -1616,7 +1616,7 @@ fn cost_per_lift_prices_only_a_lift_that_excludes_zero() {
     let f = Fixture::new();
     let run = lift_run(&f);
     let r = report_json(&run, &[]);
-    assert_eq!(r["schema"], 5);
+    assert_eq!(r["schema"], 6);
     let c = &r["cost_per_lift"];
     assert_eq!(c["against"], "just-solve");
     assert_eq!(
@@ -2778,7 +2778,7 @@ fn a_single_arm_reports_its_per_problem_slope_and_token_variance() {
         ],
     );
     let r = report_json(&run, &["--lift-against", "full-lane"]);
-    assert_eq!(r["schema"], 5);
+    assert_eq!(r["schema"], 6);
     let v = &arm(&r, "full-lane")["variance"];
     let keys: Vec<&str> = v
         .as_object()
@@ -2868,4 +2868,211 @@ fn a_schema_4_report_without_variance_still_loads_as_a_baseline() {
         }],
     );
     ok(&report(&run2, &["--baseline", "old"]));
+}
+
+// --- The dependency trap ---------------------------------------------------
+
+/// A `pyproject.toml` that only configures pytest: no project dependencies.
+const TOOL_ONLY_PYPROJECT: &str = "[tool.pytest.ini_options]\ntestpaths = [\"tests\"]\n";
+
+/// `name` of problem xjq, its evaluation passing or not.
+fn xjq_checkpoint(name: &str, order: u32, passed: bool) -> Checkpoint {
+    let mut c = scbench_support::simple("xjq", name, order);
+    c.eval = Some(Eval {
+        passed,
+        infra: false,
+    });
+    c
+}
+
+/// A one-unit full-lane run over xjq (two checkpoints), both failing
+/// officially; checkpoint_1's snapshot hits the dependency trap, while
+/// checkpoint_2's declares its dependencies. With `rescored`, the unit's
+/// `rescored/` copy holds both checkpoints passing (checkpoint_2's pass is
+/// noise the re-score must not substitute), and `marker` adds the marker a
+/// finished re-score writes.
+fn trap_run(f: &Fixture, name: &str, rescored: bool, marker: bool) -> PathBuf {
+    let run = f.write_run_over(
+        name,
+        true,
+        &RecordPins::default(),
+        &[UnitSpec {
+            arm: "full-lane",
+            group: Some("rdm"),
+            image: "rdm",
+            seed: Some(1),
+            finished: true,
+            checkpoints: vec![
+                xjq_checkpoint("checkpoint_1", 1, false),
+                xjq_checkpoint("checkpoint_2", 2, false),
+            ],
+            lane: None,
+            interrupted: None,
+        }],
+        &[("xjq", 2)],
+    );
+    let output = run.join("full-lane/seed-1/output");
+    scbench_support::write_snapshot(
+        &output,
+        "xjq",
+        "checkpoint_1",
+        &[
+            ("pyproject.toml", TOOL_ONLY_PYPROJECT),
+            ("requirements.txt", "lxml\npytest\n"),
+        ],
+    );
+    scbench_support::write_snapshot(
+        &output,
+        "xjq",
+        "checkpoint_2",
+        &[
+            (
+                "pyproject.toml",
+                "[project]\nname = \"xjq\"\ndependencies = [\"lxml\"]\n",
+            ),
+            ("requirements.txt", "lxml\n"),
+        ],
+    );
+    let copy = run.join("full-lane/seed-1/rescored");
+    if rescored {
+        scbench_support::write(&copy, &xjq_checkpoint("checkpoint_1", 1, true));
+        scbench_support::write(&copy, &xjq_checkpoint("checkpoint_2", 2, true));
+    }
+    if marker {
+        std::fs::write(
+            copy.join("rdm-rescore.json"),
+            serde_json::to_string(&json!({
+                "schema": 1,
+                "trapped": [{ "problem": "xjq", "checkpoint": "checkpoint_1" }],
+                "eval": ["uv", "run", "slop-code", "--seed", "1", "eval", copy],
+                "finished": "2026-01-01T02:00:00.000Z",
+            }))
+            .expect("marker json"),
+        )
+        .expect("marker");
+    }
+    run
+}
+
+#[test]
+fn a_trapped_checkpoint_is_reported_with_rescored_figures_beside_the_official_ones() {
+    let f = Fixture::new();
+    let run = trap_run(&f, "trapped", true, true);
+    let r = report_json(&run, &[]);
+    let a = arm(&r, "full-lane");
+    // The official figures are SCBench's as run: nothing passed.
+    assert_eq!(values(&a["summary"]["pass_rate"]), [0.0]);
+    assert_eq!(values(&a["summary"]["strict_solve_rate"]), [0.0]);
+    let t = &a["dependency_trap"];
+    assert_eq!(t["trapped"], 1);
+    assert_eq!(t["rescore"], "complete");
+    assert_eq!(
+        t["units"],
+        json!([{
+            "seed": 1,
+            "trapped": ["xjq/checkpoint_1"],
+            "rescored": true,
+            "checkpoints": 2,
+            "passed": 0,
+            "strict_solved": 0,
+            "rescored_passed": 1,
+            "rescored_strict_solved": 1,
+        }])
+    );
+    // Only the trapped checkpoint is substituted: checkpoint_2 still fails.
+    let s = &t["sensitivity"];
+    assert_eq!(values(&s["pass_rate"]), [0.5]);
+    assert_eq!(values(&s["strict_solve_rate"]), [0.5]);
+    assert_eq!(values(&s["last_checkpoint_solve_rate"]), [0.0]);
+
+    let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    assert!(md.contains("| dependency traps |"), "{md}");
+    assert!(
+        md.contains("## Dependency trap (sensitivity, not the official score)\n"),
+        "{md}"
+    );
+    assert!(
+        md.contains("| full-lane | 1 | done | 0 | 0.5 | 0 | 0.5 | 0 | 0 |"),
+        "{md}"
+    );
+    assert!(
+        md.contains(
+            "- full-lane seed 1: 1 trapped (xjq/checkpoint_1); official passed 0/2, strict \
+             solved 0/2; re-scored passed 1/2, strict solved 1/2\n"
+        ),
+        "{md}"
+    );
+}
+
+#[test]
+fn a_trapped_run_without_a_rescore_says_it_was_not_run() {
+    let f = Fixture::new();
+    let run = trap_run(&f, "unrescored", false, false);
+    let r = report_json(&run, &[]);
+    let t = &arm(&r, "full-lane")["dependency_trap"];
+    assert_eq!(t["trapped"], 1);
+    assert_eq!(t["rescore"], "not_run");
+    assert_eq!(t["sensitivity"], Value::Null);
+    assert_eq!(t["units"][0]["rescored"], false);
+    assert_eq!(t["units"][0]["rescored_passed"], Value::Null);
+    let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    assert!(
+        md.contains("| full-lane | 1 | not run | 0 | not run | 0 | not run | 0 | not run |"),
+        "{md}"
+    );
+    assert!(md.contains("; re-score not run\n"), "{md}");
+    assert!(
+        md.contains(&format!(
+            "`rdm-measure scbench rescore --run {}`",
+            run.display()
+        )),
+        "{md}"
+    );
+}
+
+/// A copy whose eval never finished (no marker) is not a re-score, however
+/// many evaluations it holds.
+#[test]
+fn a_rescored_copy_without_its_marker_counts_as_not_run() {
+    let f = Fixture::new();
+    let run = trap_run(&f, "unfinished", true, false);
+    let r = report_json(&run, &[]);
+    let t = &arm(&r, "full-lane")["dependency_trap"];
+    assert_eq!(t["rescore"], "not_run");
+    assert_eq!(t["sensitivity"], Value::Null);
+}
+
+#[test]
+fn an_untrapped_run_needs_no_rescore_and_says_so() {
+    let f = Fixture::new();
+    let run = f.write_run(
+        "clean",
+        true,
+        &RecordPins::default(),
+        &main_units(Shift::default()),
+    );
+    let r = report_json(&run, &[]);
+    for a in r["arms"].as_array().expect("arms") {
+        let t = &a["dependency_trap"];
+        assert_eq!(t["trapped"], 0, "{}", a["name"]);
+        assert_eq!(t["rescore"], "not_needed", "{}", a["name"]);
+        assert_eq!(t["units"], json!([]), "{}", a["name"]);
+        for key in [
+            "pass_rate",
+            "strict_solve_rate",
+            "last_checkpoint_solve_rate",
+        ] {
+            assert_eq!(
+                values(&t["sensitivity"][key]),
+                values(&a["summary"][key]),
+                "{} {key}",
+                a["name"]
+            );
+        }
+    }
+    let md = std::fs::read_to_string(run.join("rdm-scbench-report.md")).expect("md");
+    assert!(
+        md.contains("No checkpoint hit the dependency trap; nothing to re-score.\n"),
+        "{md}"
+    );
 }
