@@ -7,6 +7,8 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::model_policy::{EFFORT_AGENT_PREFIX, dispatch_agent_name, is_claude_agent_alias};
+
 /// Target platform for agent configuration output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -565,10 +567,6 @@ const SHIPPED_AGENTS: [(&str, &str); 6] = [
     ),
 ];
 
-/// File-name (and agent-name) prefix of the per-effort agent definitions in
-/// [`SHIPPED_AGENTS`] — the subset the plugin tree also ships.
-const EFFORT_AGENT_PREFIX: &str = "rdm-effort-";
-
 /// Returns the Claude Code custom-agent definitions that ship alongside the
 /// skills and Workflow-tool scripts.
 ///
@@ -596,94 +594,6 @@ pub fn generate_agents() -> Vec<AgentFile> {
             content,
         })
         .collect()
-}
-
-/// The model values Claude Code's `Agent` tool accepts per call, sorted.
-///
-/// The gateway spike (roadmap `provider-routing-and-rework-escalation` §
-/// "Gateway spike findings") measured that the `Agent` tool's `model`
-/// parameter refuses anything but these four aliases, client-side — even a
-/// full Anthropic id such as `claude-opus-5-5`. A dispatch on any other
-/// model id must be carried by a custom agent definition's `model:`
-/// frontmatter instead (see [`generate_model_agents`]).
-pub const CLAUDE_AGENT_MODEL_ALIASES: [&str; 4] = ["fable", "haiku", "opus", "sonnet"];
-
-/// Returns `true` when `model` is one of [`CLAUDE_AGENT_MODEL_ALIASES`]
-/// (exact match), i.e. when the `Agent` tool can take it as a per-call
-/// `model`.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::agent_config::is_claude_agent_alias;
-///
-/// assert!(is_claude_agent_alias("opus"));
-/// assert!(!is_claude_agent_alias("claude-opus-5-5"));
-/// assert!(!is_claude_agent_alias("openai/gpt-x"));
-/// ```
-#[must_use]
-pub fn is_claude_agent_alias(model: &str) -> bool {
-    CLAUDE_AGENT_MODEL_ALIASES.contains(&model)
-}
-
-/// File-name (and agent-name) prefix of the generated model-specific agent
-/// definitions ([`generate_model_agents`]).
-pub const MODEL_AGENT_PREFIX: &str = "rdm-m-";
-
-/// The longest `<slug>` segment of a generated model-specific agent name.
-const MODEL_SLUG_MAX: usize = 32;
-
-/// Returns the name of the agent definition a Claude dispatch on `profile`
-/// goes through.
-///
-/// - For an alias model ([`is_claude_agent_alias`]) this is the static
-///   `rdm-effort-<effort>` definition; the caller still passes the alias as
-///   the per-call `model`.
-/// - For any other model id it is `rdm-m-<slug>-<hash8>-<effort>`, the
-///   generated definition that carries the id in its `model:` frontmatter.
-///   `<slug>` is the id lowercased, each run of characters outside
-///   `[a-z0-9]` replaced by one `-`, trimmed of `-` at both ends and
-///   truncated to 32 characters; `<hash8>` is the first 8 hex digits of the
-///   SHA-256 of the exact id, so two ids that slug alike still get different
-///   names.
-///
-/// The name depends only on the profile's model id and effort.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::agent_config::dispatch_agent_name;
-/// use rdm_core::model::Effort;
-/// use rdm_core::model_policy::Profile;
-///
-/// let alias = Profile { model: "opus".to_string(), effort: Effort::High };
-/// assert_eq!(dispatch_agent_name(&alias), "rdm-effort-high");
-///
-/// let gateway = Profile { model: "openai/gpt-x".to_string(), effort: Effort::High };
-/// let name = dispatch_agent_name(&gateway);
-/// assert!(name.starts_with("rdm-m-openai-gpt-x-"));
-/// assert!(name.ends_with("-high"));
-/// ```
-#[must_use]
-pub fn dispatch_agent_name(profile: &crate::model_policy::Profile) -> String {
-    let effort = profile.effort;
-    if is_claude_agent_alias(&profile.model) {
-        return format!("{EFFORT_AGENT_PREFIX}{effort}");
-    }
-    let mut slug = String::new();
-    for c in profile.model.to_lowercase().chars() {
-        if c.is_ascii_lowercase() || c.is_ascii_digit() {
-            slug.push(c);
-        } else if !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    let mut slug = slug.trim_matches('-').to_string();
-    // ASCII only by construction, so a byte truncation is a char truncation.
-    slug.truncate(MODEL_SLUG_MAX);
-    let slug = slug.trim_end_matches('-');
-    let hash = sha256_hex(profile.model.as_bytes());
-    format!("{MODEL_AGENT_PREFIX}{slug}-{}-{effort}", &hash[..8])
 }
 
 /// A generated model-specific Claude Code agent definition (see
@@ -743,9 +653,10 @@ fn render_model_agent(name: &str, profile: &crate::model_policy::Profile) -> Str
 /// preset a run can select — and, under each, every profile
 /// [`ModelPolicy::reachable_profiles`](crate::model_policy::ModelPolicy::reachable_profiles)
 /// reports: every step, tier hint, item tier and escalation rung up to the
-/// cap. Profiles on an alias model ([`is_claude_agent_alias`]) go through the
+/// cap. Profiles on an alias model
+/// ([`is_claude_agent_alias`](crate::model_policy::is_claude_agent_alias)) go through the
 /// static `rdm-effort-*` definitions and are skipped. Each definition is
-/// named by [`dispatch_agent_name`], carries `model:` and `effort:`
+/// named by [`dispatch_agent_name`](crate::model_policy::dispatch_agent_name), carries `model:` and `effort:`
 /// frontmatter, and has the same body as the `rdm-effort-*` definitions.
 ///
 /// Generation is driven by config, so it is an emission to re-run after
@@ -1768,6 +1679,7 @@ Read `{path}` before starting implementation work. It contains project conventio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_policy::MODEL_AGENT_PREFIX;
 
     #[test]
     fn codex_runtime_assets_match_canonical_production_sources() {
@@ -2187,53 +2099,6 @@ mod tests {
             covered.push(effort);
         }
         assert_eq!(covered, Host::Claude.valid_efforts().to_vec());
-    }
-
-    #[test]
-    fn dispatch_agent_name_aliases_use_effort_agents() {
-        use crate::model_policy::{Host, Profile};
-        for model in CLAUDE_AGENT_MODEL_ALIASES {
-            for &effort in Host::Claude.valid_efforts() {
-                let profile = Profile {
-                    model: model.to_string(),
-                    effort,
-                };
-                assert_eq!(
-                    dispatch_agent_name(&profile),
-                    format!("rdm-effort-{effort}"),
-                    "{model}@{effort}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn dispatch_agent_name_is_injective_on_slug_collisions() {
-        use crate::model::Effort;
-        use crate::model_policy::Profile;
-        let name = |model: &str| {
-            dispatch_agent_name(&Profile {
-                model: model.to_string(),
-                effort: Effort::High,
-            })
-        };
-        let dotted = name("openai/gpt-5.1");
-        let dashed = name("openai/gpt-5-1");
-        assert_ne!(dotted, dashed);
-        assert_eq!(dotted, name("openai/gpt-5.1"));
-        for n in [
-            dotted,
-            dashed,
-            name("Weird::Model#[id]"),
-            name("a-very-long-provider-name/with-an-even-longer-model-identifier-v2"),
-        ] {
-            assert!(n.starts_with(MODEL_AGENT_PREFIX), "{n}");
-            assert!(
-                n.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
-                "{n}"
-            );
-        }
     }
 
     #[test]

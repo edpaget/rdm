@@ -2470,7 +2470,7 @@ pub struct ResolvedModelJson {
     /// `null` only for an unset review-find-cross.
     pub provider: Option<String>,
     /// The agent definition a Claude dispatch on this profile goes through
-    /// ([`crate::agent_config::dispatch_agent_name`]): `rdm-effort-<effort>`
+    /// ([`crate::model_policy::dispatch_agent_name`]): `rdm-effort-<effort>`
     /// for an alias model, else the generated `rdm-m-*` definition. Present
     /// only on the claude host for a resolved step, so the codex JSON is
     /// unchanged.
