@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::context::CallContext;
 use crate::error::Result;
+use crate::extension::Warning;
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
 /// Which edges [`Host::edges`] returns: the kernel's [`EdgeFilter`], and
@@ -401,4 +402,28 @@ pub trait Host {
     /// staging a write also fails the top-level call, whatever the caller
     /// does with the error.
     fn call(&mut self, op: &str, input: Value) -> Result<Value>;
+
+    /// Records `warning`: a problem the running operation worked around,
+    /// which a successful top-level call returns to its caller in
+    /// [`CallOutcome::warnings`](crate::dispatch::CallOutcome::warnings).
+    ///
+    /// - **Each once:** every `warn` call appears once in the top-level
+    ///   call's warnings, whichever nested call made it — [`call`](Self::call)
+    ///   returns a bare output, so a caller never receives a nested call's
+    ///   warnings to pass on again. Two `warn` calls with equal text are two
+    ///   warnings; nothing is deduplicated by content.
+    /// - **Order:** the order the host receives them. A built-in
+    ///   extension's land when it calls `warn`; an executable extension's
+    ///   own arrive with its operation's result, so they follow those of
+    ///   any operation it called through the host.
+    /// - **A failure discards them:** when an operation fails, the warnings
+    ///   it and the operations it called recorded are dropped, even when
+    ///   its caller handles the failure; a failed top-level call returns
+    ///   none.
+    /// - **Events:** while an event is delivered (including an operation a
+    ///   handler calls) a warning is not recorded.
+    ///
+    /// The method is required, not defaulted, so a `Host` cannot drop
+    /// warnings silently.
+    fn warn(&mut self, warning: Warning);
 }

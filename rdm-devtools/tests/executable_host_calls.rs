@@ -6,7 +6,9 @@
 mod support;
 
 use rdm_devtools::ext_fixture::{NestedCall, Scenario};
-use rdm_host::{EventDetail, EventName, ExecutableExtension, Extension, ExtensionHost, Ports};
+use rdm_host::{
+    EventDetail, EventName, ExecutableExtension, Extension, ExtensionHost, Ports, Warning,
+};
 use rdm_kernel::Store;
 use serde_json::{Value, json};
 
@@ -249,5 +251,51 @@ fn a_nested_call_that_wrote_and_failed_poisons_on_both_transports() {
             .as_str()
             .is_some_and(|text| text.contains("helper.write-then-fail")),
         "{message}"
+    );
+}
+
+#[test]
+fn a_nested_calls_warning_crosses_the_executable_transport_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let kinds = kinds();
+    // The executable's echo calls a built-in's echo, which warns `inner`,
+    // then warns `outer` itself.
+    let exe = fixture_copy(
+        dir.path(),
+        "fx",
+        &Scenario {
+            op_calls: vec![NestedCall {
+                op: "inner.echo".to_string(),
+                input: json!({ "text": "nested" }),
+            }],
+            warnings: vec!["outer".to_string()],
+            ..scenario("fx", &log)
+        },
+    );
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .extension(Box::new(rdm_devtools::ext_fixture::ScenarioExtension::new(
+            Scenario {
+                warnings: vec!["inner".to_string()],
+                ..Scenario::new("inner")
+            },
+        )))
+        .build();
+    let mut store = CountingStore::new(store());
+
+    let result = host
+        .call(
+            Ports::new(&mut store, context()),
+            "fx.echo",
+            json!({ "text": "hi" }),
+        )
+        .unwrap();
+    assert_eq!(
+        result.warnings,
+        [
+            Warning::new("inner.fixture-warning", "inner"),
+            Warning::new("fx.fixture-warning", "outer"),
+        ]
     );
 }

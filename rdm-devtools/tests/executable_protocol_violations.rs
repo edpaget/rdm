@@ -1,7 +1,8 @@
 //! A child that breaks the executable protocol — a line that is not JSON
 //! or not UTF-8, a response to the wrong request, a notification, a
 //! request for a method that is no `host/*` method, a wrong `jsonrpc`
-//! version, a request while answering `initialize` — is killed, the call
+//! version, a request while answering `initialize`, a `warnings` member
+//! that is no array of warnings — is killed, the call
 //! fails with `ExtensionCrashed`, and the extension is unavailable after.
 //! A `host/*` request the host cannot answer is not a violation: it gets
 //! `-32601` or `-32602` back, and the child carries on.
@@ -108,6 +109,23 @@ fn a_child_that_breaks_the_protocol_while_answering_is_killed_and_unavailable_af
         assert_crashes_then_unavailable(&mut host, pid, mode);
         assert_eq!(starts(&log), vec![pid], "{mode:?}: it is not started again");
     }
+}
+
+#[test]
+fn malformed_warnings_are_a_protocol_violation() {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = kinds();
+    let mode = Misbehave::BadWarnings;
+    let (exe, log) = misbehaving(dir.path(), mode);
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(Box::new(ExecutableExtension::new(&exe)))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let [pid] = starts(&log)[..] else {
+        panic!("the child started once, to read its manifest");
+    };
+
+    assert_crashes_then_unavailable(&mut host, pid, mode);
 }
 
 #[test]

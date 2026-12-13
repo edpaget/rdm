@@ -55,6 +55,7 @@ fn misbehave(scenario: Scenario, mode: Misbehave) -> io::Result<()> {
             let answer = Message::Response {
                 id,
                 outcome: Ok(result),
+                warnings: Vec::new(),
             };
             send(&mut out, encode_line(&answer).as_bytes())?;
             continue;
@@ -75,6 +76,7 @@ fn misbehave(scenario: Scenario, mode: Misbehave) -> io::Result<()> {
                 let answer = Message::Response {
                     id: id + 1000,
                     outcome: Ok(json!({})),
+                    warnings: Vec::new(),
                 };
                 send(&mut out, encode_line(&answer).as_bytes())?;
                 continue;
@@ -90,6 +92,11 @@ fn misbehave(scenario: Scenario, mode: Misbehave) -> io::Result<()> {
             }
             Misbehave::NonUtf8 => {
                 send(&mut out, &[0xff, 0xfe, 0xfd])?;
+                continue;
+            }
+            Misbehave::BadWarnings => {
+                let answer = json!({ "jsonrpc": "2.0", "id": id, "result": {}, "warnings": 3 });
+                send(&mut out, answer.to_string().as_bytes())?;
                 continue;
             }
             Misbehave::BadVersion => {
@@ -121,6 +128,7 @@ fn misbehave(scenario: Scenario, mode: Misbehave) -> io::Result<()> {
         let answer = Message::Response {
             id,
             outcome: Ok(json!({ "answer": answer })),
+            warnings: Vec::new(),
         };
         send(&mut out, encode_line(&answer).as_bytes())?;
     }

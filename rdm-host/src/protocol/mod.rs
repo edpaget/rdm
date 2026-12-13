@@ -13,10 +13,13 @@
 //!
 //! The protocol version is the host API version,
 //! [`API_VERSION`](crate::manifest::API_VERSION): the wire is that API's
-//! encoding, so the two cannot move apart.
+//! encoding, so the two cannot move apart. Version 0.1.2 adds the optional
+//! `warnings` member of an `op/call` response ([`Message::Response`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::extension::Warning;
 
 mod child;
 pub(crate) mod host_side;
@@ -211,6 +214,11 @@ pub enum Message {
         id: u64,
         /// The `result`, or the `error`.
         outcome: Result<Value, RpcError>,
+        /// The warnings an `op/call` result carries (protocol 0.1.2), as
+        /// its `warnings` member; empty on every other response. Encoded
+        /// only beside a `result`, and only when there are any, so a
+        /// response without warnings is the line protocol 0.1.1 sent.
+        warnings: Vec<Warning>,
     },
 }
 
@@ -229,11 +237,21 @@ pub fn encode_line(message: &Message) -> String {
             object.insert("method".to_string(), Value::from(method.as_str()));
             object.insert("params".to_string(), params.clone());
         }
-        Message::Response { id, outcome } => {
+        Message::Response {
+            id,
+            outcome,
+            warnings,
+        } => {
             object.insert("id".to_string(), Value::from(*id));
             match outcome {
                 Ok(result) => {
                     object.insert("result".to_string(), result.clone());
+                    if !warnings.is_empty() {
+                        object.insert(
+                            "warnings".to_string(),
+                            serde_json::to_value(warnings).expect("a Warning serialises"),
+                        );
+                    }
                 }
                 Err(error) => {
                     object.insert(
@@ -254,7 +272,8 @@ pub fn encode_line(message: &Message) -> String {
 /// [`code::PARSE_ERROR`] when the line is not JSON;
 /// [`code::INVALID_REQUEST`] when it is not an object with `jsonrpc`
 /// `"2.0"` and an integer `id`, carrying either a string `method` or one of
-/// `result` and `error`.
+/// `result` and `error`, or when a response's `warnings` is not an array of
+/// `{code, message}` string objects.
 pub fn decode_line(line: &str) -> Result<Message, RpcError> {
     let value: Value = serde_json::from_str(line)
         .map_err(|err| RpcError::new(code::PARSE_ERROR, format!("not JSON: {err}")))?;
@@ -283,16 +302,26 @@ pub fn decode_line(line: &str) -> Result<Message, RpcError> {
         return Ok(Message::Request { id, method, params });
     }
     match (object.remove("result"), object.remove("error")) {
-        (Some(result), None) => Ok(Message::Response {
-            id,
-            outcome: Ok(result),
-        }),
+        (Some(result), None) => {
+            let warnings = match object.remove("warnings") {
+                None => Vec::new(),
+                Some(warnings) => serde_json::from_value(warnings).map_err(|err| {
+                    invalid(&format!("a response's warnings are malformed: {err}"))
+                })?,
+            };
+            Ok(Message::Response {
+                id,
+                outcome: Ok(result),
+                warnings,
+            })
+        }
         (None, Some(error)) => {
             let error: RpcError = serde_json::from_value(error)
                 .map_err(|err| invalid(&format!("a response's error is malformed: {err}")))?;
             Ok(Message::Response {
                 id,
                 outcome: Err(error),
+                warnings: Vec::new(),
             })
         }
         _ => Err(invalid(
@@ -318,10 +347,12 @@ mod tests {
             Message::Response {
                 id: 1,
                 outcome: Ok(Value::Null),
+                warnings: Vec::new(),
             },
             Message::Response {
                 id: 7,
                 outcome: Err(RpcError::new(code::HOST_ERROR, "no").with_data(json!({"x": 1}))),
+                warnings: Vec::new(),
             },
         ];
         for message in messages {
@@ -338,9 +369,40 @@ mod tests {
             decoded,
             Message::Response {
                 id: 3,
-                outcome: Ok(Value::Null)
+                outcome: Ok(Value::Null),
+                warnings: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn a_response_without_warnings_encodes_and_decodes_as_in_0_1_1() {
+        let line = r#"{"id":4,"jsonrpc":"2.0","result":{"ok":true}}"#;
+        let message = Message::Response {
+            id: 4,
+            outcome: Ok(json!({ "ok": true })),
+            warnings: Vec::new(),
+        };
+        assert_eq!(encode_line(&message), line);
+        assert_eq!(decode_line(line).unwrap(), message);
+    }
+
+    #[test]
+    fn warnings_round_trip_through_a_response_line() {
+        let message = Message::Response {
+            id: 5,
+            outcome: Ok(json!(1)),
+            warnings: vec![
+                Warning::new("a.first", "the first"),
+                Warning::new("a.second", "the second"),
+            ],
+        };
+        let line = encode_line(&message);
+        assert_eq!(
+            line,
+            r#"{"id":5,"jsonrpc":"2.0","result":1,"warnings":[{"code":"a.first","message":"the first"},{"code":"a.second","message":"the second"}]}"#
+        );
+        assert_eq!(decode_line(&line).unwrap(), message);
     }
 
     #[test]
@@ -377,6 +439,14 @@ mod tests {
             ),
             (
                 r#"{"jsonrpc":"2.0","id":1,"error":{"message":"m"}}"#,
+                code::INVALID_REQUEST,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"result":1,"warnings":3}"#,
+                code::INVALID_REQUEST,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":1,"result":1,"warnings":[{"code":"a.b"}]}"#,
                 code::INVALID_REQUEST,
             ),
         ];

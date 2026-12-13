@@ -6,7 +6,9 @@
 //! pieces around those calls: decoding a validated input into a typed
 //! struct, parsing the CLI's string values with `FromStr`, serialising the
 //! output, mapping a core error to an [`ExtensionError`] with one class
-//! table, and the JSON Schema fragments operation specs are written in.
+//! table, building a namespaced [`Warning`] to record with
+//! [`Host::warn`](rdm_host::Host::warn), and the JSON Schema fragments
+//! operation specs are written in.
 //! This crate holds them once.
 //!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]
@@ -19,7 +21,9 @@ use std::str::FromStr;
 
 use rdm_core::error::Error as CoreError;
 use rdm_host::semver::{Version, VersionReq};
-use rdm_host::{AdapterHints, ErrorClass, ExtensionError, Manifest, OperationSpec, Subscription};
+use rdm_host::{
+    AdapterHints, ErrorClass, ExtensionError, Manifest, OperationSpec, Subscription, Warning,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -119,6 +123,14 @@ impl Kit {
     #[must_use]
     pub fn internal(self, code: &str, message: impl Into<String>) -> ExtensionError {
         ExtensionError::new(format!("{}.{code}", self.ns), message, ErrorClass::Internal)
+    }
+
+    /// A warning of code `<ns>.<code>` carrying `message`, for an
+    /// operation to record with [`Host::warn`](rdm_host::Host::warn):
+    /// `host.warn(KIT.warning("unknown-key", message))`.
+    #[must_use]
+    pub fn warning(self, code: &str, message: impl Into<String>) -> Warning {
+        Warning::new(format!("{}.{code}", self.ns), message)
     }
 
     /// The error for an operation this extension does not offer.
@@ -793,6 +805,14 @@ mod tests {
     use serde_json::json;
 
     const KIT: Kit = Kit::new("demo");
+
+    #[test]
+    fn kit_warning_is_namespaced() {
+        assert_eq!(
+            KIT.warning("unknown-key", "check its spelling"),
+            Warning::new("demo.unknown-key", "check its spelling")
+        );
+    }
 
     #[test]
     fn kebab_splits_on_capitals() {

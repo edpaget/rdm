@@ -23,7 +23,7 @@ use crate::event::{
     Change, CommitInfo, Delta, Event, EventDetail, EventFailure, EventName, SubscriberFailure,
     Verdict,
 };
-use crate::extension::{Extension, ExtensionError, Fault, RenderRequest};
+use crate::extension::{Extension, ExtensionError, Fault, RenderRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
 use crate::manifest::{Manifest, RenderFormat};
 use crate::registry::{ExtensionHost, OpEntry, Slot};
@@ -68,6 +68,12 @@ pub struct CallOutcome {
     /// The `post-write` subscribers that failed. They undo nothing: the
     /// changeset was flushed before they ran.
     pub reports: Vec<EventFailure>,
+    /// The warnings the call's operations returned through
+    /// [`Host::warn`], nested calls included, each once, in the order the
+    /// host received them. A nested call that failed contributes none,
+    /// even when its caller handled the failure; warnings recorded while an
+    /// event was delivered are not included.
+    pub warnings: Vec<Warning>,
 }
 
 impl ExtensionHost<'_> {
@@ -87,6 +93,10 @@ impl ExtensionHost<'_> {
     /// [`CallOutcome::reports`]. A read-only operation is never committed.
     /// When the call fails in any way, the store is discarded and the error
     /// returned.
+    ///
+    /// A successful call returns the warnings its operations recorded
+    /// through [`Host::warn`] in [`CallOutcome::warnings`]; a failed one
+    /// returns none.
     ///
     /// A read-only operation (top-level or nested) that staged a write
     /// fails with [`Error::ReadOnlyOperationWrote`]. A nested call that
@@ -183,6 +193,7 @@ impl ExtensionHost<'_> {
             return Ok(CallOutcome {
                 output,
                 reports: Vec::new(),
+                warnings: std::mem::take(&mut scope.state.warnings),
             });
         }
 
@@ -207,7 +218,11 @@ impl ExtensionHost<'_> {
         } else {
             scope.deliver(EventName::PostWrite, &changes, None)
         };
-        Ok(CallOutcome { output, reports })
+        Ok(CallOutcome {
+            output,
+            reports,
+            warnings: std::mem::take(&mut scope.state.warnings),
+        })
     }
 
     /// Renders operation `op`'s `output` in `format` through the extension
@@ -409,6 +424,10 @@ struct CallState {
     originals: Vec<(RelPath, Option<String>)>,
     /// The `pre-write` refusals. One dooms the call.
     refusals: Vec<EventFailure>,
+    /// The warnings the call's operations recorded, in the order the host
+    /// received them; an operation that fails truncates it back to where
+    /// it stood when that operation began.
+    warnings: Vec<Warning>,
 }
 
 impl CallState {
@@ -420,6 +439,7 @@ impl CallState {
             poison: None,
             originals: Vec::new(),
             refusals: Vec::new(),
+            warnings: Vec::new(),
         }
     }
 }
@@ -537,6 +557,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
         let start = self.state.writes.len();
         let mode = self.mode;
         let deadline_at = Instant::now() + self.call_deadline;
+        let mark = self.state.warnings.len();
         let result = extension.call(op, input, &mut self.nested(mode, Some(deadline_at)));
         self.state.stack.pop();
         let fault = extension.take_fault();
@@ -563,6 +584,7 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                     message,
                 },
             };
+            self.state.warnings.truncate(mark);
             return (Err(error), wrote);
         }
         self.slots[index] = Slot::Ready(extension);
@@ -592,6 +614,9 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
                 }
             }
         };
+        if result.is_err() {
+            self.state.warnings.truncate(mark);
+        }
         (result, wrote)
     }
 
@@ -1185,5 +1210,11 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
             self.state.poison = Some((op.to_string(), ExtensionError::from(err)));
         }
         result
+    }
+
+    fn warn(&mut self, warning: Warning) {
+        if self.mode == Mode::Operation {
+            self.state.warnings.push(warning);
+        }
     }
 }

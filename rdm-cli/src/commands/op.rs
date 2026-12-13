@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
 use rdm_core::config::GlobalConfig;
-use rdm_host::{CallContext, CallOutcome, ExtensionHost, Ports};
+use rdm_host::{CallContext, CallOutcome, ExtensionHost, Ports, Warning};
 use serde_json::{Value, json};
 
 use crate::{OpCommand, OutputFormat};
@@ -24,7 +24,7 @@ pub fn run(
             name,
             input,
             context,
-        } => call(&mut host, root, &name, &input, &context),
+        } => call(&mut host, root, &name, &input, &context, format),
     }
 }
 
@@ -108,24 +108,64 @@ pub(crate) fn call_context(entries: &[String]) -> Result<CallContext> {
 /// Calls operation `name` with the JSON `input` as one top-level call over
 /// the plan repo's store, and prints its output; a `post-write`
 /// subscriber's failure is printed as a warning on stderr.
+///
+/// The operation's own warnings go on stderr before the output
+/// ([`print_warnings`]), or — in `--format json` — into the printed
+/// document ([`json_document`]).
 fn call(
     host: &mut ExtensionHost<'_>,
     root: &Path,
     name: &str,
     input: &str,
     context: &[String],
+    format: OutputFormat,
 ) -> Result<()> {
     let context = call_context(context)?;
     let input: Value = serde_json::from_str(input)
         .with_context(|| format!("--input is not valid JSON: {input}"))?;
     let mutates = host.operation(name).is_some_and(|(_, spec)| spec.mutates);
     let outcome = invoke(host, root, name, input, &context)?;
+    let document = if format == OutputFormat::Json {
+        json_document(&outcome.output, &outcome.warnings)
+    } else {
+        print_warnings(&outcome.warnings);
+        outcome.output.clone()
+    };
     println!(
         "{}",
-        serde_json::to_string_pretty(&outcome.output).context("failed to serialize the output")?
+        serde_json::to_string_pretty(&document).context("failed to serialize the output")?
     );
     report(&outcome, mutates);
     Ok(())
+}
+
+/// Prints each of an operation's `warnings` on stderr as
+/// `warning: <message>`, in order. A command prints them before anything
+/// goes to stdout.
+pub(crate) fn print_warnings(warnings: &[Warning]) {
+    for warning in warnings {
+        eprintln!("warning: {}", warning.message);
+    }
+}
+
+/// The JSON document a command prints for an operation's `output` under
+/// `--format json`: the output itself when there are no `warnings`, so a
+/// call without them prints what it always did; otherwise
+/// `{"output": <output>, "warnings": [{"code", "message"}, ...]}`.
+///
+/// The warnings cannot be merged into the output, which may be an array or
+/// already carry a `warnings` key of its own.
+pub(crate) fn json_document(output: &Value, warnings: &[Warning]) -> Value {
+    if warnings.is_empty() {
+        return output.clone();
+    }
+    json!({
+        "output": output,
+        "warnings": warnings
+            .iter()
+            .map(|warning| json!({ "code": warning.code, "message": warning.message }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 /// Runs operation `name` on `input` as one top-level call over the plan

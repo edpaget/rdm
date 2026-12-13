@@ -46,7 +46,7 @@ mod cache;
 mod connection;
 
 pub use cache::{ManifestCache, Mtime, Stamp};
-use connection::{Connection, round_millis};
+use connection::{Answer, Connection, round_millis};
 
 /// How long a child may take to answer `initialize` when its manifest is
 /// read at registration, before any call gives a deadline.
@@ -148,7 +148,7 @@ impl ExecutableExtension {
         let answer = child
             .exchange(method::INITIALIZE, params, started, deadline, None)
             .map_err(Start::Fault)?;
-        let manifest = match answer {
+        let manifest = match answer.outcome {
             Ok(result) => match serde_json::from_value::<InitializeResult>(result) {
                 Ok(InitializeResult { manifest }) => manifest,
                 Err(err) => {
@@ -216,7 +216,7 @@ impl ExecutableExtension {
         host: Option<&mut dyn Host>,
         default_deadline: Duration,
         given: Option<Instant>,
-    ) -> Result<Result<Value, RpcError>, ExtensionError> {
+    ) -> Result<Answer, ExtensionError> {
         let started = Instant::now();
         let deadline = host
             .as_deref()
@@ -370,11 +370,19 @@ impl Extension for ExecutableExtension {
                 })
                 .unwrap_or(Value::Null)
             },
-            Some(host),
+            Some(&mut *host),
             DEFAULT_CALL_DEADLINE,
             None,
         )?;
-        answer.map_err(|err| extension_error(&err).unwrap_or_else(|| protocol_error(op, &err)))
+        match answer.outcome {
+            Ok(value) => {
+                for warning in answer.warnings {
+                    host.warn(warning);
+                }
+                Ok(value)
+            }
+            Err(err) => Err(extension_error(&err).unwrap_or_else(|| protocol_error(op, &err))),
+        }
     }
 
     fn event(&mut self, event: &Event, host: &mut dyn Host) -> Result<Verdict, ExtensionError> {
@@ -391,7 +399,7 @@ impl Extension for ExecutableExtension {
             crate::event::DEFAULT_EVENT_DEADLINE,
             None,
         )?;
-        match answer {
+        match answer.outcome {
             Ok(value) => serde_json::from_value(value).map_err(|err| {
                 ExtensionError::new(
                     "host.extension-protocol-error",
@@ -424,7 +432,7 @@ impl Extension for ExecutableExtension {
             DEFAULT_CALL_DEADLINE,
             Some(request.deadline),
         )?;
-        match answer {
+        match answer.outcome {
             Ok(value) => serde_json::from_value::<OpRenderResult>(value)
                 .map(|result| result.text)
                 .map_err(|err| {

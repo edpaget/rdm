@@ -201,6 +201,13 @@ This is the piece the hypothesis did not have, and the DAG extension (migration 
   positional on the CLI, which take their default from an environment
   variable, which is the document body). Hints are advisory; a transport that
   ignores them still works.
+- An operation's result carries **warnings**: problems it worked around
+  (a `[models]` key it does not know and ignores), each a namespaced code
+  and a message. An extension records one through the host (`Host::warn`),
+  never on stderr; the host gathers every warning of the top-level call,
+  nested calls' included, and returns them once to the outermost caller,
+  which an adapter prints (the CLI on stderr, or in its JSON document). A
+  failure drops them with the rest of the call.
 
 ### Events
 
@@ -759,7 +766,8 @@ Every step leaves a working system.
 ## Decisions
 
 Made by the operator on 2026-12-09, except decision 13, which the
-operator confirmed on 2026-12-10. **Bold** marks a choice that differs from the
+operator confirmed on 2026-12-10, and decision 14, which came with the
+`operation-result-warnings` task on 2026-12-13. **Bold** marks a choice that differs from the
 spike's recommendation.
 
 | # | Question | Decision | Consequence |
@@ -777,6 +785,7 @@ spike's recommendation.
 | 11 | Names | `extension`, `operation`, `event`, `slot`, `kind`; `rdm ext`; `rdm-kernel`; `rdm-ext-<name>`. | "Plugin" and "hook" are not used. |
 | 12 | How far to go | The whole sequence, steps 1 to 8. | Steps 7 and 8 are planned now, not deferred. |
 | 13 | Do unknown frontmatter keys keep their position? | No: they move after the keys a kind declares, keeping their relative order. Confirmed by the operator on 2026-12-10: key order carries no meaning, and anything that depends on it deserves to break. | rdm already rewrites declared keys in its own order, so an absolute position has no fixed neighbour. The first write moves them once; later writes leave them alone. Keeping positions instead would change only the writer's append loop. |
+| 14 | How does a problem an operation worked around reach the user, now that core no longer reads the config tables extensions own? | As warnings on the operation's result: `Host::warn` records one, the host returns them once, in order, with a successful top-level call (`CallOutcome::warnings`), and an executable sends its own beside its `op/call` result (protocol `0.1.2`). Rejected: extensions declaring which config tables they own, so core could check them — it would put one extension's schema back in core, and still say nothing of other problems an operation works around. | An extension never writes to stderr; each adapter prints warnings its own way. Warnings from event handlers and failed calls are not reported. |
 
 ### Still open
 

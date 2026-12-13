@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::extension::Fault;
+use crate::extension::{Fault, Warning};
 use crate::host_api::Host;
 use crate::protocol::host_side::answer;
 use crate::protocol::{Message, RpcError, decode_line, encode_line};
@@ -28,6 +28,15 @@ enum Incoming {
     Eof,
     /// Output that is not a line of UTF-8, or a read failure.
     Invalid(String),
+}
+
+/// The child's response to one of the host's requests.
+pub(crate) struct Answer {
+    /// Its `result`, or its `error`.
+    pub(crate) outcome: Result<Value, RpcError>,
+    /// The warnings it carried: those of an `op/call` result (protocol
+    /// 0.1.2); empty otherwise.
+    pub(crate) warnings: Vec<Warning>,
 }
 
 /// A running child, owned by its
@@ -94,7 +103,7 @@ impl Connection {
         started: Instant,
         deadline: Instant,
         mut host: Option<&mut dyn Host>,
-    ) -> Result<Result<Value, RpcError>, Fault> {
+    ) -> Result<Answer, Fault> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&Message::Request {
@@ -126,7 +135,8 @@ impl Connection {
                 Ok(Message::Response {
                     id: answered,
                     outcome,
-                }) if answered == id => return Ok(outcome),
+                    warnings,
+                }) if answered == id => return Ok(Answer { outcome, warnings }),
                 Ok(Message::Response { id: other, .. }) => {
                     return Err(self.violated(&format!(
                         "it answered request {other}, but request {id} (`{method}`) was awaited"
@@ -154,6 +164,7 @@ impl Connection {
                     self.send(&Message::Response {
                         id: request,
                         outcome,
+                        warnings: Vec::new(),
                     })?;
                 }
                 Err(err) => {

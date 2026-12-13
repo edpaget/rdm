@@ -39,7 +39,7 @@ use super::wire::{
 use super::{Message, RpcError, code, decode_line, encode_line, method};
 use crate::context::CallContext;
 use crate::error::{Error, Result};
-use crate::extension::{Extension, ExtensionError, RenderRequest};
+use crate::extension::{Extension, ExtensionError, RenderRequest, Warning};
 use crate::host_api::{EdgeQuery, Host};
 use crate::workspace::{RepoFacet, RepoLocation, RepoRole};
 
@@ -73,7 +73,10 @@ pub fn serve(extension: impl Extension) -> io::Result<()> {
 /// and reads lines until the matching response; [`Host::context`] and
 /// [`Host::deadline`] come from the request itself, and [`Host::kinds`] is
 /// fetched once and kept. The registry's view checks do not cross: every
-/// kind's is `None`.
+/// kind's is `None`. The warnings an operation records through
+/// [`Host::warn`] go out with its `op/call` result, in its `warnings`
+/// member, and only when the call succeeded; those recorded while an
+/// `event` is handled are dropped.
 ///
 /// # Errors
 ///
@@ -107,12 +110,16 @@ pub fn serve_on(
             }
             Err(err) => return Err(violation(format!("the host sent {line:?}: {err}"))),
         };
-        let outcome = answer(&mut extension, &conn, &kinds, &method, params);
+        let (outcome, warnings) = answer(&mut extension, &conn, &kinds, &method, params);
         let mut conn = conn.borrow_mut();
         if let Some(fatal) = conn.fatal.take() {
             return Err(fatal);
         }
-        conn.send(&Message::Response { id, outcome })?;
+        conn.send(&Message::Response {
+            id,
+            outcome,
+            warnings,
+        })?;
     }
 }
 
@@ -138,44 +145,83 @@ fn result(value: impl Serialize) -> std::result::Result<Value, RpcError> {
     serde_json::to_value(value).map_err(|err| RpcError::new(code::INTERNAL_ERROR, err.to_string()))
 }
 
-/// Answers one request of the host's.
+/// Answers one request of the host's, with the warnings its answer
+/// carries: an `op/call` that succeeded carries those its operation
+/// recorded, and every other answer none.
 fn answer<R: BufRead, W: Write>(
     extension: &mut impl Extension,
     conn: &RefCell<Conn<R, W>>,
     kinds: &OnceCell<&'static KindRegistry>,
     method_name: &str,
     raw: Value,
+) -> (std::result::Result<Value, RpcError>, Vec<Warning>) {
+    if method_name == method::OP_CALL {
+        return answer_op_call(extension, conn, kinds, raw);
+    }
+    (
+        answer_other(extension, conn, kinds, method_name, raw),
+        Vec::new(),
+    )
+}
+
+/// When a request's `deadline_ms` falls, from now.
+fn deadline_of(ms: u64) -> Option<Instant> {
+    Instant::now().checked_add(Duration::from_millis(ms))
+}
+
+/// Answers an `op/call`, with the warnings the operation recorded when it
+/// succeeded.
+fn answer_op_call<R: BufRead, W: Write>(
+    extension: &mut impl Extension,
+    conn: &RefCell<Conn<R, W>>,
+    kinds: &OnceCell<&'static KindRegistry>,
+    raw: Value,
+) -> (std::result::Result<Value, RpcError>, Vec<Warning>) {
+    let OpCallParams {
+        op,
+        input,
+        context,
+        deadline_ms,
+    } = match params(raw) {
+        Ok(params) => params,
+        Err(err) => return (Err(err), Vec::new()),
+    };
+    let mut host = RemoteHost {
+        conn,
+        kinds,
+        context,
+        deadline: deadline_of(deadline_ms),
+        warnings: Vec::new(),
+    };
+    match extension.call(&op, input, &mut host) {
+        Ok(output) => (Ok(output), host.warnings),
+        Err(err) => (Err(extension_error(&err)), Vec::new()),
+    }
+}
+
+/// Answers any request but `op/call`.
+fn answer_other<R: BufRead, W: Write>(
+    extension: &mut impl Extension,
+    conn: &RefCell<Conn<R, W>>,
+    kinds: &OnceCell<&'static KindRegistry>,
+    method_name: &str,
+    raw: Value,
 ) -> std::result::Result<Value, RpcError> {
-    let deadline_of = |ms: u64| Instant::now().checked_add(Duration::from_millis(ms));
     match method_name {
         method::INITIALIZE => match extension.manifest() {
             Ok(manifest) => result(InitializeResult { manifest }),
             Err(err) => Err(extension_error(&err)),
         },
-        method::OP_CALL => {
-            let OpCallParams {
-                op,
-                input,
-                context,
-                deadline_ms,
-            } = params(raw)?;
-            let mut host = RemoteHost {
-                conn,
-                kinds,
-                context,
-                deadline: deadline_of(deadline_ms),
-            };
-            extension
-                .call(&op, input, &mut host)
-                .map_err(|err| extension_error(&err))
-        }
         method::EVENT => {
             let EventParams { event, deadline_ms } = params(raw)?;
+            // Warnings recorded while an event is handled are dropped with
+            // this host: an `event` answer carries none.
             let mut host = RemoteHost {
                 conn,
                 kinds,
                 context: event.context.clone(),
                 deadline: deadline_of(deadline_ms),
+                warnings: Vec::new(),
             };
             match extension.event(&event, &mut host) {
                 Ok(verdict) => result(verdict),
@@ -269,6 +315,7 @@ impl<R: BufRead, W: Write> Conn<R, W> {
             Ok(Message::Response {
                 id: answered,
                 outcome,
+                ..
             }) if answered == id => outcome.map_err(Failure::from_rpc),
             Ok(_) => Err(self.fail(violation(format!(
                 "the host answered `{method_name}` (id {id}) with {line:?}"
@@ -334,6 +381,8 @@ struct RemoteHost<'c, R, W> {
     kinds: &'c OnceCell<&'static KindRegistry>,
     context: CallContext,
     deadline: Option<Instant>,
+    /// The warnings the extension recorded while it served this request.
+    warnings: Vec<Warning>,
 }
 
 /// An empty registry, what [`Host::kinds`] returns when the host's cannot
@@ -856,6 +905,10 @@ impl<R: BufRead, W: Write> Host for RemoteHost<'_, R, W> {
                 input,
             },
         )
+    }
+
+    fn warn(&mut self, warning: Warning) {
+        self.warnings.push(warning);
     }
 }
 

@@ -12,7 +12,9 @@
 //! Its operations are grouped under the scenario's name `<n>`, so two
 //! copies can be registered side by side:
 //!
-//! - `<n>.echo {text}` returns `{text, actor}`;
+//! - `<n>.echo {text}` makes each of the scenario's `op_calls` through the
+//!   host, then records each of its `warnings` as a warning of code
+//!   `<n>.fixture-warning`, and returns `{text, actor}`;
 //! - `<n>.probe {project, doc, path, rev, checkout}` calls every read
 //!   method of the [`Host`] and returns each result, or the
 //!   [`ExtensionError`] it failed with;
@@ -51,8 +53,8 @@
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
 //!
-//! It requires host API `^0.1.1`, the first that asks an extension to
-//! render.
+//! It requires host API `^0.1.2`, the first that carries an executable
+//! extension's warnings.
 //!
 //! Its event handler records the event, refuses a widget whose title is
 //! `forbidden` (read with [`Host::get`] under
@@ -72,7 +74,7 @@ use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
     AdapterHints, EdgeQuery, ErrorClass, Event, EventName, Extension, ExtensionError, Host,
     Manifest, OperationSpec, Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole,
-    Subscription, Verdict,
+    Subscription, Verdict, Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -118,6 +120,14 @@ pub struct Scenario {
     /// More operations, by full name, each behaving as `<n>.echo`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub echo_as: Vec<String>,
+    /// The messages `<n>.echo` records as warnings, in order, each of code
+    /// `<n>.fixture-warning`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// The operations `<n>.echo` calls through the host, in order, before
+    /// it records its warnings; it fails as the first that fails.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub op_calls: Vec<NestedCall>,
     /// How the binary breaks the protocol, or asks the host for what it
     /// must refuse; it serves the protocol properly when absent. The
     /// built-in ignores it.
@@ -153,6 +163,9 @@ pub enum Misbehave {
     /// Asks the host for `host/get` with params that do not decode, and
     /// answers as [`UnknownHostMethod`](Misbehave::UnknownHostMethod).
     BadHostParams,
+    /// Answers with a result whose `warnings` member is `3`: no array of
+    /// warnings.
+    BadWarnings,
 }
 
 /// An operation call made through the host.
@@ -605,7 +618,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.1").expect("a valid range"),
+            api: VersionReq::parse("^0.1.2").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),
@@ -712,7 +725,18 @@ impl Extension for ScenarioExtension {
                 .unwrap_or(op)
         };
         match verb {
-            "echo" => Ok(json!({ "text": input["text"], "actor": host.context().actor() })),
+            "echo" => {
+                for NestedCall { op, input } in &self.scenario.op_calls {
+                    host.call(op, input.clone())?;
+                }
+                for message in &self.scenario.warnings {
+                    host.warn(Warning::new(
+                        format!("{}.fixture-warning", self.scenario.name),
+                        message.clone(),
+                    ));
+                }
+                Ok(json!({ "text": input["text"], "actor": host.context().actor() }))
+            }
             "probe" => Ok(probe(host, &decode::<ProbeInput>(input)?)),
             "write" => {
                 let WriteInput { kind, id, action } = decode(input)?;

@@ -9,8 +9,8 @@ use crate::event::{Event, EventName, Reason, Verdict};
 use crate::extension::ErrorClass;
 use crate::manifest::{AdapterHints, Manifest, OperationSpec};
 
-/// An extension that echoes, reads a document through its host, fails,
-/// and refuses `validate`.
+/// An extension that echoes, reads a document through its host, warns,
+/// fails (after warning), and refuses `validate` (after warning).
 struct Probe;
 
 impl Extension for Probe {
@@ -29,7 +29,12 @@ impl Extension for Probe {
             version: Version::new(1, 2, 3),
             api: VersionReq::parse("^0.1").unwrap(),
             requires: BTreeMap::new(),
-            operations: vec![op("probe.echo"), op("probe.get"), op("probe.fail")],
+            operations: vec![
+                op("probe.echo"),
+                op("probe.get"),
+                op("probe.warn"),
+                op("probe.fail"),
+            ],
             subscriptions: Vec::new(),
         })
     }
@@ -51,11 +56,19 @@ impl Extension for Probe {
                 Ok(doc) => Ok(json!({ "body": doc.map(|doc| doc.body().to_string()) })),
                 Err(err) => Ok(json!({ "err": ExtensionError::from(&err) })),
             },
-            _ => Err(ExtensionError::new(
-                "probe.nope",
-                "probe fails on purpose",
-                ErrorClass::NotFound,
-            )),
+            "probe.warn" => {
+                host.warn(Warning::new("probe.first", "the first"));
+                host.warn(Warning::new("probe.second", "the second"));
+                Ok(json!({}))
+            }
+            _ => {
+                host.warn(Warning::new("probe.lost", "dropped with the failure"));
+                Err(ExtensionError::new(
+                    "probe.nope",
+                    "probe fails on purpose",
+                    ErrorClass::NotFound,
+                ))
+            }
         }
     }
 
@@ -64,6 +77,7 @@ impl Extension for Probe {
         event: &Event,
         host: &mut dyn Host,
     ) -> std::result::Result<Verdict, ExtensionError> {
+        host.warn(Warning::new("probe.event", "dropped with the event"));
         Ok(match event.event {
             EventName::Validate => Verdict::Refuse(vec![Reason {
                 doc: None,
@@ -134,7 +148,7 @@ fn initialize_returns_the_manifest() {
     assert_eq!(lines.len(), 1);
     let InitializeResult { manifest } = serde_json::from_value(ok(&lines[0]).clone()).unwrap();
     assert_eq!(manifest.name, "probe");
-    assert_eq!(manifest.operations.len(), 3);
+    assert_eq!(manifest.operations.len(), 4);
 }
 
 #[test]
@@ -226,6 +240,50 @@ fn an_event_is_answered_with_a_verdict_and_an_unknown_method_with_32601() {
     );
     assert_eq!(err(&lines[1]).code, code::METHOD_NOT_FOUND);
     assert_eq!(err(&lines[2]).code, code::INVALID_PARAMS);
+}
+
+fn warnings(message: &Message) -> &[Warning] {
+    match message {
+        Message::Response { warnings, .. } => warnings,
+        other => panic!("expected a response, got {other:?}"),
+    }
+}
+
+#[test]
+fn serve_attaches_an_operations_warnings_to_its_op_call_result() {
+    let event = json!({
+        "event": "validate",
+        "operation": "a.b",
+        "context": { "actor": "ed" },
+        "changes": []
+    });
+    let (result, lines) = serve_lines(&[
+        op_call(1, "probe.warn"),
+        op_call(2, "probe.fail"),
+        request(
+            3,
+            method::EVENT,
+            json!({ "event": event, "deadline_ms": 1000 }),
+        ),
+        op_call(4, "probe.echo"),
+    ]);
+    result.unwrap();
+    assert_eq!(
+        warnings(&lines[0]),
+        [
+            Warning::new("probe.first", "the first"),
+            Warning::new("probe.second", "the second"),
+        ]
+    );
+    assert!(warnings(&lines[1]).is_empty(), "a failed call carries none");
+    assert!(
+        warnings(&lines[2]).is_empty(),
+        "an event answer carries none"
+    );
+    assert!(
+        warnings(&lines[3]).is_empty(),
+        "nothing carries over to the next call"
+    );
 }
 
 #[test]

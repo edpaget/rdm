@@ -40,7 +40,9 @@ pub struct InitializeResult {
 }
 
 /// `op/call`: run operation `op` on `input`. The result is the operation's
-/// output.
+/// output; the response may carry `warnings` beside it (protocol 0.1.2):
+/// those the operation recorded through
+/// [`Host::warn`](crate::host_api::Host::warn).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OpCallParams {
     /// The operation.

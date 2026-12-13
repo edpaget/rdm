@@ -13,13 +13,18 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.1`.** It is the host API version,
+**Protocol version: `0.1.2`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
-`0.1.1` adds an operation's `renders` to the manifest and the
+`0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
 declaring `api: "^0.1"` still matches. An extension that declares `renders`
 should require `"^0.1.1"`, so that an older host refuses it
 (`ApiUnsupported`) rather than never asking it to render.
+
+`0.1.2` adds the optional `warnings` member of an
+[`op/call`](#opcall) response. It is additive too: a `0.1.1` child that
+sends none works unchanged, and an older host ignores the member. An
+extension that must have its warnings shown should require `"^0.1.2"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -153,7 +158,10 @@ An `error` object is `{code, message, data?}`:
   with the same `ExtensionError` code on both transports.
 - A `-32601` or `-32602` the child answers `op/call`, `event` or `op/render`
   with fails that request with `host.extension-protocol-error`; it does not
-  stop the child. A child built for protocol `0.1.0` answers `op/render`
+  stop the child.
+- A response whose `warnings` member is not an array of **Warning**s is a
+  protocol violation, as a line that is no message is: the host stops the
+  child and the call fails with `host.extension-crashed`. A child built for protocol `0.1.0` answers `op/render`
   with `-32601`; it is sent one only when its manifest declares `renders`.
 
 ## The manifest cache
@@ -381,6 +389,20 @@ string `"accept"`, or `{"refuse": [...]}`.
     "code": { "type": "string" },
     "message": { "type": "string" },
     "class": { "enum": ["invalid-input", "not-found", "conflict", "refused", "internal"] }
+  }
+}
+```
+
+**Warning** — a problem an operation worked around (protocol `0.1.2`): a
+code namespaced by the extension and an actionable message:
+
+```json
+{
+  "type": "object",
+  "required": ["code", "message"],
+  "properties": {
+    "code": { "type": "string" },
+    "message": { "type": "string" }
   }
 }
 ```
@@ -785,6 +807,27 @@ Params:
 
 Result: the operation's output, any JSON value its output schema allows.
 
+The response may carry the operation's warnings beside `result`, as a
+`warnings` member (protocol `0.1.2`):
+
+```json
+{
+  "type": "array",
+  "items": { "$comment": "Warning" }
+}
+```
+
+It is sent only with a `result`, and only when there are any: a response
+without warnings is the line `0.1.1` sent. The host ignores it on an error,
+and on an answer to any other method; it records each warning, in order,
+after those of any operation the child called through `host/call`, and
+returns them to the outermost caller once with the top-level call's
+outcome. They are a member of the message, not of the result, because the
+result is the operation's bare output, which may be any JSON value (an
+array, or an object with a `warnings` key of its own). In Rust, an
+extension records one with `Host::warn`; `serve` sends them, and drops
+those recorded while an `event` is handled.
+
 ### `event`
 
 Delivers an event the manifest subscribes to. While it is handled the host
@@ -1016,21 +1059,24 @@ Params:
 }
 ```
 
-Result: the operation's output.
+Result: the operation's output. A `host/call` response never carries
+`warnings`: the host records the nested operation's warnings itself, so
+the child never receives them and cannot send them on a second time.
 
 ## A transcript
 
 The host starts the child to read its manifest, then runs `acme.title`,
-during which the child reads a document. `→` is the host writing to the
+during which the child reads a document, and which answers with one
+warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.1"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.2"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}
 → {"jsonrpc":"2.0","id":1,"result":"---\ntitle: Fix it\nstatus: open\n---\n\nThe body.\n"}
-← {"jsonrpc":"2.0","id":2,"result":{"title":"Fix it"}}
+← {"jsonrpc":"2.0","id":2,"result":{"title":"Fix it"},"warnings":[{"code":"acme.untitled-body","message":"task fix-it has no heading — using its title"}]}
 ```
 
 The child's own request is its ID 1, the host's `op/call` the host's ID 2;

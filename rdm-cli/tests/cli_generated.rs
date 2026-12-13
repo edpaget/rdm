@@ -284,6 +284,45 @@ fn json_prints_the_output_and_other_formats_render() {
 }
 
 #[test]
+fn a_generated_commands_warnings_print_before_its_output_and_into_json() {
+    let fx = Fixture::new();
+    trust(
+        &fx,
+        "acme",
+        Scenario {
+            warnings: vec!["w1".to_string(), "w2".to_string()],
+            ..Scenario::new("acme")
+        },
+    );
+
+    let out = output(&fx, &["acme", "echo", "--text", "hi", "--format", "human"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.starts_with("warning:"))
+        .collect();
+    assert_eq!(warnings, ["warning: w1", "warning: w2"], "{stderr}");
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.lines().any(|line| line == "text: hi"), "{stdout}");
+    assert!(!stdout.contains("w1"), "{stdout}");
+
+    let out = output(&fx, &["acme", "echo", "--text", "hi", "--format", "json"]);
+    assert!(out.status.success(), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(!stderr.contains("warning:"), "{stderr}");
+    let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(document["output"]["text"], "hi", "{document}");
+    assert_eq!(
+        document["warnings"],
+        json!([
+            { "code": "acme.fixture-warning", "message": "w1" },
+            { "code": "acme.fixture-warning", "message": "w2" },
+        ])
+    );
+}
+
+#[test]
 fn a_failed_rendering_falls_back_to_the_generic_one() {
     let fx = Fixture::new();
     trust(

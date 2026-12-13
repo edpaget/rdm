@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
 use rdm_host::adapter::{CommandShape, Generic, ParamSource, Raw};
-use rdm_host::{ExtensionHost, RenderFormat};
+use rdm_host::{ExtensionHost, RenderFormat, Warning};
 use serde_json::Value;
 
 use crate::OutputFormat;
@@ -47,7 +47,7 @@ pub(crate) fn run(
 
     let context = super::op::call_context(&[])?;
     let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
-    print_output(host, op, &outcome.output, repo.format)?;
+    print_output(host, op, &outcome.output, &outcome.warnings, repo.format)?;
     super::op::report(&outcome, op.spec.mutates);
     Ok(())
 }
@@ -127,24 +127,29 @@ fn render_format(format: OutputFormat) -> Option<RenderFormat> {
     }
 }
 
-/// Prints `output` in `format`: JSON as `rdm op call` prints it; otherwise
-/// the extension's own rendering when its spec declares the format, and
-/// the generic rendering when it does not — or when the extension fails to
-/// render, which is warned about and does not fail the command: the
-/// operation has already succeeded.
+/// Prints `output` in `format`: JSON as `rdm op call` prints it, the
+/// operation's `warnings` in the document ([`super::op::json_document`]);
+/// otherwise the warnings on stderr first ([`super::op::print_warnings`]),
+/// then the extension's own rendering when its spec declares the format,
+/// and the generic rendering when it does not — or when the extension
+/// fails to render, which is warned about and does not fail the command:
+/// the operation has already succeeded.
 fn print_output(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
     output: &Value,
+    warnings: &[Warning],
     format: OutputFormat,
 ) -> Result<()> {
     let Some(render) = render_format(format) else {
         println!(
             "{}",
-            serde_json::to_string_pretty(output).context("failed to serialize the output")?
+            serde_json::to_string_pretty(&super::op::json_document(output, warnings))
+                .context("failed to serialize the output")?
         );
         return Ok(());
     };
+    super::op::print_warnings(warnings);
     if op.spec.renders.contains(&render) {
         match host.render(&op.spec.name, render, output) {
             Ok(Some(text)) => {

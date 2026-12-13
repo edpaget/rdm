@@ -1,5 +1,6 @@
 //! The [`Extension`] trait every extension implements, the
-//! [`ExtensionError`] it fails with, and the [`Fault`] a transport reports.
+//! [`ExtensionError`] it fails with, the [`Warning`] it may record, and the
+//! [`Fault`] a transport reports.
 
 use std::fmt;
 use std::time::Instant;
@@ -232,6 +233,38 @@ impl fmt::Display for ExtensionError {
 }
 
 impl std::error::Error for ExtensionError {}
+
+/// A problem the operation worked around: a namespaced code
+/// (`models.unknown-key`) and an actionable message.
+///
+/// Shaped like an [`ExtensionError`] without a class: the operation
+/// succeeded, so there is no status to map. An operation records one
+/// through [`Host::warn`]; a successful top-level call returns every one
+/// its operations recorded in
+/// [`CallOutcome::warnings`](crate::dispatch::CallOutcome::warnings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Warning {
+    /// A code namespaced by the extension (`models.unknown-key`).
+    pub code: String,
+    /// What was worked around and what to do about it.
+    pub message: String,
+}
+
+impl Warning {
+    /// A warning of `code` and `message`.
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Warning {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 /// A host error as an extension reports it, so an extension can
 /// propagate one with `?`.

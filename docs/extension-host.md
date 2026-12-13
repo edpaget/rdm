@@ -34,8 +34,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.1` (`0.1.1` added an operation's
-  `renders`; `^0.1` still matches it).
+  `rdm_host::API_VERSION`, `0.1.2` (`0.1.1` added an operation's
+  `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
+  carry; `^0.1` still matches it).
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
   each for the documents of some kinds; see [Events](#events).
@@ -187,6 +188,16 @@ An extension's `call(op, input, host)` reaches everything through
   built-in extension gets no typed shortcut an executable one would lack.
   Its `commit` and `discard` do nothing: the host owns them.
 - **Calls.** `call(op, input)` calls another operation through the host.
+- **Warnings.** `warn(Warning { code, message })` records a problem the
+  operation worked around — a namespaced code (`models.unknown-key`) and an
+  actionable message. A successful top-level call returns every warning
+  once, nested calls' included, in the order the host received them; a
+  failed operation's warnings (and those of the operations it called) are
+  dropped, even when its caller handles the failure; and a warning
+  recorded while an event is delivered, including by an operation a
+  handler calls, is not recorded. `call` returns a bare output, so a caller
+  never receives a nested call's warnings and cannot pass them on twice.
+  The method is required: a `Host` cannot drop warnings silently.
 - **Context.** `context()`: the call's [context](#the-call-context).
 - **Deadline.** `deadline()`: the instant the request in progress — this
   operation call, or the event being handled — must be answered by. See
@@ -237,8 +248,20 @@ adopts operations) attaches none, and a read fails with
 ## One top-level operation is one changeset
 
 `ExtensionHost::call(Ports { store, workspace, context }, op, input)` is the
-top-level call. It returns a `CallOutcome`: the operation's `output`, and
-`reports`, the `post-write` subscribers that failed.
+top-level call. It returns a `CallOutcome`: the operation's `output`;
+`reports`, the `post-write` subscribers that failed; and `warnings`, what
+the call's operations recorded through `Host::warn`.
+
+- **Warnings.** Every operation of the call shares one list: a nested
+  call's warnings land in it as it records them, an executable's own
+  arrive with its `op/call` result (after those of any operation it called
+  through `host/call`), and the outcome returns each once, in the order
+  the host received it. An operation that fails — the extension's error, a
+  transport fault, invalid output, a read-only operation that wrote —
+  truncates the list back to where it stood when that operation began, so
+  a handled nested failure contributes none; a failed top-level call
+  returns `Err` and no warnings. `warn` while an event is delivered
+  records nothing.
 
 - Every write any extension makes while it runs, nested calls included, is
   staged in the one store, each document write after its `pre-write`
@@ -476,6 +499,11 @@ the glue every family needs — input decoding, `FromStr` parsing, output
 serialisation, the one core-error class table, schema fragments, the
 status-write environment over the workspace ports, and a recorded/replayed
 source for reads that share the host handle with a write.
+`Kit::warning(code, message)` builds a warning namespaced like its errors
+(`<ns>.<code>`), so an operation warns with
+`host.warn(KIT.warning("unknown-key", message))` (through a `HostStore`,
+`store.host().warn(…)`); the models extension warns so of each key in a
+`[models]` table it does not know, which it ignores.
 
 Each is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default,
 and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
@@ -838,7 +866,13 @@ else the OS user), and each `--context <key>=<value>` (repeatable) adds an
 entry, the value read as JSON when it parses and as a string otherwise; a
 malformed entry or key exits 1 naming it. It attaches the
 [workspace](#workspace-ports) `WorkspaceOwner` discovers — the source role
-for the project the input names, the checkout it runs in. Both are hidden
+for the project the input names, the checkout it runs in. The operation's
+warnings are printed on stderr, one `warning: <message>` line each, before
+the output; under `--format json` they are not printed there but put in
+the document instead: `{"output": <output>, "warnings": [{"code",
+"message"}, …]}`, and only when there are any, so a call without warnings
+prints its bare output as before (an output may be an array, or carry a
+`warnings` key of its own, so they are not merged into it). Both are hidden
 from `rdm --help`; a trusted extension's operations are also commands of
 their own ([The generated CLI](#the-generated-cli)). `op` and `ext` are
 reserved command-group names.
@@ -918,7 +952,9 @@ the review author as actor, prints the staged notice for a mutating
 operation, and warns of each `post-write` failure, as `rdm op call` does.
 
 **Output.** `--format json` prints the operation's output, as `rdm op call`
-does. For `human`, `table` and `markdown` (the default format resolves as
+does, in the same `{"output", "warnings"}` envelope when the operation
+warned. In every other format its warnings are printed on stderr first, as
+`warning: <message>` lines. For `human`, `table` and `markdown` (the default format resolves as
 for every command), an operation that declares the format in `renders` is
 rendered by its extension, printed as given; any other is rendered
 generically: an array of objects as a table (columns: the output schema's

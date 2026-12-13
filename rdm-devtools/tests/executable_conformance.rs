@@ -13,8 +13,8 @@ use std::path::Path;
 
 use rdm_devtools::ext_fixture::{Misbehave, Scenario, ScenarioExtension};
 use rdm_host::{
-    Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionError, ExtensionHost,
-    ManifestCache, Ports, RenderFormat,
+    CallOutcome, Error, EventDetail, EventName, ExecutableExtension, Extension, ExtensionError,
+    ExtensionHost, ManifestCache, Ports, RenderFormat, Warning,
 };
 use rdm_kernel::KindRegistry;
 use serde_json::{Value, json};
@@ -464,4 +464,50 @@ fn a_host_request_while_rendering_crashes_the_extension() {
         matches!(&err, Error::ExtensionUnavailable { extension, .. } if extension == "fx"),
         "{err:?}"
     );
+}
+
+/// `fx.echo {text: "hi"}`'s outcome on `host`, over a fresh store.
+fn echo(host: &mut ExtensionHost<'_>) -> CallOutcome {
+    let mut store = CountingStore::new(store());
+    host.call(
+        Ports::new(&mut store, context()),
+        "fx.echo",
+        json!({ "text": "hi" }),
+    )
+    .unwrap()
+}
+
+#[test]
+fn an_operations_warnings_arrive_alike_on_both_transports() {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = kinds();
+    let warned = Scenario {
+        warnings: vec!["w1".to_string(), "w2".to_string()],
+        ..Scenario::new("fx")
+    };
+    let (mut builtin, mut executable) = both_transports(&kinds, dir.path(), &warned);
+
+    let (expected, actual) = (echo(&mut builtin), echo(&mut executable));
+    assert_eq!(
+        expected.warnings,
+        [
+            Warning::new("fx.fixture-warning", "w1"),
+            Warning::new("fx.fixture-warning", "w2"),
+        ]
+    );
+    assert_eq!(actual.warnings, expected.warnings);
+    assert_eq!(actual.output, expected.output);
+}
+
+#[test]
+fn an_extension_sending_no_warnings_behaves_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let kinds = kinds();
+    let (mut builtin, mut executable) = both_transports(&kinds, dir.path(), &Scenario::new("fx"));
+
+    let (expected, actual) = (echo(&mut builtin), echo(&mut executable));
+    assert!(expected.warnings.is_empty());
+    assert!(actual.warnings.is_empty());
+    assert_eq!(actual.output, json!({ "text": "hi", "actor": "tester" }));
+    assert_eq!(actual.output, expected.output);
 }
