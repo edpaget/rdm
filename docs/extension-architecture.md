@@ -395,7 +395,7 @@ Points that need care:
 | **Reviews** | `review` | — | `review.*` | `validate` | The most demanding. Comments are addressable parts of a document, so an edge needs a "where inside" locator. `target` is a structured mapping, not a string. Text-quote anchors need versioned reads at `created_commit`. `change/<sha>` targets and `file-quote` anchors need the source port to read blobs and diffs. |
 | **Gates** | — | `gate_override` on `phase`, `task` | `gate.check` | `validate` on `phase`, `task` | Needs three things a bare veto does not give: the operation's context (who, with what override reason), a way to add an input to someone else's operation (`--override-gate` on `phase update`), and the worktree probe. Must fail closed when absent. |
 | **Plan-review status** | — | — | — | — | The `needs-plan-review` tag stamp is already retired (`plan_review` is a tolerated dead key). What remains is plan `status` and the gate's precondition (a). Nothing to port. |
-| **Search** | — | — | `search` | — | Needs presentation roles on kinds (title, status, searchable). Extension fields are searchable only if the kind or the contribution says so. Works over a bulk `list`; no index. |
+| **Search** | — | — | `search` | — | Needs presentation roles on kinds (title, status, searchable). Extension fields are searchable only if the kind or the contribution says so. Works over a bulk `list`; no index. Landed in `rdm-ext-search`: search reads the `searchable` role (step 7). |
 | **Runs / cost** | `run` | — | `run.*`, `cost.report` | — | Reads Claude Code transcripts outside the store. Self-contained; a good first extraction. |
 | **agent-config** | — | — | — (none yet) | — | Writes into a consumer's repo, not the plan repo. Its CLI guide's command reference is rendered from the operation registry by the adapter, which knows which command runs each operation. |
 
@@ -673,6 +673,29 @@ independently revertible. The operator has committed to the whole sequence
    passes it in. The dispatch agent naming `rdm model resolve` reports
    stays in `rdm_core::model_policy`, since core cannot depend on an
    extension crate.
+   *Search has moved* (phase 3): the search engine and its filters, the
+   backlog report built on it, a hit's JSON and its rendering live in
+   `rdm-ext-search`, and `rdm search` and `rdm backlog report` call only
+   that crate, so they exist only with the `ext-search` feature. `ItemKind`
+   stays in `rdm_core::item_ref`, since core's own JSON carries it. Search
+   now picks its kinds from a kind registry: every kind whose `searchable`
+   role is set, in registration order. Roadmaps, phases, tasks and reviews
+   keep typed sources, because their filters (phase and task status, a
+   review's comment bodies, roadmaps and reviews skipping a status filter)
+   are domain rules the generic query cannot state, and so their results
+   are unchanged; any other searchable kind is read through
+   `rdm_kernel::query::list` by its title role (else its label), body and
+   tags. `--type` and `--status` keep the four kinds' vocabulary, so a
+   registered kind is left out under either. The CLI searches the built-in
+   registry and the `search.query` operation searches the registry its host
+   was built over, so a searchable kind registered there is searched with
+   no change to search. rdm-server's search endpoint depends on
+   `rdm-ext-search` until the server is split (step 8). Two things are
+   deferred: a kind an extension's manifest declares (task
+   `extension-contributed-kinds`, which will register it on that same
+   registry), and field contributions — a contributed field is not searched
+   until its contribution says so, and the generic source reads no field
+   beyond the title and status roles and `tags`.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

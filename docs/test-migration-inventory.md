@@ -295,7 +295,7 @@ Now: the `rdm-cli` nextest binary `cli_loops` (`rdm-cli/tests/cli_loops/`); the 
 | Script § | Actual behaviour exercised | Owning code | Dependencies | Dest. | CI | Retirement rationale |
 |---|---|---|---|---|---|---|
 | setup | Seeds a duplicate pair, tag cluster, stale task, consolidate target and terminal roadmap | rdm create | rdm bin, git | **phase 5 (done)** — § 8 | required (nextest) | — |
-| 1 | `rdm backlog report` shows all four signal kinds | `rdm-core/src/ops/backlog.rs` | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
+| 1 | `rdm backlog report` shows all four signal kinds | `rdm-ext-search/src/backlog.rs` | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
 | 2 | `promote --into` folds a task into a roadmap as a phase | `ops/task.rs` `consolidate_task_into_roadmap` | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
 | 3 | `task merge` folds dup-b into dup-a | `ops/task.rs` `merge_tasks` | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
 | 4 | `task update --status wont-fix --reason` | task update | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
