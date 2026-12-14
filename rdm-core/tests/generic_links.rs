@@ -1,7 +1,8 @@
 //! Link checking, backlinks and resolution over a registry holding only
 //! made-up kinds: nothing here names a kind rdm itself stores.
 
-use rdm_core::error::Error;
+use rdm_core::error::{Error, FrontmatterError};
+use rdm_core::kernel::ViewError;
 use rdm_core::kind::{
     Alias, AliasForm, Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField,
     Roles,
@@ -116,6 +117,35 @@ const MEMO: KindSpec = KindSpec {
     view_check: None,
     parts: None,
 };
+
+/// Tickets, whose typed view refuses a ticket marked `bad: true`.
+const TICKET: KindSpec = KindSpec {
+    name: "ticket",
+    id: "{ticket}",
+    layouts: &[Layout {
+        name: "active",
+        template: "projects/{project}/tickets/{ticket}.md",
+    }],
+    aliases: &[],
+    roles: NO_ROLES,
+    references: &[],
+    view_check: Some(ticket_check),
+    parts: None,
+};
+
+/// The error [`ticket_check`] refuses the ticket at `path` with.
+fn ticket_refusal(path: &str) -> Error {
+    Error::FrontmatterParse(FrontmatterError::new("a bad ticket", None).in_document(path))
+}
+
+/// The ticket view's check: it refuses a ticket marked `bad: true` with
+/// one of rdm-core's own errors, as rdm's typed views do.
+fn ticket_check(path: &RelPath, text: &str) -> Result<(), ViewError> {
+    if text.contains("\nbad: true\n") {
+        return Err(ViewError::new(ticket_refusal(path.as_str())));
+    }
+    Ok(())
+}
 
 fn registry() -> KindRegistry {
     let mut registry = KindRegistry::new();
@@ -403,5 +433,56 @@ fn check_document_of_a_missing_document_without_a_hook_is_document_not_found() {
             matches!(&err, Error::DocumentNotFound(label) if *label == doc.label()),
             "{doc}: {err:?}"
         );
+    }
+}
+
+#[test]
+fn a_document_its_view_refuses_fails_link_check_and_backlinks() {
+    let mut kinds = registry();
+    kinds.register(TICKET).unwrap();
+    let mut files = vec![
+        ("shelves/top/shelf.md", "---\nt: 1\n---\n"),
+        ("shelves/top/bolt.md", "---\nn: 3\n---\n"),
+        (
+            "tickets/fine.md",
+            "---\nbad: false\n---\nOn [it](rdm:widget/top/bolt) at [c](rdm:src@abc1234).\n",
+        ),
+    ];
+    let widget = BacklinkTarget::Item(DocRef::new("widget", "top/bolt"));
+    let commit = BacklinkTarget::Commit {
+        rev: "abc1234".to_string(),
+    };
+
+    // A ticket the view accepts is walked like any other document.
+    let store = store_with(&files);
+    check_project(&kinds, &store, "p").unwrap();
+    for target in [&widget, &commit] {
+        let entries = backlinks(&kinds, &store, "p", target).unwrap();
+        let labels: Vec<String> = entries.iter().map(|e| e.document.label()).collect();
+        assert_eq!(labels, ["ticket/fine"], "{target:?}");
+    }
+
+    // One the view refuses fails each of them with the view's own error.
+    files.push((
+        "tickets/worn.md",
+        "---\nbad: true\n---\nOn [it](rdm:widget/top/bolt).\n",
+    ));
+    let store = store_with(&files);
+    let expected = ticket_refusal("projects/p/tickets/worn.md").to_string();
+    let refusals = [
+        ("check_project", check_project(&kinds, &store, "p").err()),
+        (
+            "item backlinks",
+            backlinks(&kinds, &store, "p", &widget).err(),
+        ),
+        (
+            "commit backlinks",
+            backlinks(&kinds, &store, "p", &commit).err(),
+        ),
+    ];
+    for (read, err) in refusals {
+        let err = err.unwrap_or_else(|| panic!("{read} read past the refused ticket"));
+        assert!(matches!(err, Error::FrontmatterParse(_)), "{read}: {err:?}");
+        assert_eq!(err.to_string(), expected, "{read}");
     }
 }

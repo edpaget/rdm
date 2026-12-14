@@ -7,7 +7,9 @@
 //! its SHAs, and so the output, depend on neither the clock nor the machine.
 //! Each golden records the command, the exit status, stdout and stderr, with
 //! the temporary paths replaced by `<root>` and `<source>`. Every case runs
-//! from a directory outside any checkout unless it says otherwise. The
+//! from a directory outside any checkout unless it says otherwise. A case
+//! may add one plan file for its own run (a document its kind's typed view
+//! refuses), removed again after it. The
 //! goldens are written only by the ignored [`bless_link_render_goldens`]
 //! case, which runs the binary.
 
@@ -278,6 +280,28 @@ stop_reason: done
     ),
 ];
 
+/// A task whose frontmatter does not parse.
+const MALFORMED_TASK: (&str, &str) = (
+    "tasks/unparseable.md",
+    "---\ntitle: [unclosed\n---\n\nUnparseable.\n",
+);
+
+/// A run record whose status the run model refuses; its body links a task.
+const MALFORMED_RUN: (&str, &str) = (
+    "runs/2026-01-13-0900-dddd.md",
+    "---
+id: 2026-01-13-0900-dddd
+project: test
+driver: dispatch-phase
+task: stamped
+status: sideways
+started: 2026-01-13T09:00:00Z
+---
+
+For [stamped](rdm:task/stamped).
+",
+);
+
 /// Where a case runs.
 #[derive(Clone, Copy)]
 enum Cwd {
@@ -296,6 +320,9 @@ struct Case {
     args: Vec<String>,
     /// Where the case runs.
     cwd: Cwd,
+    /// A plan file, relative to `projects/test/`, written for this case's
+    /// run only.
+    extra: Option<(&'static str, &'static str)>,
 }
 
 fn case(name: impl Into<String>, args: &[&str]) -> Case {
@@ -303,6 +330,7 @@ fn case(name: impl Into<String>, args: &[&str]) -> Case {
         name: name.into(),
         args: args.iter().map(ToString::to_string).collect(),
         cwd: Cwd::Outside,
+        extra: None,
     }
 }
 
@@ -341,6 +369,35 @@ fn cases() -> Vec<Case> {
         ("check-on-missing-roadmap-phase", "phase/missing/3"),
     ] {
         cases.extend(both(name, &["link", "check", "--on", on]));
+    }
+    // A document its kind's typed view refuses fails the walk: a task, as
+    // always, and a run record, now that runs are walked too.
+    for (name, args, extra) in [
+        (
+            "check-project-malformed-task",
+            &["link", "check"][..],
+            MALFORMED_TASK,
+        ),
+        (
+            "backlinks-malformed-task",
+            &["backlinks", "task/stamped"][..],
+            MALFORMED_TASK,
+        ),
+        (
+            "check-project-malformed-run",
+            &["link", "check"][..],
+            MALFORMED_RUN,
+        ),
+        (
+            "backlinks-malformed-run",
+            &["backlinks", "task/stamped"][..],
+            MALFORMED_RUN,
+        ),
+    ] {
+        for mut c in both(name, args) {
+            c.extra = Some(extra);
+            cases.push(c);
+        }
     }
     // `link list`.
     cases.extend(both("list-task", &["link", "list", "--on", "task/pinned"]));
@@ -504,12 +561,20 @@ fn capture() -> Vec<(String, String)> {
             Cwd::Outside => outside.path(),
             Cwd::Source => source.path(),
         };
+        let extra = case.extra.map(|(path, text)| {
+            let path = project.join(path);
+            fs::write(&path, text).expect("write the case's plan file");
+            path
+        });
         let out = rdm(root.path(), config.path(), state.path())
             .args(&args)
             .args(["--project", "test"])
             .current_dir(cwd)
             .output()
             .expect("run rdm");
+        if let Some(path) = extra {
+            fs::remove_file(path).expect("remove the case's plan file");
+        }
         let status = out
             .status
             .code()
