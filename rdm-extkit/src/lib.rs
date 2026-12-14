@@ -244,10 +244,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::PlanImplementsInvalidKind(_)
         | E::PlanSupersedesInvalidKind(_)
         | E::PlanSupersedesSelf(_)
-        | E::ReviewImplementsInvalidKind(_)
-        | E::ReviewImplementsNotApplicable(_)
-        | E::ReviewImplementsNoApprovedPlan(_)
-        | E::ReviewImplementsAmbiguous { .. }
         | E::ReviewSourceItemMismatch { .. }
         | E::ReviewSourceBranchChanged { .. }
         | E::ReviewSourceDetached { .. }

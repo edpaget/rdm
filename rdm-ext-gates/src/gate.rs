@@ -73,9 +73,10 @@
 
 use std::collections::HashSet;
 
+use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{GateOverride, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{GateOverride, PlanStatus, Review, ReviewState, ReviewTarget, Verdict};
 use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::Store;
 use rdm_core::worktree::WorktreeObservation;
@@ -226,6 +227,47 @@ fn follow_up_chain_failure(
         follower_id = link_id;
         follower = link;
     }
+}
+
+/// Lists the `change/<sha>` reviews that **approve** the change implementing
+/// `plan/<slug>`, in review-id order.
+///
+/// `rdm_core::io::change_reviews_for_plan` narrowed to reviews carrying
+/// [`Verdict::Approve`] whose state is `submitted` or `addressed`.
+///
+/// The state filter is an **allowlist**, not a `!= draft` denylist, for two
+/// reasons. A `dismissed` review is closed *without having been acted on*,
+/// which retracts its approval as gate evidence — an approval someone
+/// deliberately threw away must not keep satisfying the gate — while
+/// `addressed` means the approval stood and its comments were worked, so it
+/// still counts. And an allowlist fails closed: a future [`ReviewState`]
+/// variant is excluded until someone decides it should count, rather than
+/// silently counting.
+///
+/// This is the record precondition (b) of the `reviewed` transition gate
+/// ([`check_reviewed_gate`]). A *plan's* own status is derived
+/// independently, at submit time, from the verdict of the review targeting
+/// it (`rdm_ext_reviews::ops::set_plan_status`), so tightening this filter
+/// does not move any plan status.
+///
+/// # Errors
+///
+/// Same as `rdm_core::io::change_reviews_for_plan`.
+fn approving_change_reviews_for_plan(
+    store: &impl Store,
+    project: &str,
+    slug: &str,
+) -> std::result::Result<Vec<(String, Document<Review>)>, CoreError> {
+    Ok(rdm_core::io::change_reviews_for_plan(store, project, slug)?
+        .into_iter()
+        .filter(|(_, doc)| {
+            doc.frontmatter.verdict == Some(Verdict::Approve)
+                && matches!(
+                    doc.frontmatter.state,
+                    ReviewState::Submitted | ReviewState::Addressed
+                )
+        })
+        .collect())
 }
 
 /// An approving candidate rejected only by the HEAD match.
@@ -457,9 +499,8 @@ pub enum GateDecision {
 ///   with the rest of (b);
 /// - anything `rdm_core::io::load_review` returns for a chain link other than
 ///   "not found" (a link that cannot be read fails closed);
-/// - anything `rdm_core::ops::plan::approved_plans_for` or
-///   `rdm_core::ops::plan::approving_change_reviews_for_plan` returns, as
-///   [`Error::Core`].
+/// - anything `rdm_core::io::plans_implementing` or
+///   `rdm_core::io::change_reviews_for_plan` returns, as [`Error::Core`].
 pub fn check_reviewed_gate(
     store: &impl Store,
     project: &str,
@@ -496,7 +537,10 @@ pub fn check_reviewed_gate(
         None
     } else {
         // (a) an approved plan implements the item.
-        let approved = rdm_core::ops::plan::approved_plans_for(store, project, item)?;
+        let approved: Vec<_> = rdm_core::io::plans_implementing(store, project, item)?
+            .into_iter()
+            .filter(|(_, doc)| doc.frontmatter.status == PlanStatus::Approved)
+            .collect();
         if approved.is_empty() {
             return Err(Error::GateNoApprovedPlan(item.label()));
         }
@@ -527,8 +571,7 @@ pub fn check_reviewed_gate(
         // full approve at HEAD still satisfies (b) beside a broken follow-up.
         let mut chain_failure: Option<(String, String, FollowUpChainProblem)> = None;
         for (slug, _) in &approved {
-            let reviews =
-                rdm_core::ops::plan::approving_change_reviews_for_plan(store, project, slug)?;
+            let reviews = approving_change_reviews_for_plan(store, project, slug)?;
             for (review_id, doc) in reviews {
                 let review = &doc.frontmatter;
                 let at_head = match &observed {

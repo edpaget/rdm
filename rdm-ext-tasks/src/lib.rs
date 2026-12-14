@@ -547,7 +547,7 @@ impl Extension for TasksExtension {
                 }
                 // Under `at` only the body is historical; the plans always
                 // reflect the current state, as the command's do.
-                let plans = rdm_core::ops::plan::plans_implementing(
+                let plans = rdm_core::io::plans_implementing(
                     &store,
                     &project,
                     &ItemRef::Task { slug: slug.clone() },

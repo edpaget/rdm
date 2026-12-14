@@ -105,9 +105,8 @@ pub fn run(
             // Reviews *on* the plan document and `change/` reviews of the
             // code written against it are kept as two distinct lists — see
             // `PlanJson::change_reviews`.
-            let change_reviews =
-                rdm_core::ops::plan::change_reviews_for_plan(store, &project, &slug)
-                    .context("failed to list change reviews implementing the plan")?;
+            let change_reviews = rdm_core::io::change_reviews_for_plan(store, &project, &slug)
+                .context("failed to list change reviews implementing the plan")?;
             match format {
                 OutputFormat::Human => print!(
                     "{}",

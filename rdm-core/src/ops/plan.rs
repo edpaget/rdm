@@ -2,7 +2,6 @@
 
 use chrono::Local;
 
-use crate::builtin_kinds::{ACTIVE, PLAN, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::item_ref::ItemRef;
@@ -53,27 +52,9 @@ pub struct PlanFilter {
     pub status: Option<PlanStatus>,
 }
 
-/// Normalizes an [`ItemRef`] for comparison, resolving a numeric phase
-/// identifier (`phase/auth/2`) to the roadmap's canonical stem.
-///
-/// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
-/// `phase/auth/2` and `phase/auth/phase-2-ship` are one target here too. An
-/// unresolvable roadmap or phase number folds to the input unchanged — it
-/// simply will not equal a canonical stem.
+/// Folds `item_ref` as [`crate::ops::phase::canonical_item_ref`] does.
 fn normalize(store: &impl Store, project: &str, item_ref: &ItemRef) -> Result<ItemRef> {
-    match item_ref {
-        ItemRef::Phase { roadmap, stem } => {
-            match crate::ops::phase::resolve_phase_stem(store, project, roadmap, stem) {
-                Ok(resolved) => Ok(ItemRef::Phase {
-                    roadmap: roadmap.clone(),
-                    stem: resolved,
-                }),
-                Err(Error::RoadmapNotFound(_) | Error::PhaseNotFound(_)) => Ok(item_ref.clone()),
-                Err(e) => Err(e),
-            }
-        }
-        other => Ok(other.clone()),
-    }
+    crate::ops::phase::canonical_item_ref(store, project, item_ref)
 }
 
 /// Creates a new implementation plan within a project.
@@ -91,7 +72,8 @@ fn normalize(store: &impl Store, project: &str, item_ref: &ItemRef) -> Result<It
 /// the pair.
 ///
 /// The new plan is always created [`PlanStatus::Draft`]: a plan's status is
-/// derived from reviews (see [`set_plan_status`]), never chosen at creation.
+/// derived from reviews (`rdm_ext_reviews::ops::set_plan_status`), never
+/// chosen at creation.
 ///
 /// # Errors
 ///
@@ -154,7 +136,7 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
             }
             // Predecessor first: every validation above has passed, so this
             // write can no longer be followed by a rejection.
-            set_plan_status(store, project, &predecessor, PlanStatus::Superseded)?;
+            mark_superseded(store, project, &predecessor)?;
             Some(ItemRef::Plan { slug: predecessor })
         }
         Some(other) => return Err(Error::PlanSupersedesInvalidKind(other.label())),
@@ -179,37 +161,34 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
     Ok(doc)
 }
 
-/// Lists all implementation plans for a project, sorted by slug.
-///
-/// Returns `(slug, Document<Plan>)` tuples. Returns an empty vec when the
-/// project has no `plans/` directory yet, mirroring
-/// [`list_tasks`](crate::ops::task::list_tasks) — a project that has never
-/// had a plan is not an error.
+/// Flips plan `slug` to [`PlanStatus::Superseded`], bumping its `updated`
+/// date. Superseded is terminal, so the flip is the same whatever status
+/// the plan had.
 ///
 /// # Errors
 ///
-/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
-/// [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a plan file
-/// has invalid frontmatter.
+/// As [`crate::io::load_plan`] and [`crate::io::write_plan`].
+fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
+    let mut doc = crate::io::load_plan(store, project, slug)?;
+    doc.frontmatter.status = PlanStatus::Superseded;
+    doc.frontmatter.updated = Local::now().date_naive();
+    crate::io::write_plan(store, project, slug, &doc)
+}
+
+/// Lists all implementation plans for a project, sorted by slug, as
+/// [`crate::io::list_plans`] does.
+///
+/// # Errors
+///
+/// As [`crate::io::list_plans`].
 pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Plan>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut plans: Vec<(String, Document<Plan>)> = Vec::new();
-    for found in builtin().enumerate(store, PLAN, Some(ACTIVE), &[("project", project)])? {
-        let slug = found.at.id().to_string();
-        let doc = crate::io::load_plan(store, project, &slug)?;
-        plans.push((slug, doc));
-    }
-    plans.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(plans)
+    crate::io::list_plans(store, project)
 }
 
 /// Returns whether `plan` satisfies every populated criterion in `filter`.
 ///
 /// `filter.implements` is compared against the plan's own `implements` with
-/// both sides normalized (see [`plans_implementing`]), so the numeric and
+/// both sides normalized (see [`crate::io::plans_implementing`]), so the numeric and
 /// canonical phase forms match each other.
 ///
 /// # Errors
@@ -261,119 +240,10 @@ pub fn filter_plans(
     Ok(kept)
 }
 
-/// Lists the plans implementing `target`, slug-sorted.
-///
-/// Both the caller's `target` and each plan's stored `implements` are
-/// normalized first, so `phase/auth/2` and `phase/auth/phase-2-ship` name the
-/// same item here exactly as they do for `rdm backlinks`.
-///
-/// Returns an empty vec (never an `Io` error) when the project has no
-/// `plans/` directory yet.
-///
-/// # Errors
-///
-/// Same as [`list_plans`], plus any genuine store failure while normalizing
-/// a numeric phase stem.
-pub fn plans_implementing(
-    store: &impl Store,
-    project: &str,
-    target: &ItemRef,
-) -> Result<Vec<(String, Document<Plan>)>> {
-    filter_plans(
-        store,
-        project,
-        list_plans(store, project)?,
-        &PlanFilter {
-            implements: Some(target.clone().into()),
-            status: None,
-        },
-    )
-}
-
-/// Lists the **approved** plans implementing `target`, slug-sorted.
-///
-/// [`plans_implementing`] narrowed to [`PlanStatus::Approved`] — the set
-/// `rdm review start --on change/… ` infers `--implements` from. Inference
-/// is deliberately restricted to approved plans (exactly one candidate is
-/// unambiguous); an *explicit* `--implements` is accepted whatever the
-/// named plan's status, because the operator asked for it.
-///
-/// # Errors
-///
-/// Same as [`plans_implementing`].
-pub fn approved_plans_for(
-    store: &impl Store,
-    project: &str,
-    target: &ItemRef,
-) -> Result<Vec<(String, Document<Plan>)>> {
-    Ok(plans_implementing(store, project, target)?
-        .into_iter()
-        .filter(|(_, doc)| doc.frontmatter.status == PlanStatus::Approved)
-        .collect())
-}
-
-/// Infers the single `approved` plan `target` implements, as the
-/// `plan/<slug>` reference a `change/` review records in `implements`.
-///
-/// This is the domain rule behind an omitted `--implements`: exactly one
-/// approved plan is unambiguous and is used; zero and many are both
-/// actionable, *matchable* errors rather than a guess, matching the
-/// treatment [`Error::ReviewImplementsInvalidKind`] and
-/// [`Error::ReviewImplementsNotApplicable`] already give the explicit
-/// failure modes.
-///
-/// # Errors
-///
-/// Returns [`Error::ReviewImplementsNoApprovedPlan`] when `target` has no
-/// approved plan, [`Error::ReviewImplementsAmbiguous`] (listing every
-/// candidate) when it has more than one, or anything
-/// [`approved_plans_for`] returns.
-pub fn infer_implemented_plan(
-    store: &impl Store,
-    project: &str,
-    target: &ItemRef,
-) -> Result<ItemRef> {
-    let approved = approved_plans_for(store, project, target)?;
-    match approved.as_slice() {
-        [(slug, _)] => Ok(ItemRef::Plan { slug: slug.clone() }),
-        [] => Err(Error::ReviewImplementsNoApprovedPlan(target.label())),
-        many => Err(Error::ReviewImplementsAmbiguous {
-            item: target.label(),
-            candidates: many
-                .iter()
-                .map(|(slug, _)| format!("rdm:plan/{slug}"))
-                .collect(),
-        }),
-    }
-}
-
-/// Parses an explicit `--implements` reference into the `plan/<slug>` it
-/// must name.
-///
-/// Accepts both the canonical `rdm:plan/<slug>` URI and the bare
-/// `plan/<slug>` reference — the `rdm:` prefix is stripped before parsing —
-/// and rejects every other kind, so `--implements phase/x/y` fails with the
-/// same matchable error as `--implements nonsense`.
-///
-/// # Errors
-///
-/// Returns [`Error::ReviewImplementsInvalidKind`] when `raw` does not parse
-/// as a reference at all, or parses as any kind other than a plan.
-pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
-    let stripped = raw.strip_prefix("rdm:").unwrap_or(raw);
-    let parsed: ReviewTarget = stripped
-        .parse()
-        .map_err(|_| Error::ReviewImplementsInvalidKind(raw.to_string()))?;
-    match parsed {
-        ReviewTarget::Item(plan @ ItemRef::Plan { .. }) => Ok(plan),
-        other => Err(Error::ReviewImplementsInvalidKind(other.label())),
-    }
-}
-
 /// The reviews targeting plan `slug` itself (`plan/<slug>`), in id order.
 ///
 /// These are the reviews *on* the plan document — what `plan show` lists
-/// under `reviews` — as opposed to [`change_reviews_for_plan`], the
+/// under `reviews` — as opposed to [`crate::io::change_reviews_for_plan`], the
 /// `change/` reviews of the code written against it.
 ///
 /// # Errors
@@ -401,7 +271,7 @@ pub fn reviews_on_plan(
 /// # Errors
 ///
 /// As [`crate::io::load_plan`] / [`crate::io::load_plan_at`],
-/// [`reviews_on_plan`] and [`change_reviews_for_plan`].
+/// [`reviews_on_plan`] and [`crate::io::change_reviews_for_plan`].
 pub fn plan_view(
     store: &impl crate::store::VersionedStore,
     project: &str,
@@ -417,7 +287,7 @@ pub fn plan_view(
         doc.body = String::new();
     }
     let reviews = reviews_on_plan(store, project, slug)?;
-    let change_reviews = change_reviews_for_plan(store, project, slug)?;
+    let change_reviews = crate::io::change_reviews_for_plan(store, project, slug)?;
     Ok(crate::json::plan_detail_to_json(
         slug,
         &doc,
@@ -427,91 +297,11 @@ pub fn plan_view(
     ))
 }
 
-/// Lists the `change/<sha>` reviews whose `implements` names `plan/<slug>`,
-/// in review-id order.
-///
-/// This is the plan-side view of the link a change review records: `rdm
-/// plan show` surfaces it as `change_reviews`, kept distinct from the
-/// reviews *on* the plan document itself. Kept public and documented
-/// because a later verification gate needs to query it without re-deriving
-/// the rule.
-///
-/// # Errors
-///
-/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
-/// [`Error::Io`] if the reviews directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a review
-/// file has invalid frontmatter.
-pub fn change_reviews_for_plan(
-    store: &impl Store,
-    project: &str,
-    slug: &str,
-) -> Result<Vec<(String, Document<crate::model::Review>)>> {
-    let wanted = ItemRef::Plan {
-        slug: slug.to_string(),
-    };
-    let mut out: Vec<(String, Document<crate::model::Review>)> =
-        crate::io::list_reviews(store, project)?
-            .into_iter()
-            .filter(|(_, doc)| {
-                matches!(doc.frontmatter.target, ReviewTarget::Change { .. })
-                    && doc
-                        .frontmatter
-                        .implements
-                        .as_ref()
-                        .is_some_and(|r| r == &wanted)
-            })
-            .collect();
-    out.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(out)
-}
-
-/// Lists the `change/<sha>` reviews that **approve** the change implementing
-/// `plan/<slug>`, in review-id order.
-///
-/// [`change_reviews_for_plan`] narrowed to reviews carrying
-/// [`Verdict::Approve`](crate::model::Verdict::Approve) whose state is
-/// `submitted` or `addressed`.
-///
-/// The state filter is an **allowlist**, not a `!= draft` denylist, for two
-/// reasons. A `dismissed` review is closed *without having been acted on*,
-/// which retracts its approval as gate evidence — an approval someone
-/// deliberately threw away must not keep satisfying the gate — while
-/// `addressed` means the approval stood and its comments were worked, so it
-/// still counts. And an allowlist fails closed: a future
-/// [`ReviewState`](crate::model::ReviewState) variant is excluded until
-/// someone decides it should count, rather than silently counting.
-///
-/// This is the record precondition (b) of the `reviewed` transition gate —
-/// see `rdm_ext_gates::check_reviewed_gate` — and its only caller. A
-/// *plan's* own status is derived independently, at submit time, from the
-/// verdict of the review targeting it ([`set_plan_status`]), so tightening
-/// this filter does not move any plan status.
-///
-/// # Errors
-///
-/// Same as [`change_reviews_for_plan`].
-pub fn approving_change_reviews_for_plan(
-    store: &impl Store,
-    project: &str,
-    slug: &str,
-) -> Result<Vec<(String, Document<crate::model::Review>)>> {
-    Ok(change_reviews_for_plan(store, project, slug)?
-        .into_iter()
-        .filter(|(_, doc)| {
-            doc.frontmatter.verdict == Some(crate::model::Verdict::Approve)
-                && matches!(
-                    doc.frontmatter.state,
-                    crate::model::ReviewState::Submitted | crate::model::ReviewState::Addressed
-                )
-        })
-        .collect())
-}
-
 /// Updates a plan's title and/or body, bumping its `updated` date.
 ///
 /// There is deliberately no status parameter: a plan's status is derived
-/// from reviews (see [`set_plan_status`]), never set with a flag.
+/// from reviews (`rdm_ext_reviews::ops::set_plan_status`), never set with a
+/// flag.
 ///
 /// # Errors
 ///
@@ -532,42 +322,6 @@ pub fn update_plan(
     let mut doc = crate::io::load_plan(store, project, slug)?;
     title.apply(&mut doc.frontmatter.title)?;
     body.apply(&mut doc.body)?;
-    doc.frontmatter.updated = Local::now().date_naive();
-    crate::io::write_plan(store, project, slug, &doc)?;
-    Ok(doc)
-}
-
-/// Sets a plan's status, bumping its `updated` date.
-///
-/// This is the one write path for a plan's status, and it enforces two rules
-/// the review-derived flips in `rdm_ext_reviews::ops::submit_review` depend
-/// on:
-///
-/// - **`superseded` is terminal.** A plan already
-///   [`PlanStatus::Superseded`] is never downgraded — a later `approve` on a
-///   stale plan leaves it superseded. The only exception is re-setting
-///   `Superseded` itself, which is a no-op.
-/// - **Idempotent.** Setting the status a plan already has rewrites the file
-///   (refreshing `updated`) rather than erroring.
-///
-/// # Errors
-///
-/// Returns [`Error::PlanNotFound`] if the plan doesn't exist,
-/// [`Error::Io`] if reading or writing fails, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the existing
-/// plan file has invalid frontmatter.
-pub fn set_plan_status(
-    store: &mut impl Store,
-    project: &str,
-    slug: &str,
-    status: PlanStatus,
-) -> Result<Document<Plan>> {
-    let mut doc = crate::io::load_plan(store, project, slug)?;
-    if doc.frontmatter.status == PlanStatus::Superseded && status != PlanStatus::Superseded {
-        // Terminal: reviewing a stale plan must never resurrect it.
-        return Ok(doc);
-    }
-    doc.frontmatter.status = status;
     doc.frontmatter.updated = Local::now().date_naive();
     crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
@@ -709,102 +463,6 @@ mod tests {
                 body: Some("## Approach\n\nDetails.\n"),
             },
         )
-    }
-
-    // -- --implements resolution (the rule behind an omitted flag) --
-
-    #[test]
-    fn infer_implemented_plan_picks_the_single_approved_plan() {
-        let mut store = setup_store();
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        create(&mut store, "plan-b", task_ref()).unwrap();
-        // Only one of the two is approved, so there is no ambiguity.
-        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
-        assert_eq!(
-            infer_implemented_plan(&store, "test", &task_ref()).unwrap(),
-            ItemRef::Plan {
-                slug: "plan-b".to_string()
-            }
-        );
-    }
-
-    #[test]
-    fn infer_implemented_plan_errors_when_nothing_is_approved() {
-        let mut store = setup_store();
-        // A draft plan does not count.
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
-        assert!(matches!(err, Error::ReviewImplementsNoApprovedPlan(_)));
-        let text = err.to_string();
-        assert!(
-            text.contains("no approved plan") && text.contains("--implements"),
-            "zero approved plans must name --implements: {text}"
-        );
-    }
-
-    #[test]
-    fn infer_implemented_plan_lists_every_candidate_when_ambiguous() {
-        let mut store = setup_store();
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        create(&mut store, "plan-b", task_ref()).unwrap();
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
-        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
-        let Error::ReviewImplementsAmbiguous { ref candidates, .. } = err else {
-            panic!("expected an ambiguous inference, got {err:?}");
-        };
-        assert_eq!(candidates, &["rdm:plan/plan-a", "rdm:plan/plan-b"]);
-        let text = err.to_string();
-        assert!(
-            text.contains("rdm:plan/plan-a") && text.contains("rdm:plan/plan-b"),
-            "an ambiguous inference must list every candidate: {text}"
-        );
-    }
-
-    #[test]
-    fn infer_implemented_plan_ignores_plans_for_another_item() {
-        let mut store = setup_store();
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        let phase = ItemRef::Phase {
-            roadmap: "auth".to_string(),
-            stem: "phase-2-ship".to_string(),
-        };
-        assert!(matches!(
-            infer_implemented_plan(&store, "test", &phase),
-            Err(Error::ReviewImplementsNoApprovedPlan(_))
-        ));
-    }
-
-    #[test]
-    fn parse_implements_reference_accepts_both_spellings_of_a_plan() {
-        for raw in ["rdm:plan/impl-login", "plan/impl-login"] {
-            assert_eq!(
-                parse_implements_reference(raw).unwrap(),
-                ItemRef::Plan {
-                    slug: "impl-login".to_string()
-                },
-                "{raw} must parse"
-            );
-        }
-    }
-
-    #[test]
-    fn parse_implements_reference_rejects_every_other_kind() {
-        for raw in [
-            "task/fix-login",
-            "rdm:phase/auth/phase-2-ship",
-            "roadmap/auth",
-            "not a reference",
-        ] {
-            assert!(
-                matches!(
-                    parse_implements_reference(raw),
-                    Err(Error::ReviewImplementsInvalidKind(_))
-                ),
-                "{raw} must be refused as an --implements reference"
-            );
-        }
     }
 
     // -- AC1: create-time validation --
@@ -1006,112 +664,16 @@ mod tests {
         assert!(!rendered.contains("--implements"), "{rendered}");
     }
 
-    #[test]
-    fn set_plan_status_never_downgrades_superseded() {
-        let mut store = setup_store();
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Superseded).unwrap();
-        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        assert_eq!(doc.frontmatter.status, PlanStatus::Superseded);
-        // ...and the refusal is persisted, not merely returned.
-        let loaded = crate::io::load_plan(&store, "test", "plan-a").unwrap();
-        assert_eq!(loaded.frontmatter.status, PlanStatus::Superseded);
-    }
-
-    #[test]
-    fn set_plan_status_is_idempotent() {
-        let mut store = setup_store();
-        create(&mut store, "plan-a", task_ref()).unwrap();
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        assert_eq!(doc.frontmatter.status, PlanStatus::Approved);
-    }
-
-    // -- AC3: listing and implements lookup --
-
-    #[test]
-    fn list_plans_missing_dir_is_empty() {
-        let store = setup_store();
-        assert!(list_plans(&store, "test").unwrap().is_empty());
-    }
-
-    #[test]
-    fn list_plans_is_slug_sorted() {
-        let mut store = setup_store();
-        for slug in ["zz-last", "aa-first", "mm-middle"] {
-            create(&mut store, slug, task_ref()).unwrap();
-        }
-        let slugs: Vec<String> = list_plans(&store, "test")
-            .unwrap()
-            .into_iter()
-            .map(|(s, _)| s)
-            .collect();
-        assert_eq!(slugs, ["aa-first", "mm-middle", "zz-last"]);
-    }
-
-    #[test]
-    fn plans_implementing_matches_across_numeric_and_canonical_stems() {
-        let mut store = setup_store();
-        // Stored via the numeric form (normalized at create time)...
-        create(
-            &mut store,
-            "impl-numeric",
-            ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "2".to_string(),
-            },
-        )
-        .unwrap();
-        // ...and via the canonical form.
-        create(
-            &mut store,
-            "impl-canonical",
-            ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-2-ship".to_string(),
-            },
-        )
-        .unwrap();
-        // A plan on an unrelated item must not match.
-        create(&mut store, "impl-login", task_ref()).unwrap();
-
-        for query in ["2", "phase-2-ship"] {
-            let found = plans_implementing(
-                &store,
-                "test",
-                &ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: query.to_string(),
-                },
-            )
-            .unwrap();
-            let slugs: Vec<String> = found.into_iter().map(|(s, _)| s).collect();
-            assert_eq!(slugs, ["impl-canonical", "impl-numeric"], "query {query}");
-        }
-    }
-
-    #[test]
-    fn plans_implementing_is_empty_for_an_unimplemented_item() {
-        let mut store = setup_store();
-        create(&mut store, "impl-login", task_ref()).unwrap();
-        let found = plans_implementing(
-            &store,
-            "test",
-            &ItemRef::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-2-ship".to_string(),
-            },
-        )
-        .unwrap();
-        assert!(found.is_empty());
-    }
+    // -- AC3: listing --
 
     #[test]
     fn filter_plans_narrows_by_status() {
         let mut store = setup_store();
         create(&mut store, "plan-a", task_ref()).unwrap();
         create(&mut store, "plan-b", task_ref()).unwrap();
-        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
+        let mut b = crate::io::load_plan(&store, "test", "plan-b").unwrap();
+        b.frontmatter.status = PlanStatus::Approved;
+        crate::io::write_plan(&mut store, "test", "plan-b", &b).unwrap();
         let kept = filter_plans(
             &store,
             "test",
@@ -1200,34 +762,5 @@ mod tests {
             delete_plan(&mut store, "test", "plan-a"),
             Err(Error::PlanNotFound(_))
         ));
-    }
-
-    #[test]
-    fn set_plan_status_keeps_unknown_frontmatter() {
-        use crate::document::unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
-
-        let mut store = setup_store();
-        create_plan(
-            &mut store,
-            CreatePlan {
-                project: "test",
-                slug: "impl",
-                title: "Impl",
-                implements: crate::model::ReviewTarget::Item(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: None,
-                body: Some("The approach.\n"),
-            },
-        )
-        .unwrap();
-        let path = crate::paths::plan_path("test", "impl");
-        add_unknown_keys(&mut store, &path);
-
-        set_plan_status(&mut store, "test", "impl", PlanStatus::Approved).unwrap();
-
-        let frontmatter = stored_frontmatter(&store, &path);
-        assert!(frontmatter.contains("status: approved\n"), "{frontmatter}");
-        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 }

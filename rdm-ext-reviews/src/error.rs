@@ -22,6 +22,23 @@ pub enum Error {
     Core(rdm_core::error::Error),
     /// A review's `--implements` named a plan that does not exist.
     ReviewImplementsMissing(String),
+    /// A review's `--implements` named a reference kind other than
+    /// `plan/<slug>`.
+    ReviewImplementsInvalidKind(String),
+    /// A review's `--implements` was given on a target kind that cannot
+    /// implement a plan (everything but `change/<sha>`).
+    ReviewImplementsNotApplicable(String),
+    /// A review's `--implements` was left to inference, but the item it
+    /// would have been inferred from has no `approved` plan.
+    ReviewImplementsNoApprovedPlan(String),
+    /// A review's `--implements` was left to inference, but the item it
+    /// would have been inferred from has more than one `approved` plan.
+    ReviewImplementsAmbiguous {
+        /// Label of the item the inference ran against.
+        item: String,
+        /// Every approved plan, as a `rdm:plan/<slug>` reference.
+        candidates: Vec<String>,
+    },
     /// A review's `--implements` was left to inference, but the invoking
     /// checkout is not a worktree for a phase or task.
     ReviewImplementsNoWorktree,
@@ -325,6 +342,32 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "plan '{slug}' not found — pass --implements rdm:plan/<slug> naming an existing plan (see `rdm plan list`)"
+                )
+            }
+            Error::ReviewImplementsInvalidKind(label) => {
+                write!(
+                    f,
+                    "'{label}' is not an implementation plan — pass --implements rdm:plan/<slug>"
+                )
+            }
+            Error::ReviewImplementsNotApplicable(label) => {
+                write!(
+                    f,
+                    "--implements records which plan a reviewed *change* implements, so it does not apply to a review of '{label}' — start the review with --on change/<sha> to use it"
+                )
+            }
+            Error::ReviewImplementsNoApprovedPlan(item) => {
+                write!(
+                    f,
+                    "no approved plan for {item} — pass --implements rdm:plan/<slug>, or approve one (`rdm plan list --implements {item}`)"
+                )
+            }
+            Error::ReviewImplementsAmbiguous { item, candidates } => {
+                write!(
+                    f,
+                    "{item} has {} approved plans, so the implemented plan is ambiguous — pass --implements with one of: {}",
+                    candidates.len(),
+                    candidates.join(", ")
                 )
             }
             Error::ReviewImplementsNoWorktree => write!(
@@ -719,7 +762,11 @@ impl Error {
             | Error::ReviewClosed { .. }
             | Error::ReviewInvalidTransition { .. }
             | Error::ReviewOpenComments { .. } => ErrorClass::Conflict,
-            Error::ReviewImplementsNoWorktree
+            Error::ReviewImplementsInvalidKind(..)
+            | Error::ReviewImplementsNotApplicable(..)
+            | Error::ReviewImplementsNoApprovedPlan(..)
+            | Error::ReviewImplementsAmbiguous { .. }
+            | Error::ReviewImplementsNoWorktree
             | Error::ReviewImplementsUnreadableWorktree(..)
             | Error::ReviewImplementsWholeRoadmap(..)
             | Error::ReviewBaseNotApplicable
@@ -816,6 +863,25 @@ mod tests {
             (
                 Error::ReviewImplementsMissing("x".to_string()),
                 ErrorClass::NotFound,
+            ),
+            (
+                Error::ReviewImplementsInvalidKind("x".to_string()),
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::ReviewImplementsNotApplicable("x".to_string()),
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::ReviewImplementsNoApprovedPlan("x".to_string()),
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::ReviewImplementsAmbiguous {
+                    item: "x".to_string(),
+                    candidates: vec!["rdm:plan/a".to_string()],
+                },
+                ErrorClass::InvalidInput,
             ),
             (Error::ReviewImplementsNoWorktree, ErrorClass::InvalidInput),
             (

@@ -117,10 +117,6 @@ impl From<&Error> for ProblemDetail {
             Error::PlanImplementsInvalidKind(_)
             | Error::PlanSupersedesInvalidKind(_)
             | Error::PlanSupersedesSelf(_)
-            | Error::ReviewImplementsInvalidKind(_)
-            | Error::ReviewImplementsNotApplicable(_)
-            | Error::ReviewImplementsNoApprovedPlan(_)
-            | Error::ReviewImplementsAmbiguous { .. }
             // Change-review usage errors raised by core's shared code (the
             // reviews extension's own refusals are mapped by class, in
             // `From<&ExtensionError>`).

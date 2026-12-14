@@ -868,6 +868,41 @@ pub fn resolve_phase_stem(
         .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
 }
 
+/// Folds an [`ItemRef`](crate::item_ref::ItemRef) to the form references
+/// compare in, resolving a numeric phase identifier (`phase/auth/2`) to the
+/// roadmap's canonical stem.
+///
+/// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
+/// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
+/// unresolvable roadmap or phase number folds to the input unchanged — it
+/// simply will not equal a canonical stem. Every other kind is returned as
+/// it is.
+///
+/// # Errors
+///
+/// Returns an error only for a genuine store failure while resolving a
+/// numeric phase stem — see [`resolve_phase_stem`].
+pub fn canonical_item_ref(
+    store: &impl Store,
+    project: &str,
+    item: &crate::item_ref::ItemRef,
+) -> Result<crate::item_ref::ItemRef> {
+    use crate::item_ref::ItemRef;
+    match item {
+        ItemRef::Phase { roadmap, stem } => {
+            match resolve_phase_stem(store, project, roadmap, stem) {
+                Ok(resolved) => Ok(ItemRef::Phase {
+                    roadmap: roadmap.clone(),
+                    stem: resolved,
+                }),
+                Err(Error::RoadmapNotFound(_) | Error::PhaseNotFound(_)) => Ok(item.clone()),
+                Err(e) => Err(e),
+            }
+        }
+        other => Ok(other.clone()),
+    }
+}
+
 /// Resolves a phase identifier as [`resolve_phase_stem`] does, and when the
 /// roadmap is not an active one, against the archived roadmap's phases: a
 /// number names the archived phase of that number, anything else passes
@@ -959,7 +994,7 @@ pub fn phase_detail_json(
 ///
 /// As [`resolve_phase_stem`], [`crate::io::load_phase`] /
 /// [`crate::io::load_phase_at`], [`list_phases`],
-/// [`crate::ops::plan::plans_implementing`] and [`phase_detail_json`].
+/// [`crate::io::plans_implementing`] and [`phase_detail_json`].
 pub fn phase_view(
     store: &impl crate::store::VersionedStore,
     project: &str,
@@ -977,7 +1012,7 @@ pub fn phase_view(
         doc.body = String::new();
     }
     let phases = list_phases(store, project, roadmap)?;
-    let plans = crate::ops::plan::plans_implementing(
+    let plans = crate::io::plans_implementing(
         store,
         project,
         &crate::item_ref::ItemRef::Phase {

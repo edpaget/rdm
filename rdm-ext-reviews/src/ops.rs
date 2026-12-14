@@ -274,8 +274,8 @@ pub fn followed_review_head(
 ///
 /// Returns [`CoreError::ProjectNotFound`] if the project doesn't exist,
 /// [`Error::ReviewTargetMissing`] if the target roadmap/phase/task doesn't
-/// exist, [`CoreError::ReviewImplementsNotApplicable`] if `implements` is set on
-/// anything but a change review, [`CoreError::ReviewImplementsInvalidKind`] if
+/// exist, [`Error::ReviewImplementsNotApplicable`] if `implements` is set on
+/// anything but a change review, [`Error::ReviewImplementsInvalidKind`] if
 /// it names something other than `plan/<slug>`,
 /// [`Error::ReviewImplementsMissing`] if that plan doesn't exist,
 /// [`Error::ReviewFollowsNotApplicable`] if `follows` is set on anything but
@@ -310,10 +310,10 @@ pub fn create_review(
         None => None,
         Some(plan_ref) => {
             if !matches!(target, ReviewTarget::Change { .. }) {
-                return Err(CoreError::ReviewImplementsNotApplicable(target.label()).into());
+                return Err(Error::ReviewImplementsNotApplicable(target.label()));
             }
             let ReviewTarget::Item(ItemRef::Plan { slug }) = &plan_ref else {
-                return Err(CoreError::ReviewImplementsInvalidKind(plan_ref.label()).into());
+                return Err(Error::ReviewImplementsInvalidKind(plan_ref.label()));
             };
             if !store.exists(&rdm_core::paths::plan_path(project, slug)) {
                 return Err(Error::ReviewImplementsMissing(slug.clone()));
@@ -1081,7 +1081,7 @@ pub fn remove_comment(
 /// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
 /// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
 /// [`Verdict::Comment`] leaves the status alone. Two rules bound it, both
-/// enforced by [`rdm_core::ops::plan::set_plan_status`]:
+/// enforced by [`set_plan_status`]:
 ///
 /// - A [`PlanStatus::Superseded`] plan is **never downgraded** — reviewing a
 ///   stale plan and approving it leaves it superseded.
@@ -1132,7 +1132,7 @@ pub fn submit_review(
         };
         if let Some(status) = derived {
             // Non-fatal: a deleted plan target never fails the submit.
-            let _ = rdm_core::ops::plan::set_plan_status(store, project, slug, status);
+            let _ = set_plan_status(store, project, slug, status);
         }
     }
 
@@ -2048,15 +2048,15 @@ pub trait StartEnv {
 /// or the project's default branch. Its plan is `implements` when given; a
 /// follow-up given none inherits its plan; otherwise the plan is inferred
 /// from the invoking checkout's item, which must be a phase or task with
-/// one approved plan ([`rdm_core::ops::plan::infer_implemented_plan`]).
+/// one approved plan ([`infer_implemented_plan`]).
 ///
 /// # Errors
 ///
 /// [`Error::ReviewBaseNotApplicable`],
-/// [`CoreError::ReviewImplementsNotApplicable`] or
+/// [`Error::ReviewImplementsNotApplicable`] or
 /// [`Error::ReviewFollowsNotApplicable`] on a non-`change/` target; the
 /// followed review's, `env`'s and [`change_target`]'s errors; an invalid
-/// `implements` ([`rdm_core::ops::plan::parse_implements_reference`]); and,
+/// `implements` ([`parse_implements_reference`]); and,
 /// inferring, [`Error::ReviewImplementsNoWorktree`],
 /// [`Error::ReviewImplementsUnreadableWorktree`],
 /// [`Error::ReviewImplementsWholeRoadmap`] or the inference's own errors.
@@ -2073,9 +2073,7 @@ pub fn start_target<E: StartEnv>(
             return Err(core(Error::ReviewBaseNotApplicable));
         }
         if request.implements.is_some() {
-            return Err(core(
-                CoreError::ReviewImplementsNotApplicable(parsed.label()).into(),
-            ));
+            return Err(core(Error::ReviewImplementsNotApplicable(parsed.label())));
         }
         if request.follows.is_some() {
             return Err(core(Error::ReviewFollowsNotApplicable(parsed.label())));
@@ -2120,9 +2118,7 @@ pub fn start_target<E: StartEnv>(
         }
     };
     let implements = match (request.implements, request.follows) {
-        (Some(raw), _) => Some(
-            rdm_core::ops::plan::parse_implements_reference(raw).map_err(|err| core(err.into()))?,
-        ),
+        (Some(raw), _) => Some(parse_implements_reference(raw).map_err(core)?),
         // A follow-up inherits the followed review's plan, so nothing is
         // inferred from the checkout.
         (None, Some(_)) => None,
@@ -2150,9 +2146,146 @@ fn implemented_by_checkout<E: StartEnv>(
     if let ItemRef::Roadmap { roadmap } = item {
         return Err(Error::ReviewImplementsWholeRoadmap(roadmap));
     }
-    Ok(rdm_core::ops::plan::infer_implemented_plan(
-        store, project, &item,
-    )?)
+    infer_implemented_plan(store, project, &item)
+}
+
+/// Infers the single `approved` plan `target` implements, as the
+/// `plan/<slug>` reference a `change/` review records in `implements`.
+///
+/// This is the domain rule behind an omitted `--implements`: exactly one
+/// approved plan is unambiguous and is used; zero and many are both
+/// actionable, *matchable* errors rather than a guess, matching the
+/// treatment [`Error::ReviewImplementsInvalidKind`] and
+/// [`Error::ReviewImplementsNotApplicable`] already give the explicit
+/// failure modes. Inference is deliberately restricted to approved plans;
+/// an *explicit* `--implements` is accepted whatever the named plan's
+/// status, because the operator asked for it.
+///
+/// # Errors
+///
+/// Returns [`Error::ReviewImplementsNoApprovedPlan`] when `target` has no
+/// approved plan, [`Error::ReviewImplementsAmbiguous`] (listing every
+/// candidate) when it has more than one, or anything
+/// [`rdm_core::io::plans_implementing`] returns.
+pub fn infer_implemented_plan(
+    store: &impl Store,
+    project: &str,
+    target: &ItemRef,
+) -> Result<ItemRef> {
+    let approved: Vec<String> = rdm_core::io::plans_implementing(store, project, target)?
+        .into_iter()
+        .filter(|(_, doc)| doc.frontmatter.status == PlanStatus::Approved)
+        .map(|(slug, _)| slug)
+        .collect();
+    match approved.as_slice() {
+        [slug] => Ok(ItemRef::Plan { slug: slug.clone() }),
+        [] => Err(Error::ReviewImplementsNoApprovedPlan(target.label())),
+        many => Err(Error::ReviewImplementsAmbiguous {
+            item: target.label(),
+            candidates: many.iter().map(|slug| format!("rdm:plan/{slug}")).collect(),
+        }),
+    }
+}
+
+/// Parses an explicit `--implements` reference into the `plan/<slug>` it
+/// must name.
+///
+/// Accepts both the canonical `rdm:plan/<slug>` URI and the bare
+/// `plan/<slug>` reference — the `rdm:` prefix is stripped before parsing —
+/// and rejects every other kind, so `--implements phase/x/y` fails with the
+/// same matchable error as `--implements nonsense`.
+///
+/// # Errors
+///
+/// Returns [`Error::ReviewImplementsInvalidKind`] when `raw` does not parse
+/// as a reference at all, or parses as any kind other than a plan.
+pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
+    let stripped = raw.strip_prefix("rdm:").unwrap_or(raw);
+    let parsed: ReviewTarget = stripped
+        .parse()
+        .map_err(|_| Error::ReviewImplementsInvalidKind(raw.to_string()))?;
+    match parsed {
+        ReviewTarget::Item(plan @ ItemRef::Plan { .. }) => Ok(plan),
+        other => Err(Error::ReviewImplementsInvalidKind(other.label())),
+    }
+}
+
+/// Sets a plan's status, bumping its `updated` date: the verdict-derived
+/// write [`submit_review`] makes, through the plan kind's typed view.
+///
+/// It enforces the two rules [`submit_review`]'s derivation depends on:
+///
+/// - **`superseded` is terminal.** A plan already
+///   [`PlanStatus::Superseded`] is never downgraded — a later `approve` on a
+///   stale plan leaves it superseded. The only exception is re-setting
+///   `Superseded` itself, which is a no-op.
+/// - **Idempotent.** Setting the status a plan already has rewrites the file
+///   (refreshing `updated`) rather than erroring.
+///
+/// # Errors
+///
+/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist,
+/// [`CoreError::Io`] if reading or writing fails, or
+/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the
+/// existing plan file has invalid frontmatter.
+pub fn set_plan_status(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    status: PlanStatus,
+) -> Result<Document<rdm_core::model::Plan>> {
+    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
+    if doc.frontmatter.status == PlanStatus::Superseded && status != PlanStatus::Superseded {
+        // Terminal: reviewing a stale plan must never resurrect it.
+        return Ok(doc);
+    }
+    doc.frontmatter.status = status;
+    doc.frontmatter.updated = chrono::Local::now().date_naive();
+    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    Ok(doc)
+}
+
+/// Plans written as the plan kind's typed view, for tests that need one
+/// without the plans extension.
+#[cfg(test)]
+pub(crate) mod test_plan {
+    use rdm_core::document::{Document, UnknownKeys};
+    use rdm_core::item_ref::ItemRef;
+    use rdm_core::model::{Plan, PlanStatus};
+    use rdm_core::store::Store;
+
+    /// Writes plan `slug` of `project`, implementing `implements`, with
+    /// `status`.
+    pub(crate) fn write(
+        store: &mut impl Store,
+        project: &str,
+        slug: &str,
+        implements: ItemRef,
+        supersedes: Option<ItemRef>,
+        status: PlanStatus,
+    ) {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
+        rdm_core::io::write_plan(
+            store,
+            project,
+            slug,
+            &Document {
+                frontmatter: Plan {
+                    project: project.to_string(),
+                    plan: slug.to_string(),
+                    title: "A plan".to_string(),
+                    implements,
+                    supersedes,
+                    status,
+                    created: day,
+                    updated: day,
+                },
+                body: "## Approach\n\nDetails.\n".to_string(),
+                unknown: UnknownKeys::default(),
+            },
+        )
+        .expect("write the plan");
+    }
 }
 
 #[cfg(test)]
@@ -2240,20 +2373,14 @@ mod start_target_tests {
             },
         )
         .unwrap();
-        rdm_core::ops::plan::create_plan(
+        test_plan::write(
             &mut store,
-            rdm_core::ops::plan::CreatePlan {
-                project: "test",
-                slug: "plan-a",
-                title: "Plan A",
-                implements: ReviewTarget::from(task()),
-                supersedes: None,
-                body: Some("## Approach\n\nDetails.\n"),
-            },
-        )
-        .unwrap();
-        rdm_core::ops::plan::set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved)
-            .unwrap();
+            "test",
+            "plan-a",
+            task(),
+            None,
+            PlanStatus::Approved,
+        );
         store
     }
 
@@ -2290,9 +2417,7 @@ mod start_target_tests {
                     implements: Some("rdm:plan/plan-a"),
                     ..StartRequest::default()
                 },
-                Error::Core(CoreError::ReviewImplementsNotApplicable(
-                    "task/fix-login".to_string(),
-                )),
+                Error::ReviewImplementsNotApplicable("task/fix-login".to_string()),
             ),
             (
                 StartRequest {
@@ -3321,20 +3446,16 @@ mod tests {
 
     /// Seeds a plan (implementing the fixture task) and returns its slug.
     fn seed_plan(store: &mut MemoryStore, slug: &str) -> String {
-        rdm_core::ops::plan::create_plan(
+        test_plan::write(
             store,
-            rdm_core::ops::plan::CreatePlan {
-                project: "test",
-                slug,
-                title: "A plan",
-                implements: ReviewTarget::Item(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: None,
-                body: Some("The approach.\n"),
+            "test",
+            slug,
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
             },
-        )
-        .unwrap();
+            None,
+            PlanStatus::Draft,
+        );
         slug.to_string()
     }
 
@@ -3443,23 +3564,29 @@ mod tests {
     #[test]
     fn submit_on_superseded_plan_does_not_downgrade() {
         let mut store = setup_store_with_items();
-        seed_plan(&mut store, "impl-v1");
-        rdm_core::ops::plan::create_plan(
+        // v1, superseded by v2.
+        test_plan::write(
             &mut store,
-            rdm_core::ops::plan::CreatePlan {
-                project: "test",
-                slug: "impl-v2",
-                title: "Second attempt",
-                implements: ReviewTarget::Item(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: Some(ReviewTarget::Item(ItemRef::Plan {
-                    slug: "impl-v1".to_string(),
-                })),
-                body: None,
+            "test",
+            "impl-v1",
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
             },
-        )
-        .unwrap();
+            None,
+            PlanStatus::Superseded,
+        );
+        test_plan::write(
+            &mut store,
+            "test",
+            "impl-v2",
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
+            },
+            Some(ItemRef::Plan {
+                slug: "impl-v1".to_string(),
+            }),
+            PlanStatus::Draft,
+        );
         // Reviewing the stale v1 and approving it must not resurrect it.
         assert_eq!(
             submit_on_plan(&mut store, "impl-v1", Verdict::Approve),
@@ -3487,7 +3614,9 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        rdm_core::ops::plan::delete_plan(&mut store, "test", "impl-login").unwrap();
+        store
+            .delete(&rdm_core::paths::plan_path("test", "impl-login"))
+            .unwrap();
         // The review is the durable record: a derived write that cannot land
         // never fails the submit.
         let submitted = submit_review(&mut store, "test", &id, Some(Verdict::Approve)).unwrap();
@@ -5175,6 +5304,208 @@ Summary.
         assert_eq!(fields.get("parent"), Some(&serde_json::Value::Null));
         assert_eq!(fields.get("path"), Some(&json!(["Intro", "Goals"])));
         assert_eq!(fields.get("span"), Some(&json!({"from": 2, "to": 9})));
+    }
+
+    // -- The review-start inference and the verdict-derived plan status --
+
+    fn task_ref() -> ItemRef {
+        ItemRef::Task {
+            slug: "fix-login".to_string(),
+        }
+    }
+
+    #[test]
+    fn infer_implemented_plan_picks_the_single_approved_plan() {
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-b",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        // Only one of the two is approved, so there is no ambiguity.
+        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
+        assert_eq!(
+            infer_implemented_plan(&store, "test", &task_ref()).unwrap(),
+            ItemRef::Plan {
+                slug: "plan-b".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn infer_implemented_plan_errors_when_nothing_is_approved() {
+        let mut store = setup_store_with_items();
+        // A draft plan does not count.
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
+        assert!(matches!(err, Error::ReviewImplementsNoApprovedPlan(_)));
+        let text = err.to_string();
+        assert!(
+            text.contains("no approved plan") && text.contains("--implements"),
+            "zero approved plans must name --implements: {text}"
+        );
+    }
+
+    #[test]
+    fn infer_implemented_plan_lists_every_candidate_when_ambiguous() {
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-b",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
+        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
+        let Error::ReviewImplementsAmbiguous { ref candidates, .. } = err else {
+            panic!("expected an ambiguous inference, got {err:?}");
+        };
+        assert_eq!(candidates, &["rdm:plan/plan-a", "rdm:plan/plan-b"]);
+        let text = err.to_string();
+        assert!(
+            text.contains("rdm:plan/plan-a") && text.contains("rdm:plan/plan-b"),
+            "an ambiguous inference must list every candidate: {text}"
+        );
+    }
+
+    #[test]
+    fn infer_implemented_plan_ignores_plans_for_another_item() {
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        let phase = ItemRef::Phase {
+            roadmap: "auth".to_string(),
+            stem: "phase-2-ship".to_string(),
+        };
+        assert!(matches!(
+            infer_implemented_plan(&store, "test", &phase),
+            Err(Error::ReviewImplementsNoApprovedPlan(_))
+        ));
+    }
+
+    #[test]
+    fn parse_implements_reference_accepts_both_spellings_of_a_plan() {
+        for raw in ["rdm:plan/impl-login", "plan/impl-login"] {
+            assert_eq!(
+                parse_implements_reference(raw).unwrap(),
+                ItemRef::Plan {
+                    slug: "impl-login".to_string()
+                },
+                "{raw} must parse"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_implements_reference_rejects_every_other_kind() {
+        for raw in [
+            "task/fix-login",
+            "rdm:phase/auth/phase-2-ship",
+            "roadmap/auth",
+            "not a reference",
+        ] {
+            assert!(
+                matches!(
+                    parse_implements_reference(raw),
+                    Err(Error::ReviewImplementsInvalidKind(_))
+                ),
+                "{raw} must be refused as an --implements reference"
+            );
+        }
+    }
+
+    #[test]
+    fn set_plan_status_never_downgrades_superseded() {
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Superseded).unwrap();
+        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        assert_eq!(doc.frontmatter.status, PlanStatus::Superseded);
+        // ...and the refusal is persisted, not merely returned.
+        let loaded = rdm_core::io::load_plan(&store, "test", "plan-a").unwrap();
+        assert_eq!(loaded.frontmatter.status, PlanStatus::Superseded);
+    }
+
+    #[test]
+    fn set_plan_status_is_idempotent() {
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "plan-a",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        assert_eq!(doc.frontmatter.status, PlanStatus::Approved);
+    }
+
+    #[test]
+    fn set_plan_status_keeps_unknown_frontmatter() {
+        use unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
+
+        let mut store = setup_store_with_items();
+        test_plan::write(
+            &mut store,
+            "test",
+            "impl",
+            task_ref(),
+            None,
+            PlanStatus::Draft,
+        );
+        let path = rdm_core::paths::plan_path("test", "impl");
+        add_unknown_keys(&mut store, &path);
+
+        set_plan_status(&mut store, "test", "impl", PlanStatus::Approved).unwrap();
+
+        let frontmatter = stored_frontmatter(&store, &path);
+        assert!(frontmatter.contains("status: approved\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 }
 

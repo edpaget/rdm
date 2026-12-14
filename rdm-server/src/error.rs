@@ -247,6 +247,10 @@ mod tests {
                 )),
                 StatusCode::NOT_FOUND,
             ),
+            (
+                rdm_ext_reviews::Error::ReviewImplementsNoApprovedPlan("task/t".to_string()),
+                StatusCode::BAD_REQUEST,
+            ),
         ];
         for (err, status) in cases {
             let message = err.to_string();

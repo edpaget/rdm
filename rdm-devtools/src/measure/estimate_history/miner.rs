@@ -411,7 +411,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
     for c in &candidates {
         match place(c, &opts.exclusions) {
             Ok((pre, dispatch)) => {
-                let plans = ops::plan::plans_implementing(store, project, &c.item)
+                let plans = rdm_core::io::plans_implementing(store, project, &c.item)
                     .map_err(e(&format!("listing plans for {}", c.id)))?;
                 let tokens = match &c.item {
                     ItemRef::Phase { roadmap, stem } => {

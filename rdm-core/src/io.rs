@@ -240,6 +240,111 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
     Ok(reviews)
 }
 
+/// Lists all implementation plans for a project, sorted by slug.
+///
+/// Returns `(slug, Document<Plan>)` tuples. Returns an empty vec when the
+/// project has no `plans/` directory yet, mirroring
+/// [`list_tasks`](crate::ops::task::list_tasks) — a project that has never
+/// had a plan is not an error. The readers of the plan kind's typed view
+/// (phases, tasks, gates, reviews) list with it; the plans extension
+/// filters it (`rdm_ext_plans::ops::filter_plans`).
+///
+/// # Errors
+///
+/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
+/// [`Error::Io`] if the directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a plan file
+/// has invalid frontmatter.
+pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Plan>)>> {
+    if !store.exists(&crate::paths::project_md_path(project)) {
+        return Err(Error::ProjectNotFound(project.to_string()));
+    }
+    let mut plans: Vec<(String, Document<Plan>)> = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::PLAN,
+        Some(crate::builtin_kinds::ACTIVE),
+        &[("project", project)],
+    )? {
+        let slug = found.at.id().to_string();
+        let doc = load_plan(store, project, &slug)?;
+        plans.push((slug, doc));
+    }
+    plans.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(plans)
+}
+
+/// Lists the plans implementing `target`, slug-sorted.
+///
+/// Both the caller's `target` and each plan's stored `implements` are
+/// folded by [`crate::ops::phase::canonical_item_ref`] first, so
+/// `phase/auth/2` and `phase/auth/phase-2-ship` name the same item here
+/// exactly as they do for `rdm backlinks`. This is the back-reference
+/// `phase show` and `task show` list under `plans`.
+///
+/// Returns an empty vec (never an `Io` error) when the project has no
+/// `plans/` directory yet.
+///
+/// # Errors
+///
+/// Same as [`list_plans`], plus any genuine store failure while folding a
+/// numeric phase stem.
+pub fn plans_implementing(
+    store: &impl Store,
+    project: &str,
+    target: &crate::item_ref::ItemRef,
+) -> Result<Vec<(String, Document<Plan>)>> {
+    let wanted = crate::ops::phase::canonical_item_ref(store, project, target)?;
+    let mut kept = Vec::new();
+    for (slug, doc) in list_plans(store, project)? {
+        let actual =
+            crate::ops::phase::canonical_item_ref(store, project, &doc.frontmatter.implements)?;
+        if actual == wanted {
+            kept.push((slug, doc));
+        }
+    }
+    Ok(kept)
+}
+
+/// Lists the `change/<sha>` reviews whose `implements` names `plan/<slug>`,
+/// in review-id order.
+///
+/// This is the plan-side view of the link a change review records: `rdm
+/// plan show` surfaces it as `change_reviews`, kept distinct from the
+/// reviews *on* the plan document itself, and the `reviewed` gate reads it
+/// for its precondition (b).
+///
+/// # Errors
+///
+/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
+/// [`Error::Io`] if the reviews directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a review
+/// file has invalid frontmatter.
+pub fn change_reviews_for_plan(
+    store: &impl Store,
+    project: &str,
+    slug: &str,
+) -> Result<Vec<(String, Document<Review>)>> {
+    let wanted = crate::item_ref::ItemRef::Plan {
+        slug: slug.to_string(),
+    };
+    let mut out: Vec<(String, Document<Review>)> = list_reviews(store, project)?
+        .into_iter()
+        .filter(|(_, doc)| {
+            matches!(
+                doc.frontmatter.target,
+                crate::model::ReviewTarget::Change { .. }
+            ) && doc
+                .frontmatter
+                .implements
+                .as_ref()
+                .is_some_and(|r| r == &wanted)
+        })
+        .collect();
+    out.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(out)
+}
+
 /// Loads and parses an archived roadmap document from the store.
 ///
 /// # Errors
@@ -1919,5 +2024,171 @@ Draft in progress.
             |store| load_review(store, "rdm", "2026-07-01-0900-c3d4"),
             |store, doc| write_review(store, "rdm", "2026-07-01-0900-c3d4", doc),
         );
+    }
+
+    /// The plan kind's typed-view readers: [`list_plans`] and
+    /// [`plans_implementing`], over plans written as typed views.
+    mod plan_readers {
+        use super::*;
+        use crate::model::PlanStatus;
+
+        /// The `test` project with roadmap `auth` (phase 2 `phase-2-ship`),
+        /// the item a plan below implements.
+        fn setup_store() -> MemoryStore {
+            let mut store = super::setup_store();
+            write_roadmap(
+                &mut store,
+                "test",
+                "auth",
+                &Document {
+                    frontmatter: Roadmap {
+                        project: "test".to_string(),
+                        roadmap: "auth".to_string(),
+                        title: "Auth".to_string(),
+                        phases: vec!["phase-2-ship".to_string()],
+                        dependencies: None,
+                        priority: None,
+                        tags: None,
+                    },
+                    body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
+                },
+            )
+            .unwrap();
+            write_phase(
+                &mut store,
+                "test",
+                "auth",
+                "phase-2-ship",
+                &Document {
+                    frontmatter: Phase {
+                        phase: 2,
+                        title: "Ship".to_string(),
+                        status: PhaseStatus::NotStarted,
+                        tags: None,
+                        completed: None,
+                        commit: None,
+                        review_sha: None,
+                        review_branch: None,
+                        started_head: None,
+                        difficulty: None,
+                        model: None,
+                        blocked_reason: None,
+                        gate_override: None,
+                    },
+                    body: String::new(),
+                    unknown: crate::document::UnknownKeys::default(),
+                },
+            )
+            .unwrap();
+            store
+        }
+
+        fn task_ref() -> ItemRef {
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
+            }
+        }
+
+        /// Writes draft plan `slug` implementing `implements`, as stored.
+        fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<()> {
+            let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
+            write_plan(
+                store,
+                "test",
+                slug,
+                &Document {
+                    frontmatter: Plan {
+                        project: "test".to_string(),
+                        plan: slug.to_string(),
+                        title: "A plan".to_string(),
+                        implements,
+                        supersedes: None,
+                        status: PlanStatus::Draft,
+                        created: day,
+                        updated: day,
+                    },
+                    body: "## Approach\n\nDetails.\n".to_string(),
+                    unknown: crate::document::UnknownKeys::default(),
+                },
+            )
+        }
+
+        #[test]
+        fn list_plans_missing_dir_is_empty() {
+            let store = setup_store();
+            assert!(list_plans(&store, "test").unwrap().is_empty());
+        }
+
+        #[test]
+        fn list_plans_is_slug_sorted() {
+            let mut store = setup_store();
+            for slug in ["zz-last", "aa-first", "mm-middle"] {
+                create(&mut store, slug, task_ref()).unwrap();
+            }
+            let slugs: Vec<String> = list_plans(&store, "test")
+                .unwrap()
+                .into_iter()
+                .map(|(s, _)| s)
+                .collect();
+            assert_eq!(slugs, ["aa-first", "mm-middle", "zz-last"]);
+        }
+
+        #[test]
+        fn plans_implementing_matches_across_numeric_and_canonical_stems() {
+            let mut store = setup_store();
+            // Stored in the numeric form...
+            create(
+                &mut store,
+                "impl-numeric",
+                ItemRef::Phase {
+                    roadmap: "auth".to_string(),
+                    stem: "2".to_string(),
+                },
+            )
+            .unwrap();
+            // ...and via the canonical form.
+            create(
+                &mut store,
+                "impl-canonical",
+                ItemRef::Phase {
+                    roadmap: "auth".to_string(),
+                    stem: "phase-2-ship".to_string(),
+                },
+            )
+            .unwrap();
+            // A plan on an unrelated item must not match.
+            create(&mut store, "impl-login", task_ref()).unwrap();
+
+            for query in ["2", "phase-2-ship"] {
+                let found = plans_implementing(
+                    &store,
+                    "test",
+                    &ItemRef::Phase {
+                        roadmap: "auth".to_string(),
+                        stem: query.to_string(),
+                    },
+                )
+                .unwrap();
+                let slugs: Vec<String> = found.into_iter().map(|(s, _)| s).collect();
+                assert_eq!(slugs, ["impl-canonical", "impl-numeric"], "query {query}");
+            }
+        }
+
+        #[test]
+        fn plans_implementing_is_empty_for_an_unimplemented_item() {
+            let mut store = setup_store();
+            create(&mut store, "impl-login", task_ref()).unwrap();
+            let found = plans_implementing(
+                &store,
+                "test",
+                &ItemRef::Phase {
+                    roadmap: "auth".to_string(),
+                    stem: "phase-2-ship".to_string(),
+                },
+            )
+            .unwrap();
+            assert!(found.is_empty());
+        }
     }
 }

@@ -125,7 +125,7 @@ pub fn run(
             // Implementation plans implementing this task. Under `--at <sha>`
             // only the *body* is historical — the plan list always reflects
             // current state, matching `Revision:` semantics.
-            let plans = rdm_core::ops::plan::plans_implementing(
+            let plans = rdm_core::io::plans_implementing(
                 store,
                 &project,
                 &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },

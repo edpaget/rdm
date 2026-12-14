@@ -1497,7 +1497,7 @@ fn delete_review_not_found() {
 
 /// `implements` records the plan a reviewed *change* realizes, so it is
 /// meaningless on a review of a plan-repo document. Every non-change target
-/// must be refused by [`CoreError::ReviewImplementsNotApplicable`] naming that
+/// must be refused by [`Error::ReviewImplementsNotApplicable`] naming that
 /// target, even when the plan it points at really exists — otherwise the
 /// field would quietly accumulate a second meaning per target kind.
 #[test]
@@ -1505,20 +1505,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
     let mut store = setup_with_project();
     add_task_fix_login(&mut store);
     add_roadmap_alpha_with_phase(&mut store);
-    rdm_core::ops::plan::create_plan(
-        &mut store,
-        rdm_core::ops::plan::CreatePlan {
-            project: "fbm",
-            slug: "the-plan",
-            title: "The plan",
-            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
-                slug: "fix-login".to_string(),
-            }),
-            supersedes: None,
-            body: None,
-        },
-    )
-    .unwrap();
+    write_plan(&mut store, "the-plan");
     let existing_plan = rdm_core::item_ref::ItemRef::Plan {
         slug: "the-plan".to_string(),
     };
@@ -1551,7 +1538,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
         )
         .unwrap_err();
         match &err {
-            Error::Core(CoreError::ReviewImplementsNotApplicable(named)) => {
+            Error::ReviewImplementsNotApplicable(named) => {
                 assert_eq!(named, &label)
             }
             other => panic!("expected ReviewImplementsNotApplicable for {label}, got {other:?}"),
@@ -1564,6 +1551,34 @@ fn create_review_rejects_implements_on_every_non_change_target() {
 }
 
 // -- Follow-up change reviews (CreateReview::follows) --
+
+/// Writes draft plan `slug` of project `fbm`, implementing task
+/// `fix-login`, as the plan kind's typed view.
+fn write_plan(store: &mut MemoryStore, slug: &str) {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
+    rdm_core::io::write_plan(
+        store,
+        "fbm",
+        slug,
+        &rdm_core::document::Document {
+            frontmatter: rdm_core::model::Plan {
+                project: "fbm".to_string(),
+                plan: slug.to_string(),
+                title: "A plan".to_string(),
+                implements: ItemRef::Task {
+                    slug: "fix-login".to_string(),
+                },
+                supersedes: None,
+                status: rdm_core::model::PlanStatus::Draft,
+                created: day,
+                updated: day,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        },
+    )
+    .expect("write the plan");
+}
 
 fn plan_ref(slug: &str) -> ReviewTarget {
     ReviewTarget::Item(ItemRef::Plan {
@@ -1585,18 +1600,7 @@ fn store_with_a_full_change_review() -> (MemoryStore, String) {
     let mut store = setup_with_project();
     add_task_fix_login(&mut store);
     for slug in ["the-plan", "other-plan"] {
-        rdm_core::ops::plan::create_plan(
-            &mut store,
-            rdm_core::ops::plan::CreatePlan {
-                project: "fbm",
-                slug,
-                title: "A plan",
-                implements: task_review_target(),
-                supersedes: None,
-                body: None,
-            },
-        )
-        .unwrap();
+        write_plan(&mut store, slug);
     }
     let full = rdm_ext_reviews::ops::create_review(
         &mut store,
