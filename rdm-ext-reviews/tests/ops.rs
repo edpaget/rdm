@@ -152,7 +152,7 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
     set_task_status(&mut store, "fbm", "t1", TaskStatus::NeedsReview).unwrap();
 
     let items = rdm_ext_reviews::pending::pending_review_items(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         "fbm",
     )
     .unwrap();
@@ -224,7 +224,7 @@ fn task_review_target() -> ReviewTarget {
 /// returning its id.
 fn draft_task_review(store: &mut MemoryStore) -> String {
     rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(store),
+        &mut rdm_extkit::test_support::StoreItems::new(store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -243,7 +243,7 @@ fn draft_task_review(store: &mut MemoryStore) -> String {
 /// Adds one plain open comment to a draft review, returning its comment id.
 fn add_plain_comment(store: &mut MemoryStore, review_id: &str, body: &str) -> u32 {
     rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(store),
+        &mut rdm_extkit::test_support::StoreItems::new(store),
         AddComment {
             project: "fbm",
             review_id,
@@ -269,7 +269,7 @@ fn create_review_stamps_draft_state_and_created_commit() {
     let head = store.head_sha().unwrap();
 
     let doc = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -323,7 +323,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
     add_roadmap_alpha_with_phase(&mut store);
 
     let missing_roadmap = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -342,7 +342,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
     ));
 
     let missing_phase = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -359,7 +359,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
     assert!(matches!(missing_phase, Err(Error::ReviewTargetMissing(_))));
 
     let missing_task = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -379,7 +379,7 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
 fn create_review_project_not_found() {
     let mut store = MemoryStore::new();
     let result = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "nope",
             author: "ed",
@@ -411,7 +411,7 @@ fn create_review_body_defaults_to_empty() {
     let mut store = setup_with_project();
     add_task_fix_login(&mut store);
     let doc = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -469,7 +469,7 @@ fn add_comment_rejects_when_not_draft() {
     let id = draft_task_review(&mut store);
     rdm_ext_reviews::ops::submit_review(&mut store, "fbm", &id, Some(Verdict::Approve)).unwrap();
     let result = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &id,
@@ -486,7 +486,7 @@ fn add_comment_rejects_when_not_draft() {
 fn add_comment_review_not_found() {
     let mut store = setup_with_project();
     let result = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: "ghost",
@@ -507,7 +507,7 @@ fn add_comment_doc_valid_phase_in_roadmap_review() {
     let mut store = setup_with_project();
     add_roadmap_alpha_with_phase(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -522,7 +522,7 @@ fn add_comment_doc_valid_phase_in_roadmap_review() {
     )
     .unwrap();
     let doc = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &review.frontmatter.id,
@@ -547,7 +547,7 @@ fn add_comment_doc_out_of_scope_phase_not_in_roadmap() {
     let mut store = setup_with_project();
     add_roadmap_alpha_with_phase(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -562,7 +562,7 @@ fn add_comment_doc_out_of_scope_phase_not_in_roadmap() {
     )
     .unwrap();
     let result = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &review.frontmatter.id,
@@ -583,7 +583,7 @@ fn add_comment_doc_rejected_on_phase_review() {
     let mut store = setup_with_project();
     add_roadmap_alpha_with_phase(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -599,7 +599,7 @@ fn add_comment_doc_rejected_on_phase_review() {
     )
     .unwrap();
     let result = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &review.frontmatter.id,
@@ -622,7 +622,7 @@ fn add_comment_doc_rejected_on_task_review() {
     add_roadmap_alpha_with_phase(&mut store);
     let id = draft_task_review(&mut store);
     let result = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &id,
@@ -646,7 +646,7 @@ fn add_comment_unresolvable_anchor_does_not_block_creation() {
     // This quote appears nowhere in the task body — drift is expected and
     // must not block comment creation.
     let doc = rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &id,
@@ -671,7 +671,7 @@ fn update_comment_body_anchor_doc_while_draft() {
     let mut store = setup_with_project();
     add_roadmap_alpha_with_phase(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1063,7 +1063,7 @@ fn update_comment_doc_clear_and_set_validation() {
     let mut store = setup_with_project();
     add_roadmap_alpha_with_phase(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1079,7 +1079,7 @@ fn update_comment_doc_clear_and_set_validation() {
     .unwrap();
     let id = review.frontmatter.id.clone();
     rdm_ext_reviews::ops::add_comment(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         AddComment {
             project: "fbm",
             review_id: &id,
@@ -1206,7 +1206,7 @@ fn submit_review_rejects_empty_review() {
     add_task_fix_login(&mut store);
     // No comments and no summary body.
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1242,7 +1242,7 @@ fn submit_review_with_only_comments_is_not_empty() {
     let mut store = setup_with_project();
     add_task_fix_login(&mut store);
     let review = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1498,7 +1498,7 @@ fn create_review_rejects_implements_on_every_non_change_target() {
     ] {
         let label = target.label();
         let err = rdm_ext_reviews::ops::create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "fbm",
                 author: "ed",
@@ -1576,7 +1576,7 @@ fn store_with_a_full_change_review() -> (MemoryStore, String) {
         write_plan(&mut store, slug);
     }
     let full = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1600,7 +1600,7 @@ fn start_follow_up(
     implements: Option<ReviewTarget>,
 ) -> rdm_ext_reviews::Result<Document<Review>> {
     rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(store),
+        &mut rdm_extkit::test_support::StoreItems::new(store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1678,7 +1678,7 @@ fn create_review_refuses_a_follow_up_implementing_a_different_plan() {
 fn create_review_refuses_an_explicit_implements_when_the_followed_review_implements_nothing() {
     let (mut store, _) = store_with_a_full_change_review();
     let bare = rdm_ext_reviews::ops::create_review(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateReview {
             project: "fbm",
             author: "ed",
@@ -1722,7 +1722,7 @@ fn create_review_refuses_follows_on_every_non_change_target() {
     ] {
         let label = target.label();
         let err = rdm_ext_reviews::ops::create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "fbm",
                 author: "ed",

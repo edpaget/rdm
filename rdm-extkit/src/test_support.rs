@@ -2,11 +2,14 @@
 //! prove an extension reads items only through the host's item operations
 //! ([`crate::items`]).
 //!
-//! [`ItemsStub`] offers `phase.get`, `task.get`, `task.records`,
-//! `task.list`, `task.stamp-review`, `roadmap.get` and `roadmap.show` over a
-//! fixed table ([`Items`]), and records every call as `<op> <input>`. An
-//! item it knows exists only in the table, never on disk, so a test that
-//! finds one proves the read went through the host.
+//! [`ItemsStub`] offers `phase.get`, `phase.stamp-review`, `task.get`,
+//! `task.records`, `task.list`, `task.stamp-review`, `task.fold-into`,
+//! `roadmap.get`, `roadmap.show` and `roadmap.records` over a fixed table
+//! ([`Items`]), and records every call as `<op> <input>`. An item it knows
+//! exists only in the table, never on disk, so a test that finds one proves
+//! the read went through the host. [`StoreItems`] answers the same
+//! operations from a store's own typed view instead, for tests whose items
+//! are written to the store; [`seed`] writes roadmaps and phases there.
 //!
 //! Compiled only with the `test-support` cargo feature, which a crate
 //! enables as a dev-dependency feature.
@@ -31,6 +34,47 @@ pub struct Phase {
     pub stem: &'static str,
     pub status: &'static str,
     pub started_head: Option<String>,
+}
+
+impl Phase {
+    /// The phase's record, as `roadmap.records` reports it.
+    fn record(&self) -> Value {
+        let mut out = json!({
+            "stem": self.stem,
+            "number": self.number,
+            "title": self.stem,
+            "status": self.status,
+            "body": "",
+        });
+        if let Some(head) = &self.started_head {
+            out["started_head"] = json!(head);
+        }
+        out
+    }
+}
+
+/// A roadmap's status as `roadmap.records` computes it from its phases'
+/// statuses: `not-started` with none, `done` when every one is terminal,
+/// `in-progress` when one is terminal or active.
+fn computed_status(statuses: &[&str]) -> &'static str {
+    let terminal = |s: &&str| matches!(*s, "done" | "wont-fix");
+    let active = |s: &&str| matches!(*s, "in-progress" | "needs-review" | "reviewed");
+    if statuses.is_empty() {
+        "not-started"
+    } else if statuses.iter().all(terminal) {
+        "done"
+    } else if statuses.iter().any(|s| terminal(s) || active(s)) {
+        "in-progress"
+    } else {
+        "not-started"
+    }
+}
+
+/// The body `task.fold-into` writes: the task's own body, then a pointer
+/// to the phase it was consolidated into.
+#[must_use]
+pub fn folded_body(body: &str, roadmap: &str, stem: &str) -> String {
+    format!("{body}\n\nConsolidated into roadmap `{roadmap}` as `{stem}`.")
 }
 
 /// One task the stand-in knows.
@@ -176,6 +220,19 @@ impl Items {
             tasks,
             ..Items::default()
         }
+    }
+
+    /// Every roadmap's slug, sorted.
+    fn roadmap_slugs(&self) -> Vec<&'static str> {
+        let mut slugs: Vec<&'static str> = self
+            .empty_roadmaps
+            .iter()
+            .copied()
+            .chain(self.phases.iter().map(|p| p.roadmap))
+            .collect();
+        slugs.sort_unstable();
+        slugs.dedup();
+        slugs
     }
 
     fn roadmap_exists(&self, slug: &str) -> bool {
@@ -338,6 +395,74 @@ impl ItemsStub {
         Ok(record)
     }
 
+    /// Records the stamp: the stand-in's table is not changed.
+    fn phase_stamp_review(&self, input: &Value) -> Result<Value, ExtensionError> {
+        let found = self.phase_get(input)?;
+        let roadmap = input["roadmap"].as_str().unwrap_or_default();
+        let stem = found["stem"].as_str().unwrap_or_default();
+        let phase = self
+            .items
+            .phases
+            .iter()
+            .find(|p| p.roadmap == roadmap && p.stem == stem)
+            .expect("phase.get found it");
+        let mut record = phase.record();
+        record["status"] = json!("needs-review");
+        record["review_sha"] = input["sha"].clone();
+        if let Some(branch) = input.get("branch") {
+            record["review_branch"] = branch.clone();
+        }
+        Ok(record)
+    }
+
+    /// Records the fold: the stand-in's table is not changed.
+    fn task_fold_into(&self, input: &Value) -> Result<Value, ExtensionError> {
+        let slug = input["slug"].as_str().unwrap_or_default();
+        let task = self.find_task(slug)?;
+        let mut record = task.record();
+        record["status"] = json!("done");
+        record["body"] = json!(folded_body(
+            task.body,
+            input["roadmap"].as_str().unwrap_or_default(),
+            input["stem"].as_str().unwrap_or_default(),
+        ));
+        Ok(record)
+    }
+
+    /// Every roadmap with its status and phases; with `lenient`, a roadmap
+    /// one of whose phases is unreadable has `phases: null`.
+    fn roadmap_records(&self, input: &Value) -> Result<Value, ExtensionError> {
+        let lenient = input["lenient"].as_bool().unwrap_or(false);
+        let mut records = Vec::new();
+        for slug in self.items.roadmap_slugs() {
+            self.items.read(&format!("roadmap/{slug}"))?;
+            let mut phases: Vec<&Phase> = self
+                .items
+                .phases
+                .iter()
+                .filter(|p| p.roadmap == slug)
+                .collect();
+            phases.sort_by_key(|p| p.number);
+            let readable = phases
+                .iter()
+                .try_for_each(|p| self.items.read(&format!("phase/{slug}/{}", p.stem)));
+            let statuses: Vec<&str> = phases.iter().map(|p| p.status).collect();
+            let phases = match readable {
+                Ok(()) => json!(phases.iter().map(|p| p.record()).collect::<Vec<_>>()),
+                Err(_) if lenient => Value::Null,
+                Err(err) => return Err(err),
+            };
+            records.push(json!({
+                "slug": slug,
+                "title": slug,
+                "body": "",
+                "status": computed_status(&statuses),
+                "phases": phases,
+            }));
+        }
+        Ok(Value::Array(records))
+    }
+
     /// The roadmap alone.
     fn roadmap_get(&self, input: &Value) -> Result<Value, ExtensionError> {
         let slug = input["slug"].as_str().unwrap_or_default();
@@ -401,6 +526,17 @@ impl Extension for ItemsStub {
                     false,
                 ),
                 stub_op(
+                    "phase.stamp-review",
+                    json!({
+                        "project": project(),
+                        "roadmap": string(),
+                        "stem": string(),
+                        "sha": string(),
+                        "branch": string()
+                    }),
+                    true,
+                ),
+                stub_op(
                     "task.get",
                     json!({ "project": project(), "slug": string() }),
                     false,
@@ -422,8 +558,23 @@ impl Extension for ItemsStub {
                     true,
                 ),
                 stub_op(
+                    "task.fold-into",
+                    json!({
+                        "project": project(),
+                        "slug": string(),
+                        "roadmap": string(),
+                        "stem": string()
+                    }),
+                    true,
+                ),
+                stub_op(
                     "roadmap.get",
                     json!({ "project": project(), "slug": string() }),
+                    false,
+                ),
+                stub_op(
+                    "roadmap.records",
+                    json!({ "project": project(), "lenient": boolean() }),
                     false,
                 ),
                 stub_op(
@@ -450,6 +601,9 @@ impl Extension for ItemsStub {
             .push(format!("{op} {raw}"));
         match op {
             "phase.get" => self.phase_get(&raw),
+            "phase.stamp-review" => self.phase_stamp_review(&raw),
+            "task.fold-into" => self.task_fold_into(&raw),
+            "roadmap.records" => self.roadmap_records(&raw),
             "task.get" => self.task_get(&raw),
             "task.records" => self.task_records(),
             "task.list" => self.task_list(&raw),
@@ -461,72 +615,151 @@ impl Extension for ItemsStub {
     }
 }
 
-/// A store that also answers the task item operations from its own typed
-/// view of the task kind, as a host with the tasks extension would — a
-/// stand-in for tests whose tasks are written to the store rather than
-/// listed in [`Items`]. It answers `task.get`, `task.records`, `task.list`
-/// (the non-terminal tasks, every one with `status: all`, or the active
-/// ones) and `task.stamp-review`; any other operation is the host's
-/// `host.unknown-operation`.
-pub struct StoreTasks<'a, S>(pub &'a mut S);
+/// A store that also answers the item operations from its own typed view
+/// of the roadmap, phase and task kinds, as a host with the roadmaps and
+/// tasks extensions would — a stand-in for tests whose items are written
+/// to the store (see [`seed`]) rather than listed in [`Items`]. It answers
+/// `task.get`, `task.records`, `task.list` (the non-terminal tasks, every
+/// one with `status: all`, or the active ones), `task.stamp-review`,
+/// `task.fold-into`, `roadmap.get`, `roadmap.show` (the progress counts),
+/// `roadmap.records`, `phase.get` (a number resolved through
+/// `rdm_core::io::resolve_phase_stem`) and `phase.stamp-review`; any other
+/// operation is the host's `host.unknown-operation`. Each call is logged in
+/// [`StoreItems::calls`] as `<op> <input>`.
+pub struct StoreItems<'a, S> {
+    /// The store answered from, and read and written through.
+    pub store: &'a mut S,
+    /// Every operation called, as `<op> <input>`.
+    pub calls: Vec<String>,
+}
 
-impl<S: rdm_core::store::Store> StoreTasks<'_, S> {
-    fn core(err: rdm_core::error::Error) -> ExtensionError {
+impl<'a, S> StoreItems<'a, S> {
+    /// Items answered from `store`, with an empty call log.
+    pub fn new(store: &'a mut S) -> StoreItems<'a, S> {
+        StoreItems {
+            store,
+            calls: Vec::new(),
+        }
+    }
+}
+
+/// The keys `task.get` answers (`rdm_ext_tasks::json::TaskRecordJson`),
+/// built here because this crate depends on no extension.
+fn task_record(slug: &str, doc: &rdm_core::document::Document<rdm_core::model::Task>) -> Value {
+    let fm = &doc.frontmatter;
+    let mut out = json!({
+        "kind": "task",
+        "slug": slug,
+        "ref": format!("task/{slug}"),
+        "review_ref": format!("task/{slug}"),
+        "project": fm.project,
+        "title": fm.title,
+        "status": fm.status.to_string(),
+        "priority": fm.priority.to_string(),
+        "created": fm.created.to_string(),
+        "body": doc.body,
+    });
+    if let Some(tags) = &fm.tags {
+        out["tags"] = json!(tags);
+    }
+    if let Some(completed) = &fm.completed {
+        out["completed"] = json!(completed.to_string());
+    }
+    if let Some(commit) = &fm.commit {
+        out["commit"] = json!(commit);
+    }
+    if let Some(head) = &fm.started_head {
+        out["started_head"] = json!(head);
+    }
+    if let Some(reason) = &fm.close_reason {
+        out["close_reason"] = json!(reason);
+    }
+    if let Some(o) = &fm.gate_override {
+        out["gate_override"] = serde_json::to_value(o).expect("a gate override serialises");
+    }
+    if let Some(sha) = &fm.review_sha {
+        out["review_sha"] = json!(sha);
+    }
+    if let Some(branch) = &fm.review_branch {
+        out["review_branch"] = json!(branch);
+    }
+    out
+}
+
+/// A phase's keys, as `phase.get` and `roadmap.records` answer them, built
+/// here because this crate depends on no extension.
+fn phase_record(
+    roadmap: &str,
+    stem: &str,
+    doc: &rdm_core::document::Document<rdm_core::model::Phase>,
+) -> Value {
+    let fm = &doc.frontmatter;
+    let mut out = json!({
+        "kind": "phase",
+        "roadmap": roadmap,
+        "stem": stem,
+        "number": fm.phase,
+        "phase": fm.phase,
+        "title": fm.title,
+        "status": fm.status.to_string(),
+        "body": doc.body,
+    });
+    if let Some(tags) = &fm.tags {
+        out["tags"] = json!(tags);
+    }
+    for (key, value) in [
+        ("review_sha", &fm.review_sha),
+        ("review_branch", &fm.review_branch),
+        ("commit", &fm.commit),
+        ("started_head", &fm.started_head),
+        ("blocked_reason", &fm.blocked_reason),
+    ] {
+        if let Some(value) = value {
+            out[key] = json!(value);
+        }
+    }
+    if let Some(completed) = &fm.completed {
+        out["completed"] = json!(completed.to_string());
+    }
+    if let Some(difficulty) = &fm.difficulty {
+        out["difficulty"] = json!(difficulty.to_string());
+    }
+    if let Some(model) = &fm.model {
+        out["model"] = json!(model.to_string());
+    }
+    out
+}
+
+/// The statuses of `phases`, as strings.
+fn phase_statuses(
+    phases: &[(String, rdm_core::document::Document<rdm_core::model::Phase>)],
+) -> Vec<String> {
+    phases
+        .iter()
+        .map(|(_, doc)| doc.frontmatter.status.to_string())
+        .collect()
+}
+
+impl<S: rdm_core::store::Store> StoreItems<'_, S> {
+    fn tasks(err: rdm_core::error::Error) -> ExtensionError {
         crate::Kit::new("tasks").core(err)
+    }
+
+    fn roadmaps(err: rdm_core::error::Error) -> ExtensionError {
+        crate::Kit::new("roadmaps").core(err)
     }
 
     fn answer(&mut self, op: &str, input: &Value) -> Result<Value, ExtensionError> {
         let project = input["project"].as_str().unwrap_or_default();
         let slug = input["slug"].as_str().unwrap_or_default();
-        let record = |slug: &str, doc: &rdm_core::document::Document<rdm_core::model::Task>| {
-            // The keys `task.get` answers (`rdm_ext_tasks::json::TaskRecordJson`),
-            // built here because this crate does not depend on the tasks
-            // extension.
-            let fm = &doc.frontmatter;
-            let mut out = json!({
-                "kind": "task",
-                "slug": slug,
-                "ref": format!("task/{slug}"),
-                "review_ref": format!("task/{slug}"),
-                "project": fm.project,
-                "title": fm.title,
-                "status": fm.status.to_string(),
-                "priority": fm.priority.to_string(),
-                "created": fm.created.to_string(),
-                "body": doc.body,
-            });
-            if let Some(tags) = &fm.tags {
-                out["tags"] = json!(tags);
-            }
-            if let Some(completed) = &fm.completed {
-                out["completed"] = json!(completed.to_string());
-            }
-            if let Some(commit) = &fm.commit {
-                out["commit"] = json!(commit);
-            }
-            if let Some(head) = &fm.started_head {
-                out["started_head"] = json!(head);
-            }
-            if let Some(reason) = &fm.close_reason {
-                out["close_reason"] = json!(reason);
-            }
-            if let Some(o) = &fm.gate_override {
-                out["gate_override"] = serde_json::to_value(o).expect("a gate override serialises");
-            }
-            if let Some(sha) = &doc.frontmatter.review_sha {
-                out["review_sha"] = json!(sha);
-            }
-            if let Some(branch) = &doc.frontmatter.review_branch {
-                out["review_branch"] = json!(branch);
-            }
-            out
-        };
+        let roadmap = input["roadmap"].as_str().unwrap_or_default();
+        let store = &mut *self.store;
         match op {
-            "task.get" => rdm_core::io::load_task(&*self.0, project, slug)
-                .map(|doc| record(slug, &doc))
-                .map_err(Self::core),
+            "task.get" => rdm_core::io::load_task(&*store, project, slug)
+                .map(|doc| task_record(slug, &doc))
+                .map_err(Self::tasks),
             "task.records" | "task.list" => {
-                let tasks = rdm_core::io::list_tasks(&*self.0, project).map_err(Self::core)?;
+                let tasks = rdm_core::io::list_tasks(&*store, project).map_err(Self::tasks)?;
                 let active = input["active"].as_bool().unwrap_or(false);
                 let all = input["status"] == "all";
                 Ok(Value::Array(
@@ -546,20 +779,111 @@ impl<S: rdm_core::store::Store> StoreTasks<'_, S> {
                                 (_, false) => !status.is_terminal(),
                             }
                         })
-                        .map(|(slug, doc)| record(slug, doc))
+                        .map(|(slug, doc)| task_record(slug, doc))
                         .collect(),
                 ))
             }
             "task.stamp-review" => {
                 let mut doc =
-                    rdm_core::io::load_task(&*self.0, project, slug).map_err(Self::core)?;
+                    rdm_core::io::load_task(&*store, project, slug).map_err(Self::tasks)?;
                 doc.frontmatter.status = rdm_core::model::TaskStatus::NeedsReview;
                 doc.frontmatter.completed = None;
                 doc.frontmatter.commit = None;
                 doc.frontmatter.review_sha = input["sha"].as_str().map(str::to_string);
                 doc.frontmatter.review_branch = input["branch"].as_str().map(str::to_string);
-                rdm_core::io::write_task(&mut *self.0, project, slug, &doc).map_err(Self::core)?;
-                Ok(record(slug, &doc))
+                rdm_core::io::write_task(store, project, slug, &doc).map_err(Self::tasks)?;
+                Ok(task_record(slug, &doc))
+            }
+            "task.fold-into" => {
+                let mut doc =
+                    rdm_core::io::load_task(&*store, project, slug).map_err(Self::tasks)?;
+                doc.frontmatter.status = rdm_core::model::TaskStatus::Done;
+                doc.frontmatter.completed = Some(chrono::Local::now().date_naive());
+                doc.frontmatter.review_sha = None;
+                doc.frontmatter.review_branch = None;
+                doc.body = folded_body(
+                    &doc.body,
+                    roadmap,
+                    input["stem"].as_str().unwrap_or_default(),
+                );
+                rdm_core::io::write_task(store, project, slug, &doc).map_err(Self::tasks)?;
+                Ok(task_record(slug, &doc))
+            }
+            "roadmap.get" => rdm_core::io::load_roadmap(&*store, project, slug)
+                .map(|doc| json!({ "slug": slug, "title": doc.frontmatter.title }))
+                .map_err(Self::roadmaps),
+            "roadmap.show" => {
+                rdm_core::io::load_roadmap(&*store, project, slug).map_err(Self::roadmaps)?;
+                let phases =
+                    rdm_core::io::list_phases(&*store, project, slug).map_err(Self::roadmaps)?;
+                let done = phases
+                    .iter()
+                    .filter(|(_, doc)| doc.frontmatter.status.is_terminal())
+                    .count();
+                Ok(json!({
+                    "slug": slug,
+                    "total_phases": phases.len(),
+                    "done_phases": done,
+                    "progress": format!("{done}/{} done", phases.len()),
+                }))
+            }
+            "roadmap.records" => {
+                let lenient = input["lenient"].as_bool().unwrap_or(false);
+                let mut records = Vec::new();
+                for doc in rdm_core::io::list_roadmaps(&*store, project).map_err(Self::roadmaps)? {
+                    let fm = &doc.frontmatter;
+                    let phases = match rdm_core::io::list_phases(&*store, project, &fm.roadmap) {
+                        Ok(phases) => Some(phases),
+                        Err(_) if lenient => None,
+                        Err(err) => return Err(Self::roadmaps(err)),
+                    };
+                    let statuses = phases.as_deref().map(phase_statuses).unwrap_or_default();
+                    let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
+                    let mut out = json!({
+                        "slug": fm.roadmap,
+                        "title": fm.title,
+                        "body": doc.body,
+                        "status": computed_status(&statuses),
+                        "phases": phases.map(|phases| {
+                            phases
+                                .iter()
+                                .map(|(stem, phase)| phase_record(&fm.roadmap, stem, phase))
+                                .collect::<Vec<_>>()
+                        }),
+                    });
+                    if let Some(priority) = &fm.priority {
+                        out["priority"] = json!(priority.to_string());
+                    }
+                    if let Some(tags) = &fm.tags {
+                        out["tags"] = json!(tags);
+                    }
+                    if let Some(dependencies) = &fm.dependencies {
+                        out["dependencies"] = json!(dependencies);
+                    }
+                    records.push(out);
+                }
+                Ok(Value::Array(records))
+            }
+            "phase.get" => {
+                let id = input["stem"].as_str().unwrap_or_default();
+                let stem = rdm_core::io::resolve_phase_stem(&*store, project, roadmap, id)
+                    .map_err(Self::roadmaps)?;
+                rdm_core::io::load_phase(&*store, project, roadmap, &stem)
+                    .map(|doc| phase_record(roadmap, &stem, &doc))
+                    .map_err(Self::roadmaps)
+            }
+            "phase.stamp-review" => {
+                let stem = input["stem"].as_str().unwrap_or_default();
+                let mut doc = rdm_core::io::load_phase(&*store, project, roadmap, stem)
+                    .map_err(Self::roadmaps)?;
+                doc.frontmatter.status = rdm_core::model::PhaseStatus::NeedsReview;
+                doc.frontmatter.completed = None;
+                doc.frontmatter.commit = None;
+                doc.frontmatter.review_sha = input["sha"].as_str().map(str::to_string);
+                doc.frontmatter.review_branch = input["branch"].as_str().map(str::to_string);
+                rdm_core::io::write_phase(store, project, roadmap, stem, &doc)
+                    .map_err(Self::roadmaps)?;
+                Ok(phase_record(roadmap, stem, &doc))
             }
             other => Err(ExtensionError::new(
                 "host.unknown-operation",
@@ -570,26 +894,27 @@ impl<S: rdm_core::store::Store> StoreTasks<'_, S> {
     }
 }
 
-impl<S: rdm_core::store::Store> crate::items::Calls for StoreTasks<'_, S> {
+impl<S: rdm_core::store::Store> crate::items::Calls for StoreItems<'_, S> {
     fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        self.calls.push(format!("{op} {input}"));
         self.answer(op, &input)
     }
 }
 
-impl<S: rdm_core::store::Store> rdm_core::store::Store for StoreTasks<'_, S> {
+impl<S: rdm_core::store::Store> rdm_core::store::Store for StoreItems<'_, S> {
     fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
-        self.0.read(path)
+        self.store.read(path)
     }
 
     fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
-        self.0.exists(path)
+        self.store.exists(path)
     }
 
     fn list(
         &self,
         path: &rdm_core::store::RelPath,
     ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
-        self.0.list(path)
+        self.store.list(path)
     }
 
     fn write(
@@ -597,32 +922,32 @@ impl<S: rdm_core::store::Store> rdm_core::store::Store for StoreTasks<'_, S> {
         path: &rdm_core::store::RelPath,
         content: String,
     ) -> rdm_core::kernel::Result<()> {
-        self.0.write(path, content)
+        self.store.write(path, content)
     }
 
     fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
-        self.0.delete(path)
+        self.store.delete(path)
     }
 
     fn commit(&mut self) -> rdm_core::kernel::Result<()> {
-        self.0.commit()
+        self.store.commit()
     }
 
     fn discard(&mut self) {
-        self.0.discard();
+        self.store.discard();
     }
 
     fn modified(
         &self,
         path: &rdm_core::store::RelPath,
     ) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
-        self.0.modified(path)
+        self.store.modified(path)
     }
 }
 
-impl<S: rdm_core::store::VersionedStore> rdm_core::store::VersionedStore for StoreTasks<'_, S> {
+impl<S: rdm_core::store::VersionedStore> rdm_core::store::VersionedStore for StoreItems<'_, S> {
     fn head_sha(&self) -> rdm_core::kernel::Result<String> {
-        self.0.head_sha()
+        self.store.head_sha()
     }
 
     fn fetch_body_at(
@@ -630,17 +955,17 @@ impl<S: rdm_core::store::VersionedStore> rdm_core::store::VersionedStore for Sto
         path: &rdm_core::store::RelPath,
         sha: &str,
     ) -> rdm_core::kernel::Result<String> {
-        self.0.fetch_body_at(path, sha)
+        self.store.fetch_body_at(path, sha)
     }
 
     fn revisions_of(
         &self,
         path: &rdm_core::store::RelPath,
     ) -> rdm_core::kernel::Result<Vec<rdm_core::store::Revision>> {
-        self.0.revisions_of(path)
+        self.store.revisions_of(path)
     }
 
     fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
-        self.0.resolve_revision(rev)
+        self.store.resolve_revision(rev)
     }
 }

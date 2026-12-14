@@ -496,7 +496,7 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "old-task", "Old Task", None, 90);
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -510,7 +510,7 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "new-task", "New Task", None, 5);
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -524,7 +524,7 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "boundary-task", "Boundary Task", None, 60);
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -539,7 +539,7 @@ mod tests {
         create_backdated_task(&mut store, "wip-task", "WIP Task", None, 90);
         set_task_status(&mut store, "acme", "wip-task", TaskStatus::InProgress).unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -554,7 +554,7 @@ mod tests {
         create_backdated_task(&mut store, "nr-task", "NR Task", None, 90);
         set_task_status(&mut store, "acme", "nr-task", TaskStatus::NeedsReview).unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -569,7 +569,7 @@ mod tests {
         create_backdated_task(&mut store, "done-task", "Done Task", None, 90);
         set_task_status(&mut store, "acme", "done-task", TaskStatus::Done).unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -591,14 +591,14 @@ mod tests {
             tag: None,
         };
         let narrow_report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &narrow,
         )
         .unwrap();
         let wide_report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &wide,
@@ -662,7 +662,7 @@ mod tests {
         .unwrap();
 
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -706,7 +706,7 @@ mod tests {
             .unwrap();
         }
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -750,7 +750,7 @@ mod tests {
         .unwrap();
         set_task_status(&mut store, "acme", "dup-2", TaskStatus::Done).unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -795,7 +795,7 @@ mod tests {
             tag: Some("search".to_string()),
         };
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &opts,
@@ -859,7 +859,7 @@ mod tests {
         .unwrap();
 
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -920,7 +920,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -953,7 +953,7 @@ mod tests {
             .unwrap();
         }
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -986,7 +986,7 @@ mod tests {
         }
         set_task_status(&mut store, "acme", "t2", TaskStatus::Done).unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1015,7 +1015,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1040,7 +1040,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1084,7 +1084,7 @@ mod tests {
         }
         // Without scoping, both a billing and an auth cluster exist.
         let unscoped = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1099,7 +1099,7 @@ mod tests {
             tag: Some("auth".to_string()),
         };
         let scoped = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &opts,
@@ -1153,7 +1153,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1203,7 +1203,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1263,7 +1263,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1291,7 +1291,7 @@ mod tests {
         )
         .unwrap();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1341,7 +1341,7 @@ mod tests {
 
         // Sanity: flagged before archiving.
         let before = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1357,7 +1357,7 @@ mod tests {
         archive_roadmap(&mut store, "acme", "archive-me");
 
         let after = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1413,7 +1413,7 @@ mod tests {
             tag: Some("nonexistent-tag".to_string()),
         };
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &opts,
@@ -1434,7 +1434,7 @@ mod tests {
     fn empty_project_returns_empty_report() {
         let mut store = setup_store();
         let report = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "acme",
             &ReportOptions::default(),
@@ -1450,7 +1450,7 @@ mod tests {
     fn report_errors_on_missing_project() {
         let mut store = MemoryStore::new();
         let err = report(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "nope",
             &ReportOptions::default(),

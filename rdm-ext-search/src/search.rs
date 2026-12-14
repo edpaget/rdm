@@ -868,7 +868,7 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Fix Login Bug",
             &filter,
@@ -883,7 +883,7 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "fx logn bg",
             &filter,
@@ -900,7 +900,7 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "special characters",
             &filter,
@@ -917,7 +917,7 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "xyzzy-nonexistent-qqq",
             &filter,
@@ -934,7 +934,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "widget",
             &filter,
@@ -953,7 +953,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "widget",
             &filter,
@@ -973,7 +973,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "bug",
             &filter,
@@ -1009,7 +1009,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "widget",
             &filter,
@@ -1035,7 +1035,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "search",
             &filter,
@@ -1070,7 +1070,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "",
             &filter,
@@ -1101,7 +1101,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "",
             &filter,
@@ -1137,7 +1137,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "task",
             &filter,
@@ -1155,7 +1155,7 @@ mod tests {
         // "search" appears in the title of "Add Search Feature" and in the body
         // The title match should score higher.
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "search",
             &filter,
@@ -1179,7 +1179,7 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Widget Launch",
             &filter,
@@ -1231,7 +1231,7 @@ mod tests {
             ..Default::default()
         };
         let results_default = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "authentication",
             &filter_default,
@@ -1245,7 +1245,7 @@ mod tests {
             ..Default::default()
         };
         let results_all = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "authentication",
             &filter_no_cutoff,
@@ -1270,7 +1270,7 @@ mod tests {
         };
         // A vague query that matches many items with varying scores
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "w",
             &filter,
@@ -1284,7 +1284,7 @@ mod tests {
             ..Default::default()
         };
         let strict_results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "w",
             &strict_filter,
@@ -1306,7 +1306,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Widget",
             &filter_high,
@@ -1324,7 +1324,7 @@ mod tests {
             ..Default::default()
         };
         let results_neg = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Widget",
             &filter_neg,
@@ -1335,7 +1335,7 @@ mod tests {
             ..Default::default()
         };
         let results_zero = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Widget",
             &filter_zero,
@@ -1358,7 +1358,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Widget",
             &filter,
@@ -1487,7 +1487,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "task",
             &filter,
@@ -1512,7 +1512,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "rust",
             &filter,
@@ -1554,7 +1554,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "rust",
             &filter,
@@ -1588,7 +1588,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "task",
             &filter,
@@ -1612,7 +1612,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "",
             &filter,
@@ -1636,7 +1636,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "task",
             &filter,
@@ -1662,7 +1662,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "task",
             &filter,
@@ -1683,7 +1683,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Design",
             &filter,
@@ -1793,7 +1793,7 @@ mod tests {
         };
         for query in ["aardvark", "wombat"] {
             let results = search(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 builtin(),
                 query,
                 &filter,
@@ -1806,7 +1806,7 @@ mod tests {
         }
         // The title names the change target like any other kind.
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "aardvark",
             &filter,
@@ -1839,7 +1839,7 @@ mod tests {
             )
             .unwrap();
         let err = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Review",
             &SearchFilter::default(),
@@ -1864,7 +1864,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "zanzibar",
             &filter,
@@ -1885,7 +1885,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "quokka",
             &filter,
@@ -1910,7 +1910,7 @@ mod tests {
         };
         // "widget" matches roadmap/phase content but no review text.
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "widget",
             &filter,
@@ -1927,7 +1927,7 @@ mod tests {
         let mut store = setup_test_store();
         add_review(&mut store);
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "zanzibar",
             &SearchFilter::default(),
@@ -1950,7 +1950,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "zanzibar",
             &filter,
@@ -1967,7 +1967,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "zanzibar",
             &filter,
@@ -1994,7 +1994,7 @@ mod tests {
         )
         .unwrap();
         let unfiltered = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "quokka",
             &SearchFilter::default(),
@@ -2010,7 +2010,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "quokka",
             &filter,
@@ -2077,7 +2077,7 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "widget",
             &filter,
@@ -2108,7 +2108,7 @@ mod tests {
         );
 
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "Fix Login Bug",
             &filter,
@@ -2124,7 +2124,7 @@ mod tests {
         );
 
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "zanzibar",
             &filter,

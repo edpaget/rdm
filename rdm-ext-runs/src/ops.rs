@@ -699,7 +699,7 @@ mod tests {
 
     fn record(store: &mut MemoryStore, target: RunTarget, now: DateTime<Utc>) -> String {
         create_run(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -766,7 +766,7 @@ mod tests {
     fn create_run_records_an_open_run() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::DispatchPhase,
@@ -790,7 +790,7 @@ mod tests {
     fn create_run_treats_empty_session_and_args_as_absent() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -810,7 +810,7 @@ mod tests {
         let mut store = setup_store();
         let mut req = |project: &'static str, target: RunTarget| {
             create_run(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 CreateRun {
                     project,
                     driver: RunDriver::Autopilot,

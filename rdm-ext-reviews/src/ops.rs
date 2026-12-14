@@ -3384,7 +3384,7 @@ mod tests {
     fn set_summary_replaces_draft_body() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3413,7 +3413,7 @@ mod tests {
     fn set_summary_rejects_empty_clobber_without_clear() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3449,7 +3449,7 @@ mod tests {
     fn set_summary_rejects_submitted_review() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3500,7 +3500,7 @@ mod tests {
         verdict: Verdict,
     ) -> rdm_core::model::PlanStatus {
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3542,7 +3542,7 @@ mod tests {
             let mut store = setup_store_with_items();
             seed_plan(&mut store, "impl-login");
             let doc = create_review(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 CreateReview {
                     project: "test",
                     author,
@@ -3632,7 +3632,7 @@ mod tests {
         let mut store = setup_store_with_items();
         seed_plan(&mut store, "impl-login");
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3661,7 +3661,7 @@ mod tests {
     fn review_start_on_a_missing_plan_reports_a_missing_target() {
         let mut store = setup_store_with_items();
         let err = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3686,7 +3686,7 @@ mod tests {
         let mut store = setup_store_with_items();
         seed_plan(&mut store, "impl-login");
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3701,7 +3701,7 @@ mod tests {
         )
         .unwrap();
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: &doc.frontmatter.id,
@@ -3969,7 +3969,7 @@ mod tests {
                 is_expected(count_open_reviews(&store, "test").unwrap_err());
                 is_expected(
                     add_comment(
-                        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                         AddComment {
                             project: "test",
                             review_id: "bad",
@@ -4019,7 +4019,7 @@ mod tests {
                 is_expected(delete_review(&mut store, "test", "bad", true).unwrap_err());
                 is_expected(
                     create_review(
-                        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                         CreateReview {
                             project: "test",
                             author: "test",
@@ -4116,7 +4116,7 @@ mod tests {
             ("a".repeat(40), Some("--all".into()), "base"),
         ] {
             assert!(
-                matches!(create_review(&mut rdm_extkit::test_support::StoreTasks(&mut NoPlanAccess), CreateReview {
+                matches!(create_review(&mut rdm_extkit::test_support::StoreItems::new(&mut NoPlanAccess), CreateReview {
                 project: "test", author: "test", target: ReviewTarget::Change { head, base },
                 body: None, implements: None, change_branch: None, follows: None,
             }), Err(Error::Core(CoreError::InvalidStoredChangeRevision { field: f, .. })) if f == field)
@@ -4350,7 +4350,7 @@ mod tests {
         add_unknown_keys(&mut store, &path);
 
         add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4374,7 +4374,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4401,7 +4401,7 @@ mod tests {
             (None, Some("src/lib.rs")),
         ] {
             let err = add_comment(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 AddComment {
                     project: "test",
                     review_id: "r1",
@@ -4423,7 +4423,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4443,7 +4443,7 @@ mod tests {
     fn add_comment_stores_a_normalized_intended_path_with_its_reason() {
         let mut store = store_with_change_review("r1");
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4486,7 +4486,7 @@ mod tests {
         document: ReviewTarget,
     ) -> Result<Document<Review>> {
         add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4519,7 +4519,7 @@ mod tests {
     fn add_comment_accepts_an_explicit_whole_document_state_with_a_document() {
         let mut store = store_with_change_review_and_items("r1");
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4579,7 +4579,7 @@ mod tests {
         for (anchor, anchor_state, intended_path) in cases {
             let mut store = store_with_change_review_and_items("r1");
             let err = add_comment(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 AddComment {
                     project: "test",
                     review_id: "r1",
@@ -4647,7 +4647,7 @@ mod tests {
     fn add_comment_with_anchor_rejects_a_requested_anchor_alongside_a_document() {
         let mut store = store_with_change_review_and_items("r1");
         let err = add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             Some(&anchor_source()),
             AddComment {
                 project: "test",
@@ -4672,7 +4672,7 @@ mod tests {
     fn add_comment_with_anchor_passes_a_document_through_when_no_anchor_is_requested() {
         let mut store = store_with_change_review_and_items("r1");
         let added = add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             None::<&rdm_core::source::MemorySourceRepo>,
             AddComment {
                 project: "test",
@@ -4723,7 +4723,7 @@ mod tests {
     fn update_comment_set_clears_and_clear_restamps_the_anchor_state() {
         let mut store = store_with_change_review("r1");
         add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4880,7 +4880,7 @@ mod tests {
         mode: OnAnchorFailure,
     ) -> Result<AddedComment> {
         add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             Some(source),
             AddComment {
                 project: "test",
@@ -5012,7 +5012,7 @@ mod tests {
     fn add_comment_with_anchor_needs_a_source_for_a_change_anchor() {
         let mut store = store_with_change_review("r1");
         let err = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             None,
             AddComment {
                 project: "test",
@@ -5038,7 +5038,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             None,
             AddComment {
                 project: "test",
@@ -5068,7 +5068,7 @@ mod tests {
         rdm_core::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         rdm_core::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             None,
             AddComment {
                 project: "test",
@@ -5113,7 +5113,7 @@ mod tests {
         mode: OnAnchorFailure,
     ) -> Result<AddedComment> {
         add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             None,
             AddComment {
                 project: "test",
@@ -5211,7 +5211,7 @@ mod tests {
             snippet: "not what line one says".to_string(),
         };
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -5224,7 +5224,7 @@ mod tests {
         assert!(matches!(err, Error::LineAnchorMustBeDerived), "{err}");
 
         add_comment(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             AddComment {
                 project: "test",
                 review_id: "r1",

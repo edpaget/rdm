@@ -455,7 +455,7 @@ mod tests {
 
     fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<Document<Plan>> {
         create_plan(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             CreatePlan {
                 project: "test",
                 slug,
@@ -595,7 +595,7 @@ mod tests {
         create(&mut store, "plan-a", task_ref()).unwrap();
         create(&mut store, "plan-b", task_ref()).unwrap();
         create_plan(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-c",
@@ -621,7 +621,7 @@ mod tests {
     fn create_plan_rejects_self_supersede() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-a",
@@ -642,7 +642,7 @@ mod tests {
     fn create_plan_rejects_missing_supersede_target() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",
@@ -663,7 +663,7 @@ mod tests {
     fn create_plan_rejects_a_non_plan_supersede_kind() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",

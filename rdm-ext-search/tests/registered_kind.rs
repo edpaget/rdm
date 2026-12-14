@@ -137,7 +137,7 @@ fn hit<'a>(results: &'a [SearchResult], kind: &str) -> Option<&'a SearchResult> 
 fn a_searchable_registered_kind_is_searched_and_a_non_searchable_one_is_not() {
     let mut store = store();
     let results = search(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         &registry(),
         "lantern",
         &every_hit(),
@@ -198,7 +198,7 @@ fn kind_and_status_filters_leave_a_registered_kind_out_and_tags_select_it() {
     let registry = registry();
     let mut found = |filter: SearchFilter| {
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             &registry,
             "lantern",
             &filter,
@@ -248,7 +248,7 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
         let mut store = store_with_widget(text);
         assert!(
             search(
-                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                 &registry(),
                 "lantern",
                 &every_hit()
@@ -259,7 +259,7 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
         // Over the built-in registry the widget is not searched, so the
         // same store searches cleanly.
         let results = search(
-            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             builtin(),
             "lantern",
             &every_hit(),
@@ -273,7 +273,7 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
 fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
     let mut store = store_with_widget("---\ntitle:\n- Lantern\nstatus: open\n---\n\nA lantern.\n");
     let results = search(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         &registry(),
         "lantern",
         &every_hit(),
@@ -290,7 +290,7 @@ fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
 fn a_kind_without_a_title_role_is_titled_by_its_label() {
     let mut store = store();
     let results = search(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         &registry(),
         "lantern",
         &every_hit(),

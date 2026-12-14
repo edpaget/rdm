@@ -126,7 +126,7 @@ fn plan_repo() -> tempfile::TempDir {
         stem: bouncy.clone(),
     };
     rdm_ext_plans::ops::create_plan(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreatePlan {
             project: "p",
             slug: "bouncy-plan",
@@ -143,7 +143,7 @@ fn plan_repo() -> tempfile::TempDir {
     });
     let review = |store: &mut GitStore, target: ReviewTarget, implements, verdict, comment| {
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut rdm_extkit::test_support::StoreTasks(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store),
             rdm_ext_reviews::ops::CreateReview {
                 project: "p",
                 author: "t",
@@ -158,7 +158,7 @@ fn plan_repo() -> tempfile::TempDir {
         let id = doc.frontmatter.id;
         if comment {
             rdm_ext_reviews::ops::add_comment(
-                &mut rdm_extkit::test_support::StoreTasks(store),
+                &mut rdm_extkit::test_support::StoreItems::new(store),
                 rdm_ext_reviews::ops::AddComment {
                     project: "p",
                     review_id: &id,
@@ -212,7 +212,7 @@ fn plan_repo() -> tempfile::TempDir {
         false,
     );
     let run = rdm_ext_runs::ops::create_run(
-        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         CreateRun {
             project: "p",
             driver: RunDriver::Autopilot,

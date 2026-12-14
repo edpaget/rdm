@@ -702,7 +702,7 @@ mod tests {
             s.commit().unwrap();
         }
         let run = rdm_ext_runs::ops::create_run(
-            &mut rdm_extkit::test_support::StoreTasks(&mut s),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut s),
             CreateRun {
                 project: "p",
                 driver: RunDriver::Autopilot,

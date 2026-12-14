@@ -17,7 +17,11 @@
 //! done-ness and progress read more: its own phases, through
 //! `roadmap.show`. A phase number is resolved against its roadmap's phases.
 //! A project's tasks are read in one call: `task.records` (every task with
-//! its body and stamps) or `task.list` (the filtered summaries).
+//! its body and stamps) or `task.list` (the filtered summaries); its
+//! roadmaps, each with its computed status and its phases, likewise:
+//! `roadmap.records`. A phase's review stamp is written through
+//! `phase.stamp-review`, a task's consolidation into a phase through
+//! `task.fold-into`.
 //!
 //! An item that does not exist is the serving extension's own `not-found`
 //! error ([`is_absent`]). Every other failure — the item's document does
@@ -32,7 +36,7 @@
 
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::model::{Difficulty, ModelTier, PhaseStatus, Priority, TaskStatus};
 use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
 use serde::Deserialize;
@@ -312,6 +316,79 @@ pub struct TaskRecord {
     pub commit: Option<String>,
 }
 
+/// One roadmap as `roadmap.records` reports it: what its document says,
+/// its status computed from its phases, and its phases.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RoadmapRecord {
+    /// The roadmap's slug.
+    pub slug: String,
+    /// Its title.
+    pub title: String,
+    /// Its priority, if any.
+    #[serde(default)]
+    pub priority: Option<Priority>,
+    /// Its tags, if any.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// Its body.
+    #[serde(default)]
+    pub body: String,
+    /// The roadmaps it depends on, if any.
+    #[serde(default)]
+    pub dependencies: Option<Vec<String>>,
+    /// Its status, computed from its phases: `not-started`, `in-progress`
+    /// or `done`.
+    pub status: String,
+    /// Its phases in phase order; `None` when they could not be read and
+    /// the listing was lenient.
+    #[serde(default)]
+    pub phases: Option<Vec<PhaseRecord>>,
+}
+
+/// One phase as `roadmap.records` reports it: what its document says,
+/// stamps included.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PhaseRecord {
+    /// The phase's stem.
+    pub stem: String,
+    /// Its number.
+    pub number: u32,
+    /// Its title.
+    pub title: String,
+    /// Its status.
+    pub status: PhaseStatus,
+    /// Its tags, if any.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// Its body.
+    #[serde(default)]
+    pub body: String,
+    /// The source HEAD stamped when it entered `needs-review`.
+    #[serde(default)]
+    pub review_sha: Option<String>,
+    /// The branch stamped when it entered `needs-review`.
+    #[serde(default)]
+    pub review_branch: Option<String>,
+    /// The commit that completed it.
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// When it was completed.
+    #[serde(default)]
+    pub completed: Option<NaiveDate>,
+    /// The commit its worktree was at when its own work began, if recorded.
+    #[serde(default)]
+    pub started_head: Option<String>,
+    /// Why it is blocked, if recorded.
+    #[serde(default)]
+    pub blocked_reason: Option<String>,
+    /// Its difficulty estimate, if any.
+    #[serde(default)]
+    pub difficulty: Option<Difficulty>,
+    /// Its model-tier estimate, if any.
+    #[serde(default)]
+    pub model: Option<ModelTier>,
+}
+
 /// An item operation's output that is not the shape its caller reads.
 fn malformed(op: &str, err: &serde_json::Error) -> ExtensionError {
     ExtensionError::new(
@@ -462,6 +539,94 @@ impl<C: Calls> PlanItems<C> {
             Err(err) if is_absent(&err) => Ok(false),
             Err(err) => Err(err),
         }
+    }
+
+    /// Whether the phase `identifier` (a stem or a number) names exists in
+    /// `roadmap`, reading the phase alone (`phase.get`): a missing phase
+    /// and a missing roadmap are both absent.
+    ///
+    /// # Errors
+    ///
+    /// `phase.get`'s error when it fails for any reason but the phase's or
+    /// roadmap's absence.
+    pub fn phase_exists(
+        &mut self,
+        project: &str,
+        roadmap: &str,
+        identifier: &str,
+    ) -> Result<bool, ExtensionError> {
+        let item = ItemRef::Phase {
+            roadmap: roadmap.to_string(),
+            stem: identifier.to_string(),
+        };
+        match self.get(project, &item).expect("a phase is read") {
+            Ok(_) => Ok(true),
+            Err(err) if is_absent(&err) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Every active roadmap in `project`, sorted by slug, each with its
+    /// computed status and its phases (`roadmap.records`). With `lenient`,
+    /// a roadmap whose phases cannot be read is kept with `phases: None`
+    /// rather than failing the listing.
+    ///
+    /// # Errors
+    ///
+    /// `roadmap.records`' error.
+    pub fn roadmaps(
+        &mut self,
+        project: &str,
+        lenient: bool,
+    ) -> Result<Vec<RoadmapRecord>, ExtensionError> {
+        let mut input = json!({ "project": project });
+        if lenient {
+            input["lenient"] = json!(true);
+        }
+        let read = self.calls.call("roadmap.records", input)?;
+        serde_json::from_value(read).map_err(|err| malformed("roadmap.records", &err))
+    }
+
+    /// Sets phase `stem` of `roadmap` in `project` to `needs-review`,
+    /// stamped with `sha` and `branch` (`phase.stamp-review`).
+    ///
+    /// # Errors
+    ///
+    /// `phase.stamp-review`'s error.
+    pub fn stamp_phase_review(
+        &mut self,
+        project: &str,
+        roadmap: &str,
+        stem: &str,
+        sha: &str,
+        branch: Option<&str>,
+    ) -> Result<(), ExtensionError> {
+        let mut input = json!({ "project": project, "roadmap": roadmap, "stem": stem, "sha": sha });
+        if let Some(branch) = branch {
+            input["branch"] = json!(branch);
+        }
+        self.calls.call("phase.stamp-review", input).map(|_| ())
+    }
+
+    /// Marks the task `slug` in `project` done as consolidated into phase
+    /// `stem` of `roadmap`, its body ending with a pointer there
+    /// (`task.fold-into`); the task as written.
+    ///
+    /// # Errors
+    ///
+    /// `task.fold-into`'s error.
+    pub fn fold_task_into(
+        &mut self,
+        project: &str,
+        slug: &str,
+        roadmap: &str,
+        stem: &str,
+    ) -> Result<TaskRecord, ExtensionError> {
+        let read = self.calls.call(
+            "task.fold-into",
+            json!({ "project": project, "slug": slug, "roadmap": roadmap, "stem": stem }),
+        )?;
+        serde_json::from_value(read).map_err(|err| malformed("task.fold-into", &err))
     }
 
     /// The task `slug` in `project`, read alone through `task.get`; `None`
