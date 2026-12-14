@@ -1,6 +1,7 @@
-//! The roadmaps extension's errors: the refusal of consolidating a task
-//! twice, plus every `rdm_core` error the roadmap and phase logic passes on
-//! and every host operation error it meets reading an item it does not own.
+//! The roadmaps extension's errors: the roadmap and phase refusals, plus
+//! every `rdm_core` error the roadmap and phase logic passes on, every host
+//! operation error it meets reading an item it does not own, and the
+//! kernel's refusal to relocate a document.
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
@@ -26,10 +27,35 @@ pub enum Error {
     /// error, whose message this one prints and whose code and class it
     /// keeps.
     Host(ExtensionError),
+    /// A roadmap slug collided with a reserved prefix (see
+    /// [`rdm_core::builtin_kinds::is_reserved_roadmap_slug`]).
+    ReservedRoadmapSlug(String),
+    /// Adding a dependency would create a cycle.
+    CyclicDependency(String),
+    /// A specified phase stem is not part of the source roadmap.
+    InvalidPhaseSelection(String),
+    /// The roadmap has incomplete phases and cannot be archived without force.
+    RoadmapHasIncompletePhases(String),
+    /// A `phase update --start-commit` targeted a phase that already has a
+    /// recorded `started_head`. The field is write-once: the new value is
+    /// rejected and the existing one — what `review source` uses — is left
+    /// untouched.
+    StartHeadAlreadyRecorded {
+        /// The already-recorded value.
+        existing: String,
+    },
+    /// A conditional estimate targeted a changed phase or an already-set
+    /// estimate.
+    PhaseEstimateConflict(String),
     /// The task is already in a terminal status (`done` or `wont-fix`) and
     /// cannot be consolidated into a roadmap — a task can only be folded
     /// once.
     TaskAlreadyConsolidated(String),
+    /// The kernel refused to relocate a document between layouts. A store
+    /// failure is reported as [`Error::Core`] instead; archive and unarchive
+    /// check that what they move exists first, so any other refusal is
+    /// internal.
+    Relocate(rdm_core::kernel::relocate::RelocateError),
 }
 
 /// A `Result` whose error is the roadmaps extension's [`Error`].
@@ -40,6 +66,34 @@ impl fmt::Display for Error {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
             Error::Host(err) => f.write_str(&err.message),
+            Error::ReservedRoadmapSlug(slug) => {
+                write!(
+                    f,
+                    "'{slug}' is a reserved prefix and cannot be used as a roadmap slug"
+                )
+            }
+            Error::CyclicDependency(msg) => {
+                write!(f, "cyclic dependency: {msg}")
+            }
+            Error::InvalidPhaseSelection(msg) => {
+                write!(f, "invalid phase selection: {msg}")
+            }
+            Error::RoadmapHasIncompletePhases(slug) => {
+                write!(
+                    f,
+                    "roadmap '{slug}' has incomplete phases — pass --force to archive anyway"
+                )
+            }
+            Error::StartHeadAlreadyRecorded { existing } => write!(
+                f,
+                "started_head is already recorded as '{existing}' and is write-once — the new \
+                 value was not written; that recorded value is what `review source` uses"
+            ),
+            Error::PhaseEstimateConflict(stem) => write!(
+                f,
+                "conditional estimate refused for '{stem}': phase changed or difficulty/model is already set; read the phase again before estimating"
+            ),
+            Error::Relocate(err) => fmt::Display::fmt(err, f),
             Error::TaskAlreadyConsolidated(slug) => {
                 write!(
                     f,
@@ -79,6 +133,15 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<rdm_core::kernel::relocate::RelocateError> for Error {
+    fn from(err: rdm_core::kernel::relocate::RelocateError) -> Self {
+        match err {
+            rdm_core::kernel::relocate::RelocateError::Store(err) => Error::Core(err.into()),
+            other => Error::Relocate(other),
+        }
+    }
+}
+
 impl From<ExtensionError> for Error {
     fn from(err: ExtensionError) -> Self {
         Error::Host(err)
@@ -94,7 +157,15 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
-            Error::TaskAlreadyConsolidated(..) => ErrorClass::Conflict,
+            Error::ReservedRoadmapSlug(..) | Error::InvalidPhaseSelection(..) => {
+                ErrorClass::InvalidInput
+            }
+            Error::CyclicDependency(..)
+            | Error::RoadmapHasIncompletePhases(..)
+            | Error::StartHeadAlreadyRecorded { .. }
+            | Error::PhaseEstimateConflict(..)
+            | Error::TaskAlreadyConsolidated(..) => ErrorClass::Conflict,
+            Error::Relocate(..) => ErrorClass::Internal,
         }
     }
 
@@ -157,6 +228,67 @@ mod tests {
             (ext.code.as_str(), ext.class),
             ("tasks.bad", ErrorClass::Conflict)
         );
+    }
+
+    /// Every refusal that moved here from `rdm_core::error::Error` keeps the
+    /// text and the class `rdm_extkit::class_of` gave it there, and gets the
+    /// code `roadmaps.<variant>` the `roadmaps` kit gave it.
+    #[test]
+    fn every_moved_refusal_keeps_its_text_code_and_class() {
+        let cases = [
+            (
+                Error::ReservedRoadmapSlug("change".to_string()),
+                "'change' is a reserved prefix and cannot be used as a roadmap slug",
+                "roadmaps.reserved-roadmap-slug",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::CyclicDependency("a -> b -> a".to_string()),
+                "cyclic dependency: a -> b -> a",
+                "roadmaps.cyclic-dependency",
+                ErrorClass::Conflict,
+            ),
+            (
+                Error::InvalidPhaseSelection("x".to_string()),
+                "invalid phase selection: x",
+                "roadmaps.invalid-phase-selection",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::RoadmapHasIncompletePhases("rm".to_string()),
+                "roadmap 'rm' has incomplete phases — pass --force to archive anyway",
+                "roadmaps.roadmap-has-incomplete-phases",
+                ErrorClass::Conflict,
+            ),
+            (
+                Error::StartHeadAlreadyRecorded {
+                    existing: "abc".to_string(),
+                },
+                "started_head is already recorded as 'abc' and is write-once — the new value was not written; that recorded value is what `review source` uses",
+                "roadmaps.start-head-already-recorded",
+                ErrorClass::Conflict,
+            ),
+            (
+                Error::PhaseEstimateConflict("phase-1-x".to_string()),
+                "conditional estimate refused for 'phase-1-x': phase changed or difficulty/model is already set; read the phase again before estimating",
+                "roadmaps.phase-estimate-conflict",
+                ErrorClass::Conflict,
+            ),
+        ];
+        for (err, text, code, class) in cases {
+            assert_eq!(err.to_string(), text);
+            let ext = err.into_extension_error();
+            assert_eq!((ext.code.as_str(), ext.class), (code, class), "{text}");
+            assert_eq!(ext.message, text);
+        }
+    }
+
+    #[test]
+    fn a_relocate_store_failure_is_a_core_error() {
+        let err = Error::from(rdm_core::kernel::relocate::RelocateError::Store(
+            rdm_core::kernel::Error::Io(std::io::Error::other("disk")),
+        ));
+        assert!(matches!(err, Error::Core(_)), "{err:?}");
     }
 
     #[test]

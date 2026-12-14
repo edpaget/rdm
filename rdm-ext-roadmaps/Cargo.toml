@@ -11,9 +11,10 @@ description = "rdm's built-in roadmaps extension: the roadmap, phase, list, next
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit" }
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-chrono = { workspace = true }
+tempfile = { workspace = true }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

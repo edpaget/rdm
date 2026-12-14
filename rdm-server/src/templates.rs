@@ -412,7 +412,7 @@ pub struct IndexPage {
 /// - Any phase in-progress, or any terminal phase mixed with non-terminal phases → `("in-progress", "in-progress")`
 /// - Otherwise (all not-started, all blocked, or no phases) → `("not-started", "not-started")`
 pub fn computed_roadmap_status(phases: &[PhaseStatus]) -> (&'static str, &'static str) {
-    let status = rdm_core::ops::roadmap::computed_status(phases);
+    let status = rdm_ext_roadmaps::ops::roadmap::computed_status(phases);
     (status.as_str(), status.as_str())
 }
 

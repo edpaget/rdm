@@ -1,26 +1,9 @@
-//! Display formatting for roadmaps, phases, and projects.
+//! Display formatting shared by every kind's renderer, and the link reports.
 //!
 //! - [`format`] — terminal formatting functions for human-readable output
 mod format;
 
 pub use format::*;
-
-/// Formats a roadmap progress label from done/total phase counts.
-///
-/// Returns `no phases` when `total` is zero, `complete` when every phase is
-/// done, and `{done}/{total} done` otherwise. This is the shared wording used
-/// by the JSON summary and (with an extra `not started` special-case at the
-/// call site) other roadmap listing tables.
-#[must_use]
-pub fn roadmap_progress_label(done: usize, total: usize) -> String {
-    if total == 0 {
-        "no phases".to_string()
-    } else if done == total {
-        "complete".to_string()
-    } else {
-        format!("{done}/{total} done")
-    }
-}
 
 /// Truncates `s` to at most `max_len` bytes, appending `...` when truncated.
 ///
@@ -54,26 +37,6 @@ pub fn truncate_snippet(s: &str, max_len: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn progress_label_no_phases() {
-        assert_eq!(roadmap_progress_label(0, 0), "no phases");
-    }
-
-    #[test]
-    fn progress_label_complete() {
-        assert_eq!(roadmap_progress_label(3, 3), "complete");
-    }
-
-    #[test]
-    fn progress_label_partial() {
-        assert_eq!(roadmap_progress_label(1, 3), "1/3 done");
-    }
-
-    #[test]
-    fn progress_label_zero_done_with_phases() {
-        assert_eq!(roadmap_progress_label(0, 3), "0/3 done");
-    }
 
     #[test]
     fn truncate_snippet_short_is_unchanged() {

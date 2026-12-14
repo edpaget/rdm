@@ -78,7 +78,7 @@ fn new_phase(store: &mut GitStore, slug: &str, body: &str) -> String {
     )
     .expect("create phase");
     land(store, &format!("add {slug}"));
-    doc.frontmatter.stem(slug)
+    rdm_ext_roadmaps::ops::phase::stem(&doc.frontmatter, slug)
 }
 
 /// A git plan repo with: a phase that bounces once and has a plan with a

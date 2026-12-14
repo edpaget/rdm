@@ -136,8 +136,7 @@ impl From<&Error> for ProblemDetail {
             // mapped by class in `From<&ExtensionError>`.)
             Error::InvalidReviewTargetRef(_)
             | Error::UnregisteredKind(_)
-            | Error::InvalidBacklinkTarget { .. }
-            | Error::ReservedRoadmapSlug(_) => ProblemDetail {
+            | Error::InvalidBacklinkTarget { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -160,31 +159,13 @@ impl From<&Error> for ProblemDetail {
             // names the item and states that nothing was written or
             // committed, so it is carried through verbatim rather than
             // re-worded here.
-            Error::PhaseEstimateConflict(_)
-            | Error::StaleWrite { .. }
+            Error::StaleWrite { .. }
             | Error::ChangesetPathOverwritten { .. }
             | Error::ChangesetDeletePathRecreated { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Conflict".to_string(),
                 status: 409,
                 detail: Some(err.to_string()),
-                instance: None,
-            },
-            // A `--start-commit`/`started_head` write-once conflict: the
-            // request is well-formed, but the field is already recorded.
-            // 409, same shape as the lost-update refusals above.
-            Error::StartHeadAlreadyRecorded { .. } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(err.to_string()),
-                instance: None,
-            },
-            Error::CyclicDependency(msg) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!("cyclic dependency: {msg}")),
                 instance: None,
             },
             Error::AlreadyInitialized => ProblemDetail {
@@ -199,22 +180,6 @@ impl From<&Error> for ProblemDetail {
                 title: "Bad Request".to_string(),
                 status: 400,
                 detail: Some("no project specified — use the project query parameter".to_string()),
-                instance: None,
-            },
-            Error::InvalidPhaseSelection(msg) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!("invalid phase selection: {msg}")),
-                instance: None,
-            },
-            Error::RoadmapHasIncompletePhases(slug) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!(
-                    "roadmap '{slug}' has incomplete phases — pass --force to archive anyway"
-                )),
                 instance: None,
             },
             Error::BodyAtRevisionMissing { path, sha } => ProblemDetail {

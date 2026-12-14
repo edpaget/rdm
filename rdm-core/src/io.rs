@@ -1103,8 +1103,7 @@ mod tests {
             loaded.frontmatter.dependencies,
             Some(vec!["beta".to_string()])
         );
-        crate::ops::roadmap::list_roadmaps(&store, "test", None, None).unwrap();
-        crate::ops::roadmap::dependency_graph(&store, "test").unwrap();
+        crate::io::list_roadmaps(&store, "test").unwrap();
         crate::io::list_phases(&store, "test", "alpha").unwrap();
 
         store.commit().unwrap();

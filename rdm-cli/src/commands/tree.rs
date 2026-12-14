@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use rdm_core::tree;
+use rdm_ext_roadmaps::tree;
 use rdm_extkit::items::TopLevel;
 
 use crate::OutputFormat;

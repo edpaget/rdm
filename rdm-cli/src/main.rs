@@ -193,11 +193,13 @@ fn run() -> Result<()> {
             commands::project::run(command, &mut store, format)?;
         }
 
+        #[cfg(feature = "ext-roadmaps")]
         Command::Roadmap { command } => {
             let mut store = commands::make_store(&root)?;
             commands::roadmap::run(command, &mut store, &repo_config, format)?;
         }
 
+        #[cfg(feature = "ext-roadmaps")]
         Command::Phase { command } => {
             let mut store = commands::make_store(&root)?;
             commands::phase::run(
@@ -259,6 +261,7 @@ fn run() -> Result<()> {
             project,
         )?,
 
+        #[cfg(feature = "ext-roadmaps")]
         Command::Tree { project, active } => {
             commands::tree::run(&root, &repo_config, &global_config, format, project, active)?
         }
@@ -390,10 +393,12 @@ fn run() -> Result<()> {
             )?;
         }
 
+        #[cfg(feature = "ext-roadmaps")]
         Command::List { project, all, tags } => {
             commands::list::run(&root, &repo_config, format, project, all, &tags)?
         }
 
+        #[cfg(feature = "ext-roadmaps")]
         Command::Next { roadmap, project } => {
             let mut store = commands::make_store(&root)?;
             commands::next::run(&mut store, &repo_config, format, roadmap, project)?;

@@ -174,11 +174,11 @@ pub fn seed() -> TempDir {
     dir
 }
 
-/// The stems of the fixture's active phases, per rdm-core.
+/// The stems of the fixture's active phases, per the roadmaps extension.
 pub fn active_phase_stems() -> Vec<String> {
     PHASE_STATUSES
         .iter()
-        .filter(|s| s.is_active())
+        .filter(|s| rdm_ext_roadmaps::ops::phase::is_active(**s))
         .map(|s| phase_stem(*s))
         .collect()
 }

@@ -48,8 +48,6 @@ pub mod root;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
-/// Hierarchical tree view of plan repo contents.
-pub mod tree;
 /// The worktree observation vocabulary the worktrees extension answers in
 /// and the `reviewed` transition gate's cleanliness precondition reads.
 pub mod worktree;

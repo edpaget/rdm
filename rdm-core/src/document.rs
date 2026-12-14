@@ -166,8 +166,6 @@ where
 /// operations that rewrite a document.
 #[cfg(test)]
 pub(crate) mod unknown_keys_support {
-    use crate::store::{RelPath, Store};
-
     /// Top-level keys no frontmatter type declares, as another tool might
     /// write them.
     pub(crate) const BLOCK: &str =
@@ -215,20 +213,6 @@ pub(crate) mod unknown_keys_support {
     pub(crate) fn with_unknown_keys(content: &str) -> String {
         let end = frontmatter_end(content);
         format!("{}{BLOCK}{}", &content[..end], &content[end..])
-    }
-
-    /// Adds [`BLOCK`] at the end of the frontmatter of the document stored
-    /// at `path`.
-    pub(crate) fn add_unknown_keys(store: &mut impl Store, path: &RelPath) {
-        let content = with_unknown_keys(&store.read(path).unwrap());
-        store.write(path, content).unwrap();
-    }
-
-    /// The frontmatter of the document stored at `path`, without its
-    /// delimiters.
-    pub(crate) fn stored_frontmatter(store: &impl Store, path: &RelPath) -> String {
-        let content = store.read(path).unwrap();
-        content[4..frontmatter_end(&content)].to_string()
     }
 }
 

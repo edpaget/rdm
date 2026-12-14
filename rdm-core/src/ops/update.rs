@@ -192,7 +192,7 @@ impl TagsUpdate {
     /// up empty is stored as `None`, matching the historical behavior.
     ///
     /// Public so the tasks extension (`rdm_ext_tasks::ops`) applies a task's
-    /// tag update exactly as the phase and roadmap writes here do.
+    /// tag update exactly as the phase and roadmap writes in the roadmaps extension do.
     pub fn apply(self, tags: &mut Option<Vec<String>>) {
         match self {
             TagsUpdate::Keep => {}
@@ -243,7 +243,10 @@ impl PriorityUpdate {
     }
 
     /// Applies this update to a document's optional `priority` in place.
-    pub(crate) fn apply(self, priority: &mut Option<Priority>) {
+    ///
+    /// Public so the roadmaps extension (`rdm_ext_roadmaps::ops`) applies it
+    /// to the roadmaps and phases it writes.
+    pub fn apply(self, priority: &mut Option<Priority>) {
         match self {
             PriorityUpdate::Keep => {}
             PriorityUpdate::Set(p) => *priority = Some(p),
@@ -284,7 +287,10 @@ impl DifficultyUpdate {
     }
 
     /// Applies this update to a phase's optional `difficulty` in place.
-    pub(crate) fn apply(self, difficulty: &mut Option<Difficulty>) {
+    ///
+    /// Public so the roadmaps extension (`rdm_ext_roadmaps::ops`) applies it
+    /// to the roadmaps and phases it writes.
+    pub fn apply(self, difficulty: &mut Option<Difficulty>) {
         match self {
             DifficultyUpdate::Keep => {}
             DifficultyUpdate::Set(d) => *difficulty = Some(d),
@@ -325,7 +331,10 @@ impl ModelTierUpdate {
     }
 
     /// Applies this update to a phase's optional `model` in place.
-    pub(crate) fn apply(self, model: &mut Option<ModelTier>) {
+    ///
+    /// Public so the roadmaps extension (`rdm_ext_roadmaps::ops`) applies it
+    /// to the roadmaps and phases it writes.
+    pub fn apply(self, model: &mut Option<ModelTier>) {
         match self {
             ModelTierUpdate::Keep => {}
             ModelTierUpdate::Set(m) => *model = Some(m),
@@ -368,7 +377,7 @@ impl ReasonUpdate {
     /// task's `close_reason`) in place.
     ///
     /// Public so the tasks extension (`rdm_ext_tasks::ops`) applies a task's
-    /// close reason exactly as the phase write here applies a blocked reason.
+    /// close reason exactly as the roadmaps extension's phase write applies a blocked reason.
     pub fn apply(self, reason: &mut Option<String>) {
         match self {
             ReasonUpdate::Keep => {}
@@ -417,7 +426,7 @@ impl GateOverrideUpdate {
     /// status-coupled field.
     ///
     /// Public so the tasks extension (`rdm_ext_tasks::ops`) stamps a task's
-    /// override in the same lockstep the phase write here does.
+    /// override in the same lockstep the roadmaps extension's phase write does.
     pub fn apply(
         self,
         slot: &mut Option<GateOverride>,

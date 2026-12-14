@@ -57,8 +57,8 @@ impl FromStr for TaskStatusFilter {
 /// `NeedsReview`, or `Reviewed`.
 ///
 /// These are the tasks someone has started and not yet landed — the set
-/// `rdm tree --active` and `rdm task list --active` show. Mirrors
-/// [`PhaseStatus::is_active`].
+/// `rdm tree --active` and `rdm task list --active` show. Mirrors the
+/// roadmaps extension's `rdm_ext_roadmaps::ops::phase::is_active`.
 #[must_use]
 pub fn is_active(status: TaskStatus) -> bool {
     matches!(
@@ -260,7 +260,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
 ///
 /// The `started_head` parameter is **write-once** and independent of
 /// `status`: a `Some` value is recorded when the task has no `started_head`
-/// yet, or rejected with [`CoreError::StartHeadAlreadyRecorded`] when one is
+/// yet, or rejected with [`Error::StartHeadAlreadyRecorded`] when one is
 /// already recorded — the CLI's `--start-commit` flag, which may be passed
 /// alone or combined with any `--status` transition. No status transition
 /// records this field on its own; `started_head: None` always leaves the
@@ -276,7 +276,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
 /// whitespace-only value,
 /// [`CoreError::BodyClobberRefused`] if `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set)
 /// over a non-empty body (use [`BodyUpdate::Clear`] to confirm),
-/// [`CoreError::StartHeadAlreadyRecorded`] if `started_head` is `Some` and the
+/// [`Error::StartHeadAlreadyRecorded`] if `started_head` is `Some` and the
 /// task already has a recorded value,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the
@@ -316,8 +316,8 @@ pub fn update_task(
 /// [`update_task`], applying the `reviewed` gate's decision in the same
 /// write.
 ///
-/// The task-side sibling of
-/// [`update_phase_with_gate_override`](rdm_core::ops::phase::update_phase_with_gate_override);
+/// The task-side sibling of the roadmaps extension's
+/// `rdm_ext_roadmaps::ops::phase::update_phase_with_gate_override`;
 /// see it for what `gate_override` is, why the ungated primitive stays
 /// unchecked and why exactly one store write happens per call.
 ///
@@ -423,7 +423,7 @@ fn update_task_inner(
     // value in place. `None` never touches an existing value.
     if let Some(head) = started_head {
         if let Some(existing) = doc.frontmatter.started_head.clone() {
-            return Err(CoreError::StartHeadAlreadyRecorded { existing }.into());
+            return Err(Error::StartHeadAlreadyRecorded { existing });
         }
         doc.frontmatter.started_head = Some(head);
     }
@@ -484,15 +484,14 @@ pub fn fold_task_into(
 /// Sets (or clears) a task's close reason — the retire/supersede note recorded
 /// when a task is closed.
 ///
-/// Kept separate from [`update_task`] (like [`set_phase_blocked_reason`]) so the
+/// Kept separate from [`update_task`] (like the roadmaps extension's
+/// `set_phase_blocked_reason`) so the
 /// status/priority/tags/body signature stays untouched. The reason follows the
 /// keep/set/clear protocol via [`ReasonUpdate`]: it is preserved across status
 /// transitions unless explicitly cleared, so reopening a retired task never
 /// loses the record of why it was closed. This function does not itself change
 /// the task status — callers set the status via [`update_task`] and record the
 /// reason here in the same mutation.
-///
-/// [`set_phase_blocked_reason`]: rdm_core::ops::phase::set_phase_blocked_reason
 ///
 /// # Errors
 ///

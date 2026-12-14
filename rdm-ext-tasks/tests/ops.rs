@@ -888,7 +888,7 @@ fn update_task_start_commit_refuses_to_overwrite() {
     .unwrap_err();
     assert!(matches!(
         err,
-        Error::Core(CoreError::StartHeadAlreadyRecorded { ref existing }) if existing == "deadbeef"
+        Error::StartHeadAlreadyRecorded { ref existing } if existing == "deadbeef"
     ));
 
     // The original value is untouched, both on disk and via a fresh load.

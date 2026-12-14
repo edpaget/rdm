@@ -515,7 +515,7 @@ mod tests {
         )
         .unwrap();
         s.commit().unwrap();
-        doc.frontmatter.stem(slug)
+        rdm_ext_roadmaps::ops::phase::stem(&doc.frontmatter, slug)
     }
 
     /// Moves phase `stem` of roadmap `r` to `st` and applies `body`, as a
@@ -591,20 +591,22 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
         let mut s = store_at(at);
         // Created and finished in one commit: no pre-dispatch revision.
-        let a = seed_phase(
-            &mut s,
-            SeedPhase {
-                project: "p",
-                roadmap: "r",
-                slug: "born-done",
-                title: "x",
-                body: Some("b"),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .frontmatter
-        .stem("born-done");
+        let a = rdm_ext_roadmaps::ops::phase::stem(
+            &seed_phase(
+                &mut s,
+                SeedPhase {
+                    project: "p",
+                    roadmap: "r",
+                    slug: "born-done",
+                    title: "x",
+                    body: Some("b"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .frontmatter,
+            "born-done",
+        );
         set_phase_status(&mut s, "p", "r", &a, PhaseStatus::Done).unwrap();
         s.commit().unwrap();
         // Abandoned.
@@ -672,20 +674,22 @@ mod tests {
             },
         )
         .unwrap();
-        let twin = seed_phase(
-            &mut s,
-            SeedPhase {
-                project: "p",
-                roadmap: "r2",
-                slug: "spent",
-                title: "spent",
-                body: Some("b"),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-        .frontmatter
-        .stem("spent");
+        let twin = rdm_ext_roadmaps::ops::phase::stem(
+            &seed_phase(
+                &mut s,
+                SeedPhase {
+                    project: "p",
+                    roadmap: "r2",
+                    slug: "spent",
+                    title: "spent",
+                    body: Some("b"),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .frontmatter,
+            "spent",
+        );
         assert_eq!(twin, spent);
         seed_task(&mut s, "chore");
         s.commit().unwrap();

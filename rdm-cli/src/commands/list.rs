@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rdm_core::json;
+use rdm_ext_roadmaps::json;
 
 use crate::OutputFormat;
 use crate::commands;

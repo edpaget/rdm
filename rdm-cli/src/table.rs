@@ -1,5 +1,12 @@
-use rdm_core::display::RoadmapWithPhases;
+#[cfg(any(
+    feature = "ext-roadmaps",
+    feature = "ext-tasks",
+    feature = "ext-plans",
+    feature = "ext-runs",
+    all(feature = "git", feature = "ext-reviews")
+))]
 use rdm_core::document::Document;
+#[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::Phase;
 #[cfg(feature = "ext-plans")]
 use rdm_core::model::Plan;
@@ -9,6 +16,8 @@ use rdm_core::model::Review;
 use rdm_core::model::Run;
 #[cfg(feature = "ext-tasks")]
 use rdm_core::model::Task;
+#[cfg(feature = "ext-roadmaps")]
+use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;
@@ -26,6 +35,7 @@ fn terminal_width() -> usize {
 /// A trailing `Tags` column is appended after `Priority` only when at least
 /// one listed roadmap carries a non-empty tag list; untagged rows render an
 /// empty cell.
+#[cfg(feature = "ext-roadmaps")]
 pub fn format_roadmap_table(entries: &[RoadmapWithPhases]) -> String {
     if entries.is_empty() {
         return "No roadmaps found.\n".to_string();
@@ -63,6 +73,7 @@ pub fn format_roadmap_table(entries: &[RoadmapWithPhases]) -> String {
     build_table_dyn(headers, rows)
 }
 
+#[cfg(feature = "ext-roadmaps")]
 pub fn format_phase_table(phases: &[(String, Document<Phase>)]) -> String {
     if phases.is_empty() {
         return "No phases yet.\n".to_string();
@@ -225,16 +236,24 @@ fn capitalized(kind: &str) -> String {
 
 /// Returns whether `tags` holds at least one tag — the gate for emitting a
 /// conditional trailing `Tags` column.
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
 fn has_tags(tags: &Option<Vec<String>>) -> bool {
     tags.as_ref().is_some_and(|t| !t.is_empty())
 }
 
 /// Renders a tag list as a comma-space joined cell (`bug, ui`); absent or
 /// empty tags render as the empty string.
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
 fn join_tags(tags: Option<&[String]>) -> String {
     tags.map(|t| t.join(", ")).unwrap_or_default()
 }
 
+#[cfg(any(
+    feature = "ext-roadmaps",
+    feature = "ext-search",
+    feature = "ext-worktrees",
+    all(feature = "git", feature = "ext-reviews")
+))]
 pub fn build_table<const N: usize>(headers: [&str; N], rows: Vec<[String; N]>) -> String {
     build_table_dyn(headers.to_vec(), rows.into_iter().map(Vec::from).collect())
 }

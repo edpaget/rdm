@@ -23,6 +23,14 @@ pub enum Error {
     TaskMergeIntoSelf(String),
     /// A task merge was requested with no source tasks to fold in.
     TaskMergeNoSources,
+    /// A `task update --start-commit` targeted a task that already has a
+    /// recorded `started_head`. The field is write-once: the new value is
+    /// rejected and the existing one — what `review source` uses — is left
+    /// untouched.
+    StartHeadAlreadyRecorded {
+        /// The already-recorded value.
+        existing: String,
+    },
 }
 
 /// A `Result` whose error is the tasks extension's [`Error`].
@@ -44,6 +52,11 @@ impl fmt::Display for Error {
                     "no source tasks to merge — pass at least one --from <slug>"
                 )
             }
+            Error::StartHeadAlreadyRecorded { existing } => write!(
+                f,
+                "started_head is already recorded as '{existing}' and is write-once — the new \
+                 value was not written; that recorded value is what `review source` uses"
+            ),
         }
     }
 }
@@ -87,6 +100,7 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
+            Error::StartHeadAlreadyRecorded { .. } => ErrorClass::Conflict,
         }
     }
 
@@ -155,6 +169,14 @@ mod tests {
                 "no source tasks to merge — pass at least one --from <slug>",
                 "tasks.task-merge-no-sources",
                 ErrorClass::InvalidInput,
+            ),
+            (
+                Error::StartHeadAlreadyRecorded {
+                    existing: "abc".to_string(),
+                },
+                "started_head is already recorded as 'abc' and is write-once — the new value was not written; that recorded value is what `review source` uses",
+                "tasks.start-head-already-recorded",
+                ErrorClass::Conflict,
             ),
         ];
         for (err, message, code, class) in cases {

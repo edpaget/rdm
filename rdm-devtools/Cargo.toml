@@ -53,3 +53,4 @@ rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 rdm-ext-plans = { path = "../rdm-ext-plans" }
 minijinja = { workspace = true }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }

@@ -316,6 +316,19 @@ pub struct TaskRecord {
     pub commit: Option<String>,
 }
 
+/// One task leaf of a project's tree: a task's slug and status, as
+/// `task.list` lists it ([`PlanItems::task_leaves`]).
+///
+/// The tree does not read tasks itself — the task kind's list filter is the
+/// tasks extension's — so its caller hands it the leaves, already narrowed.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TaskLeaf {
+    /// The task's slug.
+    pub slug: String,
+    /// The task's status, as it prints (`in-progress`, `done`, ...).
+    pub status: String,
+}
+
 /// One roadmap as `roadmap.records` reports it: what its document says,
 /// its status computed from its phases, and its phases.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -696,12 +709,7 @@ impl<C: Calls> PlanItems<C> {
         &mut self,
         project: &str,
         active: bool,
-    ) -> Result<Vec<rdm_core::tree::TaskLeaf>, ExtensionError> {
-        #[derive(Deserialize)]
-        struct Leaf {
-            slug: String,
-            status: String,
-        }
+    ) -> Result<Vec<TaskLeaf>, ExtensionError> {
         let mut input = json!({ "project": project });
         if active {
             input["active"] = json!(true);
@@ -713,12 +721,7 @@ impl<C: Calls> PlanItems<C> {
             Err(err) if is_unoffered(&err) => return Ok(Vec::new()),
             Err(err) => return Err(err),
         };
-        let leaves: Vec<Leaf> =
-            serde_json::from_value(read).map_err(|err| malformed("task.list", &err))?;
-        Ok(leaves
-            .into_iter()
-            .map(|Leaf { slug, status }| rdm_core::tree::TaskLeaf { slug, status })
-            .collect())
+        serde_json::from_value(read).map_err(|err| malformed("task.list", &err))
     }
 
     /// Sets the task `slug` in `project` to `needs-review`, stamped with

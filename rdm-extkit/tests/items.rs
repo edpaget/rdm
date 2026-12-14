@@ -204,7 +204,7 @@ fn a_projects_tasks_are_read_in_one_call() {
         .map(|record| record.slug)
         .collect();
     assert_eq!(slugs, ["a-done", "b-open", "stamped"]);
-    let leaf = |slug: &str, status: &str| rdm_core::tree::TaskLeaf {
+    let leaf = |slug: &str, status: &str| rdm_extkit::items::TaskLeaf {
         slug: slug.to_string(),
         status: status.to_string(),
     };

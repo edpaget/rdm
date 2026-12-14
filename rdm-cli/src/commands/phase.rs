@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::{Config, GlobalConfig};
-use rdm_core::display;
-use rdm_core::json;
 use rdm_core::ops::{
     BodyUpdate, DifficultyUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate, TitleUpdate,
 };
+use rdm_ext_roadmaps::display;
+use rdm_ext_roadmaps::json;
 
 use super::{commit_mutation, map_body_clobber, maybe_print_uncommitted_hint, resolve_body};
 use crate::commands;
@@ -80,9 +80,9 @@ pub fn run(
             let difficulty_update = DifficultyUpdate::from_args(difficulty, false)?;
             let model_update = ModelTierUpdate::from_args(model, false)?;
             let doc = commit_mutation(store, "failed to create phase", |s| {
-                rdm_core::ops::phase::create_phase(
+                rdm_ext_roadmaps::ops::phase::create_phase(
                     s,
-                    rdm_core::ops::phase::CreatePhase {
+                    rdm_ext_roadmaps::ops::phase::CreatePhase {
                         project: &project,
                         roadmap: &roadmap,
                         slug: &slug,
@@ -95,7 +95,7 @@ pub fn run(
                     },
                 )
             })?;
-            let stem = doc.frontmatter.stem(&slug);
+            let stem = rdm_ext_roadmaps::ops::phase::stem(&doc.frontmatter, &slug);
             match format {
                 OutputFormat::Json => {
                     let j = json::phase_to_json(&stem, &doc, &roadmap, None, None, None);
@@ -113,10 +113,10 @@ pub fn run(
             active,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let phases = rdm_core::ops::phase::filter_phases(
+            let phases = rdm_ext_roadmaps::ops::phase::filter_phases(
                 rdm_core::io::list_phases(store, &project, &roadmap)
                     .context("failed to list phases")?,
-                &rdm_core::ops::phase::PhaseFilter { active },
+                &rdm_ext_roadmaps::ops::phase::PhaseFilter { active },
             );
             match format {
                 OutputFormat::Human => print!("{}", display::format_phase_list(&phases)),
@@ -147,7 +147,7 @@ pub fn run(
             // The history joins an archived roadmap's phases, so a phase
             // number resolves against the archive when the roadmap is no
             // longer live.
-            let stem = rdm_core::ops::phase::resolve_phase_stem_or_archived(
+            let stem = rdm_ext_roadmaps::ops::phase::resolve_phase_stem_or_archived(
                 store, &project, &roadmap, &stem,
             )
             .context("failed to resolve phase")?;
@@ -209,7 +209,7 @@ pub fn run(
                     .context("failed to load phase")?,
             };
             if numbered {
-                print!("{}", display::render_numbered_body(&doc.body));
+                print!("{}", rdm_core::display::render_numbered_body(&doc.body));
                 return Ok(());
             }
             if no_body {
@@ -219,7 +219,7 @@ pub fn run(
             // Compute prev/next phase stems for navigation
             let phases = rdm_core::io::list_phases(store, &project, &roadmap)
                 .context("failed to list phases")?;
-            let (prev_stem, next_stem) = rdm_core::ops::phase::neighbours(&phases, &stem);
+            let (prev_stem, next_stem) = rdm_ext_roadmaps::ops::phase::neighbours(&phases, &stem);
 
             // Implementation plans implementing this phase. Note that under
             // `--at <sha>` only the *body* is historical — the plan list
@@ -253,7 +253,7 @@ pub fn run(
                     print!("{out}");
                 }
                 OutputFormat::Json => {
-                    let j = rdm_core::ops::phase::phase_detail_json(
+                    let j = rdm_ext_roadmaps::ops::phase::phase_detail_json(
                         &stem,
                         &doc,
                         &roadmap,
@@ -317,7 +317,7 @@ pub fn run(
                     difficulty.context("conditional estimate requires --difficulty")?;
                 let body = BodyUpdate::from_args(body, false)?;
                 let doc = commit_mutation(store, "failed to conditionally estimate phase", |s| {
-                    rdm_core::ops::phase::apply_unset_phase_estimate(
+                    rdm_ext_roadmaps::ops::phase::apply_unset_phase_estimate(
                         s, &project, &roadmap, &stem, &snapshot, difficulty, body,
                     )
                 })
@@ -354,9 +354,11 @@ pub fn run(
                 stem: stem.clone(),
             };
             let reviewed = status == Some(rdm_core::model::PhaseStatus::Reviewed);
-            let recorded_started_head =
-                rdm_core::ops::phase::recorded_started_head(store, &project, &roadmap, &stem);
-            let siblings = rdm_core::ops::phase::sibling_stamps(store, &project, &roadmap, &stem);
+            let recorded_started_head = rdm_ext_roadmaps::ops::phase::recorded_started_head(
+                store, &project, &roadmap, &stem,
+            );
+            let siblings =
+                rdm_ext_roadmaps::ops::phase::sibling_stamps(store, &project, &roadmap, &stem);
             let rdm_extkit::status::PreparedWrite {
                 prepared,
                 gate_enabled,
@@ -408,25 +410,26 @@ pub fn run(
             )
             .context("failed to update phase")?;
             let doc = commit_mutation(store, "failed to update phase", |s| {
-                let mut doc = rdm_core::ops::phase::update_phase_with_estimate_and_gate_override(
-                    s,
-                    &project,
-                    &roadmap,
-                    &stem,
-                    status,
-                    tags,
-                    body,
-                    commit,
-                    review_sha,
-                    review_branch,
-                    started_head,
-                    difficulty_update,
-                    model_update,
-                    title_update,
-                    gate_override,
-                )?;
+                let mut doc =
+                    rdm_ext_roadmaps::ops::phase::update_phase_with_estimate_and_gate_override(
+                        s,
+                        &project,
+                        &roadmap,
+                        &stem,
+                        status,
+                        tags,
+                        body,
+                        commit,
+                        review_sha,
+                        review_branch,
+                        started_head,
+                        difficulty_update,
+                        model_update,
+                        title_update,
+                        gate_override,
+                    )?;
                 if has_reason {
-                    doc = rdm_core::ops::phase::set_phase_blocked_reason(
+                    doc = rdm_ext_roadmaps::ops::phase::set_phase_blocked_reason(
                         s,
                         &project,
                         &roadmap,
@@ -434,7 +437,7 @@ pub fn run(
                         reason_update,
                     )?;
                 }
-                Ok::<_, rdm_core::error::Error>(doc)
+                Ok::<_, rdm_ext_roadmaps::Error>(doc)
             })
             .map_err(map_body_clobber)?;
             println!("Updated '{stem}' → {}", doc.frontmatter.status);
@@ -451,7 +454,7 @@ pub fn run(
             let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             commit_mutation(store, "failed to remove phase", |s| {
-                rdm_core::ops::phase::remove_phase(s, &project, &roadmap, &stem)
+                rdm_ext_roadmaps::ops::phase::remove_phase(s, &project, &roadmap, &stem)
             })?;
             println!("Removed phase '{stem}' from roadmap '{roadmap}'");
         }

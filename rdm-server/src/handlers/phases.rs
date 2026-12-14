@@ -11,7 +11,8 @@ use rdm_core::store::Store;
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, extension_error_response, json_rejection_response, validation_error,
+    error_response, extension_error_response, json_rejection_response, roadmap_error_response,
+    validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -324,10 +325,10 @@ pub async fn create_phase(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::phase::create_phase(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_roadmaps::ops::phase::create_phase(
             s,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: &project,
                 roadmap: &roadmap,
                 slug: &req.slug,
@@ -339,7 +340,7 @@ pub async fn create_phase(
             },
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| roadmap_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -431,8 +432,8 @@ pub async fn update_phase(
         rdm_ext_gates::Error::Core(e) => error_response(e, format),
         e => extension_error_response(e.into_extension_error(), format),
     })?;
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::phase::update_phase_with_gate_override(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_roadmaps::ops::phase::update_phase_with_gate_override(
             s,
             &project,
             &roadmap,
@@ -448,7 +449,7 @@ pub async fn update_phase(
             gate_override,
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| roadmap_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.

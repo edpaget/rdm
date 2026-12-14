@@ -87,7 +87,7 @@ pub fn promote_task<S: Store + Calls>(
         return Err(CoreError::DuplicateSlug(roadmap_slug.to_string()).into());
     }
 
-    let phase_slug = rdm_core::model::phase_stem(1, task_slug);
+    let phase_slug = crate::ops::phase::phase_stem(1, task_slug);
 
     let mut roadmap_body = String::new();
     roadmap_body.push_str(&format!(
@@ -204,9 +204,9 @@ pub fn consolidate_task<S: Store + Calls>(
     let source_body = body_override.unwrap_or(&task.body);
     let phase_body = format!("Consolidated from task `{task_slug}`.\n\n{source_body}");
 
-    let phase_doc = rdm_core::ops::phase::create_phase(
+    let phase_doc = crate::ops::phase::create_phase(
         store,
-        rdm_core::ops::phase::CreatePhase {
+        crate::ops::phase::CreatePhase {
             project,
             roadmap: roadmap_slug,
             slug: task_slug,
@@ -217,7 +217,7 @@ pub fn consolidate_task<S: Store + Calls>(
         },
     )?;
 
-    let stem = rdm_core::model::phase_stem(phase_doc.frontmatter.phase, task_slug);
+    let stem = crate::ops::phase::phase_stem(phase_doc.frontmatter.phase, task_slug);
     let task =
         PlanItems::new(&mut *store).fold_task_into(project, task_slug, roadmap_slug, &stem)?;
 

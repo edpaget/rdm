@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
-use rdm_core::display;
-use rdm_core::json;
 use rdm_core::ops::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
+use rdm_ext_roadmaps::display;
+use rdm_ext_roadmaps::json;
 
 use super::{
     commit_mutation, map_body_clobber, maybe_print_uncommitted_hint, reject_non_human, resolve_body,
@@ -31,9 +31,9 @@ pub fn run(
             let title = title.as_deref().unwrap_or(&slug);
             let body = resolve_body(body, no_edit)?;
             let doc = commit_mutation(store, "failed to create roadmap", |s| {
-                rdm_core::ops::roadmap::create_roadmap(
+                rdm_ext_roadmaps::ops::roadmap::create_roadmap(
                     s,
-                    rdm_core::ops::roadmap::CreateRoadmap {
+                    rdm_ext_roadmaps::ops::roadmap::CreateRoadmap {
                         project: &project,
                         slug: &slug,
                         title,
@@ -71,7 +71,10 @@ pub fn run(
                     .context("failed to load roadmap")?,
             };
             if numbered {
-                print!("{}", display::render_numbered_body(&roadmap_doc.body));
+                print!(
+                    "{}",
+                    rdm_core::display::render_numbered_body(&roadmap_doc.body)
+                );
                 return Ok(());
             }
             let phases = rdm_core::io::list_phases(store, &project, &slug)
@@ -142,7 +145,7 @@ pub fn run(
             let priority = PriorityUpdate::from_args(priority, clear_priority)?;
             let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag)?;
             commit_mutation(store, "failed to update roadmap", |s| {
-                rdm_core::ops::roadmap::update_roadmap(
+                rdm_ext_roadmaps::ops::roadmap::update_roadmap(
                     s, &project, &slug, body, priority, tags, title,
                 )
             })
@@ -163,7 +166,7 @@ pub fn run(
             let entries = list_entries(
                 store,
                 &project,
-                &rdm_core::ops::roadmap::RoadmapQuery {
+                &rdm_ext_roadmaps::ops::roadmap::RoadmapQuery {
                     archived,
                     sort,
                     priority,
@@ -176,21 +179,21 @@ pub fn run(
         RoadmapCommand::Depend { slug, on, project } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to add dependency", |s| {
-                rdm_core::ops::roadmap::add_dependency(s, &project, &slug, &on)
+                rdm_ext_roadmaps::ops::roadmap::add_dependency(s, &project, &slug, &on)
             })?;
             println!("Added dependency: {slug} → {on}");
         }
         RoadmapCommand::Undepend { slug, on, project } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to remove dependency", |s| {
-                rdm_core::ops::roadmap::remove_dependency(s, &project, &slug, &on)
+                rdm_ext_roadmaps::ops::roadmap::remove_dependency(s, &project, &slug, &on)
             })?;
             println!("Removed dependency: {slug} → {on}");
         }
         RoadmapCommand::Deps { project } => {
             reject_non_human(format, "roadmap deps")?;
             let project = paths::resolve_project(project, repo_config)?;
-            let graph = rdm_core::ops::roadmap::dependency_graph(store, &project)
+            let graph = rdm_ext_roadmaps::ops::roadmap::dependency_graph(store, &project)
                 .context("failed to get dependency graph")?;
             print!("{}", display::format_dependency_graph(&graph));
             maybe_print_uncommitted_hint(store);
@@ -207,7 +210,7 @@ pub fn run(
             }
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to delete roadmap", |s| {
-                rdm_core::ops::roadmap::delete_roadmap(s, &project, &slug)
+                rdm_ext_roadmaps::ops::roadmap::delete_roadmap(s, &project, &slug)
             })?;
             println!("Deleted roadmap '{slug}' from project '{project}'");
         }
@@ -232,7 +235,7 @@ pub fn run(
                 None
             };
             commit_mutation(store, "failed to split roadmap", |s| {
-                rdm_core::ops::roadmap::split_roadmap(
+                rdm_ext_roadmaps::ops::roadmap::split_roadmap(
                     s,
                     &project,
                     &slug,
@@ -254,14 +257,14 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to archive roadmap", |s| {
-                rdm_core::ops::roadmap::archive_roadmap(s, &project, &slug, force)
+                rdm_ext_roadmaps::ops::roadmap::archive_roadmap(s, &project, &slug, force)
             })?;
             println!("Archived roadmap '{slug}' from project '{project}'");
         }
         RoadmapCommand::Unarchive { slug, project } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to unarchive roadmap", |s| {
-                rdm_core::ops::roadmap::unarchive_roadmap(s, &project, &slug)
+                rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(s, &project, &slug)
             })?;
             println!("Restored roadmap '{slug}' to project '{project}'");
         }
@@ -274,14 +277,14 @@ pub fn run(
 pub(crate) fn collect_entries(
     store: &AppStore,
     project: &str,
-    sort: Option<rdm_core::model::RoadmapSort>,
+    sort: Option<rdm_ext_roadmaps::ops::roadmap::RoadmapSort>,
     priority: Option<rdm_core::model::Priority>,
     tags: &[String],
-) -> Result<Vec<rdm_core::display::RoadmapWithPhases>> {
+) -> Result<Vec<rdm_ext_roadmaps::display::RoadmapWithPhases>> {
     list_entries(
         store,
         project,
-        &rdm_core::ops::roadmap::RoadmapQuery {
+        &rdm_ext_roadmaps::ops::roadmap::RoadmapQuery {
             archived: false,
             sort,
             priority,
@@ -290,14 +293,14 @@ pub(crate) fn collect_entries(
     )
 }
 
-/// [`rdm_core::ops::roadmap::roadmaps_with_phases`], with its failure
+/// [`rdm_ext_roadmaps::ops::roadmap::roadmaps_with_phases`], with its failure
 /// described by the step it failed at.
 fn list_entries(
     store: &AppStore,
     project: &str,
-    query: &rdm_core::ops::roadmap::RoadmapQuery,
-) -> Result<Vec<rdm_core::display::RoadmapWithPhases>> {
-    rdm_core::ops::roadmap::roadmaps_with_phases(store, project, query).map_err(|failure| {
+    query: &rdm_ext_roadmaps::ops::roadmap::RoadmapQuery,
+) -> Result<Vec<rdm_ext_roadmaps::display::RoadmapWithPhases>> {
+    rdm_ext_roadmaps::ops::roadmap::roadmaps_with_phases(store, project, query).map_err(|failure| {
         let context = match (failure.archived, failure.roadmap.as_deref()) {
             (true, None) => "failed to list archived roadmaps".to_string(),
             (true, Some(slug)) => format!("failed to list phases for archived roadmap '{slug}'"),
@@ -309,7 +312,7 @@ fn list_entries(
 }
 
 pub(crate) fn print_entries(
-    entries: &[rdm_core::display::RoadmapWithPhases],
+    entries: &[rdm_ext_roadmaps::display::RoadmapWithPhases],
     format: OutputFormat,
 ) -> Result<()> {
     match format {

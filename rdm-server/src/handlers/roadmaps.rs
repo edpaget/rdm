@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use rdm_core::document::Document;
-use rdm_core::model::{Phase, PhaseStatus, Priority, RoadmapSort};
+use rdm_core::model::{Phase, PhaseStatus, Priority};
 use rdm_core::ops::{BodyUpdate, PriorityUpdate, TagsUpdate};
+use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 
 use axum::extract::Query;
 
@@ -17,7 +18,8 @@ use crate::problem::ProblemDetail;
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, json_rejection_response, problem_detail_into_response, validation_error,
+    error_response, json_rejection_response, problem_detail_into_response, roadmap_error_response,
+    validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -53,7 +55,8 @@ fn last_changed_date(
     roadmap: &str,
     phases: &[(String, Document<Phase>)],
 ) -> Option<String> {
-    rdm_core::ops::roadmap::last_modified(store, project, roadmap, phases).map(format_system_time)
+    rdm_ext_roadmaps::ops::roadmap::last_modified(store, project, roadmap, phases)
+        .map(format_system_time)
 }
 
 /// Summary data for a roadmap in a collection.
@@ -132,8 +135,9 @@ pub async fn list_roadmaps(
         None => None,
     };
 
-    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(&store, &project, sort, priority_filter)
-        .map_err(|e| error_response(e, format))?;
+    let roadmaps =
+        rdm_ext_roadmaps::ops::roadmap::list_roadmaps(&store, &project, sort, priority_filter)
+            .map_err(|e| roadmap_error_response(e, format))?;
 
     struct Summary {
         slug: String,
@@ -542,10 +546,10 @@ pub async fn create_roadmap(
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let priority = req.priority.as_deref().map(parse_priority).transpose()?;
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::roadmap::create_roadmap(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_roadmaps::ops::roadmap::create_roadmap(
             s,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_ext_roadmaps::ops::roadmap::CreateRoadmap {
                 project: &project,
                 slug: &req.slug,
                 title: &req.title,
@@ -555,7 +559,7 @@ pub async fn create_roadmap(
             },
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| roadmap_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -615,8 +619,8 @@ pub async fn update_roadmap(
         .map_err(|e| error_response(e, format))?;
 
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::roadmap::update_roadmap(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_roadmaps::ops::roadmap::update_roadmap(
             s,
             &project,
             &roadmap,
@@ -626,7 +630,7 @@ pub async fn update_roadmap(
             rdm_core::ops::TitleUpdate::Keep,
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| roadmap_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.

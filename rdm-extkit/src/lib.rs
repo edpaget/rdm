@@ -232,10 +232,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
-        | E::CyclicDependency(_)
-        | E::RoadmapHasIncompletePhases(_)
-        | E::StartHeadAlreadyRecorded { .. }
-        | E::PhaseEstimateConflict(_)
         | E::StaleWrite { .. }
         | E::ChangesetPathOverwritten { .. }
         | E::ChangesetDeletePathRecreated { .. } => ErrorClass::Conflict,
@@ -251,10 +247,8 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ChangePathNotInRevision { .. }
         | E::ChangePathNotLinkable { .. }
         | E::SourcePathNotAFile { .. }
-        | E::ReservedRoadmapSlug(_)
         | E::ProjectNotSpecified
         | E::InvalidPath(_)
-        | E::InvalidPhaseSelection(_)
         | E::InvalidConfigValue { .. }
         | E::RepoExtensionKeyNotAllowed { .. }
         | E::KeyNotProjectScopable { .. }

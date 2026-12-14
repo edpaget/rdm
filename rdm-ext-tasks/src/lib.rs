@@ -41,9 +41,8 @@
 //! Priority}` with `TaskStatus::is_terminal`/`note` (the status metadata
 //! `rdm describe` declares), the readers and writer
 //! `rdm_core::io::{load_task, load_task_at, write_task, list_tasks}`, the
-//! errors `TaskNotFound` (which those readers raise) and
-//! `StartHeadAlreadyRecorded` (which the phase write raises too), the
-//! shared field-update vocabulary `rdm_core::ops::update::*`, and
+//! error `TaskNotFound` (which those readers raise), the shared
+//! field-update vocabulary `rdm_core::ops::update::*`, and
 //! `rdm_core::json::PlanRefJson`, which phase output embeds too. The kernel
 //! and the other kinds still read that declaration and view.
 //!

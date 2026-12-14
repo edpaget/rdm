@@ -1,13 +1,13 @@
-/// Hierarchical tree view of plan repo contents.
-///
-/// Builds and formats a tree representation showing projects, roadmaps,
-/// phases, and tasks with their statuses.
+//! Hierarchical tree view of plan repo contents.
+//!
+//! Builds and formats a tree representation showing projects, roadmaps,
+//! phases, and tasks with their statuses.
 use serde::Serialize;
 
-use crate::document::Document;
-use crate::item_ref::ItemRef;
-use crate::model::{Phase, ReviewTarget, Roadmap};
-use crate::store::Store;
+use rdm_core::document::Document;
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{Phase, ReviewTarget, Roadmap};
+use rdm_core::store::Store;
 
 /// A node in the plan hierarchy tree.
 #[derive(Debug, Clone, Serialize)]
@@ -37,7 +37,7 @@ pub struct TreeNode {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TreeFilter {
     /// Keep only the "active work" group: phases and tasks whose status
-    /// [`is_active`](crate::model::PhaseStatus::is_active) (in-progress,
+    /// [`is_active`](crate::ops::phase::is_active) (in-progress,
     /// needs-review, or reviewed). A roadmap left with no active phase is
     /// dropped.
     pub active: bool,
@@ -57,18 +57,11 @@ pub enum TreeNodeKind {
     Task,
 }
 
-/// One task leaf of the tree: a task's slug and status.
-///
-/// The tree does not read tasks itself — the task kind's list filter is the
-/// tasks extension's — so its caller hands it the leaves, already narrowed
-/// by [`TreeFilter::active`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TaskLeaf {
-    /// The task's slug.
-    pub slug: String,
-    /// The task's status, as it prints (`in-progress`, `done`, ...).
-    pub status: String,
-}
+/// One task leaf of the tree: a task's slug and status, as the host's
+/// `task.list` gives it. The tree does not read tasks itself — the task
+/// kind's list filter is the tasks extension's — so its caller hands it the
+/// leaves, already narrowed by [`TreeFilter::active`].
+pub use rdm_extkit::items::TaskLeaf;
 
 /// Builds a tree for a single project, narrowed by `filter`, with `tasks`
 /// as its task leaves (in the order given, after the roadmaps).
@@ -91,7 +84,7 @@ pub fn build_tree(
     for roadmap_doc in &roadmaps {
         let slug = &roadmap_doc.frontmatter.roadmap;
         let phases = crate::ops::phase::filter_phases(
-            crate::io::list_phases(store, project, slug)?,
+            rdm_core::io::list_phases(store, project, slug)?,
             &phase_filter,
         );
         if filter.active && phases.is_empty() {
@@ -245,7 +238,7 @@ fn format_tree_md_node(node: &TreeNode, depth: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{PhaseStatus, TaskStatus};
+    use rdm_core::model::{PhaseStatus, TaskStatus};
 
     fn make_tree() -> TreeNode {
         TreeNode {

@@ -115,21 +115,12 @@ pub enum Error {
     },
     /// A slug already exists.
     DuplicateSlug(String),
-    /// A roadmap slug collided with a reserved prefix (see
-    /// [`crate::builtin_kinds::is_reserved_roadmap_slug`]).
-    ReservedRoadmapSlug(String),
-    /// Adding a dependency would create a cycle.
-    CyclicDependency(String),
     /// No project was specified and no default project is configured.
     ProjectNotSpecified,
     /// Failed to serialize the config file.
     ConfigSerialize(toml::ser::Error),
     /// A relative path is invalid.
     InvalidPath(String),
-    /// A specified phase stem is not part of the source roadmap.
-    InvalidPhaseSelection(String),
-    /// The roadmap has incomplete phases and cannot be archived without force.
-    RoadmapHasIncompletePhases(String),
     /// A config value is not valid for the given key.
     InvalidConfigValue {
         /// The configuration key.
@@ -252,14 +243,6 @@ pub enum Error {
     /// as the new name of a [`tags::rename`](crate::tags::rename). Holds the
     /// tag as given.
     InvalidTag(String),
-    /// A `phase update --start-commit`/`task update --start-commit` targeted
-    /// an item that already has a recorded `started_head`. The field is
-    /// write-once: the new value is rejected and the existing one — what
-    /// `review source` uses — is left untouched.
-    StartHeadAlreadyRecorded {
-        /// The already-recorded value.
-        existing: String,
-    },
     /// An update request set both a value and its `clear_*` flag for the same
     /// field — for example `--body` together with `--clear-body`. The two are
     /// contradictory; pass exactly one.
@@ -273,8 +256,6 @@ pub enum Error {
     /// A project source update supplied only a default branch, and the project
     /// has no configured source repository for that branch to belong to.
     ProjectSourceRepoMissing(String),
-    /// A conditional estimate targeted a changed phase or an already-set estimate.
-    PhaseEstimateConflict(String),
     /// A staged write was derived from content another process has since
     /// changed, so flushing it would silently drop that other work.
     ///
@@ -460,15 +441,6 @@ impl std::fmt::Display for Error {
             Error::DuplicateSlug(slug) => {
                 write!(f, "'{slug}' already exists — choose a different name")
             }
-            Error::ReservedRoadmapSlug(slug) => {
-                write!(
-                    f,
-                    "'{slug}' is a reserved prefix and cannot be used as a roadmap slug"
-                )
-            }
-            Error::CyclicDependency(msg) => {
-                write!(f, "cyclic dependency: {msg}")
-            }
             Error::ProjectNotSpecified => {
                 write!(
                     f,
@@ -477,15 +449,6 @@ impl std::fmt::Display for Error {
             }
             Error::ConfigSerialize(e) => write!(f, "failed to serialize config: {e}"),
             Error::InvalidPath(msg) => write!(f, "invalid path: {msg}"),
-            Error::InvalidPhaseSelection(msg) => {
-                write!(f, "invalid phase selection: {msg}")
-            }
-            Error::RoadmapHasIncompletePhases(slug) => {
-                write!(
-                    f,
-                    "roadmap '{slug}' has incomplete phases — pass --force to archive anyway"
-                )
-            }
             Error::LinksFloorConfigParse { path, source } => {
                 write!(
                     f,
@@ -586,11 +549,6 @@ impl std::fmt::Display for Error {
             Error::InvalidTag(tag) => {
                 write!(f, "invalid tag '{tag}': a tag cannot be empty")
             }
-            Error::StartHeadAlreadyRecorded { existing } => write!(
-                f,
-                "started_head is already recorded as '{existing}' and is write-once — the new \
-                 value was not written; that recorded value is what `review source` uses"
-            ),
             Error::ConflictingUpdate { field } => {
                 write!(f, "cannot set both '{field}' and 'clear_{field}'")
             }
@@ -601,10 +559,6 @@ impl std::fmt::Display for Error {
             Error::ProjectSourceRepoMissing(name) => write!(
                 f,
                 "project '{name}' has no source repository configured; pass --source-repo <locator> alongside --source-branch"
-            ),
-            Error::PhaseEstimateConflict(stem) => write!(
-                f,
-                "conditional estimate refused for '{stem}': phase changed or difficulty/model is already set; read the phase again before estimating"
             ),
             Error::StaleWrite { item, path } => {
                 write!(

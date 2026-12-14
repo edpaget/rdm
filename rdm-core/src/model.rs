@@ -139,20 +139,6 @@ impl PhaseStatus {
             | PhaseStatus::WontFix => None,
         }
     }
-
-    /// Returns `true` for the "active work" group: `InProgress`,
-    /// `NeedsReview`, or `Reviewed`.
-    ///
-    /// These are the phases someone has started and not yet landed — the
-    /// set `rdm tree --active` and `rdm phase list --active` show. The tasks
-    /// extension's `rdm_ext_tasks::ops::is_active` mirrors it for tasks.
-    #[must_use]
-    pub fn is_active(&self) -> bool {
-        matches!(
-            self,
-            PhaseStatus::InProgress | PhaseStatus::NeedsReview | PhaseStatus::Reviewed
-        )
-    }
 }
 
 impl fmt::Display for PhaseStatus {
@@ -342,7 +328,7 @@ impl Difficulty {
     /// `Trivial`/`Easy` → [`ModelTier::Small`], `Moderate` →
     /// [`ModelTier::Medium`], `Hard` → [`ModelTier::Large`]. It backs the
     /// auto-derive in
-    /// [`set_phase_estimate`](crate::ops::phase::set_phase_estimate), which
+    /// the roadmaps extension's `set_phase_estimate`, which
     /// fills the model tier when a difficulty is set without an explicit model.
     #[must_use]
     pub fn model_tier(self) -> ModelTier {
@@ -493,36 +479,6 @@ impl FromStr for Priority {
     }
 }
 
-/// Sort order for roadmap listings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RoadmapSort {
-    /// Sort alphabetically by slug (default).
-    Alphabetical,
-    /// Sort by priority descending (Critical → High → Medium → Low → None).
-    Priority,
-}
-
-impl fmt::Display for RoadmapSort {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            RoadmapSort::Alphabetical => write!(f, "alphabetical"),
-            RoadmapSort::Priority => write!(f, "priority"),
-        }
-    }
-}
-
-impl FromStr for RoadmapSort {
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s {
-            "alphabetical" => Ok(RoadmapSort::Alphabetical),
-            "priority" => Ok(RoadmapSort::Priority),
-            other => Err(ParseError::new("sort", other, "alphabetical or priority")),
-        }
-    }
-}
-
 /// Frontmatter for a project directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Project {
@@ -603,11 +559,11 @@ pub struct Phase {
     /// phase's own work began.
     ///
     /// Write-once, and set only by an explicit commit SHA passed to
-    /// [`crate::ops::phase::update_phase`]'s `started_head` argument (the
+    /// the roadmaps extension's `update_phase` `started_head` argument (the
     /// CLI's `phase update --start-commit <sha>`) — no status transition
     /// sets this field as a side effect. A second write against a phase that
-    /// already has a recorded value is rejected with
-    /// [`crate::error::Error::StartHeadAlreadyRecorded`] rather than
+    /// already has a recorded value is rejected (the roadmaps extension's
+    /// `StartHeadAlreadyRecorded`) rather than
     /// silently overwriting or skipping it; the existing value is left
     /// untouched. In practice, the `rdm-dispatch-phase` skill records this
     /// from its already-pinned checkout head immediately before the phase's
@@ -651,18 +607,6 @@ impl DeclaredKeys for Phase {
     }
 }
 
-impl Phase {
-    /// Build the file-stem for this phase (e.g. `phase-1-design`).
-    pub fn stem(&self, slug: &str) -> String {
-        phase_stem(self.phase, slug)
-    }
-}
-
-/// Build a phase file-stem from a number and slug (e.g. `phase-1-design`).
-pub fn phase_stem(number: u32, slug: &str) -> String {
-    format!("phase-{number}-{slug}")
-}
-
 /// Frontmatter for a standalone task file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Task {
@@ -700,8 +644,8 @@ pub struct Task {
     /// the tasks extension's `update_task` as its `started_head` argument
     /// (the CLI's `task update --start-commit <sha>`), never by a status
     /// transition, and a second write against a task that already has a
-    /// recorded value is rejected with
-    /// [`crate::error::Error::StartHeadAlreadyRecorded`].
+    /// recorded value is rejected (the tasks extension's
+    /// `StartHeadAlreadyRecorded`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_head: Option<String>,
     /// Reason the task was closed (a retire/supersede note), if any.
@@ -3214,26 +3158,6 @@ comments: []
     #[test]
     fn phase_status_from_str_invalid() {
         assert!("invalid".parse::<PhaseStatus>().is_err());
-    }
-
-    #[test]
-    fn phase_status_is_active_is_the_started_unlanded_group() {
-        let active = [
-            PhaseStatus::InProgress,
-            PhaseStatus::NeedsReview,
-            PhaseStatus::Reviewed,
-        ];
-        for s in [
-            PhaseStatus::NotStarted,
-            PhaseStatus::InProgress,
-            PhaseStatus::NeedsReview,
-            PhaseStatus::Reviewed,
-            PhaseStatus::Done,
-            PhaseStatus::Blocked,
-            PhaseStatus::WontFix,
-        ] {
-            assert_eq!(s.is_active(), active.contains(&s), "{s}");
-        }
     }
 
     #[test]

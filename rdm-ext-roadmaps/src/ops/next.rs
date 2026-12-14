@@ -10,10 +10,11 @@
 
 use serde::Serialize;
 
-use crate::error::{Error, Result};
-use crate::model::{Difficulty, ModelTier, PhaseStatus};
+use crate::error::Result;
 use crate::ops::roadmap::{RoadmapStatus, computed_status};
-use crate::store::Store;
+use rdm_core::error::Error as CoreError;
+use rdm_core::model::{Difficulty, ModelTier, PhaseStatus};
+use rdm_core::store::Store;
 
 /// A phase selected as the next actionable item in a roadmap.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -76,13 +77,13 @@ pub enum NextActionable {
 ///
 /// # Errors
 ///
-/// Returns [`Error::RoadmapNotFound`] if the named `roadmap` does not exist.
-/// Propagates [`Error::Io`] and
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] from reading the
+/// Returns [`CoreError::RoadmapNotFound`] if the named `roadmap` does not exist.
+/// Propagates [`CoreError::Io`] and
+/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] from reading the
 /// roadmap or its phase files. A missing *dependency* roadmap is never an
 /// error — it is treated as an unmet dependency.
 pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Result<NextActionable> {
-    let doc = crate::io::load_roadmap(store, project, roadmap)?;
+    let doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
 
     // Dependencies gate first.
     if let Some(deps) = &doc.frontmatter.dependencies {
@@ -98,7 +99,7 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
     }
 
     // Lowest-numbered actionable phase.
-    let phases = crate::io::list_phases(store, project, roadmap)?;
+    let phases = rdm_core::io::list_phases(store, project, roadmap)?;
     for (stem, phase_doc) in phases {
         let status = phase_doc.frontmatter.status;
         if matches!(status, PhaseStatus::NotStarted | PhaseStatus::InProgress) {
@@ -121,13 +122,13 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
 /// A missing dependency roadmap is treated as unmet rather than an error: the
 /// `RoadmapNotFound` from `list_phases` is caught and folded into `Ok(false)`.
 fn dependency_met(store: &impl Store, project: &str, dep: &str) -> Result<bool> {
-    match crate::io::list_phases(store, project, dep) {
+    match rdm_core::io::list_phases(store, project, dep) {
         Ok(phases) => {
             let statuses: Vec<PhaseStatus> =
                 phases.iter().map(|(_, d)| d.frontmatter.status).collect();
             Ok(computed_status(&statuses) == RoadmapStatus::Done)
         }
-        Err(Error::RoadmapNotFound(_)) => Ok(false),
-        Err(e) => Err(e),
+        Err(CoreError::RoadmapNotFound(_)) => Ok(false),
+        Err(e) => Err(e.into()),
     }
 }

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
-use rdm_core::ops::next::{NextActionable, next_actionable};
+use rdm_ext_roadmaps::ops::next::{NextActionable, next_actionable};
 
 use crate::paths;
 use crate::{AppStore, OutputFormat};

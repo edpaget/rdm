@@ -2272,6 +2272,7 @@ dependencies = [
  "rdm-ext-models",
  "rdm-ext-plans",
  "rdm-ext-reviews",
+ "rdm-ext-roadmaps",
  "rdm-ext-runs",
  "rdm-extkit",
  "rdm-host",
@@ -2387,6 +2388,7 @@ dependencies = [
  "rdm-host",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

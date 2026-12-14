@@ -17,14 +17,8 @@ pub mod links;
 /// `rdm migrate links`: respell a plan repo's bare references as `rdm:`
 /// links, surgically, in one changeset.
 pub mod migrate;
-/// Next-actionable-phase selection for a single roadmap.
-pub mod next;
-/// Phase operations: list, create, update, remove, resolve.
-pub mod phase;
 /// Project operations: create, list.
 pub mod project;
-/// Roadmap operations: create, update, delete, list, archive, split, dependencies.
-pub mod roadmap;
 /// What `phase update`/`task update` read from the invoking environment
 /// before a status write.
 pub mod status_write;
@@ -37,8 +31,6 @@ pub mod tag;
 pub mod update;
 
 pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
-pub use phase::CreatePhase;
-pub use roadmap::CreateRoadmap;
 pub use update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, PriorityUpdate,
     ReasonUpdate, TagsUpdate, TitleUpdate,

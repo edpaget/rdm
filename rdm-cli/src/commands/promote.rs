@@ -70,7 +70,8 @@ pub fn run(
                         body_override.as_deref(),
                     )
                 })?;
-            let phase_stem = rdm_core::model::phase_stem(phase_doc.frontmatter.phase, &task_slug);
+            let phase_stem =
+                rdm_ext_roadmaps::ops::phase::phase_stem(phase_doc.frontmatter.phase, &task_slug);
             println!(
                 "Consolidated task '{task_slug}' → roadmap '{existing_roadmap}' as phase '{phase_stem}' (task status: {})",
                 task_doc.status

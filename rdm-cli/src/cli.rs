@@ -12,15 +12,20 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(feature = "ext-plans")]
 use rdm_core::model::PlanStatus;
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+use rdm_core::model::Priority;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::RunDriver;
 #[cfg(feature = "ext-tasks")]
 use rdm_core::model::TaskStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
-use rdm_core::model::{Difficulty, ModelTier, PhaseStatus, Priority, RoadmapSort};
+#[cfg(feature = "ext-roadmaps")]
+use rdm_core::model::{Difficulty, ModelTier, PhaseStatus};
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
+#[cfg(feature = "ext-roadmaps")]
+use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 #[cfg(feature = "ext-tasks")]
 use rdm_ext_tasks::ops::TaskStatusFilter;
 
@@ -111,11 +116,13 @@ pub(crate) enum Command {
         command: ProjectCommand,
     },
     /// Manage roadmaps.
+    #[cfg(feature = "ext-roadmaps")]
     Roadmap {
         #[command(subcommand)]
         command: RoadmapCommand,
     },
     /// Manage phases.
+    #[cfg(feature = "ext-roadmaps")]
     Phase {
         #[command(subcommand)]
         command: PhaseCommand,
@@ -214,6 +221,7 @@ pub(crate) enum Command {
         entity: Option<String>,
     },
     /// Show a hierarchical tree of a project's roadmaps, phases, and tasks.
+    #[cfg(feature = "ext-roadmaps")]
     Tree {
         /// Project to show the tree for.
         #[arg(long)]
@@ -356,6 +364,7 @@ pub(crate) enum Command {
         quick_filter: Vec<String>,
     },
     /// List roadmaps and their progress.
+    #[cfg(feature = "ext-roadmaps")]
     List {
         /// Project to list roadmaps for.
         #[arg(long)]
@@ -368,6 +377,7 @@ pub(crate) enum Command {
         tags: Vec<String>,
     },
     /// Show the next actionable phase in a roadmap.
+    #[cfg(feature = "ext-roadmaps")]
     Next {
         /// Roadmap to resolve the next actionable phase for.
         #[arg(long)]
@@ -694,6 +704,7 @@ impl Command {
     /// whose output is always the numbered body and never JSON or a table.
     pub(crate) fn is_numbered_show(&self) -> bool {
         match self {
+            #[cfg(feature = "ext-roadmaps")]
             Command::Roadmap {
                 command: RoadmapCommand::Show { numbered, .. },
             }
@@ -713,6 +724,7 @@ impl Command {
     }
 }
 
+#[cfg(feature = "ext-roadmaps")]
 #[derive(Subcommand)]
 pub(crate) enum RoadmapCommand {
     /// Create a new roadmap.
@@ -899,6 +911,7 @@ pub(crate) enum RoadmapCommand {
     },
 }
 
+#[cfg(feature = "ext-roadmaps")]
 #[derive(Subcommand)]
 pub(crate) enum PhaseCommand {
     /// Create a new phase in a roadmap.
