@@ -252,7 +252,7 @@ impl<S: VersionedStore> VersionedStore for Joined<'_, S> {
 /// must be resolved through `phase.get` before it names a file.
 #[must_use]
 pub fn is_stem_alias(identifier: &str) -> bool {
-    phase_stem_alias(identifier).is_some()
+    rdm_core::builtin_kinds::phase_stem_alias_form(identifier).is_some()
 }
 
 /// Whether `identifier` is a phase number: the `phase` kind's numeric
@@ -261,17 +261,9 @@ pub fn is_stem_alias(identifier: &str) -> bool {
 #[must_use]
 pub fn is_phase_number(identifier: &str) -> bool {
     matches!(
-        phase_stem_alias(identifier),
+        rdm_core::builtin_kinds::phase_stem_alias_form(identifier),
         Some(rdm_core::kind::AliasForm::U32 { .. })
     )
-}
-
-/// The form of the `phase` kind's `stem` alias `identifier` is spelled in.
-fn phase_stem_alias(identifier: &str) -> Option<rdm_core::kind::AliasForm> {
-    rdm_core::builtin_kinds::builtin()
-        .kind(rdm_core::builtin_kinds::PHASE)
-        .and_then(|kind| kind.alias_for("stem", identifier))
-        .map(|alias| alias.form)
 }
 
 /// Whether `err` is the serving extension's report that the item it was

@@ -471,7 +471,7 @@ pub fn resolve_phase_stem(
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    match phase_alias_form(identifier) {
+    match crate::builtin_kinds::phase_stem_alias_form(identifier) {
         None => return Ok(identifier.to_string()),
         Some(AliasForm::U32 { .. }) => {
             if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
@@ -511,7 +511,7 @@ pub fn resolve_archived_phase_stem(
     if !store.exists(&crate::paths::archived_roadmap_path(project, roadmap)) {
         return Err(Error::RoadmapNotFound(roadmap.to_string()));
     }
-    if phase_alias_form(identifier).is_none() {
+    if crate::builtin_kinds::phase_stem_alias_form(identifier).is_none() {
         return Ok(identifier.to_string());
     }
     resolve_alias_in(
@@ -521,16 +521,6 @@ pub fn resolve_archived_phase_stem(
         crate::builtin_kinds::ARCHIVE,
         identifier,
     )
-}
-
-/// The form of the phase kind's `stem` alias `identifier` is spelled in — a
-/// phase number or a legacy `phase-<n>-<slug>` stem — or `None` for an
-/// identifier that stands for itself.
-fn phase_alias_form(identifier: &str) -> Option<AliasForm> {
-    crate::builtin_kinds::builtin()
-        .kind(crate::builtin_kinds::PHASE)
-        .and_then(|kind| kind.alias_for("stem", identifier))
-        .map(|alias| alias.form)
 }
 
 /// The stem the phase kind's `stem` alias resolves `identifier` to among

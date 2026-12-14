@@ -445,6 +445,35 @@ pub fn legacy_phase_remainder(stem: &str) -> Option<&str> {
         .find_map(|alias| alias.form.remainder(stem))
 }
 
+/// The form of the phase kind's `stem` alias `identifier` is spelled in —
+/// [`AliasForm::U32`] for a phase number, which stands for the phase whose
+/// `phase:` field holds it, [`AliasForm::NumberedPrefix`] for a legacy
+/// `phase-<n>-<slug>` stem — or `None` for an identifier that stands for
+/// itself. The one reading of which alias a phase identifier is in, so
+/// nothing outside the kind declaration asks the phase kind for its `stem`
+/// alias.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::builtin_kinds::phase_stem_alias_form;
+/// use rdm_core::kind::AliasForm;
+///
+/// assert!(matches!(phase_stem_alias_form("3"), Some(AliasForm::U32 { .. })));
+/// assert!(matches!(
+///     phase_stem_alias_form("phase-3-ship"),
+///     Some(AliasForm::NumberedPrefix { .. })
+/// ));
+/// assert_eq!(phase_stem_alias_form("ship"), None);
+/// ```
+#[must_use]
+pub fn phase_stem_alias_form(identifier: &str) -> Option<AliasForm> {
+    builtin()
+        .kind(PHASE)
+        .and_then(|kind| kind.alias_for("stem", identifier))
+        .map(|alias| alias.form)
+}
+
 /// Task documents written straight through the task kind's typed view, for
 /// tests whose subject is not a task operation.
 #[cfg(test)]
@@ -1253,23 +1282,22 @@ mod tests {
 
     #[test]
     fn the_phase_aliases_are_a_number_and_a_legacy_stem() {
-        let phase = builtin().kind(PHASE).unwrap();
         for value in ["1", "+2", "0"] {
             assert_eq!(
-                phase.alias_for("stem", value).map(|a| a.form),
+                phase_stem_alias_form(value),
                 Some(AliasForm::U32 { field: "phase" }),
                 "{value}"
             );
         }
         for value in ["phase-1-a", "phase-10-a-b"] {
             assert_eq!(
-                phase.alias_for("stem", value).map(|a| a.form),
+                phase_stem_alias_form(value),
                 Some(AliasForm::NumberedPrefix { prefix: "phase-" }),
                 "{value}"
             );
         }
         for value in ["4294967296", "-1", "", "a", "phase-1-", "phase-x-a"] {
-            assert!(phase.alias_for("stem", value).is_none(), "{value}");
+            assert_eq!(phase_stem_alias_form(value), None, "{value}");
         }
     }
 

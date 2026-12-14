@@ -60,7 +60,9 @@ pub fn validate_new_phase_slug(
     roadmap: &str,
     slug: &str,
 ) -> Result<()> {
-    use rdm_core::builtin_kinds::{ACTIVE, PHASE, builtin, legacy_phase_remainder};
+    use rdm_core::builtin_kinds::{
+        ACTIVE, PHASE, builtin, legacy_phase_remainder, phase_stem_alias_form,
+    };
     use rdm_core::kind::AliasForm;
     let stem = phase_stem(slug);
     let at = builtin()
@@ -82,10 +84,7 @@ pub fn validate_new_phase_slug(
         Some(at) if at.layout() == ACTIVE && at.var("stem") == Some(stem.as_str()) => {}
         _ => return Err(Error::NestedPhaseSlug(slug.to_string())),
     }
-    let alias = builtin()
-        .kind(PHASE)
-        .and_then(|kind| kind.alias_for("stem", slug));
-    match alias.map(|alias| alias.form) {
+    match phase_stem_alias_form(slug) {
         Some(AliasForm::U32 { .. }) => return Err(Error::NumericPhaseSlug(slug.to_string())),
         Some(AliasForm::NumberedPrefix { .. }) => {
             return Err(Error::LegacyShapedPhaseSlug(slug.to_string()));
