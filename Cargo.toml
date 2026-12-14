@@ -13,7 +13,7 @@ homepage = "https://github.com/edpaget/rdm"
 [workspace.dependencies]
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
-serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize", "serialize"] }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
 chrono = { version = "0.4", features = ["serde", "clock"], default-features = false }
 clap = { version = "4", features = ["derive", "env", "string"] }
 anyhow = "1"
