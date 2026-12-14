@@ -253,11 +253,10 @@ pub async fn start_review_form(
     let mut store = state.store();
     // A bad target reference means a tampered or stale hidden field — there
     // is no trustworthy page to bounce back to, so error page it is.
-    let target =
-        match rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &req.target) {
-            Ok(t) => t,
-            Err(e) => return error_response(e, ResponseFormat::Html),
-        };
+    let target = match rdm_core::model::parse_review_target_ref(&store, &project, &req.target) {
+        Ok(t) => t,
+        Err(e) => return error_response(e, ResponseFormat::Html),
+    };
     let target_href = target_detail_href(&project, &target);
 
     let author = req.author.trim().to_string();
@@ -270,7 +269,7 @@ pub async fn start_review_form(
     }
 
     // Resume semantics: one open draft per (document, author).
-    let existing = match rdm_core::ops::reviews::list_reviews(&store, &project) {
+    let existing = match rdm_core::io::list_reviews(&store, &project) {
         Ok(all) => rdm_core::ops::reviews::filter_reviews(
             all,
             &ReviewFilter {
@@ -903,7 +902,7 @@ mod tests {
         String,
         rdm_core::document::Document<rdm_core::model::Review>,
     )> {
-        rdm_core::ops::reviews::list_reviews(&state.store(), "demo").unwrap()
+        rdm_core::io::list_reviews(&state.store(), "demo").unwrap()
     }
 
     /// Starts a draft on `target` by `author` via the form route; returns
@@ -1757,7 +1756,7 @@ mod tests {
         // `rdm review requests` lists submitted request-changes reviews:
         // pin the same filter the CLI applies.
         let requests = rdm_core::ops::reviews::filter_reviews(
-            rdm_core::ops::reviews::list_reviews(&store, "demo").unwrap(),
+            rdm_core::io::list_reviews(&store, "demo").unwrap(),
             &rdm_core::ops::reviews::ReviewFilter {
                 state: Some(ReviewState::Submitted),
                 verdict: Some(rdm_core::model::Verdict::RequestChanges),

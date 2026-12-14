@@ -81,7 +81,7 @@ pub async fn get_annotations(
         &raw,
         |item| {
             Ok(
-                rdm_core::ops::reviews::parse_review_target_ref(&store, &project, item)?
+                rdm_core::model::parse_review_target_ref(&store, &project, item)?
                     .document()?
                     .doc_ref(),
             )

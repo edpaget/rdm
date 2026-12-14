@@ -202,7 +202,7 @@ pub async fn list_reviews(
 
     let target = match &filters.on {
         Some(reference) => Some(
-            rdm_core::ops::reviews::parse_review_target_ref(&store, &project, reference)
+            rdm_core::model::parse_review_target_ref(&store, &project, reference)
                 .map_err(core_error)?,
         ),
         None => None,
@@ -281,7 +281,7 @@ pub async fn create_review(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    let target = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &req.target)
+    let target = rdm_core::model::parse_review_target_ref(&store, &project, &req.target)
         .map_err(core_error)?;
     let author = req
         .author
@@ -411,7 +411,7 @@ pub async fn add_comment(
     let document = match req.document.as_deref() {
         None => None,
         Some(raw) => Some(
-            rdm_core::ops::reviews::parse_review_target_ref(&store, &project, raw).map_err(
+            rdm_core::model::parse_review_target_ref(&store, &project, raw).map_err(
                 |e| match e {
                     rdm_core::error::Error::InvalidReviewTargetRef(_) => {
                         validation_error(e.to_string())

@@ -3,7 +3,7 @@
 //!
 //! A comment is not always anchored. It may be whole-document on purpose, or
 //! its anchor may have been lost when it was written (the stored
-//! [`AnchorState`] says why), or it may predate the field entirely. Readers
+//! [`AnchorState`](crate::model::AnchorState) says why), or it may predate the field entirely. Readers
 //! that want to attach a comment to code — reverse lookup, per-comment links
 //! in review JSON — need one answer to "what does this comment point at?",
 //! and that answer lives here so they share it rather than re-deriving it
@@ -38,78 +38,13 @@
 //! [`crate::ops::reviews::resolve_review`] is the entry point that covers both
 //! cases, so no surface builds its own fallback.
 
+use crate::kind_links::{CommentTarget, TargetLevel, TargetReason};
+
 use crate::change::{ineligibility_note, permalink_for};
 use crate::item_ref::ItemRef;
 use crate::link::Link;
-use crate::model::{Anchor, AnchorState, CommentDocKind, Review, ReviewComment, ReviewTarget};
+use crate::model::{Anchor, CommentDocKind, Review, ReviewComment, ReviewTarget};
 use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
-
-/// How specific a [`CommentTarget`] is, from finest to coarsest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TargetLevel {
-    /// A line range of a source file at the reviewed head.
-    Range,
-    /// A whole source file at the reviewed head.
-    File,
-    /// The reviewed head commit itself.
-    Commit,
-    /// The plan-repo document a comment is about: the target of a
-    /// plan-document review (or the phase a roadmap review's comment is
-    /// scoped to), or the document a `change/` review comment stores.
-    PlanItem,
-}
-
-impl TargetLevel {
-    /// The level's JSON/text spelling: `range`, `file`, `commit` or
-    /// `plan-item`.
-    ///
-    /// ```
-    /// use rdm_core::comment_target::TargetLevel;
-    ///
-    /// assert_eq!(TargetLevel::PlanItem.as_str(), "plan-item");
-    /// ```
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TargetLevel::Range => "range",
-            TargetLevel::File => "file",
-            TargetLevel::Commit => "commit",
-            TargetLevel::PlanItem => "plan-item",
-        }
-    }
-}
-
-/// Why a [`CommentTarget`] is coarser than an intact anchor.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TargetReason {
-    /// The comment's stored [`AnchorState`]: whole-document on purpose, or a
-    /// reason recorded when the comment was written.
-    Stored(AnchorState),
-    /// Read time: the anchor's path is not a file at the reviewed head (a
-    /// directory, a submodule, or absent) — the note
-    /// [`crate::change::change_anchor_ineligibility`] reports.
-    Ineligible(String),
-    /// An anchorless comment with no stored anchor state (a review written
-    /// before the field existed).
-    NotRecorded,
-}
-
-/// A comment's coarsest true target, as returned by [`comment_target`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct CommentTarget {
-    /// The `rdm:` link to the target.
-    pub link: Link,
-    /// How specific the target is.
-    pub level: TargetLevel,
-    /// Why the target is not an intact anchor. `None` only for an intact
-    /// [`TargetLevel::Range`] or an anchored [`TargetLevel::PlanItem`]
-    /// comment. A change-review comment about a stored document carries its
-    /// stored state (`whole-document`).
-    pub reason: Option<TargetReason>,
-    /// `true` only when the rung was chosen fail-open, because the source
-    /// repository could not say whether the path exists at the head.
-    pub unverified: bool,
-}
 
 /// Whether a path exists as a file at the reviewed head — the one question
 /// the change rungs ask of a source repository.
@@ -144,7 +79,8 @@ enum Existence {
 /// it meant, targets that whole file when it exists at the head:
 ///
 /// ```
-/// use rdm_core::comment_target::{comment_target, TargetLevel, TargetReason};
+/// use rdm_core::comment_target::comment_target;
+/// use rdm_core::kind_links::{TargetLevel, TargetReason};
 /// use rdm_core::model::{AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
 /// use rdm_core::source::MemorySourceRepo;
 ///
@@ -330,7 +266,7 @@ fn plan_item_target(target: &ItemRef, comment: &ReviewComment) -> CommentTarget 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CommentDoc, ReviewCommentStatus, ReviewState};
+    use crate::model::{AnchorState, CommentDoc, ReviewCommentStatus, ReviewState};
     use crate::source::MemorySourceRepo;
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

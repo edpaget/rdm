@@ -20,12 +20,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::comment_target::TargetLevel;
 use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
 use crate::kernel::Doc;
 use crate::kind::{Backlink, DocRef, Found, Kind, KindRegistry, SRC};
-use crate::kind_links::{AnnotationQuery, link_hooks};
+use crate::kind_links::TargetLevel;
+use crate::kind_links::{AnnotationQuery, PartAnnotation, link_hooks};
 use crate::link::Link;
 use crate::model::Project;
 use crate::source::{
@@ -111,7 +111,7 @@ pub enum BacklinkTarget {
     /// the whole file.
     Code {
         /// Repo-relative path, normalized by
-        /// [`crate::change::normalize_source_path`].
+        /// [`crate::paths::normalize_source_path`].
         path: String,
         /// Revision (SHA, branch or tag) to narrow to, as written.
         rev: Option<String>,
@@ -415,14 +415,14 @@ pub struct CodeAnnotation {
     /// [`TargetLevel::File`] or [`TargetLevel::Commit`] — never
     /// [`TargetLevel::PlanItem`].
     ///
-    /// [`TargetLevel::Range`]: crate::comment_target::TargetLevel::Range
-    /// [`TargetLevel::File`]: crate::comment_target::TargetLevel::File
-    /// [`TargetLevel::Commit`]: crate::comment_target::TargetLevel::Commit
-    /// [`TargetLevel::PlanItem`]: crate::comment_target::TargetLevel::PlanItem
-    pub level: crate::comment_target::TargetLevel,
+    /// [`TargetLevel::Range`]: crate::kind_links::TargetLevel::Range
+    /// [`TargetLevel::File`]: crate::kind_links::TargetLevel::File
+    /// [`TargetLevel::Commit`]: crate::kind_links::TargetLevel::Commit
+    /// [`TargetLevel::PlanItem`]: crate::kind_links::TargetLevel::PlanItem
+    pub level: crate::kind_links::TargetLevel,
     /// Why a review comment's target is coarser than an intact anchor;
     /// `None` for an intact anchor and for every document link.
-    pub reason: Option<crate::comment_target::TargetReason>,
+    pub reason: Option<crate::kind_links::TargetReason>,
     /// `true` when the comment's rung was chosen fail-open because the
     /// source repository could not say whether its path exists at the head.
     pub unverified: bool,
@@ -1030,8 +1030,13 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 /// source repository goes through the [`SourceRepo`] port — nothing here
 /// touches the filesystem.
 ///
+/// The parts anchored on the location — review comments — are `parts`,
+/// computed by their owner for [`annotation_query`]'s answer (the reviews
+/// extension's `comment_annotations`), each labelled with its document and
+/// part number at [`BacklinkRef::Anchor`].
+///
 /// **Matching rules.** A review comment is described by its coarsest true
-/// target ([`crate::comment_target::comment_target`]):
+/// target (`rdm_ext_reviews::comment_target::comment_target`):
 ///
 /// - a path query matches range-level and file-level comments on that path,
 ///   plus every `rdm:src/<path>…` link written in any body;
@@ -1067,7 +1072,7 @@ fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<u
 /// Results are sorted like [`backlinks`]: by [`ReferringDoc`], then within one
 /// document body links, then fields, then the anchor.
 ///
-/// [`TargetLevel::Commit`]: crate::comment_target::TargetLevel::Commit
+/// [`TargetLevel::Commit`]: crate::kind_links::TargetLevel::Commit
 ///
 /// # Errors
 ///
@@ -1090,20 +1095,20 @@ pub fn code_annotations(
     source: &impl SourceRepo,
     project: &str,
     target: &BacklinkTarget,
+    parts: Vec<PartAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    let mut entries = match target {
-        BacklinkTarget::Item(_) => {
-            return Err(Error::InvalidBacklinkTarget {
-                reference: target.label(),
-                reason:
-                    "a plan item is not a code location — list what references it with backlinks"
-                        .to_string(),
-            });
+    let query = annotation_query(source, target)?;
+    let parts = part_annotations(kinds, parts);
+    let mut entries = match (target, query) {
+        (BacklinkTarget::Commit { .. }, AnnotationQuery::Commit { rev }) => {
+            commit_annotations(kinds, store, project, rev, parts)?
         }
-        BacklinkTarget::Commit { rev } => commit_annotations(kinds, store, source, project, rev)?,
-        BacklinkTarget::Code { path, rev, lines } => {
-            path_annotations(kinds, store, source, project, path, rev.as_deref(), *lines)?
+        (BacklinkTarget::Code { lines, .. }, AnnotationQuery::Path { path, pinned }) => {
+            path_annotations(kinds, store, source, project, &path, pinned, *lines, parts)?
         }
+        // `annotation_query` answers a commit for a commit and a path for a
+        // path, and refuses an item.
+        _ => unreachable!("annotation_query keeps the target's shape"),
     };
     entries.sort_by(|a, b| {
         a.document
@@ -1123,15 +1128,51 @@ fn resolve_source_rev(source: &impl SourceRepo, rev: &str) -> Result<String> {
         })
 }
 
-/// [`code_annotations`] for a [`BacklinkTarget::Commit`]. Unsorted.
+/// The code location `target` names, as the part owners are asked about
+/// it: a commit resolved to its full SHA, or a source path with its
+/// `@<rev>` resolved, if any.
+///
+/// # Errors
+///
+/// - [`crate::error::Error::InvalidBacklinkTarget`] for a
+///   [`BacklinkTarget::Item`]: a plan item is not a code location — use
+///   [`backlinks`].
+/// - [`crate::error::Error::SourceRevisionNotFound`] when the queried
+///   revision does not resolve in `source`.
+/// - Any error `source` itself returns.
+pub fn annotation_query(
+    source: &impl SourceRepo,
+    target: &BacklinkTarget,
+) -> Result<AnnotationQuery> {
+    match target {
+        BacklinkTarget::Item(_) => Err(Error::InvalidBacklinkTarget {
+            reference: target.label(),
+            reason: "a plan item is not a code location — list what references it with backlinks"
+                .to_string(),
+        }),
+        BacklinkTarget::Commit { rev } => Ok(AnnotationQuery::Commit {
+            rev: resolve_source_rev(source, rev)?,
+        }),
+        BacklinkTarget::Code { path, rev, .. } => Ok(AnnotationQuery::Path {
+            path: path.clone(),
+            // Checked first: the revision defines what matches.
+            pinned: rev
+                .as_deref()
+                .map(|rev| resolve_source_rev(source, rev))
+                .transpose()?,
+        }),
+    }
+}
+
+/// [`code_annotations`] for a [`BacklinkTarget::Commit`] resolved to `full`.
+/// Unsorted.
 fn commit_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
-    source: &impl SourceRepo,
     project: &str,
-    rev: &str,
+    full: String,
+    parts: Vec<CodeAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    let full = resolve_source_rev(source, rev)?;
     let mut out: Vec<CodeAnnotation> = commit_refs(kinds, store, project, &full)?
         .into_iter()
         .map(|(entry, found)| CodeAnnotation {
@@ -1143,68 +1184,42 @@ fn commit_annotations(
             unverified: false,
         })
         .collect();
-    out.extend(part_annotations(
-        kinds,
-        store,
-        source,
-        project,
-        &AnnotationQuery::Commit { rev: full },
-    )?);
+    out.extend(parts);
     Ok(out)
 }
 
-/// Every part anchored on the code location `query` names: each kind's
-/// [`Annotations`](crate::kind_links::Annotations) hook over its
-/// documents, kinds in registration order, documents in ID order, each part
-/// as a [`BacklinkRef::Anchor`] annotation.
-///
-/// # Errors
-///
-/// As [`documents_of`], or what a hook returns.
-fn part_annotations(
-    kinds: &KindRegistry,
-    store: &impl Store,
-    source: &impl SourceRepo,
-    project: &str,
-    query: &AnnotationQuery,
-) -> Result<Vec<CodeAnnotation>> {
-    let mut out = Vec::new();
-    for kind in kinds.kinds() {
-        let Some(hook) = link_hooks(kind.name()).and_then(|hooks| hooks.annotations) else {
-            continue;
-        };
-        for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
-            for (part, target) in hook(&found.path, &text, source, query)? {
-                let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), Some(part))
-                else {
-                    continue;
-                };
-                out.push(CodeAnnotation {
-                    document,
-                    reference: BacklinkRef::Anchor,
-                    link: target.link,
-                    level: target.level,
-                    reason: target.reason,
-                    unverified: target.unverified,
-                });
-            }
-        }
-    }
-    Ok(out)
+/// Each part annotation as a [`BacklinkRef::Anchor`] code annotation on
+/// its document's part, in the order given. A part of a kind with no
+/// [`Parts`](crate::kind::Parts) declaration has no label, and is skipped.
+fn part_annotations(kinds: &KindRegistry, parts: Vec<PartAnnotation>) -> Vec<CodeAnnotation> {
+    parts
+        .into_iter()
+        .filter_map(|found| {
+            let document = ReferringDoc::new(kinds, &found.document, Some(found.part))?;
+            Some(CodeAnnotation {
+                document,
+                reference: BacklinkRef::Anchor,
+                link: found.target.link,
+                level: found.target.level,
+                reason: found.target.reason,
+                unverified: found.target.unverified,
+            })
+        })
+        .collect()
 }
 
 /// [`code_annotations`] for a [`BacklinkTarget::Code`]. Unsorted.
+#[allow(clippy::too_many_arguments)]
 fn path_annotations(
     kinds: &KindRegistry,
     store: &impl Store,
     source: &impl SourceRepo,
     project: &str,
     path: &str,
-    rev: Option<&str>,
+    pinned: Option<String>,
     lines: Option<(u32, Option<u32>)>,
+    parts: Vec<CodeAnnotation>,
 ) -> Result<Vec<CodeAnnotation>> {
-    // Checked first: the revision defines what matches.
-    let pinned = rev.map(|rev| resolve_source_rev(source, rev)).transpose()?;
     let mut out = Vec::new();
 
     // Documents: every body `rdm:src/<path>` link on this path — a
@@ -1222,7 +1237,7 @@ fn path_annotations(
         else {
             continue;
         };
-        if crate::change::normalize_source_path(found).ok().as_deref() != Some(path) {
+        if crate::paths::normalize_source_path(found).ok().as_deref() != Some(path) {
             continue;
         }
         let Some((document, range)) = body_link(kinds, edge) else {
@@ -1280,16 +1295,7 @@ fn path_annotations(
     }
 
     // Parts: range- and file-level anchors on this path.
-    out.extend(part_annotations(
-        kinds,
-        store,
-        source,
-        project,
-        &AnnotationQuery::Path {
-            path: path.to_string(),
-            pinned: pinned.clone(),
-        },
-    )?);
+    out.extend(parts);
 
     if let Some(query) = lines {
         let query = inclusive_lines(query);
@@ -1359,10 +1365,10 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// parsed with the link grammar over `kinds`: a commit link (`src@<sha>`,
 /// abbreviated or full) becomes [`BacklinkTarget::Commit`], and a code link
 /// (`src/<path>[@<rev>][#L<a>[-L<b>]]`) becomes [`BacklinkTarget::Code`]
-/// with its path normalized by [`crate::change::normalize_source_path`].
+/// with its path normalized by [`crate::paths::normalize_source_path`].
 /// Anything else is a document reference, parsed by `item` — the caller's
 /// input parser (rdm's adapters pass
-/// [`crate::ops::reviews::parse_review_target_ref`], so a phase may be
+/// [`crate::model::parse_review_target_ref`], so a phase may be
 /// named by number) — and wrapped in [`BacklinkTarget::Item`].
 ///
 /// # Errors
@@ -1389,7 +1395,7 @@ pub fn parse_backlink_target(
                 if rev.as_deref() == Some("") {
                     return Err(invalid("empty revision after '@'".to_string()));
                 }
-                let path = crate::change::normalize_source_path(&path)
+                let path = crate::paths::normalize_source_path(&path)
                     .map_err(|e| invalid(e.to_string()))?;
                 Ok(BacklinkTarget::Code { path, rev, lines })
             }
@@ -2255,8 +2261,8 @@ pub fn check_document(
 mod tests {
     use super::*;
     use crate::builtin_kinds::builtin;
-    use crate::comment_target::TargetReason;
     use crate::item_ref::ItemRef;
+    use crate::kind_links::TargetReason;
     use crate::model::{Anchor, ReviewTarget};
 
     // The operations over the builtin registry, in the shape these tests
@@ -2297,7 +2303,7 @@ mod tests {
         project: &str,
         target: &BacklinkTarget,
     ) -> Result<Vec<CodeAnnotation>> {
-        super::code_annotations(builtin(), store, source, project, target)
+        crate::ops::reviews::code_annotations(builtin(), store, source, project, target)
     }
 
     /// [`super::parse_backlink_target`] with the review-target parser the
@@ -2308,11 +2314,9 @@ mod tests {
         reference: &str,
     ) -> Result<BacklinkTarget> {
         super::parse_backlink_target(builtin(), reference, |item| {
-            Ok(
-                crate::ops::reviews::parse_review_target_ref(store, project, item)?
-                    .document()?
-                    .doc_ref(),
-            )
+            Ok(crate::model::parse_review_target_ref(store, project, item)?
+                .document()?
+                .doc_ref())
         })
     }
 

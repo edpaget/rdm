@@ -711,7 +711,7 @@ pub fn task_summary_to_json(slug: &str, doc: &Document<Task>) -> TaskSummaryJson
 /// targeting it.
 ///
 /// `reviews` is what the caller already loaded (see
-/// [`crate::ops::reviews::filter_reviews`]); a pure mapper, like every other
+/// `rdm_ext_reviews::ops::filter_reviews`); a pure mapper, like every other
 /// `*_to_json` here. When `revision` is `Some`, the resulting JSON surfaces
 /// the historical SHA in the `revision` field.
 pub fn plan_to_json(
@@ -929,7 +929,7 @@ pub struct ReviewCommentJson {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_commit_repo: Option<CommitRepo>,
     /// `applied_commit` as an `rdm:src@<sha>` commit link, derived on read
-    /// (see [`crate::ops::reviews::review_commit_refs`]), when
+    /// (see [`Review::commit_refs`](crate::model::Review::commit_refs)), when
     /// `applied_commit_repo` is `source` — on a review of any kind. Absent
     /// when it is `plan` (there is no link form for a plan-repo commit) and
     /// for a legacy `applied_commit` that is not commit-shaped.
@@ -1018,12 +1018,25 @@ pub struct CommentTargetJson {
 }
 
 /// The JSON `(reason, reason_note)` pair for a target's
-/// [`TargetReason`](crate::comment_target::TargetReason) — the one mapping
-/// shared by [`CommentTargetJson`] and [`CodeAnnotationJson`].
-fn target_reason_json(
-    reason: Option<&crate::comment_target::TargetReason>,
+/// [`TargetReason`](crate::kind_links::TargetReason) — the one mapping
+/// shared by [`CommentTargetJson`] and [`CodeAnnotationJson`], so a review
+/// comment's target and a code annotation word a reason identically.
+///
+/// ```
+/// use rdm_core::json::target_reason_json;
+/// use rdm_core::kind_links::TargetReason;
+///
+/// assert_eq!(target_reason_json(None), (None, None));
+/// assert_eq!(
+///     target_reason_json(Some(&TargetReason::NotRecorded)),
+///     (Some("not-recorded".to_string()), None)
+/// );
+/// ```
+#[must_use]
+pub fn target_reason_json(
+    reason: Option<&crate::kind_links::TargetReason>,
 ) -> (Option<String>, Option<String>) {
-    use crate::comment_target::TargetReason;
+    use crate::kind_links::TargetReason;
     match reason {
         None => (None, None),
         Some(TargetReason::Stored(state)) => (Some(state.as_str().to_string()), None),
@@ -1035,10 +1048,10 @@ fn target_reason_json(
 }
 
 /// Builds a [`CommentTargetJson`] from a
-/// [`CommentTarget`](crate::comment_target::CommentTarget).
+/// [`CommentTarget`](crate::kind_links::CommentTarget).
 ///
 /// ```
-/// use rdm_core::comment_target::{CommentTarget, TargetLevel, TargetReason};
+/// use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
 /// use rdm_core::json::comment_target_to_json;
 /// use rdm_core::link::Link;
 /// use rdm_core::model::AnchorState;
@@ -1054,7 +1067,7 @@ fn target_reason_json(
 /// assert_eq!(json.reason.as_deref(), Some("whole-document"));
 /// ```
 #[must_use]
-pub fn comment_target_to_json(target: &crate::comment_target::CommentTarget) -> CommentTargetJson {
+pub fn comment_target_to_json(target: &crate::kind_links::CommentTarget) -> CommentTargetJson {
     let (reason, reason_note) = target_reason_json(target.reason.as_ref());
     CommentTargetJson {
         link: target.link.to_string(),
@@ -1132,7 +1145,7 @@ pub struct ReviewJson {
     /// For a `change/<sha>` review: the target's `head` as an
     /// `rdm:src@<sha>` commit link, exactly as [`crate::link::parse`]
     /// accepts it. Derived on read from the stored SHA (see
-    /// [`crate::ops::reviews::review_commit_refs`]); absent on every other
+    /// [`Review::commit_refs`](crate::model::Review::commit_refs)); absent on every other
     /// review kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_link: Option<String>,
@@ -1325,14 +1338,14 @@ pub fn comment_added_to_json(
 /// A `change/<sha>` review also carries `head_link` and `base_link`, and a
 /// comment of any review whose applied commit lives in the source repository
 /// carries `applied_commit_link` — all taken from one
-/// [`crate::ops::reviews::review_commit_refs`] call, so the rules for which
+/// [`Review::commit_refs`](crate::model::Review::commit_refs) call, so the rules for which
 /// stored values become links live in one place.
 pub fn review_to_json(
     id: &str,
     doc: &Document<Review>,
     resolutions: &[ResolvedComment],
     comment_notes: &[Option<String>],
-    targets: &[crate::comment_target::CommentTarget],
+    targets: &[crate::kind_links::CommentTarget],
 ) -> ReviewJson {
     let fm = &doc.frontmatter;
     // Only computed when a comment lacks a supplied target.
@@ -1350,7 +1363,7 @@ pub fn review_to_json(
         ReviewTarget::Change { head, .. } => Some(head.as_str()),
         _ => None,
     };
-    let commit_refs = crate::ops::reviews::review_commit_refs(fm);
+    let commit_refs = fm.commit_refs();
     let commit_link = |comment: Option<u32>, field: &str| {
         commit_refs
             .iter()
@@ -3155,7 +3168,7 @@ mod tests {
 
     #[test]
     fn review_json_maps_each_supplied_target_onto_its_comment() {
-        use crate::comment_target::{CommentTarget, TargetLevel, TargetReason};
+        use crate::kind_links::{CommentTarget, TargetLevel, TargetReason};
         let doc = change_review_doc();
         let head = "a".repeat(40);
         let targets = vec![
@@ -3207,7 +3220,7 @@ mod tests {
 
     #[test]
     fn review_json_spells_an_ineligible_target_with_its_note() {
-        use crate::comment_target::{CommentTarget, TargetLevel, TargetReason};
+        use crate::kind_links::{CommentTarget, TargetLevel, TargetReason};
         let doc = make_review_doc();
         let targets = vec![CommentTarget {
             link: crate::link::Link::Commit {
@@ -3418,8 +3431,8 @@ mod tests {
     /// head, with the given lines, level and reason.
     fn anchor_annotation(
         lines: Option<(u32, Option<u32>)>,
-        level: crate::comment_target::TargetLevel,
-        reason: Option<crate::comment_target::TargetReason>,
+        level: crate::kind_links::TargetLevel,
+        reason: Option<crate::kind_links::TargetReason>,
     ) -> crate::ops::links::CodeAnnotation {
         crate::ops::links::CodeAnnotation {
             document: referring("review", "r1".to_string(), Some(2)),
@@ -3437,7 +3450,7 @@ mod tests {
 
     #[test]
     fn code_annotation_to_json_describes_every_level_and_reason() {
-        use crate::comment_target::{TargetLevel, TargetReason};
+        use crate::kind_links::{TargetLevel, TargetReason};
         let head = "a".repeat(40);
 
         let range = serde_json::to_value(code_annotation_to_json(&anchor_annotation(
@@ -3518,7 +3531,7 @@ mod tests {
                 rev: None,
                 lines: Some((1, None)),
             },
-            level: crate::comment_target::TargetLevel::Range,
+            level: crate::kind_links::TargetLevel::Range,
             reason: None,
             unverified: false,
         };

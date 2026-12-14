@@ -163,7 +163,7 @@ impl Extension for LinksExtension {
                 let CheckInput { project, on } = KIT.input(raw)?;
                 let target = on
                     .as_deref()
-                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
                     .transpose()
                     .map_err(core)?;
                 let mut report = match &target {
@@ -223,7 +223,7 @@ impl Extension for LinksExtension {
             }
             "link.list" => {
                 let ListInput { project, on } = KIT.input(raw)?;
-                let target = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
+                let target = rdm_core::model::parse_review_target_ref(&store, &project, &on)
                     .map_err(core)?;
                 let (_doc_ref, edges, containing_commit) = target
                     .document()
@@ -274,11 +274,9 @@ impl Extension for LinksExtension {
                 let target =
                     rdm_core::ops::links::parse_backlink_target(kinds, &reference, |item| {
                         Ok(
-                            rdm_core::ops::reviews::parse_review_target_ref(
-                                &store, &project, item,
-                            )?
-                            .document()?
-                            .doc_ref(),
+                            rdm_core::model::parse_review_target_ref(&store, &project, item)?
+                                .document()?
+                                .doc_ref(),
                         )
                     })
                     .map_err(core)?;
@@ -293,7 +291,7 @@ impl Extension for LinksExtension {
                     );
                 }
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations = rdm_core::ops::links::code_annotations(
+                let annotations = rdm_core::ops::reviews::code_annotations(
                     kinds, &store, &source, &project, &target,
                 )
                 .map_err(core)?;

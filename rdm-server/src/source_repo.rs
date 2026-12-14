@@ -123,7 +123,7 @@ pub fn code_annotations_for_project(
     // source repository is available — never masked as "could not look". The
     // empty repository handed over here is therefore never consulted.
     if matches!(target, rdm_core::ops::links::BacklinkTarget::Item(_)) {
-        return rdm_core::ops::links::code_annotations(
+        return rdm_core::ops::reviews::code_annotations(
             rdm_core::builtin_kinds::builtin(),
             store,
             &rdm_core::source::MemorySourceRepo::new(),
@@ -135,7 +135,7 @@ pub fn code_annotations_for_project(
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => rdm_core::ops::links::code_annotations(
+            Ok(source) => rdm_core::ops::reviews::code_annotations(
                 rdm_core::builtin_kinds::builtin(),
                 store,
                 &source,

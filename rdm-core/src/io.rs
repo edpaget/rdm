@@ -205,6 +205,41 @@ pub fn load_review(store: &impl Store, project: &str, review_id: &str) -> Result
     Ok(doc)
 }
 
+/// Lists all reviews for a project, sorted by review id.
+///
+/// Returns `(id, Document<Review>)` tuples. Returns an empty vec if the
+/// reviews directory doesn't exist. The readers of the review kind's typed
+/// view (gates, plans, search, links) list with it; the reviews extension
+/// filters it (`rdm_ext_reviews::ops::filter_reviews`).
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidStoredChangeRevision`] for malformed resolved change
+/// identities (head or present base must be 40 lowercase ASCII hex characters).
+///
+/// Returns [`Error::ProjectNotFound`] if the project does not exist,
+/// [`Error::Io`] if the directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
+/// review file has invalid frontmatter.
+pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Review>)>> {
+    if !store.exists(&crate::paths::project_md_path(project)) {
+        return Err(Error::ProjectNotFound(project.to_string()));
+    }
+    let mut reviews: Vec<(String, Document<Review>)> = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::REVIEW,
+        Some(crate::builtin_kinds::ACTIVE),
+        &[("project", project)],
+    )? {
+        let id = found.at.id().to_string();
+        let doc = load_review(store, project, &id)?;
+        reviews.push((id, doc));
+    }
+    reviews.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(reviews)
+}
+
 /// Loads and parses an archived roadmap document from the store.
 ///
 /// # Errors

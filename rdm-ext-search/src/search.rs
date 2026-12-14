@@ -534,7 +534,7 @@ fn search_reviews<S: Store>(
     if !filter.wants(ItemKind::Review) || filter.status.is_some() || !required_tags.is_empty() {
         return Ok(());
     }
-    let reviews = rdm_core::ops::reviews::list_reviews(store, project)?;
+    let reviews = rdm_core::io::list_reviews(store, project)?;
     for (id, review_doc) in &reviews {
         let title = format!("review of {}", review_doc.frontmatter.target.label());
         let text: String = std::iter::once(review_doc.body.as_str())

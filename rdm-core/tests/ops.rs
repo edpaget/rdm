@@ -2496,7 +2496,7 @@ const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug
 
 #[test]
 fn listing_skips_what_is_not_a_document_of_the_kind() {
-    use rdm_core::ops::{phase, plan, reviews, roadmap, task};
+    use rdm_core::ops::{phase, plan, roadmap, task};
 
     let mut store = setup_with_roadmap();
     let p = "projects/fbm";
@@ -2545,7 +2545,7 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         .map(|(slug, _)| slug)
         .collect();
     assert_eq!(listed, expected, "plan::list_plans");
-    let listed: Vec<String> = reviews::list_reviews(&store, "fbm")
+    let listed: Vec<String> = rdm_core::io::list_reviews(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(id, _)| id)
@@ -7217,7 +7217,7 @@ fn list_reviews_returns_sorted() {
         let doc = sample_review_doc(id);
         rdm_core::io::write_review(&mut store, "fbm", id, &doc).unwrap();
     }
-    let reviews = rdm_core::ops::reviews::list_reviews(&store, "fbm").unwrap();
+    let reviews = rdm_core::io::list_reviews(&store, "fbm").unwrap();
     assert_eq!(reviews.len(), 3);
     assert_eq!(reviews[0].0, "2026-06-30-0900-aa11");
     assert_eq!(reviews[1].0, "2026-07-01-0800-mm55");
@@ -7455,12 +7455,7 @@ fn create_review_ids_are_unique_across_calls() {
     let a = draft_task_review(&mut store);
     let b = draft_task_review(&mut store);
     assert_ne!(a, b);
-    assert_eq!(
-        rdm_core::ops::reviews::list_reviews(&store, "fbm")
-            .unwrap()
-            .len(),
-        2
-    );
+    assert_eq!(rdm_core::io::list_reviews(&store, "fbm").unwrap().len(), 2);
 }
 
 #[test]
@@ -9124,14 +9119,10 @@ fn create_review_refuses_to_follow_a_review_that_is_not_a_change_review() {
 #[test]
 fn a_refused_follow_up_writes_no_review() {
     let (mut store, full) = store_with_a_full_change_review();
-    let before = rdm_core::ops::reviews::list_reviews(&store, "fbm")
-        .unwrap()
-        .len();
+    let before = rdm_core::io::list_reviews(&store, "fbm").unwrap().len();
     start_follow_up(&mut store, &full, None, Some(plan_ref("other-plan"))).unwrap_err();
     start_follow_up(&mut store, "2026-01-01-0000-nope", None, None).unwrap_err();
-    let after = rdm_core::ops::reviews::list_reviews(&store, "fbm")
-        .unwrap()
-        .len();
+    let after = rdm_core::io::list_reviews(&store, "fbm").unwrap().len();
     assert_eq!(before, after);
 }
 

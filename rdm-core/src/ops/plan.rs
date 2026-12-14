@@ -378,22 +378,19 @@ pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
 ///
 /// # Errors
 ///
-/// As [`crate::ops::reviews::list_reviews`].
+/// As [`crate::io::list_reviews`].
 pub fn reviews_on_plan(
     store: &impl Store,
     project: &str,
     slug: &str,
 ) -> Result<Vec<(String, Document<crate::model::Review>)>> {
-    let all = crate::ops::reviews::list_reviews(store, project)?;
-    Ok(crate::ops::reviews::filter_reviews(
-        all,
-        &crate::ops::reviews::ReviewFilter {
-            target: Some(ReviewTarget::Item(ItemRef::Plan {
-                slug: slug.to_string(),
-            })),
-            ..Default::default()
-        },
-    ))
+    let plan = ReviewTarget::Item(ItemRef::Plan {
+        slug: slug.to_string(),
+    });
+    Ok(crate::io::list_reviews(store, project)?
+        .into_iter()
+        .filter(|(_, doc)| doc.frontmatter.target.same_item(&plan))
+        .collect())
 }
 
 /// What `plan show` reports for plan `slug`: the plan as it is now or, with
@@ -454,7 +451,7 @@ pub fn change_reviews_for_plan(
         slug: slug.to_string(),
     };
     let mut out: Vec<(String, Document<crate::model::Review>)> =
-        crate::ops::reviews::list_reviews(store, project)?
+        crate::io::list_reviews(store, project)?
             .into_iter()
             .filter(|(_, doc)| {
                 matches!(doc.frontmatter.target, ReviewTarget::Change { .. })

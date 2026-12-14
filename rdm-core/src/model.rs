@@ -1755,7 +1755,7 @@ pub enum Anchor {
     ///
     /// Serialized as `anchor_type: line-range`.
     ///
-    /// Line numbering is exactly [`crate::anchor::body_lines`]'s, the same
+    /// Line numbering is exactly [`crate::display::body_lines`]'s, the same
     /// numbering `show --numbered` prints. `snippet` is the text of lines
     /// `start_line..=end_line` (interior newlines kept, the final line
     /// terminator dropped), captured by rdm at write time — a caller never
@@ -2410,6 +2410,170 @@ impl Review {
             .iter()
             .filter(|c| !c.status.is_terminal())
             .count()
+    }
+}
+
+/// One source-repository commit a review references structurally — a
+/// `change/<sha>` review target's `head` or `base`, or, on a review of any
+/// kind, a comment's `applied_commit` that lives in the source repository —
+/// as found by [`Review::commit_refs`].
+///
+/// The stored value is kept verbatim: the on-disk review format does not
+/// change, and the `rdm:src@<sha>` commit link is derived from it on read
+/// (see [`ReviewCommitRef::link`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewCommitRef {
+    /// The ordinal id of the comment carrying the reference, or `None` for
+    /// the target's `head`/`base`.
+    pub comment: Option<u32>,
+    /// The frontmatter field the value lives in: `"head"`, `"base"`, or
+    /// `"applied_commit"`.
+    pub field: &'static str,
+    /// The stored value, verbatim.
+    pub rev: String,
+}
+
+impl ReviewCommitRef {
+    /// The `rdm:src@<rev>` commit link this reference derives —
+    /// [`Link::Commit`](crate::link::Link::Commit) over [`Self::rev`].
+    #[must_use]
+    pub fn link(&self) -> crate::link::Link {
+        crate::link::Link::Commit {
+            rev: self.rev.clone(),
+        }
+    }
+}
+
+impl Review {
+    /// Every source-repository commit this review references structurally,
+    /// in a fixed order: a `change/<sha>` target's `head`, then its `base`
+    /// when present, then each comment's source-repository `applied_commit`
+    /// in comment order.
+    ///
+    /// This is the single derivation behind `review show --format json`'s
+    /// `head_link`/`base_link`/`applied_commit_link` keys, `link check`'s
+    /// review coverage, and `rdm backlinks rdm:src@<sha>` — the stored format
+    /// keeps raw SHAs and every consumer derives the link from them here.
+    /// It is the review kind's structural-reference declaration, written as
+    /// code because the repository rule below is one a field path cannot
+    /// state.
+    ///
+    /// Rules:
+    ///
+    /// - `head` and `base` exist only on a [`ReviewTarget::Change`] review.
+    /// - A comment's `applied_commit` is yielded when its repository
+    ///   ([`ReviewComment::effective_applied_commit_repo`]) is
+    ///   [`CommitRepo::Source`], on a review of any kind, and never when it is
+    ///   [`CommitRepo::Plan`] — a plan-repo commit is not a source-repository
+    ///   commit link. A record with no stored repository reads as the one its
+    ///   target kind implies: source on a change review, plan on every other.
+    /// - A value becomes a reference only if `rdm:src@<value>` parses as a
+    ///   commit link ([`crate::link::parse`]), so the grammar lives only in
+    ///   [`crate::link`]. `head` and `base` always pass (they are validated as
+    ///   full SHAs at load). A legacy `applied_commit` that is not commit-shaped
+    ///   (e.g. `HEAD`, written before the value was validated) is skipped
+    ///   silently — it was never written as a link. An abbreviated hex value is
+    ///   kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::document::Document;
+    /// use rdm_core::model::Review;
+    ///
+    /// let head = "a".repeat(40);
+    /// let review = Document::<Review>::parse(&format!(
+    ///     "---
+    /// id: r1
+    /// author: a
+    /// target:
+    ///   kind: change
+    ///   head: {head}
+    /// state: draft
+    /// created: 2026-07-01T00:00:00Z
+    /// comments: []
+    /// ---
+    /// "
+    /// ))
+    /// .unwrap()
+    /// .frontmatter;
+    /// let refs = review.commit_refs();
+    /// assert_eq!(refs.len(), 1);
+    /// assert_eq!(refs[0].field, "head");
+    /// assert_eq!(refs[0].link().to_string(), format!("rdm:src@{head}"));
+    /// ```
+    #[must_use]
+    pub fn commit_refs(&self) -> Vec<ReviewCommitRef> {
+        let (head, base) = match &self.target {
+            ReviewTarget::Change { head, base } => (Some(head.as_str()), base.as_deref()),
+            ReviewTarget::Item(_) => (None, None),
+        };
+        let candidates = head
+            .map(|h| (None, "head", h))
+            .into_iter()
+            .chain(base.map(|b| (None, "base", b)))
+            .chain(self.comments.iter().filter_map(|c| {
+                (c.effective_applied_commit_repo(&self.target) == Some(CommitRepo::Source))
+                    .then_some(c.applied_commit.as_deref())
+                    .flatten()
+                    .map(|sha| (Some(c.id), "applied_commit", sha))
+            }));
+        candidates
+            .filter(|(_, _, rev)| {
+                matches!(
+                    crate::link::parse(&format!("rdm:src@{rev}")),
+                    Ok(crate::link::Link::Commit { .. })
+                )
+            })
+            .map(|(comment, field, rev)| ReviewCommitRef {
+                comment,
+                field,
+                rev: rev.to_string(),
+            })
+            .collect()
+    }
+}
+
+/// Parses a review target reference into a [`ReviewTarget`]: the shared
+/// item-reference grammar `rdm review`, `rdm link`, `rdm backlinks` and
+/// plans' `implements`/`supersedes` all read.
+///
+/// Accepted forms:
+///
+/// - `roadmap/<slug>`
+/// - `phase/<roadmap-slug>/<stem-or-number>` — the phase may be named by its
+///   file stem or its number, resolved the same way phase identifiers are
+///   everywhere else (via
+///   [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem))
+/// - `task/<slug>`
+/// - `plan/<slug>`
+/// - `change/<head-sha>`
+///
+/// Existence of the target itself is *not* checked here — that stays with
+/// the operation that uses it (`rdm_ext_reviews::ops::create_review`, say)
+/// — but resolving a phase *number* requires listing the roadmap's phases,
+/// so an unknown roadmap or number surfaces from that lookup.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidReviewTargetRef`](crate::error::Error::InvalidReviewTargetRef)
+/// when `reference` matches none of the accepted forms, or whatever
+/// [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem) returns for
+/// an unresolvable phase number.
+pub fn parse_review_target_ref(
+    store: &impl crate::store::Store,
+    project: &str,
+    reference: &str,
+) -> crate::error::Result<ReviewTarget> {
+    let target: ReviewTarget = reference
+        .parse()
+        .map_err(|_| crate::error::Error::InvalidReviewTargetRef(reference.to_string()))?;
+    match target {
+        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
+            let stem = crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)?;
+            Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem }))
+        }
+        other => Ok(other),
     }
 }
 

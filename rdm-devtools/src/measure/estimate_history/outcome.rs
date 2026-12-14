@@ -243,7 +243,7 @@ mod tests {
 
     fn outcome_of(s: &MemoryStore, item: &ItemRef) -> Outcome {
         let plans = ops::plan::plans_implementing(s, "p", item).unwrap();
-        let reviews = ops::reviews::list_reviews(s, "p").unwrap();
+        let reviews = rdm_core::io::list_reviews(s, "p").unwrap();
         let mut out = Outcome::default();
         review_outcome(item, &plans, &reviews, &mut out);
         out

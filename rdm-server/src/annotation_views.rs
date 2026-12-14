@@ -10,8 +10,8 @@
 //! each annotation's pinned location through the same `rdm:` link pipeline
 //! a document body uses ([`crate::link_render::resolve_body_links`]).
 
-use rdm_core::comment_target::TargetReason;
 use rdm_core::error::Result;
+use rdm_core::kind_links::TargetReason;
 use rdm_core::link::Link;
 use rdm_core::ops::links::{BacklinkRef, CodeAnnotation, ReferringDoc};
 use rdm_core::store::Store;
@@ -47,7 +47,7 @@ pub struct DegradationView {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::comment_target::TargetReason;
+/// use rdm_core::kind_links::TargetReason;
 /// use rdm_core::model::AnchorState;
 /// use rdm_server::annotation_views::degradation;
 ///
@@ -456,7 +456,7 @@ mod tests {
             |_| unreachable!("a source path is not a document"),
         )
         .unwrap();
-        let annotations = rdm_core::ops::links::code_annotations(
+        let annotations = rdm_core::ops::reviews::code_annotations(
             rdm_core::builtin_kinds::builtin(),
             &store,
             &source,

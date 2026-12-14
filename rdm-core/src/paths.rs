@@ -207,6 +207,68 @@ pub fn archived_phase_path(project: &str, roadmap: &str, phase_stem: &str) -> Re
     )
 }
 
+/// Normalizes a user-supplied source path into a repo-relative, *linkable*
+/// path: the source-path grammar `rdm:src/` links, backlinks and change
+/// reviews share.
+///
+/// Strips a leading `./`, and rejects an absolute path, a `..` segment, or
+/// a backslash separator — the stored path has to be repo-relative for the
+/// emitted `rdm:src/` permalink to parse.
+///
+/// It additionally rejects the two characters the
+/// `rdm:src/<path>@<rev>#L<n>` grammar reserves for itself, `@` and `#`.
+/// [`crate::link::parse`] ends the
+/// path at the *first* of either character, while a change review's
+/// permalink (`rdm_ext_reviews::change::permalink_for`)
+/// interpolates the stored path verbatim, so a path carrying one of them
+/// renders a permalink that parses back as a shorter path plus a nonsense
+/// revision. Refusal at intake is the only defensible fix: nothing in the
+/// grammar escapes them. Other punctuation the grammar does **not** reserve
+/// (`?`, `%`, spaces, multi-byte characters) is deliberately still
+/// accepted, so the rule stays minimal and explicable.
+///
+/// # Round-trip invariant
+///
+/// Every path this function returns re-parses identically through
+/// [`Link::Code`](crate::link::Link::Code) → `to_string()` → [`crate::link::parse`]. The guarantee is
+/// forward-looking: an anchor *already stored* with a reserved character
+/// (written before this check existed, or hand-edited into a review file)
+/// is not retracted — the permalink still renders it rather than
+/// panicking or silently truncating at render time.
+///
+/// # Errors
+///
+/// Returns [`Error::ChangePathNotInRevision`](crate::error::Error::ChangePathNotInRevision) with `rev` set to the literal
+/// `"the source repository root"` when the path is not repo-relative; the
+/// caller has no better error to map it onto and the message names exactly
+/// what to fix.
+///
+/// Returns [`Error::ChangePathNotLinkable`](crate::error::Error::ChangePathNotLinkable), naming the offending
+/// character, when the normalized path contains `@` or `#`.
+pub fn normalize_source_path(path: &str) -> crate::error::Result<String> {
+    let trimmed = path.trim();
+    let stripped = trimmed.strip_prefix("./").unwrap_or(trimmed);
+    let bad = stripped.is_empty()
+        || stripped.starts_with('/')
+        || stripped.contains('\\')
+        || stripped.split('/').any(|seg| seg == "..");
+    if bad {
+        return Err(crate::error::Error::ChangePathNotInRevision {
+            path: path.to_string(),
+            rev: "the source repository root".to_string(),
+        });
+    }
+    // Checked against the NORMALIZED value, so `./a@b` is reported with the
+    // same offending character as `a@b`.
+    if let Some(delimiter) = stripped.chars().find(|c| matches!(c, '@' | '#')) {
+        return Err(crate::error::Error::ChangePathNotLinkable {
+            path: stripped.to_string(),
+            delimiter,
+        });
+    }
+    Ok(stripped.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,5 +462,83 @@ mod tests {
             archived_phase_path("fbm", "alpha", "phase-1-one").as_str(),
             "projects/fbm/archive/roadmaps/alpha/phase-1-one.md"
         );
+    }
+
+    // --- source path normalization ---
+
+    #[test]
+    fn normalize_source_path_strips_a_dot_slash_prefix() {
+        assert_eq!(normalize_source_path("./src/lib.rs").unwrap(), "src/lib.rs");
+        assert_eq!(normalize_source_path(" src/lib.rs ").unwrap(), "src/lib.rs");
+    }
+
+    #[test]
+    fn normalize_source_path_rejects_non_relative_paths() {
+        for bad in [
+            "/abs/path.rs",
+            "../escape.rs",
+            "a/../../b.rs",
+            "a\\b.rs",
+            "",
+        ] {
+            assert!(
+                normalize_source_path(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
+    }
+
+    /// AC1: the `rdm:src/<path>@<rev>#L<n>` grammar reserves `@` and `#`,
+    /// and nothing escapes them, so a path carrying either is refused at
+    /// intake rather than being stored as an anchor whose permalink parses
+    /// back to a different file.
+    #[test]
+    fn normalize_source_path_rejects_permalink_delimiters() {
+        for (bad, want) in [
+            ("src/a@b.rs", '@'),
+            ("src/a#L3.rs", '#'),
+            ("a@", '@'),
+            ("#x", '#'),
+            // Checked against the NORMALIZED value: the `./` prefix is
+            // stripped first, so the reported path and character are the
+            // ones a reader can act on.
+            ("./web/app/@modal/page.tsx", '@'),
+        ] {
+            let err = normalize_source_path(bad).unwrap_err();
+            let crate::error::Error::ChangePathNotLinkable { delimiter, .. } = err else {
+                panic!("expected ChangePathNotLinkable for {bad:?}, got {err:?}");
+            };
+            assert_eq!(delimiter, want, "wrong delimiter reported for {bad:?}");
+            let msg = normalize_source_path(bad).unwrap_err().to_string();
+            assert!(msg.contains(want), "message must name the character: {msg}");
+            assert!(
+                msg.contains("rdm:src/<path>@<rev>#L<n>"),
+                "message must name the grammar: {msg}"
+            );
+        }
+        let msg = normalize_source_path("./web/app/@modal/page.tsx")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            msg.contains("'web/app/@modal/page.tsx'"),
+            "the normalized path, not the raw input, is what the message names: {msg}"
+        );
+    }
+
+    /// AC1: characters the grammar does NOT reserve stay accepted — the
+    /// rule is minimal, not a general punctuation ban.
+    #[test]
+    fn normalize_source_path_accepts_unreserved_punctuation() {
+        for good in [
+            "src/a?b.rs",
+            "src/a%20b.rs",
+            "dir with space/x.rs",
+            "src/café.rs",
+        ] {
+            assert!(
+                normalize_source_path(good).is_ok(),
+                "expected {good:?} to be accepted"
+            );
+        }
     }
 }

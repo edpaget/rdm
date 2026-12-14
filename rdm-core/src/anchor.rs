@@ -71,6 +71,7 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
+use crate::display::body_lines;
 use crate::error::{Error, Result};
 use crate::io;
 use crate::item_ref::ItemRef;
@@ -78,52 +79,6 @@ use crate::model::{
     Anchor, CommentDoc, CommentDocKind, ParseError, Review, ReviewComment, ReviewTarget,
 };
 use crate::store::VersionedStore;
-
-/// Splits `body` into its lines, as 1-based-in-order byte ranges.
-///
-/// Numbering matches [`str::lines`]: lines end at `\n` or `\r\n`, the
-/// terminator is excluded from each range, and a trailing terminator does
-/// not open an extra empty line (so `"a\n"` has one line and `""` has
-/// none). Element `i` of the result is line `i + 1`.
-///
-/// This is the single line model behind line-range anchors: capture
-/// ([`derive_line_range`]), resolution ([`resolve`]) and the numbered body
-/// rendering ([`render_numbered_body`](crate::display::render_numbered_body))
-/// all call it, so "line N" means the same text everywhere.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::anchor::body_lines;
-///
-/// let body = "first\r\n\nthird\n";
-/// let lines: Vec<&str> = body_lines(body).into_iter().map(|r| &body[r]).collect();
-/// assert_eq!(lines, body.lines().collect::<Vec<_>>());
-/// assert_eq!(lines, ["first", "", "third"]);
-/// ```
-#[must_use]
-pub fn body_lines(body: &str) -> Vec<Range<usize>> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    while start < body.len() {
-        let (end, next) = match body[start..].find('\n') {
-            Some(rel) => {
-                let nl = start + rel;
-                // Only a `\r` that precedes a `\n` is part of the terminator.
-                let end = if body[start..nl].ends_with('\r') {
-                    nl - 1
-                } else {
-                    nl
-                };
-                (end, nl + 1)
-            }
-            None => (body.len(), body.len()),
-        };
-        lines.push(start..end);
-        start = next;
-    }
-    lines
-}
 
 /// The byte span of lines `start..=end` (1-based) of `body`: from the start
 /// of line `start` to the end of line `end`, interior terminators kept and
@@ -2292,27 +2247,6 @@ mod tests {
             start_line,
             end_line,
             snippet: snippet.to_string(),
-        }
-    }
-
-    #[test]
-    fn body_lines_matches_str_lines() {
-        for body in [
-            "",
-            "one",
-            "one\n",
-            "one\ntwo",
-            "one\n\nthree\n",
-            "\n",
-            "\n\n",
-            "crlf\r\nline\r\n",
-            "bare\rcr\n",
-            "trailing cr\r",
-            "Café\nrésumé — naïve\n",
-        ] {
-            let ours: Vec<&str> = body_lines(body).into_iter().map(|r| &body[r]).collect();
-            let std: Vec<&str> = body.lines().collect();
-            assert_eq!(ours, std, "{body:?}");
         }
     }
 

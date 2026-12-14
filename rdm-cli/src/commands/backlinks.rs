@@ -38,7 +38,7 @@ pub fn run(
     let project = paths::resolve_project(project, repo_config)?;
     let parsed = rdm_core::ops::links::parse_backlink_target(builtin(), &reference, |item| {
         Ok(
-            rdm_core::ops::reviews::parse_review_target_ref(store, &project, item)?
+            rdm_core::model::parse_review_target_ref(store, &project, item)?
                 .document()?
                 .doc_ref(),
         )
@@ -86,7 +86,7 @@ fn run_code(
 ) -> Result<()> {
     let source = crate::source_repo::discover_source_repo(store, project)?;
     let annotations =
-        rdm_core::ops::links::code_annotations(builtin(), store, &source, project, target)
+        rdm_core::ops::reviews::code_annotations(builtin(), store, &source, project, target)
             .context("failed to find code annotations")?;
     match format {
         OutputFormat::Json => {

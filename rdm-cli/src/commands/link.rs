@@ -2,7 +2,7 @@
 //!
 //! Thin dispatch over `rdm_core::ops::links`: parse the `--on`/positional
 //! reference the same way `rdm review --on` does (via
-//! `ops::reviews::parse_review_target_ref`), call the core op, and format
+//! `model::parse_review_target_ref`), call the core op, and format
 //! via `rdm_core::display`/`rdm_core::json`. The one piece that lives here
 //! rather than in core is the environmental half of `check`'s code-link
 //! verification (behind the `git` feature): choosing which source
@@ -51,7 +51,7 @@ fn check(
     let project = paths::resolve_project(project, repo_config)?;
     let target = match &on {
         Some(reference) => Some(
-            rdm_core::ops::reviews::parse_review_target_ref(store, &project, reference)
+            rdm_core::model::parse_review_target_ref(store, &project, reference)
                 .context("failed to resolve --on target")?,
         ),
         None => None,
@@ -186,7 +186,7 @@ fn list(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let target = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)
+    let target = rdm_core::model::parse_review_target_ref(store, &project, &on)
         .context("failed to resolve --on target")?;
     let (_doc_ref, edges, containing_commit) = target
         .document()

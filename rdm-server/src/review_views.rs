@@ -149,7 +149,7 @@ impl PageReviews {
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::ops::reviews::list_reviews` failures (project not
+/// Propagates `rdm_core::io::list_reviews` failures (project not
 /// found, unreadable reviews directory, malformed review file) and
 /// `crate::link_render::resolve_body_links` failures for any comment,
 /// reply, or summary body.
@@ -159,7 +159,7 @@ pub fn page_reviews(
     page: &PageDoc<'_>,
     allow_highlight: bool,
 ) -> Result<PageReviews, rdm_core::error::Error> {
-    let all = rdm_core::ops::reviews::list_reviews(store, project)?;
+    let all = rdm_core::io::list_reviews(store, project)?;
     let mut selected: Vec<(String, Document<Review>)> = all
         .into_iter()
         .filter(|(_, doc)| {
@@ -179,7 +179,7 @@ pub fn page_reviews(
         // coarsest true target — the degradation reason an anchorless comment
         // shows — is core's, never re-derived here.
         let reading = crate::source_repo::resolve_review_for_project(store, project, review);
-        let commit_refs = rdm_core::ops::reviews::review_commit_refs(review);
+        let commit_refs = review.commit_refs();
         let mut comments = Vec::new();
         for ((comment, resolved), target) in review
             .comments
@@ -296,7 +296,7 @@ pub fn page_reviews(
 /// is `Some` when the comment has one.
 ///
 /// A value core derives a source-commit reference for (`commit_refs`, from
-/// [`rdm_core::ops::reviews::review_commit_refs`]) renders as the same link a
+/// [`Review::commit_refs`](rdm_core::model::Review::commit_refs)) renders as the same link a
 /// body `rdm:src@<sha>` gets, its first seven characters as link text —
 /// that is a commit recorded in the source repository, on a review of any
 /// kind. Any other value stays inert and verbatim: a commit recorded in the
@@ -305,7 +305,7 @@ pub fn page_reviews(
 fn applied_commit_view(
     store: &impl rdm_core::store::Store,
     project: &str,
-    commit_refs: &[rdm_core::ops::reviews::ReviewCommitRef],
+    commit_refs: &[rdm_core::model::ReviewCommitRef],
     comment: &ReviewComment,
 ) -> Result<(Option<String>, Option<String>), rdm_core::error::Error> {
     let Some(applied) = &comment.applied_commit else {
@@ -342,7 +342,7 @@ fn applied_commit_view(
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::ops::reviews::list_reviews` failures (project not
+/// Propagates `rdm_core::io::list_reviews` failures (project not
 /// found, unreadable reviews directory, malformed review file).
 pub fn draft_panel(
     store: &impl rdm_core::store::Store,
@@ -354,7 +354,7 @@ pub fn draft_panel(
     let draft = match author {
         None => None,
         Some(author) => {
-            let all = rdm_core::ops::reviews::list_reviews(store, project)?;
+            let all = rdm_core::io::list_reviews(store, project)?;
             let matches = rdm_core::ops::reviews::filter_reviews(
                 all,
                 &rdm_core::ops::reviews::ReviewFilter {
@@ -668,7 +668,7 @@ mod tests {
     fn legacy_non_commit_applied_commit_stays_inert_and_verbatim() {
         let (_dir, store) = demo_store();
         let review = change_review("HEAD");
-        let refs = rdm_core::ops::reviews::review_commit_refs(&review);
+        let refs = review.commit_refs();
         let (inert, html) =
             applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
         assert_eq!(inert.as_deref(), Some("HEAD"));
@@ -683,7 +683,7 @@ mod tests {
         let (_dir, store) = demo_store();
         let sha = "0123456789abcdef0123456789abcdef01234567";
         let review = change_review(sha);
-        let refs = rdm_core::ops::reviews::review_commit_refs(&review);
+        let refs = review.commit_refs();
         let (inert, html) =
             applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
         assert_eq!(inert, None);
@@ -710,7 +710,7 @@ mod tests {
             slug: "fix-login".to_string(),
         });
         task_review.comments[0].applied_commit_repo = Some(CommitRepo::Source);
-        let refs = rdm_core::ops::reviews::review_commit_refs(&task_review);
+        let refs = task_review.commit_refs();
         let (inert, html) =
             applied_commit_view(&store, "demo", &refs, &task_review.comments[0]).unwrap();
         assert_eq!(inert, None);
@@ -722,7 +722,7 @@ mod tests {
 
         let mut review = change_review(sha);
         review.comments[0].applied_commit_repo = Some(CommitRepo::Plan);
-        let refs = rdm_core::ops::reviews::review_commit_refs(&review);
+        let refs = review.commit_refs();
         let (inert, html) =
             applied_commit_view(&store, "demo", &refs, &review.comments[0]).unwrap();
         assert_eq!(inert.as_deref(), Some(sha));

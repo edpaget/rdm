@@ -264,7 +264,6 @@ pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
         ROADMAP,
         LinkHooks {
             commit_refs: None,
-            annotations: None,
             missing: Some(roadmap_missing),
         },
     ),
@@ -272,7 +271,6 @@ pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
         PHASE,
         LinkHooks {
             commit_refs: None,
-            annotations: None,
             missing: Some(phase_missing),
         },
     ),
@@ -280,7 +278,6 @@ pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
         TASK,
         LinkHooks {
             commit_refs: None,
-            annotations: None,
             missing: Some(task_missing),
         },
     ),
@@ -288,15 +285,13 @@ pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
         PLAN,
         LinkHooks {
             commit_refs: None,
-            annotations: None,
             missing: Some(plan_missing),
         },
     ),
     (
         REVIEW,
         LinkHooks {
-            commit_refs: Some(crate::ops::reviews::review_field_commits),
-            annotations: Some(crate::ops::reviews::review_annotations),
+            commit_refs: Some(review_field_commits),
             missing: Some(review_missing),
         },
     ),
@@ -321,6 +316,31 @@ fn task_missing(doc: &DocRef) -> Error {
 /// A missing plan: what [`crate::io::load_plan`] raises.
 fn plan_missing(doc: &DocRef) -> Error {
     Error::PlanNotFound(doc.id().to_string())
+}
+
+/// The review kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook:
+/// [`Review::commit_refs`](crate::model::Review::commit_refs) of the review
+/// stored at `path` as `text`, each a
+/// [`FieldCommit`](crate::kind_links::FieldCommit) on the comment carrying
+/// it, or on the review itself.
+///
+/// # Errors
+///
+/// What loading the review would raise when its text does not parse.
+fn review_field_commits(
+    path: &RelPath,
+    text: &str,
+) -> crate::error::Result<Vec<crate::kind_links::FieldCommit>> {
+    let review = crate::io::parse_stored::<crate::model::Review>(path, text)?.frontmatter;
+    Ok(review
+        .commit_refs()
+        .into_iter()
+        .map(|found| crate::kind_links::FieldCommit {
+            field: found.field,
+            part: found.comment,
+            rev: found.rev,
+        })
+        .collect())
 }
 
 /// A missing review: what [`crate::io::load_review`] raises.
@@ -381,9 +401,7 @@ pub(crate) mod every_kind_support {
 
     use crate::document::{Document, UnknownKeys};
     use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
-    use crate::ops::{
-        CreatePhase, CreatePlan, CreateReview, CreateRoadmap, CreateTask, ReasonUpdate,
-    };
+    use crate::ops::{CreatePhase, CreatePlan, CreateRoadmap, CreateTask, ReasonUpdate};
     use crate::store::{MemoryStore, Store};
 
     use super::{ACTIVE, RUN, builtin};
@@ -401,7 +419,7 @@ pub(crate) mod every_kind_support {
     /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
     /// a run with an ended unit.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
-        use crate::ops::{phase, plan, project, reviews, roadmap, task};
+        use crate::ops::{phase, plan, project, roadmap, task};
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
@@ -472,33 +490,43 @@ pub(crate) mod every_kind_support {
             },
         )
         .unwrap();
-        let review = reviews::create_review(
-            &mut store,
-            CreateReview {
-                project: "p",
-                author: "ed",
+        // A review is written as its kind's typed view: the review
+        // operations live in the reviews extension, outside this crate.
+        let review_id = "2026-09-24-1529-c3d4".to_string();
+        let written_at = Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap();
+        let review = Document {
+            frontmatter: crate::model::Review {
+                id: review_id.clone(),
+                author: "ed".to_string(),
                 target: ReviewTarget::Item(crate::item_ref::ItemRef::Task {
                     slug: "fix-it".to_string(),
                 }),
-                body: Some("Summary.\n"),
+                state: crate::model::ReviewState::Submitted,
+                verdict: Some(Verdict::Comment),
+                created: written_at,
+                submitted: Some(written_at),
+                created_commit: None,
                 implements: None,
                 change_branch: None,
                 follows: None,
+                comments: vec![crate::model::ReviewComment {
+                    id: 1,
+                    doc: None,
+                    status: crate::model::ReviewCommentStatus::Open,
+                    applied_commit: None,
+                    applied_commit_repo: None,
+                    anchor: None,
+                    anchor_state: Some(crate::model::AnchorState::WholeDocument),
+                    intended_path: None,
+                    document: None,
+                    body: "Line one.\nLine two.\n".to_string(),
+                    reply: None,
+                }],
             },
-        )
-        .unwrap();
-        let review_id = review.frontmatter.id;
-        reviews::add_comment(
-            &mut store,
-            crate::ops::reviews::AddComment {
-                project: "p",
-                review_id: &review_id,
-                body: "Line one.\nLine two.\n",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        reviews::submit_review(&mut store, "p", &review_id, Some(Verdict::Comment)).unwrap();
+            body: "Summary.\n".to_string(),
+            unknown: crate::document::UnknownKeys::default(),
+        };
+        crate::io::write_review(&mut store, "p", &review_id, &review).unwrap();
         let now = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
         // A run record is written as its kind's typed view: the run
         // operations live in the runs extension, outside this crate.
@@ -751,7 +779,7 @@ mod tests {
 
     #[test]
     fn every_document_rdm_writes_is_enumerated_through_a_registered_kind() {
-        use crate::ops::{phase, plan, reviews, roadmap, task};
+        use crate::ops::{phase, plan, roadmap, task};
 
         let (store, ids_written) = store_with_every_kind();
         let p = [("project", "p")];
@@ -820,7 +848,7 @@ mod tests {
         assert_eq!(ids(task::list_tasks(&store, "p").unwrap()), ["fix-it"]);
         assert_eq!(ids(plan::list_plans(&store, "p").unwrap()), ["fix-it-plan"]);
         assert_eq!(
-            ids(reviews::list_reviews(&store, "p").unwrap()),
+            ids(crate::io::list_reviews(&store, "p").unwrap()),
             [ids_written.review]
         );
     }

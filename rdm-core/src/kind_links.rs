@@ -1,21 +1,29 @@
 //! The pieces of link checking and backlinks a kind supplies as code
-//! rather than as [declarations](crate::kind::KindSpec): its documents'
-//! structural source-commit references, the code locations its parts are
-//! anchored to, and the error naming a missing document of the kind.
+//! rather than as [declarations](crate::kind::KindSpec) — its documents'
+//! structural source-commit references and the error naming a missing
+//! document of the kind — and the vocabulary of the code annotations a
+//! kind's parts carry.
 //!
-//! Each is a [`LinkHooks`] entry, registered beside the kind's
+//! The first two are [`LinkHooks`] entries, registered beside the kind's
 //! [`KindSpec`](crate::kind::KindSpec) in [`crate::builtin_kinds`] and read
 //! by name with [`link_hooks`]. They are hooks rather than `KindSpec`
-//! fields because their signatures use core types
-//! ([`CommentTarget`], [`Error`]) the kernel cannot name, and, like a view
-//! check, they would not cross the extension wire anyway. A kind with no
-//! hooks has no structural commit references and no anchored parts, and a
-//! missing document of it is [`Error::DocumentNotFound`].
+//! fields because their signatures use a core type ([`Error`]) the kernel
+//! cannot name, and, like a view check, they would not cross the extension
+//! wire anyway. A kind with no hooks has no structural commit references,
+//! and a missing document of it is [`Error::DocumentNotFound`].
+//!
+//! The parts anchored on a code location are not a hook: deriving them is
+//! the owning extension's logic (a review comment's anchor, say), so the
+//! caller of [`crate::ops::links::code_annotations`] supplies them as
+//! [`PartAnnotation`]s, computed by the extension (`rdm_ext_reviews` answers
+//! them, in-process or as the `review.annotations` operation).
 
-use crate::comment_target::CommentTarget;
+use serde::{Deserialize, Serialize};
+
 use crate::error::{Error, Result};
 use crate::kind::DocRef;
-use crate::source::SourceRepo;
+use crate::link::Link;
+use crate::model::AnchorState;
 use crate::store::RelPath;
 
 /// One source-repository commit a document references in its frontmatter,
@@ -31,8 +39,13 @@ pub struct FieldCommit {
     pub rev: String,
 }
 
-/// The code location an [`Annotations`] hook is asked about.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The code location a [`PartAnnotation`] lookup is asked about.
+///
+/// Serialized externally tagged in snake case, the `query` of the
+/// `review.annotations` operation: `{"commit": {"rev": "<full sha>"}}` or
+/// `{"path": {"path": "<path>", "pinned": "<sha>"}}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AnnotationQuery {
     /// A commit, already resolved to its full SHA: the parts whose coarsest
     /// true target is that commit.
@@ -46,6 +59,7 @@ pub enum AnnotationQuery {
         /// The normalized source path.
         path: String,
         /// The resolved revision the query is pinned to, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<String>,
     },
 }
@@ -53,11 +67,6 @@ pub enum AnnotationQuery {
 /// The structural source-commit references of the document stored at a
 /// path with the given text, in a fixed order.
 pub type CommitRefs = fn(&RelPath, &str) -> Result<Vec<FieldCommit>>;
-
-/// The parts of the document stored at a path with the given text that
-/// annotate the queried code location, each with its number and target.
-pub type Annotations =
-    fn(&RelPath, &str, &dyn SourceRepo, &AnnotationQuery) -> Result<Vec<(u32, CommentTarget)>>;
 
 /// The error naming a missing document of the kind.
 pub type Missing = fn(&DocRef) -> Error;
@@ -67,8 +76,6 @@ pub type Missing = fn(&DocRef) -> Error;
 pub struct LinkHooks {
     /// Its documents' structural source-commit references.
     pub commit_refs: Option<CommitRefs>,
-    /// Its parts' anchors on code locations.
-    pub annotations: Option<Annotations>,
     /// The error a missing document of it raises.
     pub missing: Option<Missing>,
 }
@@ -89,6 +96,117 @@ pub fn link_hooks(kind: &str) -> Option<&'static LinkHooks> {
         .iter()
         .find(|(name, _)| *name == kind)
         .map(|(_, hooks)| hooks)
+}
+
+/// How specific a [`CommentTarget`] is, from finest to coarsest.
+///
+/// Serialized as its [`as_str`](Self::as_str) spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetLevel {
+    /// A line range of a source file at the reviewed head.
+    Range,
+    /// A whole source file at the reviewed head.
+    File,
+    /// The reviewed head commit itself.
+    Commit,
+    /// The plan-repo document a comment is about: the target of a
+    /// plan-document review (or the phase a roadmap review's comment is
+    /// scoped to), or the document a `change/` review comment stores.
+    PlanItem,
+}
+
+impl TargetLevel {
+    /// The level's JSON/text spelling: `range`, `file`, `commit` or
+    /// `plan-item`.
+    ///
+    /// ```
+    /// use rdm_core::kind_links::TargetLevel;
+    ///
+    /// assert_eq!(TargetLevel::PlanItem.as_str(), "plan-item");
+    /// ```
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TargetLevel::Range => "range",
+            TargetLevel::File => "file",
+            TargetLevel::Commit => "commit",
+            TargetLevel::PlanItem => "plan-item",
+        }
+    }
+}
+
+/// Why a [`CommentTarget`] is coarser than an intact anchor.
+///
+/// Serialized externally tagged in kebab-case: `{"stored": "<state>"}`,
+/// `{"ineligible": "<note>"}` or `"not-recorded"`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TargetReason {
+    /// The comment's stored [`AnchorState`]: whole-document on purpose, or a
+    /// reason recorded when the comment was written.
+    Stored(AnchorState),
+    /// Read time: the anchor's path is not a file at the reviewed head (a
+    /// directory, a submodule, or absent) — the note
+    /// `rdm_ext_reviews::change::change_anchor_ineligibility` reports.
+    Ineligible(String),
+    /// An anchorless comment with no stored anchor state (a review written
+    /// before the field existed).
+    NotRecorded,
+}
+
+/// A part's coarsest true target: what a review comment can honestly link
+/// to, as `rdm_ext_reviews::comment_target::comment_target` derives it.
+///
+/// Serialized with `link` as its `rdm:` string.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommentTarget {
+    /// The `rdm:` link to the target.
+    #[serde(with = "link_string")]
+    pub link: Link,
+    /// How specific the target is.
+    pub level: TargetLevel,
+    /// Why the target is not an intact anchor. `None` only for an intact
+    /// [`TargetLevel::Range`] or an anchored [`TargetLevel::PlanItem`]
+    /// comment. A change-review comment about a stored document carries its
+    /// stored state (`whole-document`).
+    pub reason: Option<TargetReason>,
+    /// `true` only when the rung was chosen fail-open, because the source
+    /// repository could not say whether the path exists at the head.
+    pub unverified: bool,
+}
+
+/// `serde` for a [`Link`] as its `rdm:` string, parsed back with
+/// [`crate::link::parse`].
+mod link_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::link::Link;
+
+    pub(super) fn serialize<S: Serializer>(link: &Link, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(link)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Link, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        crate::link::parse(&text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A part of a document anchored on a code location, as the part's owner
+/// reports it: the document, the part's number, and its coarsest true
+/// target. [`crate::ops::links::code_annotations`] takes these as data and
+/// labels each `<document>#<part-name>-<part>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartAnnotation {
+    /// The document the part belongs to.
+    pub document: DocRef,
+    /// The part's number.
+    pub part: u32,
+    /// The part's target.
+    pub target: CommentTarget,
 }
 
 /// The error naming missing document `doc`: its kind's [`Missing`] hook's,

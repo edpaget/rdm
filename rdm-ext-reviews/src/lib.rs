@@ -574,7 +574,7 @@ impl Extension for ReviewsExtension {
                 };
                 let target = on
                     .as_deref()
-                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
                     .transpose()
                     .map_err(core)?;
                 let filtered = rdm_core::ops::reviews::query_reviews(
@@ -620,7 +620,7 @@ impl Extension for ReviewsExtension {
                 let author = author.or(actor).ok_or_else(|| {
                     KIT.invalid_input("no review author: pass author, or call with an actor")
                 })?;
-                let parsed = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
+                let parsed = rdm_core::model::parse_review_target_ref(&store, &project, &on)
                     .map_err(core)?;
                 let rdm_core::ops::reviews::StartTarget {
                     target,
@@ -750,7 +750,7 @@ impl Extension for ReviewsExtension {
                 };
                 let document = document
                     .as_deref()
-                    .map(|r| rdm_core::ops::reviews::parse_review_target_ref(&store, &project, r))
+                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
                     .transpose()
                     .map_err(core)?;
                 let Some(body) = rdm_core::ops::reviews::nonblank(Some(body)) else {
@@ -945,7 +945,7 @@ impl Extension for ReviewsExtension {
                     expected_branch,
                     no_code,
                 } = KIT.input(raw)?;
-                let target = rdm_core::ops::reviews::parse_review_target_ref(&store, &project, &on)
+                let target = rdm_core::model::parse_review_target_ref(&store, &project, &on)
                     .map_err(core)?;
                 let item = match rdm_core::link::parse(&format!("rdm:{}", target.label())) {
                     Ok(rdm_core::link::Link::Doc(doc)) => ItemRef::from_doc_ref(&doc),

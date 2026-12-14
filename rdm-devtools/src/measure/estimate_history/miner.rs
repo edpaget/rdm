@@ -302,7 +302,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         let what = what.to_owned();
         move |err: rdm_core::error::Error| format!("{what}: {err}")
     };
-    let reviews = ops::reviews::list_reviews(store, project).map_err(e("listing reviews"))?;
+    let reviews = rdm_core::io::list_reviews(store, project).map_err(e("listing reviews"))?;
     let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(store, project)
         .map_err(|err| format!("listing runs: {err}"))?
         .into_iter()

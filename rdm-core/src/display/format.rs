@@ -940,10 +940,56 @@ pub fn anchor_line_label(anchor: &Anchor) -> Option<String> {
     })
 }
 
+/// Splits `body` into its lines, as 1-based-in-order byte ranges.
+///
+/// Numbering matches [`str::lines`]: lines end at `\n` or `\r\n`, the
+/// terminator is excluded from each range, and a trailing terminator does
+/// not open an extra empty line (so `"a\n"` has one line and `""` has
+/// none). Element `i` of the result is line `i + 1`.
+///
+/// This is the single line model behind line-range anchors: capture and
+/// resolution (`rdm_ext_reviews::anchor`) and the numbered body rendering
+/// ([`render_numbered_body`], behind every `show --numbered`) all call it,
+/// so "line N" means the same text everywhere.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::display::body_lines;
+///
+/// let body = "first\r\n\nthird\n";
+/// let lines: Vec<&str> = body_lines(body).into_iter().map(|r| &body[r]).collect();
+/// assert_eq!(lines, body.lines().collect::<Vec<_>>());
+/// assert_eq!(lines, ["first", "", "third"]);
+/// ```
+#[must_use]
+pub fn body_lines(body: &str) -> Vec<std::ops::Range<usize>> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    while start < body.len() {
+        let (end, next) = match body[start..].find('\n') {
+            Some(rel) => {
+                let nl = start + rel;
+                // Only a `\r` that precedes a `\n` is part of the terminator.
+                let end = if body[start..nl].ends_with('\r') {
+                    nl - 1
+                } else {
+                    nl
+                };
+                (end, nl + 1)
+            }
+            None => (body.len(), body.len()),
+        };
+        lines.push(start..end);
+        start = next;
+    }
+    lines
+}
+
 /// Renders a document body with each line prefixed by its 1-based number —
 /// the numbering `rdm review comment --line` resolves against.
 ///
-/// Lines come from [`crate::anchor::body_lines`], so line `N` here is
+/// Lines come from [`body_lines`], so line `N` here is
 /// exactly the text a `--line N` anchor captures as its snippet. The format
 /// mirrors `cat -n`: the number right-aligned in a 6-column field, a tab,
 /// then the line's text (its terminator dropped); every rendered line ends
@@ -962,7 +1008,7 @@ pub fn anchor_line_label(anchor: &Anchor) -> Option<String> {
 #[must_use]
 pub fn render_numbered_body(body: &str) -> String {
     let mut out = String::with_capacity(body.len() + body.len() / 8);
-    for (i, range) in crate::anchor::body_lines(body).into_iter().enumerate() {
+    for (i, range) in body_lines(body).into_iter().enumerate() {
         out.push_str(&format!("{:>6}\t{}\n", i + 1, &body[range]));
     }
     out
@@ -1383,7 +1429,7 @@ pub fn format_code_annotations(
     target: &str,
     annotations: &[crate::ops::links::CodeAnnotation],
 ) -> String {
-    use crate::comment_target::TargetReason;
+    use crate::kind_links::TargetReason;
     if annotations.is_empty() {
         return format!("{target}: no annotations found.\n");
     }
@@ -3174,7 +3220,7 @@ mod tests {
 
     #[test]
     fn code_annotations_format_empty_anchor_and_field_lines() {
-        use crate::comment_target::{TargetLevel, TargetReason};
+        use crate::kind_links::{TargetLevel, TargetReason};
         use crate::link::Link;
         use crate::model::AnchorState;
         use crate::ops::links::{BacklinkRef, CodeAnnotation};
@@ -3220,5 +3266,26 @@ mod tests {
                 "src/src/lib.rs: 2 annotation(s)\n  review/r1  [head]  rdm:src@{head}  (commit)\n  review/r1#comment-2  [anchor]  rdm:src/src/lib.rs@{head}  (file: outside-hunk, unverified)\n"
             )
         );
+    }
+
+    #[test]
+    fn body_lines_matches_str_lines() {
+        for body in [
+            "",
+            "one",
+            "one\n",
+            "one\ntwo",
+            "one\n\nthree\n",
+            "\n",
+            "\n\n",
+            "crlf\r\nline\r\n",
+            "bare\rcr\n",
+            "trailing cr\r",
+            "Café\nrésumé — naïve\n",
+        ] {
+            let ours: Vec<&str> = body_lines(body).into_iter().map(|r| &body[r]).collect();
+            let std: Vec<&str> = body.lines().collect();
+            assert_eq!(ours, std, "{body:?}");
+        }
     }
 }

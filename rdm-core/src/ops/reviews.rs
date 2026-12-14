@@ -45,47 +45,6 @@ pub fn source_default_branch(
         .unwrap_or_else(|| "main".to_string())
 }
 
-/// Parses a review target reference into a [`ReviewTarget`].
-///
-/// Accepted forms:
-///
-/// - `roadmap/<slug>`
-/// - `phase/<roadmap-slug>/<stem-or-number>` — the phase may be named by its
-///   file stem or its number, resolved the same way phase identifiers are
-///   everywhere else (via
-///   [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem))
-/// - `task/<slug>`
-/// - `plan/<slug>`
-/// - `change/<head-sha>`
-///
-/// Existence of the target itself is *not* checked here — that stays with
-/// [`create_review`] — but resolving a phase *number* requires listing the
-/// roadmap's phases, so an unknown roadmap or number surfaces from that
-/// lookup.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidReviewTargetRef`] when `reference` matches none
-/// of the accepted forms, or whatever
-/// [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem) returns for
-/// an unresolvable phase number.
-pub fn parse_review_target_ref(
-    store: &impl Store,
-    project: &str,
-    reference: &str,
-) -> Result<ReviewTarget> {
-    let target: ReviewTarget = reference
-        .parse()
-        .map_err(|_| Error::InvalidReviewTargetRef(reference.to_string()))?;
-    match target {
-        ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
-            let stem = crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)?;
-            Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem }))
-        }
-        other => Ok(other),
-    }
-}
-
 /// Parses a comment document reference (`phase/<stem-or-number>`) into a
 /// [`CommentDoc`] scoped to `roadmap`.
 ///
@@ -448,7 +407,7 @@ pub struct AddComment<'a> {
     pub anchor_state: Option<AnchorState>,
     /// The source path an anchorless `change/` review comment is about.
     /// Only legal when `anchor` is `None` and the review targets a change;
-    /// normalized through [`crate::change::normalize_source_path`] before it
+    /// normalized through [`crate::paths::normalize_source_path`] before it
     /// is stored.
     pub intended_path: Option<&'a str>,
     /// The plan-repo document an anchorless `change/` review comment is
@@ -492,7 +451,7 @@ pub struct AddComment<'a> {
 /// [`Error::CommentAnchorStateWithAnchor`] if `anchor` is set together with
 /// `anchor_state` or `intended_path`, [`Error::CommentPathNotApplicable`] if
 /// `intended_path` is set on a review that does not target a change,
-/// whatever [`crate::change::normalize_source_path`] returns for an
+/// whatever [`crate::paths::normalize_source_path`] returns for an
 /// unusable `intended_path`, [`Error::CommentDocumentWithAnchor`] if
 /// `document` is set together with `anchor`, `intended_path` or an
 /// `anchor_state` other than [`AnchorState::WholeDocument`],
@@ -565,7 +524,7 @@ fn insert_comment(store: &mut impl Store, req: AddComment<'_>) -> Result<Documen
                     review_doc.frontmatter.target.label(),
                 ));
             }
-            Some(crate::change::normalize_source_path(p)?)
+            Some(crate::paths::normalize_source_path(p)?)
         }
     };
     let anchor_state = match anchor {
@@ -863,7 +822,7 @@ pub fn add_comment_with_anchor<S: SourceRepo>(
             let intended_path = if is_change {
                 anchor
                     .path
-                    .and_then(|p| crate::change::normalize_source_path(p).ok())
+                    .and_then(|p| crate::paths::normalize_source_path(p).ok())
             } else {
                 None
             };
@@ -1335,7 +1294,7 @@ pub fn review_matches(review: &Review, filter: &ReviewFilter) -> bool {
 /// Filters `reviews` to those satisfying `filter`, preserving order.
 ///
 /// An owned convenience wrapper over [`review_matches`] for callers holding
-/// [`list_reviews`] output.
+/// [`list_reviews`](crate::io::list_reviews) output.
 #[must_use]
 pub fn filter_reviews(
     reviews: Vec<(String, Document<Review>)>,
@@ -1368,7 +1327,7 @@ pub fn change_requests(
     project: &str,
 ) -> Result<Vec<(String, Document<Review>)>> {
     Ok(filter_reviews(
-        list_reviews(store, project)?,
+        crate::io::list_reviews(store, project)?,
         &ReviewFilter {
             state: Some(ReviewState::Submitted),
             verdict: Some(Verdict::RequestChanges),
@@ -1421,35 +1380,6 @@ pub fn delete_review(
     Ok(())
 }
 
-/// Lists all reviews for a project, sorted by review id.
-///
-/// Returns `(id, Document<Review>)` tuples. Returns an empty vec if the
-/// reviews directory doesn't exist. Compose with [`filter_reviews`] to
-/// narrow by target, state, verdict, author, or open comments.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidStoredChangeRevision`] for malformed resolved change
-/// identities (head or present base must be 40 lowercase ASCII hex characters).
-///
-/// Returns [`Error::ProjectNotFound`] if the project does not exist,
-/// [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
-/// review file has invalid frontmatter.
-pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Review>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut reviews: Vec<(String, Document<Review>)> = Vec::new();
-    for found in builtin().enumerate(store, REVIEW, Some(ACTIVE), &[("project", project)])? {
-        let id = found.at.id().to_string();
-        let doc = crate::io::load_review(store, project, &id)?;
-        reviews.push((id, doc));
-    }
-    reviews.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(reviews)
-}
-
 /// Lists a project's reviews matching `filter`, newest first.
 ///
 /// This is the listing `rdm review list` and rdm-server's review list
@@ -1457,17 +1387,17 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
 /// `created` timestamp, most recent first, with ties broken by review id
 /// (descending), so the first entry is always the newest match. Callers
 /// that need the stable id order (links, search, the change-request queue)
-/// use [`list_reviews`] instead.
+/// use [`list_reviews`](crate::io::list_reviews) instead.
 ///
 /// # Errors
 ///
-/// Returns whatever [`list_reviews`] returns.
+/// Returns whatever [`list_reviews`](crate::io::list_reviews) returns.
 pub fn query_reviews(
     store: &impl Store,
     project: &str,
     filter: &ReviewFilter,
 ) -> Result<Vec<(String, Document<Review>)>> {
-    let mut reviews = filter_reviews(list_reviews(store, project)?, filter);
+    let mut reviews = filter_reviews(crate::io::list_reviews(store, project)?, filter);
     reviews.sort_by(|(a_id, a), (b_id, b)| {
         b.frontmatter
             .created
@@ -1524,7 +1454,9 @@ pub struct OpenReviewCounts {
 /// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a review
 /// file is malformed.
 pub fn count_open_reviews(store: &impl Store, project: &str) -> Result<OpenReviewCounts> {
-    Ok(count_open_reviews_in(&list_reviews(store, project)?))
+    Ok(count_open_reviews_in(&crate::io::list_reviews(
+        store, project,
+    )?))
 }
 
 /// [`count_open_reviews`] over an already-loaded review list, for callers
@@ -1556,152 +1488,33 @@ pub fn count_open_reviews_in(reviews: &[(String, Document<Review>)]) -> OpenRevi
     counts
 }
 
-/// One source-repository commit a review references structurally — a
-/// `change/<sha>` review target's `head` or `base`, or, on a review of any
-/// kind, a comment's `applied_commit` that lives in the source repository —
-/// as found by [`review_commit_refs`].
-///
-/// The stored value is kept verbatim: the on-disk review format does not
-/// change, and the `rdm:src@<sha>` commit link is derived from it on read
-/// (see [`ReviewCommitRef::link`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewCommitRef {
-    /// The ordinal id of the comment carrying the reference, or `None` for
-    /// the target's `head`/`base`.
-    pub comment: Option<u32>,
-    /// The frontmatter field the value lives in: `"head"`, `"base"`, or
-    /// `"applied_commit"`.
-    pub field: &'static str,
-    /// The stored value, verbatim.
-    pub rev: String,
-}
-
-impl ReviewCommitRef {
-    /// The `rdm:src@<rev>` commit link this reference derives —
-    /// [`Link::Commit`](crate::link::Link::Commit) over [`Self::rev`].
-    #[must_use]
-    pub fn link(&self) -> crate::link::Link {
-        crate::link::Link::Commit {
-            rev: self.rev.clone(),
-        }
-    }
-}
-
-/// Every source-repository commit `review` references structurally, in a
-/// fixed order: a `change/<sha>` target's `head`, then its `base` when
-/// present, then each comment's source-repository `applied_commit` in
-/// comment order.
-///
-/// This is the single derivation behind `review show --format json`'s
-/// `head_link`/`base_link`/`applied_commit_link` keys, `link check`'s
-/// review coverage, and `rdm backlinks rdm:src@<sha>` — the stored format
-/// keeps raw SHAs and every consumer derives the link from them here.
-///
-/// Rules:
-///
-/// - `head` and `base` exist only on a [`ReviewTarget::Change`] review.
-/// - A comment's `applied_commit` is yielded when its repository
-///   ([`ReviewComment::effective_applied_commit_repo`]) is
-///   [`CommitRepo::Source`], on a review of any kind, and never when it is
-///   [`CommitRepo::Plan`] — a plan-repo commit is not a source-repository
-///   commit link. A record with no stored repository reads as the one its
-///   target kind implies: source on a change review, plan on every other.
-/// - A value becomes a reference only if `rdm:src@<value>` parses as a
-///   commit link ([`crate::link::parse`]), so the grammar lives only in
-///   [`crate::link`]. `head` and `base` always pass (they are validated as
-///   full SHAs at load). A legacy `applied_commit` that is not commit-shaped
-///   (e.g. `HEAD`, written before the value was validated) is skipped
-///   silently — it was never written as a link. An abbreviated hex value is
-///   kept.
-#[must_use]
-pub fn review_commit_refs(review: &Review) -> Vec<ReviewCommitRef> {
-    let (head, base) = match &review.target {
-        ReviewTarget::Change { head, base } => (Some(head.as_str()), base.as_deref()),
-        _ => (None, None),
-    };
-    let candidates = head
-        .map(|h| (None, "head", h))
-        .into_iter()
-        .chain(base.map(|b| (None, "base", b)))
-        .chain(review.comments.iter().filter_map(|c| {
-            (c.effective_applied_commit_repo(&review.target) == Some(CommitRepo::Source))
-                .then_some(c.applied_commit.as_deref())
-                .flatten()
-                .map(|sha| (Some(c.id), "applied_commit", sha))
-        }));
-    candidates
-        .filter(|(_, _, rev)| {
-            matches!(
-                crate::link::parse(&format!("rdm:src@{rev}")),
-                Ok(crate::link::Link::Commit { .. })
-            )
-        })
-        .map(|(comment, field, rev)| ReviewCommitRef {
-            comment,
-            field,
-            rev: rev.to_string(),
-        })
-        .collect()
-}
-
-/// The review kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook:
-/// [`review_commit_refs`] of the review stored at `path` as `text`, each a
-/// [`FieldCommit`](crate::kind_links::FieldCommit) on the comment carrying
-/// it, or on the review itself.
-///
-/// # Errors
-///
-/// What loading the review would raise when its text does not parse.
-pub(crate) fn review_field_commits(
-    path: &crate::store::RelPath,
-    text: &str,
-) -> Result<Vec<crate::kind_links::FieldCommit>> {
-    let review = crate::io::parse_stored::<Review>(path, text)?.frontmatter;
-    Ok(review_commit_refs(&review)
-        .into_iter()
-        .map(|found| crate::kind_links::FieldCommit {
-            field: found.field,
-            part: found.comment,
-            rev: found.rev,
-        })
-        .collect())
-}
-
-/// The review kind's [`Annotations`](crate::kind_links::Annotations) hook:
-/// the comments of the `change/<sha>` review stored at `path` as `text`
-/// whose coarsest true target
-/// ([`comment_target`](crate::comment_target::comment_target)) is the
-/// queried location — for a commit query, the commit-level comments of a
-/// review whose head is that commit; for a path query, the range- and
-/// file-level comments on that path of a review whose head is the pinned
-/// revision, when there is one. A plan-document review targets its item,
-/// never a code location, so it annotates nothing.
-///
-/// # Errors
-///
-/// What loading the review would raise when its text does not parse.
-pub(crate) fn review_annotations(
-    path: &crate::store::RelPath,
-    text: &str,
+/// The comments of one review that annotate the code location `query`
+/// names, each with its number and coarsest true target
+/// ([`comment_target`](crate::comment_target::comment_target)): for a commit
+/// query, the commit-level comments of a `change/<sha>` review whose head is
+/// that commit; for a path query, the range- and file-level comments on that
+/// path of a `change/<sha>` review whose head is the pinned revision, when
+/// there is one. A plan-document review targets its item, never a code
+/// location, so it annotates nothing.
+fn review_annotations(
+    review: &Review,
     source: &dyn crate::source::SourceRepo,
     query: &crate::kind_links::AnnotationQuery,
-) -> Result<Vec<(u32, crate::comment_target::CommentTarget)>> {
-    use crate::comment_target::TargetLevel;
-    use crate::kind_links::AnnotationQuery;
+) -> Vec<(u32, crate::kind_links::CommentTarget)> {
+    use crate::kind_links::{AnnotationQuery, TargetLevel};
 
-    let review = crate::io::parse_stored::<Review>(path, text)?.frontmatter;
     let ReviewTarget::Change { head, .. } = &review.target else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let source = crate::ops::links::ByRef(source);
     let mut out = Vec::new();
     match query {
         AnnotationQuery::Commit { rev } => {
             if !crate::ops::links::revs_match(head, rev) {
-                return Ok(out);
+                return out;
             }
             for comment in &review.comments {
-                let target = crate::comment_target::comment_target(&source, &review, comment);
+                let target = crate::comment_target::comment_target(&source, review, comment);
                 if target.level == TargetLevel::Commit {
                     out.push((comment.id, target));
                 }
@@ -1712,7 +1525,7 @@ pub(crate) fn review_annotations(
                 .as_deref()
                 .is_some_and(|pinned| !head.eq_ignore_ascii_case(pinned))
             {
-                return Ok(out);
+                return out;
             }
             for comment in &review.comments {
                 // Pre-filter before touching the repository, so git calls
@@ -1725,7 +1538,7 @@ pub(crate) fn review_annotations(
                 if !quotes_path && comment.intended_path.as_deref() != Some(path) {
                     continue;
                 }
-                let target = crate::comment_target::comment_target(&source, &review, comment);
+                let target = crate::comment_target::comment_target(&source, review, comment);
                 let on_path = matches!(
                     &target.link,
                     crate::link::Link::Code { path: p, .. } if p == path
@@ -1736,7 +1549,63 @@ pub(crate) fn review_annotations(
             }
         }
     }
+    out
+}
+
+/// Every review comment in `project` anchored on the code location `query`
+/// names, as [`PartAnnotation`](crate::kind_links::PartAnnotation)s on
+/// `review/<id>`: reviews in ID order, comments in comment order.
+///
+/// This is the part half of a code-location reverse lookup;
+/// [`crate::ops::links::code_annotations`] takes it as data and merges it
+/// with the document links it finds itself (see [`code_annotations`]).
+///
+/// # Errors
+///
+/// What loading a review raises when its stored text does not parse, or
+/// the store's read errors.
+pub fn comment_annotations(
+    store: &impl Store,
+    source: &dyn crate::source::SourceRepo,
+    project: &str,
+    query: &crate::kind_links::AnnotationQuery,
+) -> Result<Vec<crate::kind_links::PartAnnotation>> {
+    let mut found = builtin().enumerate(store, REVIEW, Some(ACTIVE), &[("project", project)])?;
+    found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
+    let mut out = Vec::new();
+    for doc in found {
+        let review = crate::io::load_review(store, project, doc.at.id())?.frontmatter;
+        for (part, target) in review_annotations(&review, source, query) {
+            out.push(crate::kind_links::PartAnnotation {
+                document: doc.at.doc_ref(),
+                part,
+                target,
+            });
+        }
+    }
     Ok(out)
+}
+
+/// Every document link and review comment annotating a code location:
+/// [`crate::ops::links::annotation_query`] for `target`, then
+/// [`comment_annotations`] for it, then
+/// [`crate::ops::links::code_annotations`] over those parts. The one
+/// composition the CLI and the server use.
+///
+/// # Errors
+///
+/// What [`crate::ops::links::annotation_query`], [`comment_annotations`]
+/// and [`crate::ops::links::code_annotations`] return.
+pub fn code_annotations(
+    kinds: &crate::kind::KindRegistry,
+    store: &impl Store,
+    source: &impl crate::source::SourceRepo,
+    project: &str,
+    target: &crate::ops::links::BacklinkTarget,
+) -> Result<Vec<crate::ops::links::CodeAnnotation>> {
+    let query = crate::ops::links::annotation_query(source, target)?;
+    let parts = comment_annotations(store, source, project, &query)?;
+    crate::ops::links::code_annotations(kinds, store, source, project, target, parts)
 }
 
 /// Everything a read surface shows about a review's comments, from one pass
@@ -1758,11 +1627,11 @@ pub struct ReviewResolution {
     /// so the caller sets it (see [`resolve_review`]).
     pub source_note: Option<String>,
     /// Each comment's coarsest true target (see [`crate::comment_target`]).
-    pub targets: Vec<crate::comment_target::CommentTarget>,
+    pub targets: Vec<crate::kind_links::CommentTarget>,
 }
 
 /// Runs the whole per-review read — resolutions, per-comment notes, the
-/// source note, and one [`CommentTarget`](crate::comment_target::CommentTarget)
+/// source note, and one [`CommentTarget`](crate::kind_links::CommentTarget)
 /// per comment — for a review of any target kind.
 ///
 /// The one place a read surface dispatches on the review's target kind:
@@ -1794,7 +1663,7 @@ pub struct ReviewResolution {
 /// a target:
 ///
 /// ```
-/// use rdm_core::comment_target::TargetLevel;
+/// use rdm_core::kind_links::TargetLevel;
 /// use rdm_core::model::{AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
 /// use rdm_core::ops::reviews::resolve_review;
 /// use rdm_core::source::MemorySourceRepo;
@@ -2506,7 +2375,8 @@ mod start_target_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Project, ReviewState, ReviewTarget};
+    use crate::model::parse_review_target_ref;
+    use crate::model::{Project, ReviewCommitRef, ReviewState, ReviewTarget};
     use crate::ops::id::MAX_ID_ATTEMPTS;
     use crate::store::MemoryStore;
     use chrono::TimeZone;
@@ -2620,7 +2490,7 @@ mod tests {
             let doc = sample_review(id);
             crate::io::write_review(&mut store, "test", id, &doc).unwrap();
         }
-        let reviews = list_reviews(&store, "test").unwrap();
+        let reviews = crate::io::list_reviews(&store, "test").unwrap();
         assert_eq!(reviews.len(), 3);
         assert_eq!(reviews[0].0, "2026-06-30-0900-aa11");
         assert_eq!(reviews[1].0, "2026-07-01-0800-mm55");
@@ -2790,14 +2660,14 @@ mod tests {
     #[test]
     fn list_reviews_missing_dir_is_empty() {
         let store = setup_store();
-        let reviews = list_reviews(&store, "test").unwrap();
+        let reviews = crate::io::list_reviews(&store, "test").unwrap();
         assert!(reviews.is_empty());
     }
 
     #[test]
     fn list_reviews_project_not_found() {
         let store = MemoryStore::new();
-        let result = list_reviews(&store, "nonexistent");
+        let result = crate::io::list_reviews(&store, "nonexistent");
         assert!(matches!(result, Err(Error::ProjectNotFound(_))));
     }
 
@@ -3851,7 +3721,7 @@ mod tests {
         );
         crate::io::write_review(&mut store, "test", &id, &doc).unwrap();
         let via_store = count_open_reviews(&store, "test").unwrap();
-        let via_slice = count_open_reviews_in(&list_reviews(&store, "test").unwrap());
+        let via_slice = count_open_reviews_in(&crate::io::list_reviews(&store, "test").unwrap());
         assert_eq!(via_store.tasks.get("fix"), via_slice.tasks.get("fix"));
         assert_eq!(via_store.tasks.get("fix").unwrap().open_reviews, 1);
     }
@@ -3902,7 +3772,7 @@ mod tests {
                     .unwrap();
                 is_expected(crate::io::load_review(&store, "test", "bad").unwrap_err());
                 is_expected(get_review(&store, "test", "bad").unwrap_err());
-                is_expected(list_reviews(&store, "test").unwrap_err());
+                is_expected(crate::io::list_reviews(&store, "test").unwrap_err());
                 is_expected(change_requests(&store, "test").unwrap_err());
                 is_expected(count_open_reviews(&store, "test").unwrap_err());
                 is_expected(
@@ -4052,7 +3922,7 @@ mod tests {
         }
     }
 
-    // --- review_commit_refs: derive-on-read source commit references ---
+    // --- Review::commit_refs: derive-on-read source commit references ---
 
     fn comment_with(id: u32, applied_commit: Option<&str>) -> ReviewComment {
         ReviewComment {
@@ -4092,7 +3962,7 @@ mod tests {
             Some(&base),
             vec![comment_with(1, None), comment_with(2, Some(&applied))],
         );
-        let refs = review_commit_refs(&review);
+        let refs = review.commit_refs();
         assert_eq!(
             refs,
             vec![
@@ -4125,7 +3995,7 @@ mod tests {
     #[test]
     fn review_commit_refs_omits_an_absent_base() {
         let review = change_review(None, vec![]);
-        let refs = review_commit_refs(&review);
+        let refs = review.commit_refs();
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].field, "head");
     }
@@ -4136,7 +4006,7 @@ mod tests {
     fn review_commit_refs_is_empty_for_a_plan_document_review() {
         let mut review = sample_review("2026-07-01-1430-a1b2").frontmatter;
         review.comments = vec![comment_with(1, Some(&"d".repeat(40)))];
-        assert!(review_commit_refs(&review).is_empty());
+        assert!(review.commit_refs().is_empty());
     }
 
     #[test]
@@ -4154,7 +4024,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            review_commit_refs(&review),
+            review.commit_refs(),
             vec![ReviewCommitRef {
                 comment: Some(1),
                 field: "applied_commit",
@@ -4175,7 +4045,7 @@ mod tests {
                 comment_with(2, Some(&"d".repeat(40))),
             ],
         );
-        let refs = review_commit_refs(&review);
+        let refs = review.commit_refs();
         assert_eq!(refs.len(), 2, "{refs:?}");
         assert_eq!(refs[0].field, "head");
         assert_eq!(
@@ -4194,7 +4064,7 @@ mod tests {
                 comment_with(2, Some("HEAD")),
             ],
         );
-        let refs = review_commit_refs(&review);
+        let refs = review.commit_refs();
         assert_eq!(refs.len(), 2, "{refs:?}");
         assert_eq!(refs[1].comment, Some(1));
         assert_eq!(refs[1].rev, "abc1234def56");
@@ -5242,7 +5112,8 @@ Summary.
 mod resolve_review_tests {
     use super::*;
     use crate::anchor::{Resolution, ResolvedComment};
-    use crate::comment_target::{CommentTarget, TargetLevel, TargetReason, comment_target};
+    use crate::comment_target::comment_target;
+    use crate::kind_links::{CommentTarget, TargetLevel, TargetReason};
     use crate::link::Link;
     use crate::source::MemorySourceRepo;
     use crate::store::MemoryStore;

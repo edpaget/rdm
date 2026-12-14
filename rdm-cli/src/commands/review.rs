@@ -44,7 +44,7 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let target = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)?;
+            let target = rdm_core::model::parse_review_target_ref(store, &project, &on)?;
             let item = match rdm_core::link::parse(&format!("rdm:{}", target.label()))? {
                 rdm_core::link::Link::Doc(doc) => rdm_core::item_ref::ItemRef::from_doc_ref(&doc)
                     .context("review source requires an item")?,
@@ -216,7 +216,7 @@ pub fn run(
             let project = paths::resolve_project(project, repo_config)?;
             let author = paths::resolve_review_author(author)?;
             let body = resolve_review_body(body, no_edit)?;
-            let parsed = rdm_core::ops::reviews::parse_review_target_ref(store, &project, &on)
+            let parsed = rdm_core::model::parse_review_target_ref(store, &project, &on)
                 .context("failed to resolve review target")?;
             let rdm_core::ops::reviews::StartTarget {
                 target,
@@ -312,7 +312,7 @@ pub fn run(
             let document = document
                 .as_deref()
                 .map(|reference| {
-                    rdm_core::ops::reviews::parse_review_target_ref(store, &project, reference)
+                    rdm_core::model::parse_review_target_ref(store, &project, reference)
                         .context("failed to resolve --document")
                 })
                 .transpose()?;
@@ -441,7 +441,7 @@ pub fn run(
             };
             let target = match &on {
                 Some(reference) => Some(
-                    rdm_core::ops::reviews::parse_review_target_ref(store, &project, reference)
+                    rdm_core::model::parse_review_target_ref(store, &project, reference)
                         .context("failed to resolve --on target")?,
                 ),
                 None => None,
