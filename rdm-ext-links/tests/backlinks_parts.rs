@@ -3,7 +3,9 @@
 //! never through review code linked into this crate: with a stand-in
 //! offering the operation, its parts are merged with the document links,
 //! each labelled with its comment; with nothing offering it, the answer is
-//! the document links alone.
+//! the document links alone. A failure of the operation fails the backlinks
+//! unchanged, and an answer that does not read as parts fails them as an
+//! internal error — never as an empty list.
 
 use std::sync::{Arc, Mutex};
 
@@ -13,8 +15,8 @@ use rdm_ext_links::LinksExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
 use rdm_host::{
-    CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest, OperationSpec, Ports,
-    RepoPorts, Workspace,
+    CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
+    OperationSpec, Ports, RepoPorts, Workspace,
 };
 use serde_json::{Value, json};
 
@@ -25,10 +27,40 @@ const LIB: &str = "src/lib.rs";
 const STUB: Kit = Kit::new("annotations-stub");
 
 /// A stand-in for the reviews extension: it offers `review.annotations`
-/// alone, records each input it is called with, and answers one part,
-/// comment 2 of `review/r1`, a range on `src/lib.rs`.
+/// alone, records each input it is called with, and answers `reply`. Its
+/// output schema requires nothing, so a malformed answer reaches the caller.
 struct AnnotationsStub {
     calls: Arc<Mutex<Vec<Value>>>,
+    reply: Result<Value, ExtensionError>,
+}
+
+impl AnnotationsStub {
+    /// A stand-in answering `reply`, its calls recorded nowhere else.
+    fn answering(reply: Result<Value, ExtensionError>) -> AnnotationsStub {
+        AnnotationsStub {
+            calls: Arc::new(Mutex::new(Vec::new())),
+            reply,
+        }
+    }
+}
+
+/// One part, comment 2 of `review/r1`, a range on `src/lib.rs`.
+fn part() -> Value {
+    json!({
+        "document": "review/r1",
+        "part": 2,
+        "target": {
+            "link": format!("rdm:src/{LIB}@{HEAD}#L3-L4"),
+            "level": "range",
+            "reason": null,
+            "unverified": false,
+        },
+    })
+}
+
+/// The well-formed answer: [`part`] alone.
+fn well_formed() -> Value {
+    json!({ "parts": [part()] })
 }
 
 impl Extension for AnnotationsStub {
@@ -42,7 +74,7 @@ impl Extension for AnnotationsStub {
                     &["project", "query"],
                     json!({ "project": string(), "query": { "type": "object" } }),
                 ),
-                output: object_with(&["parts"]),
+                output: object_with(&[]),
                 mutates: false,
                 hints: rdm_extkit::hints(&[], None),
                 renders: Vec::new(),
@@ -57,18 +89,7 @@ impl Extension for AnnotationsStub {
         _host: &mut dyn Host,
     ) -> Result<Value, ExtensionError> {
         self.calls.lock().unwrap().push(raw);
-        Ok(json!({
-            "parts": [{
-                "document": "review/r1",
-                "part": 2,
-                "target": {
-                    "link": format!("rdm:src/{LIB}@{HEAD}#L3-L4"),
-                    "level": "range",
-                    "reason": null,
-                    "unverified": false,
-                },
-            }]
-        }))
+        self.reply.clone()
     }
 }
 
@@ -98,6 +119,16 @@ fn seed() -> MemoryStore {
 /// [`LinksExtension`], plus `stub` when given, with a source repository
 /// holding `src/lib.rs` at [`HEAD`] attached.
 fn backlinks(stub: Option<AnnotationsStub>) -> Vec<Value> {
+    try_backlinks(stub).unwrap().as_array().unwrap().clone()
+}
+
+/// [`backlinks`]' failure, as the caller of the operation sees it.
+fn backlinks_error(stub: AnnotationsStub) -> ExtensionError {
+    ExtensionError::from(try_backlinks(Some(stub)).unwrap_err())
+}
+
+/// [`backlinks`]' output or the host's error.
+fn try_backlinks(stub: Option<AnnotationsStub>) -> Result<Value, rdm_host::Error> {
     let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
         .extension(Box::new(LinksExtension::new()));
     if let Some(stub) = stub {
@@ -118,15 +149,12 @@ fn backlinks(stub: Option<AnnotationsStub>) -> Vec<Value> {
         },
         ..Workspace::default()
     };
-    let output = host
-        .call(
-            Ports::new(&mut store, &context).with_workspace(workspace),
-            "link.backlinks",
-            json!({ "project": PROJECT, "reference": "rdm:src/src/lib.rs" }),
-        )
-        .unwrap()
-        .output;
-    output.as_array().unwrap().clone()
+    host.call(
+        Ports::new(&mut store, &context).with_workspace(workspace),
+        "link.backlinks",
+        json!({ "project": PROJECT, "reference": "rdm:src/src/lib.rs" }),
+    )
+    .map(|outcome| outcome.output)
 }
 
 /// A [`rdm_core::source::ChangeSource`] over a [`MemorySourceRepo`] with no
@@ -191,6 +219,7 @@ fn link_backlinks_merges_the_parts_an_annotations_operation_reports() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let entries = backlinks(Some(AnnotationsStub {
         calls: Arc::clone(&calls),
+        reply: Ok(well_formed()),
     }));
     // Sorted like every backlink: by kind (task before review), then id.
     assert_eq!(
@@ -221,4 +250,61 @@ fn link_backlinks_without_an_annotations_operation_reports_document_links_only()
             ("task/z-last".to_string(), "body".to_string()),
         ]
     );
+}
+
+#[test]
+fn link_backlinks_passes_an_annotations_failure_on_unchanged() {
+    let error = backlinks_error(AnnotationsStub::answering(Err(ExtensionError::new(
+        "annotations-stub.boom",
+        "the annotations could not be read",
+        ErrorClass::InvalidInput,
+    ))));
+    assert_eq!(error.code, "annotations-stub.boom", "{error:?}");
+    assert_eq!(error.class, ErrorClass::InvalidInput, "{error:?}");
+    assert_eq!(error.message, "the annotations could not be read");
+}
+
+/// The error `link.backlinks` fails with when `review.annotations` answers
+/// `reply`.
+fn malformed_error(reply: Value) -> ExtensionError {
+    backlinks_error(AnnotationsStub::answering(Ok(reply)))
+}
+
+/// Asserts `error` is the links extension's internal error for a malformed
+/// `review.annotations` answer.
+fn assert_malformed(error: &ExtensionError) {
+    assert_eq!(error.code, "links.annotations", "{error:?}");
+    assert_eq!(error.class, ErrorClass::Internal, "{error:?}");
+    assert!(
+        error.message.starts_with("review.annotations returned "),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn link_backlinks_fails_on_an_annotations_answer_without_parts() {
+    assert_malformed(&malformed_error(json!({})));
+}
+
+#[test]
+fn link_backlinks_fails_on_a_part_whose_document_is_not_a_document() {
+    let mut part = part();
+    part["document"] = json!(format!("src/{LIB}"));
+    assert_malformed(&malformed_error(json!({ "parts": [part] })));
+}
+
+#[test]
+fn link_backlinks_fails_on_a_part_number_that_is_not_a_u32() {
+    for number in [json!(-1), json!(u64::from(u32::MAX) + 1), json!("2")] {
+        let mut part = part();
+        part["part"] = number;
+        assert_malformed(&malformed_error(json!({ "parts": [part] })));
+    }
+}
+
+#[test]
+fn link_backlinks_fails_on_a_part_whose_target_does_not_read() {
+    let mut part = part();
+    part["target"] = json!({ "level": "range" });
+    assert_malformed(&malformed_error(json!({ "parts": [part] })));
 }
