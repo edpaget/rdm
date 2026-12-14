@@ -6,7 +6,7 @@ mod support;
 
 use rdm_core::store::MemoryStore;
 use rdm_ext_worktrees::commands::{ResolveError, resolve_item, resolve_target};
-use rdm_ext_worktrees::{PlanItems, TopLevel};
+use rdm_ext_worktrees::{Error, PlanItems, TopLevel, source};
 use rdm_git::worktree::{ItemRef, WorktreeError};
 use support::{Items, Phase, Task, context, host, host_without_items, unreadable_error};
 
@@ -27,10 +27,32 @@ fn plan_fixture() -> Items {
     }
 }
 
+/// [`plan_fixture`] plus phase 7 of `my-roadmap`, stored under the bare
+/// stem `ship`, the way a new phase is.
+fn bare_fixture() -> Items {
+    let mut items = plan_fixture();
+    items.phases.push(Phase {
+        roadmap: "my-roadmap",
+        number: 7,
+        stem: "ship",
+        status: "not-started",
+        started_head: None,
+    });
+    items
+}
+
 /// Runs `f` over plan items read through a host answering for
 /// [`plan_fixture`].
 fn with_items<T>(f: impl FnOnce(&mut PlanItems<TopLevel<'_, 'static, MemoryStore>>) -> T) -> T {
-    let (mut host, _) = host(plan_fixture());
+    with_fixture(plan_fixture(), f)
+}
+
+/// Runs `f` over plan items read through a host answering for `fixture`.
+fn with_fixture<T>(
+    fixture: Items,
+    f: impl FnOnce(&mut PlanItems<TopLevel<'_, 'static, MemoryStore>>) -> T,
+) -> T {
+    let (mut host, _) = host(fixture);
     let mut store = MemoryStore::new();
     f(&mut PlanItems::new(TopLevel::new(
         &mut host,
@@ -119,6 +141,55 @@ fn resolve_target_passes_through_unparseable_and_tasks() {
         assert_eq!(
             resolve_target(items, "proj", "my-roadmap/99"),
             "my-roadmap/99"
+        );
+    });
+}
+
+#[test]
+fn resolve_target_resolves_a_legacy_stem_to_the_bare_phase() {
+    with_fixture(bare_fixture(), |items| {
+        // Whatever number the legacy spelling carries.
+        for raw in ["my-roadmap/phase-7-ship", "my-roadmap/phase-1-ship"] {
+            assert_eq!(
+                resolve_target(items, "proj", raw),
+                "my-roadmap/ship",
+                "{raw}"
+            );
+        }
+        // A legacy stem naming a legacy file is that file.
+        assert_eq!(
+            resolve_target(items, "proj", "my-roadmap/phase-2-do-thing"),
+            "my-roadmap/phase-2-do-thing"
+        );
+        // A legacy stem naming no phase keeps its canonical spelling, not
+        // the raw input.
+        assert_eq!(
+            resolve_target(items, "proj", " my-roadmap / phase-9-ghost "),
+            "my-roadmap/phase-9-ghost"
+        );
+    });
+}
+
+#[test]
+fn review_source_resolves_a_legacy_stem_and_keeps_one_naming_no_phase() {
+    let phase = |stem: &str| rdm_core::item_ref::ItemRef::Phase {
+        roadmap: "my-roadmap".to_string(),
+        stem: stem.to_string(),
+    };
+    with_fixture(bare_fixture(), |items| {
+        assert_eq!(
+            source::resolve_target(items, "proj", "phase/my-roadmap/phase-7-ship").unwrap(),
+            (phase("ship"), None)
+        );
+        assert_eq!(
+            source::resolve_target(items, "proj", "phase/my-roadmap/phase-9-missing").unwrap(),
+            (phase("phase-9-missing"), None)
+        );
+        // A number naming no phase is the lookup's own failure.
+        let err = source::resolve_target(items, "proj", "phase/my-roadmap/99").unwrap_err();
+        assert!(
+            matches!(&err, Error::Lookup(lookup) if lookup.code == "roadmaps.phase-not-found"),
+            "{err:?}"
         );
     });
 }

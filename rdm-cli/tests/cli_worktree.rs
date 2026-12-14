@@ -382,6 +382,28 @@ fn remove_by_phase_number() {
 }
 
 #[test]
+fn remove_by_legacy_stem_of_a_bare_phase() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+
+    // Phase 1 is stored as `foo.md`: add it by its stem, then remove it by
+    // the legacy `phase-<n>-<slug>` spelling.
+    worktree_cmd(&plan, &project)
+        .args(["add", "my-roadmap/foo", "--project", "demo"])
+        .assert()
+        .success();
+    worktree_cmd(&plan, &project)
+        .args(["remove", "my-roadmap/phase-1-foo", "--project", "demo"])
+        .assert()
+        .success();
+    worktree_cmd(&plan, &project)
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No rdm worktrees"));
+}
+
+#[test]
 fn prune_removes_done_keeps_open() {
     let plan = init_plan_repo();
     let project = init_project_repo();
