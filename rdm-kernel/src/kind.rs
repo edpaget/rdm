@@ -1267,6 +1267,39 @@ impl KindRegistry {
         RelPath::new(&template.render(&pairs)?).ok()
     }
 
+    /// Each of `doc`'s kind's layouts, in declaration order, with the path
+    /// it gives `doc` in project `project`, or `None` when its kind is not
+    /// registered, its ID does not match the kind's ID template, or a path
+    /// is not a valid [`RelPath`].
+    #[must_use]
+    pub fn layout_paths(
+        &self,
+        doc: &DocRef,
+        project: &str,
+    ) -> Option<Vec<(&'static str, RelPath)>> {
+        let kind = self.kind(doc.kind())?;
+        let bindings = kind.bind_id(doc.id())?;
+        let mut pairs: Vec<(&str, &str)> = vec![(SCOPE, project)];
+        pairs.extend(bindings.iter().map(|(var, value)| (*var, value.as_str())));
+        kind.layouts
+            .iter()
+            .map(|(layout, template)| {
+                Some((*layout, RelPath::new(&template.render(&pairs)?).ok()?))
+            })
+            .collect()
+    }
+
+    /// Where `doc` is stored in project `project` now: the first of its
+    /// kind's layout paths ([`KindRegistry::layout_paths`]) that exists, or
+    /// `None` when there is none.
+    #[must_use]
+    pub fn locate(&self, store: &impl Store, doc: &DocRef, project: &str) -> Option<RelPath> {
+        self.layout_paths(doc, project)?
+            .into_iter()
+            .map(|(_, path)| path)
+            .find(|path| store.exists(path))
+    }
+
     /// The path of the document of `kind` in `layout` whose variables
     /// `bindings` binds, or `None` when the kind or layout is unknown, a
     /// variable is unbound, or the result is not a valid [`RelPath`].
@@ -1309,7 +1342,7 @@ impl KindRegistry {
     #[must_use]
     pub fn classify(&self, path: &str) -> Option<Located> {
         let segments: Vec<&str> = path.split('/').collect();
-        self.locate(&segments)
+        self.locate_segments(&segments)
     }
 
     /// A human label for a plan-repo path: `<kind>/<id>` when the path sits
@@ -1349,7 +1382,7 @@ impl KindRegistry {
 
     /// Where a path made of `segments` sits: the most specific layout they
     /// match, segment for segment.
-    fn locate(&self, segments: &[&str]) -> Option<Located> {
+    fn locate_segments(&self, segments: &[&str]) -> Option<Located> {
         let mut best: Option<(usize, &Kind, &'static str, Bindings)> = None;
         for kind in &self.kinds {
             for (layout, template) in &kind.layouts {
@@ -1442,7 +1475,7 @@ impl KindRegistry {
             )?;
             for (path, names) in candidates {
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                let Some(at) = self.locate(&names) else {
+                let Some(at) = self.locate_segments(&names) else {
                     continue;
                 };
                 if at.kind == found_kind.name() && at.layout == *name {
@@ -1667,6 +1700,57 @@ mod tests {
 
     fn ids(found: &[Found]) -> Vec<&str> {
         found.iter().map(|found| found.at.id()).collect()
+    }
+
+    #[test]
+    fn layout_paths_lists_each_layout_in_declaration_order() {
+        let registry = registry_with(&[widget()]);
+        let paths = registry
+            .layout_paths(&DocRef::new("widget", "a"), "p")
+            .unwrap();
+        let paths: Vec<(&str, &str)> = paths
+            .iter()
+            .map(|(layout, path)| (*layout, path.as_str()))
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                ("active", "projects/p/widgets/a.md"),
+                ("archive", "projects/p/archive/widgets/a.md"),
+            ]
+        );
+        assert!(
+            registry
+                .layout_paths(&DocRef::new("gadget", "a"), "p")
+                .is_none()
+        );
+        assert!(
+            registry
+                .layout_paths(&DocRef::new("widget", "a/b"), "p")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn locate_finds_the_first_layout_that_exists() {
+        let registry = registry_with(&[widget()]);
+        let doc = DocRef::new("widget", "a");
+        let mut store = MemoryStore::new();
+        assert_eq!(registry.locate(&store, &doc, "p"), None);
+        put(&mut store, "projects/p/archive/widgets/a.md", "archived");
+        assert_eq!(
+            registry.locate(&store, &doc, "p").unwrap().as_str(),
+            "projects/p/archive/widgets/a.md"
+        );
+        put(&mut store, "projects/p/widgets/a.md", "active");
+        assert_eq!(
+            registry.locate(&store, &doc, "p").unwrap().as_str(),
+            "projects/p/widgets/a.md"
+        );
+        assert_eq!(
+            registry.locate(&store, &DocRef::new("gadget", "a"), "p"),
+            None
+        );
     }
 
     #[test]

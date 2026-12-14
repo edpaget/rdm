@@ -44,6 +44,8 @@ pub mod migrate;
 /// tag and field predicates, and the one scalar field read a predicate
 /// compares.
 pub mod query;
+/// Moving a document between its kind's layouts as one staged change.
+pub mod relocate;
 /// Session identity and the per-session changeset journal.
 pub mod session;
 /// The read-only source-repository port — resolve a revision, read what a

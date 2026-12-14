@@ -11,6 +11,7 @@ use rdm_kernel::kind::{DocRef, KindRegistry, Located};
 use rdm_kernel::query::{self, DocQuery, ListedDoc};
 use std::path::{Path, PathBuf};
 
+use rdm_kernel::relocate::{RelocateError, Relocation};
 use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, WorktreeRepo};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::{self, TagUse};
@@ -865,31 +866,19 @@ impl<'a, S: VersionedStore> CallScope<'a, S> {
     }
 
     /// Where document `doc` of project `project` lives in each of its
-    /// kind's layouts, in declaration order.
+    /// kind's layouts, in declaration order
+    /// ([`rdm_kernel::KindRegistry::layout_paths`]).
     fn layouts(&self, project: &str, doc: &DocRef) -> Result<Vec<(&'static str, RelPath)>> {
-        let invalid = || Error::InvalidDocRef { doc: doc.label() };
-        let kind = self.kinds.kind(doc.kind()).ok_or_else(invalid)?;
-        let bindings = self.kinds.id_bindings(doc).ok_or_else(invalid)?;
-        let mut pairs: Vec<(&str, &str)> = vec![("project", project)];
-        pairs.extend(bindings.iter().map(|(var, value)| (*var, value.as_str())));
-        kind.layouts()
-            .iter()
-            .map(|layout| {
-                self.kinds
-                    .path(kind.name(), layout.name, &pairs)
-                    .map(|path| (layout.name, path))
-                    .ok_or_else(invalid)
-            })
-            .collect()
+        self.kinds
+            .layout_paths(doc, project)
+            .ok_or_else(|| Error::InvalidDocRef { doc: doc.label() })
     }
 
-    /// The path document `doc` is stored at now, if it exists.
+    /// The path document `doc` is stored at now, if it exists
+    /// ([`rdm_kernel::KindRegistry::locate`]).
     fn located(&self, project: &str, doc: &DocRef) -> Result<Option<RelPath>> {
-        Ok(self
-            .layouts(project, doc)?
-            .into_iter()
-            .map(|(_, path)| path)
-            .find(|path| self.store.exists(path)))
+        self.layouts(project, doc)?;
+        Ok(self.kinds.locate(&*self.store, doc, project))
     }
 
     /// Stages a write and records it.
@@ -993,28 +982,25 @@ impl<S: VersionedStore> Host for CallScope<'_, S> {
     }
 
     fn relocate(&mut self, project: &str, doc: &DocRef, to_layout: &str) -> Result<()> {
-        let target = self
-            .layouts(project, doc)?
-            .into_iter()
-            .find(|(layout, _)| *layout == to_layout)
-            .map(|(_, path)| path)
-            .ok_or_else(|| Error::UnknownLayout {
-                kind: doc.kind().to_string(),
-                layout: to_layout.to_string(),
+        let planned = rdm_kernel::relocate::plan(self.kinds, &*self.store, project, doc, to_layout)
+            .map_err(|err| match err {
+                RelocateError::InvalidDocRef { doc } => Error::InvalidDocRef { doc },
+                RelocateError::UnknownLayout { kind, layout } => {
+                    Error::UnknownLayout { kind, layout }
+                }
+                RelocateError::NotFound { doc } => Error::DocumentNotFound { doc },
+                RelocateError::Store(err) => Error::Kernel(err),
             })?;
-        let current = self
-            .located(project, doc)?
-            .ok_or_else(|| Error::DocumentNotFound { doc: doc.label() })?;
-        if current == target {
+        let Some(Relocation { from, to }) = planned else {
             return Ok(());
-        }
-        let text = self.store.read(&current)?;
-        self.admit(&target, Some(&text))
-            .map_err(|blocked| self.blocked(blocked, &target))?;
-        self.stage_write(&target, text)?;
-        self.admit(&current, None)
-            .map_err(|blocked| self.blocked(blocked, &current))?;
-        Ok(self.stage_delete(&current)?)
+        };
+        let text = self.store.read(&from)?;
+        self.admit(&to, Some(&text))
+            .map_err(|blocked| self.blocked(blocked, &to))?;
+        self.stage_write(&to, text)?;
+        self.admit(&from, None)
+            .map_err(|blocked| self.blocked(blocked, &from))?;
+        Ok(self.stage_delete(&from)?)
     }
 
     fn edges(&self, project: &str, query: &EdgeQuery) -> Result<Vec<Edge>> {
