@@ -566,9 +566,10 @@ independently revertible. The operator has committed to the whole sequence
    so `link.rs` is the grammar only. `rdm link check` and the server's body
    renderer still walk bodies, since they report links that do not parse,
    which are not edges. Not edges yet: a change review's
-   `head`/`base`/`applied_commit` (raw SHAs, added on top of the edge read),
-   the review `target` mapping, and run-record fields (task
-   `run-record-references-as-links`). There is no edge cache; traversal and
+   `head`/`base`/`applied_commit` (raw SHAs, which reach backlinks and
+   `link check` through the review kind's commit-references hook, on top
+   of the edge read — see step 7, phase 5), the review `target` mapping,
+   and run-record fields (task `run-record-references-as-links`). There is no edge cache; traversal and
    cycle detection belong to the graph extension.
    *The kernel crate has landed* (phase 7): generic documents and the
    frontmatter reader and writer, the kind registry, the `rdm:` link grammar
@@ -729,6 +730,59 @@ independently revertible. The operator has committed to the whole sequence
    the same message, by everything that reads the policy), and a rewrite
    keeps a table's unknown keys and key order rather than normalising
    them.
+   *Link, history and migrate operations run over the kind registry*
+   (phase 5): `rdm link check`, `link list`, `link resolve`, `rdm
+   backlinks`, `rdm phase history`/`task history` and `rdm migrate links`
+   name no kind. Each kind's own pieces arrive through its registration.
+   As data on `KindSpec`: a part's `name` (the key a reference to a part
+   spells its number under, and the `#<name>-<n>` label suffix: a review's
+   `comment`), the `ref_keys` a reference spells the ID variables under (a
+   task's `slug`, a review's `id`), the `commit` role (the field holding the
+   source commit a code link without `@rev` resolves at: a phase's and a
+   task's `commit`), each reference field's `backlinks` role (`hidden`,
+   `waypoint` — a plan's `implements` — or `onward` — a review's
+   `implements`, followed one hop from a waypoint) and `link_floor` (a
+   roadmap's `phases`/`dependencies`, whose respelling raises
+   `min_rdm_version`); two rules are derived from declarations that already
+   existed, `KindRegistry::container_of` (a phase is walked under its
+   roadmap) and `KindRegistry::ordered` (a kind with a numeric alias is
+   walked in alias order). As code, three hooks registered beside the
+   builtin kinds in `rdm_core::kind_links`: a kind's structural commit
+   references (a change review's `head`/`base`/`applied_commit`), its parts'
+   code anchors (a review comment's coarsest true target), and its
+   not-found error (a kind without one raises `DocumentNotFound`). They
+   are hooks rather than `KindSpec` fields because their signatures name
+   core types (`CommentTarget`, core's `Error`) the kernel cannot, and like
+   a view check they would not cross the wire; when extensions can
+   contribute kinds (task `extension-contributed-kinds`) they become that
+   mechanism's concern. The two pure-kernel pieces moved into the kernel:
+   `rdm_kernel::history` walks a document's revisions across its kind's
+   layouts (merged as an archived phase's always were: a removal from the
+   primary layout by a commit another layout records is dropped, and the
+   entries are sorted by commit time whenever a non-primary layout has
+   any), with the typed parse left to the caller; `rdm_kernel::migrate`
+   respells a document's declared reference fields in place, which let
+   `reference_scalars`, `ReferenceScalar`, `ReferenceStyle` and `Sharing`
+   become crate-private, and `Doc::from_view` let `UnknownKeys::entries`
+   follow. Link checking, backlinks and resolution stay in
+   `rdm_core::ops::links`, generic over a `&KindRegistry`, because they
+   need the project's source config, core's error enum, the source
+   selection and the comment-target vocabulary; and the operations stay in
+   the built-in `links` extension rather than rdm-host's `kernel`
+   extension (decision D7), since rdm-host may reach only the kernel crate
+   and the move would rename their error codes from `links.*` to
+   `kernel.*`. The extension's `on`/`reference` input, and the CLI's, are
+   still parsed as a review target (`parse_review_target_ref`, decision
+   D6), so the accepted forms and every error text are unchanged; that
+   parser moves with reviews. Byte-for-byte goldens pin every command's
+   output (`cli_link_render`, `cli_history_render`, `cli_migrate_render`).
+   Three accepted deviations: run records are now read by `link check` and
+   backlinks like every other kind (a run body's link is a backlink, and a
+   malformed run file fails both commands); a numeric phase reference
+   under a roadmap directory with no `roadmap.md` resolves to the phase
+   rather than "not found"; and a roadmap whose `roadmap:` field disagrees
+   with its directory is labelled, walked and migrated by its directory,
+   its identity everywhere else.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

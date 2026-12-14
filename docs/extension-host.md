@@ -34,9 +34,12 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.2` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.3` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
-  carry; `^0.1` still matches it).
+  carry, `0.1.3` the link declarations of each wire kind — a part's
+  `name`, the `ref_keys` and `commit` roles, a reference field's
+  `backlinks` and `link_floor` — each optional with the old behaviour as
+  its default; `^0.1` still matches it).
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
   each for the documents of some kinds; see [Events](#events).
