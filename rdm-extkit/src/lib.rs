@@ -12,8 +12,11 @@
 //! This crate holds them once.
 //!
 //! It also holds how an extension reaches plan items it does not own —
-//! only through the host's item operations ([`items`]) — and, behind the
-//! `test-support` feature, a stand-in item extension for proving it
+//! only through the host's item operations ([`items`]): every task read of
+//! every extension but the tasks extension goes through
+//! [`items::PlanItems`], and a direct caller (an `rdm` command, an
+//! rdm-server handler) joins its store to a host with [`items::Hosted`].
+//! Behind the `test-support` feature, a stand-in item extension proves it
 //! (`test_support`).
 //!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]

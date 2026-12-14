@@ -506,7 +506,10 @@ behaviour calls its operations through `host.call`, or publishes a thin
 client over it, so the built-in path grows no coupling the executable path
 cannot have. They may share `rdm-extkit`, which is not an extension: it is
 the glue every family needs — input decoding, `FromStr` parsing, output
-serialisation, the one core-error class table, schema fragments, the
+serialisation, the one core-error class table, schema fragments, the one
+helper through which an extension reads plan items over the host
+(`items::PlanItems`, with `Hosted` for a direct caller's store and a
+stand-in item extension behind its `test-support` feature), the
 status-write environment over the workspace ports, the one preparation of a
 status write (`status::prepare_write`, which `rdm phase update`/`rdm task
 update` run too, calling `worktree.status` as a top-level call), and a
@@ -526,7 +529,7 @@ commands; its operations read git only through the host's workspace ports:
 
 | Crate | Feature | Operations |
 |---|---|---|
-| `rdm-ext-tasks` | `ext-tasks` | `task.*`, `task.promote` |
+| `rdm-ext-tasks` | `ext-tasks` | `task.*` (including `task.get`, `task.records`, `task.stamp-review`), `task.promote` |
 | `rdm-ext-projects` | `ext-projects` | `project.*`, `config.*`, `verify.resolve`, `describe.show` |
 | `rdm-ext-models` | `ext-models` | `model.resolve`, `model.show`, `model.agents`, `model.step` |
 | `rdm-ext-search` | `ext-search` | `search.query`, `backlog.report`, `tag.list` |
@@ -594,6 +597,23 @@ failure (the item's own file does not parse, no extension offers the
 operation) is reported as it is. `rdm worktree`, `rdm verify run` and
 `rdm review source` exist only with the `ext-worktrees` feature (which
 needs `git`).
+
+Tasks followed (`extract-roadmaps-and-tasks` phase 1): `rdm task` and
+`rdm promote` call only `rdm_ext_tasks` and exist only with the
+`ext-tasks` feature, and rdm-server's task handlers call the crate
+directly. Every other extension reads tasks only through the host, by
+the helper the worktrees extension introduced, now
+`rdm_extkit::items::PlanItems`: `task.get` for one task (review targets,
+a plan's `implements`, a run's target), `task.records` for every task
+(the needs-review queue, search, the backlog report), `task.list` for the
+tree's leaves, and `task.stamp-review` for `rdm review restamp`'s write.
+An `rdm` command or rdm-server handler (which now registers the tasks
+extension per request) hands those functions its store joined to a host
+(`items::Hosted`): each call is a top-level call over the same store that
+never commits or discards it, so the caller's staged writes stay its
+own. With no extension offering the task operations, search, the backlog
+report and the tree list no tasks, and every other task read fails with
+`host.unknown-operation`.
 
 ## First-party operations
 
@@ -725,10 +745,20 @@ roadmap as `roadmap.show` returns it without `phases`, `total_phases`,
 (input `{project, roadmap, stem}`, `stem` a stem or a number; the phase
 as `phase.show` returns it without `prev_phase`, `next_phase`, `plans`
 and `estimate_snapshot`), and the `tasks` extension's `task.get` (input `{project,
-slug}`; the task without `plans`). Each reads the one document — a phase
+slug}`; the task without `plans`, with its `review_sha` and
+`review_branch` when set). Each reads the one document — a phase
 number is resolved against its roadmap's phases — so a document elsewhere
 that does not parse cannot fail it, and a missing item is the
-extension's `<ns>.<kind>-not-found` (class `not-found`).
+extension's `<ns>.<kind>-not-found` (class `not-found`). Two more `tasks`
+operations have no command, for the extensions that read every task or
+stamp one: `task.records` (read-only; input `{project}`; every task of
+the project as `task.get` returns it, with its body, sorted by slug —
+what the needs-review queue, search and the backlog report read) and
+`task.stamp-review` (mutating; input `{project, slug, sha, branch?}`;
+sets the task `needs-review` stamped with that SHA and branch and
+returns it as `task.get` does — what `rdm review restamp` writes). The
+tree reads its task leaves through `task.list` (`status: all`, or
+`active`).
 
 ### Excluded (33)
 

@@ -908,6 +908,44 @@ independently revertible. The operator has committed to the whole sequence
    commit, and a `reviewed` write then reaches the gate without an
    observation — the case the server and any call with no checkout
    attached already were — so (c) is skipped there.
+   *Tasks have moved* (phase 1 of `extract-roadmaps-and-tasks`): task
+   logic lives in `rdm-ext-tasks`, compiled in by the default `ext-tasks`
+   feature — creation, update with its transition stamping (completed,
+   commit, close reason), promotion and consolidation into a roadmap,
+   merge, list filtering (`TaskFilter`, `TaskStatusFilter`, `is_active`),
+   their refusals (its own error enum, each with the `tasks.<variant>`
+   code and class it had in core), and the task JSON and human output.
+   `rdm task …` and `rdm promote` call that crate and exist only with the
+   feature; the `task.*` operations call the same functions. What stays
+   in `rdm-core` until phase 5 of the same roadmap is the `task` kind's
+   declaration and typed view (`builtin_kinds::TASK` and its not-found
+   hook, `model::{Task, TaskStatus, Priority}`,
+   `TaskStatus::{is_terminal, note}`, `io::{load_task, load_task_at,
+   write_task, list_tasks}`, `Error::TaskNotFound`), the shared
+   `ops::update` vocabulary and `PlanRefJson`, which phase output uses
+   too; the tree no longer reads tasks (`tree::build_tree` takes its task
+   leaves from the caller). Every other extension reaches tasks only
+   through host operations, via one shared helper,
+   `rdm_extkit::items::PlanItems` (moved from `rdm-ext-worktrees`, which
+   now uses it too): review start and comment targets, a plan
+   implementing a task and a run on a task read `task.get`; the
+   needs-review queue, search and the backlog report read `task.records`
+   (every task with its body and review stamp); the tree reads
+   `task.list`; and `rdm review restamp` writes `task.stamp-review`. A
+   review anchor's task body is read kind-generically, through the kind
+   registry's path. A direct caller (an `rdm` command, an rdm-server
+   handler, which now registers the tasks extension) hands those
+   functions its store joined to a host (`rdm_extkit::items::Hosted`),
+   whose calls never commit or discard the caller's staged writes. In a
+   host without the tasks extension, search, the backlog report and the
+   tree list no tasks, and every other task read fails with
+   `host.unknown-operation`. The tasks extension never calls a `task.*`
+   operation through the host. Follow-up
+   (`extensions-reach-plans-and-reviews-through-host-ops`): the gate's
+   plan and review reads, `--implements` inference through `plan.list`,
+   the verdict-derived plan status, and running `rdm review` and `rdm
+   phase update` wholly through a host; `task.promote` still writes the
+   roadmap and phase through core's writers until roadmaps move.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 
