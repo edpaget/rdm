@@ -156,12 +156,25 @@ fn a_deleting_revision_is_removed() {
 }
 
 #[test]
-fn an_unregistered_kind_or_unbound_id_has_no_path() {
+fn an_unregistered_kind_has_no_path() {
     let store = MemoryStore::new();
-    for doc in [DocRef::new("gadget", "a"), DocRef::new("widget", "a/b")] {
-        assert!(matches!(
-            revisions(&registry(), &store, "p", &doc),
-            Err(rdm_kernel::Error::InvalidPath(label)) if label == doc.label()
-        ));
+    let doc = DocRef::new("gadget", "a");
+    assert!(matches!(
+        revisions(&registry(), &store, "p", &doc),
+        Err(rdm_kernel::Error::InvalidPath(label)) if label == doc.label()
+    ));
+}
+
+#[test]
+fn an_id_that_does_not_fit_the_kind_has_no_revisions() {
+    let mut store = MemoryStore::new();
+    commit_write(&mut store, ACTIVE, "---\nn: 1\n---\n");
+    for id in ["a/b", ""] {
+        let doc = DocRef::new("widget", id);
+        assert_eq!(
+            revisions(&registry(), &store, "p", &doc).unwrap(),
+            [],
+            "{id:?}"
+        );
     }
 }

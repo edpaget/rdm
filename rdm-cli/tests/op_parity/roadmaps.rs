@@ -54,6 +54,11 @@ read_rows! {
     phase_history_archived: [
         "phase", "history", "1", "--roadmap", "old-roadmap", "--project", "fbm"
     ] => "phase.history" { "project": "fbm", "roadmap": "old-roadmap", "stem": "1" },
+    // A stem no phase file can have: no revision touched it, so both
+    // return an empty history.
+    phase_history_slash_stem: [
+        "phase", "history", "x/y", "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.history" { "project": "fbm", "roadmap": "second-roadmap", "stem": "x/y" },
     next: ["next", "--roadmap", "sample-roadmap", "--project", "fbm"]
         => "phase.next" { "project": "fbm", "roadmap": "sample-roadmap" },
     next_blocked: ["next", "--roadmap", "second-roadmap", "--project", "fbm"]

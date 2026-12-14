@@ -82,13 +82,14 @@ impl<T> HistoryEntry<T> {
 /// before the rename.
 ///
 /// An empty list means no revision ever touched the document (for example
-/// it exists only as a staged change).
+/// it exists only as a staged change, or its ID does not fit its kind's ID
+/// template).
 ///
 /// # Errors
 ///
 /// Returns [`Error::HistoryUnavailable`] when the backend has no history,
-/// [`Error::InvalidPath`] when `doc` names a kind `kinds` does not register
-/// or an ID that makes no path, or any other store error while reading it.
+/// [`Error::InvalidPath`] when `doc` names a kind `kinds` does not register,
+/// or any other store error while reading it.
 /// A revision that fails to parse is not an error: it is a
 /// [`HistoryEntry::Unparseable`] entry.
 ///

@@ -1,0 +1,5 @@
+$ rdm task history  --project test --format human
+status: 1
+--- stdout
+--- stderr
+error: task not found:  — list task slugs with `rdm task list --status all`

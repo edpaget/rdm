@@ -56,13 +56,16 @@ impl RevisionText {
 /// Every committed revision of `doc` in project `project`, across its kind's
 /// layouts, oldest first — merged as the [module docs](self) describe.
 ///
-/// An empty list means no revision ever touched the document.
+/// An empty list means no revision ever touched the document. An ID that
+/// does not fit its kind's ID template, or that makes no path in one of its
+/// layouts, names no stored document, so its list is empty too: the caller
+/// reports the document not found as it does any other.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidPath`] naming `doc` when its kind is not
-/// registered or its ID makes no path, [`Error::HistoryUnavailable`] when
-/// the store has no history, or any other store error while reading it.
+/// registered, [`Error::HistoryUnavailable`] when the store has no history,
+/// or any other store error while reading it.
 ///
 /// # Examples
 ///
@@ -96,18 +99,26 @@ pub fn revisions(
     project: &str,
     doc: &DocRef,
 ) -> Result<Vec<RevisionText>> {
-    let invalid = || Error::InvalidPath(doc.label());
-    let kind = kinds.kind(doc.kind()).ok_or_else(invalid)?;
-    let bindings = kind.bind_id(doc.id()).ok_or_else(invalid)?;
+    let kind = kinds
+        .kind(doc.kind())
+        .ok_or_else(|| Error::InvalidPath(doc.label()))?;
+    let Some(bindings) = kind.bind_id(doc.id()) else {
+        return Ok(Vec::new());
+    };
     let mut pairs: Vec<(&str, &str)> = vec![("project", project)];
     pairs.extend(bindings.iter().map(|(var, value)| (*var, value.as_str())));
+    let Some(paths) = kind
+        .layouts()
+        .iter()
+        .map(|layout| kinds.path(kind.name(), layout.name, &pairs))
+        .collect::<Option<Vec<RelPath>>>()
+    else {
+        return Ok(Vec::new());
+    };
 
     let mut layouts = Vec::new();
-    for layout in kind.layouts() {
-        let path = kinds
-            .path(kind.name(), layout.name, &pairs)
-            .ok_or_else(invalid)?;
-        layouts.push(revisions_at(store, &path)?);
+    for path in &paths {
+        layouts.push(revisions_at(store, path)?);
     }
     let mut layouts = layouts.into_iter();
     let primary = layouts.next().unwrap_or_default();

@@ -179,6 +179,10 @@ const CASES: &[(&str, &[&str])] = &[
     ("task-widget", &["task", "history", "widget"]),
     ("task-gone", &["task", "history", "gone"]),
     ("task-unknown", &["task", "history", "nope"]),
+    // Slugs no task file can have: each is a task not found, like any
+    // other unknown slug.
+    ("task-slash-slug", &["task", "history", "a/b"]),
+    ("task-empty-slug", &["task", "history", ""]),
     (
         "phase-archived-by-number",
         &["phase", "history", "1", "--roadmap", "moved"],
@@ -194,6 +198,12 @@ const CASES: &[(&str, &[&str])] = &[
     (
         "phase-unknown",
         &["phase", "history", "9", "--roadmap", "moved"],
+    ),
+    // A stem no phase file can have: no revision touched it, so its
+    // history is empty.
+    (
+        "phase-slash-stem",
+        &["phase", "history", "x/y", "--roadmap", "moved"],
     ),
 ];
 

@@ -464,6 +464,26 @@ fn task_history_operation_matches_task_history_json() {
     );
 }
 
+/// A slug no task file can have names no task: `task.history` reports it
+/// not found, as for any other unknown slug.
+#[test]
+fn task_history_operation_of_a_slug_with_a_slash_is_task_not_found() {
+    let dir = seeded();
+    let out = rdm(dir.path())
+        .args([
+            "op",
+            "call",
+            "task.history",
+            "--input",
+            &json!({ "project": "fbm", "slug": "a/b" }).to_string(),
+        ])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert_eq!(stderr, "error: task not found: a/b\n");
+}
+
 #[test]
 fn task_create_operation_matches_task_create_json() {
     let by_command = TempDir::new().unwrap();
