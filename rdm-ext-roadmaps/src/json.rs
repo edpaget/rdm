@@ -2,8 +2,7 @@
 //! show|list` print with `--format json`, and what the roadmap and phase
 //! operations return.
 //!
-//! [`PlanRefJson`](rdm_core::json::PlanRefJson) and the item references
-//! ([`refs`](rdm_core::json::refs)) are shared with the other kinds' JSON and
+//! [`PlanRefJson`] and the item references ([`refs`]) are shared with the other kinds' JSON and
 //! stay in `rdm-core`.
 
 use chrono::NaiveDate;
@@ -83,7 +82,7 @@ pub struct PhaseJson {
     pub commit: Option<String>,
     /// The commit the phase's worktree was at when the phase's own work
     /// began, recorded by an explicit `--start-commit`. Write-once; see
-    /// [`crate::model::Phase::started_head`].
+    /// [`rdm_core::model::Phase::started_head`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_head: Option<String>,
     /// Estimated difficulty of the phase, if assessed.

@@ -513,7 +513,7 @@ pub fn update_phase_with_estimate(
 /// operation use. See [`update_phase_with_gate_override`] for what
 /// `gate_override` is and why the ungated primitive stays unchecked, and
 /// note that [`update_phase_with_estimate`] does **not** delegate to
-/// [`update_phase`] — both call [`apply_phase_update`] independently — so each
+/// [`update_phase`] — both call `apply_phase_update` independently — so each
 /// needs its own sibling.
 ///
 /// # Errors

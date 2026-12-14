@@ -526,8 +526,8 @@ pub fn set_task_close_reason(
 /// machine string `superseded by task/<survivor>` and a
 /// `Superseded by task <survivor>.` note appended to its body.
 ///
-/// The operation validates before mutating (like
-/// [`consolidate_task_into_roadmap`]): sources are de-duplicated preserving
+/// The operation validates before mutating (like the roadmaps extension's
+/// promote, `consolidate_task_into_roadmap`): sources are de-duplicated preserving
 /// first-seen order, and the survivor plus every source must exist before any
 /// write happens, so a rejected call never leaves partial mutation behind.
 ///

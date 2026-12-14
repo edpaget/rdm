@@ -289,7 +289,7 @@ pub fn roadmap_matches(roadmap: &Roadmap, filter: &RoadmapFilter) -> bool {
 ///
 /// An owned convenience wrapper over [`roadmap_matches`] for callers that
 /// hold the `Vec<Document<Roadmap>>` produced by [`list_roadmaps`] or
-/// [`list_archived_roadmaps`].
+/// [`rdm_core::io::list_archived_roadmaps`].
 #[must_use]
 pub fn filter_roadmaps(
     roadmaps: Vec<Document<Roadmap>>,
@@ -861,9 +861,10 @@ pub struct ListWithPhasesError {
 /// # Errors
 ///
 /// A [`ListWithPhasesError`] carrying the error of
-/// [`list_roadmaps`]/[`list_archived_roadmaps`] (no `roadmap`), or of
-/// [`rdm_core::io::list_phases`]/[`list_archived_phases`] for the named
-/// roadmap.
+/// [`list_roadmaps`]/[`rdm_core::io::list_archived_roadmaps`] (no
+/// `roadmap`), or of
+/// [`rdm_core::io::list_phases`]/[`rdm_core::io::list_archived_phases`] for
+/// the named roadmap.
 pub fn roadmaps_with_phases(
     store: &impl Store,
     project: &str,
