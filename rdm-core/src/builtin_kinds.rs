@@ -4,9 +4,16 @@
 //! Each kind of plan document — roadmap, phase, task, plan, review and run —
 //! is declared here as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
 //! layout, and for roadmaps and their phases an `archive` layout too), its
-//! ID, the phase-number alias, its presentation roles and its reference
-//! fields. [`builtin`](crate::builtin_kinds::builtin) is the registry holding
-//! all six.
+//! ID, its aliases, its presentation roles and its reference fields.
+//! [`builtin`](crate::builtin_kinds::builtin) is the registry holding all
+//! six.
+//!
+//! The phase kind declares two aliases on its `stem`: a phase number, which
+//! stands for the phase whose `phase:` field holds it, and a legacy
+//! `phase-<n>-<slug>` spelling, which stands for the phase stored under it,
+//! else for the bare `<slug>` phase ([`legacy_phase_remainder`]), else for
+//! itself. The legacy alias runs one way: `<slug>` never finds a
+//! `phase-<n>-<slug>` file.
 //!
 //! A project is not a kind: it is the scope every layout binds as
 //! `{project}`, and `project.md` and `rdm.toml` stay where
@@ -152,10 +159,16 @@ static PHASE_KIND: KindSpec = KindSpec {
             template: "projects/{project}/archive/roadmaps/{roadmap}/{stem}.md",
         },
     ],
-    aliases: &[Alias {
-        var: "stem",
-        form: AliasForm::U32 { field: "phase" },
-    }],
+    aliases: &[
+        Alias {
+            var: "stem",
+            form: AliasForm::U32 { field: "phase" },
+        },
+        Alias {
+            var: "stem",
+            form: AliasForm::NumberedPrefix { prefix: "phase-" },
+        },
+    ],
     roles: Roles {
         title: Some("title"),
         status: Some("status"),
@@ -410,6 +423,28 @@ pub fn builtin() -> &'static KindRegistry {
     &BUILTIN
 }
 
+/// The `<slug>` a legacy `phase-<n>-<slug>` phase stem stands for, or `None`
+/// when `stem` is not spelled that way: the remainder of the phase kind's
+/// numbered-prefix alias ([`AliasForm::remainder`]), so nothing outside
+/// the kind declaration spells the prefix.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::builtin_kinds::legacy_phase_remainder;
+///
+/// assert_eq!(legacy_phase_remainder("phase-3-ship"), Some("ship"));
+/// assert_eq!(legacy_phase_remainder("ship"), None);
+/// assert_eq!(legacy_phase_remainder("3"), None);
+/// ```
+#[must_use]
+pub fn legacy_phase_remainder(stem: &str) -> Option<&str> {
+    PHASE_KIND
+        .aliases
+        .iter()
+        .find_map(|alias| alias.form.remainder(stem))
+}
+
 /// Task documents written straight through the task kind's typed view, for
 /// tests whose subject is not a task operation.
 #[cfg(test)]
@@ -582,6 +617,24 @@ pub(crate) mod roadmap_seed_support {
         store: &mut impl Store,
         req: SeedPhase<'_>,
     ) -> Result<Document<Phase>> {
+        seed_phase_as(store, req, |number, slug| format!("phase-{number}-{slug}"))
+    }
+
+    /// As [`seed_phase`], but the phase's stem is its bare slug.
+    pub(crate) fn seed_bare_phase(
+        store: &mut impl Store,
+        req: SeedPhase<'_>,
+    ) -> Result<Document<Phase>> {
+        seed_phase_as(store, req, |_, slug| slug.to_string())
+    }
+
+    /// Writes `req` as a phase under the stem `stem` makes of its number
+    /// and slug.
+    fn seed_phase_as(
+        store: &mut impl Store,
+        req: SeedPhase<'_>,
+        stem: impl FnOnce(u32, &str) -> String,
+    ) -> Result<Document<Phase>> {
         let mut roadmap = crate::io::load_roadmap(store, req.project, req.roadmap)?;
         let number = match req.number {
             Some(number) => number,
@@ -589,7 +642,7 @@ pub(crate) mod roadmap_seed_support {
                 .last()
                 .map_or(1, |(_, doc)| doc.frontmatter.phase + 1),
         };
-        let stem = format!("phase-{number}-{}", req.slug);
+        let stem = stem(number, req.slug);
         let doc = Document {
             frontmatter: Phase {
                 phase: number,
@@ -1199,7 +1252,7 @@ mod tests {
     }
 
     #[test]
-    fn the_phase_alias_is_a_u32_on_the_stem() {
+    fn the_phase_aliases_are_a_number_and_a_legacy_stem() {
         let phase = builtin().kind(PHASE).unwrap();
         for value in ["1", "+2", "0"] {
             assert_eq!(
@@ -1208,7 +1261,14 @@ mod tests {
                 "{value}"
             );
         }
-        for value in ["4294967296", "phase-1-a", "-1", ""] {
+        for value in ["phase-1-a", "phase-10-a-b"] {
+            assert_eq!(
+                phase.alias_for("stem", value).map(|a| a.form),
+                Some(AliasForm::NumberedPrefix { prefix: "phase-" }),
+                "{value}"
+            );
+        }
+        for value in ["4294967296", "-1", "", "a", "phase-1-", "phase-x-a"] {
             assert!(phase.alias_for("stem", value).is_none(), "{value}");
         }
     }

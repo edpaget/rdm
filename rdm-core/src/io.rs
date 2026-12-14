@@ -7,6 +7,7 @@
 use crate::config::Config;
 use crate::document::Document;
 use crate::error::{Error, Result};
+use crate::kind::AliasForm;
 use crate::model::{Phase, Plan, Project, Review, Roadmap, Task};
 use crate::store::{RelPath, Store, VersionedStore};
 
@@ -118,14 +119,31 @@ pub fn load_roadmap(store: &impl Store, project: &str, roadmap: &str) -> Result<
     parse_stored(&path, &content)
 }
 
+/// Whether phase `phase_stem` of active roadmap `roadmap` exists: its file
+/// is there and the phase kind holds that path
+/// ([`KindRegistry::holds`](crate::kind::KindRegistry::holds)). The stem
+/// `roadmap` therefore never names a phase: its path is the roadmap's own
+/// `roadmap.md`, which the roadmap kind holds.
+#[must_use]
+pub fn phase_exists(store: &impl Store, project: &str, roadmap: &str, phase_stem: &str) -> bool {
+    let path = crate::paths::phase_path(project, roadmap, phase_stem);
+    phase_stored_at(store, crate::builtin_kinds::ACTIVE, &path)
+}
+
+/// Whether `path` exists and is where a phase is stored in `layout`.
+fn phase_stored_at(store: &impl Store, layout: &str, path: &RelPath) -> bool {
+    store.exists(path)
+        && crate::builtin_kinds::builtin().holds(crate::builtin_kinds::PHASE, layout, path)
+}
+
 /// Loads and parses a phase document from the store.
 ///
 /// # Errors
 ///
-/// Returns [`Error::PhaseNotFound`] if the phase file does not exist,
-/// [`Error::Io`] on read failure, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// YAML is invalid.
+/// Returns [`Error::PhaseNotFound`] if the phase does not exist
+/// ([`phase_exists`]; `roadmap` is never a phase), [`Error::Io`] on read
+/// failure, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
+/// if the YAML is invalid.
 pub fn load_phase(
     store: &impl Store,
     project: &str,
@@ -133,7 +151,7 @@ pub fn load_phase(
     phase_stem: &str,
 ) -> Result<Document<Phase>> {
     let path = crate::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !phase_stored_at(store, crate::builtin_kinds::ACTIVE, &path) {
         return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
     let content = store.read(&path)?;
@@ -419,13 +437,22 @@ pub fn list_archived_phases(
 }
 
 /// Resolves a phase identifier of an active roadmap to a file stem, through
-/// the phase kind's `stem` alias.
+/// the phase kind's `stem` aliases, in this order:
 ///
-/// If `identifier` is a phase number, looks the phase up by number: every
-/// phase file of the roadmap is read, and the first in file-name order
-/// whose `phase` field holds the number gives the stem. Otherwise,
-/// returns `identifier` as-is, without reading the store, for downstream
-/// validation, so a stem that names no phase is not an error here.
+/// 1. **A phase number** looks the phase up by number: every phase file of
+///    the roadmap is read, and the first in file-name order whose `phase`
+///    field holds the number gives the stem.
+/// 2. **An exact stem**: an identifier naming a phase file stands for it.
+/// 3. **A legacy remainder**: a `phase-<n>-<slug>` identifier naming no
+///    file stands for the bare `<slug>` phase when that one exists,
+///    whatever `<n>` is.
+/// 4. **Pass-through**: anything else is returned as-is for downstream
+///    validation, so a stem that names no phase is not an error here.
+///
+/// Only a number or a `phase-<n>-<slug>` identifier reads the store. The
+/// legacy alias runs one way: `<slug>` never finds a `phase-<n>-<slug>`
+/// file. Neither `roadmap` nor `phase-<n>-roadmap` ever resolves to the
+/// roadmap's own `roadmap.md`, which is never a phase ([`phase_exists`]).
 ///
 /// # Errors
 ///
@@ -444,11 +471,14 @@ pub fn resolve_phase_stem(
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    if !is_phase_alias(identifier) {
-        return Ok(identifier.to_string());
-    }
-    if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
-        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    match phase_alias_form(identifier) {
+        None => return Ok(identifier.to_string()),
+        Some(AliasForm::U32 { .. }) => {
+            if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
+                return Err(Error::RoadmapNotFound(roadmap.to_string()));
+            }
+        }
+        Some(AliasForm::NumberedPrefix { .. }) => {}
     }
     resolve_alias_in(
         store,
@@ -463,8 +493,9 @@ pub fn resolve_phase_stem(
 /// through the phase kind's `stem` alias over the archive layout — the
 /// same alias [`resolve_phase_stem`] reads over the active one.
 ///
-/// A phase number names the archived phase holding it; anything else passes
-/// through as a stem.
+/// The resolution order is [`resolve_phase_stem`]'s: a number by `phase:`,
+/// an exact stem, a legacy `phase-<n>-<slug>` remainder, then
+/// pass-through; `roadmap` is never a phase.
 ///
 /// # Errors
 ///
@@ -480,7 +511,7 @@ pub fn resolve_archived_phase_stem(
     if !store.exists(&crate::paths::archived_roadmap_path(project, roadmap)) {
         return Err(Error::RoadmapNotFound(roadmap.to_string()));
     }
-    if !is_phase_alias(identifier) {
+    if phase_alias_form(identifier).is_none() {
         return Ok(identifier.to_string());
     }
     resolve_alias_in(
@@ -492,13 +523,14 @@ pub fn resolve_archived_phase_stem(
     )
 }
 
-/// Whether `identifier` is a form of the phase kind's `stem` alias (a
-/// phase number) rather than a stem.
-fn is_phase_alias(identifier: &str) -> bool {
+/// The form of the phase kind's `stem` alias `identifier` is spelled in — a
+/// phase number or a legacy `phase-<n>-<slug>` stem — or `None` for an
+/// identifier that stands for itself.
+fn phase_alias_form(identifier: &str) -> Option<AliasForm> {
     crate::builtin_kinds::builtin()
         .kind(crate::builtin_kinds::PHASE)
         .and_then(|kind| kind.alias_for("stem", identifier))
-        .is_some()
+        .map(|alias| alias.form)
 }
 
 /// The stem the phase kind's `stem` alias resolves `identifier` to among
@@ -619,9 +651,9 @@ pub fn load_archived_roadmap(
 /// # Errors
 ///
 /// Returns [`Error::PhaseNotFound`] if the archived phase file does not
-/// exist, [`Error::Io`] on read failure, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// YAML is invalid.
+/// exist or is not a phase's (`roadmap` is never a phase), [`Error::Io`]
+/// on read failure, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
+/// if the YAML is invalid.
 pub fn load_archived_phase(
     store: &impl Store,
     project: &str,
@@ -629,7 +661,7 @@ pub fn load_archived_phase(
     phase_stem: &str,
 ) -> Result<Document<Phase>> {
     let path = crate::paths::archived_phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !phase_stored_at(store, crate::builtin_kinds::ARCHIVE, &path) {
         return Err(Error::PhaseNotFound(phase_stem.to_string()));
     }
     let content = store.read(&path)?;
@@ -1521,6 +1553,126 @@ mod tests {
             resolve_phase_stem(&store, "test", "alpha", "2"),
             Err(Error::PhaseNotFound(_))
         ));
+    }
+
+    /// The stem `identifier` resolves to in `layout`'s roadmap `slug`.
+    fn resolved_in(store: &MemoryStore, layout: &str, slug: &str, identifier: &str) -> String {
+        if layout == crate::builtin_kinds::ACTIVE {
+            resolve_phase_stem(store, "test", slug, identifier).unwrap()
+        } else {
+            resolve_archived_phase_stem(store, "test", slug, identifier).unwrap()
+        }
+    }
+
+    /// Loads phase `stem` of `layout`'s roadmap `slug`.
+    fn loaded_in(
+        store: &MemoryStore,
+        layout: &str,
+        slug: &str,
+        stem: &str,
+    ) -> Result<Document<Phase>> {
+        if layout == crate::builtin_kinds::ACTIVE {
+            load_phase(store, "test", slug, stem)
+        } else {
+            load_archived_phase(store, "test", slug, stem)
+        }
+    }
+
+    #[test]
+    fn a_legacy_identifier_names_a_bare_phase_and_never_the_reverse() {
+        use crate::builtin_kinds::{ACTIVE, ARCHIVE};
+        for layout in [ACTIVE, ARCHIVE] {
+            // Only the bare file: every spelling names it.
+            let mut store = setup_store();
+            seed_layout(&mut store, layout, "bare", &[(3, "foo")]);
+            for identifier in ["foo", "phase-1-foo", "phase-9-foo", "3"] {
+                let stem = resolved_in(&store, layout, "bare", identifier);
+                assert_eq!(stem, "foo", "{layout} {identifier}");
+                assert_eq!(
+                    loaded_in(&store, layout, "bare", &stem)
+                        .unwrap()
+                        .frontmatter
+                        .phase,
+                    3
+                );
+            }
+
+            // Only the legacy file: the bare slug does not find it.
+            let mut store = setup_store();
+            seed_layout(&mut store, layout, "legacy", &[(1, "phase-1-foo")]);
+            for identifier in ["phase-1-foo", "1"] {
+                assert_eq!(
+                    resolved_in(&store, layout, "legacy", identifier),
+                    "phase-1-foo",
+                    "{layout} {identifier}"
+                );
+            }
+            assert_eq!(resolved_in(&store, layout, "legacy", "foo"), "foo");
+            assert!(matches!(
+                loaded_in(&store, layout, "legacy", "foo"),
+                Err(Error::PhaseNotFound(stem)) if stem == "foo"
+            ));
+
+            // Both files: each spelling names its own.
+            let mut store = setup_store();
+            seed_layout(
+                &mut store,
+                layout,
+                "both",
+                &[(1, "phase-1-foo"), (2, "foo")],
+            );
+            assert_eq!(
+                resolved_in(&store, layout, "both", "phase-1-foo"),
+                "phase-1-foo"
+            );
+            assert_eq!(resolved_in(&store, layout, "both", "foo"), "foo");
+
+            // A mixed roadmap.
+            let mut store = setup_store();
+            seed_layout(&mut store, layout, "mixed", &[(1, "phase-1-a"), (2, "b")]);
+            assert_eq!(resolved_in(&store, layout, "mixed", "phase-4-b"), "b");
+            assert_eq!(resolved_in(&store, layout, "mixed", "2"), "b");
+            assert_eq!(resolved_in(&store, layout, "mixed", "1"), "phase-1-a");
+            assert_eq!(
+                resolved_in(&store, layout, "mixed", "phase-1-a"),
+                "phase-1-a"
+            );
+        }
+    }
+
+    #[test]
+    fn roadmap_is_never_a_phase() {
+        use crate::builtin_kinds::{ACTIVE, ARCHIVE};
+        for layout in [ACTIVE, ARCHIVE] {
+            let mut store = setup_store();
+            seed_layout(&mut store, layout, "alpha", &[(1, "phase-1-a")]);
+            for identifier in ["roadmap", "phase-1-roadmap"] {
+                let stem = resolved_in(&store, layout, "alpha", identifier);
+                assert!(
+                    matches!(
+                        loaded_in(&store, layout, "alpha", &stem),
+                        Err(Error::PhaseNotFound(_))
+                    ),
+                    "{layout} {identifier}"
+                );
+            }
+        }
+        let mut store = setup_store();
+        seed_layout(&mut store, ACTIVE, "alpha", &[(1, "phase-1-a")]);
+        assert!(!phase_exists(&store, "test", "alpha", "roadmap"));
+        assert!(phase_exists(&store, "test", "alpha", "phase-1-a"));
+        assert!(!phase_exists(&store, "test", "alpha", "phase-2-b"));
+        // The roadmap's own file is still there.
+        assert!(store.exists(&crate::paths::roadmap_path("test", "alpha")));
+    }
+
+    #[test]
+    fn a_legacy_identifier_on_a_missing_roadmap_passes_through() {
+        let store = setup_store();
+        assert_eq!(
+            resolve_phase_stem(&store, "test", "nope", "phase-1-a").unwrap(),
+            "phase-1-a"
+        );
     }
 
     // -- load_*_at history-aware loaders --

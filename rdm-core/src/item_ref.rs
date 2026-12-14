@@ -171,8 +171,10 @@ impl fmt::Display for ItemRef {
 }
 
 /// Folds an [`ItemRef`] to the form references compare in, resolving a
-/// numeric phase identifier (`phase/auth/2`) to the roadmap's canonical stem
-/// through the phase kind's alias ([`crate::io::resolve_phase_stem`]).
+/// numeric phase identifier (`phase/auth/2`), or a legacy
+/// `phase-<n>-<slug>` one naming a bare `<slug>` phase, to the roadmap's
+/// canonical stem through the phase kind's aliases
+/// ([`crate::io::resolve_phase_stem`]).
 ///
 /// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
 /// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
@@ -333,5 +335,50 @@ mod tests {
                 item
             );
         }
+    }
+
+    #[test]
+    fn a_legacy_phase_reference_folds_to_the_bare_stem() {
+        use crate::builtin_kinds::roadmap_seed_support::{
+            SeedPhase, SeedRoadmap, seed_bare_phase, seed_roadmap,
+        };
+        use crate::model::{ReviewTarget, parse_review_target_ref};
+        let mut store = crate::store::MemoryStore::new();
+        crate::ops::init::init(&mut store).unwrap();
+        crate::ops::project::create_project(&mut store, "p", "P").unwrap();
+        seed_roadmap(
+            &mut store,
+            SeedRoadmap {
+                project: "p",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        seed_bare_phase(
+            &mut store,
+            SeedPhase {
+                project: "p",
+                roadmap: "r",
+                slug: "foo",
+                title: "Foo",
+                number: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let phase = |stem: &str| ItemRef::Phase {
+            roadmap: "r".to_string(),
+            stem: stem.to_string(),
+        };
+        assert_eq!(
+            canonical_item_ref(&store, "p", &phase("phase-1-foo")).unwrap(),
+            phase("foo")
+        );
+        assert_eq!(
+            parse_review_target_ref(&store, "p", "phase/r/phase-1-foo").unwrap(),
+            ReviewTarget::Item(phase("foo"))
+        );
     }
 }

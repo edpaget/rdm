@@ -50,10 +50,10 @@ pub fn source_default_branch(
 /// Parses a comment document reference (`phase/<stem-or-number>`) into a
 /// [`CommentDoc`] scoped to `roadmap`.
 ///
-/// The phase may be named by stem or number; a number is resolved to its
-/// stem through the host's `phase.get`
-/// ([`PlanItems::phase_stem`]), whoever serves phases, and a stem passes
-/// through unread. Scope validity (the phase belonging to the reviewed
+/// The phase may be named by stem or number; a number, or a legacy
+/// `phase-<n>-<slug>` stem, is resolved to its stem through the host's
+/// `phase.get` ([`PlanItems::phase_stem`]), whoever serves phases, and any
+/// other stem passes through unread, as does a legacy one naming no phase. Scope validity (the phase belonging to the reviewed
 /// roadmap) is enforced by [`add_comment`]/[`update_comment`], not here.
 ///
 /// # Errors
@@ -79,6 +79,14 @@ pub fn parse_comment_doc_ref<S: Store + Calls>(
         let mut items = PlanItems::new(&mut *store);
         match items.phase_stem(project, roadmap, phase) {
             Ok(stem) => stem,
+            // A legacy `phase-<n>-<slug>` stem naming no phase passes
+            // through as written, as any other stem does.
+            Err(err)
+                if rdm_extkit::items::is_absent(&err)
+                    && !rdm_extkit::items::is_phase_number(phase) =>
+            {
+                phase.to_string()
+            }
             Err(err) if rdm_extkit::items::is_absent(&err) => {
                 return Err(if items.roadmap_exists(project, roadmap)? {
                     CoreError::PhaseNotFound(phase.to_string())
@@ -128,7 +136,7 @@ fn phase_stem_exists<S: Store + Calls>(
     roadmap: &str,
     stem: &str,
 ) -> Result<bool> {
-    Ok(!rdm_extkit::items::is_stem_alias(stem)
+    Ok(!rdm_extkit::items::is_phase_number(stem)
         && PlanItems::new(&mut *store).phase_exists(project, roadmap, stem)?)
 }
 

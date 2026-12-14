@@ -76,24 +76,27 @@ pub fn resolve_item<C: Calls>(
 
 /// Best-effort canonicalization of a `remove` target.
 ///
-/// An item reference with a numeric phase identifier is resolved to its stem
-/// through the plan items; anything that does not parse or resolve as an
-/// item (a filesystem path, or an item whose phase no longer exists) is
-/// returned verbatim so it can still match by path or stored canonical
-/// string.
+/// An item reference with a phase identifier in an alias form (a number, or
+/// a legacy `phase-<n>-<slug>` stem) is resolved to its stem through the
+/// plan items; anything that does not parse or resolve as an item (a
+/// filesystem path, or an item whose phase no longer exists) is returned
+/// verbatim — a legacy stem in its canonical spelling — so it can still
+/// match by path or stored canonical string.
 pub fn resolve_target<C: Calls>(items: &mut PlanItems<C>, project: &str, raw: &str) -> String {
     let Ok(item) = ItemRef::parse(raw) else {
         return raw.to_string();
     };
-    // Only a numeric phase stem needs plan-repo resolution; everything else is
-    // already canonical.
+    // Only an aliased phase stem needs plan-repo resolution; everything else
+    // is already canonical.
     if let ItemRef::Phase { roadmap, stem } = &item
-        && stem.parse::<u32>().is_ok()
+        && crate::items::is_stem_alias(stem)
     {
         if let Ok(resolved) = items.phase_stem(project, roadmap, stem) {
             return format!("{roadmap}/{resolved}");
         }
-        return raw.to_string();
+        if crate::items::is_phase_number(stem) {
+            return raw.to_string();
+        }
     }
     item.canonical()
 }

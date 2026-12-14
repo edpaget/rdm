@@ -23,7 +23,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 use rdm_core::store::{RelPath, Store};
-use rdm_extkit::items::{Calls, PlanItems, is_absent, is_stem_alias};
+use rdm_extkit::items::{Calls, PlanItems, is_absent, is_phase_number};
 
 use crate::error::{Error, Result};
 
@@ -378,7 +378,7 @@ pub fn start_unit<S: Store + Calls>(
                 // A phase number names nothing in a roadmap that is gone.
                 Err(err)
                     if is_absent(&err)
-                        && is_stem_alias(unit)
+                        && is_phase_number(unit)
                         && !items.roadmap_exists(project, roadmap)? =>
                 {
                     return Err(CoreError::RoadmapNotFound(roadmap.clone()).into());

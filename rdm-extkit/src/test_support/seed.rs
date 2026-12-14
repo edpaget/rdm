@@ -73,14 +73,42 @@ pub struct SeedPhase<'a> {
     pub model: Option<ModelTier>,
 }
 
-/// Writes `req` as a phase, and appends its stem to its roadmap's phase
-/// list.
+/// Writes `req` as a phase under its legacy stem `phase-<number>-<slug>`,
+/// the way an existing plan repo holds it, and appends the stem to its
+/// roadmap's phase list.
 ///
 /// # Errors
 ///
 /// [`rdm_core::error::Error::RoadmapNotFound`] if the roadmap does not exist, or the
 /// write's error.
 pub fn seed_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<Document<Phase>> {
+    seed_phase_as(store, req, legacy_stem)
+}
+
+/// The legacy stem `phase-<number>-<slug>` an existing plan repo stores a
+/// phase under, and [`seed_phase`] writes.
+#[must_use]
+pub fn legacy_stem(number: u32, slug: &str) -> String {
+    format!("phase-{number}-{slug}")
+}
+
+/// As [`seed_phase`], but under the bare stem `<slug>`, the way a newly
+/// created phase is stored.
+///
+/// # Errors
+///
+/// As [`seed_phase`].
+pub fn seed_bare_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<Document<Phase>> {
+    seed_phase_as(store, req, |_, slug| slug.to_string())
+}
+
+/// Writes `req` as a phase under the stem `stem` makes of its number and
+/// slug.
+fn seed_phase_as(
+    store: &mut impl Store,
+    req: SeedPhase<'_>,
+    stem: impl FnOnce(u32, &str) -> String,
+) -> Result<Document<Phase>> {
     let mut roadmap = rdm_core::io::load_roadmap(store, req.project, req.roadmap)?;
     let number = match req.number {
         Some(number) => number,
@@ -88,7 +116,7 @@ pub fn seed_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<Document
             .last()
             .map_or(1, |(_, doc)| doc.frontmatter.phase + 1),
     };
-    let stem = format!("phase-{number}-{}", req.slug);
+    let stem = stem(number, req.slug);
     let doc = Document {
         frontmatter: Phase {
             phase: number,

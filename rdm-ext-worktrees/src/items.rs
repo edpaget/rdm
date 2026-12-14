@@ -14,7 +14,9 @@
 use rdm_core::item_ref::ItemRef;
 use rdm_host::ExtensionError;
 
-pub use rdm_extkit::items::{Calls, PlanItems, TopLevel, is_absent, is_stem_alias};
+pub use rdm_extkit::items::{
+    Calls, PlanItems, TopLevel, is_absent, is_phase_number, is_stem_alias,
+};
 
 /// Why [`resolve`] refused an item reference.
 ///
@@ -121,7 +123,7 @@ pub fn resolve<C: Calls>(
         },
         (item, Ok(_)) => Ok(item),
         (_, Err(err)) if !is_absent(&err) => Err(WorktreeItemError::Lookup(err)),
-        (ItemRef::Phase { roadmap, stem }, Err(_)) => Err(if is_stem_alias(&stem) {
+        (ItemRef::Phase { roadmap, stem }, Err(_)) => Err(if is_phase_number(&stem) {
             WorktreeItemError::UnknownPhase { roadmap, stem }
         } else {
             WorktreeItemError::PhaseNotFound { roadmap, stem }

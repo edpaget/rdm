@@ -247,14 +247,31 @@ impl<S: VersionedStore> VersionedStore for Joined<'_, S> {
     }
 }
 
-/// Whether `identifier` is in the form of the `phase` kind's `stem` alias
-/// (a phase number), so it names a phase only once resolved to a stem.
+/// Whether `identifier` is in the form of any of the `phase` kind's `stem`
+/// aliases — a phase number, or a legacy `phase-<n>-<slug>` stem — so it
+/// must be resolved through `phase.get` before it names a file.
 #[must_use]
 pub fn is_stem_alias(identifier: &str) -> bool {
+    phase_stem_alias(identifier).is_some()
+}
+
+/// Whether `identifier` is a phase number: the `phase` kind's numeric
+/// `stem` alias, standing for the phase whose `phase:` field holds it. A
+/// number is never a stem.
+#[must_use]
+pub fn is_phase_number(identifier: &str) -> bool {
+    matches!(
+        phase_stem_alias(identifier),
+        Some(rdm_core::kind::AliasForm::U32 { .. })
+    )
+}
+
+/// The form of the `phase` kind's `stem` alias `identifier` is spelled in.
+fn phase_stem_alias(identifier: &str) -> Option<rdm_core::kind::AliasForm> {
     rdm_core::builtin_kinds::builtin()
         .kind(rdm_core::builtin_kinds::PHASE)
         .and_then(|kind| kind.alias_for("stem", identifier))
-        .is_some()
+        .map(|alias| alias.form)
 }
 
 /// Whether `err` is the serving extension's report that the item it was
@@ -750,9 +767,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_phase_number_is_the_stem_alias_and_a_stem_is_not() {
+    fn a_number_and_a_legacy_stem_are_stem_aliases_and_only_a_number_is_a_phase_number() {
+        assert!(is_phase_number("2"));
+        assert!(!is_phase_number("phase-2-x"));
+        assert!(!is_phase_number("ship"));
         assert!(is_stem_alias("2"));
-        assert!(!is_stem_alias("phase-2-ship"));
+        assert!(is_stem_alias("phase-2-x"));
+        assert!(!is_stem_alias("ship"));
     }
 
     #[test]

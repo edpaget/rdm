@@ -220,9 +220,18 @@ pub fn resolve_target<C: Calls>(
     let item = match target {
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
             let stem = if crate::items::is_stem_alias(&stem) {
-                items
-                    .phase_stem(project, &roadmap, &stem)
-                    .map_err(Error::Lookup)?
+                match items.phase_stem(project, &roadmap, &stem) {
+                    Ok(resolved) => resolved,
+                    // A legacy `phase-<n>-<slug>` stem naming no phase
+                    // passes through as written, as any other stem does.
+                    Err(err)
+                        if crate::items::is_absent(&err)
+                            && !crate::items::is_phase_number(&stem) =>
+                    {
+                        stem
+                    }
+                    Err(err) => return Err(Error::Lookup(err)),
+                }
             } else {
                 stem
             };

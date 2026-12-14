@@ -156,8 +156,7 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
     };
 
     let stem = phase_stem(number, slug);
-    let path = rdm_core::paths::phase_path(project, roadmap, &stem);
-    if store.exists(&path) {
+    if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
     }
 
@@ -343,8 +342,7 @@ fn update_phase_inner(
     title: TitleUpdate,
     gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
 
@@ -577,8 +575,7 @@ fn update_phase_with_estimate_inner(
     title: TitleUpdate,
     gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
 
@@ -638,8 +635,7 @@ pub fn apply_unset_phase_estimate(
     difficulty: rdm_core::model::Difficulty,
     body: BodyUpdate,
 ) -> Result<Document<Phase>> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
     let mut doc = rdm_core::io::load_phase(store, project, roadmap, phase_stem)?;
@@ -693,8 +689,7 @@ pub fn set_phase_estimate(
     difficulty: DifficultyUpdate,
     model: ModelTierUpdate,
 ) -> Result<Document<Phase>> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
 
@@ -767,8 +762,7 @@ pub fn set_phase_blocked_reason(
     phase_stem: &str,
     reason: ReasonUpdate,
 ) -> Result<Document<Phase>> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
 
@@ -800,11 +794,10 @@ pub fn remove_phase(
     roadmap: &str,
     phase_stem: &str,
 ) -> Result<()> {
-    let path = rdm_core::paths::phase_path(project, roadmap, phase_stem);
-    if !store.exists(&path) {
+    if !rdm_core::io::phase_exists(store, project, roadmap, phase_stem) {
         return Err(CoreError::PhaseNotFound(phase_stem.to_string()).into());
     }
-    store.delete(&path)?;
+    store.delete(&rdm_core::paths::phase_path(project, roadmap, phase_stem))?;
 
     // Remove stem from roadmap's phases list
     let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;

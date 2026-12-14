@@ -433,9 +433,12 @@ pub struct CodeAnnotation {
 /// against the store.
 ///
 /// Existence is a direct [`Store::exists`] check of the path
-/// [`item_ref_path`] gives — except that an ID value written in the form of
-/// one of its kind's aliases (a phase's bare number) is first resolved to
-/// the value it stands for ([`KindRegistry::resolve_alias`]), matching
+/// [`item_ref_path`] gives, which must also be a path the target's kind
+/// holds ([`KindRegistry::holds`]) — so `phase/<r>/roadmap`, whose path is
+/// the roadmap's own file, does not exist — except that an ID value written
+/// in the form of one of its kind's aliases (a phase's bare number, or a
+/// legacy `phase-<n>-<slug>` stem) is first resolved to the value it
+/// stands for ([`KindRegistry::resolve_alias`]), matching
 /// `rdm phase show`/`update`'s own lookup convention.
 ///
 /// A target that does not exist — including a *renamed* target: this store
@@ -472,9 +475,15 @@ pub fn resolve_item_link(
         Err(err) => return Err(err),
     };
     let (_, found) = resolve_aliases(kinds, store, project, target)?;
+    // A reference never exists through another kind's file: `phase/r/roadmap`
+    // renders the roadmap's own `roadmap.md`, which the roadmap kind holds.
+    let held = kinds
+        .kind(target.kind())
+        .and_then(|kind| kind.layouts().first())
+        .is_some_and(|layout| kinds.holds(target.kind(), layout.name, &path));
     Ok(Resolved::Item {
         target: target.clone(),
-        exists: found && store.exists(&path),
+        exists: found && held && store.exists(&path),
     })
 }
 
@@ -3166,6 +3175,104 @@ Summary.
                 exists: true
             }
         );
+    }
+
+    /// A store whose roadmap `r` holds one phase `foo` (number 3), stored
+    /// under its bare stem when `bare`, else as `phase-3-foo`.
+    fn store_with_foo(bare: bool) -> MemoryStore {
+        use crate::builtin_kinds::roadmap_seed_support::{
+            SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
+        };
+        let mut store = setup();
+        seed_roadmap(
+            &mut store,
+            SeedRoadmap {
+                project: "demo",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let req = SeedPhase {
+            project: "demo",
+            roadmap: "r",
+            slug: "foo",
+            title: "Foo",
+            number: Some(3),
+            ..Default::default()
+        };
+        if bare {
+            seed_bare_phase(&mut store, req).unwrap();
+        } else {
+            seed_phase(&mut store, req).unwrap();
+        }
+        store
+    }
+
+    /// Whether `phase/r/<stem>` exists, per [`resolve_item_link`].
+    fn phase_link_exists(store: &MemoryStore, stem: &str) -> bool {
+        let target = DocRef::new("phase", format!("r/{stem}"));
+        match resolve_item_link(store, "demo", &target).unwrap() {
+            Resolved::Item { exists, .. } => exists,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolve_item_link_finds_a_bare_phase_by_its_legacy_stem_and_never_the_reverse() {
+        let bare = store_with_foo(true);
+        for stem in ["foo", "phase-1-foo", "phase-3-foo", "3"] {
+            assert!(phase_link_exists(&bare, stem), "{stem}");
+        }
+        let legacy = store_with_foo(false);
+        assert!(phase_link_exists(&legacy, "phase-3-foo"));
+        assert!(!phase_link_exists(&legacy, "foo"));
+    }
+
+    #[test]
+    fn resolve_item_link_never_finds_the_roadmap_file_as_a_phase() {
+        let store = store_with_foo(true);
+        assert!(store.exists(&crate::paths::roadmap_path("demo", "r")));
+        for stem in ["roadmap", "phase-1-roadmap"] {
+            assert!(!phase_link_exists(&store, stem), "{stem}");
+        }
+    }
+
+    #[test]
+    fn backlinks_of_a_bare_phase_include_its_legacy_and_numeric_spellings() {
+        let mut store = store_with_foo(true);
+        for (slug, link) in [
+            ("by-legacy", "rdm:phase/r/phase-2-foo"),
+            ("by-number", "rdm:phase/r/3"),
+            ("by-stem", "rdm:phase/r/foo"),
+        ] {
+            let body = format!("See [the phase]({link}).");
+            seed_task(
+                &mut store,
+                SeedTask {
+                    project: "demo",
+                    slug,
+                    title: slug,
+                    priority: Priority::Medium,
+                    tags: None,
+                    body: Some(&body),
+                },
+            )
+            .unwrap();
+        }
+        let target = ItemRef::Phase {
+            roadmap: "r".to_string(),
+            stem: "foo".to_string(),
+        };
+        let entries = backlinks_to_item(&store, "demo", &target).unwrap();
+        let docs: Vec<&ReferringDoc> = entries.iter().map(|e| &e.document).collect();
+        for slug in ["by-legacy", "by-number", "by-stem"] {
+            assert!(
+                docs.contains(&&builtin_referring("task", slug.to_string(), None)),
+                "{slug}: {docs:?}"
+            );
+        }
     }
 
     // --- item_ref_path: the shared path-lookup `resolve_item_link` and

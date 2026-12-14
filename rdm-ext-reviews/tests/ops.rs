@@ -379,6 +379,88 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
     assert!(matches!(missing_task, Err(Error::ReviewTargetMissing(_))));
 }
 
+/// Starts a draft review on `on`, parsed as `rdm review start --on` parses
+/// it, by `ed` in project `fbm`.
+fn start_review_on(store: &mut MemoryStore, on: &str) -> Result<Document<Review>, Error> {
+    let target = rdm_core::model::parse_review_target_ref(&*store, "fbm", on)?;
+    rdm_ext_reviews::ops::create_review(
+        &mut rdm_extkit::test_support::StoreItems::new(store),
+        CreateReview {
+            project: "fbm",
+            author: "ed",
+            target,
+            body: None,
+            implements: None,
+            change_branch: None,
+            follows: None,
+        },
+    )
+}
+
+#[test]
+fn a_review_on_a_legacy_phase_stem_targets_the_bare_phase() {
+    let mut store = setup_with_roadmap();
+    rdm_extkit::test_support::seed::seed_bare_phase(
+        &mut store,
+        SeedPhase {
+            project: "fbm",
+            roadmap: "two-way",
+            slug: "foo",
+            title: "Foo",
+            number: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let review = start_review_on(&mut store, "phase/two-way/phase-1-foo").unwrap();
+    assert_eq!(
+        review.frontmatter.target,
+        ReviewTarget::Item(ItemRef::Phase {
+            roadmap: "two-way".to_string(),
+            stem: "foo".to_string(),
+        })
+    );
+}
+
+#[test]
+fn a_review_on_an_existing_legacy_phase_file_still_validates() {
+    let mut store = setup_with_roadmap();
+    seed_phase(
+        &mut store,
+        SeedPhase {
+            project: "fbm",
+            roadmap: "two-way",
+            slug: "foo",
+            title: "Foo",
+            number: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let review = start_review_on(&mut store, "phase/two-way/phase-1-foo").unwrap();
+    assert_eq!(
+        review.frontmatter.target,
+        ReviewTarget::Item(ItemRef::Phase {
+            roadmap: "two-way".to_string(),
+            stem: "phase-1-foo".to_string(),
+        })
+    );
+}
+
+#[test]
+fn a_review_on_the_roadmap_file_as_a_phase_is_refused() {
+    let mut store = setup_with_roadmap();
+    for on in ["phase/two-way/roadmap", "phase/two-way/phase-1-roadmap"] {
+        assert!(
+            matches!(
+                start_review_on(&mut store, on),
+                Err(Error::ReviewTargetMissing(_))
+            ),
+            "{on}"
+        );
+    }
+}
+
 #[test]
 fn create_review_project_not_found() {
     let mut store = MemoryStore::new();

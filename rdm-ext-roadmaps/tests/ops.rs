@@ -2763,6 +2763,43 @@ fn remove_phase_not_found() {
     );
 }
 
+#[test]
+fn the_roadmap_file_is_never_a_phase() {
+    let mut store = setup_with_roadmap();
+    let roadmap_md = rdm_core::paths::roadmap_path("fbm", "two-way");
+    let before = store.read(&roadmap_md).unwrap();
+    let not_found = |result: Result<(), Error>| matches!(result, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "roadmap");
+
+    let removed =
+        rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "roadmap");
+    assert!(not_found(removed));
+    let updated = rdm_ext_roadmaps::ops::phase::update_phase(
+        &mut store,
+        "fbm",
+        "two-way",
+        "roadmap",
+        Some(PhaseStatus::Done),
+        rdm_core::ops::TagsUpdate::Keep,
+        rdm_core::ops::BodyUpdate::Keep,
+        None,
+        None,
+        None,
+        None,
+        rdm_core::ops::TitleUpdate::Keep,
+    );
+    assert!(not_found(updated.map(drop)));
+    for identifier in ["roadmap", "phase-1-roadmap"] {
+        let shown = rdm_ext_roadmaps::ops::phase::phase_view(
+            &store, "fbm", "two-way", identifier, None, false,
+        );
+        assert!(
+            matches!(shown, Err(Error::Core(CoreError::PhaseNotFound(_)))),
+            "{identifier}: {shown:?}"
+        );
+    }
+    assert_eq!(store.read(&roadmap_md).unwrap(), before);
+}
+
 fn setup_with_project() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
