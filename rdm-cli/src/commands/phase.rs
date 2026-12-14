@@ -348,34 +348,20 @@ pub fn run(
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .value;
             #[cfg(not(feature = "git"))]
-            let (default_branch, _) = (String::new(), global_config);
+            let default_branch = String::new();
             let item = rdm_core::item_ref::ItemRef::Phase {
                 roadmap: roadmap.clone(),
                 stem: stem.clone(),
             };
-            // Its error is reported where it always was, after the worktree
-            // side and the stamp; until then an unreadable setting observes,
-            // as an enabled gate would.
-            let gate_enabled =
-                rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
-                    std::env::var(k).ok()
-                });
             let reviewed = status == Some(rdm_core::model::PhaseStatus::Reviewed);
-            let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
-            let worktree = commands::worktree_status(
-                store,
+            let rdm_extkit::status::PreparedWrite {
+                prepared,
+                gate_enabled,
+                observed,
+            } = commands::prepare_status_write(
+                rdm_extkit::Kit::new("roadmaps"),
+                commands::CommandSite::new(store, root, &project, global_config),
                 &project,
-                &workspace,
-                &item,
-                &binding,
-                &default_branch,
-                start_commit,
-                reviewed && !matches!(gate_enabled, Ok(false)),
-            )?;
-            let prepared = commands::prepare_status_write(
-                store,
-                &project,
-                &workspace,
                 &rdm_core::ops::status_write::StatusWriteRequest {
                     item: item.clone(),
                     status_given: status.is_some(),
@@ -383,13 +369,16 @@ pub fn run(
                     source: binding,
                     default_branch: &default_branch,
                 },
-                &worktree,
+                start_commit,
+                reviewed,
+                rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
+                    std::env::var(k).ok()
+                }),
             )?;
             let review_sha = prepared.review_sha;
             let review_branch = prepared.review_branch;
             let started_head = prepared.started_head;
             let needs_review_warning = prepared.warning;
-            let gate_enabled = gate_enabled.map_err(|e| anyhow::anyhow!("{e}"))?;
             let gate_actor = if override_gate.is_some() {
                 Some(paths::resolve_review_author(None)?)
             } else {
@@ -408,7 +397,7 @@ pub fn run(
                 &item,
                 reviewed,
                 gate_enabled,
-                worktree.observed,
+                observed,
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
             )

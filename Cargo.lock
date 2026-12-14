@@ -2230,6 +2230,7 @@ dependencies = [
  "rdm-ext-search",
  "rdm-ext-tasks",
  "rdm-ext-worktrees",
+ "rdm-extkit",
  "rdm-git",
  "rdm-host",
  "rdm-server",

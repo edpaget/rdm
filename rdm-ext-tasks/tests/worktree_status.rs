@@ -242,7 +242,7 @@ fn a_start_commit_without_the_worktrees_extension_is_refused() {
     assert_eq!(err.code, "tasks.worktrees-unavailable", "{err:?}");
     assert!(
         err.message
-            .contains("`start_commit` needs the `worktrees` extension"),
+            .contains("--start-commit needs the `worktrees` extension"),
         "{err:?}"
     );
     assert_untouched(&mut store);

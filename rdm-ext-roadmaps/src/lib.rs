@@ -607,7 +607,7 @@ fn updated(
 fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
     use rdm_core::model::PhaseStatus;
     use rdm_core::ops::ReasonUpdate;
-    use rdm_core::ops::status_write::{SourceBinding, StatusWriteError, StatusWriteRequest};
+    use rdm_core::ops::status_write::{SourceBinding, StatusWriteRequest};
     use rdm_extkit::status;
 
     let PhaseUpdateInput {
@@ -703,45 +703,27 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
         },
         default_branch: &default_branch,
     };
-    let refused = |err| match err {
-        StatusWriteError::Core(err) => core(err),
-        StatusWriteError::Refused(message) => KIT.invalid_input(message),
-    };
-    rdm_core::ops::status_write::check_source_binding(&request).map_err(refused)?;
-    // Its error is reported where it always was, after the worktree side
-    // and the stamp; until then an unreadable setting observes, as an
-    // enabled gate would.
+    rdm_core::ops::status_write::check_source_binding(&request)
+        .map_err(|err| status::write_refusal(KIT, err))?;
     let gate_enabled = status::gate_enabled(KIT, store, &project);
-    let observe = reviewed && !matches!(gate_enabled, Ok(false));
-    // The worktree side reads the workspace through the host the write
-    // needs too, so the gate's one observation is taken now, before the
-    // write.
-    let started_head = rdm_core::ops::status_write::recorded_started_head(store, &project, &item);
-    let worktree = status::worktree_status(
+    let status::PreparedWrite {
+        prepared,
+        gate_enabled,
+        observed,
+    } = status::prepare_write(
         KIT,
         store,
         &project,
-        &item,
-        &request.source,
-        started_head,
+        &request,
         start_commit,
-        observe,
-    )?;
-    let ports = status::StatusPorts::new(store.host_ref());
-    let env = ports.env();
-    let prepared = rdm_core::ops::status_write::prepare_status_write(
-        store, &project, &request, &env, &worktree,
+        reviewed,
+        gate_enabled,
     )
-    .map_err(refused)?;
-    let gate_enabled = gate_enabled?;
-    let observed = (gate_enabled && reviewed)
-        .then_some(worktree.observed)
-        .flatten();
+    .map_err(|err| err.into_extension_error(KIT))?;
     let review_sha = prepared.review_sha;
     let review_branch = prepared.review_branch;
     let started_head = prepared.started_head;
     let warnings: Vec<String> = prepared.warning.into_iter().collect();
-    drop(env);
     // The gate decides before the single write, from the same staged state.
     let gate_override = if reviewed {
         status::reviewed_gate(KIT, store, &project, &item, gate_enabled, observed)?

@@ -3,10 +3,12 @@
 //! the `reviewed` gate's one observation of the item's worktree.
 //!
 //! [`worktree_status`] answers it over [`WorktreePorts`] — the repositories'
-//! worktrees and a commit check — so the CLI (over git directly) and the
-//! `worktree.status` operation (over the host's workspace ports,
-//! [`HostWorktrees`]) run this one composition. The writer stamps and
-//! writes from the answer (`rdm_core::ops::status_write`).
+//! worktrees and a commit check — as the `worktree.status` operation reads
+//! them from the host's workspace ports ([`HostWorktrees`]). Every writer,
+//! the `phase.update`/`task.update` operations and the CLI's `phase
+//! update`/`task update` alike, reaches it through that operation
+//! (`rdm_extkit::status::prepare_write`), then stamps and writes from the
+//! answer (`rdm_core::ops::status_write`).
 
 use std::path::{Path, PathBuf};
 

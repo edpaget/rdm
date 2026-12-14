@@ -887,8 +887,10 @@ independently revertible. The operator has committed to the whole sequence
    returns (`rdm_core::ops::status_write::WorktreeStatus`) through core's
    phase/task half of the write — the invoking-checkout stamp and the
    needs-review warning, which stay in core. `rdm phase update`/`rdm task
-   update` call the crate directly; `rdm review source` runs the
-   `review.source` operation. The extension reaches roadmaps, phases and
+   update` run the same sequence (`rdm_extkit::status::prepare_write`),
+   calling `worktree.status` as a top-level call of their own, so every
+   writer has one path and one refusal when no extension offers it;
+   `rdm review source` runs the `review.source` operation. The extension reaches roadmaps, phases and
    tasks only through host operations (`rdm_ext_worktrees::PlanItems`, a
    first instance of the items-through-host-operations pattern): each
    item alone through `phase.get`, `task.get` and `roadmap.get`, which

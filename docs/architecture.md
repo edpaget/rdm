@@ -52,7 +52,7 @@ rdm-store-fs      -> rdm-kernel
 rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
-rdm-cli           -> rdm-core, rdm-host, each rdm-ext-* (feature `ext-*`) and the backends
+rdm-cli           -> rdm-core, rdm-host, rdm-extkit, each rdm-ext-* (feature `ext-*`) and the backends
 rdm-server        -> rdm-core, rdm-host, rdm-ext-search, rdm-ext-gates and the backends
 rdm-devtools      -> rdm-core, rdm-ext-runs, rdm-ext-models, rdm-transcript and the backends
 ```

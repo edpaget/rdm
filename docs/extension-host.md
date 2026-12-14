@@ -507,8 +507,10 @@ client over it, so the built-in path grows no coupling the executable path
 cannot have. They may share `rdm-extkit`, which is not an extension: it is
 the glue every family needs — input decoding, `FromStr` parsing, output
 serialisation, the one core-error class table, schema fragments, the
-status-write environment over the workspace ports, and a recorded/replayed
-source for reads that share the host handle with a write.
+status-write environment over the workspace ports, the one preparation of a
+status write (`status::prepare_write`, which `rdm phase update`/`rdm task
+update` run too, calling `worktree.status` as a top-level call), and a
+recorded/replayed source for reads that share the host handle with a write.
 `Kit::warning(code, message)` builds a warning namespaced like its errors
 (`<ns>.<code>`), so an operation warns with
 `host.warn(KIT.warning("unknown-key", message))` (through a `HostStore`,

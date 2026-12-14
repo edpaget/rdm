@@ -137,40 +137,6 @@ impl WorkspaceOwner {
         }
     }
 
-    /// The repositories a status write's worktree side reads: the two
-    /// repositories' worktrees, each refused when it is the plan repo, with
-    /// git's commit check run where the commands run it.
-    #[cfg(feature = "ext-worktrees")]
-    pub(crate) fn worktree_ports(&self) -> rdm_ext_worktrees::status::WorktreePorts<'_> {
-        use rdm_core::source::WorktreeRepo;
-
-        let unavailable = || "no git checkout to read".to_string();
-        let checkout_worktrees: Result<&dyn WorktreeRepo, String> = match &self.checkout_worktrees {
-            Some(repo) => Ok(repo),
-            None => Err(self
-                .checkout_distinct_error
-                .clone()
-                .unwrap_or_else(unavailable)),
-        };
-        let source_worktrees: Result<&dyn WorktreeRepo, String> = match (
-            &self.source_location,
-            &self.source_distinct_error,
-            &self.source_worktrees,
-        ) {
-            (Some(Err(reason)), _, _) => Err(reason.clone()),
-            (_, Some(distinct), _) => Err(distinct.clone()),
-            (_, None, Some(repo)) => Ok(repo),
-            _ => Err(unavailable()),
-        };
-        rdm_ext_worktrees::status::WorktreePorts {
-            checkout_worktrees,
-            source_worktrees,
-            commit_exists: Box::new(move |path: &Path, sha: &str| {
-                rdm_git::commit_exists_at(path, sha).map_err(|e| e.to_string())
-            }),
-        }
-    }
-
     /// The workspace over what was discovered.
     #[allow(clippy::needless_update)]
     pub(crate) fn ports(&self) -> Workspace<'_> {

@@ -280,9 +280,12 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
 
 /// The status-write environment over a host's workspace ports, the
 /// configuration a status write resolves, the `gate.override` context
-/// entry, the worktree side reached through the host's `worktree.status`
-/// operation, and the `reviewed` gate reached through its `gate.check`
-/// operation — shared by `task.update` and `phase.update`.
+/// entry, the one preparation of a status write ([`prepare_write`]: its
+/// worktree side reached through the host's `worktree.status` operation,
+/// then its stamp), and the `reviewed` gate reached through its
+/// `gate.check` operation — shared by `task.update` and `phase.update`, and
+/// by `rdm task update` and `rdm phase update`, which prepare their write
+/// through [`prepare_write`] too.
 pub mod status {
     use std::path::PathBuf;
 
@@ -290,12 +293,16 @@ pub mod status {
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::GateOverride;
     use rdm_core::ops::GateOverrideUpdate;
-    use rdm_core::ops::status_write::{SourceBinding, StatusWriteEnv, WorktreeStatus};
+    use rdm_core::ops::status_write::{
+        PreparedStatusWrite, StatusWriteEnv, StatusWriteError, StatusWriteRequest, WorktreeStatus,
+    };
+    use rdm_core::store::Store;
     use rdm_core::worktree::WorktreeObservation;
     use rdm_host::{
         CallContext, ErrorClass, ExtensionError, Host, HostChangeSource, HostStore, RepoFacet,
         RepoRole,
     };
+    use serde_json::Value;
 
     use crate::Kit;
 
@@ -521,50 +528,211 @@ pub mod status {
         }
     }
 
-    /// The worktree side of a status write of `item`, as the host's
-    /// `worktree.status` operation answers it: the explicit `source`
-    /// binding's identity, the validated `start_commit`, and — when
-    /// `observe` — the `reviewed` gate's observation of the item's
-    /// worktree. `started_head` is the item's recorded one, which defaults a
-    /// binding's base.
+    /// Where a status write is prepared: the store it reads, how it calls
+    /// the host's [`WORKTREE_STATUS`] operation, and the invoking checkout
+    /// it stamps from.
     ///
-    /// When nothing is asked it calls nothing. With no extension offering
-    /// `worktree.status`, a binding or a start commit is refused, and an
-    /// observation is simply absent: the gate then evaluates without one,
-    /// as it does for any call with no checkout attached.
+    /// An operation prepares its write inside its own host call, over its
+    /// [`HostStore`] (which is a site); `rdm phase update` and `rdm task
+    /// update` prepare theirs at top level, calling the operation as a
+    /// top-level call of their own. Either way [`prepare_write`] runs the
+    /// one sequence.
+    pub trait StatusWriteSite {
+        /// The store the write reads.
+        type Store: Store;
+
+        /// The store.
+        fn store(&self) -> &Self::Store;
+
+        /// Calls operation `op` with `input` through the host.
+        ///
+        /// # Errors
+        ///
+        /// The call's failure, unchanged — [`rdm_host::Error::UnknownOperation`]
+        /// when no extension offers `op`.
+        fn call(&mut self, op: &str, input: Value) -> Result<Value, rdm_host::Error>;
+
+        /// Runs `f` over the store and the status-write environment of the
+        /// invoking checkout.
+        fn with_env<R>(&self, f: impl FnOnce(&Self::Store, &StatusWriteEnv<'_>) -> R) -> R;
+    }
+
+    /// An operation's own host call: the worktree side is a nested call,
+    /// and the invoking checkout is the one the caller attached
+    /// ([`StatusPorts`]).
+    impl<'h> StatusWriteSite for HostStore<'h> {
+        type Store = HostStore<'h>;
+
+        fn store(&self) -> &HostStore<'h> {
+            self
+        }
+
+        fn call(&mut self, op: &str, input: Value) -> Result<Value, rdm_host::Error> {
+            self.host().call(op, input)
+        }
+
+        fn with_env<R>(&self, f: impl FnOnce(&HostStore<'h>, &StatusWriteEnv<'_>) -> R) -> R {
+            let ports = StatusPorts::new(self.host_ref());
+            f(self, &ports.env())
+        }
+    }
+
+    /// A status write prepared by [`prepare_write`]: what it stamps, and
+    /// what the `reviewed` gate decides it from.
+    pub struct PreparedWrite {
+        /// What the write stamps and checks.
+        pub prepared: PreparedStatusWrite,
+        /// Whether the `reviewed` gate is enabled for the project.
+        pub gate_enabled: bool,
+        /// The worktree observation the gate decides from: present only for
+        /// a write to `reviewed` with the gate enabled, and only when an
+        /// extension offering `worktree.status` took one.
+        pub observed: Option<WorktreeObservation>,
+    }
+
+    /// Why [`prepare_write`] refused, in the order it checks.
+    #[derive(Debug)]
+    pub enum PrepareError<E> {
+        /// The worktree side failed: the `worktree.status` operation's own
+        /// error (`worktrees.*`) or any other failure of the call,
+        /// unchanged; or, with no extension offering it, the refusal of a
+        /// binding or a start commit (`<ns>.worktrees-unavailable`).
+        Worktree(ExtensionError),
+        /// The write itself refused, as
+        /// [`rdm_core::ops::status_write::prepare_status_write`] reports it.
+        Write(StatusWriteError),
+        /// The `reviewed` gate's setting could not be resolved: the caller's
+        /// own error, reported after the worktree side and the stamp.
+        GateSetting(E),
+    }
+
+    impl PrepareError<ExtensionError> {
+        /// The error as an operation reports it: the worktree side's and the
+        /// gate setting's errors unchanged, the write's through
+        /// [`write_refusal`].
+        #[must_use]
+        pub fn into_extension_error(self, kit: Kit) -> ExtensionError {
+            match self {
+                PrepareError::Worktree(err) | PrepareError::GateSetting(err) => err,
+                PrepareError::Write(err) => write_refusal(kit, err),
+            }
+        }
+    }
+
+    /// A status write's refusal as an operation reports it: a core error
+    /// through the kit's core mapping, a refusal as `invalid-input` with its
+    /// message.
+    #[must_use]
+    pub fn write_refusal(kit: Kit, err: StatusWriteError) -> ExtensionError {
+        match err {
+            StatusWriteError::Core(err) => kit.core(err),
+            StatusWriteError::Refused(message) => kit.invalid_input(message),
+        }
+    }
+
+    /// Prepares a status write of `request`, the one sequence every writer
+    /// runs: whether the `reviewed` gate needs an observation, the item's
+    /// recorded `started_head`, the worktree side through the host's
+    /// `worktree.status` operation, the stamp from the invoking checkout
+    /// ([`rdm_core::ops::status_write::prepare_status_write`]), then the
+    /// gate setting.
+    ///
+    /// `reviewed` says whether the write sets status `reviewed`;
+    /// `gate_enabled` is the gate's setting as the caller resolved it. An
+    /// unreadable setting observes, as an enabled gate would, and its error
+    /// is reported only after the worktree side and the stamp. The
+    /// observation is handed back only for a `reviewed` write with the gate
+    /// enabled.
+    ///
+    /// The worktree side is called only when something is asked of it (a
+    /// binding, a start commit, an observation). With no extension offering
+    /// `worktree.status`, a binding or a start commit is refused with the
+    /// code `<ns>.worktrees-unavailable` (class `refused`), `<ns>` being
+    /// `kit`'s, and an observation is simply absent: the gate then evaluates
+    /// without one, as it does for any call with no checkout attached.
     ///
     /// # Errors
     ///
-    /// The operation's own refusals (`worktrees.*`) and every other failure
-    /// of the call, unchanged; with no `worktrees` extension registered, a
-    /// `refused` error for a binding or a start commit.
-    #[allow(clippy::too_many_arguments)]
-    pub fn worktree_status(
+    /// [`PrepareError::Worktree`], [`PrepareError::Write`], then
+    /// [`PrepareError::GateSetting`], in that order.
+    pub fn prepare_write<W: StatusWriteSite, E>(
         kit: Kit,
-        store: &mut HostStore<'_>,
+        site: &mut W,
         project: &str,
-        item: &ItemRef,
-        source: &SourceBinding,
+        request: &StatusWriteRequest<'_>,
+        start_commit: Option<String>,
+        reviewed: bool,
+        gate_enabled: Result<bool, E>,
+    ) -> Result<PreparedWrite, PrepareError<E>> {
+        let observe = reviewed && !matches!(gate_enabled, Ok(false));
+        // The worktree side reads the workspace through the host the write
+        // needs too, so the gate's one observation is taken now, before the
+        // write.
+        let started_head = rdm_core::ops::status_write::recorded_started_head(
+            site.store(),
+            project,
+            &request.item,
+        );
+        let worktree = worktree_status(
+            kit,
+            site,
+            project,
+            request,
+            started_head,
+            start_commit,
+            observe,
+        )
+        .map_err(PrepareError::Worktree)?;
+        let prepared = site
+            .with_env(|store, env| {
+                rdm_core::ops::status_write::prepare_status_write(
+                    store, project, request, env, &worktree,
+                )
+            })
+            .map_err(PrepareError::Write)?;
+        let gate_enabled = gate_enabled.map_err(PrepareError::GateSetting)?;
+        let observed = (gate_enabled && reviewed)
+            .then_some(worktree.observed)
+            .flatten();
+        Ok(PreparedWrite {
+            prepared,
+            gate_enabled,
+            observed,
+        })
+    }
+
+    /// The worktree side of a status write of `request.item`, as the host's
+    /// `worktree.status` operation answers it: the explicit binding's
+    /// identity, the validated `start_commit`, and — when `observe` — the
+    /// `reviewed` gate's observation of the item's worktree.
+    /// `started_head` is the item's recorded one, which defaults a binding's
+    /// base. When nothing is asked it calls nothing.
+    fn worktree_status<W: StatusWriteSite>(
+        kit: Kit,
+        site: &mut W,
+        project: &str,
+        request: &StatusWriteRequest<'_>,
         started_head: Option<String>,
         start_commit: Option<String>,
         observe: bool,
     ) -> Result<WorktreeStatus, ExtensionError> {
+        let source = &request.source;
         if !source.is_explicit() && start_commit.is_none() && !observe {
             return Ok(WorktreeStatus::default());
         }
         let mut input = serde_json::json!({
             "project": project,
-            "item": item,
+            "item": request.item,
             "source": source,
             "observe": observe,
         });
         if let Some(started_head) = &started_head {
-            input["started_head"] = serde_json::Value::String(started_head.clone());
+            input["started_head"] = Value::String(started_head.clone());
         }
         if let Some(start_commit) = &start_commit {
-            input["start_commit"] = serde_json::Value::String(start_commit.clone());
+            input["start_commit"] = Value::String(start_commit.clone());
         }
-        let output = match store.host().call(WORKTREE_STATUS, input) {
+        let output = match site.call(WORKTREE_STATUS, input) {
             Ok(output) => output,
             Err(rdm_host::Error::UnknownOperation { .. }) => {
                 let unavailable = |what: &str| {
@@ -580,7 +748,7 @@ pub mod status {
                     return Err(unavailable("explicit source binding"));
                 }
                 if start_commit.is_some() {
-                    return Err(unavailable("`start_commit`"));
+                    return Err(unavailable("--start-commit"));
                 }
                 return Ok(WorktreeStatus::default());
             }

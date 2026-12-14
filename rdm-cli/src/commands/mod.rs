@@ -264,83 +264,109 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
     Ok(())
 }
 
-/// The worktree side of a `phase update`/`task update` status write of
-/// `item`, over the workspace `owner` discovered: the explicit source
-/// binding's identity, the validated `--start-commit`, and — when `observe`
-/// — the `reviewed` gate's observation of the item's worktree, through
-/// `rdm_ext_worktrees::status::worktree_status`.
-///
-/// A build without the `ext-worktrees` feature refuses a binding or a start
-/// commit (nothing is there to read the checkout), and observes nothing:
-/// the gate then evaluates without an observation, as it does for any call
-/// with no checkout attached.
-///
-/// # Errors
-///
-/// The worktree side's refusal with its own message, or its core error.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn worktree_status(
-    store: &AppStore,
-    project: &str,
-    owner: &crate::workspace::WorkspaceOwner,
-    item: &rdm_core::item_ref::ItemRef,
-    binding: &rdm_core::ops::status_write::SourceBinding,
-    default_branch: &str,
-    start_commit: Option<String>,
-    observe: bool,
-) -> Result<rdm_core::ops::status_write::WorktreeStatus> {
-    #[cfg(feature = "ext-worktrees")]
-    {
-        let request = rdm_ext_worktrees::status::StatusRequest {
-            item: item.clone(),
-            source: binding.clone(),
-            default_branch: default_branch.to_string(),
-            started_head: rdm_core::ops::status_write::recorded_started_head(store, project, item),
-            start_commit,
-            observe,
-        };
-        rdm_ext_worktrees::status::worktree_status(&owner.worktree_ports(), &request).map_err(
-            |err| match err {
-                rdm_ext_worktrees::Error::Refused(message) => anyhow::anyhow!("{message}"),
-                other => anyhow::Error::new(other),
-            },
-        )
-    }
-    #[cfg(not(feature = "ext-worktrees"))]
-    {
-        let _ = (store, project, owner, item, default_branch, observe);
-        if binding.is_explicit() {
-            bail!("explicit source binding requires the worktrees extension");
+/// Where `rdm phase update`/`rdm task update` prepare a status write: the
+/// plan repo's store, the workspace the invoking environment selects, and
+/// the extension host the worktree side is called through — built only
+/// when the write asks something of it.
+pub(crate) struct CommandSite<'a> {
+    store: &'a mut AppStore,
+    workspace: crate::workspace::WorkspaceOwner,
+    global: &'a rdm_core::config::GlobalConfig,
+    host: Option<rdm_host::ExtensionHost<'static>>,
+}
+
+impl<'a> CommandSite<'a> {
+    /// The site of a write on `project` over the plan repo at `root`, with
+    /// the workspace discovered as the commands discover it.
+    pub(crate) fn new(
+        store: &'a mut AppStore,
+        root: &Path,
+        project: &str,
+        global: &'a rdm_core::config::GlobalConfig,
+    ) -> CommandSite<'a> {
+        let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(project));
+        CommandSite {
+            store,
+            workspace,
+            global,
+            host: None,
         }
-        if start_commit.is_some() {
-            bail!("--start-commit requires the worktrees extension");
-        }
-        Ok(rdm_core::ops::status_write::WorktreeStatus::default())
     }
 }
 
-/// Prepares a `phase update`/`task update` status write from the invoking
-/// checkout and the `worktree` side's answer, through
-/// [`rdm_core::ops::status_write::prepare_status_write`].
+/// A command's write calls the worktree side as a top-level operation call
+/// of its own, through [`crate::extensions::host`], with the workspace
+/// attached; its invoking checkout is the cwd's.
+impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
+    type Store = AppStore;
+
+    fn store(&self) -> &AppStore {
+        self.store
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        input: serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, rdm_host::Error> {
+        let global = self.global;
+        let host = self
+            .host
+            .get_or_insert_with(|| crate::extensions::host(global));
+        let context = rdm_host::CallContext::new(None);
+        host.call(
+            rdm_host::Ports::new(&mut *self.store, &context).with_workspace(self.workspace.ports()),
+            op,
+            input,
+        )
+        .map(|outcome| outcome.output)
+    }
+
+    fn with_env<R>(
+        &self,
+        f: impl FnOnce(&AppStore, &rdm_core::ops::status_write::StatusWriteEnv<'_>) -> R,
+    ) -> R {
+        f(self.store, &self.workspace.status_env())
+    }
+}
+
+/// Prepares a `phase update`/`task update` status write at `site` through
+/// [`rdm_extkit::status::prepare_write`], the sequence the `phase.update`
+/// and `task.update` operations run: the worktree side through the host's
+/// `worktree.status` operation, the stamp from the invoking checkout, then
+/// the `reviewed` gate's setting `gate_enabled`. `kit` names the extension
+/// whose operation the command mirrors, the namespace of a refusal's code.
 ///
 /// # Errors
 ///
-/// As `prepare_status_write`: a refusal with its own message, or the core
-/// error.
-pub(crate) fn prepare_status_write(
-    store: &AppStore,
+/// The worktree side's error, the write's refusal, then the gate setting's
+/// error, each with its own message.
+pub(crate) fn prepare_status_write<E: std::fmt::Display>(
+    kit: rdm_extkit::Kit,
+    mut site: CommandSite<'_>,
     project: &str,
-    owner: &crate::workspace::WorkspaceOwner,
     request: &rdm_core::ops::status_write::StatusWriteRequest<'_>,
-    worktree: &rdm_core::ops::status_write::WorktreeStatus,
-) -> Result<rdm_core::ops::status_write::PreparedStatusWrite> {
+    start_commit: Option<String>,
+    reviewed: bool,
+    gate_enabled: std::result::Result<bool, E>,
+) -> Result<rdm_extkit::status::PreparedWrite> {
     use rdm_core::ops::status_write::StatusWriteError;
-    let env = owner.status_env();
-    rdm_core::ops::status_write::prepare_status_write(store, project, request, &env, worktree)
-        .map_err(|err| match err {
-            StatusWriteError::Core(err) => anyhow::Error::new(err),
-            StatusWriteError::Refused(message) => anyhow::anyhow!("{message}"),
-        })
+    use rdm_extkit::status::PrepareError;
+    rdm_extkit::status::prepare_write(
+        kit,
+        &mut site,
+        project,
+        request,
+        start_commit,
+        reviewed,
+        gate_enabled,
+    )
+    .map_err(|err| match err {
+        PrepareError::Worktree(err) => anyhow::Error::new(err),
+        PrepareError::Write(StatusWriteError::Core(err)) => anyhow::Error::new(err),
+        PrepareError::Write(StatusWriteError::Refused(message)) => anyhow::anyhow!("{message}"),
+        PrepareError::GateSetting(err) => anyhow::anyhow!("{err}"),
+    })
 }
 
 /// The `gate_override` update a `phase update`/`task update` write of
@@ -348,18 +374,17 @@ pub(crate) fn prepare_status_write(
 ///
 /// `reviewed` says whether the write sets status `reviewed`; `enabled`
 /// whether the gate is enabled for `project`; `observed` is the worktree
-/// observation [`worktree_status`] took, handed to the gate only when it is
-/// enabled and the write lands on `reviewed`. The operator's
+/// observation [`prepare_status_write`] handed back, present only when the
+/// gate is enabled and the write lands on `reviewed`. The operator's
 /// `--override-gate` reason and its actor reach the gate as an operation
 /// would hand them: a `gate.override` entry in a call context of that
 /// actor.
 ///
-/// This is the one place the CLI names `rdm_ext_gates`, as
-/// [`worktree_status`] is the one place that observes the gate's worktree:
-/// a build without the `ext-gates` feature refuses an override (nothing is
-/// there to record it) and fails closed on an enabled gate — a path the
-/// requirement check already closes, since a repo that enables the gate
-/// requires the extension.
+/// This is the one place the CLI names `rdm_ext_gates`: a build without the
+/// `ext-gates` feature refuses an override (nothing is there to record it)
+/// and fails closed on an enabled gate — a path the requirement check
+/// already closes, since a repo that enables the gate requires the
+/// extension.
 ///
 /// # Errors
 ///
@@ -385,7 +410,6 @@ pub(crate) fn reviewed_gate_update(
                 serde_json::Value::String(reason.to_string()),
             )?;
         }
-        let observed = (enabled && reviewed).then_some(observed).flatten();
         let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
         Ok(rdm_ext_gates::decide(
             store, project, item, reviewed, &gate,
@@ -542,6 +566,99 @@ mod make_store_tests {
     }
 }
 
+/// `phase update`/`task update` reach the worktree side of their write
+/// through the host's `worktree.status` operation, as `phase.update` and
+/// `task.update` do. With no extension offering it — what a build without
+/// `ext-worktrees` has, here a host of the kernel alone — a binding or a
+/// start commit is refused with the operations' own refusal, and a
+/// `reviewed` write goes unobserved.
+#[cfg(test)]
+mod prepare_status_write_tests {
+    use super::*;
+    use rdm_core::item_ref::ItemRef;
+    use rdm_core::ops::status_write::{SourceBinding, StatusWriteRequest};
+
+    fn request(source: SourceBinding) -> StatusWriteRequest<'static> {
+        StatusWriteRequest {
+            item: ItemRef::Phase {
+                roadmap: "alpha".to_string(),
+                stem: "phase-1-one".to_string(),
+            },
+            status_given: true,
+            needs_review: false,
+            source,
+            default_branch: "main",
+        }
+    }
+
+    /// Prepares `request` over a fresh plan repo, with no workspace
+    /// discovered and the worktree side called through a host of the
+    /// kernel alone, the gate enabled.
+    fn prepare(
+        request: &StatusWriteRequest<'_>,
+        start_commit: Option<String>,
+        reviewed: bool,
+    ) -> Result<rdm_extkit::status::PreparedWrite> {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mut store = make_init_store(dir.path()).unwrap();
+        let global = rdm_core::config::GlobalConfig::default();
+        let site = CommandSite {
+            store: &mut store,
+            workspace: crate::workspace::WorkspaceOwner::default(),
+            global: &global,
+            host: Some(
+                rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build(),
+            ),
+        };
+        prepare_status_write(
+            rdm_extkit::Kit::new("roadmaps"),
+            site,
+            "demo",
+            request,
+            start_commit,
+            reviewed,
+            Ok::<bool, String>(true),
+        )
+    }
+
+    #[test]
+    fn a_source_binding_without_the_worktrees_extension_is_refused() {
+        let binding = SourceBinding {
+            path: Some("/wt/alpha".to_string()),
+            ..SourceBinding::default()
+        };
+        let Err(err) = prepare(&request(binding), None, false) else {
+            panic!("a source binding was prepared with no worktrees extension");
+        };
+        assert_eq!(
+            format!("{err:#}"),
+            "explicit source binding needs the `worktrees` extension, which is not registered"
+        );
+    }
+
+    #[test]
+    fn a_start_commit_without_the_worktrees_extension_is_refused() {
+        let Err(err) = prepare(
+            &request(SourceBinding::default()),
+            Some("d".repeat(40)),
+            false,
+        ) else {
+            panic!("a start commit was prepared with no worktrees extension");
+        };
+        assert_eq!(
+            format!("{err:#}"),
+            "--start-commit needs the `worktrees` extension, which is not registered"
+        );
+    }
+
+    #[test]
+    fn a_reviewed_write_without_the_worktrees_extension_goes_unobserved() {
+        let prepared = prepare(&request(SourceBinding::default()), None, true).unwrap();
+        assert!(prepared.gate_enabled);
+        assert!(prepared.observed.is_none());
+    }
+}
+
 #[cfg(all(test, feature = "git"))]
 mod resolve_review_body_tests {
     use super::*;
@@ -683,146 +800,6 @@ pub fn resolve_applied_commit(
 // subcommand, which is itself gated on `git` and `ext-reviews` in its
 // entirety (see `Command::Review` in `cli.rs`) — there is no other call
 // site for a stub to serve.
-
-/// review 2026-09-23-1257-1982, finding
-/// `tests-start-commit-explicit-source-branch-untested`: the two CLI
-/// integration tests that pass `--source` together with `--start-commit`
-/// both point it at the item's own registered worktree — the only path the
-/// full `phase update`/`task update` `--source` binding (`explicit_source` /
-/// `resolve_source_args`) ever accepts, since it independently requires the
-/// path to match a registered checkout. That leaves `resolve_start_commit`'s
-/// own `source_path.is_some()` branch — "validate against that path's repo
-/// instead of the registry lookup" — proven only by a fixture that cannot
-/// tell it apart from the registry lookup it's supposed to override.
-///
-/// `rdm_ext_worktrees::status::validate_start_commit` itself has no
-/// such constraint: when `source_path` is `Some`, it never touches the
-/// registry (`item` goes unused on that branch), so it can be exercised
-/// directly, as a plain function call over the CLI's environment,
-/// against two independent repositories that share no objects at all —
-/// something no `phase update`/`task update` invocation can construct.
-#[cfg(all(test, feature = "ext-worktrees"))]
-mod resolve_start_commit_explicit_source_tests {
-    use std::path::Path;
-    use std::process::Command;
-    use tempfile::TempDir;
-
-    /// A `git` command in `dir`, isolated from the developer's real
-    /// global/system config and with a fixed author/committer identity, so a
-    /// bare `git commit` succeeds unattended. Mirrors
-    /// `rdm-cli/tests/git_test_support.rs`'s helper — that copy lives under
-    /// `tests/`, a separate compilation unit this `src/`-rooted unit test
-    /// cannot import.
-    fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env("GIT_AUTHOR_NAME", "test")
-            .env("GIT_AUTHOR_EMAIL", "test@test.com")
-            .env("GIT_COMMITTER_NAME", "test")
-            .env("GIT_COMMITTER_EMAIL", "test@test.com")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "git {args:?} failed: {out:?}");
-    }
-
-    fn rev_parse_head(dir: &Path) -> String {
-        let out = Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .current_dir(dir)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .output()
-            .unwrap();
-        assert!(out.status.success());
-        String::from_utf8_lossy(&out.stdout).trim().to_string()
-    }
-
-    /// Two independent repositories (separate `git init`, no shared
-    /// history), each with one commit unique to it.
-    fn two_independent_repos() -> (TempDir, String, TempDir, String) {
-        let a = TempDir::new().unwrap();
-        git(a.path(), &["init", "-b", "main"]);
-        std::fs::write(a.path().join("a.txt"), "a\n").unwrap();
-        git(a.path(), &["add", "."]);
-        git(a.path(), &["commit", "-m", "only in a"]);
-        let sha_a = rev_parse_head(a.path());
-
-        let b = TempDir::new().unwrap();
-        git(b.path(), &["init", "-b", "main"]);
-        std::fs::write(b.path().join("b.txt"), "b\n").unwrap();
-        git(b.path(), &["add", "."]);
-        git(b.path(), &["commit", "-m", "only in b"]);
-        let sha_b = rev_parse_head(b.path());
-
-        (a, sha_a, b, sha_b)
-    }
-
-    /// `item` is irrelevant on the `source_path.is_some()` branch; any dummy
-    /// value proves the point, since the branch never reads it.
-    fn dummy_item() -> rdm_core::item_ref::ItemRef {
-        rdm_core::item_ref::ItemRef::Task {
-            slug: "unused".to_string(),
-        }
-    }
-
-    /// `--start-commit` validated over the CLI's environment with no
-    /// workspace discovered, so only `--source` can supply the checkout.
-    fn resolve_start_commit(
-        sha: &str,
-        source_path: Option<&str>,
-    ) -> rdm_ext_worktrees::Result<String> {
-        let workspace = crate::workspace::WorkspaceOwner::default();
-        rdm_ext_worktrees::status::validate_start_commit(
-            &dummy_item(),
-            source_path,
-            &workspace.worktree_ports(),
-            sha,
-        )
-    }
-
-    #[test]
-    fn explicit_source_succeeds_for_a_sha_that_exists_only_in_that_checkout() {
-        let (repo_a, sha_a, _repo_b, sha_b) = two_independent_repos();
-
-        // A SHA that exists only in `repo_a` succeeds when `--source` points
-        // at `repo_a` — proving resolution used that path's repo, not some
-        // other source (a registry that was never consulted, or a shared
-        // object database, since none exists here).
-        let resolved = resolve_start_commit(&sha_a, Some(repo_a.path().to_str().unwrap())).unwrap();
-        assert_eq!(resolved, sha_a);
-
-        // The reciprocal: a SHA that exists only in `repo_b` does NOT exist
-        // in `repo_a`, so the same call with that SHA fails.
-        let err = resolve_start_commit(&sha_b, Some(repo_a.path().to_str().unwrap())).unwrap_err();
-        assert!(
-            err.to_string().contains(&sha_b),
-            "error must name the rejected SHA: {err}"
-        );
-    }
-
-    #[test]
-    fn explicit_source_refuses_a_sha_only_in_a_different_checkout_naming_the_source_path() {
-        let (_repo_a, sha_a, repo_b, _sha_b) = two_independent_repos();
-
-        // `sha_a` exists only in `repo_a`. Validating it against `repo_b`
-        // (an entirely different, unrelated repository) must fail, and the
-        // error must name the `--source` path that was actually checked —
-        // `repo_b`, not `repo_a` and not some registered worktree.
-        let err = resolve_start_commit(&sha_a, Some(repo_b.path().to_str().unwrap())).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains(&sha_a) && msg.contains(repo_b.path().to_str().unwrap()),
-            "error must name both the rejected SHA and the --source path it was checked against: {msg}"
-        );
-    }
-}
 
 /// One human-readable line of `phase history` / `task history`: short sha,
 /// commit date, status, difficulty and the commit summary. `fields` is the

@@ -267,8 +267,9 @@ The writer probes the item's worktree **once**, before its write, and hands
 the gate that answer as data: a `rdm_core::worktree::WorktreeObservation`
 (`none`, a `check`, or an `error` with the probe's message), which is also
 `gate.check`'s `observed` input. The probe is the worktrees extension's
-(`rdm_ext_worktrees::probe`); a writer takes the observation through its
-`worktree.status` operation (the CLI calls the crate directly). Without the
+(`rdm_ext_worktrees::probe`); every writer — the operations and the CLI
+alike, through `rdm_extkit::status::prepare_write` — takes the observation
+through its `worktree.status` operation. Without the
 worktrees extension there is no observation, so (c) is skipped as for the
 server. Three distinct cases, and the distinction is
 load-bearing:
@@ -641,7 +642,8 @@ The threading (the ungated allowlist and the gated-entry boundary) was
 previously covered by `scripts/verify-reviewed-gate.sh` §§ A–C; that harness
 was retired (see "The ungated allowlist" above) and it is now held by code
 review rather than an automated check. The feature split (the worktree side
-taken in one place, `commands::worktree_status`, and `rdm_ext_gates` named in one
+taken in one place, `rdm_extkit::status::prepare_write`, through the
+`worktree.status` operation, and `rdm_ext_gates` named in one
 place, `commands::reviewed_gate_update`) lost only its static single-call-site
 grep (§ D) — CI's feature-matrix step (`.github/workflows/ci.yml`'s
 `cargo check -p rdm-cli --no-default-features` and its sibling checks) still
