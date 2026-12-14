@@ -67,7 +67,7 @@ pub mod status;
 /// `dispatch.verify` key, resolved for the command's project.
 #[cfg(feature = "git")]
 pub mod verify;
-#[cfg(feature = "git")]
+#[cfg(feature = "ext-worktrees")]
 pub mod worktree;
 
 #[cfg(feature = "server")]
@@ -264,43 +264,98 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
     Ok(())
 }
 
-/// Prepares a `phase update`/`task update` status write over the workspace
-/// `owner` discovered, through
+/// The worktree side of a `phase update`/`task update` status write of
+/// `item`, over the workspace `owner` discovered: the explicit source
+/// binding's identity, the validated `--start-commit`, and — when `observe`
+/// — the `reviewed` gate's observation of the item's worktree, through
+/// `rdm_ext_worktrees::status::worktree_status`.
+///
+/// A build without the `ext-worktrees` feature refuses a binding or a start
+/// commit (nothing is there to read the checkout), and observes nothing:
+/// the gate then evaluates without an observation, as it does for any call
+/// with no checkout attached.
+///
+/// # Errors
+///
+/// The worktree side's refusal with its own message, or its core error.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn worktree_status(
+    store: &AppStore,
+    project: &str,
+    owner: &crate::workspace::WorkspaceOwner,
+    item: &rdm_core::item_ref::ItemRef,
+    binding: &rdm_core::ops::status_write::SourceBinding,
+    default_branch: &str,
+    start_commit: Option<String>,
+    observe: bool,
+) -> Result<rdm_core::ops::status_write::WorktreeStatus> {
+    #[cfg(feature = "ext-worktrees")]
+    {
+        let request = rdm_ext_worktrees::status::StatusRequest {
+            item: item.clone(),
+            source: binding.clone(),
+            default_branch: default_branch.to_string(),
+            started_head: rdm_core::ops::status_write::recorded_started_head(store, project, item),
+            start_commit,
+            observe,
+        };
+        rdm_ext_worktrees::status::worktree_status(&owner.worktree_ports(), &request).map_err(
+            |err| match err {
+                rdm_ext_worktrees::Error::Refused(message) => anyhow::anyhow!("{message}"),
+                other => anyhow::Error::new(other),
+            },
+        )
+    }
+    #[cfg(not(feature = "ext-worktrees"))]
+    {
+        let _ = (store, project, owner, item, default_branch, observe);
+        if binding.is_explicit() {
+            bail!("explicit source binding requires the worktrees extension");
+        }
+        if start_commit.is_some() {
+            bail!("--start-commit requires the worktrees extension");
+        }
+        Ok(rdm_core::ops::status_write::WorktreeStatus::default())
+    }
+}
+
+/// Prepares a `phase update`/`task update` status write from the invoking
+/// checkout and the `worktree` side's answer, through
 /// [`rdm_core::ops::status_write::prepare_status_write`].
 ///
 /// # Errors
 ///
 /// As `prepare_status_write`: a refusal with its own message, or the core
 /// error.
-pub(crate) fn prepare_status_write<'a>(
+pub(crate) fn prepare_status_write(
     store: &AppStore,
     project: &str,
-    owner: &'a crate::workspace::WorkspaceOwner,
+    owner: &crate::workspace::WorkspaceOwner,
     request: &rdm_core::ops::status_write::StatusWriteRequest<'_>,
-) -> Result<rdm_core::ops::status_write::PreparedStatusWrite<'a>> {
+    worktree: &rdm_core::ops::status_write::WorktreeStatus,
+) -> Result<rdm_core::ops::status_write::PreparedStatusWrite> {
     use rdm_core::ops::status_write::StatusWriteError;
     let env = owner.status_env();
-    rdm_core::ops::status_write::prepare_status_write(store, project, request, &env).map_err(
-        |err| match err {
+    rdm_core::ops::status_write::prepare_status_write(store, project, request, &env, worktree)
+        .map_err(|err| match err {
             StatusWriteError::Core(err) => anyhow::Error::new(err),
             StatusWriteError::Refused(message) => anyhow::anyhow!("{message}"),
-        },
-    )
+        })
 }
 
 /// The `gate_override` update a `phase update`/`task update` write of
 /// `item` stamps, as the `reviewed` gate decides it.
 ///
 /// `reviewed` says whether the write sets status `reviewed`; `enabled`
-/// whether the gate is enabled for `project`; `probe` is the worktree probe
-/// [`prepare_status_write`] built, observed once here only when the gate
-/// is enabled and the write lands on `reviewed`. The operator's
+/// whether the gate is enabled for `project`; `observed` is the worktree
+/// observation [`worktree_status`] took, handed to the gate only when it is
+/// enabled and the write lands on `reviewed`. The operator's
 /// `--override-gate` reason and its actor reach the gate as an operation
 /// would hand them: a `gate.override` entry in a call context of that
 /// actor.
 ///
 /// This is the one place the CLI names `rdm_ext_gates`, as
-/// [`prepare_status_write`] is the one place that builds the gate's probe:
+/// [`worktree_status`] is the one place that observes the gate's worktree:
 /// a build without the `ext-gates` feature refuses an override (nothing is
 /// there to record it) and fails closed on an enabled gate — a path the
 /// requirement check already closes, since a repo that enables the gate
@@ -317,7 +372,7 @@ pub(crate) fn reviewed_gate_update(
     item: &rdm_core::item_ref::ItemRef,
     reviewed: bool,
     enabled: bool,
-    probe: Option<&dyn rdm_core::worktree::WorktreeProbe>,
+    observed: Option<rdm_core::worktree::WorktreeObservation>,
     override_reason: Option<&str>,
     actor: Option<&str>,
 ) -> Result<rdm_core::ops::GateOverrideUpdate> {
@@ -330,9 +385,7 @@ pub(crate) fn reviewed_gate_update(
                 serde_json::Value::String(reason.to_string()),
             )?;
         }
-        let observed = (enabled && reviewed)
-            .then(|| probe.map(|p| rdm_core::worktree::WorktreeObservation::observe(p, item)))
-            .flatten();
+        let observed = (enabled && reviewed).then_some(observed).flatten();
         let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
         Ok(rdm_ext_gates::decide(
             store, project, item, reviewed, &gate,
@@ -340,7 +393,7 @@ pub(crate) fn reviewed_gate_update(
     }
     #[cfg(not(feature = "ext-gates"))]
     {
-        let _ = (store, item, probe, actor);
+        let _ = (store, item, observed, actor);
         if override_reason.is_some() {
             bail!(
                 "--override-gate has nothing to bypass: this rdm was built without the gates \
@@ -642,13 +695,13 @@ pub fn resolve_applied_commit(
 /// instead of the registry lookup" — proven only by a fixture that cannot
 /// tell it apart from the registry lookup it's supposed to override.
 ///
-/// [`rdm_core::ops::status_write::validate_start_commit`] itself has no
+/// `rdm_ext_worktrees::status::validate_start_commit` itself has no
 /// such constraint: when `source_path` is `Some`, it never touches the
 /// registry (`item` goes unused on that branch), so it can be exercised
 /// directly, as a plain function call over the CLI's environment,
 /// against two independent repositories that share no objects at all —
 /// something no `phase update`/`task update` invocation can construct.
-#[cfg(all(test, feature = "git"))]
+#[cfg(all(test, feature = "ext-worktrees"))]
 mod resolve_start_commit_explicit_source_tests {
     use std::path::Path;
     use std::process::Command;
@@ -724,12 +777,12 @@ mod resolve_start_commit_explicit_source_tests {
     fn resolve_start_commit(
         sha: &str,
         source_path: Option<&str>,
-    ) -> std::result::Result<String, rdm_core::ops::status_write::StatusWriteError> {
+    ) -> rdm_ext_worktrees::Result<String> {
         let workspace = crate::workspace::WorkspaceOwner::default();
-        rdm_core::ops::status_write::validate_start_commit(
+        rdm_ext_worktrees::status::validate_start_commit(
             &dummy_item(),
             source_path,
-            &workspace.status_env(),
+            &workspace.worktree_ports(),
             sha,
         )
     }

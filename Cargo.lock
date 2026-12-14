@@ -2229,6 +2229,7 @@ dependencies = [
  "rdm-ext-runs",
  "rdm-ext-search",
  "rdm-ext-tasks",
+ "rdm-ext-worktrees",
  "rdm-git",
  "rdm-host",
  "rdm-server",
@@ -2423,6 +2424,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rdm-ext-worktrees"
+version = "0.25.0"
+dependencies = [
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-git",
+ "rdm-host",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rdm-extkit"
 version = "0.25.0"
 dependencies = [
@@ -2439,7 +2453,6 @@ dependencies = [
  "gix",
  "rdm-core",
  "rdm-kernel",
- "rdm-store-fs",
  "tempfile",
 ]
 
@@ -2448,7 +2461,6 @@ name = "rdm-host"
 version = "0.25.0"
 dependencies = [
  "base64 0.22.1",
- "rdm-core",
  "rdm-kernel",
  "rdm-store-fs",
  "semver",

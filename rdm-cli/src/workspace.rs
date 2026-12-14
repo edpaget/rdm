@@ -111,14 +111,40 @@ impl WorkspaceOwner {
         WorkspaceOwner::default()
     }
 
-    /// The environment a status write reads: the invoking checkout and the
-    /// two repositories' worktrees, with git's ancestry and commit checks
-    /// run where the commands run them.
+    /// The environment a status write reads: the invoking checkout, with
+    /// git's ancestry check run where the commands run it.
     pub(crate) fn status_env(&self) -> rdm_core::ops::status_write::StatusWriteEnv<'_> {
+        rdm_core::ops::status_write::StatusWriteEnv {
+            #[cfg(feature = "git")]
+            checkout: self
+                .checkout
+                .as_ref()
+                .map(|r| r as &dyn rdm_core::source::ChangeSource),
+            #[cfg(not(feature = "git"))]
+            checkout: None,
+            is_ancestor: Box::new(move |ancestor: &str, descendant: &str| {
+                #[cfg(feature = "git")]
+                {
+                    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+                    rdm_git::is_ancestor_at(&cwd, ancestor, descendant).map_err(|e| e.to_string())
+                }
+                #[cfg(not(feature = "git"))]
+                {
+                    let _ = (ancestor, descendant);
+                    Err("no git checkout to read".to_string())
+                }
+            }),
+        }
+    }
+
+    /// The repositories a status write's worktree side reads: the two
+    /// repositories' worktrees, each refused when it is the plan repo, with
+    /// git's commit check run where the commands run it.
+    #[cfg(feature = "ext-worktrees")]
+    pub(crate) fn worktree_ports(&self) -> rdm_ext_worktrees::status::WorktreePorts<'_> {
         use rdm_core::source::WorktreeRepo;
 
         let unavailable = || "no git checkout to read".to_string();
-        #[cfg(feature = "git")]
         let checkout_worktrees: Result<&dyn WorktreeRepo, String> = match &self.checkout_worktrees {
             Some(repo) => Ok(repo),
             None => Err(self
@@ -126,7 +152,6 @@ impl WorkspaceOwner {
                 .clone()
                 .unwrap_or_else(unavailable)),
         };
-        #[cfg(feature = "git")]
         let source_worktrees: Result<&dyn WorktreeRepo, String> = match (
             &self.source_location,
             &self.source_distinct_error,
@@ -137,56 +162,12 @@ impl WorkspaceOwner {
             (_, None, Some(repo)) => Ok(repo),
             _ => Err(unavailable()),
         };
-        #[cfg(not(feature = "git"))]
-        let (checkout_worktrees, source_worktrees): (
-            Result<&dyn WorktreeRepo, String>,
-            Result<&dyn WorktreeRepo, String>,
-        ) = (Err(unavailable()), Err(unavailable()));
-        rdm_core::ops::status_write::StatusWriteEnv {
-            #[cfg(feature = "git")]
-            checkout: self
-                .checkout
-                .as_ref()
-                .map(|r| r as &dyn rdm_core::source::ChangeSource),
-            #[cfg(not(feature = "git"))]
-            checkout: None,
+        rdm_ext_worktrees::status::WorktreePorts {
             checkout_worktrees,
             source_worktrees,
-            is_ancestor: Box::new(move |ancestor: &str, descendant: &str| {
-                #[cfg(feature = "git")]
-                {
-                    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                    rdm_git::is_ancestor_at(&cwd, ancestor, descendant).map_err(|e| e.to_string())
-                }
-                #[cfg(not(feature = "git"))]
-                {
-                    let _ = (ancestor, descendant);
-                    Err(unavailable())
-                }
-            }),
             commit_exists: Box::new(move |path: &Path, sha: &str| {
-                #[cfg(feature = "git")]
-                {
-                    rdm_git::commit_exists_at(path, sha).map_err(|e| e.to_string())
-                }
-                #[cfg(not(feature = "git"))]
-                {
-                    let _ = (path, sha);
-                    Err(unavailable())
-                }
+                rdm_git::commit_exists_at(path, sha).map_err(|e| e.to_string())
             }),
-        }
-    }
-
-    /// The source repository's worktrees for `review source`, which binds
-    /// the selected source whether or not it is distinct from the plan
-    /// repo; or why there is none.
-    #[cfg(all(feature = "git", feature = "ext-reviews"))]
-    pub(crate) fn source_worktrees(&self) -> Result<&dyn rdm_core::source::WorktreeRepo, String> {
-        match (&self.source_location, &self.source_worktrees) {
-            (Some(Err(reason)), _) => Err(reason.clone()),
-            (_, Some(repo)) => Ok(repo),
-            _ => Err("no source repository to read".to_string()),
         }
     }
 

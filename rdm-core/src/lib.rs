@@ -50,9 +50,8 @@ pub mod root;
 pub mod source_select;
 /// Hierarchical tree view of plan repo contents.
 pub mod tree;
-/// The read-only worktree port the `reviewed` transition gate's cleanliness
-/// precondition reads through, plus a fail-closed `git status --porcelain`
-/// parser and an in-memory double for tests.
+/// The worktree observation vocabulary the worktrees extension answers in
+/// and the `reviewed` transition gate's cleanliness precondition reads.
 pub mod worktree;
 
 /// The document kernel this crate builds on, for naming its items (such as
@@ -62,5 +61,3 @@ pub use rdm_kernel as kernel;
 /// port, and the store, session and lock machinery, re-exported from
 /// `rdm-kernel` at the paths they had in this crate.
 pub use rdm_kernel::{doc, edge, kind, lock, markdown, query, session, source, store, tags};
-
-pub use worktree::{ReviewSource, ReviewSourceRequest, resolve_review_source};

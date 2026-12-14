@@ -1,118 +1,59 @@
 //! What `phase update` and `task update` read from the invoking environment
 //! before a status write: the `review_sha`/`review_branch` stamp, the
-//! explicit source binding, the `--start-commit` validation, the
-//! needs-review warning and the `reviewed` gate's worktree probe.
+//! needs-review warning, and the refusal of a source binding without a
+//! status.
 //!
-//! The environment arrives as [`StatusWriteEnv`] — the invoking checkout's
-//! change source, the repositories' worktrees, and two git queries — so the
-//! CLI (over git directly) and an operation (over the host's workspace
+//! The worktree side of the write — binding an explicit source checkout,
+//! validating `--start-commit` and observing the item's worktree for the
+//! `reviewed` gate — is the worktrees extension's (`rdm_ext_worktrees`,
+//! the `worktree.status` operation). Its answer arrives here as a
+//! [`WorktreeStatus`], and the invoking checkout as [`StatusWriteEnv`], so
+//! the CLI (over git directly) and an operation (over the host's workspace
 //! ports) run this one composition.
 
-use std::path::{Path, PathBuf};
+use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::item_ref::ItemRef;
-use crate::source::{ChangeSource, LinkedWorktree, WorktreeRepo};
+use crate::source::ChangeSource;
 use crate::store::Store;
-use crate::worktree::{RepoWorktreeProbe, ReviewSource, ReviewSourceRequest};
-
-/// A [`WorktreeRepo`] trait object as a sized [`WorktreeRepo`], so a
-/// [`RepoWorktreeProbe`] can run over one.
-#[derive(Clone, Copy)]
-pub struct DynWorktreeRepo<'a>(pub &'a dyn WorktreeRepo);
-
-impl WorktreeRepo for DynWorktreeRepo<'_> {
-    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
-        self.0.linked_worktrees()
-    }
-
-    fn status_porcelain(&self, checkout: &Path) -> rdm_kernel::Result<String> {
-        self.0.status_porcelain(checkout)
-    }
-
-    fn current_branch(&self, checkout: &Path) -> rdm_kernel::Result<Option<String>> {
-        self.0.current_branch(checkout)
-    }
-
-    fn head(&self, checkout: &Path) -> rdm_kernel::Result<String> {
-        self.0.head(checkout)
-    }
-
-    fn resolve_commit(&self, checkout: &Path, rev: &str) -> rdm_kernel::Result<String> {
-        self.0.resolve_commit(checkout, rev)
-    }
-
-    fn is_ancestor(&self, checkout: &Path, a: &str, d: &str) -> rdm_kernel::Result<bool> {
-        self.0.is_ancestor(checkout, a, d)
-    }
-
-    fn merge_base(&self, checkout: &Path, a: &str, b: &str) -> rdm_kernel::Result<String> {
-        self.0.merge_base(checkout, a, b)
-    }
-
-    fn changed_paths(
-        &self,
-        checkout: &Path,
-        base: &str,
-        head: &str,
-    ) -> rdm_kernel::Result<Vec<String>> {
-        self.0.changed_paths(checkout, base, head)
-    }
-
-    fn diff(&self, checkout: &Path, base: &str, head: &str) -> rdm_kernel::Result<String> {
-        self.0.diff(checkout, base, head)
-    }
-
-    fn common_dir(&self, checkout: &Path) -> rdm_kernel::Result<PathBuf> {
-        self.0.common_dir(checkout)
-    }
-
-    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf> {
-        self.0.canonical_path(path)
-    }
-}
-
-/// The worktree probe the `reviewed` gate reads.
-pub type StatusGateProbe<'a> = RepoWorktreeProbe<DynWorktreeRepo<'a>>;
+use crate::worktree::WorktreeObservation;
 
 /// Whether an ancestor (first) is an ancestor of a descendant (second) in
 /// the invoking checkout; `Err` names why git could not say.
 pub type AncestryCheck<'a> = Box<dyn Fn(&str, &str) -> Result<bool, String> + 'a>;
 
-/// Whether a SHA names a commit in the repository at a path; `Err` names
-/// why git could not say.
-pub type CommitCheck<'a> = Box<dyn Fn(&Path, &str) -> Result<bool, String> + 'a>;
-
 /// The invoking environment a status write reads.
 pub struct StatusWriteEnv<'a> {
     /// The checkout the caller runs in, when it runs in one.
     pub checkout: Option<&'a dyn ChangeSource>,
-    /// The worktrees of the checkout's project repository (refused when it
-    /// is the plan repo), or why there are none.
-    pub checkout_worktrees: Result<&'a dyn WorktreeRepo, String>,
-    /// The worktrees of the project's selected source repository (refused
-    /// when it is the plan repo), or why there are none.
-    pub source_worktrees: Result<&'a dyn WorktreeRepo, String>,
     /// Whether `ancestor` is an ancestor of `descendant` (a SHA, `HEAD` or
     /// a branch) in the invoking checkout.
     pub is_ancestor: AncestryCheck<'a>,
-    /// Whether `sha` names a commit in the repository at `path`.
-    pub commit_exists: CommitCheck<'a>,
 }
 
 /// The explicit source binding of a status write (`--source`, `--base`,
 /// `--expected-head`, `--expected-branch`, `--no-code`).
-#[derive(Debug, Clone, Default)]
+///
+/// In JSON (the `worktree.status` operation's `source` input) every field
+/// is optional and an unset one is left out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SourceBinding {
     /// `--source`: the registered checkout to bind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// `--base`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
     /// `--expected-head`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_head: Option<String>,
     /// `--expected-branch`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_branch: Option<String>,
     /// `--no-code`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_code: bool,
 }
 
@@ -138,14 +79,41 @@ pub struct StatusWriteRequest<'a> {
     pub needs_review: bool,
     /// The explicit source binding.
     pub source: SourceBinding,
-    /// `--start-commit`.
-    pub start_commit: Option<&'a str>,
     /// The project's configured default branch.
     pub default_branch: &'a str,
 }
 
+/// The source identity an explicit binding resolved: what a status write
+/// stamps as `review_sha`/`review_branch` in place of the invoking
+/// checkout's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceStamp {
+    /// The bound checkout's full HEAD SHA.
+    pub head: String,
+    /// The bound checkout's branch.
+    pub branch: String,
+}
+
+/// The worktrees extension's answer for one status write (the
+/// `worktree.status` operation's output): the explicit source binding's
+/// identity, the validated `--start-commit`, and the `reviewed` gate's one
+/// observation of the item's worktree. Every field is `None` when nothing
+/// was asked of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeStatus {
+    /// The identity the explicit source binding resolved.
+    #[serde(default)]
+    pub source: Option<SourceStamp>,
+    /// The validated `--start-commit`, to record as `started_head`.
+    #[serde(default)]
+    pub start_commit: Option<String>,
+    /// The item's worktree as observed for the `reviewed` gate.
+    #[serde(default)]
+    pub observed: Option<WorktreeObservation>,
+}
+
 /// What a status write stamps and checks, prepared before it is written.
-pub struct PreparedStatusWrite<'a> {
+pub struct PreparedStatusWrite {
     /// The `review_sha` to stamp.
     pub review_sha: Option<String>,
     /// The `review_branch` to stamp.
@@ -155,10 +123,6 @@ pub struct PreparedStatusWrite<'a> {
     /// The needs-review warning, when the stamped head has nothing to
     /// review.
     pub warning: Option<String>,
-    /// The `reviewed` gate's worktree probe: bound to the explicit source,
-    /// else over the invoking checkout's worktrees. Read only when the gate
-    /// is enabled.
-    pub gate_probe: Option<StatusGateProbe<'a>>,
 }
 
 /// Why a status write was refused before anything was written.
@@ -185,7 +149,11 @@ impl std::fmt::Display for StatusWriteError {
     }
 }
 
-fn started_head_of(store: &impl Store, project: &str, item: &ItemRef) -> Option<String> {
+/// The `started_head` recorded on the phase or task `item`, if it has one:
+/// what a status write hands the worktrees extension to default a source
+/// binding's base to. `None` for any other item, or one that cannot be read.
+#[must_use]
+pub fn recorded_started_head(store: &impl Store, project: &str, item: &ItemRef) -> Option<String> {
     match item {
         ItemRef::Phase { roadmap, stem } => crate::io::load_phase(store, project, roadmap, stem)
             .ok()
@@ -195,93 +163,6 @@ fn started_head_of(store: &impl Store, project: &str, item: &ItemRef) -> Option<
             .and_then(|doc| doc.frontmatter.started_head),
         _ => None,
     }
-}
-
-/// The explicit source binding resolved: the probe bound to it, and the
-/// identity it resolved.
-///
-/// # Errors
-///
-/// [`StatusWriteError::Refused`] with `source_worktrees`' reason when there
-/// is no source repository to bind; a [`StatusWriteError::Core`] error from
-/// [`crate::worktree::resolve_review_source`].
-pub fn bind_source<'a>(
-    store: &impl Store,
-    project: &str,
-    item: &ItemRef,
-    binding: &SourceBinding,
-    default_branch: &str,
-    report_moved_head: bool,
-    source_worktrees: &Result<&'a dyn WorktreeRepo, String>,
-) -> Result<(StatusGateProbe<'a>, ReviewSource), StatusWriteError> {
-    let repo = source_worktrees
-        .as_ref()
-        .map_err(|reason| StatusWriteError::Refused(reason.clone()))?;
-    let request = ReviewSourceRequest {
-        path: binding.path.clone(),
-        base: binding.base.clone(),
-        expected_head: binding.expected_head.clone(),
-        expected_branch: binding.expected_branch.clone(),
-        default_branch: default_branch.to_string(),
-        no_code: binding.no_code,
-        started_head: started_head_of(store, project, item),
-        report_moved_head,
-    };
-    let probe = RepoWorktreeProbe::new(DynWorktreeRepo(*repo));
-    let identity = crate::worktree::resolve_review_source(&probe, item, &request)?;
-    Ok((probe.with_source(item.clone(), request), identity))
-}
-
-/// Validates `--start-commit <sha>` for `item`: a full commit SHA that
-/// exists in the explicit `--source` checkout (`source_path`), else in the
-/// item's registered worktree.
-///
-/// # Errors
-///
-/// [`StatusWriteError::Refused`] naming `sha` when it is not a full commit
-/// SHA, when there is no checkout to validate against, or when it does not
-/// resolve to a commit there (naming that path).
-pub fn validate_start_commit(
-    item: &ItemRef,
-    source_path: Option<&str>,
-    env: &StatusWriteEnv<'_>,
-    sha: &str,
-) -> Result<String, StatusWriteError> {
-    let refused = StatusWriteError::Refused;
-    crate::model::ReviewTarget::validate_change_identity(sha, None)
-        .map_err(|e| refused(format!("invalid --start-commit '{sha}': {e}")))?;
-    let repo_path: PathBuf = match source_path {
-        Some(path) => PathBuf::from(path),
-        None => {
-            let repo = env
-                .checkout_worktrees
-                .as_ref()
-                .map_err(|e| refused(e.clone()))?;
-            let key = crate::worktree::review_worktree_item(item);
-            let registered = match key {
-                Some(key) => repo
-                    .linked_worktrees()
-                    .map_err(|e| refused(e.to_string()))?
-                    .into_iter()
-                    .find(|w| w.key == key),
-                None => None,
-            };
-            registered.map(|w| w.path).ok_or_else(|| {
-                refused(format!(
-                    "cannot validate --start-commit '{sha}': no rdm worktree is registered for \
-                     this item — create one with `rdm worktree add`, or pass --source to validate \
-                     against an explicit checkout"
-                ))
-            })?
-        }
-    };
-    if !(env.commit_exists)(&repo_path, sha).map_err(refused)? {
-        return Err(refused(format!(
-            "--start-commit '{sha}' does not resolve to a commit in '{}'",
-            repo_path.display()
-        )));
-    }
-    Ok(sha.to_string())
 }
 
 /// The needs-review warning: the stamped `review_sha` has nothing to review.
@@ -369,43 +250,38 @@ fn needs_review_warning(
     }
 }
 
-/// Everything `task update`/`phase update` read from the environment
-/// between parsing their arguments and writing: the stamp from the
-/// invoking checkout (`needs-review` only), the explicit source binding
-/// (which then supplies the stamp and the gate's probe), the
-/// `--start-commit` validation, the needs-review warning and the gate's
-/// probe over the invoking checkout's worktrees.
+/// Refuses an explicit source binding without a status: the binding only
+/// says which checkout a status write stamps.
 ///
 /// # Errors
 ///
-/// [`StatusWriteError::Refused`] for a source binding without a status,
-/// an unbindable source or an invalid `--start-commit`;
-/// [`StatusWriteError::Core`] for a source binding that does not resolve.
-pub fn prepare_status_write<'a>(
-    store: &impl Store,
-    project: &str,
-    req: &StatusWriteRequest<'_>,
-    env: &StatusWriteEnv<'a>,
-) -> Result<PreparedStatusWrite<'a>, StatusWriteError> {
-    let explicit = req.source.is_explicit();
-    if explicit && !req.status_given {
+/// [`StatusWriteError::Refused`] for a source binding without a status.
+pub fn check_source_binding(req: &StatusWriteRequest<'_>) -> Result<(), StatusWriteError> {
+    if req.source.is_explicit() && !req.status_given {
         return Err(StatusWriteError::Refused(
             "source binding requires an explicit --status".to_string(),
         ));
     }
-    let binding = if explicit {
-        Some(bind_source(
-            store,
-            project,
-            &req.item,
-            &req.source,
-            req.default_branch,
-            false,
-            &env.source_worktrees,
-        )?)
-    } else {
-        None
-    };
+    Ok(())
+}
+
+/// Everything `task update`/`phase update` read from the environment
+/// between parsing their arguments and writing: the stamp from the
+/// invoking checkout (`needs-review` only), replaced by the explicit source
+/// binding's identity from `worktree` when there is one, the `started_head`
+/// `worktree` validated, and the needs-review warning.
+///
+/// # Errors
+///
+/// [`StatusWriteError::Refused`] for a source binding without a status.
+pub fn prepare_status_write(
+    store: &impl Store,
+    project: &str,
+    req: &StatusWriteRequest<'_>,
+    env: &StatusWriteEnv<'_>,
+    worktree: &WorktreeStatus,
+) -> Result<PreparedStatusWrite, StatusWriteError> {
+    check_source_binding(req)?;
     let (mut review_sha, mut review_branch) = (None, None);
     if req.needs_review
         && let Some(checkout) = env.checkout
@@ -413,36 +289,24 @@ pub fn prepare_status_write<'a>(
         review_sha = checkout.rev_parse("HEAD").ok().flatten();
         review_branch = checkout.current_branch().ok().flatten();
     }
-    if let Some((_, source)) = &binding
+    if let Some(source) = &worktree.source
         && req.needs_review
     {
         review_sha = Some(source.head.clone());
     }
-    if let Some((_, source)) = &binding
+    if let Some(source) = &worktree.source
         && review_sha.is_some()
     {
         review_branch = Some(source.branch.clone());
     }
-    let started_head = req
-        .start_commit
-        .map(|sha| validate_start_commit(&req.item, req.source.path.as_deref(), env, sha))
-        .transpose()?;
+    let started_head = worktree.start_commit.clone();
     let warning = review_sha.as_deref().and_then(|sha| {
         needs_review_warning(store, project, req, env, sha, review_branch.as_deref())
     });
-    let gate_probe = match binding {
-        Some((probe, _)) => Some(probe),
-        None => env
-            .checkout_worktrees
-            .as_ref()
-            .ok()
-            .map(|repo| RepoWorktreeProbe::new(DynWorktreeRepo(*repo))),
-    };
     Ok(PreparedStatusWrite {
         review_sha,
         review_branch,
         started_head,
         warning,
-        gate_probe,
     })
 }

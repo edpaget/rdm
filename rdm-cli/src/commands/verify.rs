@@ -14,6 +14,13 @@
 //! into the plan document rather than into config, so a guess never silently
 //! becomes a project's durable verification contract.
 
+// `verify run` is the worktrees extension's; until its logic moves there,
+// a build without it compiles only `verify resolve` from this file.
+#![cfg_attr(
+    not(feature = "ext-worktrees"),
+    allow(dead_code, unused_imports, unused_variables)
+)]
+
 use std::path::Path;
 use std::process::Command;
 
@@ -25,6 +32,8 @@ use crate::VerifyCommand;
 use crate::commands;
 use crate::paths;
 use rdm_core::item_ref::ItemRef;
+#[cfg(feature = "ext-worktrees")]
+use rdm_ext_worktrees::items::{Calls, PlanItems};
 
 /// How many characters of merged command output `run` reports.
 ///
@@ -85,6 +94,7 @@ pub fn run(
     };
     match command {
         VerifyCommand::Resolve { project } => resolve(&configs, format, project),
+        #[cfg(feature = "ext-worktrees")]
         VerifyCommand::Run { item, project } => run_command(root, &configs, format, item, project),
     }
 }
@@ -132,6 +142,7 @@ fn resolve(configs: &Configs, format: OutputFormat, project: Option<String>) -> 
     Ok(())
 }
 
+#[cfg(feature = "ext-worktrees")]
 fn run_command(
     root: &Path,
     configs: &Configs,
@@ -170,7 +181,7 @@ fn run_command(
     }
 
     let dir = match item {
-        Some(raw) => match item_worktree(root, &project, &raw) {
+        Some(raw) => match item_worktree(root, configs.global, &project, &raw) {
             Ok(dir) => dir,
             Err(e) => {
                 // Mirror `main.rs`'s top-level error formatting so the
@@ -275,21 +286,17 @@ fn looks_like_malformed_roadmap_or_phase_ref(raw: &str) -> bool {
 /// to a *different* roadmap must keep resolving as that roadmap even in a
 /// project that also happens to have one literally named `roadmap` — only an
 /// `identifier` that is actually a phase of it flips the reading.
-fn roadmap_named_roadmap_has_phase(
-    store: &impl rdm_core::store::Store,
+#[cfg(feature = "ext-worktrees")]
+fn roadmap_named_roadmap_has_phase<C: Calls>(
+    items: &mut PlanItems<C>,
     project: &str,
     identifier: &str,
 ) -> bool {
     const LITERAL_ROADMAP_SLUG: &str = "roadmap";
-    if rdm_core::io::load_roadmap(store, project, LITERAL_ROADMAP_SLUG).is_err() {
-        return false;
-    }
-    let Ok(stem) =
-        rdm_core::ops::phase::resolve_phase_stem(store, project, LITERAL_ROADMAP_SLUG, identifier)
-    else {
-        return false;
-    };
-    rdm_core::io::load_phase(store, project, LITERAL_ROADMAP_SLUG, &stem).is_ok()
+    items.roadmap_exists(project, LITERAL_ROADMAP_SLUG)
+        && items
+            .phase_stem(project, LITERAL_ROADMAP_SLUG, identifier)
+            .is_ok()
 }
 
 /// Rewrites `raw` from the kind-prefixed reference grammar
@@ -343,14 +350,15 @@ fn roadmap_named_roadmap_has_phase(
 ///
 /// Returns an error naming the accepted `--item` grammar when `raw` parses,
 /// or looks like it was meant to parse, as `plan/<slug>` or `change/<sha>`.
-fn normalize_item_grammar(
+#[cfg(feature = "ext-worktrees")]
+fn normalize_item_grammar<C: Calls>(
     raw: &str,
-    store: &impl rdm_core::store::Store,
+    items: &mut PlanItems<C>,
     project: &str,
 ) -> Result<String> {
     match raw.parse::<rdm_core::model::ReviewTarget>() {
         Ok(rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap { roadmap })) => {
-            if roadmap_named_roadmap_has_phase(store, project, &roadmap) {
+            if roadmap_named_roadmap_has_phase(items, project, &roadmap) {
                 Ok(format!("roadmap/{roadmap}"))
             } else {
                 Ok(roadmap)
@@ -399,7 +407,7 @@ fn normalize_item_grammar(
 /// A phase always resolves to its roadmap's shared worktree — never an
 /// obsolete per-phase checkout — by routing through
 /// [`crate::worktree_item::registered_worktree_for`], keyed by the same
-/// `rdm_core::worktree::review_worktree_item` policy
+/// `rdm_ext_worktrees::probe::review_worktree_item` policy
 /// `RepoWorktreeProbe::worktree_for`/`review_source` share for the
 /// `reviewed` gate.
 ///
@@ -414,11 +422,23 @@ fn normalize_item_grammar(
 /// real "unknown phase" error from resolution is surfaced instead), when it
 /// does not resolve to a known plan item, or when no worktree is registered
 /// for the resolved item.
-fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::PathBuf> {
+#[cfg(feature = "ext-worktrees")]
+fn item_worktree(
+    root: &Path,
+    global: &GlobalConfig,
+    project: &str,
+    raw: &str,
+) -> Result<std::path::PathBuf> {
     use rdm_git::worktree;
-    let store = commands::make_store(root)?;
-    let normalized = normalize_item_grammar(raw, &store, project)?;
-    let item = match crate::worktree_item::resolve_item(&store, project, &normalized) {
+    let mut host = crate::extensions::host(global);
+    let mut store = commands::make_store(root)?;
+    let mut items = PlanItems::new(rdm_ext_worktrees::TopLevel::new(
+        &mut host,
+        &mut store,
+        rdm_host::CallContext::new(None),
+    ));
+    let normalized = normalize_item_grammar(raw, &mut items, project)?;
+    let item = match crate::worktree_item::resolve_item(&mut items, project, &normalized) {
         Ok(item) => item,
         Err(e) => {
             // A malformed `roadmap`/`phase`-prefixed reference falls
@@ -438,7 +458,7 @@ fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::Pat
             let prefix_names_existing_roadmap = raw
                 .split_once('/')
                 .map(|(prefix, _)| prefix)
-                .is_some_and(|prefix| rdm_core::io::load_roadmap(&store, project, prefix).is_ok());
+                .is_some_and(|prefix| items.roadmap_exists(project, prefix));
             return Err(
                 if looks_like_malformed_roadmap_or_phase_ref(raw) && !prefix_names_existing_roadmap
                 {
@@ -453,13 +473,13 @@ fn item_worktree(root: &Path, project: &str, raw: &str) -> Result<std::path::Pat
     let repo =
         worktree::discover_distinct_project_repo(&cwd, root).map_err(|e| anyhow::anyhow!("{e}"))?;
     // The single existing "which registered worktree serves this item?"
-    // policy (`rdm_core::worktree::review_worktree_item` composed with
+    // policy (`rdm_ext_worktrees::probe::review_worktree_item` composed with
     // `worktree::list`), shared with `RepoWorktreeProbe`/`review_source`
     // rather than re-derived here. Every `ItemRef` variant yields a key, but
     // fall back to the item's own canonical string rather than panic if
     // that ever stops being true — this value is used for nothing but
     // interpolating into a "no worktree" message.
-    let key = rdm_core::worktree::review_worktree_item(&crate::worktree_item::to_core(&item))
+    let key = rdm_ext_worktrees::probe::review_worktree_item(&crate::worktree_item::to_core(&item))
         .unwrap_or_else(|| item.canonical());
     crate::worktree_item::registered_worktree_for(&repo, &item)
         .map_err(|e| anyhow::anyhow!("{e}"))?
@@ -521,9 +541,50 @@ fn emit(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ext-worktrees"))]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
+
+    /// Plan items answered from a fixed table, as the host's `roadmap.show`
+    /// and `phase.show` would: each `(roadmap, number, stem)` is a phase,
+    /// and every roadmap named is one that exists.
+    struct Fake(Vec<(&'static str, u32, &'static str)>);
+
+    impl Calls for Fake {
+        fn call(
+            &mut self,
+            op: &str,
+            input: Value,
+        ) -> std::result::Result<Value, rdm_host::ExtensionError> {
+            let missing = || {
+                rdm_host::ExtensionError::new(
+                    "fake.not-found",
+                    "not found",
+                    rdm_host::ErrorClass::NotFound,
+                )
+            };
+            match op {
+                "roadmap.show" => self
+                    .0
+                    .iter()
+                    .any(|(r, _, _)| input["slug"] == *r)
+                    .then(|| json!({}))
+                    .ok_or_else(missing),
+                "phase.show" => self
+                    .0
+                    .iter()
+                    .find(|(r, n, stem)| {
+                        input["roadmap"] == *r
+                            && (input["stem"] == *stem
+                                || input["stem"].as_str() == Some(n.to_string().as_str()))
+                    })
+                    .map(|(_, _, stem)| json!({ "stem": stem }))
+                    .ok_or_else(missing),
+                _ => Err(missing()),
+            }
+        }
+    }
 
     #[test]
     fn tail_keeps_the_last_characters_not_the_first() {
@@ -540,30 +601,30 @@ mod tests {
         assert_eq!(tail_of(""), "");
     }
 
-    /// An empty store: `normalize_item_grammar`'s new roadmap-named-`roadmap`
-    /// carve-out consults the store only inside `roadmap_named_roadmap_has_phase`,
-    /// which returns `false` the moment `load_roadmap` finds nothing — so every
+    /// No plan items: `normalize_item_grammar`'s roadmap-named-`roadmap`
+    /// carve-out consults the items only inside `roadmap_named_roadmap_has_phase`,
+    /// which returns `false` the moment no such roadmap is found — so every
     /// PURE grammar test below (asserting today's unaffected behavior) can use
     /// this with no seeding at all.
-    fn no_roadmap_store() -> rdm_core::store::MemoryStore {
-        rdm_core::store::MemoryStore::new()
+    fn no_roadmap_store() -> PlanItems<Fake> {
+        PlanItems::new(Fake(Vec::new()))
     }
 
     const PROJ: &str = "demo";
 
     #[test]
     fn normalize_item_grammar_rewrites_the_three_worktree_kinds() {
-        let store = no_roadmap_store();
+        let mut store = no_roadmap_store();
         assert_eq!(
-            normalize_item_grammar("roadmap/auth", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/auth", &mut store, PROJ).unwrap(),
             "auth"
         );
         assert_eq!(
-            normalize_item_grammar("phase/auth/phase-1-design", &store, PROJ).unwrap(),
+            normalize_item_grammar("phase/auth/phase-1-design", &mut store, PROJ).unwrap(),
             "auth/phase-1-design"
         );
         assert_eq!(
-            normalize_item_grammar("task/fix-bug", &store, PROJ).unwrap(),
+            normalize_item_grammar("task/fix-bug", &mut store, PROJ).unwrap(),
             "task/fix-bug"
         );
     }
@@ -572,21 +633,21 @@ mod tests {
     fn normalize_item_grammar_passes_through_the_unprefixed_form_unchanged() {
         // No kind keyword before the first `/` — not a `ReviewTarget` at
         // all — so it must fall through unchanged to `ItemRef::parse`.
-        let store = no_roadmap_store();
+        let mut store = no_roadmap_store();
         assert_eq!(
-            normalize_item_grammar("auth/phase-1-design", &store, PROJ).unwrap(),
+            normalize_item_grammar("auth/phase-1-design", &mut store, PROJ).unwrap(),
             "auth/phase-1-design"
         );
         assert_eq!(
-            normalize_item_grammar("auth", &store, PROJ).unwrap(),
+            normalize_item_grammar("auth", &mut store, PROJ).unwrap(),
             "auth"
         );
     }
 
     #[test]
     fn normalize_item_grammar_refuses_plan_and_change_naming_the_grammar() {
-        let store = no_roadmap_store();
-        let err = normalize_item_grammar("plan/foo", &store, PROJ)
+        let mut store = no_roadmap_store();
+        let err = normalize_item_grammar("plan/foo", &mut store, PROJ)
             .unwrap_err()
             .to_string();
         assert!(
@@ -598,7 +659,7 @@ mod tests {
             "must name the accepted grammar: {err}"
         );
 
-        let err = normalize_item_grammar("change/HEAD", &store, PROJ)
+        let err = normalize_item_grammar("change/HEAD", &mut store, PROJ)
             .unwrap_err()
             .to_string();
         assert!(
@@ -612,8 +673,8 @@ mod tests {
         // A malformed reference under a reserved kind (`plan`/`change`)
         // still names no worktree, however it's spelled — refused up front
         // just like the well-formed case, not silently passed through.
-        let store = no_roadmap_store();
-        let err = normalize_item_grammar("plan/a/b", &store, PROJ)
+        let mut store = no_roadmap_store();
+        let err = normalize_item_grammar("plan/a/b", &mut store, PROJ)
             .unwrap_err()
             .to_string();
         assert!(
@@ -621,7 +682,7 @@ mod tests {
             "must say the reference names no worktree: {err}"
         );
 
-        let err = normalize_item_grammar("change/a/b", &store, PROJ)
+        let err = normalize_item_grammar("change/a/b", &mut store, PROJ)
             .unwrap_err()
             .to_string();
         assert!(
@@ -636,8 +697,8 @@ mod tests {
         // malformed `task/<slug>` reference (an extra segment) must be
         // refused up front here rather than silently reinterpreted by
         // `ItemRef::parse` as a task whose slug is literally `a/b`.
-        let store = no_roadmap_store();
-        let err = normalize_item_grammar("task/a/b", &store, PROJ)
+        let mut store = no_roadmap_store();
+        let err = normalize_item_grammar("task/a/b", &mut store, PROJ)
             .unwrap_err()
             .to_string();
         assert!(
@@ -654,13 +715,13 @@ mod tests {
         // `phase` still has to resolve through the ordinary grammar.
         // `item_worktree` is what replaces the garbled nested error with an
         // actionable one, and only once real resolution has failed.
-        let store = no_roadmap_store();
+        let mut store = no_roadmap_store();
         assert_eq!(
-            normalize_item_grammar("phase/auth", &store, PROJ).unwrap(),
+            normalize_item_grammar("phase/auth", &mut store, PROJ).unwrap(),
             "phase/auth"
         );
         assert_eq!(
-            normalize_item_grammar("roadmap/a/b", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/a/b", &mut store, PROJ).unwrap(),
             "roadmap/a/b"
         );
     }
@@ -674,41 +735,17 @@ mod tests {
         // without the carve-out this always collapsed to the bare roadmap
         // slug `design` — losing the literal `roadmap` prefix — and resolved
         // (or failed to) as a roadmap named `design` instead of the phase.
-        let mut store = rdm_core::store::MemoryStore::new();
-        rdm_core::ops::init::init(&mut store).unwrap();
-        rdm_core::ops::project::create_project(&mut store, PROJ, "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
-            &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
-                project: PROJ,
-                slug: "roadmap",
-                title: "Roadmap",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::phase::create_phase(
-            &mut store,
-            rdm_core::ops::phase::CreatePhase {
-                project: PROJ,
-                roadmap: "roadmap",
-                slug: "design",
-                title: "Design",
-                number: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let mut store = PlanItems::new(Fake(vec![("roadmap", 1, "phase-1-design")]));
 
         assert_eq!(
-            normalize_item_grammar("roadmap/phase-1-design", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/phase-1-design", &mut store, PROJ).unwrap(),
             "roadmap/phase-1-design",
             "must prefer the <roadmap>/<stem> phase reading, not collapse to a bare roadmap slug"
         );
         // The numeric stem form must resolve too — `resolve_phase_stem`
         // handles the digit-to-stem translation inside the carve-out check.
         assert_eq!(
-            normalize_item_grammar("roadmap/1", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/1", &mut store, PROJ).unwrap(),
             "roadmap/1",
             "a numeric identifier that resolves as a real phase must also take the phase reading"
         );
@@ -717,7 +754,7 @@ mod tests {
         // roadmap must fall back to today's behavior — an ordinary roadmap
         // reference — so this never over-fires for an unrelated slug.
         assert_eq!(
-            normalize_item_grammar("roadmap/no-such-phase", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/no-such-phase", &mut store, PROJ).unwrap(),
             "no-such-phase",
             "an identifier that is not a real phase must still read as an ordinary roadmap reference"
         );
@@ -731,44 +768,13 @@ mod tests {
         // `auth`. `roadmap/auth` must still read as "the roadmap named
         // `auth`", never as a phase of the `roadmap`-named roadmap — `auth`
         // is not one of its phases, so the carve-out must not fire.
-        let mut store = rdm_core::store::MemoryStore::new();
-        rdm_core::ops::init::init(&mut store).unwrap();
-        rdm_core::ops::project::create_project(&mut store, PROJ, "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
-            &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
-                project: PROJ,
-                slug: "roadmap",
-                title: "Roadmap",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::phase::create_phase(
-            &mut store,
-            rdm_core::ops::phase::CreatePhase {
-                project: PROJ,
-                roadmap: "roadmap",
-                slug: "design",
-                title: "Design",
-                number: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
-            &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
-                project: PROJ,
-                slug: "auth",
-                title: "Auth",
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        let mut store = PlanItems::new(Fake(vec![
+            ("roadmap", 1, "phase-1-design"),
+            ("auth", 0, ""),
+        ]));
 
         assert_eq!(
-            normalize_item_grammar("roadmap/auth", &store, PROJ).unwrap(),
+            normalize_item_grammar("roadmap/auth", &mut store, PROJ).unwrap(),
             "auth",
             "an ordinary roadmap/<slug> reference to a DIFFERENT roadmap must keep working"
         );

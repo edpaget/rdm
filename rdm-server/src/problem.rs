@@ -90,12 +90,7 @@ impl From<&Error> for ProblemDetail {
             // by a rule over the plan repo's state. (The `reviewed` gate's
             // refusals are the gates extension's errors, mapped by class in
             // `From<&ExtensionError>`.)
-            Error::WriteRefused { .. }
-            // Conflict-shaped for the same reason: the request is
-            // well-formed, but the repository/probe state contradicts it.
-            | Error::ReviewSourceItemMismatch { .. }
-            | Error::ReviewSourceBranchChanged { .. }
-            | Error::ReviewSourceDetached { .. } => ProblemDetail {
+            Error::WriteRefused { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Conflict".to_string(),
                 status: 409,

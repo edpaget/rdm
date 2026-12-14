@@ -12,11 +12,39 @@ use crate::commands;
 use crate::paths;
 use crate::table;
 
+/// The plan items in the plan repo at `root`, read through the host's item
+/// operations (`phase.show`, `task.show`, `roadmap.show`).
+struct Items {
+    host: rdm_host::ExtensionHost<'static>,
+    store: crate::AppStore,
+}
+
+impl Items {
+    fn open(root: &Path, global_config: &rdm_core::config::GlobalConfig) -> Result<Items> {
+        Ok(Items {
+            host: crate::extensions::host(global_config),
+            store: commands::make_store(root)?,
+        })
+    }
+
+    fn plan_items(
+        &mut self,
+    ) -> rdm_ext_worktrees::PlanItems<rdm_ext_worktrees::TopLevel<'_, 'static, crate::AppStore>>
+    {
+        rdm_ext_worktrees::PlanItems::new(rdm_ext_worktrees::TopLevel::new(
+            &mut self.host,
+            &mut self.store,
+            rdm_host::CallContext::new(None),
+        ))
+    }
+}
+
 /// Dispatches a `rdm worktree` subcommand.
 pub fn run(
     command: WorktreeCommand,
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
 ) -> Result<()> {
     match command {
@@ -24,7 +52,15 @@ pub fn run(
             item,
             base,
             project,
-        } => add(root, repo_config, format, &item, base.as_deref(), project),
+        } => add(
+            root,
+            repo_config,
+            global_config,
+            format,
+            &item,
+            base.as_deref(),
+            project,
+        ),
         WorktreeCommand::List => list(format),
         WorktreeCommand::Current { project } => current(root, repo_config, format, project),
         WorktreeCommand::Remove {
@@ -35,6 +71,7 @@ pub fn run(
         } => remove(
             root,
             repo_config,
+            global_config,
             format,
             &target,
             delete_branch,
@@ -49,6 +86,7 @@ pub fn run(
         } => prune(
             root,
             repo_config,
+            global_config,
             format,
             delete_branch,
             force,
@@ -69,14 +107,16 @@ pub fn run(
 fn add(
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
     raw_item: &str,
     base: Option<&str>,
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let store = commands::make_store(root)?;
-    let item = crate::worktree_item::resolve_item(&store, &project, raw_item).map_err(map_err)?;
+    let mut items = Items::open(root, global_config)?;
+    let item = crate::worktree_item::resolve_item(&mut items.plan_items(), &project, raw_item)
+        .map_err(map_err)?;
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_distinct_project_repo(&cwd, root).map_err(map_err)?;
     // Default the base to the invoking checkout's current branch rather than
@@ -209,6 +249,7 @@ fn current(
 fn remove(
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
     target: &str,
     delete_branch: bool,
@@ -216,8 +257,8 @@ fn remove(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let store = commands::make_store(root)?;
-    let resolved = crate::worktree_item::resolve_target(&store, &project, target);
+    let mut items = Items::open(root, global_config)?;
+    let resolved = crate::worktree_item::resolve_target(&mut items.plan_items(), &project, target);
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_project_repo(&cwd).map_err(map_err)?;
     let removed = worktree::remove(
@@ -246,6 +287,7 @@ fn remove(
 fn prune(
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
     delete_branch: bool,
     force: bool,
@@ -253,12 +295,12 @@ fn prune(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let store = commands::make_store(root)?;
+    let mut items = Items::open(root, global_config)?;
     let cwd = std::env::current_dir().context("cannot determine current directory")?;
     let repo = worktree::discover_project_repo(&cwd).map_err(map_err)?;
     let results = crate::worktree_item::prune(
         &repo,
-        &store,
+        &mut items.plan_items(),
         &project,
         PruneOptions {
             delete_branch,

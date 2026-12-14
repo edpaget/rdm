@@ -355,9 +355,9 @@ fn run() -> Result<()> {
             commands::hook::run(command)?;
         }
 
-        #[cfg(feature = "git")]
+        #[cfg(feature = "ext-worktrees")]
         Command::Worktree { command } => {
-            commands::worktree::run(command, &root, &repo_config, format)?;
+            commands::worktree::run(command, &root, &repo_config, &global_config, format)?;
         }
 
         #[cfg(feature = "git")]

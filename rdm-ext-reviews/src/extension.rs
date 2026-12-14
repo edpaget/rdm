@@ -187,19 +187,6 @@ fn operations() -> Vec<OperationSpec> {
             None,
         ),
         op(
-            "review.source",
-            "The source identity a review of an item binds: checkout, branch, base, head",
-            &["project", "on"],
-            json!({
-                "project": project(), "on": slug(), "source": string(), "base": string(),
-                "expected_head": string(), "expected_branch": string(), "no_code": boolean()
-            }),
-            object_with(&["item", "repository", "path", "branch", "base", "head"]),
-            false,
-            &[],
-            None,
-        ),
-        op(
             "review.pending",
             "The needs-review items in scope of the invoking checkout",
             &["project"],
@@ -331,19 +318,6 @@ struct UpdateInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SourceInput {
-    project: String,
-    on: String,
-    source: Option<String>,
-    base: Option<String>,
-    expected_head: Option<String>,
-    expected_branch: Option<String>,
-    #[serde(default)]
-    no_code: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct DeleteInput {
     project: String,
     review_id: String,
@@ -355,16 +329,6 @@ struct DeleteInput {
 /// [`Error::into_extension_error`](crate::Error::into_extension_error)).
 fn core(err: impl Into<crate::Error>) -> ExtensionError {
     err.into().into_extension_error()
-}
-
-/// A status-write refusal or core error as this extension reports it.
-fn status_error(err: rdm_core::ops::status_write::StatusWriteError) -> ExtensionError {
-    match err {
-        rdm_core::ops::status_write::StatusWriteError::Core(err) => core(err),
-        rdm_core::ops::status_write::StatusWriteError::Refused(message) => {
-            KIT.invalid_input(message)
-        }
-    }
 }
 
 /// The workspace's source repository a `change/` review reads, or why there
@@ -928,43 +892,6 @@ impl Extension for ReviewsExtension {
                         .map_err(core)?;
                 }
                 review_now(&store, &project, &review_id, false)
-            }
-            "review.source" => {
-                let SourceInput {
-                    project,
-                    on,
-                    source,
-                    base,
-                    expected_head,
-                    expected_branch,
-                    no_code,
-                } = KIT.input(raw)?;
-                let target = rdm_core::model::parse_review_target_ref(&store, &project, &on)
-                    .map_err(core)?;
-                let item = match rdm_core::link::parse(&format!("rdm:{}", target.label())) {
-                    Ok(rdm_core::link::Link::Doc(doc)) => ItemRef::from_doc_ref(&doc),
-                    _ => None,
-                }
-                .ok_or_else(|| KIT.invalid_input("review source requires an item"))?;
-                let default_branch = rdm_extkit::status::default_branch(KIT, &store, &project)?;
-                let ports = rdm_extkit::status::StatusPorts::new(store.host_ref());
-                let (_, identity) = rdm_core::ops::status_write::bind_source(
-                    &store,
-                    &project,
-                    &item,
-                    &rdm_core::ops::status_write::SourceBinding {
-                        path: source,
-                        base,
-                        expected_head,
-                        expected_branch,
-                        no_code,
-                    },
-                    &default_branch,
-                    no_code,
-                    &ports.source_worktrees(),
-                )
-                .map_err(status_error)?;
-                KIT.output(identity)
             }
             "review.pending" | "review.restamp" => {
                 let ProjectInput { project } = KIT.input(raw)?;

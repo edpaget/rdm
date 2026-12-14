@@ -78,9 +78,9 @@ mod tests {
     use crate::Cli;
 
     /// The built-in operations no derived command serves: the kernel's
-    /// queries, and the models, gates and reviews extensions' operations other
-    /// extensions call through the host.
-    const OPERATION_ONLY: [&str; 8] = [
+    /// queries, and the models, gates, reviews and worktrees extensions'
+    /// operations other extensions call through the host.
+    const OPERATION_ONLY: [&str; 9] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -89,6 +89,7 @@ mod tests {
         "model.step",
         "gate.check",
         "review.annotations",
+        "worktree.status",
     ];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party

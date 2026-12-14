@@ -205,14 +205,6 @@ pub fn run(
             if explicit_source && status.is_none() {
                 anyhow::bail!("source binding requires an explicit --status");
             }
-            #[cfg(not(feature = "git"))]
-            if explicit_source {
-                anyhow::bail!("explicit source binding requires git support");
-            }
-            #[cfg(not(feature = "git"))]
-            if start_commit.is_some() {
-                anyhow::bail!("--start-commit requires git support");
-            }
             #[cfg(feature = "git")]
             let default_branch = rdm_core::config::resolve_default_branch(
                 Some(&project),
@@ -224,29 +216,44 @@ pub fn run(
             .value;
             #[cfg(not(feature = "git"))]
             let (default_branch, _) = (String::new(), global_config);
+            let item = rdm_core::item_ref::ItemRef::Task { slug: slug.clone() };
+            // Its error is reported where it always was, after the worktree
+            // side and the stamp; until then an unreadable setting observes,
+            // as an enabled gate would.
+            let gate_enabled =
+                rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
+                    std::env::var(k).ok()
+                });
+            let reviewed = status == Some(rdm_core::model::TaskStatus::Reviewed);
             let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
+            let worktree = commands::worktree_status(
+                store,
+                &project,
+                &workspace,
+                &item,
+                &binding,
+                &default_branch,
+                start_commit,
+                reviewed && !matches!(gate_enabled, Ok(false)),
+            )?;
             let prepared = commands::prepare_status_write(
                 store,
                 &project,
                 &workspace,
                 &rdm_core::ops::status_write::StatusWriteRequest {
-                    item: rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+                    item: item.clone(),
                     status_given: status.is_some(),
                     needs_review: status == Some(rdm_core::model::TaskStatus::NeedsReview),
                     source: binding,
-                    start_commit: start_commit.as_deref(),
                     default_branch: &default_branch,
                 },
+                &worktree,
             )?;
             let review_sha = prepared.review_sha;
             let review_branch = prepared.review_branch;
             let started_head = prepared.started_head;
             let needs_review_warning = prepared.warning;
-            let gate_enabled =
-                rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
-                    std::env::var(k).ok()
-                })
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let gate_enabled = gate_enabled.map_err(|e| anyhow::anyhow!("{e}"))?;
             let gate_actor = if override_gate.is_some() {
                 Some(paths::resolve_review_author(None)?)
             } else {
@@ -257,13 +264,10 @@ pub fn run(
             let gate_override = commands::reviewed_gate_update(
                 store,
                 &project,
-                &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
-                status == Some(rdm_core::model::TaskStatus::Reviewed),
+                &item,
+                reviewed,
                 gate_enabled,
-                prepared
-                    .gate_probe
-                    .as_ref()
-                    .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
+                worktree.observed,
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
             )

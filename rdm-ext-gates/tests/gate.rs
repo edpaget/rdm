@@ -1,14 +1,15 @@
 //! Coverage of the write-time `reviewed` transition gate.
 //!
-//! Everything here runs against [`MemoryStore`] plus
-//! [`MemoryWorktreeProbe`] — no git, no filesystem — which is the whole point
-//! of pushing the worktree question behind a port: the three preconditions,
-//! their fixed evaluation order, and the fail-closed branches are all
-//! exercisable as pure logic.
+//! Everything here runs against [`MemoryStore`] plus a local
+//! [`MemoryWorktreeProbe`] that answers with [`WorktreeObservation`] values
+//! built directly — no git, no filesystem, and no dependency on the
+//! worktrees extension that produces observations in rdm: the three
+//! preconditions, their fixed evaluation order, and the fail-closed branches
+//! are all exercisable as pure logic over the observation as data.
 //!
 //! A test describes the gate as a [`Gate`]: enforcing over a probe, or
-//! disabled, with an optional override. Each evaluation observes the probe
-//! once, as a writer does before its write, and hands the gate that
+//! disabled, with an optional override. Each evaluation takes the probe's
+//! answer once, as a writer does before its write, and hands the gate that
 //! [`WorktreeObservation`]. The gated writes are [`decide`] plus core's
 //! `*_with_gate_override` write, the pair every surface runs.
 
@@ -19,21 +20,84 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
 use rdm_core::store::{MemoryStore, Store};
-use rdm_core::worktree::{MemoryWorktreeProbe, WorktreeObservation, WorktreeProbe};
+use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, decide};
 use rdm_host::CallContext;
 use serde_json::json;
 
+/// The worktree observations a test seeds, per item: what the worktrees
+/// extension would answer, built as data. An item seeded with nothing is
+/// the probe's benign miss.
+#[derive(Debug, Default, Clone)]
+struct MemoryWorktreeProbe {
+    /// `item.label()` → the check to report.
+    known: std::collections::HashMap<String, WorktreeCheck>,
+    /// `item.label()`s whose probe fails outright.
+    errors: Vec<String>,
+}
+
+impl MemoryWorktreeProbe {
+    /// No worktrees: every observation is a benign miss.
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Seeds `item` as having a worktree at `path` with these `dirty`
+    /// paths (an empty slice = clean).
+    fn with_worktree(mut self, item: &ItemRef, path: &str, dirty: &[&str]) -> Self {
+        self.known.insert(
+            item.label(),
+            WorktreeCheck {
+                path: path.to_string(),
+                head: None,
+                branch: None,
+                dirty: dirty.iter().map(|s| (*s).to_string()).collect(),
+                truncated: 0,
+                observable: true,
+            },
+        );
+        self
+    }
+
+    /// Sets the observed HEAD of a seeded worktree.
+    fn with_head(mut self, item: &ItemRef, head: &str) -> Self {
+        if let Some(check) = self.known.get_mut(&item.label()) {
+            check.head = Some(head.to_string());
+        }
+        self
+    }
+
+    /// Seeds `item` as unobservable: the probe failed.
+    fn with_error(mut self, item: &ItemRef) -> Self {
+        self.errors.push(item.label());
+        self
+    }
+
+    /// The observation of `item`, as a writer hands it to the gate.
+    fn observe(&self, item: &ItemRef) -> WorktreeObservation {
+        let label = item.label();
+        if self.errors.contains(&label) {
+            return WorktreeObservation::Error {
+                message: format!("git error: simulated probe failure for {label}"),
+            };
+        }
+        match self.known.get(&label) {
+            Some(check) => WorktreeObservation::Check(check.clone()),
+            None => WorktreeObservation::None,
+        }
+    }
+}
+
 /// The gate a test evaluates a write against.
 struct Gate<'a> {
     enabled: bool,
-    probe: Option<&'a dyn WorktreeProbe>,
+    probe: Option<&'a MemoryWorktreeProbe>,
     over: Option<(&'a str, &'a str)>,
 }
 
 impl<'a> Gate<'a> {
     /// A gate enforcing over `probe`, observed at each evaluation.
-    fn enforcing(probe: Option<&'a dyn WorktreeProbe>) -> Self {
+    fn enforcing(probe: Option<&'a MemoryWorktreeProbe>) -> Self {
         Gate {
             enabled: true,
             probe,
@@ -59,9 +123,7 @@ impl<'a> Gate<'a> {
     /// The [`ReviewedGate`] one write of `item` is evaluated against: the
     /// probe observed once, now.
     fn on(&self, item: &ItemRef) -> ReviewedGate {
-        let observed = self
-            .probe
-            .map(|probe| WorktreeObservation::observe(probe, item));
+        let observed = self.probe.map(|probe| probe.observe(item));
         let gate = if self.enabled {
             ReviewedGate::enforcing(observed)
         } else {

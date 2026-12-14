@@ -154,10 +154,10 @@ pub fn current_branch_at(path: &Path) -> Result<Option<String>> {
 
 /// Raw `git status --porcelain` output for the working tree at `path`.
 ///
-/// Returned verbatim (lossily UTF-8 decoded) for
-/// `rdm_core::worktree::parse_porcelain` to interpret, so the "what counts
-/// as dirty" rule lives in core — where it is unit-tested — rather than being
-/// re-derived at each git call site.
+/// Returned verbatim (lossily UTF-8 decoded) for the worktrees extension's
+/// `rdm_ext_worktrees::probe::parse_porcelain` to interpret, so the "what
+/// counts as dirty" rule lives in one place — where it is unit-tested —
+/// rather than being re-derived at each git call site.
 ///
 /// # Errors
 ///

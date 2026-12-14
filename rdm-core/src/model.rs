@@ -660,7 +660,7 @@ pub struct Phase {
     /// first implementer dispatch.
     /// Unlike [`Phase::review_sha`] (re-stamped on every `needs-review`
     /// transition), this field records where the phase's own work *began*,
-    /// so [`rdm review source`](crate::worktree) can default a phase's
+    /// so `rdm review source` (`rdm_ext_worktrees::source`) can default a phase's
     /// review `base` to it rather than to the merge-base with the default
     /// branch — scoping the review to this phase's own commits in a shared
     /// roadmap worktree. See `docs/change-reviews.md` § "The target".

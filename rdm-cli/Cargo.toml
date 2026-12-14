@@ -26,6 +26,7 @@ rdm-ext-search = { path = "../rdm-ext-search", optional = true }
 rdm-ext-projects = { path = "../rdm-ext-projects", optional = true }
 rdm-ext-models = { path = "../rdm-ext-models", optional = true }
 rdm-ext-gates = { path = "../rdm-ext-gates", optional = true }
+rdm-ext-worktrees = { path = "../rdm-ext-worktrees", optional = true }
 rdm-store-fs = { path = "../rdm-store-fs" }
 rdm-transcript = { path = "../rdm-transcript", optional = true }
 rdm-git = { path = "../rdm-git", optional = true }
@@ -44,7 +45,7 @@ tokio = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 
 [features]
-default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates"]
+default = ["server", "git", "ext-tasks", "ext-projects", "ext-search", "ext-plans", "ext-runs", "ext-links", "ext-roadmaps", "ext-reviews", "ext-agent-config", "ext-models", "ext-gates", "ext-worktrees"]
 # First-party extensions are cargo features of the binary: each compiles
 # one built-in extension crate into `rdm`.
 ext-tasks = ["dep:rdm-ext-tasks"]
@@ -63,6 +64,11 @@ ext-models = ["dep:rdm-ext-models"]
 # gate.check operation and a validate subscription. A plan repo that enables
 # `gates.reviewed` requires it, so a build without it refuses such a repo.
 ext-gates = ["dep:rdm-ext-gates"]
+# The worktrees extension: `rdm worktree`, `rdm verify run`, `rdm review
+# source`, the review.source and worktree.status operations, and the worktree
+# side of a status write (`--source`, `--start-commit`, the `reviewed` gate's
+# worktree observation). It composes rdm-git, so it needs `git`.
+ext-worktrees = ["dep:rdm-ext-worktrees", "git"]
 git = ["dep:rdm-git", "dep:rdm-store-git", "rdm-server?/git"]
 server = ["dep:rdm-server", "dep:tokio", "dep:axum"]
 

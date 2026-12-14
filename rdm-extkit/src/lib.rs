@@ -238,9 +238,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         E::InvalidChangeRevisionInput(_)
         | E::TaskMergeIntoSelf(_)
         | E::TaskMergeNoSources
-        | E::ReviewSourceItemMismatch { .. }
-        | E::ReviewSourceBranchChanged { .. }
-        | E::ReviewSourceDetached { .. }
         | E::InvalidReviewTargetRef(_)
         | E::InvalidBacklinkTarget { .. }
         | E::ChangeTargetHasNoDocument(_)
@@ -283,21 +280,21 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
 
 /// The status-write environment over a host's workspace ports, the
 /// configuration a status write resolves, the `gate.override` context
-/// entry, and the `reviewed` gate reached through the host's `gate.check`
+/// entry, the worktree side reached through the host's `worktree.status`
+/// operation, and the `reviewed` gate reached through its `gate.check`
 /// operation — shared by `task.update` and `phase.update`.
 pub mod status {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     use rdm_core::config::{Config, GlobalConfig};
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::GateOverride;
     use rdm_core::ops::GateOverrideUpdate;
-    use rdm_core::ops::status_write::StatusWriteEnv;
-    use rdm_core::source::WorktreeRepo;
+    use rdm_core::ops::status_write::{SourceBinding, StatusWriteEnv, WorktreeStatus};
     use rdm_core::worktree::WorktreeObservation;
     use rdm_host::{
-        CallContext, ErrorClass, ExtensionError, Host, HostChangeSource, HostStore,
-        HostWorktreeRepo, RepoFacet, RepoRole,
+        CallContext, ErrorClass, ExtensionError, Host, HostChangeSource, HostStore, RepoFacet,
+        RepoRole,
     };
 
     use crate::Kit;
@@ -311,6 +308,12 @@ pub mod status {
 
     /// The extension that offers [`GATE_CHECK`].
     const GATES: &str = rdm_core::config::GATES_EXTENSION;
+
+    /// The operation that answers the worktree side of a status write.
+    pub const WORKTREE_STATUS: &str = "worktree.status";
+
+    /// The extension that offers [`WORKTREE_STATUS`].
+    const WORKTREES: &str = "worktrees";
 
     /// `rdm.toml` as the update commands read it: missing or unparsable is
     /// the default config.
@@ -518,13 +521,77 @@ pub mod status {
         }
     }
 
-    fn reason_or(host: &dyn Host, role: RepoRole, fallback: &str) -> String {
-        match host.repo_location(role) {
-            Some(Err(reason)) => reason,
-            _ => host
-                .repo_distinct_error(role)
-                .unwrap_or_else(|| fallback.to_string()),
+    /// The worktree side of a status write of `item`, as the host's
+    /// `worktree.status` operation answers it: the explicit `source`
+    /// binding's identity, the validated `start_commit`, and — when
+    /// `observe` — the `reviewed` gate's observation of the item's
+    /// worktree. `started_head` is the item's recorded one, which defaults a
+    /// binding's base.
+    ///
+    /// When nothing is asked it calls nothing. With no extension offering
+    /// `worktree.status`, a binding or a start commit is refused, and an
+    /// observation is simply absent: the gate then evaluates without one,
+    /// as it does for any call with no checkout attached.
+    ///
+    /// # Errors
+    ///
+    /// The operation's own refusals (`worktrees.*`) and every other failure
+    /// of the call, unchanged; with no `worktrees` extension registered, a
+    /// `refused` error for a binding or a start commit.
+    #[allow(clippy::too_many_arguments)]
+    pub fn worktree_status(
+        kit: Kit,
+        store: &mut HostStore<'_>,
+        project: &str,
+        item: &ItemRef,
+        source: &SourceBinding,
+        started_head: Option<String>,
+        start_commit: Option<String>,
+        observe: bool,
+    ) -> Result<WorktreeStatus, ExtensionError> {
+        if !source.is_explicit() && start_commit.is_none() && !observe {
+            return Ok(WorktreeStatus::default());
         }
+        let mut input = serde_json::json!({
+            "project": project,
+            "item": item,
+            "source": source,
+            "observe": observe,
+        });
+        if let Some(started_head) = &started_head {
+            input["started_head"] = serde_json::Value::String(started_head.clone());
+        }
+        if let Some(start_commit) = &start_commit {
+            input["start_commit"] = serde_json::Value::String(start_commit.clone());
+        }
+        let output = match store.host().call(WORKTREE_STATUS, input) {
+            Ok(output) => output,
+            Err(rdm_host::Error::UnknownOperation { .. }) => {
+                let unavailable = |what: &str| {
+                    ExtensionError::new(
+                        format!("{}.worktrees-unavailable", kit.ns()),
+                        format!(
+                            "{what} needs the `{WORKTREES}` extension, which is not registered"
+                        ),
+                        ErrorClass::Refused,
+                    )
+                };
+                if source.is_explicit() {
+                    return Err(unavailable("explicit source binding"));
+                }
+                if start_commit.is_some() {
+                    return Err(unavailable("`start_commit`"));
+                }
+                return Ok(WorktreeStatus::default());
+            }
+            Err(err) => return Err(ExtensionError::from(err)),
+        };
+        serde_json::from_value(output.clone()).map_err(|_| {
+            kit.internal(
+                "worktree-status",
+                format!("{WORKTREE_STATUS} returned {output}"),
+            )
+        })
     }
 
     /// Whether `ancestor` is an ancestor of `descendant` in the checkout:
@@ -556,24 +623,11 @@ pub mod status {
         Ok(base.as_deref() == Some(resolved.as_str()))
     }
 
-    /// Whether `sha` names a commit in the repository at `path`, through
-    /// whichever worktrees facet is attached.
-    fn commit_exists(host: &dyn Host, path: &Path, sha: &str) -> Result<bool, String> {
-        for role in [RepoRole::Checkout, RepoRole::Source] {
-            if host.repo_attached(role, RepoFacet::Worktrees) {
-                return Ok(host.worktree_resolve_commit(role, path, sha).is_ok());
-            }
-        }
-        Err("no git checkout is attached to this call".to_string())
-    }
-
-    /// The bridges a status write reads `host`'s workspace through, owned
-    /// so a [`StatusWriteEnv`] can borrow them.
+    /// The bridges a status write reads `host`'s checkout through, owned so
+    /// a [`StatusWriteEnv`] can borrow them.
     pub struct StatusPorts<'a> {
         host: &'a dyn Host,
         checkout: HostChangeSource<'a>,
-        checkout_worktrees: HostWorktreeRepo<'a>,
-        source_worktrees: HostWorktreeRepo<'a>,
     }
 
     impl<'a> StatusPorts<'a> {
@@ -583,65 +637,19 @@ pub mod status {
             StatusPorts {
                 host,
                 checkout: HostChangeSource::new(host, RepoRole::Checkout),
-                checkout_worktrees: HostWorktreeRepo::new(host, RepoRole::Checkout),
-                source_worktrees: HostWorktreeRepo::new(host, RepoRole::Source),
             }
         }
 
-        /// The source role's worktrees whether or not the source is
-        /// distinct from the plan repo (`review source` binds it either
-        /// way); or why there are none.
-        ///
-        /// # Errors
-        ///
-        /// Why the caller found no source repository.
-        pub fn source_worktrees(&self) -> Result<&dyn WorktreeRepo, String> {
-            match self.host.repo_location(RepoRole::Source) {
-                Some(Err(reason)) => Err(reason),
-                _ if self
-                    .host
-                    .repo_attached(RepoRole::Source, RepoFacet::Worktrees) =>
-                {
-                    Ok(&self.source_worktrees)
-                }
-                _ => Err("no source repository is attached to this call".to_string()),
-            }
-        }
-
-        /// The status-write environment: each facet the caller attached,
-        /// and for one it did not, why (as the caller recorded it).
+        /// The status-write environment: the checkout, when the caller
+        /// attached one, and git's ancestry check in it.
         #[must_use]
         pub fn env(&self) -> StatusWriteEnv<'_> {
             let host = self.host;
-            let checkout_worktrees: Result<&dyn WorktreeRepo, String> =
-                if host.repo_attached(RepoRole::Checkout, RepoFacet::Worktrees) {
-                    Ok(&self.checkout_worktrees)
-                } else {
-                    Err(reason_or(
-                        host,
-                        RepoRole::Checkout,
-                        "no git checkout is attached to this call",
-                    ))
-                };
-            let source_worktrees: Result<&dyn WorktreeRepo, String> =
-                match host.repo_location(RepoRole::Source) {
-                    Some(Err(reason)) => Err(reason),
-                    _ => match host.repo_distinct_error(RepoRole::Source) {
-                        Some(distinct) => Err(distinct),
-                        None if host.repo_attached(RepoRole::Source, RepoFacet::Worktrees) => {
-                            Ok(&self.source_worktrees)
-                        }
-                        None => Err("no source repository is attached to this call".to_string()),
-                    },
-                };
             StatusWriteEnv {
                 checkout: host
                     .repo_attached(RepoRole::Checkout, RepoFacet::Changes)
                     .then_some(&self.checkout as &dyn rdm_core::source::ChangeSource),
-                checkout_worktrees,
-                source_worktrees,
                 is_ancestor: Box::new(move |a: &str, d: &str| is_ancestor(host, a, d)),
-                commit_exists: Box::new(move |p: &Path, sha: &str| commit_exists(host, p, sha)),
             }
         }
     }

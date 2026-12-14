@@ -22,8 +22,8 @@
 //!
 //! - **`review.*` host operations** ([`ReviewsExtension`]): `review.blocked`,
 //!   `review.list`, `review.requests`, `review.show`, `review.start`,
-//!   `review.comment`, `review.submit`, `review.update`, `review.source`,
-//!   `review.pending`, `review.restamp`, `review.delete`, and the read-only
+//!   `review.comment`, `review.submit`, `review.update`, `review.pending`,
+//!   `review.restamp`, `review.delete`, and the read-only
 //!   `review.annotations`, the review comments anchored on a code location,
 //!   which `link.backlinks` calls.
 //! - **Direct calls** by the adapters that do not run through the host:

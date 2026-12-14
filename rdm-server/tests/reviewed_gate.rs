@@ -563,30 +563,6 @@ fn a_stale_change_review_refusal_is_a_409_with_a_detail() {
     );
 }
 
-/// AC3's two probe refusals are likewise conflict-shaped, not opaque 500s.
-#[test]
-fn the_probe_mismatch_refusals_are_409s_with_details() {
-    for err in [
-        rdm_core::error::Error::ReviewSourceItemMismatch {
-            expected: "phase/auth/phase-1-design".to_string(),
-            found: "task/solo".to_string(),
-        },
-        rdm_core::error::Error::ReviewSourceBranchChanged {
-            path: "/wt/auth".to_string(),
-            expected: "roadmap/auth".to_string(),
-            found: "scratch".to_string(),
-        },
-        rdm_core::error::Error::ReviewSourceDetached {
-            path: "/wt/auth".to_string(),
-            expected: "roadmap/auth".to_string(),
-        },
-    ] {
-        let p = rdm_server::problem::ProblemDetail::from(&err);
-        assert_eq!(p.status, 409, "{err:?} must be conflict-shaped");
-        assert!(p.detail.is_some(), "must carry a detail");
-    }
-}
-
 /// AC1's path refusal is caller-fixable input, so it belongs in the 400
 /// bucket rather than either the 409 or the opaque 500 one.
 #[test]

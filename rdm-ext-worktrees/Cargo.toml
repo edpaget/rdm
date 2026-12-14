@@ -1,0 +1,19 @@
+[package]
+name = "rdm-ext-worktrees"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "rdm's built-in worktrees extension: worktrees per roadmap or task, the review-source pin, the worktree side of a status write, and `verify run`"
+
+[dependencies]
+rdm-host = { path = "../rdm-host" }
+rdm-core = { path = "../rdm-core" }
+rdm-extkit = { path = "../rdm-extkit" }
+rdm-git = { path = "../rdm-git" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

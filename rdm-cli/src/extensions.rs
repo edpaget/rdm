@@ -29,7 +29,8 @@ use rdm_host::{
 /// under `ext-links`, `runs` under `ext-runs`, `plans` under `ext-plans`,
 /// `search` under `ext-search`, `tasks` under the `ext-tasks` feature,
 /// `projects` under `ext-projects`, `models` under `ext-models`,
-/// `agent-config` under `ext-agent-config` and `gates` under `ext-gates`.
+/// `agent-config` under `ext-agent-config`, `gates` under `ext-gates` and
+/// `worktrees` under `ext-worktrees`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
     #[cfg(feature = "ext-tasks")]
@@ -54,6 +55,8 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_agent_config::AgentConfigExtension::new()));
     #[cfg(feature = "ext-gates")]
     let builder = builder.extension(Box::new(rdm_ext_gates::GatesExtension::new()));
+    #[cfg(feature = "ext-worktrees")]
+    let builder = builder.extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()));
     builder
 }
 
@@ -116,6 +119,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_agent_config::AgentConfigExtension::NAME);
     #[cfg(feature = "ext-gates")]
     names.insert(rdm_ext_gates::GatesExtension::NAME);
+    #[cfg(feature = "ext-worktrees")]
+    names.insert(rdm_ext_worktrees::WorktreesExtension::NAME);
     names
 }
 

@@ -1,0 +1,281 @@
+//! `phase.update` reaches the worktree side of its write through the host's
+//! `worktree.status` operation, never through worktree code linked into
+//! this crate: with a stand-in offering `worktree.status`, the update stamps
+//! the source identity it binds and hands the gate the observation it
+//! takes; with nothing offering it, a source binding or a start commit is
+//! refused and a `reviewed` write reaches the gate unobserved.
+
+use std::sync::{Arc, Mutex};
+
+use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+use rdm_ext_roadmaps::RoadmapsExtension;
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{object, object_with, string};
+use rdm_host::{
+    CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
+    OperationSpec, Ports,
+};
+use serde_json::{Value, json};
+
+const PROJECT: &str = "demo";
+const ROADMAP: &str = "gates";
+const STEM: &str = "phase-1-enforce";
+
+const STUB: Kit = Kit::new("stand-in");
+
+/// A stand-in for the worktrees and gates extensions: it offers
+/// `worktree.status` (answering `worktree`) when `worktree` is given, and
+/// `gate.check` (answering `satisfied`) always, recording each call's input
+/// as `<op> <input>`.
+struct Stub {
+    worktree: Option<Value>,
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+fn op(name: &str) -> OperationSpec {
+    OperationSpec {
+        name: name.to_string(),
+        summary: format!("Stand-in {name}"),
+        input: object(
+            &["project", "item"],
+            json!({
+                "project": string(), "item": { "type": "object" },
+                "observed": { "type": "object" }, "source": { "type": "object" },
+                "start_commit": string(), "started_head": string(),
+                "observe": { "type": "boolean" }
+            }),
+        ),
+        output: object_with(&[]),
+        mutates: false,
+        hints: rdm_extkit::hints(&[], None),
+        renders: Vec::new(),
+    }
+}
+
+impl Extension for Stub {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let mut ops = vec![op("gate.check")];
+        if self.worktree.is_some() {
+            ops.push(op("worktree.status"));
+        }
+        STUB.manifest("0.1.0", ops)
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        raw: Value,
+        _host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        self.calls.lock().unwrap().push((op.to_string(), raw));
+        match op {
+            "gate.check" => Ok(json!({ "decision": "satisfied" })),
+            "worktree.status" => Ok(self.worktree.clone().unwrap_or_default()),
+            other => Err(STUB.unknown_operation(other)),
+        }
+    }
+}
+
+type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+
+/// A host over `RoadmapsExtension` and the stand-in.
+fn host(worktree: Option<Value>) -> (ExtensionHost<'static>, Calls) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(RoadmapsExtension::new()))
+        .extension(Box::new(Stub {
+            worktree,
+            calls: Arc::clone(&calls),
+        }))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    (host, calls)
+}
+
+/// A project with one roadmap and one `in-progress` phase that recorded a
+/// `started_head`, committed, with the `reviewed` gate enabled.
+fn seed() -> MemoryStore {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    rdm_core::ops::roadmap::create_roadmap(
+        &mut store,
+        rdm_core::ops::CreateRoadmap {
+            project: PROJECT,
+            slug: ROADMAP,
+            title: "Gates",
+            body: None,
+            priority: None,
+            tags: None,
+        },
+    )
+    .unwrap();
+    rdm_core::ops::phase::create_phase(
+        &mut store,
+        rdm_core::ops::CreatePhase {
+            project: PROJECT,
+            roadmap: ROADMAP,
+            slug: "enforce",
+            title: "Enforce",
+            number: Some(1),
+            body: None,
+            tags: None,
+            difficulty: rdm_core::ops::DifficultyUpdate::Keep,
+            model: rdm_core::ops::ModelTierUpdate::Keep,
+        },
+    )
+    .unwrap();
+    store
+        .write(
+            &phase_path(),
+            format!(
+                "---\nphase: 1\ntitle: Enforce\nstatus: in-progress\nstarted_head: {}\n---\n",
+                "c".repeat(40)
+            ),
+        )
+        .unwrap();
+    store
+        .write(
+            &rdm_core::paths::config_path(),
+            "[gates]\nreviewed = true\n".to_string(),
+        )
+        .unwrap();
+    store.commit().unwrap();
+    store
+}
+
+fn phase_path() -> RelPath {
+    rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM)
+}
+
+/// `phase.update` of the phase with `fields` added.
+fn update(
+    host: &mut ExtensionHost<'_>,
+    store: &mut MemoryStore,
+    fields: Value,
+) -> Result<Value, rdm_host::Error> {
+    let mut input = json!({ "project": PROJECT, "roadmap": ROADMAP, "stem": STEM });
+    for (key, value) in fields.as_object().unwrap() {
+        input[key] = value.clone();
+    }
+    let context = CallContext::new(Some("alice".to_string()));
+    host.call(Ports::new(store, &context), "phase.update", input)
+        .map(|outcome| outcome.output)
+}
+
+/// Asserts nothing is staged.
+fn assert_untouched(store: &mut MemoryStore) {
+    let head = store.head_sha().unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.head_sha().unwrap(), head, "something was staged");
+}
+
+fn calls_to(calls: &Calls, op: &str) -> Vec<Value> {
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == op)
+        .map(|(_, input)| input.clone())
+        .collect()
+}
+
+#[test]
+fn the_update_stamps_the_source_the_worktrees_extension_binds() {
+    let head = "a".repeat(40);
+    let (mut host, calls) = host(Some(json!({
+        "source": { "head": head, "branch": "roadmap/gates" },
+        "start_commit": null,
+        "observed": null
+    })));
+    let mut store = seed();
+    update(
+        &mut host,
+        &mut store,
+        json!({ "status": "needs-review", "source": "/wt/gates", "base": "b".repeat(40) }),
+    )
+    .unwrap();
+    let text = store.read(&phase_path()).unwrap();
+    assert!(text.contains(&format!("review_sha: {head}")), "{text}");
+    assert!(text.contains("review_branch: roadmap/gates"), "{text}");
+    let seen = calls_to(&calls, "worktree.status");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0]["started_head"], "c".repeat(40));
+    assert_eq!(
+        seen[0]["source"],
+        json!({ "path": "/wt/gates", "base": "b".repeat(40) })
+    );
+    assert_eq!(
+        seen[0]["item"],
+        json!({ "kind": "phase", "roadmap": ROADMAP, "stem": STEM })
+    );
+}
+
+#[test]
+fn the_gate_receives_the_worktrees_extensions_observation() {
+    let observed = json!({ "kind": "error", "message": "the probe failed" });
+    let (mut host, calls) = host(Some(json!({ "observed": observed })));
+    let mut store = seed();
+    update(&mut host, &mut store, json!({ "status": "reviewed" })).unwrap();
+    let asked = calls_to(&calls, "worktree.status");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert_eq!(asked[0]["observe"], true);
+    let gate = calls_to(&calls, "gate.check");
+    assert_eq!(gate.len(), 1, "{gate:?}");
+    assert_eq!(gate[0]["observed"], observed);
+}
+
+#[test]
+fn a_source_binding_without_the_worktrees_extension_is_refused() {
+    let (mut host, _) = host(None);
+    let mut store = seed();
+    let err = ExtensionError::from(
+        update(
+            &mut host,
+            &mut store,
+            json!({ "status": "needs-review", "source": "/wt/gates" }),
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(err.class, ErrorClass::Refused, "{err:?}");
+    assert_eq!(err.code, "roadmaps.worktrees-unavailable", "{err:?}");
+    assert!(
+        err.message
+            .contains("explicit source binding needs the `worktrees` extension"),
+        "{err:?}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn a_start_commit_without_the_worktrees_extension_is_refused() {
+    let (mut host, _) = host(None);
+    let mut store = seed();
+    let err = ExtensionError::from(
+        update(
+            &mut host,
+            &mut store,
+            json!({ "start_commit": "d".repeat(40) }),
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(err.class, ErrorClass::Refused, "{err:?}");
+    assert_eq!(err.code, "roadmaps.worktrees-unavailable", "{err:?}");
+    assert!(
+        err.message
+            .contains("`start_commit` needs the `worktrees` extension"),
+        "{err:?}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn a_reviewed_update_without_the_worktrees_extension_reaches_the_gate_unobserved() {
+    let (mut host, calls) = host(None);
+    let mut store = seed();
+    update(&mut host, &mut store, json!({ "status": "reviewed" })).unwrap();
+    let gate = calls_to(&calls, "gate.check");
+    assert_eq!(gate.len(), 1, "{gate:?}");
+    assert!(gate[0].get("observed").is_none(), "{:?}", gate[0]);
+    let text = store.read(&phase_path()).unwrap();
+    assert!(text.contains("status: reviewed"), "{text}");
+}

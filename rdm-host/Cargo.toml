@@ -16,7 +16,5 @@ semver = { workspace = true, features = ["serde"] }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-# Tests only: the worktree probe run over the host (`tests/workspace_port.rs`).
-rdm-core = { path = "../rdm-core" }
 rdm-store-fs = { path = "../rdm-store-fs" }
 tempfile = { workspace = true }

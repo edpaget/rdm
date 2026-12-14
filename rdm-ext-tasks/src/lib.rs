@@ -421,42 +421,53 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
     let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
     let priority = KIT.parse::<Priority>(priority)?;
     let default_branch = status::default_branch(KIT, store, &project)?;
+    let request = StatusWriteRequest {
+        item: ItemRef::Task { slug: slug.clone() },
+        status_given: status_value.is_some(),
+        needs_review: status_value == Some(TaskStatus::NeedsReview),
+        source: SourceBinding {
+            path: source,
+            base,
+            expected_head,
+            expected_branch,
+            no_code,
+        },
+        default_branch: &default_branch,
+    };
+    let refused = |err| match err {
+        StatusWriteError::Core(err) => KIT.core(err),
+        StatusWriteError::Refused(message) => KIT.invalid_input(message),
+    };
+    rdm_core::ops::status_write::check_source_binding(&request).map_err(refused)?;
+    let item = ItemRef::Task { slug: slug.clone() };
+    // Its error is reported where it always was, after the worktree side
+    // and the stamp; until then an unreadable setting observes, as an
+    // enabled gate would.
+    let gate_enabled = status::gate_enabled(KIT, store, &project);
+    let observe = reviewed && !matches!(gate_enabled, Ok(false));
+    // The worktree side reads the workspace through the host the write
+    // needs too, so the gate's one observation is taken now, before the
+    // write.
+    let started_head = rdm_core::ops::status_write::recorded_started_head(store, &project, &item);
+    let worktree = status::worktree_status(
+        KIT,
+        store,
+        &project,
+        &item,
+        &request.source,
+        started_head,
+        start_commit,
+        observe,
+    )?;
     let ports = status::StatusPorts::new(store.host_ref());
     let env = ports.env();
     let prepared = rdm_core::ops::status_write::prepare_status_write(
-        store,
-        &project,
-        &StatusWriteRequest {
-            item: ItemRef::Task { slug: slug.clone() },
-            status_given: status_value.is_some(),
-            needs_review: status_value == Some(TaskStatus::NeedsReview),
-            source: SourceBinding {
-                path: source,
-                base,
-                expected_head,
-                expected_branch,
-                no_code,
-            },
-            start_commit: start_commit.as_deref(),
-            default_branch: &default_branch,
-        },
-        &env,
+        store, &project, &request, &env, &worktree,
     )
-    .map_err(|err| match err {
-        StatusWriteError::Core(err) => KIT.core(err),
-        StatusWriteError::Refused(message) => KIT.invalid_input(message),
-    })?;
-    let gate_enabled = status::gate_enabled(KIT, store, &project)?;
-    let item = ItemRef::Task { slug: slug.clone() };
-    // The probe reads the workspace through the host the write needs too,
-    // so the gate's one observation is taken now, before the write.
+    .map_err(refused)?;
+    let gate_enabled = gate_enabled?;
     let observed = (gate_enabled && reviewed)
-        .then(|| {
-            prepared
-                .gate_probe
-                .as_ref()
-                .map(|probe| rdm_core::worktree::WorktreeObservation::observe(probe, &item))
-        })
+        .then_some(worktree.observed)
         .flatten();
     let review_sha = prepared.review_sha;
     let review_branch = prepared.review_branch;

@@ -18,8 +18,8 @@
 //!    **follow-up** (it carries `follows`), it approves only the commits
 //!    since the review it follows, so it counts only if its whole chain
 //!    holds — see [Follow-up chains](#follow-up-chains);
-//! 3. **(c)** the item's worktree, if [`rdm worktree`](rdm_core::worktree)
-//!    knows one, is clean.
+//! 3. **(c)** the item's worktree, if `rdm worktree` knows one, is clean (as
+//!    the worktrees extension observed it, [`WorktreeObservation`]).
 //!
 //! # Follow-up chains
 //!
@@ -484,8 +484,8 @@ pub enum GateDecision {
 ///   changes;
 /// - [`Error::GateWorktreeUnobservable`] when the worktree could not be
 ///   inspected at all (fail-closed). Every probe error becomes this,
-///   including the core `ReviewSourceItemMismatch`,
-///   `ReviewSourceBranchChanged` and `ReviewSourceDetached` errors, whose
+///   including the worktrees extension's `ReviewSourceItemMismatch`,
+///   `ReviewSourceBranchChanged` and `ReviewSourceDetached` refusals, whose
 ///   text names the real condition in the `cause`. A probe error
 ///   short-circuits (b)'s HEAD comparison — nothing was observed — so it
 ///   can never surface as a stale refusal;

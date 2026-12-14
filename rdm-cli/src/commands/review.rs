@@ -38,35 +38,42 @@ pub fn run(
     format: OutputFormat,
 ) -> Result<()> {
     match command {
+        #[cfg(feature = "ext-worktrees")]
         ReviewCommand::Source {
             on,
             source,
             project,
         } => {
+            // The `worktrees` extension's `review.source` operation, over the
+            // workspace this invocation selects. Its output is printed as the
+            // typed identity, so the keys keep their declared order.
             let project = paths::resolve_project(project, repo_config)?;
-            let target = rdm_core::model::parse_review_target_ref(store, &project, &on)?;
-            let item = match rdm_core::link::parse(&format!("rdm:{}", target.label()))? {
-                rdm_core::link::Link::Doc(doc) => rdm_core::item_ref::ItemRef::from_doc_ref(&doc)
-                    .context("review source requires an item")?,
-                _ => bail!("review source requires an item"),
-            };
-            let default_branch = project_default_branch(&project, raw_repo_config, global_config)?;
-            let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(&project));
-            let (_, identity) = rdm_core::ops::status_write::bind_source(
-                store,
-                &project,
-                &item,
-                &super::source_binding(&source),
-                &default_branch,
-                source.no_code,
-                &workspace.source_worktrees(),
-            )
-            .map_err(|err| match err {
-                rdm_core::ops::status_write::StatusWriteError::Core(err) => anyhow::Error::new(err),
-                rdm_core::ops::status_write::StatusWriteError::Refused(message) => {
-                    anyhow::anyhow!("{message}")
+            let mut input = serde_json::json!({ "project": project, "on": on });
+            let binding = super::source_binding(&source);
+            for (key, value) in [
+                ("source", binding.path),
+                ("base", binding.base),
+                ("expected_head", binding.expected_head),
+                ("expected_branch", binding.expected_branch),
+            ] {
+                if let Some(value) = value {
+                    input[key] = serde_json::Value::String(value);
                 }
-            })?;
+            }
+            if binding.no_code {
+                input["no_code"] = serde_json::Value::Bool(true);
+            }
+            let mut host = crate::extensions::host(global_config);
+            let outcome = super::op::invoke(
+                &mut host,
+                root,
+                "review.source",
+                input,
+                &rdm_host::CallContext::new(None),
+            )?;
+            let identity: rdm_ext_worktrees::source::ReviewSource =
+                serde_json::from_value(outcome.output)
+                    .context("review.source returned an unreadable source identity")?;
             println!("{}", serde_json::to_string_pretty(&identity)?);
         }
         ReviewCommand::Pending { project } => {

@@ -51,38 +51,6 @@ pub enum Error {
     /// not-found error of its own (see [`crate::kind_links::missing`]).
     /// Carries the reference's label, `<kind>/<id>`.
     DocumentNotFound(String),
-    /// A [`crate::worktree::WorktreeProbe`] bound to one item (via a review
-    /// source selection) was asked about a different item. A caller bug, not
-    /// a repository failure — deliberately distinct from [`Error::Git`], so
-    /// a caller can tell a mismatch from "the repository cannot be queried".
-    ReviewSourceItemMismatch {
-        /// Label of the item the probe is bound to.
-        expected: String,
-        /// Label of the item it was asked about.
-        found: String,
-    },
-    /// A registered source checkout has been switched off the branch it was
-    /// registered on, so it no longer holds the work the probe was asked
-    /// about. Distinct from [`Error::Git`] for the same reason as
-    /// [`Error::ReviewSourceItemMismatch`].
-    ReviewSourceBranchChanged {
-        /// Absolute path of the registered checkout.
-        path: String,
-        /// The branch it was registered on.
-        expected: String,
-        /// The branch it is on now, as observed.
-        found: String,
-    },
-    /// A registered source checkout is in detached-HEAD state, so it is on
-    /// no branch and cannot be matched to the branch it was registered on.
-    /// Operator-fixable, and distinct from [`Error::Git`] for the same
-    /// reason as [`Error::ReviewSourceBranchChanged`].
-    ReviewSourceDetached {
-        /// Absolute path of the registered checkout.
-        path: String,
-        /// The branch it was registered on.
-        expected: String,
-    },
     /// The specified review was not found.
     ReviewNotFound(String),
     /// A review target reference did not match `roadmap/<slug>`,
@@ -461,34 +429,6 @@ impl std::fmt::Display for Error {
                 )
             }
             Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
-            Error::ReviewSourceItemMismatch { expected, found } => {
-                write!(
-                    f,
-                    "this worktree probe is bound to {expected}, but was asked about {found} — \
-                     re-bind the probe to the item being inspected (one probe answers for one \
-                     review source)"
-                )
-            }
-            Error::ReviewSourceBranchChanged {
-                path,
-                expected,
-                found,
-            } => {
-                write!(
-                    f,
-                    "the registered checkout {path} was registered on branch '{expected}' but is \
-                     now on '{found}' — run `git switch {expected}` in it, or re-register the \
-                     checkout with `rdm worktree add`"
-                )
-            }
-            Error::ReviewSourceDetached { path, expected } => {
-                write!(
-                    f,
-                    "the registered checkout {path} is in detached-HEAD state; it was \
-                     registered on branch '{expected}' — run `git switch {expected}` in it, or \
-                     re-register the checkout with `rdm worktree add`"
-                )
-            }
             Error::ReviewNotFound(id) => {
                 write!(f, "review not found: {id}")
             }
@@ -1016,38 +956,14 @@ mod tests {
     /// rendered text carries a mid-sentence run of raw spaces. `cargo fmt`
     /// never touches string-literal contents and every other assertion on
     /// these messages is a `contains` over an intact substring, so nothing
-    /// else in the suite notices. Every gate refusal and every review-source
-    /// mismatch is operator-facing (CLI stderr, and the server's 409
-    /// problem-detail body), so the rendering is gated here for all of them
-    /// at once rather than per message.
+    /// else in the suite notices. Every one of these messages is
+    /// operator-facing (CLI stderr, and the server's problem-detail body), so
+    /// the rendering is gated here for all of them at once rather than per
+    /// message; the review-source mismatches moved with the probe to
+    /// `rdm-ext-worktrees`, which gates its own.
     #[test]
     fn operator_facing_gate_and_review_source_messages_render_without_space_runs() {
         let rendered: Vec<(&str, String)> = vec![
-            (
-                "ReviewSourceItemMismatch",
-                Error::ReviewSourceItemMismatch {
-                    expected: "task/foo".to_string(),
-                    found: "task/bar".to_string(),
-                }
-                .to_string(),
-            ),
-            (
-                "ReviewSourceBranchChanged",
-                Error::ReviewSourceBranchChanged {
-                    path: "/wt/foo".to_string(),
-                    expected: "roadmap/foo".to_string(),
-                    found: "main".to_string(),
-                }
-                .to_string(),
-            ),
-            (
-                "ReviewSourceDetached",
-                Error::ReviewSourceDetached {
-                    path: "/wt/foo".to_string(),
-                    expected: "roadmap/foo".to_string(),
-                }
-                .to_string(),
-            ),
             (
                 "ChangePathNotLinkable",
                 Error::ChangePathNotLinkable {

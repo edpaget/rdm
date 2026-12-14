@@ -309,7 +309,7 @@ pub(crate) enum Command {
         command: HookCommand,
     },
     /// Manage git worktrees keyed to plan items in the project (code) repo.
-    #[cfg(feature = "git")]
+    #[cfg(feature = "ext-worktrees")]
     Worktree {
         #[command(subcommand)]
         command: WorktreeCommand,
@@ -1649,6 +1649,7 @@ pub(crate) struct ReviewSourceArgs {
 #[derive(Subcommand)]
 pub(crate) enum ReviewCommand {
     /// Resolve a committed source range without creating or changing worktrees.
+    #[cfg(feature = "ext-worktrees")]
     Source {
         /// Intended phase/<roadmap>/<stem> or task/<slug>.
         #[arg(long)]
@@ -2046,6 +2047,7 @@ pub(crate) enum VerifyCommand {
     /// verification is never a pass. A command that legitimately exits 2 is
     /// indistinguishable from `unresolved` by exit code alone, which is why
     /// the JSON payload's `resolved` field is the contract.
+    #[cfg(feature = "ext-worktrees")]
     Run {
         /// Plan item whose worktree to run in. Accepts the `rdm worktree add`
         /// grammar (`<roadmap>/<phase>`, `task/<slug>`, or a bare
@@ -2095,7 +2097,7 @@ pub(crate) enum SessionCommand {
     Gc,
 }
 
-#[cfg(feature = "git")]
+#[cfg(feature = "ext-worktrees")]
 #[derive(Subcommand)]
 pub(crate) enum WorktreeCommand {
     /// Create (or reuse) a worktree for a plan item.

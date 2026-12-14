@@ -2,20 +2,20 @@
 //! `worktrees` facet (`worktree_*`) reach what the top-level call was given,
 //! from nested calls too, and are refused as `NoRepository` when it was
 //! given none; the recorded facts answer as attached; and the bridges
-//! answer the kernel's traits, so `rdm_core`'s worktree probe runs over the
-//! host.
+//! answer the kernel's traits, so a worktree probe runs over the host (that
+//! probe's own test is `rdm-ext-worktrees`' `host_probe.rs`).
 
 mod support;
 
 use std::sync::{Arc, Mutex};
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rdm_host::{
-    Error, ErrorClass, ExtensionError, ExtensionHost, Host, HostWorktreeRepo, Ports, RepoFacet,
-    RepoLocation, RepoPorts, RepoRole, Workspace,
+    Error, ErrorClass, ExtensionError, ExtensionHost, Host, Ports, RepoFacet, RepoLocation,
+    RepoPorts, RepoRole, Workspace,
 };
-use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
+use rdm_kernel::source::{ChangeSource, SourceEntry, SourceRepo};
 use rdm_kernel::store::MemoryStore;
 use serde_json::{Value, json};
 use support::ScriptedExtension;
@@ -419,102 +419,5 @@ fn the_recorded_facts_answer_as_attached() {
             "distinct": "it is the plan repo",
             "plan": "/plan",
         })
-    );
-}
-
-/// A repository with one registered worktree, `rm` on branch `roadmap/rm`
-/// at `/wt/rm`, with one modified file.
-struct DirtyWorktree;
-
-impl WorktreeRepo for DirtyWorktree {
-    fn linked_worktrees(&self) -> rdm_kernel::Result<Vec<LinkedWorktree>> {
-        Ok(vec![LinkedWorktree {
-            key: "rm".to_string(),
-            branch: "roadmap/rm".to_string(),
-            path: PathBuf::from("/wt/rm"),
-        }])
-    }
-
-    fn status_porcelain(&self, _: &Path) -> rdm_kernel::Result<String> {
-        Ok(" M src/lib.rs\n".to_string())
-    }
-
-    fn current_branch(&self, _: &Path) -> rdm_kernel::Result<Option<String>> {
-        Ok(Some("roadmap/rm".to_string()))
-    }
-
-    fn head(&self, _: &Path) -> rdm_kernel::Result<String> {
-        Ok("abc123".to_string())
-    }
-
-    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_kernel::Result<String> {
-        Ok(rev.to_string())
-    }
-
-    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<bool> {
-        Ok(true)
-    }
-
-    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_kernel::Result<String> {
-        Ok(a.to_string())
-    }
-
-    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<Vec<String>> {
-        Ok(vec!["src/lib.rs".to_string()])
-    }
-
-    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_kernel::Result<String> {
-        Ok(String::new())
-    }
-
-    fn common_dir(&self, path: &Path) -> rdm_kernel::Result<PathBuf> {
-        Ok(path.join(".git"))
-    }
-
-    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf> {
-        Ok(path.to_path_buf())
-    }
-}
-
-#[test]
-fn the_worktree_probe_reports_a_dirty_worktree_through_the_host() {
-    use rdm_core::worktree::{RepoWorktreeProbe, WorktreeProbe};
-
-    let kinds = support::kinds();
-    let probe = ScriptedExtension::new("alpha").op("alpha.probe", false, |_, host| {
-        let probe = RepoWorktreeProbe::new(HostWorktreeRepo::new(&*host, RepoRole::Checkout));
-        let check = probe
-            .worktree_for(&rdm_core::item_ref::ItemRef::Roadmap {
-                roadmap: "rm".to_string(),
-            })
-            .map_err(|e| ExtensionError::new("alpha.probe", e.to_string(), ErrorClass::Internal))?
-            .expect("a registered worktree");
-        Ok(json!({ "path": check.path, "branch": check.branch, "dirty": check.dirty }))
-    });
-    let mut host = ExtensionHost::builder(&kinds)
-        .extension(probe.boxed())
-        .build();
-    let worktrees = DirtyWorktree;
-    let workspace = Workspace {
-        checkout: RepoPorts {
-            worktrees: Some(&worktrees),
-            ..RepoPorts::default()
-        },
-        ..Workspace::default()
-    };
-    let mut store = MemoryStore::new();
-
-    let output = host
-        .call(
-            Ports::new(&mut store, support::context()).with_workspace(workspace),
-            "alpha.probe",
-            json!({}),
-        )
-        .unwrap()
-        .output;
-
-    assert_eq!(
-        output,
-        json!({ "path": "/wt/rm", "branch": "roadmap/rm", "dirty": ["src/lib.rs"] })
     );
 }
