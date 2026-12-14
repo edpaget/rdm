@@ -1,0 +1,5 @@
+$ rdm plan show nope --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to load plan: plan not found: nope — list existing plans with `rdm plan list`

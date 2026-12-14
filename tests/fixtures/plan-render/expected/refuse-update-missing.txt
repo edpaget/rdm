@@ -1,0 +1,5 @@
+$ rdm plan update nope --title X --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update plan: plan not found: nope — list existing plans with `rdm plan list`

@@ -1,0 +1,63 @@
+$ rdm plan create plan-new --title Third try --implements phase/alpha/phase-1-one --supersedes plan/plan-b --no-edit --project test
+status: 0
+--- stdout
+Created plan 'plan-new' in project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan list --project test
+status: 0
+--- stdout
+| Slug | Title | Status | Implements |
+|---|---|---|---|
+| plan-a | Plan A | approved | rdm:task/fix-it |
+| plan-b | Plan B | superseded | rdm:phase/alpha/phase-1-one |
+| plan-new | Third try | draft | rdm:phase/alpha/phase-1-one |
+| plan-old | Old plan | superseded | rdm:phase/alpha/phase-1-one |
+--- stderr
+
+  (2 uncommitted change(s) — run `rdm status` for details)
+$ rdm plan show plan-b --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "slug": "plan-b",
+  "project": "test",
+  "title": "Plan B",
+  "status": "superseded",
+  "implements": "rdm:phase/alpha/phase-1-one",
+  "supersedes": "rdm:plan/plan-old",
+  "created": "2026-01-06",
+  "updated": "<today>",
+  "body": "",
+  "reviews": [
+    {
+      "id": "2026-01-09-1000-cccc",
+      "author": "someone-else",
+      "state": "submitted",
+      "verdict": "comment",
+      "submitted": "2026-01-09T10:05:00Z"
+    },
+    {
+      "id": "2026-01-10-1000-aaaa",
+      "author": "tester",
+      "state": "draft"
+    }
+  ],
+  "change_reviews": [
+    {
+      "id": "2026-01-09-1100-dddd",
+      "head": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "state": "submitted",
+      "verdict": "approve",
+      "submitted": "2026-01-09T11:05:00Z"
+    },
+    {
+      "id": "2026-01-09-1200-eeee",
+      "head": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "state": "draft"
+    }
+  ]
+}
+--- stderr
+
+  (2 uncommitted change(s) — run `rdm status` for details)

@@ -1,0 +1,22 @@
+$ rdm plan update plan-a --clear-body --project test
+status: 0
+--- stdout
+Updated plan 'plan-a' → status: approved (derived from reviews)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan show plan-a --format json --project test
+status: 0
+--- stdout
+{
+  "slug": "plan-a",
+  "project": "test",
+  "title": "Plan A",
+  "status": "approved",
+  "implements": "rdm:task/fix-it",
+  "created": "2026-01-05",
+  "updated": "<today>",
+  "body": ""
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

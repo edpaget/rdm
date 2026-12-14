@@ -1,0 +1,7 @@
+$ rdm plan show plan-b --numbered --project test
+status: 0
+--- stdout
+     1	Parse with a hand-written lexer.
+     2	
+     3	Then test the parser.
+--- stderr

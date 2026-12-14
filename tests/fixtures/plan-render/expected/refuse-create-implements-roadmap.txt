@@ -1,0 +1,5 @@
+$ rdm plan create plan-new --implements roadmap/alpha --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to create plan: 'roadmap/alpha' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>

@@ -1,0 +1,13 @@
+$ rdm plan show plan-a --format markdown --project test
+status: 0
+--- stdout
+# Plan A
+
+- **Slug:** plan-a
+- **Status:** approved
+- **Implements:** rdm:task/fix-it
+- **Created:** 2026-01-05
+- **Updated:** 2026-01-05
+
+Fix the lexer.
+--- stderr

@@ -1,0 +1,14 @@
+$ rdm plan show plan-a --format json --project test
+status: 0
+--- stdout
+{
+  "slug": "plan-a",
+  "project": "test",
+  "title": "Plan A",
+  "status": "approved",
+  "implements": "rdm:task/fix-it",
+  "created": "2026-01-05",
+  "updated": "2026-01-05",
+  "body": "Fix the lexer.\n"
+}
+--- stderr

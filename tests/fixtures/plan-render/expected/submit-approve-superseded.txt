@@ -1,0 +1,47 @@
+$ rdm review submit 2026-01-10-1100-bbbb --verdict approve --no-edit --project test
+status: 0
+--- stdout
+Submitted review '2026-01-10-1100-bbbb' with verdict approve
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan show plan-old --format json --project test
+status: 0
+--- stdout
+{
+  "slug": "plan-old",
+  "project": "test",
+  "title": "Old plan",
+  "status": "superseded",
+  "implements": "rdm:phase/alpha/phase-1-one",
+  "created": "2026-01-04",
+  "updated": "2026-01-06",
+  "body": "The first attempt.\n",
+  "reviews": [
+    {
+      "id": "2026-01-10-1100-bbbb",
+      "author": "tester",
+      "state": "submitted",
+      "verdict": "approve",
+      "submitted": "<now>"
+    }
+  ]
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+$ rdm plan show plan-old --project test
+status: 0
+--- stdout
+# Old plan
+
+Slug: plan-old
+Status: superseded
+Implements: rdm:phase/alpha/phase-1-one
+Created: 2026-01-04
+Updated: 2026-01-06
+Reviews: 2026-01-10-1100-bbbb (submitted/approve)
+
+The first attempt.
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

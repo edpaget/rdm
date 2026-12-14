@@ -1,0 +1,22 @@
+$ rdm plan create plan-new --title New plan --implements task/other --body The new plan. --no-edit --format human --project test
+status: 0
+--- stdout
+Created plan 'plan-new' in project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm plan show plan-new --format json --project test
+status: 0
+--- stdout
+{
+  "slug": "plan-new",
+  "project": "test",
+  "title": "New plan",
+  "status": "draft",
+  "implements": "rdm:task/other",
+  "created": "<today>",
+  "updated": "<today>",
+  "body": "The new plan.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

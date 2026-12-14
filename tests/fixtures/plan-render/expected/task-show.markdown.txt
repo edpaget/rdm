@@ -1,0 +1,13 @@
+$ rdm task show fix-it --format markdown --project test
+status: 0
+--- stdout
+# Fix it
+
+- **Slug:** fix-it
+- **Status:** in-progress
+- **Priority:** high
+- **Created:** 2026-01-02
+- **Plans:** plan-a (approved)
+
+Fix the bug in the lexer.
+--- stderr

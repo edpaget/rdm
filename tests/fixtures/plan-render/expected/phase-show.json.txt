@@ -1,0 +1,29 @@
+$ rdm phase show 1 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Build the parser.\n",
+  "estimate_snapshot": "49cc15e7c7885b925727af9016ae7385ce023277576725400b4edc6b2b0fc11b",
+  "kind": "phase",
+  "next_phase": "phase-2-two",
+  "phase": 1,
+  "plans": [
+    {
+      "slug": "plan-b",
+      "status": "draft",
+      "title": "Plan B"
+    },
+    {
+      "slug": "plan-old",
+      "status": "superseded",
+      "title": "Old plan"
+    }
+  ],
+  "ref": "alpha/phase-1-one",
+  "review_ref": "phase/alpha/phase-1-one",
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-1-one",
+  "title": "One"
+}
+--- stderr

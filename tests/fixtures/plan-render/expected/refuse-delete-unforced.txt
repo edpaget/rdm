@@ -1,0 +1,5 @@
+$ rdm plan delete plan-a --project test
+status: 1
+--- stdout
+--- stderr
+error: deleting a plan is irreversible — pass --force to confirm deletion of 'plan-a'
