@@ -82,7 +82,11 @@ fn blocked_phases_lists_only_parked_phases_with_reasons() {
     })
     .unwrap();
 
-    let blocked = rdm_ext_reviews::pending::blocked_phases(&store, "fbm").unwrap();
+    let blocked = rdm_ext_reviews::pending::blocked_phases(
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        "fbm",
+    )
+    .unwrap();
     assert_eq!(blocked.len(), 1, "only the blocked phase should be listed");
     assert_eq!(blocked[0].identifier, "two-way/phase-1-core");
     assert_eq!(
@@ -689,7 +693,7 @@ fn update_comment_body_anchor_doc_while_draft() {
     add_plain_comment(&mut store, &id, "Original.");
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -723,7 +727,7 @@ fn update_comment_structure_rejected_after_submit() {
     rdm_ext_reviews::ops::submit_review(&mut store, "fbm", &id, Some(Verdict::Comment)).unwrap();
 
     let body_change = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -735,7 +739,7 @@ fn update_comment_structure_rejected_after_submit() {
     assert!(matches!(body_change, Err(Error::ReviewNotDraft(_))));
 
     let anchor_change = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -747,7 +751,7 @@ fn update_comment_structure_rejected_after_submit() {
     assert!(matches!(anchor_change, Err(Error::ReviewNotDraft(_))));
 
     let doc_change = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -769,7 +773,7 @@ fn update_comment_status_applied_commit_reply_while_submitted() {
         .unwrap();
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -805,7 +809,7 @@ fn update_comment_stores_the_applied_commit_repo_and_overwrites_it_on_correction
         .unwrap();
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -824,7 +828,7 @@ fn update_comment_stores_the_applied_commit_repo_and_overwrites_it_on_correction
 
     // A reply-only update leaves the stored repository alone.
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -840,7 +844,7 @@ fn update_comment_stores_the_applied_commit_repo_and_overwrites_it_on_correction
     );
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -866,7 +870,7 @@ fn update_comment_status_fields_rejected_while_draft() {
     let id = draft_task_review(&mut store);
     add_plain_comment(&mut store, &id, "Open question.");
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -888,7 +892,7 @@ fn update_comment_applied_commit_rejects_non_full_sha() {
         .unwrap();
 
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -908,7 +912,7 @@ fn update_comment_applied_commit_reply_correction_while_draft_rejected() {
     add_plain_comment(&mut store, &id, "Open question.");
 
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -920,7 +924,7 @@ fn update_comment_applied_commit_reply_correction_while_draft_rejected() {
     assert!(matches!(result, Err(Error::ReviewNotSubmitted(_))));
 
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -941,7 +945,7 @@ fn update_comment_applied_commit_and_reply_correctable_after_addressed() {
     rdm_ext_reviews::ops::submit_review(&mut store, "fbm", &id, Some(Verdict::RequestChanges))
         .unwrap();
     rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -956,7 +960,7 @@ fn update_comment_applied_commit_and_reply_correctable_after_addressed() {
         .unwrap();
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -989,7 +993,7 @@ fn update_comment_status_rejected_after_addressed() {
     rdm_ext_reviews::ops::submit_review(&mut store, "fbm", &id, Some(Verdict::RequestChanges))
         .unwrap();
     rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1003,7 +1007,7 @@ fn update_comment_status_rejected_after_addressed() {
         .unwrap();
 
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1030,7 +1034,7 @@ fn update_comment_applied_commit_and_reply_correctable_after_dismissed() {
         .unwrap();
 
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1096,7 +1100,7 @@ fn update_comment_doc_clear_and_set_validation() {
 
     // Clear drops the existing scope.
     let doc = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1110,7 +1114,7 @@ fn update_comment_doc_clear_and_set_validation() {
 
     // Set is validated: an out-of-scope stem is rejected and nothing changes.
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1133,7 +1137,7 @@ fn update_comment_not_found() {
     add_task_fix_login(&mut store);
     let id = draft_task_review(&mut store);
     let result = rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,
@@ -1304,7 +1308,7 @@ fn update_review_addressed_requires_all_comments_terminal() {
 
     // Resolving the comment (wont-fix counts as terminal) unblocks it.
     rdm_ext_reviews::ops::update_comment(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
         UpdateComment {
             project: "fbm",
             review_id: &id,

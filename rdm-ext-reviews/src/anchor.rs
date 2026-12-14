@@ -690,9 +690,9 @@ pub enum Resolution {
     /// revision, or a backend without history), so the anchor was resolved
     /// against the current body instead.
     Current {
-        /// Byte range into the *current* body (the one returned by
-        /// [`rdm_core::io::load_roadmap`] / [`rdm_core::io::load_phase`], or
-        /// for a task the body of its document as the store holds it).
+        /// Byte range into the *current* body (for a roadmap, phase or task
+        /// the body of its document as the store holds it; for a plan the
+        /// one [`rdm_core::io::load_plan`] returns).
         range: Range<usize>,
     },
     /// The anchor could not be resolved in any available body: the comment
@@ -842,18 +842,15 @@ fn load_body_current(
     selector: DocSelector<'_>,
 ) -> rdm_core::error::Result<String> {
     match selector {
-        DocSelector::Roadmap { roadmap } => {
-            io::load_roadmap(store, project, roadmap).map(|d| d.body)
-        }
-        DocSelector::Phase { roadmap, stem } => {
-            io::load_phase(store, project, roadmap, stem).map(|d| d.body)
-        }
-        // A task's raw body is read kind-generically, through the kernel
-        // registry's path for it, never through the task kind's typed view.
-        task @ DocSelector::Task { .. } => {
-            let path = doc_path(project, task)?;
+        // A roadmap's, phase's or task's raw body is read kind-generically,
+        // through the kernel registry's path for it, never through its
+        // kind's typed view.
+        item @ (DocSelector::Roadmap { .. }
+        | DocSelector::Phase { .. }
+        | DocSelector::Task { .. }) => {
+            let path = doc_path(project, item)?;
             if !store.exists(&path) {
-                return Err(rdm_core::kind_links::missing(&task.doc_ref()));
+                return Err(rdm_core::kind_links::missing(&item.doc_ref()));
             }
             let content = store.read(&path)?;
             Ok(rdm_core::doc::Doc::parse(&content)

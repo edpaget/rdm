@@ -59,6 +59,17 @@ pub fn task_error_response(err: rdm_ext_tasks::Error, format: ResponseFormat) ->
     }
 }
 
+/// Returns a roadmaps-extension error in the appropriate format: a wrapped
+/// core error as [`error_response`] answers it, and a host error or a
+/// roadmap refusal through its class as [`extension_error_response`]
+/// answers it.
+pub fn roadmap_error_response(err: rdm_ext_roadmaps::Error, format: ResponseFormat) -> Response {
+    match err {
+        rdm_ext_roadmaps::Error::Core(err) => error_response(err, format),
+        err => extension_error_response(err.into_extension_error(), format),
+    }
+}
+
 /// Returns `pd` in the negotiated format: Problem Details JSON, or the HTML
 /// error page carrying the same status, title and detail.
 pub(crate) fn problem_response(pd: ProblemDetail, format: ResponseFormat) -> Response {

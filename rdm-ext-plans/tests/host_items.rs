@@ -1,13 +1,14 @@
-//! A plan implementing a task reads that task only through the host's
-//! `task.get`: the task here exists only in the `test-support` stand-in,
-//! never in the store.
+//! A plan reads the item it implements only through the host's item
+//! operations — a task through `task.get`, a phase through `phase.get`:
+//! each item here exists only in the `test-support` stand-in, never in the
+//! store.
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
 use rdm_core::store::MemoryStore;
 use rdm_ext_plans::ops::{CreatePlan, create_plan};
 use rdm_extkit::items::Hosted;
-use rdm_extkit::test_support::{Items, ItemsStub, Task};
+use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
 fn plan_for(slug: &str) -> CreatePlan<'static> {
@@ -63,4 +64,52 @@ fn a_plan_implementing_a_task_fails_in_a_host_without_task_operations() {
     assert_eq!(reported.class, rdm_host::ErrorClass::NotFound);
     assert_eq!(reported.message, message);
     assert!(reported.message.contains("`task.get`"), "{reported:?}");
+}
+
+fn plan_for_phase(stem: &str) -> CreatePlan<'static> {
+    CreatePlan {
+        implements: ReviewTarget::Item(ItemRef::Phase {
+            roadmap: "hosted".to_string(),
+            stem: stem.to_string(),
+        }),
+        ..plan_for("unused")
+    }
+}
+
+#[test]
+fn a_plan_implements_a_phase_only_the_host_knows() {
+    let (stub, calls) = ItemsStub::new(Items {
+        phases: vec![Phase {
+            roadmap: "hosted",
+            number: 1,
+            stem: "phase-1-hosted",
+            status: "not-started",
+            started_head: None,
+        }],
+        ..Items::default()
+    });
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = create_plan(&mut hosted, plan_for_phase("phase-9-gone")).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        rdm_ext_plans::Error::PlanImplementsMissing("phase/hosted/phase-9-gone".to_string())
+            .to_string()
+    );
+    let doc = create_plan(&mut hosted, plan_for_phase("phase-1-hosted")).unwrap();
+    assert_eq!(
+        doc.frontmatter.implements.label(),
+        "phase/hosted/phase-1-hosted"
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            r#"phase.get {"project":"demo","roadmap":"hosted","stem":"phase-9-gone"}"#,
+            r#"phase.get {"project":"demo","roadmap":"hosted","stem":"phase-1-hosted"}"#
+        ]
+    );
 }

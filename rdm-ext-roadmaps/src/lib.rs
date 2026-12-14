@@ -10,7 +10,9 @@
 //!   …`) and `roadmap.overview` (`rdm list`);
 //! - `phase.create`, `phase.list`, `phase.show`, `phase.history`,
 //!   `phase.remove` (`rdm phase …`) and `phase.next` (`rdm next`);
-//! - `tree.show` (`rdm tree`).
+//! - `tree.show` (`rdm tree`);
+//! - `roadmap.promote` (`rdm promote`): a task promoted to a new roadmap,
+//!   or consolidated into an existing one as a phase ([`promote`]).
 //!
 //! A command that prints JSON has an operation returning that JSON; a
 //! command that prints only a line of text has one returning what it wrote
@@ -21,11 +23,24 @@
 //! and nothing else (a roadmap without its phases; a phase without its
 //! neighbours or implementing plans), for an extension that needs only the
 //! item itself — so a document elsewhere in the project that does not
-//! parse cannot fail the read.
+//! parse cannot fail the read. `roadmap.records` and `phase.stamp-review`
+//! have no command either: the first lists a project's roadmaps, each with
+//! its computed status and its phases, for an extension that reads them
+//! all (search, the backlog report, the review queues); the second sets a
+//! phase to `needs-review` with a review stamp (`rdm review restamp`).
+//!
+//! Promote reads and writes the task it promotes only through the host
+//! (`task.get`, `task.fold-into`), and its refusals are this crate's
+//! [`Error`].
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-roadmaps` cargo feature.
+
+pub mod error;
+pub mod promote;
+
+pub use error::Error;
 
 use rdm_core::json;
 use rdm_core::model::{Difficulty, ModelTier, Priority, RoadmapSort};
@@ -338,6 +353,45 @@ fn operations() -> Vec<OperationSpec> {
             hints: h(&[]),
         },
         Op {
+            name: "roadmap.records",
+            summary: "Every roadmap of a project with its computed status and its phases",
+            required: &["project"],
+            properties: json!({ "project": project(), "lenient": boolean() }),
+            output: array_of(object_with(&["slug", "title", "status", "phases"])),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
+            name: "phase.stamp-review",
+            summary: "Set a phase to needs-review with a review stamp",
+            required: &["project", "roadmap", "stem", "sha"],
+            properties: json!({
+                "project": project(),
+                "roadmap": slug(),
+                "stem": slug(),
+                "sha": string(),
+                "branch": string()
+            }),
+            output: phase_schema(),
+            mutates: true,
+            hints: h(&["stem"]),
+        },
+        Op {
+            name: "roadmap.promote",
+            summary: "Promote a task to a new roadmap, or fold it into one as a phase",
+            required: &["project", "task_slug"],
+            properties: json!({
+                "project": project(),
+                "task_slug": slug(),
+                "roadmap_slug": slug(),
+                "into": slug(),
+                "body": string()
+            }),
+            output: json!({ "type": "object" }),
+            mutates: true,
+            hints: rdm_extkit::hints(&["task_slug"], Some("body")),
+        },
+        Op {
             name: "tree.show",
             summary: "A project's roadmaps, phases and tasks as a tree",
             required: &["project"],
@@ -522,6 +576,34 @@ struct PhaseShowInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RecordsInput {
+    project: String,
+    #[serde(default)]
+    lenient: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StampInput {
+    project: String,
+    roadmap: String,
+    stem: String,
+    sha: String,
+    branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PromoteInput {
+    project: String,
+    task_slug: String,
+    roadmap_slug: Option<String>,
+    into: Option<String>,
+    body: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PhaseInput {
     project: String,
     roadmap: String,
@@ -545,6 +627,135 @@ struct TreeInput {
 
 fn core(err: rdm_core::error::Error) -> ExtensionError {
     KIT.core(err)
+}
+
+/// Phase `stem` as `roadmap.records` reports it: what its document says,
+/// stamps included.
+fn phase_record(stem: &str, doc: &rdm_core::document::Document<rdm_core::model::Phase>) -> Value {
+    let fm = &doc.frontmatter;
+    let mut out = json!({
+        "stem": stem,
+        "number": fm.phase,
+        "title": fm.title,
+        "status": fm.status,
+        "body": doc.body,
+    });
+    if let Some(tags) = &fm.tags {
+        out["tags"] = json!(tags);
+    }
+    for (key, value) in [
+        ("review_sha", &fm.review_sha),
+        ("review_branch", &fm.review_branch),
+        ("commit", &fm.commit),
+        ("started_head", &fm.started_head),
+        ("blocked_reason", &fm.blocked_reason),
+    ] {
+        if let Some(value) = value {
+            out[key] = json!(value);
+        }
+    }
+    if let Some(completed) = &fm.completed {
+        out["completed"] = json!(completed);
+    }
+    if let Some(difficulty) = &fm.difficulty {
+        out["difficulty"] = json!(difficulty);
+    }
+    if let Some(model) = &fm.model {
+        out["model"] = json!(model);
+    }
+    out
+}
+
+/// Every active roadmap of `project`, in listing order, each with its
+/// computed status and its phases in phase order. Strict, it fails with the
+/// first error met — the listing's, then each roadmap's phases' — as the
+/// listing and the phases' readers raise it; `lenient`, a roadmap whose
+/// phases do not read is kept with `phases: null`.
+fn roadmap_records(
+    store: &HostStore<'_>,
+    project: &str,
+    lenient: bool,
+) -> Result<Value, ExtensionError> {
+    let mut records = Vec::new();
+    for doc in rdm_core::io::list_roadmaps(store, project).map_err(core)? {
+        let fm = &doc.frontmatter;
+        let phases = match rdm_core::io::list_phases(store, project, &fm.roadmap) {
+            Ok(phases) => Some(phases),
+            Err(_) if lenient => None,
+            Err(err) => return Err(core(err)),
+        };
+        let statuses: Vec<rdm_core::model::PhaseStatus> = phases
+            .iter()
+            .flatten()
+            .map(|(_, phase)| phase.frontmatter.status)
+            .collect();
+        let mut out = json!({
+            "slug": fm.roadmap,
+            "title": fm.title,
+            "body": doc.body,
+            "status": rdm_core::ops::roadmap::computed_status(&statuses).as_str(),
+            "phases": phases.map(|phases| {
+                phases
+                    .iter()
+                    .map(|(stem, phase)| phase_record(stem, phase))
+                    .collect::<Vec<_>>()
+            }),
+        });
+        if let Some(priority) = &fm.priority {
+            out["priority"] = json!(priority);
+        }
+        if let Some(tags) = &fm.tags {
+            out["tags"] = json!(tags);
+        }
+        if let Some(dependencies) = &fm.dependencies {
+            out["dependencies"] = json!(dependencies);
+        }
+        records.push(out);
+    }
+    Ok(Value::Array(records))
+}
+
+/// `roadmap.promote`: a task promoted to a new roadmap (`roadmap_slug`), or
+/// consolidated into an existing one (`into`) as a phase.
+fn promote_op(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
+    let PromoteInput {
+        project,
+        task_slug,
+        roadmap_slug,
+        into,
+        body,
+    } = KIT.input(raw)?;
+    match (roadmap_slug, into) {
+        (Some(new_roadmap), None) => {
+            if body.is_some() {
+                return Err(
+                    KIT.invalid_input("body only applies to into; omit it with roadmap_slug")
+                );
+            }
+            let doc = promote::promote_task(store, &project, &task_slug, &new_roadmap)
+                .map_err(Error::into_extension_error)?;
+            KIT.output(json::roadmap_to_json(&doc, &[], None))
+        }
+        (None, Some(existing)) => {
+            let (phase, _) =
+                promote::consolidate_task(store, &project, &task_slug, &existing, body.as_deref())
+                    .map_err(Error::into_extension_error)?;
+            let stem = rdm_core::model::phase_stem(phase.frontmatter.phase, &task_slug);
+            // The task as its owner reports it, after the fold.
+            let task = rdm_extkit::items::Calls::call(
+                store,
+                "task.get",
+                json!({ "project": project, "slug": task_slug }),
+            )?;
+            Ok(json!({
+                "phase": KIT.output(json::phase_to_json(&stem, &phase, &existing, None, None, None))?,
+                "task": task,
+            }))
+        }
+        _ => Err(KIT.invalid_input(
+            "pass exactly one of roadmap_slug (a new roadmap) or into (an existing one)",
+        )),
+    }
 }
 
 /// Roadmap `slug` as `roadmap show` prints it.
@@ -1090,6 +1301,36 @@ impl Extension for RoadmapsExtension {
                         .map_err(core)?,
                 )
             }
+            "roadmap.records" => {
+                let RecordsInput { project, lenient } = KIT.input(raw)?;
+                roadmap_records(&store, &project, lenient)
+            }
+            "phase.stamp-review" => {
+                let StampInput {
+                    project,
+                    roadmap,
+                    stem,
+                    sha,
+                    branch,
+                } = KIT.input(raw)?;
+                let doc = rdm_core::ops::phase::update_phase(
+                    &mut store,
+                    &project,
+                    &roadmap,
+                    &stem,
+                    Some(rdm_core::model::PhaseStatus::NeedsReview),
+                    TagsUpdate::Keep,
+                    BodyUpdate::Keep,
+                    None,
+                    Some(sha),
+                    branch,
+                    None,
+                    TitleUpdate::Keep,
+                )
+                .map_err(core)?;
+                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+            }
+            "roadmap.promote" => promote_op(raw, &mut store),
             "tree.show" => {
                 let TreeInput { project, active } = KIT.input(raw)?;
                 // A missing project is this extension's to report, before

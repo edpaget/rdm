@@ -352,7 +352,14 @@ mod tests {
         .frontmatter
         .id;
         for outcome in ["rework", "escalated"] {
-            rdm_ext_runs::ops::start_unit(&mut s, "p", &run, "chore", at).unwrap();
+            rdm_ext_runs::ops::start_unit(
+                &mut rdm_extkit::test_support::StoreItems::new(&mut s),
+                "p",
+                &run,
+                "chore",
+                at,
+            )
+            .unwrap();
             rdm_ext_runs::ops::end_unit(&mut s, "p", &run, outcome, at).unwrap();
         }
         let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(&s, "p")

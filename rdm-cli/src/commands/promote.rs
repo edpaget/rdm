@@ -21,6 +21,7 @@ use crate::paths;
 pub fn run(
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     task_slug: String,
     roadmap_slug: Option<String>,
     into: Option<String>,
@@ -30,6 +31,9 @@ pub fn run(
 ) -> Result<()> {
     let mut store = commands::make_store(root)?;
     let project = paths::resolve_project(project, repo_config)?;
+    // The task is read and written through the host's `task.*` operations,
+    // whoever serves them.
+    let mut host = crate::extensions::host(global_config);
 
     match (roadmap_slug, into) {
         (None, None) => {
@@ -42,7 +46,12 @@ pub fn run(
                 bail!("--body and --no-edit only apply to --into; omit them with --roadmap-slug");
             }
             let doc = commands::commit_mutation(&mut store, "failed to promote task", |s| {
-                rdm_ext_tasks::ops::promote_task(s, &project, &task_slug, &new_roadmap)
+                rdm_ext_roadmaps::promote::promote_task(
+                    &mut commands::hosted(s, &mut host),
+                    &project,
+                    &task_slug,
+                    &new_roadmap,
+                )
             })?;
             println!(
                 "Promoted task '{task_slug}' → roadmap '{}'",
@@ -53,8 +62,8 @@ pub fn run(
             let body_override = commands::resolve_body(body, no_edit)?;
             let (phase_doc, task_doc) =
                 commands::commit_mutation(&mut store, "failed to consolidate task", |s| {
-                    rdm_ext_tasks::ops::consolidate_task_into_roadmap(
-                        s,
+                    rdm_ext_roadmaps::promote::consolidate_task(
+                        &mut commands::hosted(s, &mut host),
                         &project,
                         &task_slug,
                         &existing_roadmap,
@@ -64,7 +73,7 @@ pub fn run(
             let phase_stem = rdm_core::model::phase_stem(phase_doc.frontmatter.phase, &task_slug);
             println!(
                 "Consolidated task '{task_slug}' → roadmap '{existing_roadmap}' as phase '{phase_stem}' (task status: {})",
-                task_doc.frontmatter.status
+                task_doc.status
             );
         }
         (Some(_), Some(_)) => unreachable!("clap conflicts_with prevents both being set"),

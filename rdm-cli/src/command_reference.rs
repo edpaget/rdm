@@ -22,7 +22,7 @@ const TOP_LEVEL_VERBS: [(&str, &str); 8] = [
     ("search.query", "search"),
     ("describe.show", "describe"),
     ("link.backlinks", "backlinks"),
-    ("task.promote", "promote"),
+    ("roadmap.promote", "promote"),
     ("cost.session", "cost"),
 ];
 
@@ -80,7 +80,7 @@ mod tests {
     /// The built-in operations no derived command serves: the kernel's
     /// queries, and the models, gates, reviews, worktrees, roadmaps and
     /// tasks extensions' operations other extensions call through the host.
-    const OPERATION_ONLY: [&str; 14] = [
+    const OPERATION_ONLY: [&str; 17] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -91,10 +91,13 @@ mod tests {
         "review.annotations",
         "worktree.status",
         "roadmap.get",
+        "roadmap.records",
         "phase.get",
+        "phase.stamp-review",
         "task.get",
         "task.records",
         "task.stamp-review",
+        "task.fold-into",
     ];
 
     /// The top-level verbs as `docs/extension-host.md` § "First-party
@@ -106,7 +109,7 @@ mod tests {
         ("search", "search.query"),
         ("describe", "describe.show"),
         ("backlinks", "link.backlinks"),
-        ("promote", "task.promote"),
+        ("promote", "roadmap.promote"),
         ("cost", "cost.session"),
     ];
 

@@ -23,7 +23,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 use rdm_core::store::{RelPath, Store};
-use rdm_extkit::items::{Calls, PlanItems};
+use rdm_extkit::items::{Calls, PlanItems, is_absent, is_stem_alias};
 
 use crate::error::{Error, Result};
 
@@ -185,12 +185,13 @@ pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
     match &target {
+        // A roadmap is read through the host's `roadmap.get`, a task
+        // through its `task.get`, whoever serves them.
         RunTarget::Roadmap(slug) => {
-            if !store.exists(&rdm_core::paths::roadmap_path(project, slug)) {
+            if !PlanItems::new(&mut *store).roadmap_exists(project, slug)? {
                 return Err(CoreError::RoadmapNotFound(slug.clone()).into());
             }
         }
-        // A task is read through the host's `task.get`, whoever serves tasks.
         RunTarget::Task(slug) => {
             if !PlanItems::new(&mut *store).task_exists(project, slug)? {
                 return Err(CoreError::TaskNotFound(slug.clone()).into());
@@ -343,10 +344,12 @@ fn load_open_run(store: &impl Store, project: &str, run_id: &str) -> Result<Docu
 /// [`CoreError::PhaseNotFound`] / [`CoreError::RoadmapNotFound`] if a roadmap run's
 /// unit does not resolve to an existing phase — including a unit that is not
 /// a single path component (such as `../x`) — [`Error::RunUnitMismatch`] if
-/// a task run's unit is not its task, or [`CoreError::Io`] /
-/// [`CoreError::FrontmatterParse`] on read or write failure.
-pub fn start_unit(
-    store: &mut impl Store,
+/// a task run's unit is not its task, [`Error::Host`] if the host's
+/// `phase.get` or `roadmap.get` fails for a reason other than the item's
+/// absence, or [`CoreError::Io`] / [`CoreError::FrontmatterParse`] on read
+/// or write failure.
+pub fn start_unit<S: Store + Calls>(
+    store: &mut S,
     project: &str,
     run_id: &str,
     unit: &str,
@@ -362,15 +365,29 @@ pub fn start_unit(
     }
     let resolved = match &doc.frontmatter.target {
         RunTarget::Roadmap(roadmap) => {
-            let stem = rdm_core::io::resolve_phase_stem(store, project, roadmap, unit)?;
-            // A stem that is not a single path component (`../x`) can never
-            // name a phase, and would panic in `phase_path`.
-            if !rdm_core::paths::is_single_component(&stem)
-                || !store.exists(&rdm_core::paths::phase_path(project, roadmap, &stem))
-            {
+            // A unit that is not a single path component (`../x`) can never
+            // name a phase, so it is never asked after.
+            if !rdm_core::paths::is_single_component(unit) {
                 return Err(CoreError::PhaseNotFound(unit.to_string()).into());
             }
-            stem
+            // The phase is read through the host's `phase.get`, whoever
+            // serves phases, which resolves a phase number to its stem.
+            let mut items = PlanItems::new(&mut *store);
+            match items.phase_stem(project, roadmap, unit) {
+                Ok(stem) => stem,
+                // A phase number names nothing in a roadmap that is gone.
+                Err(err)
+                    if is_absent(&err)
+                        && is_stem_alias(unit)
+                        && !items.roadmap_exists(project, roadmap)? =>
+                {
+                    return Err(CoreError::RoadmapNotFound(roadmap.clone()).into());
+                }
+                Err(err) if is_absent(&err) => {
+                    return Err(CoreError::PhaseNotFound(unit.to_string()).into());
+                }
+                Err(err) => return Err(err.into()),
+            }
         }
         RunTarget::Task(task) => {
             if unit != task {
@@ -614,6 +631,7 @@ mod tests {
     use chrono::TimeZone;
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
+    use rdm_extkit::test_support::StoreItems;
     use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 
     /// Writes open task `slug` of project `test`, titled `title`, created
@@ -699,7 +717,7 @@ mod tests {
 
     fn record(store: &mut MemoryStore, target: RunTarget, now: DateTime<Utc>) -> String {
         create_run(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut StoreItems::new(store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -766,7 +784,7 @@ mod tests {
     fn create_run_records_an_open_run() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut StoreItems::new(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::DispatchPhase,
@@ -790,7 +808,7 @@ mod tests {
     fn create_run_treats_empty_session_and_args_as_absent() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut StoreItems::new(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -810,7 +828,7 @@ mod tests {
         let mut store = setup_store();
         let mut req = |project: &'static str, target: RunTarget| {
             create_run(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut StoreItems::new(&mut store),
                 CreateRun {
                     project,
                     driver: RunDriver::Autopilot,
@@ -900,7 +918,7 @@ mod tests {
             );
             assert!(
                 matches!(
-                    start_unit(&mut store, "test", bad, "1", t(31, 0)),
+                    start_unit(&mut StoreItems::new(&mut store), "test", bad, "1", t(31, 0)),
                     Err(Error::RunNotFound(_))
                 ),
                 "start_unit {bad:?}"
@@ -936,14 +954,14 @@ mod tests {
         for bad in ["../x", "./x", "a/../b", "..", ".", "", "a\\b", "x/y"] {
             assert!(
                 matches!(
-                    start_unit(&mut store, "test", &roadmap_run, bad, t(31, 0)),
+                    start_unit(&mut StoreItems::new(&mut store), "test", &roadmap_run, bad, t(31, 0)),
                     Err(Error::Core(CoreError::PhaseNotFound(ref u))) if u == bad
                 ),
                 "roadmap run {bad:?}"
             );
             assert!(
                 matches!(
-                    start_unit(&mut store, "test", &task_run, bad, t(31, 0)),
+                    start_unit(&mut StoreItems::new(&mut store), "test", &task_run, bad, t(31, 0)),
                     Err(Error::RunUnitMismatch { ref unit, .. }) if unit == bad
                 ),
                 "task run {bad:?}"
@@ -966,7 +984,8 @@ mod tests {
     fn start_and_end_unit_record_one_complete_entry() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        let started = start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        let started =
+            start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         let unit = &started.frontmatter.units[0];
         assert_eq!(unit.unit, "phase-1-one");
         assert_eq!(unit.attempt, 1);
@@ -985,7 +1004,14 @@ mod tests {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
         for (unit, min) in [("1", 31), ("phase-2-two", 33), ("phase-1-one", 35)] {
-            start_unit(&mut store, "test", &id, unit, t(min, 0)).unwrap();
+            start_unit(
+                &mut StoreItems::new(&mut store),
+                "test",
+                &id,
+                unit,
+                t(min, 0),
+            )
+            .unwrap();
             end_unit(&mut store, "test", &id, "rework", t(min + 1, 0)).unwrap();
         }
         let units = get_run(&store, "test", &id).unwrap().frontmatter.units;
@@ -1000,8 +1026,9 @@ mod tests {
     fn start_unit_refuses_while_another_unit_is_open() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
-        let err = start_unit(&mut store, "test", &id, "2", t(32, 0)).unwrap_err();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
+        let err =
+            start_unit(&mut StoreItems::new(&mut store), "test", &id, "2", t(32, 0)).unwrap_err();
         assert!(
             matches!(&err, Error::RunUnitAlreadyOpen { unit, attempt: 1, .. } if unit == "phase-1-one"),
             "{err:?}"
@@ -1014,22 +1041,51 @@ mod tests {
         let id = record(&mut store, alpha(), t(30, 0));
         for bad in ["9", "phase-9-typo"] {
             assert!(matches!(
-                start_unit(&mut store, "test", &id, bad, t(31, 0)),
+                start_unit(&mut StoreItems::new(&mut store), "test", &id, bad, t(31, 0)),
                 Err(Error::Core(CoreError::PhaseNotFound(_)))
             ));
         }
     }
 
     #[test]
+    fn a_phase_number_on_a_deleted_roadmap_is_the_roadmap_not_found() {
+        let mut store = setup_store();
+        let id = record(&mut store, alpha(), t(30, 0));
+        delete_roadmap(&mut store, "test", "alpha");
+        assert!(matches!(
+            start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)),
+            Err(Error::Core(CoreError::RoadmapNotFound(ref slug))) if slug == "alpha"
+        ));
+        assert!(matches!(
+            start_unit(&mut StoreItems::new(&mut store), "test", &id, "phase-1-one", t(31, 0)),
+            Err(Error::Core(CoreError::PhaseNotFound(ref unit))) if unit == "phase-1-one"
+        ));
+    }
+
+    #[test]
     fn task_run_units_must_name_the_task() {
         let mut store = setup_store();
         let id = record(&mut store, RunTarget::Task("fix-bug".to_string()), t(30, 0));
-        let err = start_unit(&mut store, "test", &id, "other", t(31, 0)).unwrap_err();
+        let err = start_unit(
+            &mut StoreItems::new(&mut store),
+            "test",
+            &id,
+            "other",
+            t(31, 0),
+        )
+        .unwrap_err();
         assert!(
             matches!(&err, Error::RunUnitMismatch { expected, .. } if expected == "fix-bug"),
             "{err:?}"
         );
-        let doc = start_unit(&mut store, "test", &id, "fix-bug", t(31, 0)).unwrap();
+        let doc = start_unit(
+            &mut StoreItems::new(&mut store),
+            "test",
+            &id,
+            "fix-bug",
+            t(31, 0),
+        )
+        .unwrap();
         assert_eq!(doc.frontmatter.units[0].unit, "fix-bug");
     }
 
@@ -1041,7 +1097,7 @@ mod tests {
             end_unit(&mut store, "test", &id, "reviewed", t(31, 0)),
             Err(Error::RunNoOpenUnit(_))
         ));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         assert!(matches!(
             end_unit(&mut store, "test", &id, "  ", t(32, 0)),
             Err(Error::RunOutcomeEmpty)
@@ -1141,7 +1197,13 @@ mod tests {
             "again",
             t(51, 0)
         )));
-        assert!(not_open(start_unit(&mut store, "test", &id, "1", t(52, 0))));
+        assert!(not_open(start_unit(
+            &mut StoreItems::new(&mut store),
+            "test",
+            &id,
+            "1",
+            t(52, 0)
+        )));
         assert!(not_open(end_unit(&mut store, "test", &id, "x", t(53, 0))));
     }
 
@@ -1149,7 +1211,7 @@ mod tests {
     fn close_with_an_open_unit_leaves_that_unit_incomplete() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         let doc = close_run(
             &mut store,
             "test",
@@ -1188,9 +1250,9 @@ mod tests {
     fn record_round_appends_entries_to_the_open_unit_in_order() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         end_unit(&mut store, "test", &id, "rework", t(32, 0)).unwrap();
-        start_unit(&mut store, "test", &id, "1", t(33, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(33, 0)).unwrap();
         record_round(&mut store, round_req(&id, "implement", "opus", 0, None)).unwrap();
         record_round(
             &mut store,
@@ -1229,7 +1291,7 @@ mod tests {
             record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
             Err(Error::RunNoOpenUnit(_))
         ));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         end_unit(&mut store, "test", &id, "reviewed", t(32, 0)).unwrap();
         assert!(matches!(
             record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
@@ -1241,7 +1303,7 @@ mod tests {
     fn record_round_refuses_a_closed_run() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         close_run(&mut store, "test", &id, RunEnd::Closed, "done", t(40, 0)).unwrap();
         assert!(matches!(
             record_round(&mut store, round_req(&id, "implement", "opus", 0, None)),
@@ -1256,7 +1318,7 @@ mod tests {
     fn record_round_refuses_an_empty_model() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         for model in ["", "   "] {
             assert!(matches!(
                 record_round(&mut store, round_req(&id, "implement", model, 0, None)),
@@ -1271,7 +1333,7 @@ mod tests {
     fn record_round_treats_an_empty_provider_as_absent() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        start_unit(&mut store, "test", &id, "1", t(31, 0)).unwrap();
+        start_unit(&mut StoreItems::new(&mut store), "test", &id, "1", t(31, 0)).unwrap();
         for provider in ["", "  "] {
             record_round(
                 &mut store,

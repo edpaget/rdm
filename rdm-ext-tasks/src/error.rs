@@ -1,5 +1,4 @@
-//! The tasks extension's errors: the refusals of consolidating and merging
-//! tasks, plus every `rdm_core` error the task logic passes on.
+//! The tasks extension's errors: the refusals of merging tasks, plus every `rdm_core` error the task logic passes on.
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
@@ -19,10 +18,6 @@ pub enum Error {
     /// An `rdm_core` error: a task, roadmap, phase or project that cannot be
     /// read or written.
     Core(rdm_core::error::Error),
-    /// The task is already in a terminal status (`done` or `wont-fix`) and
-    /// cannot be consolidated into a roadmap — a task can only be folded
-    /// once.
-    TaskAlreadyConsolidated(String),
     /// A task merge named the survivor as one of its own sources — a task
     /// cannot be merged into itself. Carries the offending slug.
     TaskMergeIntoSelf(String),
@@ -37,12 +32,6 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
-            Error::TaskAlreadyConsolidated(slug) => {
-                write!(
-                    f,
-                    "task '{slug}' is already terminal and cannot be consolidated into a roadmap"
-                )
-            }
             Error::TaskMergeIntoSelf(slug) => {
                 write!(
                     f,
@@ -97,7 +86,6 @@ impl Error {
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
-            Error::TaskAlreadyConsolidated(..) => ErrorClass::Conflict,
             Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
         }
     }
@@ -156,12 +144,6 @@ mod tests {
     #[test]
     fn every_moved_refusal_keeps_its_text_code_and_class() {
         let cases = [
-            (
-                Error::TaskAlreadyConsolidated("x".to_string()),
-                "task 'x' is already terminal and cannot be consolidated into a roadmap",
-                "tasks.task-already-consolidated",
-                ErrorClass::Conflict,
-            ),
             (
                 Error::TaskMergeIntoSelf("x".to_string()),
                 "cannot merge task 'x' into itself — remove it from --from",

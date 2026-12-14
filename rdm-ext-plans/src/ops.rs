@@ -91,8 +91,10 @@ pub struct PlanFilter {
 /// anything other than a `plan/<slug>` reference,
 /// [`Error::PlanSupersedesSelf`] if the plan names itself,
 /// [`Error::PlanSupersedesMissing`] if the superseded plan does not exist,
-/// [`CoreError::Io`] if file creation fails, or
-/// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
+/// [`Error::Host`] if the host's `phase.get` or `task.get` fails for a
+/// reason other than the item's absence, [`CoreError::Io`] if file
+/// creation fails, or [`CoreError::FrontmatterParse`] if frontmatter
+/// serialization fails.
 pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Result<Document<Plan>> {
     let CreatePlan {
         project,
@@ -119,10 +121,11 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
         }
         other => return Err(Error::PlanImplementsInvalidKind(other.label())),
     };
-    // A task is read through the host's `task.get`, whoever serves tasks.
+    // A phase is read through the host's `phase.get`, a task through its
+    // `task.get`, whoever serves them.
     let implements_exists = match &implements {
         ItemRef::Phase { roadmap, stem } => {
-            store.exists(&rdm_core::paths::phase_path(project, roadmap, stem))
+            PlanItems::new(&mut *store).phase_exists(project, roadmap, stem)?
         }
         ItemRef::Task { slug } => PlanItems::new(&mut *store).task_exists(project, slug)?,
         // Unreachable: the match above admits only Phase and Task.

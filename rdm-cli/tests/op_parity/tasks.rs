@@ -29,18 +29,6 @@ write_rows! {
     ] => "task.merge" {
         "project": "fbm", "survivor": "fixture-task-open", "from": ["plain-task", "dropped-task"]
     },
-    promote_new_roadmap(staged): [
-        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--project", "fbm"
-    ] => "task.promote" {
-        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap"
-    },
-    promote_into_existing(staged): [
-        "promote", "plain-task", "--into", "second-roadmap", "--body", "Folded in.", "--no-edit",
-        "--project", "fbm"
-    ] => "task.promote" {
-        "project": "fbm", "task_slug": "plain-task", "into": "second-roadmap",
-        "body": "Folded in."
-    },
 }
 
 /// Merging tasks already folded into the survivor folds nothing more, on
@@ -279,20 +267,4 @@ refusal_rows! {
     task_list_active_and_status: [
         "task", "list", "--active", "--status", "open", "--project", "fbm"
     ] => "task.list" { "project": "fbm", "active": true, "status": "open" },
-    promote_neither_target: ["promote", "plain-task", "--project", "fbm"]
-        => "task.promote" { "project": "fbm", "task_slug": "plain-task" },
-    promote_both_targets: [
-        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--into", "second-roadmap",
-        "--project", "fbm"
-    ] => "task.promote" {
-        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
-        "into": "second-roadmap"
-    },
-    promote_new_roadmap_with_body: [
-        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--body", "Folded.",
-        "--project", "fbm"
-    ] => "task.promote" {
-        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
-        "body": "Folded."
-    },
 }

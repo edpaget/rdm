@@ -20,6 +20,7 @@ rdm-core = { path = "../rdm-core" }
 rdm-ext-search = { path = "../rdm-ext-search" }
 rdm-ext-gates = { path = "../rdm-ext-gates" }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
 rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 rdm-extkit = { path = "../rdm-extkit" }
 rdm-host = { path = "../rdm-host" }

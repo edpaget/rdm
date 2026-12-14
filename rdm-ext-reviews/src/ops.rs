@@ -50,19 +50,22 @@ pub fn source_default_branch(
 /// Parses a comment document reference (`phase/<stem-or-number>`) into a
 /// [`CommentDoc`] scoped to `roadmap`.
 ///
-/// The phase may be named by stem or number, resolved via
-/// [`resolve_phase_stem`](rdm_core::io::resolve_phase_stem). Scope
-/// validity (the phase belonging to the reviewed roadmap) is enforced by
-/// [`add_comment`]/[`update_comment`], not here.
+/// The phase may be named by stem or number; a number is resolved to its
+/// stem through the host's `phase.get`
+/// ([`PlanItems::phase_stem`]), whoever serves phases, and a stem passes
+/// through unread. Scope validity (the phase belonging to the reviewed
+/// roadmap) is enforced by [`add_comment`]/[`update_comment`], not here.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidCommentDocRef`] when `reference` is not of the
-/// form `phase/<stem-or-number>`, or whatever
-/// [`resolve_phase_stem`](rdm_core::io::resolve_phase_stem) returns for
-/// an unresolvable phase number.
-pub fn parse_comment_doc_ref(
-    store: &impl Store,
+/// form `phase/<stem-or-number>`; for a phase number,
+/// [`CoreError::RoadmapNotFound`] when `roadmap` does not exist,
+/// [`CoreError::PhaseNotFound`] when no phase of it holds the number, or
+/// [`Error::Host`] carrying `phase.get`'s (or `roadmap.get`'s) own error
+/// when it fails for any other reason.
+pub fn parse_comment_doc_ref<S: Store + Calls>(
+    store: &mut S,
     project: &str,
     roadmap: &str,
     reference: &str,
@@ -72,7 +75,23 @@ pub fn parse_comment_doc_ref(
     if kind != "phase" || phase.is_empty() || phase.contains('/') {
         return Err(invalid());
     }
-    let stem = rdm_core::io::resolve_phase_stem(store, project, roadmap, phase)?;
+    let stem = if rdm_extkit::items::is_stem_alias(phase) {
+        let mut items = PlanItems::new(&mut *store);
+        match items.phase_stem(project, roadmap, phase) {
+            Ok(stem) => stem,
+            Err(err) if rdm_extkit::items::is_absent(&err) => {
+                return Err(if items.roadmap_exists(project, roadmap)? {
+                    CoreError::PhaseNotFound(phase.to_string())
+                } else {
+                    CoreError::RoadmapNotFound(roadmap.to_string())
+                }
+                .into());
+            }
+            Err(err) => return Err(err.into()),
+        }
+    } else {
+        phase.to_string()
+    };
     Ok(CommentDoc {
         kind: CommentDocKind::Phase,
         stem,
@@ -100,9 +119,22 @@ fn next_available_review_id(
     )
 }
 
+/// Whether phase `stem` of `roadmap` exists, read alone through the host's
+/// `phase.get`. A phase number is not a stem: until resolved it names no
+/// phase document, so it is never found here.
+fn phase_stem_exists<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+) -> Result<bool> {
+    Ok(!rdm_extkit::items::is_stem_alias(stem)
+        && PlanItems::new(&mut *store).phase_exists(project, roadmap, stem)?)
+}
+
 /// Validates that a review target currently exists in the plan repo. A
-/// task is read through the host's `task.get`, whoever serves tasks; every
-/// other kind by its path.
+/// roadmap, phase or task is read through the host's `roadmap.get`,
+/// `phase.get` or `task.get`, whoever serves it; a plan by its path.
 fn validate_target_exists<S: Store + Calls>(
     store: &mut S,
     project: &str,
@@ -110,12 +142,12 @@ fn validate_target_exists<S: Store + Calls>(
 ) -> Result<()> {
     match target {
         ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => {
-            if !store.exists(&rdm_core::paths::roadmap_path(project, roadmap)) {
+            if !PlanItems::new(&mut *store).roadmap_exists(project, roadmap)? {
                 return Err(Error::ReviewTargetMissing(format!("roadmap '{roadmap}'")));
             }
         }
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
-            if !store.exists(&rdm_core::paths::phase_path(project, roadmap, stem)) {
+            if !phase_stem_exists(store, project, roadmap, stem)? {
                 return Err(Error::ReviewTargetMissing(format!(
                     "phase '{stem}' in roadmap '{roadmap}'"
                 )));
@@ -145,9 +177,10 @@ fn validate_target_exists<S: Store + Calls>(
 /// Validates a comment's `doc` scope against the review's target.
 ///
 /// Only roadmap reviews may scope a comment to a document, and that
-/// document must be a phase of the reviewed roadmap.
-fn validate_comment_doc(
-    store: &impl Store,
+/// document must be a phase of the reviewed roadmap, read through the
+/// host's `phase.get`.
+fn validate_comment_doc<S: Store + Calls>(
+    store: &mut S,
     project: &str,
     target: &ReviewTarget,
     doc: &CommentDoc,
@@ -155,7 +188,7 @@ fn validate_comment_doc(
     match target {
         ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => match doc.kind {
             CommentDocKind::Phase => {
-                if !store.exists(&rdm_core::paths::phase_path(project, roadmap, &doc.stem)) {
+                if !phase_stem_exists(store, project, roadmap, &doc.stem)? {
                     return Err(Error::CommentDocOutOfScope(format!(
                         "phase '{}' is not part of roadmap '{roadmap}'",
                         doc.stem
@@ -941,10 +974,15 @@ pub struct UpdateComment<'a> {
 /// still a draft, [`Error::ReviewClosed`] if `status` is changed after the
 /// review has reached a terminal state (`applied_commit` and `reply` remain
 /// correctable there), [`Error::CommentDocOutOfScope`]/[`Error::CommentDocNotApplicable`]
-/// for an invalid `doc`, [`CoreError::Io`] on read/write failure, or
+/// for an invalid `doc`, [`Error::Host`] carrying the host's `phase.get`
+/// error when a `doc`'s phase cannot be read for any reason but its
+/// absence, [`CoreError::Io`] on read/write failure, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] on a malformed
 /// review file.
-pub fn update_comment(store: &mut impl Store, req: UpdateComment<'_>) -> Result<Document<Review>> {
+pub fn update_comment<S: Store + Calls>(
+    store: &mut S,
+    req: UpdateComment<'_>,
+) -> Result<Document<Review>> {
     let UpdateComment {
         project,
         review_id,
@@ -3358,19 +3396,37 @@ mod tests {
 
     #[test]
     fn parse_comment_doc_ref_by_stem_and_number() {
-        let store = setup_store_with_items();
-        let doc = parse_comment_doc_ref(&store, "test", "alpha", "phase/phase-1-one").unwrap();
+        let mut store = setup_store_with_items();
+        let doc = parse_comment_doc_ref(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            "alpha",
+            "phase/phase-1-one",
+        )
+        .unwrap();
         assert_eq!(doc.stem, "phase-1-one");
-        let doc = parse_comment_doc_ref(&store, "test", "alpha", "phase/1").unwrap();
+        let doc = parse_comment_doc_ref(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            "alpha",
+            "phase/1",
+        )
+        .unwrap();
         assert_eq!(doc.stem, "phase-1-one");
         assert_eq!(doc.kind, CommentDocKind::Phase);
     }
 
     #[test]
     fn parse_comment_doc_ref_rejects_malformed() {
-        let store = setup_store_with_items();
+        let mut store = setup_store_with_items();
         for bad in ["", "phase-1-one", "phase/", "phase/a/b", "task/x"] {
-            let err = parse_comment_doc_ref(&store, "test", "alpha", bad).unwrap_err();
+            let err = parse_comment_doc_ref(
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                "test",
+                "alpha",
+                bad,
+            )
+            .unwrap_err();
             assert!(
                 matches!(err, Error::InvalidCommentDocRef(_)),
                 "{bad:?} should be invalid, got {err:?}"
@@ -3983,7 +4039,7 @@ mod tests {
                 );
                 is_expected(
                     update_comment(
-                        &mut store,
+                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
                         UpdateComment {
                             project: "test",
                             review_id: "bad",
@@ -4697,7 +4753,7 @@ mod tests {
         let mut store = store_with_change_review_and_items("r1");
         add_document_comment(&mut store, phase_one()).unwrap();
         let doc = update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -4742,7 +4798,7 @@ mod tests {
             end_line: 2,
         };
         let doc = update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -4759,7 +4815,7 @@ mod tests {
             (None, None)
         );
         let doc = update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -5234,7 +5290,7 @@ mod tests {
         )
         .unwrap();
         let err = update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -5308,7 +5364,7 @@ Summary.
 
         // This build resolves the comment, which rewrites the whole file.
         update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: "test",
                 review_id: "r1",

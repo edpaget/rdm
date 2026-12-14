@@ -609,9 +609,10 @@ pub async fn edit_comment_form(
             None => DocUpdate::Clear,
         }
     };
+    let mut host = crate::host::host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::update_comment(
-            s,
+            &mut crate::host::hosted(s, &mut host),
             UpdateComment {
                 project: &project,
                 review_id: &review_id,

@@ -544,17 +544,25 @@ mod tests {
         assert_eq!(pd.detail, Some(err.to_string()));
     }
 
+    /// Consolidating a terminal task, now the roadmaps extension's refusal,
+    /// reaches the server by class with the status it had as a core error:
+    /// 409.
+    #[test]
+    fn consolidating_a_terminal_task_is_a_conflict() {
+        let err = rdm_ext_roadmaps::Error::TaskAlreadyConsolidated("fix".to_string());
+        let message = err.to_string();
+        let pd = ProblemDetail::from(&err.into_extension_error());
+        assert_eq!(pd.status, 409, "{message}");
+        assert_eq!(pd.title, "Conflict", "{message}");
+        assert_eq!(pd.detail.as_deref(), Some(message.as_str()));
+    }
+
     /// The tasks extension's refusals reach the server by class, with the
-    /// statuses they had as core errors: 409 for consolidating a terminal
-    /// task, 400 for a self-merge or a merge with no sources.
+    /// statuses they had as core errors: 400 for a self-merge or a merge
+    /// with no sources.
     #[test]
     fn task_refusals_keep_their_statuses() {
         for (err, status, title) in [
-            (
-                rdm_ext_tasks::Error::TaskAlreadyConsolidated("fix".to_string()),
-                409,
-                "Conflict",
-            ),
             (
                 rdm_ext_tasks::Error::TaskMergeIntoSelf("fix".to_string()),
                 400,

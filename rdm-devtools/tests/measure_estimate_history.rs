@@ -225,7 +225,14 @@ fn plan_repo() -> tempfile::TempDir {
     .expect("run")
     .frontmatter
     .id;
-    rdm_ext_runs::ops::start_unit(&mut store, "p", &run, &bouncy, Utc::now()).expect("unit");
+    rdm_ext_runs::ops::start_unit(
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        "p",
+        &run,
+        &bouncy,
+        Utc::now(),
+    )
+    .expect("unit");
     rdm_ext_runs::ops::end_unit(&mut store, "p", &run, "escalated", Utc::now()).expect("unit end");
     land(&mut store, "run");
     set_phase(&mut store, &bouncy, PhaseStatus::Done, BodyUpdate::Keep);

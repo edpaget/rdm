@@ -577,3 +577,37 @@ fn phase_update_start_commit() {
         },
     );
 }
+
+write_rows! {
+    promote_new_roadmap(staged): [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--project", "fbm"
+    ] => "roadmap.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap"
+    },
+    promote_into_existing(staged): [
+        "promote", "plain-task", "--into", "second-roadmap", "--body", "Folded in.", "--no-edit",
+        "--project", "fbm"
+    ] => "roadmap.promote" {
+        "project": "fbm", "task_slug": "plain-task", "into": "second-roadmap",
+        "body": "Folded in."
+    },
+}
+
+refusal_rows! {
+    promote_neither_target: ["promote", "plain-task", "--project", "fbm"]
+        => "roadmap.promote" { "project": "fbm", "task_slug": "plain-task" },
+    promote_both_targets: [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--into", "second-roadmap",
+        "--project", "fbm"
+    ] => "roadmap.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
+        "into": "second-roadmap"
+    },
+    promote_new_roadmap_with_body: [
+        "promote", "plain-task", "--roadmap-slug", "plain-roadmap", "--body", "Folded.",
+        "--project", "fbm"
+    ] => "roadmap.promote" {
+        "project": "fbm", "task_slug": "plain-task", "roadmap_slug": "plain-roadmap",
+        "body": "Folded."
+    },
+}

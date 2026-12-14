@@ -272,6 +272,10 @@ pub struct ItemsStub {
     /// Offer only the `task.*` operations, so the stand-in can share a host
     /// with the roadmaps extension itself.
     pub tasks_only: bool,
+    /// The body `roadmap.records` reports for an item, by its label
+    /// (`roadmap/<slug>`, `phase/<roadmap>/<stem>`); an item not listed has
+    /// an empty body.
+    pub bodies: Vec<(&'static str, &'static str)>,
 }
 
 impl ItemsStub {
@@ -284,6 +288,7 @@ impl ItemsStub {
                 items,
                 calls: Arc::clone(&calls),
                 tasks_only: false,
+                bodies: Vec::new(),
             },
             calls,
         )
@@ -429,6 +434,14 @@ impl ItemsStub {
         Ok(record)
     }
 
+    /// The body [`bodies`](Self::bodies) lists for the item `label`.
+    fn body(&self, label: &str) -> &'static str {
+        self.bodies
+            .iter()
+            .find(|(item, _)| *item == label)
+            .map_or("", |(_, body)| body)
+    }
+
     /// Every roadmap with its status and phases; with `lenient`, a roadmap
     /// one of whose phases is unreadable has `phases: null`.
     fn roadmap_records(&self, input: &Value) -> Result<Value, ExtensionError> {
@@ -448,14 +461,23 @@ impl ItemsStub {
                 .try_for_each(|p| self.items.read(&format!("phase/{slug}/{}", p.stem)));
             let statuses: Vec<&str> = phases.iter().map(|p| p.status).collect();
             let phases = match readable {
-                Ok(()) => json!(phases.iter().map(|p| p.record()).collect::<Vec<_>>()),
+                Ok(()) => json!(
+                    phases
+                        .iter()
+                        .map(|p| {
+                            let mut record = p.record();
+                            record["body"] = json!(self.body(&format!("phase/{slug}/{}", p.stem)));
+                            record
+                        })
+                        .collect::<Vec<_>>()
+                ),
                 Err(_) if lenient => Value::Null,
                 Err(err) => return Err(err),
             };
             records.push(json!({
                 "slug": slug,
                 "title": slug,
-                "body": "",
+                "body": self.body(&format!("roadmap/{slug}")),
                 "status": computed_status(&statuses),
                 "phases": phases,
             }));

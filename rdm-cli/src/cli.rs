@@ -152,7 +152,7 @@ pub(crate) enum Command {
         command: RunCommand,
     },
     /// Promote a task to a new roadmap, or consolidate it into an existing one.
-    #[cfg(feature = "ext-tasks")]
+    #[cfg(feature = "ext-roadmaps")]
     Promote {
         /// Task slug to promote.
         task_slug: String,

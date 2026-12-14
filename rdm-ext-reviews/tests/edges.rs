@@ -150,7 +150,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
         (2, PLAN_FIX, CommitRepo::Plan),
     ] {
         update_comment(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
             UpdateComment {
                 project: PROJECT,
                 review_id: &id,

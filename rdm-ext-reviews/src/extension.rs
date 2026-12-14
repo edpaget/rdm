@@ -513,7 +513,7 @@ impl Extension for ReviewsExtension {
         match op {
             "review.blocked" => {
                 let ProjectInput { project } = KIT.input(raw)?;
-                let items = crate::pending::blocked_phases(&store, &project).map_err(core)?;
+                let items = crate::pending::blocked_phases(&mut store, &project).map_err(core)?;
                 Ok(Value::Array(
                     items
                         .iter()
@@ -711,8 +711,10 @@ impl Extension for ReviewsExtension {
                     None => None,
                     Some(reference) => match &review_doc.frontmatter.target {
                         ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(
-                            crate::ops::parse_comment_doc_ref(&store, &project, roadmap, reference)
-                                .map_err(core)?,
+                            crate::ops::parse_comment_doc_ref(
+                                &mut store, &project, roadmap, reference,
+                            )
+                            .map_err(core)?,
                         ),
                         _ => return Err(core(crate::Error::CommentDocNotApplicable)),
                     },

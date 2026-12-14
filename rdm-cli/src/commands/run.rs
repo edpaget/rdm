@@ -98,8 +98,15 @@ pub fn run(
         }
         RunCommand::UnitStart { id, unit, project } => {
             let project = paths::resolve_project(project, repo_config)?;
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to start run unit", |s| {
-                runs::start_unit(s, &project, &id, &unit, Utc::now())
+                runs::start_unit(
+                    &mut super::hosted(s, &mut host),
+                    &project,
+                    &id,
+                    &unit,
+                    Utc::now(),
+                )
             })?;
             match format {
                 OutputFormat::Json => print_run_json(&doc)?,

@@ -32,7 +32,7 @@ pub mod phase;
 #[cfg(feature = "ext-plans")]
 pub mod plan;
 pub mod project;
-#[cfg(feature = "ext-tasks")]
+#[cfg(feature = "ext-roadmaps")]
 pub mod promote;
 pub mod roadmap;
 #[cfg(feature = "ext-runs")]
@@ -470,6 +470,7 @@ pub(crate) fn source_binding(
 /// ([`crate::extensions::host`]).
 #[cfg(any(
     feature = "ext-plans",
+    feature = "ext-roadmaps",
     feature = "ext-runs",
     feature = "ext-search",
     all(feature = "git", feature = "ext-reviews")

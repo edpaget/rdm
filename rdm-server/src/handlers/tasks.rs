@@ -12,7 +12,7 @@ use rdm_core::ops::{BodyUpdate, TagsUpdate};
 use crate::content_type::ResponseFormat;
 use crate::error::{
     error_response, extension_error_response, json_rejection_response,
-    problem_detail_into_response, task_error_response, validation_error,
+    problem_detail_into_response, roadmap_error_response, task_error_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -512,10 +512,17 @@ pub async fn promote_task(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    rdm_core::ops::mutate_with(&mut store, |s| {
-        rdm_ext_tasks::ops::promote_task(s, &project, &task_slug, &req.roadmap_slug)
+    // The task is read and deleted through the host's task operations.
+    let mut host = crate::host::host();
+    let roadmap_doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_roadmaps::promote::promote_task(
+            &mut crate::host::hosted(s, &mut host),
+            &project,
+            &task_slug,
+            &req.roadmap_slug,
+        )
     })
-    .map_err(|e| task_error_response(e, format))?;
+    .map_err(|e| roadmap_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -524,9 +531,6 @@ pub async fn promote_task(
     let location = format!("/projects/{project}/roadmaps/{}", req.roadmap_slug);
     match format {
         ResponseFormat::HalJson => {
-            // Load the newly created roadmap for the response body
-            let roadmap_doc = rdm_core::io::load_roadmap(&store, &project, &req.roadmap_slug)
-                .map_err(|e| error_response(e, format))?;
             let resource = HalResource::new(
                 serde_json::json!({
                     "slug": roadmap_doc.frontmatter.roadmap,

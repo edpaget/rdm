@@ -239,7 +239,7 @@ fn run() -> Result<()> {
             commands::run::run(command, &mut store, &repo_config, &global_config, format)?;
         }
 
-        #[cfg(feature = "ext-tasks")]
+        #[cfg(feature = "ext-roadmaps")]
         Command::Promote {
             task_slug,
             roadmap_slug,
@@ -250,6 +250,7 @@ fn run() -> Result<()> {
         } => commands::promote::run(
             &root,
             &repo_config,
+            &global_config,
             task_slug,
             roadmap_slug,
             into,

@@ -229,6 +229,25 @@ fn operations() -> Vec<OperationSpec> {
             renders: Vec::new(),
         },
         OperationSpec {
+            name: "task.fold-into".to_string(),
+            summary: "Mark a task done as consolidated into a phase, pointing there".to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "slug", "roadmap", "stem"],
+                "additionalProperties": false,
+                "properties": {
+                    "project": project(),
+                    "slug": { "type": "string", "minLength": 1 },
+                    "roadmap": { "type": "string", "minLength": 1 },
+                    "stem": { "type": "string", "minLength": 1 }
+                }
+            }),
+            output: record_schema(),
+            mutates: true,
+            hints: hints(true, false),
+            renders: Vec::new(),
+        },
+        OperationSpec {
             name: "task.history".to_string(),
             summary: "List every committed revision of a task, oldest first".to_string(),
             input: json!({
@@ -282,26 +301,6 @@ fn operations() -> Vec<OperationSpec> {
             output: json!({ "type": "object", "required": ["survivor", "closed"] }),
             mutates: true,
             hints: rdm_extkit::hints(&["survivor"], None),
-            renders: Vec::new(),
-        },
-        OperationSpec {
-            name: "task.promote".to_string(),
-            summary: "Promote a task to a new roadmap, or fold it into one as a phase".to_string(),
-            input: json!({
-                "type": "object",
-                "required": ["project", "task_slug"],
-                "additionalProperties": false,
-                "properties": {
-                    "project": project(),
-                    "task_slug": { "type": "string", "minLength": 1 },
-                    "roadmap_slug": { "type": "string", "minLength": 1 },
-                    "into": { "type": "string", "minLength": 1 },
-                    "body": string()
-                }
-            }),
-            output: json!({ "type": "object" }),
-            mutates: true,
-            hints: rdm_extkit::hints(&["task_slug"], Some("body")),
             renders: Vec::new(),
         },
         OperationSpec {
@@ -425,12 +424,11 @@ struct MergeInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PromoteInput {
+struct FoldInput {
     project: String,
-    task_slug: String,
-    roadmap_slug: Option<String>,
-    into: Option<String>,
-    body: Option<String>,
+    slug: String,
+    roadmap: String,
+    stem: String,
 }
 
 #[derive(Deserialize)]
@@ -667,6 +665,17 @@ impl Extension for TasksExtension {
                 .map_err(crate::Error::into_extension_error)?;
                 KIT.output(json::task_record_to_json(&slug, &doc))
             }
+            "task.fold-into" => {
+                let FoldInput {
+                    project,
+                    slug,
+                    roadmap,
+                    stem,
+                } = KIT.input(raw)?;
+                let doc = crate::ops::fold_task_into(&mut store, &project, &slug, &roadmap, &stem)
+                    .map_err(crate::Error::into_extension_error)?;
+                KIT.output(json::task_record_to_json(&slug, &doc))
+            }
             "task.history" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;
                 let doc = ItemRef::Task { slug: slug.clone() }.doc_ref();
@@ -728,53 +737,6 @@ impl Extension for TasksExtension {
                     "closed": closed.len(),
                 }))
             }
-            "task.promote" => {
-                let PromoteInput {
-                    project,
-                    task_slug,
-                    roadmap_slug,
-                    into,
-                    body,
-                } = KIT.input(raw)?;
-                match (roadmap_slug, into) {
-                    (Some(new_roadmap), None) => {
-                        if body.is_some() {
-                            return Err(KIT.invalid_input(
-                                "body only applies to into; omit it with roadmap_slug",
-                            ));
-                        }
-                        let doc = crate::ops::promote_task(
-                            &mut store,
-                            &project,
-                            &task_slug,
-                            &new_roadmap,
-                        )
-                        .map_err(crate::Error::into_extension_error)?;
-                        KIT.output(core_json::roadmap_to_json(&doc, &[], None))
-                    }
-                    (None, Some(existing)) => {
-                        let (phase, task) = crate::ops::consolidate_task_into_roadmap(
-                            &mut store,
-                            &project,
-                            &task_slug,
-                            &existing,
-                            body.as_deref(),
-                        )
-                        .map_err(crate::Error::into_extension_error)?;
-                        let stem = rdm_core::model::phase_stem(phase.frontmatter.phase, &task_slug);
-                        Ok(json!({
-                            "phase": KIT.output(core_json::phase_to_json(
-                                &stem, &phase, &existing, None, None, None
-                            ))?,
-                            "task": KIT.output(json::task_to_json(&task_slug, &task, None))?,
-                        }))
-                    }
-                    _ => Err(KIT.invalid_input(
-                        "pass exactly one of roadmap_slug (a new roadmap) or into (an existing \
-                         one)",
-                    )),
-                }
-            }
             other => Err(KIT.unknown_operation(other)),
         }
     }
@@ -800,7 +762,7 @@ mod tests {
             "task.history",
             "task.create",
             "task.merge",
-            "task.promote",
+            "task.fold-into",
             "task.update",
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("tasks"));

@@ -192,8 +192,12 @@ pub fn run(
         }
         ReviewCommand::Blocked { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_ext_reviews::pending::blocked_phases(store, &project)
-                .context("failed to list blocked phases")?;
+            let mut host = crate::extensions::host(global_config);
+            let items = rdm_ext_reviews::pending::blocked_phases(
+                &mut super::hosted(store, &mut host),
+                &project,
+            )
+            .context("failed to list blocked phases")?;
 
             match format {
                 OutputFormat::Json => {
@@ -315,12 +319,16 @@ pub fn run(
                     review_id.clone(),
                 )));
             }
+            let mut host = crate::extensions::host(global_config);
             let doc_scope = match &doc {
                 None => None,
                 Some(reference) => match &review_doc.frontmatter.target {
                     ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(
                         rdm_ext_reviews::ops::parse_comment_doc_ref(
-                            store, &project, roadmap, reference,
+                            &mut super::hosted(store, &mut host),
+                            &project,
+                            roadmap,
+                            reference,
                         )
                         .context("failed to resolve --doc")?,
                     ),
@@ -355,7 +363,6 @@ pub fn run(
             let selector = occurrence
                 .map(QuoteSelector::Occurrence)
                 .or(near_line.map(QuoteSelector::NearLine));
-            let mut host = crate::extensions::host(global_config);
             let added = commit_mutation(store, "failed to add comment", |s| {
                 rdm_ext_reviews::ops::add_comment_with_anchor(
                     &mut super::hosted(s, &mut host),
@@ -578,10 +585,11 @@ pub fn run(
                 }
                 None => None,
             };
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to update review", |s| {
                 if let Some(comment_id) = comment {
                     rdm_ext_reviews::ops::update_comment(
-                        s,
+                        &mut super::hosted(s, &mut host),
                         UpdateComment {
                             project: &project,
                             review_id: &review_id,

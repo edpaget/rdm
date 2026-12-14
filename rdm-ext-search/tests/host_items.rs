@@ -1,14 +1,15 @@
 //! Search and the backlog report read tasks only through the host's
-//! `task.records`: each task here exists only in the `test-support`
-//! stand-in, never in the store. A host that offers no task operations
-//! leaves the tasks out rather than failing.
+//! `task.records`, and roadmaps with their phases only through its
+//! `roadmap.records`: each item here exists only in the `test-support`
+//! stand-in, never in the store. A host that offers no such operations
+//! leaves those items out rather than failing.
 
 use rdm_core::builtin_kinds::builtin;
 use rdm_core::store::MemoryStore;
 use rdm_ext_search::backlog::{ReportOptions, report};
 use rdm_ext_search::search::{SearchFilter, search};
 use rdm_extkit::items::Hosted;
-use rdm_extkit::test_support::{Items, ItemsStub, Task};
+use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
 fn store() -> MemoryStore {
@@ -45,7 +46,10 @@ fn search_finds_a_task_only_the_host_knows_by_its_body() {
     assert_eq!(results[0].identifier, "lantern");
     assert_eq!(
         *calls.lock().unwrap(),
-        [r#"task.records {"project":"demo"}"#]
+        [
+            r#"task.records {"project":"demo"}"#,
+            r#"roadmap.records {"lenient":true,"project":"demo"}"#
+        ]
     );
 }
 
@@ -64,7 +68,10 @@ fn the_backlog_reports_a_task_only_the_host_knows_as_stale() {
     // One read serves the stale, duplicate and tag sections alike.
     assert_eq!(
         *calls.lock().unwrap(),
-        [r#"task.records {"project":"demo"}"#]
+        [
+            r#"task.records {"project":"demo"}"#,
+            r#"roadmap.records {"project":"demo"}"#
+        ]
     );
 }
 
@@ -88,6 +95,120 @@ fn a_failing_task_read_fails_the_backlog_with_the_operation_s_error() {
     let mut items = Items::tasks(vec![hosted_task()]);
     items.unreadable.push("task/lantern");
     let (stub, _) = ItemsStub::new(items);
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap_err();
+    let rdm_ext_search::Error::Host(err) = err else {
+        panic!("a host error, not {err:?}");
+    };
+    assert_eq!(err.code, "items-stub.frontmatter-parse");
+}
+
+fn phase(roadmap: &'static str, number: u32, stem: &'static str, status: &'static str) -> Phase {
+    Phase {
+        roadmap,
+        number,
+        stem,
+        status,
+        started_head: None,
+    }
+}
+
+#[test]
+fn search_finds_a_roadmap_and_phase_only_the_host_knows_by_their_bodies() {
+    let (mut stub, calls) = ItemsStub::new(Items {
+        phases: vec![phase("harbor", 1, "phase-1-lamp", "in-progress")],
+        ..Items::default()
+    });
+    stub.bodies = vec![
+        ("roadmap/harbor", "Keep the lighthouse wick trimmed."),
+        ("phase/harbor/phase-1-lamp", "Trim the wick before dusk."),
+    ];
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let results = search(&mut hosted, builtin(), "wick", &every_hit()).unwrap();
+    let mut hits: Vec<(&str, &str, Option<&str>)> = results
+        .iter()
+        .map(|r| (r.kind.as_str(), r.identifier.as_str(), r.status.as_deref()))
+        .collect();
+    hits.sort_unstable();
+    assert_eq!(
+        hits,
+        [
+            ("phase", "harbor/phase-1-lamp", Some("in-progress")),
+            ("roadmap", "harbor", None)
+        ]
+    );
+    // One read serves the roadmap and phase searches alike.
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            r#"task.records {"project":"demo"}"#,
+            r#"roadmap.records {"lenient":true,"project":"demo"}"#
+        ]
+    );
+}
+
+#[test]
+fn a_roadmap_whose_phases_cannot_be_read_is_searched_without_them() {
+    let (mut stub, _) = ItemsStub::new(Items {
+        phases: vec![phase("harbor", 1, "phase-1-lamp", "in-progress")],
+        unreadable: vec!["phase/harbor/phase-1-lamp"],
+        ..Items::default()
+    });
+    stub.bodies = vec![
+        ("roadmap/harbor", "Keep the lighthouse wick trimmed."),
+        ("phase/harbor/phase-1-lamp", "Trim the wick before dusk."),
+    ];
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let results = search(&mut hosted, builtin(), "wick", &every_hit()).unwrap();
+    let hits: Vec<(&str, &str)> = results
+        .iter()
+        .map(|r| (r.kind.as_str(), r.identifier.as_str()))
+        .collect();
+    assert_eq!(hits, [("roadmap", "harbor")]);
+}
+
+#[test]
+fn the_backlog_reports_a_done_roadmap_only_the_host_knows_as_archivable() {
+    let (stub, _) = ItemsStub::new(Items {
+        phases: vec![
+            phase("finished", 1, "phase-1-built", "done"),
+            phase("finished", 2, "phase-2-dropped", "wont-fix"),
+            phase("underway", 1, "phase-1-open", "in-progress"),
+        ],
+        empty_roadmaps: vec!["empty"],
+        ..Items::default()
+    });
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let report = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap();
+    assert_eq!(report.archivable_roadmaps.len(), 1, "{report:?}");
+    assert_eq!(report.archivable_roadmaps[0].roadmap, "finished");
+    assert_eq!(report.archivable_roadmaps[0].title, "finished");
+    assert_eq!(report.archivable_roadmaps[0].phase_count, 2);
+}
+
+#[test]
+fn a_failing_roadmap_read_fails_the_backlog_with_the_operation_s_error() {
+    let (stub, _) = ItemsStub::new(Items {
+        phases: vec![phase("finished", 1, "phase-1-built", "done")],
+        unreadable: vec!["phase/finished/phase-1-built"],
+        ..Items::default()
+    });
     let mut host = ExtensionHost::builder(builtin())
         .extension(Box::new(stub))
         .build();

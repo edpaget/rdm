@@ -14,9 +14,8 @@ use rdm_core::error::Result;
 use rdm_core::item_ref::ItemKind;
 use rdm_core::kind::KindRegistry;
 use rdm_core::model::TaskStatus;
-use rdm_core::ops::roadmap::{RoadmapStatus, computed_status};
 use rdm_core::store::Store;
-use rdm_extkit::items::{Calls, PlanItems, TaskRecord, is_unoffered};
+use rdm_extkit::items::{Calls, PlanItems, RoadmapRecord, TaskRecord, is_unoffered};
 
 use crate::search::SearchFilter;
 
@@ -158,9 +157,9 @@ pub struct BacklogReport {
 /// - **Tag clusters**: active tasks grouped by each individual tag they
 ///   carry (a task with two tags contributes to two clusters). Groups of one
 ///   are not reported.
-/// - **Archivable roadmaps**: roadmaps (already excludes archived — those
-///   live in a separate directory) whose phases are all terminal per
-///   [`computed_status`].
+/// - **Archivable roadmaps**: active roadmaps (archived ones are not
+///   listed) whose status, as the host's `roadmap.records` computes it from
+///   their phases, is `done` — every phase terminal.
 ///
 /// If `opts.tag` is set, every section is scoped to items carrying that tag
 /// first.
@@ -168,10 +167,10 @@ pub struct BacklogReport {
 /// # Errors
 ///
 /// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
-/// exist. Propagates I/O and frontmatter errors from the underlying
-/// roadmap/phase reads, and the host's `task.records` error (as
-/// [`crate::Error::Host`]) unless the host offers no task operations — then
-/// the report has no tasks.
+/// exist. Propagates I/O and frontmatter errors from the task searches,
+/// and the host's `task.records` and `roadmap.records` errors (as
+/// [`crate::Error::Host`]) unless the host offers no such operations — then
+/// the report has no tasks, or no roadmaps.
 pub fn report<S: Store + Calls>(
     store: &mut S,
     kinds: &KindRegistry,
@@ -197,17 +196,17 @@ pub fn report<S: Store + Calls>(
         })
         .cloned()
         .collect();
+    let all_roadmaps = match PlanItems::new(&mut *store).roadmaps(project, false) {
+        Ok(roadmaps) => roadmaps,
+        Err(err) if is_unoffered(&err) => Vec::new(),
+        Err(err) => return Err(err.into()),
+    };
     let store = &*store;
-
-    let all_roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     let roadmaps: Vec<_> = all_roadmaps
         .into_iter()
-        .filter(|doc| {
+        .filter(|roadmap| {
             opts.tag.as_ref().is_none_or(|t| {
-                rdm_core::tags::matches_all_tags(
-                    doc.frontmatter.tags.as_deref(),
-                    std::slice::from_ref(t),
-                )
+                rdm_core::tags::matches_all_tags(roadmap.tags.as_deref(), std::slice::from_ref(t))
             })
         })
         .collect();
@@ -218,7 +217,7 @@ pub fn report<S: Store + Calls>(
     let duplicate_clusters =
         duplicate_clusters(store, kinds, project, &tasks, &every_task, required_tag)?;
     let tag_clusters = tag_clusters(&tasks);
-    let archivable_roadmaps = archivable_roadmaps(store, project, &roadmaps)?;
+    let archivable_roadmaps = archivable_roadmaps(&roadmaps);
 
     Ok(BacklogReport {
         stale_tasks,
@@ -309,7 +308,10 @@ fn duplicate_clusters(
             &task_i.title,
             &filter,
             &projects,
-            every_task,
+            crate::search::Records {
+                tasks: every_task,
+                roadmaps: &crate::search::RoadmapRecords::new(),
+            },
         )?;
         let Some(self_score) = results
             .iter()
@@ -404,27 +406,20 @@ fn tag_clusters(tasks: &[TaskRecord]) -> Vec<TagCluster> {
 }
 
 /// Computes the archivable-roadmaps section, sorted by roadmap slug
-/// ascending.
-fn archivable_roadmaps(
-    store: &impl Store,
-    project: &str,
-    roadmaps: &[rdm_core::document::Document<rdm_core::model::Roadmap>],
-) -> Result<Vec<ArchivableRoadmap>> {
-    let mut out = Vec::new();
-    for doc in roadmaps {
-        let slug = &doc.frontmatter.roadmap;
-        let phases = rdm_core::io::list_phases(store, project, slug)?;
-        let statuses: Vec<_> = phases.iter().map(|(_, d)| d.frontmatter.status).collect();
-        if computed_status(&statuses) == RoadmapStatus::Done {
-            out.push(ArchivableRoadmap {
-                roadmap: slug.clone(),
-                title: doc.frontmatter.title.clone(),
-                phase_count: phases.len(),
-            });
-        }
-    }
+/// ascending: the roadmaps whose status, as the host's `roadmap.records`
+/// computed it from their phases, is `done`.
+fn archivable_roadmaps(roadmaps: &[RoadmapRecord]) -> Vec<ArchivableRoadmap> {
+    let mut out: Vec<ArchivableRoadmap> = roadmaps
+        .iter()
+        .filter(|roadmap| roadmap.status == "done")
+        .map(|roadmap| ArchivableRoadmap {
+            roadmap: roadmap.slug.clone(),
+            title: roadmap.title.clone(),
+            phase_count: roadmap.phases.as_ref().map_or(0, Vec::len),
+        })
+        .collect();
     out.sort_by(|a, b| a.roadmap.cmp(&b.roadmap));
-    Ok(out)
+    out
 }
 
 #[cfg(test)]

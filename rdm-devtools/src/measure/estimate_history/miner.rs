@@ -715,8 +715,14 @@ mod tests {
         .unwrap()
         .frontmatter
         .id;
-        rdm_ext_runs::ops::start_unit(&mut s, "p", &run, &spent, t("2026-11-02T10:01:00Z"))
-            .unwrap();
+        rdm_ext_runs::ops::start_unit(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut s),
+            "p",
+            &run,
+            &spent,
+            t("2026-11-02T10:01:00Z"),
+        )
+        .unwrap();
         rdm_ext_runs::ops::end_unit(&mut s, "p", &run, "reviewed", t("2026-11-02T10:03:00Z"))
             .unwrap();
         rdm_ext_runs::ops::close_run(

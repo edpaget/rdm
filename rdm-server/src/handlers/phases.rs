@@ -1649,8 +1649,9 @@ mod tests {
             true,
         );
         let mut store = state.store();
+        let mut host = crate::host::host();
         rdm_ext_reviews::ops::update_comment(
-            &mut store,
+            &mut crate::host::hosted(&mut store, &mut host),
             rdm_ext_reviews::ops::UpdateComment {
                 project: "demo",
                 review_id: &id,

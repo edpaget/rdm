@@ -3,19 +3,19 @@
 //! serves.
 //!
 //! The crate owns tasks' logic: the task operations ([`ops`]: create,
-//! update with its transition stamping, close reasons, merge, promote and
-//! consolidate, and the list filter), their refusals ([`Error`]), and their
+//! update with its transition stamping, close reasons, merge, the fold of a
+//! consolidated task, and the list filter), their refusals ([`Error`]), and their
 //! JSON ([`json`]) and human output ([`display`]).
 //!
 //! It offers the task commands that print JSON as host operations —
 //! `task.list`, `task.show`, `task.history`, `task.create`, `task.update`,
-//! `task.merge` and `task.promote` ([`TasksExtension`]) — over the same
-//! [`ops`] functions the `rdm task …` and `rdm promote` commands call
+//! and `task.merge` ([`TasksExtension`]) — over the same
+//! [`ops`] functions the `rdm task …` commands call
 //! directly. Each operation runs them over a [`rdm_host::HostStore`], so
 //! every read and write goes through the host, and returns the same JSON
 //! value the matching `rdm task … --format json` command prints.
 //!
-//! Three operations have no command; they are how every other extension
+//! Four operations have no command; they are how every other extension
 //! reads and writes a task (through `rdm_extkit::items::PlanItems`), never
 //! through `rdm_core`:
 //!
@@ -28,6 +28,9 @@
 //!   backlog report, the needs-review queue).
 //! - `task.stamp-review` sets a task `needs-review` stamped with a given
 //!   SHA and branch, what `rdm review restamp` writes.
+//! - `task.fold-into` marks a task done as consolidated into a phase, its
+//!   body ending with a pointer there — what `rdm promote --into` writes to
+//!   the task once the roadmaps extension has created the phase.
 //!
 //! No tasks operation calls a `task.*` operation through the host: the
 //! extension reads its own kind directly.

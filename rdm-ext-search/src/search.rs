@@ -18,7 +18,7 @@ use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
 use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
-use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
+use rdm_extkit::items::{Calls, PlanItems, RoadmapRecord, TaskRecord};
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
 ///
@@ -314,8 +314,9 @@ pub struct SearchResult {
 /// directory, unreadable files, or invalid frontmatter). A roadmap, phase or
 /// task listing that fails is skipped; a review, or a document of any other
 /// kind, that cannot be read fails the search. Tasks are read through the
-/// host's `task.records`, whoever serves them; a host that offers no task
-/// operations searches no tasks.
+/// host's `task.records`, roadmaps and their phases through its
+/// `roadmap.records`, whoever serves them; a host that offers no such
+/// operations searches no tasks, or no roadmaps and phases.
 pub fn search<S: Store + Calls>(
     store: &mut S,
     kinds: &KindRegistry,
@@ -323,12 +324,13 @@ pub fn search<S: Store + Calls>(
     filter: &SearchFilter,
 ) -> Result<Vec<SearchResult>> {
     let projects = rdm_core::ops::project::list_projects(&*store)?;
-    let mut tasks = TaskRecords::new();
-    let searches_tasks = filter.wants(ItemKind::Task)
-        && kinds
+    let searchable = |name: &str| {
+        kinds
             .kinds()
-            .any(|kind| kind.name() == TASK && kind.roles().searchable);
-    if searches_tasks {
+            .any(|kind| kind.name() == name && kind.roles().searchable)
+    };
+    let mut tasks = TaskRecords::new();
+    if filter.wants(ItemKind::Task) && searchable(TASK) {
         for project in in_scope(&projects, filter) {
             // A task listing that fails — the host offers no task
             // operations, or the tasks cannot be read — is skipped.
@@ -338,11 +340,42 @@ pub fn search<S: Store + Calls>(
             tasks.insert(project.clone(), records);
         }
     }
-    search_with(&*store, kinds, query, filter, &projects, &tasks)
+    let mut roadmaps = RoadmapRecords::new();
+    let searches_roadmaps =
+        filter.wants(ItemKind::Roadmap) && filter.status.is_none() && searchable(ROADMAP);
+    if searches_roadmaps || (filter.wants(ItemKind::Phase) && searchable(PHASE)) {
+        for project in in_scope(&projects, filter) {
+            // A roadmap listing that fails — the host offers no roadmap
+            // operations, or a roadmap cannot be read — is skipped; a
+            // roadmap whose phases cannot be read is kept without them.
+            let records = PlanItems::new(&mut *store)
+                .roadmaps(project, true)
+                .unwrap_or_default();
+            roadmaps.insert(project.clone(), records);
+        }
+    }
+    let items = Records {
+        tasks: &tasks,
+        roadmaps: &roadmaps,
+    };
+    search_with(&*store, kinds, query, filter, &projects, items)
 }
 
 /// Each project's tasks, as the host's `task.records` answered them.
 pub(crate) type TaskRecords = std::collections::HashMap<String, Vec<TaskRecord>>;
+
+/// Each project's roadmaps with their phases, as the host's
+/// `roadmap.records` answered them.
+pub(crate) type RoadmapRecords = std::collections::HashMap<String, Vec<RoadmapRecord>>;
+
+/// The plan items a search reads through the host, already read.
+#[derive(Clone, Copy)]
+pub(crate) struct Records<'a> {
+    /// Each project's tasks.
+    pub(crate) tasks: &'a TaskRecords,
+    /// Each project's roadmaps with their phases.
+    pub(crate) roadmaps: &'a RoadmapRecords,
+}
 
 /// The projects `filter` searches, of `projects`.
 fn in_scope<'p>(
@@ -354,14 +387,15 @@ fn in_scope<'p>(
         .filter(move |project| filter.project.as_ref().is_none_or(|fp| fp == *project))
 }
 
-/// [`search`] over `projects`, with each project's tasks already read.
+/// [`search`] over `projects`, with each project's tasks, roadmaps and
+/// phases already read.
 pub(crate) fn search_with(
     store: &impl Store,
     kinds: &KindRegistry,
     query: &str,
     filter: &SearchFilter,
     projects: &[String],
-    tasks: &TaskRecords,
+    items: Records<'_>,
 ) -> Result<Vec<SearchResult>> {
     let mut scorer = Scorer::new(query);
     let mut results = Vec::new();
@@ -374,13 +408,14 @@ pub(crate) fn search_with(
             filter,
             required_tags,
         };
+        let roadmaps: &[RoadmapRecord] = items.roadmaps.get(project).map_or(&[], Vec::as_slice);
         for kind in kinds.kinds().filter(|kind| kind.roles().searchable) {
             match kind.name() {
-                ROADMAP => search_roadmaps(&scope, &mut scorer, &mut results),
-                PHASE => search_phases(&scope, &mut scorer, &mut results),
+                ROADMAP => search_roadmaps(&scope, roadmaps, &mut scorer, &mut results),
+                PHASE => search_phases(&scope, roadmaps, &mut scorer, &mut results),
                 TASK => search_tasks(
                     &scope,
-                    tasks.get(project).map_or(&[], Vec::as_slice),
+                    items.tasks.get(project).map_or(&[], Vec::as_slice),
                     &mut scorer,
                     &mut results,
                 ),
@@ -415,97 +450,92 @@ struct Scope<'a, S> {
     required_tags: &'a [String],
 }
 
-/// Searches a project's roadmaps. Roadmaps have no status, so a status
-/// filter skips them.
+/// Searches a project's roadmaps, read through the host's
+/// `roadmap.records`. Roadmaps have no status, so a status filter skips
+/// them.
 fn search_roadmaps<S: Store>(
     scope: &Scope<'_, S>,
+    roadmaps: &[RoadmapRecord],
     scorer: &mut Scorer,
     results: &mut Vec<SearchResult>,
 ) {
     let Scope {
-        store,
         project,
         filter,
         required_tags,
+        ..
     } = *scope;
     if !filter.wants(ItemKind::Roadmap) || filter.status.is_some() {
         return;
     }
-    let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None) else {
-        return;
-    };
-    for doc in &roadmaps {
-        let rm = &doc.frontmatter;
+    for rm in roadmaps {
         if !rdm_core::tags::matches_all_tags(rm.tags.as_deref(), required_tags) {
             continue;
         }
         if let Some(result) = scorer.score(
             ROADMAP,
-            &rm.roadmap,
+            &rm.slug,
             project,
             &rm.title,
-            &doc.body,
+            &rm.body,
             rm.tags.as_deref(),
         ) {
             results.push(result.with_item(
                 None,
                 ItemRef::Roadmap {
-                    roadmap: rm.roadmap.clone(),
+                    roadmap: rm.slug.clone(),
                 },
             ));
         }
     }
 }
 
-/// Searches the phases of a project's roadmaps.
+/// Searches the phases of a project's roadmaps, read with them through the
+/// host's `roadmap.records`. A roadmap whose phases could not be read is
+/// skipped.
 fn search_phases<S: Store>(
     scope: &Scope<'_, S>,
+    roadmaps: &[RoadmapRecord],
     scorer: &mut Scorer,
     results: &mut Vec<SearchResult>,
 ) {
     let Scope {
-        store,
         project,
         filter,
         required_tags,
+        ..
     } = *scope;
     if !filter.wants(ItemKind::Phase) {
         return;
     }
-    let Ok(roadmaps) = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None) else {
-        return;
-    };
-    for roadmap_doc in &roadmaps {
-        let roadmap_slug = &roadmap_doc.frontmatter.roadmap;
-        let Ok(phases) = rdm_core::io::list_phases(store, project, roadmap_slug) else {
+    for roadmap in roadmaps {
+        let roadmap_slug = &roadmap.slug;
+        let Some(phases) = &roadmap.phases else {
             continue;
         };
-        for (stem, phase_doc) in &phases {
+        for phase in phases {
             if let Some(fs) = filter.status
-                && !fs.matches_phase(phase_doc.frontmatter.status)
+                && !fs.matches_phase(phase.status)
             {
                 continue;
             }
-            if !rdm_core::tags::matches_all_tags(
-                phase_doc.frontmatter.tags.as_deref(),
-                required_tags,
-            ) {
+            if !rdm_core::tags::matches_all_tags(phase.tags.as_deref(), required_tags) {
                 continue;
             }
-            let identifier = format!("{roadmap_slug}/{stem}");
+            let identifier = format!("{roadmap_slug}/{}", phase.stem);
             if let Some(result) = scorer.score(
                 PHASE,
                 &identifier,
                 project,
-                &phase_doc.frontmatter.title,
-                &phase_doc.body,
-                phase_doc.frontmatter.tags.as_deref(),
+                &phase.title,
+                &phase.body,
+                phase.tags.as_deref(),
             ) {
                 results.push(result.with_item(
-                    Some(phase_doc.frontmatter.status.to_string()),
+                    Some(phase.status.to_string()),
                     ItemRef::Phase {
                         roadmap: roadmap_slug.clone(),
-                        stem: stem.clone(),
+                        stem: phase.stem.clone(),
                     },
                 ));
             }

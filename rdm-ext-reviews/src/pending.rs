@@ -139,33 +139,25 @@ pub fn restamps(
 ///
 /// # Errors
 ///
-/// As [`rdm_core::ops::phase::update_phase`] for a phase; for a task,
-/// the host's `task.stamp-review` error.
+/// The host's `phase.stamp-review` error for a phase, its
+/// `task.stamp-review` error for a task.
 pub fn restamp<S: Store + Calls>(
     store: &mut S,
     project: &str,
     item: &Restamp,
     head: &str,
 ) -> Result<()> {
-    use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
     match item.kind {
         PendingReviewKind::Phase => {
             let Some((roadmap, stem)) = item.identifier.split_once('/') else {
                 return Ok(());
             };
-            rdm_core::ops::phase::update_phase(
-                store,
+            PlanItems::new(&mut *store).stamp_phase_review(
                 project,
                 roadmap,
                 stem,
-                Some(PhaseStatus::NeedsReview),
-                TagsUpdate::Keep,
-                BodyUpdate::Keep,
-                None,
-                Some(head.to_string()),
-                item.branch.clone(),
-                None,
-                TitleUpdate::Keep,
+                head,
+                item.branch.as_deref(),
             )?;
         }
         PendingReviewKind::Task => {
@@ -204,7 +196,9 @@ pub fn restamps_json(
 }
 
 /// Lists every phase and task in `project` whose status is `needs-review`.
-/// Tasks are read through the host's `task.records`, whoever serves them.
+/// Roadmaps and their phases are read through the host's
+/// `roadmap.records`, tasks through its `task.records`, whoever serves
+/// them.
 ///
 /// Phases are reported with identifier `roadmap/stem`; tasks with their slug.
 /// Each item carries its stamped `review_branch` and `review_sha` (if any) so
@@ -215,33 +209,27 @@ pub fn restamps_json(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::ProjectNotFound`](rdm_core::error::Error::ProjectNotFound) if
-/// the project doesn't exist, [`CoreError::Io`](rdm_core::error::Error::Io) if a
-/// directory cannot be read, or
-/// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
-/// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
-/// item file has invalid frontmatter, or [`Error::Host`](crate::Error::Host)
-/// carrying `task.records`' own error — `host.unknown-operation` in a host
-/// without the tasks extension, so the queue never passes for empty of tasks.
+/// [`Error::Host`](crate::Error::Host) carrying `roadmap.records`' or
+/// `task.records`' own error: the project does not exist, an item's
+/// document does not parse, or — `host.unknown-operation` — a host without
+/// the extension serving roadmaps or tasks, so the queue never passes for
+/// empty.
 pub fn pending_review_items<S: Store + Calls>(
     store: &mut S,
     project: &str,
 ) -> Result<Vec<PendingReviewItem>> {
     let mut items = Vec::new();
 
-    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(&*store, project, None, None)?;
-    for roadmap_doc in roadmaps {
-        let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::io::list_phases(&*store, project, roadmap)?;
-        for (stem, doc) in phases {
-            if doc.frontmatter.status == PhaseStatus::NeedsReview {
+    for roadmap in PlanItems::new(&mut *store).roadmaps(project, false)? {
+        for phase in roadmap.phases.unwrap_or_default() {
+            if phase.status == PhaseStatus::NeedsReview {
                 items.push(PendingReviewItem {
                     kind: PendingReviewKind::Phase,
-                    identifier: format!("{roadmap}/{stem}"),
+                    identifier: format!("{}/{}", roadmap.slug, phase.stem),
                     project: project.to_string(),
-                    title: doc.frontmatter.title,
-                    review_sha: doc.frontmatter.review_sha,
-                    review_branch: doc.frontmatter.review_branch,
+                    title: phase.title,
+                    review_sha: phase.review_sha,
+                    review_branch: phase.review_branch,
                 });
             }
         }
@@ -287,30 +275,28 @@ pub struct BlockedPhaseItem {
 /// This is the batch escalation queue: a single command surfaces every parked
 /// decision/blocker so a human can answer them together rather than being
 /// interrupted mid-run. Tasks are excluded — only phases (the unit of dispatch)
-/// carry a `blocked` status.
+/// carry a `blocked` status. Roadmaps and their phases are read through the
+/// host's `roadmap.records`, whoever serves them.
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::ProjectNotFound`](rdm_core::error::Error::ProjectNotFound) if
-/// the project doesn't exist, [`CoreError::Io`](rdm_core::error::Error::Io) if a
-/// directory cannot be read, or
-/// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
-/// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
-/// phase file has invalid frontmatter.
-pub fn blocked_phases(store: &impl Store, project: &str) -> Result<Vec<BlockedPhaseItem>> {
+/// [`Error::Host`](crate::Error::Host) carrying `roadmap.records`' own
+/// error: the project does not exist, a roadmap or phase document does not
+/// parse, or no extension offers the operation.
+pub fn blocked_phases<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+) -> Result<Vec<BlockedPhaseItem>> {
     let mut items = Vec::new();
 
-    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
-    for roadmap_doc in roadmaps {
-        let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::io::list_phases(store, project, roadmap)?;
-        for (stem, doc) in phases {
-            if doc.frontmatter.status == PhaseStatus::Blocked {
+    for roadmap in PlanItems::new(&mut *store).roadmaps(project, false)? {
+        for phase in roadmap.phases.unwrap_or_default() {
+            if phase.status == PhaseStatus::Blocked {
                 items.push(BlockedPhaseItem {
-                    identifier: format!("{roadmap}/{stem}"),
+                    identifier: format!("{}/{}", roadmap.slug, phase.stem),
                     project: project.to_string(),
-                    title: doc.frontmatter.title,
-                    reason: doc.frontmatter.blocked_reason,
+                    title: phase.title,
+                    reason: phase.blocked_reason,
                 });
             }
         }
