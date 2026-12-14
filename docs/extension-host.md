@@ -244,8 +244,8 @@ across the port, and the item `review.start` infers its plan from.
 
 `HostChangeSource` and `HostWorktreeRepo` turn a role's facets back into
 the kernel's traits, as `HostStore` does for the store, so
-`rdm_core::worktree::RepoWorktreeProbe`, `resolve_review_source` and the
-status-write composition run inside an operation unchanged. `rdm-cli`'s
+the worktrees extension's `RepoWorktreeProbe`, `resolve_review_source`
+and the status-write composition run inside an operation unchanged. `rdm-cli`'s
 `WorkspaceOwner` makes exactly the discoveries the commands make; both
 the CLI arms and `rdm op call` use it, so a command and its operation
 receive identical ports. An adapter with no checkout (rdm-server, when it
@@ -517,7 +517,10 @@ source for reads that share the host handle with a write.
 
 Each is compiled into `rdm` as a cargo feature of `rdm-cli`, on by default,
 and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
-`rdm-ext-runs` also depends on `rdm-transcript`, the transcript reader:
+`rdm-ext-runs` also depends on `rdm-transcript`, the transcript reader.
+`rdm-ext-worktrees` also depends on `rdm-git`, for the code-repository
+compositions behind the CLI-only `rdm worktree` and `rdm verify run`
+commands; its operations read git only through the host's workspace ports:
 
 | Crate | Feature | Operations |
 |---|---|---|
@@ -532,6 +535,7 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | (none) |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
+| `rdm-ext-worktrees` | `ext-worktrees` | `review.source`, `worktree.status` |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -571,6 +575,17 @@ comments anchored on a code location through the read-only
 `review.annotations` operation rather than by linking the crate; with no
 extension offering it, a code location's backlinks are its document links
 alone.
+
+Worktrees followed (`extract-review-workflow` phase 4): `rdm-ext-worktrees`
+holds the worktree probe, the review-source pin, the worktree side of a
+status write, the `rdm worktree` compositions and `rdm verify run`.
+`phase.update` and `task.update` reach the worktree side of their write
+through the read-only `worktree.status` operation, and the gate receives
+its observation from them as data; `rdm review source` runs `review.source`,
+which moved here from the reviews extension. The extension reads
+roadmaps, phases and tasks only through `phase.show`, `task.show` and
+`roadmap.show`. `rdm worktree`, `rdm verify run` and `rdm review source`
+exist only with the `ext-worktrees` feature (which needs `git`).
 
 ## First-party operations
 
@@ -639,7 +654,7 @@ rows, run on two copies of one seeded repo).
 | plan list | JSON read | `plan.list` | plans |
 | plan update | mutating | `plan.update` | plans |
 | plan delete | mutating | `plan.delete` | plans |
-| review source | JSON read, workspace | `review.source` | reviews |
+| review source | JSON read, workspace | `review.source` | worktrees |
 | review pending | JSON read, workspace | `review.pending` | reviews |
 | review restamp | mutating (+json), workspace | `review.restamp` | reviews |
 | review blocked | JSON read | `review.blocked` | reviews |
@@ -687,7 +702,11 @@ agents the `[models]` policy dispatches through on the Claude host (what
 checks a dispatch step name and returns its canonical form (what
 `run.round` calls). Both are listed on the guide's `rdm op call` line.
 Likewise the `gates` extension's `gate.check`, which `phase.update` and
-`task.update` call to decide the `reviewed` gate. And the `reviews` extension's `review.annotations`, which
+`task.update` call to decide the `reviewed` gate, and the `worktrees`
+extension's `worktree.status`, which they call for the worktree side of
+their write (input `{project, item, source?, start_commit?,
+started_head?, observe?}`; output `{source?: {head, branch}, start_commit?,
+observed?}`). And the `reviews` extension's `review.annotations`, which
 `link.backlinks` calls for the review comments anchored on a commit or a
 source path (input `{project, query}`, `query` being `{"commit": "<sha>"}`
 or `{"path": "<path>", "pinned"?: "<sha>"}`; output `{parts: [{document,

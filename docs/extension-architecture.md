@@ -588,7 +588,7 @@ independently revertible. The operator has committed to the whole sequence
    git backend reports conflicts as raw paths for `rdm-core` to classify,
    and `rdm-git` answers the kernel's `ChangeSource` and `WorktreeRepo`
    ports while the item resolution and review-source policy built on them
-   live in `rdm_core::worktree`. `MemorySourceRepo`'s merge-base and branch
+   live in the worktrees extension (`rdm-ext-worktrees`; see step 7). `MemorySourceRepo`'s merge-base and branch
    seeds, which only change reviews read, moved to
    `rdm_core::change::MemoryChangeSource`.
 4. **The host and the built-in transport.** Operation registry, event
@@ -791,7 +791,8 @@ independently revertible. The operator has committed to the whole sequence
    reaches it as the `gate.override` call-context entry and the context's
    actor (`ReviewedGate::from_context`). `phase.update` and `task.update`
    take the worktree observation once before the write (the probe's answer
-   as data, `rdm_core::worktree::WorktreeObservation`), call the read-only
+   as data, `rdm_core::worktree::WorktreeObservation`, which the worktrees
+   extension's `worktree.status` operation returns), call the read-only
    `gate.check` operation with it, and stamp its decision in their single
    write through core's `*_with_gate_override` entries; no extension crate
    links another. A `validate` subscription on `phase` and `task` is the
@@ -869,6 +870,38 @@ independently revertible. The operator has committed to the whole sequence
    inference reads `plan.list`, the verdict-derived status is written by
    a `plan.*` operation (moving `set_plan_status` back to the plans
    extension), and the gate's plan reads go through the host too.
+   *Worktrees have moved* (phase 4 of `extract-review-workflow`): the
+   worktree probe and its fail-closed porcelain parser, the worktree-key
+   and item-resolution policy, done-ness for `prune`, the review-source pin
+   (its base precedence — explicit `--base`, else the item's recorded
+   `started_head` when it is an ancestor of HEAD, else the merge-base with
+   the default branch — and the source binding), `--start-commit`
+   validation, the `rdm worktree` compositions over `rdm-git`, the
+   worktree JSON and human output, and `rdm verify run` live in
+   `rdm-ext-worktrees`, compiled in by the default `ext-worktrees` feature
+   (it needs `git`). Its read-only operations are `review.source` (moved
+   from the reviews extension) and `worktree.status`, the worktree side of
+   one status write: `phase.update` and `task.update` call it with the
+   item, any explicit binding, the item's recorded `started_head` and
+   `start_commit`, and whether to observe for the gate, then stamp what it
+   returns (`rdm_core::ops::status_write::WorktreeStatus`) through core's
+   phase/task half of the write — the invoking-checkout stamp and the
+   needs-review warning, which stay in core. `rdm phase update`/`rdm task
+   update` call the crate directly; `rdm review source` runs the
+   `review.source` operation. The extension reaches roadmaps, phases and
+   tasks only through `phase.show`, `task.show` and `roadmap.show`
+   (`rdm_ext_worktrees::PlanItems`, a first instance of the
+   items-through-host-operations pattern), and git only through `rdm-git`
+   for the CLI's compositions and through the host's workspace ports in
+   an operation. What stays in `rdm-core` is the observation vocabulary
+   (`worktree::{WorktreeCheck, WorktreeObservation}`), which the gates
+   extension reads and the worktrees extension produces — neither may
+   depend on the other — and `dispatch.verify` resolution (`rdm verify
+   resolve`), which is config-key resolution like `gates.reviewed`. A build
+   or host without the extension refuses a source binding or a start
+   commit, and a `reviewed` write then reaches the gate without an
+   observation — the case the server and any call with no checkout
+   attached already were — so (c) is skipped there.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

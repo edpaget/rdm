@@ -330,6 +330,9 @@ exits 0.
 Runs the command via `sh -c` in the item's worktree (or the current directory when
 `--item` is omitted), merging stdout and stderr — a verification command's diagnosis
 routinely lands on stderr, and reading one stream would miss it.
+`verify run` is the worktrees extension's (`rdm_ext_worktrees::verify`, compiled in by
+the default `ext-worktrees` feature); `verify resolve` is configuration and stays with
+`rdm-core`'s resolver.
 
 ```json
 { "resolved": true, "command": "bash scripts/ci.sh", "exit": 7, "tail": "…" }

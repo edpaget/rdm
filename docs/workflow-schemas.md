@@ -2472,7 +2472,7 @@ given alongside it) throws for the same reason. `buildReviewUnits` derives each 
 `sourceCommand` from **that unit's own `target`** — a roadmap sweep's phase units each verify their
 own checkout independently, and the bare roadmap-body unit gets no `sourceCommand` at all, since `rdm
 review source` requires a phase or task item and rejects a roadmap (`resolve_review_source` in
-`rdm-core/src/worktree.rs`). `--no-code` is always passed on the built command, unconditionally: plan
+`rdm-ext-worktrees/src/source.rs`). `--no-code` is always passed on the built command, unconditionally: plan
 review runs before implementation, so an empty committed diff between `base` and `head` is the
 expected, legitimate case, never a caller mistake the way it is in code mode. A no-code call also
 reports a head that moved past `--expected-head` (the report's `headMovedFrom`) and exits 0 rather
