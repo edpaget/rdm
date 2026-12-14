@@ -499,6 +499,51 @@ fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_nothing() {
+    let mut store = setup();
+    roadmap(&mut store, "theme-rm");
+    rdm_ext_roadmaps::ops::phase::create_phase(
+        &mut store,
+        rdm_ext_roadmaps::ops::phase::CreatePhase {
+            project: PROJECT,
+            roadmap: "theme-rm",
+            slug: "first",
+            title: "First",
+            number: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    // `7` names no phase of either roadmap and `1` names theme-rm's first.
+    for slug in ["7", "1"] {
+        write_task(
+            &mut store,
+            slug,
+            &task("T", TaskStatus::Open, None, "Body."),
+        );
+    }
+    for slug in ["7", "1"] {
+        let promoted = promote_task(&mut StoreItems::new(&mut store), PROJECT, slug, "rm");
+        assert!(
+            matches!(promoted, Err(Error::NumericPhaseSlug(ref s)) if s == slug),
+            "promote {slug}: {promoted:?}"
+        );
+        let mut items = StoreItems::new(&mut store);
+        let consolidated = consolidate_task(&mut items, PROJECT, slug, "theme-rm", None);
+        assert!(
+            matches!(consolidated, Err(Error::NumericPhaseSlug(ref s)) if s == slug),
+            "consolidate {slug}: {consolidated:?}"
+        );
+        assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
+        assert!(store.exists(&rdm_core::paths::task_path(PROJECT, slug)));
+        assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "theme-rm", slug)));
+    }
+    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));
+    let theme = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
+    assert_eq!(theme.frontmatter.phases, ["first"]);
+}
+
+#[test]
 fn consolidate_writes_the_phase_under_the_task_slug() {
     let mut store = setup();
     roadmap(&mut store, "theme-rm");

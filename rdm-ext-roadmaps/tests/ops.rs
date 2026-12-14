@@ -687,6 +687,31 @@ fn a_new_phase_slug_that_is_reserved_legacy_shaped_shadowing_or_taken_is_refused
 }
 
 #[test]
+fn a_number_is_never_a_new_phase_slug() {
+    // `7` names no phase and `1` names an existing one: stored bare, either
+    // file would be unreachable by its own stem, which reads as a number.
+    let mut store = setup_with_roadmap();
+    create_in_two_way(&mut store, "first", Some(1)).unwrap();
+    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let before = files_beneath(&store, &dir);
+    for slug in ["7", "1"] {
+        let refused = create_in_two_way(&mut store, slug, None);
+        assert!(
+            matches!(refused, Err(Error::NumericPhaseSlug(ref s)) if s == slug),
+            "{slug}: {refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "'{slug}' cannot be a phase slug: a number names the phase whose `phase:` \
+                 field holds it, so choose a slug with a non-digit"
+            )
+        );
+    }
+    assert_eq!(files_beneath(&store, &dir), before);
+}
+
+#[test]
 fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() {
     use rdm_extkit::test_support::seed::{SeedPhase, seed_phase};
     let mut store = setup_with_roadmap();

@@ -62,8 +62,8 @@ fn read_doc(store: &impl Store, path: &RelPath) -> Result<Doc> {
 /// [`CoreError::TaskNotFound`] if the task doesn't exist,
 /// [`CoreError::DuplicateSlug`] if the roadmap already exists,
 /// what [`crate::ops::phase::validate_new_phase_slug`] refuses for the
-/// task's slug (`roadmap`, or a `phase-<n>-…` slug) before anything is
-/// written,
+/// task's slug (`roadmap`, a number, or a `phase-<n>-…` slug) before
+/// anything is written,
 /// [`CoreError::Io`] if file operations fail, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails —
 /// among others when a task key the phase does not declare aliases an

@@ -54,6 +54,10 @@ pub enum Error {
     /// A new phase's slug would make its file the roadmap's own
     /// `roadmap.md` (the slug `roadmap`).
     ReservedPhaseSlug(String),
+    /// A new phase's slug is a phase number: its file would be unreachable
+    /// by its own stem, which names the phase whose `phase:` field holds
+    /// that number.
+    NumericPhaseSlug(String),
     /// A new phase's slug is spelled `phase-<n>-<rest>`: its file would
     /// capture identifiers that already name a bare `<rest>` phase.
     LegacyShapedPhaseSlug(String),
@@ -111,6 +115,11 @@ impl fmt::Display for Error {
                 f,
                 "'{slug}' cannot be a phase slug: the phase's file would be the roadmap's own \
                  roadmap.md"
+            ),
+            Error::NumericPhaseSlug(slug) => write!(
+                f,
+                "'{slug}' cannot be a phase slug: a number names the phase whose `phase:` field \
+                 holds it, so choose a slug with a non-digit"
             ),
             Error::LegacyShapedPhaseSlug(slug) => write!(
                 f,
@@ -189,6 +198,7 @@ impl Error {
             Error::ReservedRoadmapSlug(..)
             | Error::InvalidPhaseSelection(..)
             | Error::ReservedPhaseSlug(..)
+            | Error::NumericPhaseSlug(..)
             | Error::LegacyShapedPhaseSlug(..) => ErrorClass::InvalidInput,
             Error::CyclicDependency(..)
             | Error::PhaseSlugShadowsLegacyStem { .. }
@@ -342,6 +352,11 @@ mod tests {
             (
                 Error::ReservedPhaseSlug("roadmap".to_string()),
                 "roadmaps.reserved-phase-slug",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::NumericPhaseSlug("7".to_string()),
+                "roadmaps.numeric-phase-slug",
                 ErrorClass::InvalidInput,
             ),
             (
