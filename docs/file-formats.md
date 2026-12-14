@@ -330,6 +330,8 @@ A phase identifier — in a command (`rdm phase show <id>`), a link (`rdm:phase/
 
 The legacy alias runs one way: `core-valuation` never names a `phase-1-core-valuation.md` file. `roadmap` (and `phase-<n>-roadmap`) never names a phase, because `roadmap.md` is the roadmap's own document. A new phase's slug is therefore refused when it is `roadmap`, when it is not a single path segment (it holds a `/` or a `\`, so its file would not be `<slug>.md` directly in the roadmap's directory), when it starts `phase-<n>-` (drop the prefix — the number is the `phase:` field), or when an existing `phase-<n>-<slug>` phase of the roadmap already claims it.
 
+`rdm phase renumber`, `rdm phase split` and an inserting `rdm phase create --number` reorganize a roadmap without renaming any file; [`docs/phase-identity.md`](phase-identity.md) records the identity rules behind them — why only stem-spelled references are stable, why the alias runs one way, and why there is no migration.
+
 `rdm roadmap split` keeps every phase's file name: the phases that stay are renumbered in place, so references to them keep resolving, and the extracted phases move to the new roadmap under their own names, where a reference must name the new roadmap.
 
 For the complete specification of phase body grammar and the acceptance-criteria rubric, see [`docs/authoring-grammar.md`](authoring-grammar.md).

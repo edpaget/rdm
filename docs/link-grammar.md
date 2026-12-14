@@ -39,7 +39,9 @@ a `phase-1-design.md` file — and `roadmap` (or `phase-<n>-roadmap`) never
 names a phase, because `roadmap.md` is the roadmap's own document: `rdm link
 check` reports such a link broken. See
 [`file-formats.md` § Phase Files](file-formats.md#phase-files) for the full
-resolution order.
+resolution order, and [`phase-identity.md`](phase-identity.md) for why a
+stem-spelled link survives `rdm phase renumber` and `rdm phase split` while
+a number-spelled one names whichever phase holds the number.
 
 The roadmap, phase, task and plan forms share their identifiers with
 `rdm review --on`. Reviews and runs are linkable but are not review targets:
