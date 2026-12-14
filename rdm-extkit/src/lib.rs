@@ -688,10 +688,8 @@ pub mod status {
         )
         .map_err(PrepareError::Worktree)?;
         let prepared = site
-            .with_env(|store, env| {
-                rdm_core::ops::status_write::prepare_status_write(
-                    store, project, request, env, &worktree,
-                )
+            .with_env(|_, env| {
+                rdm_core::ops::status_write::prepare_status_write(request, env, &worktree)
             })
             .map_err(PrepareError::Write)?;
         let gate_enabled = gate_enabled.map_err(PrepareError::GateSetting)?;

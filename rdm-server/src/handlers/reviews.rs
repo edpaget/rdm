@@ -736,9 +736,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha",
@@ -747,9 +747,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "one",

@@ -362,7 +362,7 @@ pub fn start_unit(
     }
     let resolved = match &doc.frontmatter.target {
         RunTarget::Roadmap(roadmap) => {
-            let stem = rdm_core::ops::phase::resolve_phase_stem(store, project, roadmap, unit)?;
+            let stem = rdm_core::io::resolve_phase_stem(store, project, roadmap, unit)?;
             // A stem that is not a single path component (`../x`) can never
             // name a phase, and would panic in `phase_path`.
             if !rdm_core::paths::is_single_component(&stem)
@@ -614,6 +614,7 @@ mod tests {
     use chrono::TimeZone;
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
+    use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 
     /// Writes open task `slug` of project `test`, titled `title`, created
     /// today, straight through the task kind's typed view: the task
@@ -650,13 +651,26 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 9, 24, 15, min, sec).unwrap()
     }
 
+    /// Deletes roadmap `slug` and its phases straight through the store:
+    /// the roadmap operations live in the roadmaps extension.
+    fn delete_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
+        for (stem, _) in rdm_core::io::list_phases(store, project, slug).unwrap() {
+            store
+                .delete(&rdm_core::paths::phase_path(project, slug, &stem))
+                .unwrap();
+        }
+        store
+            .delete(&rdm_core::paths::roadmap_path(project, slug))
+            .unwrap();
+    }
+
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
         rdm_core::ops::project::create_project(&mut store, "test", "Test Project").unwrap();
         for slug in ["alpha", "beta"] {
-            rdm_core::ops::roadmap::create_roadmap(
+            seed_roadmap(
                 &mut store,
-                rdm_core::ops::roadmap::CreateRoadmap {
+                SeedRoadmap {
                     project: "test",
                     slug,
                     title: slug,
@@ -666,9 +680,9 @@ mod tests {
             .unwrap();
         }
         for (n, slug) in [(1, "one"), (2, "two")] {
-            rdm_core::ops::phase::create_phase(
+            seed_phase(
                 &mut store,
-                rdm_core::ops::phase::CreatePhase {
+                SeedPhase {
                     project: "test",
                     roadmap: "alpha",
                     slug,
@@ -832,7 +846,7 @@ mod tests {
         let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec![early.as_str(), task.as_str(), late.as_str()]);
 
-        rdm_core::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
+        delete_roadmap(&mut store, "test", "alpha");
         let alpha_runs = filter_runs(
             list_runs(&store, "test").unwrap(),
             &RunFilter {
@@ -867,7 +881,7 @@ mod tests {
     fn get_run_survives_its_roadmap_being_deleted() {
         let mut store = setup_store();
         let id = record(&mut store, alpha(), t(30, 0));
-        rdm_core::ops::roadmap::delete_roadmap(&mut store, "test", "alpha").unwrap();
+        delete_roadmap(&mut store, "test", "alpha");
         let doc = get_run(&store, "test", &id).unwrap();
         assert_eq!(doc.frontmatter.target, alpha());
         assert!(matches!(

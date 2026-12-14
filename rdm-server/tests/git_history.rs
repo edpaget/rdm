@@ -23,7 +23,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rdm_core::model::Priority;
-use rdm_core::ops::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
 use rdm_core::session::SessionId;
 use rdm_core::store::{Store, VersionedStore};
 use rdm_store_git::GitStore;
@@ -44,9 +43,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
 
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    rdm_extkit::test_support::seed::seed_roadmap(
         &mut store,
-        rdm_core::ops::roadmap::CreateRoadmap {
+        rdm_extkit::test_support::seed::SeedRoadmap {
             project: "demo",
             slug: "api",
             title: "API Roadmap",
@@ -55,9 +54,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    rdm_extkit::test_support::seed::seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        rdm_extkit::test_support::seed::SeedPhase {
             project: "demo",
             roadmap: "api",
             slug: "design",
@@ -86,29 +85,17 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
 
     // Second commit that changes all three bodies, so the "current" read
     // (no ?at=) would show different content than the pinned "old" read.
-    rdm_core::ops::roadmap::update_roadmap(
-        &mut store,
-        "demo",
-        "api",
-        BodyUpdate::Set("new-body-marker".to_string()),
-        PriorityUpdate::Keep,
-        TagsUpdate::Keep,
-        TitleUpdate::Keep,
-    )
-    .unwrap();
-    rdm_core::ops::phase::update_phase(
+    let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    roadmap_doc.body = "new-body-marker".to_string();
+    rdm_core::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
+    rdm_extkit::test_support::seed::edit_phase(
         &mut store,
         "demo",
         "api",
         "phase-1-design",
-        None,
-        TagsUpdate::Keep,
-        BodyUpdate::Set("new-body-marker".to_string()),
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        |doc| {
+            doc.body = "new-body-marker".to_string();
+        },
     )
     .unwrap();
     let mut task = rdm_core::io::load_task(&store, "demo", "bug-1").unwrap();
@@ -269,9 +256,9 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
 
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    rdm_extkit::test_support::seed::seed_roadmap(
         &mut store,
-        rdm_core::ops::roadmap::CreateRoadmap {
+        rdm_extkit::test_support::seed::SeedRoadmap {
             project: "demo",
             slug: "api",
             title: "API Roadmap",
@@ -286,16 +273,9 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
 
     // Second commit changes the body, so the "current" read (no ?at=) would
     // show different content than the pinned "old" read.
-    rdm_core::ops::roadmap::update_roadmap(
-        &mut store,
-        "demo",
-        "api",
-        BodyUpdate::Set("new-body-marker".to_string()),
-        PriorityUpdate::Keep,
-        TagsUpdate::Keep,
-        TitleUpdate::Keep,
-    )
-    .unwrap();
+    let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    roadmap_doc.body = "new-body-marker".to_string();
+    rdm_core::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
     Store::commit(&mut store).unwrap();
     store
         .commit_whole_tree("overwrite body with new marker")

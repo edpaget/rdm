@@ -1735,9 +1735,9 @@ impl PlanRepo {
         let mut store = rdm_store_fs::FsStore::new(dir);
         rdm_core::ops::init::init(&mut store).expect("init");
         rdm_core::ops::project::create_project(&mut store, "bench", "bench").expect("project");
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "bench",
                 slug: "solution",
                 title: "SlopCodeBench solution",
@@ -1758,9 +1758,9 @@ impl PlanRepo {
     /// Creates phase `n` (`phase-<n>-checkpoint-<n>`) at `status`.
     fn add(&mut self, n: u32, status: rdm_core::model::PhaseStatus, reason: Option<&str>) {
         let (slug, title) = (format!("checkpoint-{n}"), format!("Checkpoint {n}"));
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut self.store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "bench",
                 roadmap: "solution",
                 slug: &slug,
@@ -1775,32 +1775,15 @@ impl PlanRepo {
 
     /// Moves phase `n` to `status`, recording `reason` when given.
     fn set(&mut self, n: u32, status: rdm_core::model::PhaseStatus, reason: Option<&str>) {
-        use rdm_core::ops::update::{BodyUpdate, ReasonUpdate, TagsUpdate, TitleUpdate};
         use rdm_core::store::Store;
+        use rdm_extkit::test_support::seed::{edit_phase, set_phase_status};
         let stem = format!("phase-{n}-checkpoint-{n}");
-        rdm_core::ops::phase::update_phase(
-            &mut self.store,
-            "bench",
-            "solution",
-            &stem,
-            Some(status),
-            TagsUpdate::Keep,
-            BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
-        )
-        .expect("update phase");
+        set_phase_status(&mut self.store, "bench", "solution", &stem, status)
+            .expect("update phase");
         if let Some(reason) = reason {
-            rdm_core::ops::phase::set_phase_blocked_reason(
-                &mut self.store,
-                "bench",
-                "solution",
-                &stem,
-                ReasonUpdate::Set(reason.to_owned()),
-            )
+            edit_phase(&mut self.store, "bench", "solution", &stem, |doc| {
+                doc.frontmatter.blocked_reason = Some(reason.to_owned());
+            })
             .expect("blocked reason");
         }
         self.store.commit().expect("flush");

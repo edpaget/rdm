@@ -66,7 +66,7 @@ pub async fn list_phases(
             format,
         ));
     }
-    let phases = rdm_core::ops::phase::list_phases(&store, &project, &roadmap)
+    let phases = rdm_core::io::list_phases(&store, &project, &roadmap)
         .map_err(|e| error_response(e, format))?;
 
     let filtered: Vec<_> = phases
@@ -150,7 +150,7 @@ pub async fn get_phase(
     Query(filters): Query<PhaseDetailFilters>,
 ) -> Result<Response, Response> {
     let store = state.store();
-    let stem = rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
+    let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
         .map_err(|e| error_response(e, format))?;
     let doc = match filters.at.as_deref() {
         Some(sha) => rdm_core::io::load_phase_at(&store, &project, &roadmap, &stem, sha)
@@ -160,7 +160,7 @@ pub async fn get_phase(
     };
 
     // Load all phases to compute sibling links.
-    let all_phases = rdm_core::ops::phase::list_phases(&store, &project, &roadmap)
+    let all_phases = rdm_core::io::list_phases(&store, &project, &roadmap)
         .map_err(|e| error_response(e, format))?;
 
     let idx = all_phases.iter().position(|(s, _)| *s == stem);
@@ -403,7 +403,7 @@ pub async fn update_phase(
         .map_err(|e| error_response(e, format))?;
 
     let mut store = state.store();
-    let stem = rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
+    let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &phase_id)
         .map_err(|e| error_response(e, format))?;
     // The server accepts a caller-supplied status, so it can reach `reviewed`
     // and must go through the gated entry. No worktree probe: an HTTP request
@@ -493,9 +493,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha",
@@ -503,9 +503,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "first",
@@ -515,9 +515,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "second",
@@ -528,9 +528,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "third",
@@ -1069,9 +1069,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha",
@@ -1079,9 +1079,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "tagged",
@@ -1093,9 +1093,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "untagged",
@@ -1880,21 +1880,14 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::edit_phase(
             &mut store,
             "demo",
             "alpha",
             "phase-2-second",
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Set(
-                "See [the task](rdm:task/fix-bug) for details.".to_string(),
-            ),
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            |doc| {
+                doc.body = "See [the task](rdm:task/fix-bug) for details.".to_string();
+            },
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -1925,39 +1918,25 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::edit_phase(
             &mut store,
             "demo",
             "alpha",
             "phase-1-first",
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Set(
-                "See [the task](rdm:task/referenced) for details.".to_string(),
-            ),
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            |doc| {
+                doc.body = "See [the task](rdm:task/referenced) for details.".to_string();
+            },
         )
         .unwrap();
         // Give "first" a backlink too, from "second".
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::edit_phase(
             &mut store,
             "demo",
             "alpha",
             "phase-2-second",
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Set(
-                "See [phase one](rdm:phase/alpha/phase-1-first).".to_string(),
-            ),
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            |doc| {
+                doc.body = "See [phase one](rdm:phase/alpha/phase-1-first).".to_string();
+            },
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();

@@ -13,6 +13,8 @@
 
 #![allow(missing_docs)]
 
+pub mod seed;
+
 use std::sync::{Arc, Mutex};
 
 use rdm_host::{ErrorClass, Extension, ExtensionError, Host, Manifest, OperationSpec};

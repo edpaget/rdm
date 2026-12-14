@@ -74,7 +74,7 @@ pub fn run(
                 print!("{}", display::render_numbered_body(&roadmap_doc.body));
                 return Ok(());
             }
-            let phases = rdm_core::ops::phase::list_phases(store, &project, &slug)
+            let phases = rdm_core::io::list_phases(store, &project, &slug)
                 .context("failed to list phases")?;
             if no_body {
                 roadmap_doc.body = String::new();
@@ -223,7 +223,7 @@ pub fn run(
             // Resolve each phase identifier (number or stem)
             let resolved_stems: Vec<String> = phases
                 .iter()
-                .map(|p| rdm_core::ops::phase::resolve_phase_stem(store, &project, &slug, p))
+                .map(|p| rdm_core::io::resolve_phase_stem(store, &project, &slug, p))
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .context("failed to resolve phase identifiers")?;
             let dep = if depends_on {

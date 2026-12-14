@@ -9,14 +9,15 @@
 //! the `worktree.status` operation). Its answer arrives here as a
 //! [`WorktreeStatus`], and the invoking checkout as [`StatusWriteEnv`], so
 //! the CLI (over git directly) and an operation (over the host's workspace
-//! ports) run this one composition.
+//! ports) run this one composition. The item's siblings — for a phase, the
+//! other phases of its roadmap — come from the item's owner as
+//! [`Siblings`], so this module reads no kind of its own.
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 use crate::item_ref::ItemRef;
 use crate::source::ChangeSource;
-use crate::store::Store;
 use crate::worktree::WorktreeObservation;
 
 /// Whether an ancestor (first) is an ancestor of a descendant (second) in
@@ -81,6 +82,26 @@ pub struct StatusWriteRequest<'a> {
     pub source: SourceBinding,
     /// The project's configured default branch.
     pub default_branch: &'a str,
+    /// The item's siblings' stamps, which the needs-review warning measures
+    /// the stamped head against; the item's owner reads them.
+    pub siblings: Siblings,
+}
+
+/// What the item's owner knows of the item's siblings for the needs-review
+/// warning: whether the item has siblings at all, and if so the commit each
+/// stamped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Siblings {
+    /// The item has no siblings (a task): the warning measures the stamped
+    /// head against the default branch.
+    #[default]
+    None,
+    /// The item has siblings, but they could not be read: no warning.
+    Unreadable,
+    /// The item's siblings' stamps, in order and excluding the item: each
+    /// sibling's `review_sha`, or else its landed `commit`; a sibling with
+    /// neither is left out.
+    Stamped(Vec<String>),
 }
 
 /// The source identity an explicit binding resolved: what a status write
@@ -151,14 +172,14 @@ impl std::fmt::Display for StatusWriteError {
 
 /// The needs-review warning: the stamped `review_sha` has nothing to review.
 ///
-/// For a phase, a sibling phase's stamped (or landed) commit that `HEAD`
-/// contains is the baseline: `review_sha` equal to the latest such sibling
-/// means no new commit since. Otherwise — and always for any other kind —
-/// the baseline is the default branch, and the warning names the item by
-/// its kind. Any git failure suppresses the warning.
+/// For an item with siblings ([`Siblings::Stamped`]), the latest sibling
+/// stamp `HEAD` contains is the baseline: `review_sha` equal to it means no
+/// new commit since, and with no such sibling the baseline is the default
+/// branch. For an item without siblings ([`Siblings::None`]) the baseline is
+/// always the default branch. Siblings that could not be read, an item with
+/// siblings and no invoking checkout, and any git failure suppress the
+/// warning. The warning names the item by its kind.
 fn needs_review_warning(
-    store: &impl Store,
-    project: &str,
     req: &StatusWriteRequest<'_>,
     env: &StatusWriteEnv<'_>,
     review_sha: &str,
@@ -180,59 +201,45 @@ fn needs_review_warning(
         )),
         _ => None,
     };
-    match &req.item {
-        ItemRef::Phase { roadmap, stem } => {
-            env.checkout?;
-            let phases = crate::ops::phase::list_phases(store, project, roadmap).ok()?;
-            let mut candidates: Vec<String> = Vec::new();
-            for (other, doc) in &phases {
-                if other == stem {
-                    continue;
-                }
-                let Some(sha) = doc
-                    .frontmatter
-                    .review_sha
-                    .clone()
-                    .or_else(|| doc.frontmatter.commit.clone())
-                else {
-                    continue;
-                };
-                match (env.is_ancestor)(&sha, "HEAD") {
-                    Ok(true) => {
-                        if !candidates.contains(&sha) {
-                            candidates.push(sha);
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(_) => return None,
+    let stamps = match &req.siblings {
+        Siblings::None => return beyond_default(),
+        Siblings::Unreadable => return None,
+        Siblings::Stamped(stamps) => stamps,
+    };
+    env.checkout?;
+    let mut candidates: Vec<&String> = Vec::new();
+    for sha in stamps {
+        match (env.is_ancestor)(sha, "HEAD") {
+            Ok(true) => {
+                if !candidates.contains(&sha) {
+                    candidates.push(sha);
                 }
             }
-            let mut prior_sibling_sha: Option<String> = None;
-            'outer: for candidate in &candidates {
-                for other in &candidates {
-                    if other == candidate {
-                        continue;
-                    }
-                    match (env.is_ancestor)(other, candidate) {
-                        Ok(true) => {}
-                        Ok(false) => continue 'outer,
-                        Err(_) => return None,
-                    }
-                }
-                prior_sibling_sha = Some(candidate.clone());
-                break;
-            }
-            if let Some(sibling_sha) = prior_sibling_sha {
-                if review_sha == sibling_sha {
-                    return Some(format!(
-                        "warning: phase '{stem}' is now needs-review, but HEAD has no new commit since the previous finalized phase — there may be nothing to review. Confirm this phase's work was committed before finalizing."
-                    ));
-                }
-                return None;
-            }
-            beyond_default()
+            Ok(false) => {}
+            Err(_) => return None,
         }
-        _ => beyond_default(),
+    }
+    let mut prior_sibling_sha: Option<&String> = None;
+    'outer: for candidate in &candidates {
+        for other in &candidates {
+            if other == candidate {
+                continue;
+            }
+            match (env.is_ancestor)(other, candidate) {
+                Ok(true) => {}
+                Ok(false) => continue 'outer,
+                Err(_) => return None,
+            }
+        }
+        prior_sibling_sha = Some(candidate);
+        break;
+    }
+    match prior_sibling_sha {
+        Some(sibling_sha) if review_sha == sibling_sha.as_str() => Some(format!(
+            "warning: {kind} '{name}' is now needs-review, but HEAD has no new commit since the previous finalized {kind} — there may be nothing to review. Confirm this {kind}'s work was committed before finalizing."
+        )),
+        Some(_) => None,
+        None => beyond_default(),
     }
 }
 
@@ -261,8 +268,6 @@ pub fn check_source_binding(req: &StatusWriteRequest<'_>) -> Result<(), StatusWr
 ///
 /// [`StatusWriteError::Refused`] for a source binding without a status.
 pub fn prepare_status_write(
-    store: &impl Store,
-    project: &str,
     req: &StatusWriteRequest<'_>,
     env: &StatusWriteEnv<'_>,
     worktree: &WorktreeStatus,
@@ -286,13 +291,132 @@ pub fn prepare_status_write(
         review_branch = Some(source.branch.clone());
     }
     let started_head = worktree.start_commit.clone();
-    let warning = review_sha.as_deref().and_then(|sha| {
-        needs_review_warning(store, project, req, env, sha, review_branch.as_deref())
-    });
+    let warning = review_sha
+        .as_deref()
+        .and_then(|sha| needs_review_warning(req, env, sha, review_branch.as_deref()));
     Ok(PreparedStatusWrite {
         review_sha,
         review_branch,
         started_head,
         warning,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::{SourceEntry, SourceRepo};
+
+    /// A checkout that answers nothing: the warning only needs one present.
+    struct Checkout;
+
+    impl SourceRepo for Checkout {
+        fn rev_parse(&self, _rev: &str) -> crate::kernel::Result<Option<String>> {
+            Ok(None)
+        }
+        fn read_at(&self, _rev: &str, _path: &str) -> crate::kernel::Result<SourceEntry> {
+            Ok(SourceEntry::RevMissing)
+        }
+        fn unified_diff(
+            &self,
+            _base: &str,
+            _head: &str,
+            _path: &str,
+        ) -> crate::kernel::Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    impl ChangeSource for Checkout {
+        fn merge_base(&self, _a: &str, _b: &str) -> crate::kernel::Result<Option<String>> {
+            Ok(None)
+        }
+        fn current_branch(&self) -> crate::kernel::Result<Option<String>> {
+            Ok(None)
+        }
+    }
+
+    /// History in which `main` < `a` < `b` < `HEAD`, and `x` is unknown.
+    fn is_ancestor(ancestor: &str, descendant: &str) -> Result<bool, String> {
+        let order = ["main", "a", "b", "HEAD"];
+        let at = |rev: &str| order.iter().position(|known| *known == rev);
+        match (at(ancestor), at(descendant)) {
+            (Some(ancestor), Some(descendant)) => Ok(ancestor <= descendant),
+            _ => Err(format!("unknown revision {ancestor}")),
+        }
+    }
+
+    fn phase(siblings: Siblings) -> StatusWriteRequest<'static> {
+        StatusWriteRequest {
+            item: ItemRef::Phase {
+                roadmap: "alpha".to_string(),
+                stem: "phase-2-two".to_string(),
+            },
+            status_given: true,
+            needs_review: true,
+            source: SourceBinding::default(),
+            default_branch: "main",
+            siblings,
+        }
+    }
+
+    fn warning(req: &StatusWriteRequest<'_>, checkout: bool, review_sha: &str) -> Option<String> {
+        let env = StatusWriteEnv {
+            checkout: checkout.then_some(&Checkout as &dyn ChangeSource),
+            is_ancestor: Box::new(is_ancestor),
+        };
+        needs_review_warning(req, &env, review_sha, Some("feature"))
+    }
+
+    fn stamped(shas: &[&str]) -> Siblings {
+        Siblings::Stamped(shas.iter().map(ToString::to_string).collect())
+    }
+
+    const SINCE_SIBLING: &str = "warning: phase 'phase-2-two' is now needs-review, but HEAD has no new commit since the previous finalized phase — there may be nothing to review. Confirm this phase's work was committed before finalizing.";
+
+    #[test]
+    fn a_head_equal_to_the_latest_sibling_stamp_has_nothing_to_review() {
+        let req = phase(stamped(&["a", "b"]));
+        assert_eq!(warning(&req, true, "b").as_deref(), Some(SINCE_SIBLING));
+    }
+
+    #[test]
+    fn a_head_beyond_the_latest_sibling_stamp_has_something_to_review() {
+        assert_eq!(warning(&phase(stamped(&["a"])), true, "b"), None);
+    }
+
+    #[test]
+    fn with_no_sibling_stamp_the_baseline_is_the_default_branch() {
+        assert_eq!(
+            warning(&phase(stamped(&[])), true, "main").as_deref(),
+            Some(
+                "warning: phase 'phase-2-two' is now needs-review, but HEAD has no commits beyond 'main' — there may be nothing to review. Confirm this phase's work was committed before finalizing."
+            )
+        );
+        assert_eq!(warning(&phase(stamped(&[])), true, "a"), None);
+    }
+
+    #[test]
+    fn unreadable_siblings_an_unknown_stamp_or_no_checkout_warn_of_nothing() {
+        assert_eq!(warning(&phase(Siblings::Unreadable), true, "main"), None);
+        assert_eq!(warning(&phase(stamped(&["x"])), true, "main"), None);
+        assert_eq!(warning(&phase(stamped(&["b"])), false, "b"), None);
+    }
+
+    #[test]
+    fn an_item_without_siblings_is_measured_against_the_default_branch() {
+        let req = StatusWriteRequest {
+            item: ItemRef::Task {
+                slug: "fix-it".to_string(),
+            },
+            ..phase(Siblings::None)
+        };
+        assert_eq!(
+            warning(&req, false, "main").as_deref(),
+            Some(
+                "warning: task 'fix-it' is now needs-review, but HEAD has no commits beyond 'main' — there may be nothing to review. Confirm this task's work was committed before finalizing."
+            )
+        );
+        assert_eq!(warning(&req, false, "a"), None);
+    }
 }

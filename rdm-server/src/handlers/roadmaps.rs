@@ -160,7 +160,7 @@ pub async fn list_roadmaps(
             continue;
         }
 
-        let phases = rdm_core::ops::phase::list_phases(&store, &project, slug)
+        let phases = rdm_core::io::list_phases(&store, &project, slug)
             .map_err(|e| error_response(e, format))?;
         let done_count = phases
             .iter()
@@ -302,7 +302,7 @@ pub async fn get_roadmap(
             .map_err(|e| error_response(e, format))?,
     };
 
-    let mut phases = rdm_core::ops::phase::list_phases(&store, &project, &roadmap)
+    let mut phases = rdm_core::io::list_phases(&store, &project, &roadmap)
         .map_err(|e| error_response(e, format))?;
 
     // The draft panel's `doc` dropdowns list the *unfiltered* phases —
@@ -632,7 +632,7 @@ pub async fn update_roadmap(
     // touches a commit primitive itself.
     state.post_mutate();
 
-    let phases = rdm_core::ops::phase::list_phases(&store, &project, &roadmap)
+    let phases = rdm_core::io::list_phases(&store, &project, &roadmap)
         .map_err(|e| error_response(e, format))?;
     let phase_statuses: Vec<PhaseStatus> =
         phases.iter().map(|(_, d)| d.frontmatter.status).collect();
@@ -681,9 +681,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha Roadmap",
@@ -691,9 +691,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "first",
@@ -703,9 +703,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "second",
@@ -715,19 +715,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
             "demo",
             "alpha",
             "phase-1-first",
-            Some(PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::Done,
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -743,9 +736,9 @@ mod tests {
     fn setup_with_completed() -> (TempDir, AppState) {
         let (dir, state) = setup();
         let mut store = rdm_store_fs::FsStore::new(dir.path());
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "beta",
                 title: "Beta Roadmap",
@@ -753,9 +746,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "beta",
                 slug: "only",
@@ -765,19 +758,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
             "demo",
             "beta",
             "phase-1-only",
-            Some(PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::Done,
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -1189,9 +1175,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha Roadmap",
@@ -1201,9 +1187,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "first",
@@ -1358,9 +1344,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "tagged",
                 title: "Tagged Roadmap",
@@ -1370,9 +1356,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "tagged",
                 slug: "first",
@@ -1384,9 +1370,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "tagged",
                 slug: "second",
@@ -1396,9 +1382,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "untagged-rm",
                 title: "Untagged Roadmap",
@@ -1406,9 +1392,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "untagged-rm",
                 slug: "only",
@@ -1866,18 +1852,9 @@ mod tests {
     fn setup_with_roadmap_body() -> (TempDir, AppState) {
         let (dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::roadmap::update_roadmap(
-            &mut store,
-            "demo",
-            "alpha",
-            rdm_core::ops::BodyUpdate::Set(
-                "Intro paragraph. The roadmap span here. Outro.\n".to_string(),
-            ),
-            rdm_core::ops::PriorityUpdate::Keep,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        roadmap_doc.body = "Intro paragraph. The roadmap span here. Outro.\n".to_string();
+        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
         (dir, state)
     }
@@ -2030,34 +2007,16 @@ mod tests {
     fn setup_with_bodies() -> (TempDir, AppState) {
         let (dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::roadmap::update_roadmap(
-            &mut store,
-            "demo",
-            "alpha",
-            rdm_core::ops::BodyUpdate::Set("Roadmap body with a roadmap span here.\n".to_string()),
-            rdm_core::ops::PriorityUpdate::Keep,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        roadmap_doc.body = "Roadmap body with a roadmap span here.\n".to_string();
+        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
         for (stem, body) in [
             ("phase-1-first", "First phase body with **bold** text.\n"),
             ("phase-2-second", "Second phase body plain.\n"),
         ] {
-            rdm_core::ops::phase::update_phase(
-                &mut store,
-                "demo",
-                "alpha",
-                stem,
-                None,
-                rdm_core::ops::TagsUpdate::Keep,
-                rdm_core::ops::BodyUpdate::Set(body.to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::TitleUpdate::Keep,
-            )
+            rdm_extkit::test_support::seed::edit_phase(&mut store, "demo", "alpha", stem, |doc| {
+                doc.body = body.to_string();
+            })
             .unwrap();
         }
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -2329,24 +2288,19 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::edit_phase(
             &mut store,
             "demo",
             "alpha",
             "phase-2-second",
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Set("See [the bug](rdm:task/fix-bug).".to_string()),
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            |doc| {
+                doc.body = "See [the bug](rdm:task/fix-bug).".to_string();
+            },
         )
         .unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "beta",
                 title: "Beta Roadmap",
@@ -2385,19 +2339,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::roadmap::update_roadmap(
+        let mut roadmap_doc = rdm_core::io::load_roadmap(&store, "demo", "alpha").unwrap();
+        roadmap_doc.body = "See [the task](rdm:task/referenced).".to_string();
+        rdm_core::io::write_roadmap(&mut store, "demo", "alpha", &roadmap_doc).unwrap();
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            "demo",
-            "alpha",
-            rdm_core::ops::BodyUpdate::Set("See [the task](rdm:task/referenced).".to_string()),
-            rdm_core::ops::PriorityUpdate::Keep,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
-            &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "beta",
                 title: "Beta Roadmap",

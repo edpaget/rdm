@@ -51,7 +51,7 @@ pub fn source_default_branch(
 /// [`CommentDoc`] scoped to `roadmap`.
 ///
 /// The phase may be named by stem or number, resolved via
-/// [`resolve_phase_stem`](rdm_core::ops::phase::resolve_phase_stem). Scope
+/// [`resolve_phase_stem`](rdm_core::io::resolve_phase_stem). Scope
 /// validity (the phase belonging to the reviewed roadmap) is enforced by
 /// [`add_comment`]/[`update_comment`], not here.
 ///
@@ -59,7 +59,7 @@ pub fn source_default_branch(
 ///
 /// Returns [`Error::InvalidCommentDocRef`] when `reference` is not of the
 /// form `phase/<stem-or-number>`, or whatever
-/// [`resolve_phase_stem`](rdm_core::ops::phase::resolve_phase_stem) returns for
+/// [`resolve_phase_stem`](rdm_core::io::resolve_phase_stem) returns for
 /// an unresolvable phase number.
 pub fn parse_comment_doc_ref(
     store: &impl Store,
@@ -72,7 +72,7 @@ pub fn parse_comment_doc_ref(
     if kind != "phase" || phase.is_empty() || phase.contains('/') {
         return Err(invalid());
     }
-    let stem = rdm_core::ops::phase::resolve_phase_stem(store, project, roadmap, phase)?;
+    let stem = rdm_core::io::resolve_phase_stem(store, project, roadmap, phase)?;
     Ok(CommentDoc {
         kind: CommentDocKind::Phase,
         stem,
@@ -3230,9 +3230,9 @@ mod tests {
     /// `phase-1-one`), and task `fix-login`.
     fn setup_store_with_items() -> MemoryStore {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "test",
                 slug: "alpha",
                 title: "Alpha",
@@ -3241,9 +3241,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "test",
                 roadmap: "alpha",
                 slug: "one",

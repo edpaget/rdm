@@ -966,7 +966,7 @@ fn list_phases_sorted() {
         },
     )
     .unwrap();
-    let phases = rdm_core::ops::phase::list_phases(&store, "fbm", "two-way").unwrap();
+    let phases = rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap();
     assert_eq!(phases.len(), 2);
     assert_eq!(phases[0].1.frontmatter.phase, 1);
     assert_eq!(phases[1].1.frontmatter.phase, 2);
@@ -2273,15 +2273,14 @@ fn resolve_by_number() {
         },
     )
     .unwrap();
-    let stem = rdm_core::ops::phase::resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap();
+    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap();
     assert_eq!(stem, "phase-2-service");
 }
 
 #[test]
 fn resolve_by_stem_passthrough() {
     let store = setup_with_roadmap();
-    let stem =
-        rdm_core::ops::phase::resolve_phase_stem(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "phase-1-core").unwrap();
     assert_eq!(stem, "phase-1-core");
 }
 
@@ -2300,7 +2299,7 @@ fn resolve_number_not_found() {
         },
     )
     .unwrap();
-    let result = rdm_core::ops::phase::resolve_phase_stem(&store, "fbm", "two-way", "99");
+    let result = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "99");
     assert!(matches!(result, Err(Error::PhaseNotFound(ref s)) if s == "99"));
 }
 
@@ -2323,7 +2322,7 @@ fn put(store: &mut MemoryStore, path: &str, content: &str) {
 
 #[test]
 fn a_phase_number_resolves_by_its_frontmatter_number() {
-    use rdm_core::ops::phase::resolve_phase_stem;
+    use rdm_core::io::resolve_phase_stem;
 
     let mut store = setup_with_roadmap();
     let dir = "projects/fbm/roadmaps/two-way";
@@ -2377,7 +2376,7 @@ fn a_phase_number_resolves_by_its_frontmatter_number() {
 
 #[test]
 fn a_phase_number_on_a_missing_roadmap_is_roadmap_not_found() {
-    use rdm_core::ops::phase::resolve_phase_stem;
+    use rdm_core::io::resolve_phase_stem;
 
     let mut store = setup_with_roadmap();
     assert!(matches!(
@@ -2418,7 +2417,7 @@ fn a_malformed_sibling_phase_fails_a_number_lookup_naming_that_file() {
         &phase_text(3, "bogus"),
     );
 
-    let result = rdm_core::ops::phase::resolve_phase_stem(&store, "fbm", "two-way", "1");
+    let result = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "1");
     let Err(Error::FrontmatterParse(problem)) = result else {
         panic!("expected a FrontmatterParse error, got {result:?}");
     };
@@ -2496,7 +2495,7 @@ const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug
 
 #[test]
 fn listing_skips_what_is_not_a_document_of_the_kind() {
-    use rdm_core::ops::{phase, roadmap};
+    use rdm_core::ops::roadmap;
 
     let mut store = setup_with_roadmap();
     let p = "projects/fbm";
@@ -2586,14 +2585,14 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         list.into_iter().map(|(stem, _)| stem).collect()
     };
     assert_eq!(
-        stems(phase::list_phases(&store, "fbm", "two-way").unwrap()),
+        stems(rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap()),
         ["phase-2-two", "phase-10-ten"]
     );
     assert_eq!(
-        stems(roadmap::list_archived_phases(&store, "fbm", "old").unwrap()),
+        stems(rdm_core::io::list_archived_phases(&store, "fbm", "old").unwrap()),
         ["phase-2-two", "phase-10-ten"]
     );
-    let archived: Vec<String> = roadmap::list_archived_roadmaps(&store, "fbm")
+    let archived: Vec<String> = rdm_core::io::list_archived_roadmaps(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|doc| doc.frontmatter.roadmap)
@@ -3885,6 +3884,166 @@ fn archive_roadmap_moves_files() {
     assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
 }
 
+/// A [`MemoryStore`] that counts its commits and records every path a
+/// commit lands.
+#[derive(Default)]
+struct Flushes {
+    inner: MemoryStore,
+    commits: usize,
+    staged: std::collections::BTreeSet<String>,
+    landed: Vec<std::collections::BTreeSet<String>>,
+}
+
+impl Store for Flushes {
+    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+        self.inner.read(path)
+    }
+    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
+        self.inner.exists(path)
+    }
+    fn list(
+        &self,
+        path: &rdm_core::store::RelPath,
+    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+        self.inner.list(path)
+    }
+    fn write(
+        &mut self,
+        path: &rdm_core::store::RelPath,
+        content: String,
+    ) -> rdm_core::kernel::Result<()> {
+        self.staged.insert(path.as_str().to_string());
+        self.inner.write(path, content)
+    }
+    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+        self.staged.insert(path.as_str().to_string());
+        self.inner.delete(path)
+    }
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+        self.commits += 1;
+        self.landed.push(std::mem::take(&mut self.staged));
+        self.inner.commit()
+    }
+    fn discard(&mut self) {
+        self.staged.clear();
+        self.inner.discard();
+    }
+}
+
+/// Project `fbm` with roadmap `alpha` (phases one and two, both done, and a
+/// stray `notes.txt`), committed.
+fn archivable() -> Flushes {
+    let mut store = Flushes {
+        inner: setup_with_project(),
+        ..Default::default()
+    };
+    rdm_core::ops::roadmap::create_roadmap(
+        &mut store,
+        rdm_core::ops::roadmap::CreateRoadmap {
+            project: "fbm",
+            slug: "alpha",
+            title: "Alpha",
+            body: Some("The alpha roadmap.\n"),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for slug in ["one", "two"] {
+        let doc = rdm_core::ops::phase::create_phase(
+            &mut store,
+            rdm_core::ops::phase::CreatePhase {
+                project: "fbm",
+                roadmap: "alpha",
+                slug,
+                title: slug,
+                body: Some("Details.\n"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let stem = format!("phase-{}-{slug}", doc.frontmatter.phase);
+        rdm_core::ops::phase::update_phase(
+            &mut store,
+            "fbm",
+            "alpha",
+            &stem,
+            Some(PhaseStatus::Done),
+            rdm_core::ops::TagsUpdate::Keep,
+            rdm_core::ops::BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            None,
+            rdm_core::ops::TitleUpdate::Keep,
+        )
+        .unwrap();
+    }
+    let notes = rdm_core::store::RelPath::new("projects/fbm/roadmaps/alpha/notes.txt").unwrap();
+    store.write(&notes, "Notes.\n".to_string()).unwrap();
+    store.commit().unwrap();
+    store.commits = 0;
+    store.landed.clear();
+    store
+}
+
+/// Every file under `dir`, with its text.
+fn files_under(store: &impl Store, dir: &str) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let dir = rdm_core::store::RelPath::new(dir).unwrap();
+    for entry in store.list(&dir).unwrap() {
+        let path = dir.join(&entry.name).unwrap();
+        files.push((entry.name.clone(), store.read(&path).unwrap()));
+    }
+    files
+}
+
+#[test]
+fn archiving_a_roadmap_is_one_changeset_the_caller_flushes() {
+    let mut store = archivable();
+    let before = files_under(&store, "projects/fbm/roadmaps/alpha");
+    rdm_core::ops::roadmap::archive_roadmap(&mut store, "fbm", "alpha", false).unwrap();
+    assert_eq!(store.commits, 0, "archiving stages; it never commits");
+    store.commit().unwrap();
+    assert_eq!(store.commits, 1);
+    let landed: Vec<&str> = store.landed[0].iter().map(String::as_str).collect();
+    assert_eq!(
+        landed,
+        [
+            "projects/fbm/archive/roadmaps/alpha/notes.txt",
+            "projects/fbm/archive/roadmaps/alpha/phase-1-one.md",
+            "projects/fbm/archive/roadmaps/alpha/phase-2-two.md",
+            "projects/fbm/archive/roadmaps/alpha/roadmap.md",
+            "projects/fbm/roadmaps/alpha/notes.txt",
+            "projects/fbm/roadmaps/alpha/phase-1-one.md",
+            "projects/fbm/roadmaps/alpha/phase-2-two.md",
+            "projects/fbm/roadmaps/alpha/roadmap.md",
+        ]
+    );
+    assert_eq!(
+        files_under(&store, "projects/fbm/archive/roadmaps/alpha"),
+        before,
+        "every file, the stray one included, moves byte for byte"
+    );
+    assert!(files_under(&store, "projects/fbm/roadmaps/alpha").is_empty());
+}
+
+#[test]
+fn unarchiving_a_roadmap_is_one_changeset_the_caller_flushes() {
+    let mut store = archivable();
+    let before = files_under(&store, "projects/fbm/roadmaps/alpha");
+    rdm_core::ops::roadmap::archive_roadmap(&mut store, "fbm", "alpha", false).unwrap();
+    store.commit().unwrap();
+    store.commits = 0;
+    store.landed.clear();
+    rdm_core::ops::roadmap::unarchive_roadmap(&mut store, "fbm", "alpha").unwrap();
+    assert_eq!(store.commits, 0, "unarchiving stages; it never commits");
+    store.commit().unwrap();
+    assert_eq!(store.landed.len(), 1);
+    assert_eq!(store.landed[0].len(), 8);
+    assert_eq!(files_under(&store, "projects/fbm/roadmaps/alpha"), before);
+    assert!(files_under(&store, "projects/fbm/archive/roadmaps/alpha").is_empty());
+}
+
 #[test]
 fn archive_roadmap_not_found() {
     let mut store = setup_with_project();
@@ -4172,7 +4331,7 @@ fn list_archived_roadmaps_returns_archived() {
 
     rdm_core::ops::roadmap::archive_roadmap(&mut store, "fbm", "alpha", true).unwrap();
 
-    let archived = rdm_core::ops::roadmap::list_archived_roadmaps(&store, "fbm").unwrap();
+    let archived = rdm_core::io::list_archived_roadmaps(&store, "fbm").unwrap();
     assert_eq!(archived.len(), 1);
     assert_eq!(archived[0].frontmatter.roadmap, "alpha");
 }
@@ -4180,7 +4339,7 @@ fn list_archived_roadmaps_returns_archived() {
 #[test]
 fn list_archived_roadmaps_empty() {
     let store = setup_with_project();
-    let archived = rdm_core::ops::roadmap::list_archived_roadmaps(&store, "fbm").unwrap();
+    let archived = rdm_core::io::list_archived_roadmaps(&store, "fbm").unwrap();
     assert!(archived.is_empty());
 }
 
@@ -4222,7 +4381,7 @@ fn list_archived_phases_returns_archived_phases() {
 
     rdm_core::ops::roadmap::archive_roadmap(&mut store, "fbm", "alpha", true).unwrap();
 
-    let phases = rdm_core::ops::roadmap::list_archived_phases(&store, "fbm", "alpha").unwrap();
+    let phases = rdm_core::io::list_archived_phases(&store, "fbm", "alpha").unwrap();
     assert_eq!(phases.len(), 2);
     // Sorted by phase number.
     assert_eq!(phases[0].0, "phase-1-core");
@@ -5502,7 +5661,7 @@ fn seed_every_status() -> MemoryStore {
 #[test]
 fn filter_phases_active_keeps_exactly_the_active_work_group() {
     let store = seed_every_status();
-    let all = rdm_core::ops::phase::list_phases(&store, "fbm", "two-way").unwrap();
+    let all = rdm_core::io::list_phases(&store, "fbm", "two-way").unwrap();
     let expected: Vec<String> = all
         .iter()
         .filter(|(_, d)| d.frontmatter.status.is_active())

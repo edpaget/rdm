@@ -2,28 +2,12 @@
 
 use std::fmt;
 
-use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, ROADMAP, builtin};
+use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, ROADMAP, builtin, is_reserved_roadmap_slug};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus, Priority, Roadmap, RoadmapSort};
 use crate::ops::update::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
 use crate::store::{DirEntryKind, RelPath, Store};
-
-/// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
-///
-/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
-/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
-/// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
-/// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
-/// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
-/// (see [`crate::builtin_kinds::CHANGE`]). All four are enforced here.
-pub(crate) const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
-
-/// Whether `slug` is reserved and therefore invalid as a roadmap slug.
-#[must_use]
-pub fn is_reserved_roadmap_slug(slug: &str) -> bool {
-    RESERVED_ROADMAP_SLUGS.contains(&slug)
-}
 
 /// Overall status of a roadmap, aggregated from its phase statuses.
 ///
@@ -303,18 +287,10 @@ pub fn list_roadmaps(
     sort: Option<RoadmapSort>,
     priority_filter: Option<Priority>,
 ) -> Result<Vec<Document<Roadmap>>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut roadmaps = Vec::new();
-    // A directory without a roadmap.md (e.g., a leftover empty dir) holds
-    // no roadmap, so it is not enumerated.
-    for found in builtin().enumerate(store, ROADMAP, Some(ACTIVE), &[("project", project)])? {
-        let doc = crate::io::load_roadmap(store, project, found.at.id())?;
-        if priority_filter.is_none() || doc.frontmatter.priority == priority_filter {
-            roadmaps.push(doc);
-        }
-    }
+    let mut roadmaps: Vec<Document<Roadmap>> = crate::io::list_roadmaps(store, project)?
+        .into_iter()
+        .filter(|doc| priority_filter.is_none() || doc.frontmatter.priority == priority_filter)
+        .collect();
 
     if sort == Some(RoadmapSort::Priority) {
         roadmaps.sort_by(|a, b| {
@@ -521,7 +497,7 @@ pub fn archive_roadmap(
     }
 
     if !force {
-        let phases = super::phase::list_phases(store, project, slug)?;
+        let phases = crate::io::list_phases(store, project, slug)?;
         let all_terminal = phases
             .iter()
             .all(|(_, doc)| doc.frontmatter.status.is_terminal());
@@ -543,59 +519,7 @@ pub fn archive_roadmap(
         }
     }
 
-    let src = crate::paths::roadmap_dir(project, slug);
-    let dst = crate::paths::archived_roadmap_dir(project, slug);
-    copy_tree(store, &src, &dst)?;
-    delete_tree(store, &src)?;
-    Ok(())
-}
-
-/// Lists archived roadmaps in a project.
-///
-/// Returns an empty vec if the archive directory doesn't exist.
-///
-/// # Errors
-///
-/// Returns [`Error::Io`] on read failure, or frontmatter errors
-/// if any archived roadmap file is malformed.
-pub fn list_archived_roadmaps(store: &impl Store, project: &str) -> Result<Vec<Document<Roadmap>>> {
-    let mut roadmaps = Vec::new();
-    for found in builtin().enumerate(store, ROADMAP, Some(ARCHIVE), &[("project", project)])? {
-        let doc = crate::io::load_archived_roadmap(store, project, found.at.id())?;
-        roadmaps.push(doc);
-    }
-    Ok(roadmaps)
-}
-
-/// Lists phases in an archived roadmap, sorted by phase number.
-///
-/// # Errors
-///
-/// Returns [`Error::RoadmapNotFound`] if the archived roadmap doesn't exist,
-/// or frontmatter/IO errors if phase files are malformed or unreadable.
-pub fn list_archived_phases(
-    store: &impl Store,
-    project: &str,
-    roadmap: &str,
-) -> Result<Vec<(String, Document<Phase>)>> {
-    let roadmap_file = crate::paths::archived_roadmap_path(project, roadmap);
-    if !store.exists(&roadmap_file) {
-        return Err(Error::RoadmapNotFound(roadmap.to_string()));
-    }
-
-    let mut phases: Vec<(String, Document<Phase>)> = Vec::new();
-    for found in builtin().enumerate(
-        store,
-        PHASE,
-        Some(ARCHIVE),
-        &[("project", project), ("roadmap", roadmap)],
-    )? {
-        let stem = found.at.var("stem").unwrap_or_default().to_string();
-        let doc = crate::io::load_archived_phase(store, project, roadmap, &stem)?;
-        phases.push((stem, doc));
-    }
-    phases.sort_by_key(|(_, doc)| doc.frontmatter.phase);
-    Ok(phases)
+    move_roadmap(store, project, slug, ACTIVE, ARCHIVE)
 }
 
 /// Restores an archived roadmap back to active status.
@@ -618,11 +542,51 @@ pub fn unarchive_roadmap(store: &mut impl Store, project: &str, slug: &str) -> R
         return Err(Error::DuplicateSlug(slug.to_string()));
     }
 
-    let src = crate::paths::archived_roadmap_dir(project, slug);
-    let dst = crate::paths::roadmap_dir(project, slug);
+    move_roadmap(store, project, slug, ARCHIVE, ACTIVE)
+}
+
+/// Moves roadmap `slug` from layout `from` to layout `to`, staged in the
+/// store's open changeset: each of its phases, then the roadmap itself,
+/// through the kernel's relocate primitive
+/// ([`crate::kernel::relocate::relocate`]), then whatever else its
+/// directory holds (a file no kind declares, say) with a path-level move.
+/// Nothing is committed; the whole move lands with the caller's one flush.
+fn move_roadmap(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
+    let registry = builtin();
+    let phases = registry.enumerate(
+        store,
+        PHASE,
+        Some(from),
+        &[("project", project), ("roadmap", slug)],
+    )?;
+    let roadmap = crate::kind::DocRef::new(ROADMAP, slug);
+    for doc in phases
+        .iter()
+        .map(|found| found.at.doc_ref())
+        .chain(std::iter::once(roadmap))
+    {
+        crate::kernel::relocate::relocate(registry, store, project, &doc, to).map_err(|err| {
+            match err {
+                crate::kernel::relocate::RelocateError::Store(err) => Error::from(err),
+                other => Error::Io(std::io::Error::other(other.to_string())),
+            }
+        })?;
+    }
+    let dir = |layout: &str| {
+        registry
+            .path(ROADMAP, layout, &[("project", project), ("roadmap", slug)])
+            .and_then(|path| path.parent())
+            .expect("a roadmap file has a directory")
+    };
+    let (src, dst) = (dir(from), dir(to));
     copy_tree(store, &src, &dst)?;
-    delete_tree(store, &src)?;
-    Ok(())
+    delete_tree(store, &src)
 }
 
 /// Splits a roadmap by extracting selected phases into a new roadmap.
@@ -871,7 +835,7 @@ pub struct ListWithPhasesError {
 ///
 /// A [`ListWithPhasesError`] carrying the error of
 /// [`list_roadmaps`]/[`list_archived_roadmaps`] (no `roadmap`), or of
-/// [`crate::ops::phase::list_phases`]/[`list_archived_phases`] for the named
+/// [`crate::io::list_phases`]/[`list_archived_phases`] for the named
 /// roadmap.
 pub fn roadmaps_with_phases(
     store: &impl Store,
@@ -884,7 +848,7 @@ pub fn roadmaps_with_phases(
         error: Box::new(error),
     };
     let roadmaps = if query.archived {
-        list_archived_roadmaps(store, project)
+        crate::io::list_archived_roadmaps(store, project)
     } else {
         list_roadmaps(store, project, query.sort, query.priority)
     }
@@ -899,9 +863,9 @@ pub fn roadmaps_with_phases(
     for roadmap_doc in roadmaps {
         let slug = roadmap_doc.frontmatter.roadmap.clone();
         let phases = if query.archived {
-            list_archived_phases(store, project, &slug)
+            crate::io::list_archived_phases(store, project, &slug)
         } else {
-            crate::ops::phase::list_phases(store, project, &slug)
+            crate::io::list_phases(store, project, &slug)
         }
         .map_err(|e| fail(Some(&slug), e))?;
         entries.push((roadmap_doc, phases));
@@ -916,7 +880,7 @@ pub fn roadmaps_with_phases(
 /// # Errors
 ///
 /// As [`crate::io::load_roadmap`]/[`crate::io::load_roadmap_at`] and
-/// [`crate::ops::phase::list_phases`].
+/// [`crate::io::list_phases`].
 pub fn roadmap_view(
     store: &impl crate::store::VersionedStore,
     project: &str,
@@ -928,7 +892,7 @@ pub fn roadmap_view(
         Some(sha) => crate::io::load_roadmap_at(store, project, slug, sha)?,
         None => crate::io::load_roadmap(store, project, slug)?,
     };
-    let phases = crate::ops::phase::list_phases(store, project, slug)?;
+    let phases = crate::io::list_phases(store, project, slug)?;
     if no_body {
         doc.body = String::new();
     }

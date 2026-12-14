@@ -1566,7 +1566,7 @@ impl FromStr for ReviewTarget {
     /// numeric phase identifier (`phase/x/2`) is kept verbatim in `stem`,
     /// unresolved against any real phase. Resolving that against store
     /// content (via
-    /// [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem)) is
+    /// [`resolve_phase_stem`](crate::io::resolve_phase_stem)) is
     /// the caller's job.
     ///
     /// # Errors
@@ -2499,7 +2499,7 @@ impl Review {
 /// - `phase/<roadmap-slug>/<stem-or-number>` — the phase may be named by its
 ///   file stem or its number, resolved the same way phase identifiers are
 ///   everywhere else (via
-///   [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem))
+///   [`resolve_phase_stem`](crate::io::resolve_phase_stem))
 /// - `task/<slug>`
 /// - `plan/<slug>`
 /// - `change/<head-sha>`
@@ -2513,7 +2513,7 @@ impl Review {
 ///
 /// Returns [`Error::InvalidReviewTargetRef`](crate::error::Error::InvalidReviewTargetRef)
 /// when `reference` matches none of the accepted forms, or whatever
-/// [`resolve_phase_stem`](crate::ops::phase::resolve_phase_stem) returns for
+/// [`resolve_phase_stem`](crate::io::resolve_phase_stem) returns for
 /// an unresolvable phase number.
 pub fn parse_review_target_ref(
     store: &impl crate::store::Store,
@@ -2525,7 +2525,7 @@ pub fn parse_review_target_ref(
         .map_err(|_| crate::error::Error::InvalidReviewTargetRef(reference.to_string()))?;
     match target {
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
-            let stem = crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)?;
+            let stem = crate::io::resolve_phase_stem(store, project, &roadmap, &stem)?;
             Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem }))
         }
         other => Ok(other),

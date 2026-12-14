@@ -216,7 +216,7 @@ fn classify_item(store: &impl Store, project: &str, resolved: &Resolved) -> Rend
     let class = match ItemRef::from_doc_ref(target) {
         Some(ItemRef::Roadmap { .. }) => "rdm-link-item".to_string(),
         Some(ItemRef::Phase { roadmap, stem }) => item_status_class(
-            rdm_core::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem)
+            rdm_core::io::resolve_phase_stem(store, project, &roadmap, &stem)
                 .ok()
                 .and_then(|resolved_stem| {
                     rdm_core::io::load_phase(store, project, &roadmap, &resolved_stem).ok()
@@ -680,9 +680,9 @@ mod tests {
     }
 
     fn seed_roadmap_with_phase(store: &mut FsStore, roadmap: &str, stem_title: &str, body: &str) {
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: roadmap,
                 title: "Roadmap",
@@ -690,9 +690,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap,
                 slug: "design",

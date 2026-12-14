@@ -43,9 +43,9 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
     let mut store = store_at(dir.path());
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    rdm_extkit::test_support::seed::seed_roadmap(
         &mut store,
-        rdm_core::ops::roadmap::CreateRoadmap {
+        rdm_extkit::test_support::seed::SeedRoadmap {
             project: PROJECT,
             slug: ROADMAP,
             title: "Auth",
@@ -53,9 +53,9 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    rdm_extkit::test_support::seed::seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        rdm_extkit::test_support::seed::SeedPhase {
             project: PROJECT,
             roadmap: ROADMAP,
             slug: "design",
@@ -76,19 +76,12 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::update_phase(
+    rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
         PROJECT,
         ROADMAP,
         STEM,
-        Some(PhaseStatus::NeedsReview),
-        rdm_core::ops::TagsUpdate::Keep,
-        rdm_core::ops::BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        rdm_core::ops::TitleUpdate::Keep,
+        PhaseStatus::NeedsReview,
     )
     .unwrap();
     set_task_status(&mut store, PROJECT, TASK, TaskStatus::NeedsReview).unwrap();
@@ -391,9 +384,9 @@ fn seed_two_project_repo() -> TempDir {
     rdm_core::ops::init::init(&mut store).unwrap();
     for project in ["a", "b"] {
         rdm_core::ops::project::create_project(&mut store, project, project).unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project,
                 slug: ROADMAP,
                 title: "Auth",
@@ -401,9 +394,9 @@ fn seed_two_project_repo() -> TempDir {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project,
                 roadmap: ROADMAP,
                 slug: "design",
@@ -413,19 +406,12 @@ fn seed_two_project_repo() -> TempDir {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
             project,
             ROADMAP,
             STEM,
-            Some(PhaseStatus::NeedsReview),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::NeedsReview,
         )
         .unwrap();
         seed_task(

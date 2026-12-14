@@ -310,18 +310,17 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         .collect();
 
     let mut roadmaps: Vec<(String, PhaseList)> = Vec::new();
-    for r in
-        ops::roadmap::list_roadmaps(store, project, None, None).map_err(e("listing roadmaps"))?
-    {
+    for r in rdm_core::io::list_roadmaps(store, project).map_err(e("listing roadmaps"))? {
         let slug = r.frontmatter.roadmap.clone();
-        let phases = ops::phase::list_phases(store, project, &slug).map_err(e("listing phases"))?;
+        let phases =
+            rdm_core::io::list_phases(store, project, &slug).map_err(e("listing phases"))?;
         roadmaps.push((slug, phases));
     }
-    for r in ops::roadmap::list_archived_roadmaps(store, project)
+    for r in rdm_core::io::list_archived_roadmaps(store, project)
         .map_err(e("listing archived roadmaps"))?
     {
         let slug = r.frontmatter.roadmap.clone();
-        let phases = ops::roadmap::list_archived_phases(store, project, &slug)
+        let phases = rdm_core::io::list_archived_phases(store, project, &slug)
             .map_err(e("listing archived phases"))?;
         roadmaps.push((slug, phases));
     }
@@ -439,11 +438,11 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use rdm_core::model::Difficulty;
-    use rdm_core::ops::{
-        BodyUpdate, CreatePhase, CreateRoadmap, DifficultyUpdate, ModelTierUpdate, TagsUpdate,
-        TitleUpdate,
-    };
+    use rdm_core::ops::BodyUpdate;
     use rdm_core::store::{MemoryStore, Store};
+    use rdm_extkit::test_support::seed::{
+        SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
+    };
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
     /// created today, straight through the task kind's typed view: the task
@@ -488,9 +487,9 @@ mod tests {
         s.set_next_commit_time(at);
         ops::init::init(&mut s).unwrap();
         ops::project::create_project(&mut s, "p", "P").unwrap();
-        ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut s,
-            CreateRoadmap {
+            SeedRoadmap {
                 project: "p",
                 slug: "r",
                 title: "R",
@@ -503,9 +502,9 @@ mod tests {
     }
 
     fn phase(s: &mut MemoryStore, slug: &str, body: &str) -> String {
-        let doc = ops::phase::create_phase(
+        let doc = seed_phase(
             s,
-            CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "r",
                 slug,
@@ -519,21 +518,19 @@ mod tests {
         doc.frontmatter.stem(slug)
     }
 
+    /// Moves phase `stem` of roadmap `r` to `st` and applies `body`, as a
+    /// phase status write does: `completed` stamped today on a terminal
+    /// status, and `commit` and the review stamps cleared.
     fn status(s: &mut MemoryStore, stem: &str, st: PhaseStatus, body: BodyUpdate) {
-        ops::phase::update_phase(
-            s,
-            "p",
-            "r",
-            stem,
-            Some(st),
-            TagsUpdate::Keep,
-            body,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
-        )
+        edit_phase(s, "p", "r", stem, |doc| {
+            let phase = &mut doc.frontmatter;
+            phase.status = st;
+            phase.completed = st.is_terminal().then(|| chrono::Local::now().date_naive());
+            phase.commit = None;
+            phase.review_sha = None;
+            phase.review_branch = None;
+            body.apply(&mut doc.body).unwrap();
+        })
         .unwrap();
         s.commit().unwrap();
     }
@@ -559,14 +556,10 @@ mod tests {
     fn a_bounced_phase_keeps_its_pre_dispatch_body_and_difficulty_at_dispatch() {
         let mut s = store_at(Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap());
         let stem = phase(&mut s, "core", "the original plan");
-        ops::phase::set_phase_estimate(
-            &mut s,
-            "p",
-            "r",
-            &stem,
-            DifficultyUpdate::Set(Difficulty::Easy),
-            ModelTierUpdate::Keep,
-        )
+        edit_phase(&mut s, "p", "r", &stem, |doc| {
+            doc.frontmatter.difficulty = Some(Difficulty::Easy);
+            doc.frontmatter.model = Some(Difficulty::Easy.model_tier());
+        })
         .unwrap();
         s.commit().unwrap();
         status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
@@ -598,9 +591,9 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
         let mut s = store_at(at);
         // Created and finished in one commit: no pre-dispatch revision.
-        let a = ops::phase::create_phase(
+        let a = seed_phase(
             &mut s,
-            CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "r",
                 slug: "born-done",
@@ -612,21 +605,7 @@ mod tests {
         .unwrap()
         .frontmatter
         .stem("born-done");
-        ops::phase::update_phase(
-            &mut s,
-            "p",
-            "r",
-            &a,
-            Some(PhaseStatus::Done),
-            TagsUpdate::Keep,
-            BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_phase_status(&mut s, "p", "r", &a, PhaseStatus::Done).unwrap();
         s.commit().unwrap();
         // Abandoned.
         let b = phase(&mut s, "dropped", "b");
@@ -683,9 +662,9 @@ mod tests {
         let spent = phase(&mut s, "spent", "b");
         let unspent = phase(&mut s, "unspent", "b");
         // The same stem in another roadmap must not borrow r's spend.
-        ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut s,
-            CreateRoadmap {
+            SeedRoadmap {
                 project: "p",
                 slug: "r2",
                 title: "R2",
@@ -693,9 +672,9 @@ mod tests {
             },
         )
         .unwrap();
-        let twin = ops::phase::create_phase(
+        let twin = seed_phase(
             &mut s,
-            CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "r2",
                 slug: "spent",
@@ -715,21 +694,7 @@ mod tests {
             status(&mut s, stem, PhaseStatus::Done, BodyUpdate::Keep);
         }
         for st in [PhaseStatus::InProgress, PhaseStatus::Done] {
-            ops::phase::update_phase(
-                &mut s,
-                "p",
-                "r2",
-                &twin,
-                Some(st),
-                TagsUpdate::Keep,
-                BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                TitleUpdate::Keep,
-            )
-            .unwrap();
+            set_phase_status(&mut s, "p", "r2", &twin, st).unwrap();
             s.commit().unwrap();
         }
         for st in [TaskStatus::InProgress, TaskStatus::Done] {

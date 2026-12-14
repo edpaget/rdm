@@ -13,8 +13,8 @@ use crate::error::{Error, Result};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
+use rdm_core::item_ref::canonical_item_ref;
 use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget};
-use rdm_core::ops::phase::canonical_item_ref;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems};
@@ -194,7 +194,7 @@ fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<
 /// # Errors
 ///
 /// Returns an error only for a genuine store failure while normalizing a
-/// numeric phase stem — see [`rdm_core::ops::phase::resolve_phase_stem`].
+/// numeric phase stem — see [`rdm_core::io::resolve_phase_stem`].
 pub fn plan_matches(
     store: &impl Store,
     project: &str,

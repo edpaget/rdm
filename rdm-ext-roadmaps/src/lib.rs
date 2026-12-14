@@ -648,8 +648,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let reviewed = status_value == Some(PhaseStatus::Reviewed);
     status::refuse_override_unless_reviewed(KIT, store.host_ref(), reviewed)?;
     let difficulty = KIT.parse::<Difficulty>(difficulty)?;
-    let stem =
-        rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
+    let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
     if let Some(snapshot) = expected_estimate_snapshot {
         // A conditional estimate writes only the difficulty and body, so
         // every other field is refused beside it, as the command's flag
@@ -702,6 +701,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
             no_code,
         },
         default_branch: &default_branch,
+        siblings: rdm_core::ops::phase::sibling_stamps(store, &project, &roadmap, &stem),
     };
     rdm_core::ops::status_write::check_source_binding(&request)
         .map_err(|err| status::write_refusal(KIT, err))?;
@@ -934,7 +934,7 @@ impl Extension for RoadmapsExtension {
                 } = KIT.input(raw)?;
                 let stems = phases
                     .iter()
-                    .map(|p| rdm_core::ops::phase::resolve_phase_stem(&store, &project, &slug, p))
+                    .map(|p| rdm_core::io::resolve_phase_stem(&store, &project, &slug, p))
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(core)?;
                 let dep = depends_on.then_some(slug.as_str());
@@ -1004,7 +1004,7 @@ impl Extension for RoadmapsExtension {
                     active,
                 } = KIT.input(raw)?;
                 let phases = rdm_core::ops::phase::filter_phases(
-                    rdm_core::ops::phase::list_phases(&store, &project, &roadmap).map_err(core)?,
+                    rdm_core::io::list_phases(&store, &project, &roadmap).map_err(core)?,
                     &PhaseFilter { active },
                 );
                 KIT.output(
@@ -1040,9 +1040,8 @@ impl Extension for RoadmapsExtension {
                 } = KIT.input(raw)?;
                 // A number is resolved against the roadmap's phases; a stem
                 // reads the phase alone.
-                let stem =
-                    rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &stem)
-                        .map_err(core)?;
+                let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                    .map_err(core)?;
                 let doc =
                     rdm_core::io::load_phase(&store, &project, &roadmap, &stem).map_err(core)?;
                 KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
@@ -1078,9 +1077,8 @@ impl Extension for RoadmapsExtension {
                     roadmap,
                     stem,
                 } = KIT.input(raw)?;
-                let stem =
-                    rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &stem)
-                        .map_err(core)?;
+                let stem = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                    .map_err(core)?;
                 rdm_core::ops::phase::remove_phase(&mut store, &project, &roadmap, &stem)
                     .map_err(core)?;
                 Ok(json!({ "removed": format!("phase/{roadmap}/{stem}") }))

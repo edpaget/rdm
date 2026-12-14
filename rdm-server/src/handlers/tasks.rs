@@ -1813,9 +1813,9 @@ mod tests {
     async fn get_task_html_shows_referenced_by_section() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha",
@@ -1823,9 +1823,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "design",
@@ -1878,9 +1878,9 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug: "alpha",
                 title: "Alpha",
@@ -1888,9 +1888,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "alpha",
                 slug: "design",

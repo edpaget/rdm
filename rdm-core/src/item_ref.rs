@@ -170,6 +170,41 @@ impl fmt::Display for ItemRef {
     }
 }
 
+/// Folds an [`ItemRef`] to the form references compare in, resolving a
+/// numeric phase identifier (`phase/auth/2`) to the roadmap's canonical stem
+/// through the phase kind's alias ([`crate::io::resolve_phase_stem`]).
+///
+/// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
+/// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
+/// unresolvable roadmap or phase number folds to the input unchanged — it
+/// simply will not equal a canonical stem. Every other kind is returned as
+/// it is.
+///
+/// # Errors
+///
+/// Returns an error only for a genuine store failure while resolving a
+/// numeric phase stem — see [`crate::io::resolve_phase_stem`].
+pub fn canonical_item_ref(
+    store: &impl crate::store::Store,
+    project: &str,
+    item: &ItemRef,
+) -> crate::error::Result<ItemRef> {
+    use crate::error::Error;
+    match item {
+        ItemRef::Phase { roadmap, stem } => {
+            match crate::io::resolve_phase_stem(store, project, roadmap, stem) {
+                Ok(resolved) => Ok(ItemRef::Phase {
+                    roadmap: roadmap.clone(),
+                    stem: resolved,
+                }),
+                Err(Error::RoadmapNotFound(_) | Error::PhaseNotFound(_)) => Ok(item.clone()),
+                Err(e) => Err(e),
+            }
+        }
+        other => Ok(other.clone()),
+    }
+}
+
 /// The kind of plan item: the `kind` a roadmap, phase or task JSON view
 /// carries, and the kinds a search can be restricted to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

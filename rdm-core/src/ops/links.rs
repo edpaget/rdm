@@ -2491,11 +2491,11 @@ Summary.
     /// link to `task/fix-it` appended to every body.
     fn store_with_every_reference() -> (MemoryStore, String, String) {
         use crate::builtin_kinds::every_kind_support::write_plan;
-        use crate::ops::{phase, roadmap};
+        use crate::builtin_kinds::roadmap_seed_support::{seed_phase, seed_roadmap};
         let (mut store, ids) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
-        roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "p",
                 slug: "next",
                 title: "Next",
@@ -2504,9 +2504,9 @@ Summary.
             },
         )
         .unwrap();
-        phase::create_phase(
+        seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "p",
                 roadmap: "next",
                 slug: "second",
@@ -2517,7 +2517,9 @@ Summary.
             },
         )
         .unwrap();
-        roadmap::add_dependency(&mut store, "p", "next", "live").unwrap();
+        let mut next = crate::io::load_roadmap(&store, "p", "next").unwrap();
+        next.frontmatter.dependencies = Some(vec!["live".to_string()]);
+        crate::io::write_roadmap(&mut store, "p", "next", &next).unwrap();
         // `second-plan` supersedes `fix-it-plan`, which is marked so.
         let mut first = crate::io::load_plan(&store, "p", "fix-it-plan").unwrap();
         first.frontmatter.status = crate::model::PlanStatus::Superseded;
@@ -2864,9 +2866,9 @@ Summary.
     #[test]
     fn resolve_item_link_existing_roadmap() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -2948,9 +2950,9 @@ Summary.
         // which `resolve_item_link` must also fold into `exists: false`
         // rather than propagating.
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -2958,9 +2960,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -2968,8 +2970,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -2994,9 +2995,9 @@ Summary.
         // it must propagate rather than fold into `exists: false` the way
         // RoadmapNotFound/PhaseNotFound do (see the two tests above).
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3004,9 +3005,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3014,8 +3015,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3044,9 +3044,9 @@ Summary.
         // Mirrors the `resolve_item_link` test above for
         // `normalize_item_ref`'s identical `Err(e) => Err(e)` fallthrough.
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3054,9 +3054,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3064,8 +3064,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3087,9 +3086,9 @@ Summary.
     #[test]
     fn resolve_item_link_existing_phase_by_stem() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3097,9 +3096,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3107,8 +3106,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3129,9 +3127,9 @@ Summary.
     #[test]
     fn resolve_item_link_existing_phase_by_number() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3139,9 +3137,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3149,8 +3147,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3208,9 +3205,9 @@ Summary.
     #[test]
     fn item_ref_path_normalizes_a_numeric_phase_stem_to_the_canonical_one() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3218,9 +3215,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3228,8 +3225,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3595,9 +3591,9 @@ Summary.
     fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
         let mut store = setup();
 
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3606,9 +3602,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3616,8 +3612,7 @@ Summary.
                 number: Some(1),
                 body: Some("Depends on [fix](rdm:task/fix-login)."),
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3852,9 +3847,9 @@ Summary.
         // phase's canonical stem, which is the form any real caller
         // holding an actual Phase document will have.
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3862,9 +3857,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3872,8 +3867,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -3957,9 +3951,9 @@ Summary.
         // folds to the input unchanged instead of erroring, and `backlinks`
         // still completes successfully with no matches.
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -3967,9 +3961,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -3977,8 +3971,7 @@ Summary.
                 number: Some(1),
                 body: None,
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -5237,9 +5230,9 @@ Summary.
         // is scoped to the roadmap itself — `--on roadmap/<slug>` checks
         // only the roadmap's own body.
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -5248,9 +5241,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -5258,8 +5251,7 @@ Summary.
                 number: Some(1),
                 body: Some("See [ghost](rdm:task/does-not-exist)."),
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -5278,9 +5270,9 @@ Summary.
     #[test]
     fn check_document_numeric_phase_stem_resolves_and_reports_canonical_doc_ref() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -5288,9 +5280,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -5298,8 +5290,7 @@ Summary.
                 number: Some(1),
                 body: Some("See [ghost](rdm:task/does-not-exist)."),
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -5403,9 +5394,9 @@ Summary.
     #[test]
     fn load_document_body_resolves_numeric_phase_stem() {
         let mut store = setup();
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             &mut store,
-            crate::ops::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "demo",
                 slug: "auth",
                 title: "Auth",
@@ -5413,9 +5404,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        crate::builtin_kinds::roadmap_seed_support::seed_phase(
             &mut store,
-            crate::ops::CreatePhase {
+            crate::builtin_kinds::roadmap_seed_support::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug: "design",
@@ -5423,8 +5414,7 @@ Summary.
                 number: Some(1),
                 body: Some("Phase body."),
                 tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
+                ..Default::default()
             },
         )
         .unwrap();

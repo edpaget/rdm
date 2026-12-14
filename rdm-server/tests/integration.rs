@@ -14,9 +14,9 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
 
     // Seed data
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo Project").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    rdm_extkit::test_support::seed::seed_roadmap(
         &mut store,
-        rdm_core::ops::roadmap::CreateRoadmap {
+        rdm_extkit::test_support::seed::SeedRoadmap {
             project: "demo",
             slug: "api",
             title: "API Roadmap",
@@ -25,9 +25,9 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    rdm_extkit::test_support::seed::seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        rdm_extkit::test_support::seed::SeedPhase {
             project: "demo",
             roadmap: "api",
             slug: "design",
@@ -38,9 +38,9 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    rdm_extkit::test_support::seed::seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        rdm_extkit::test_support::seed::SeedPhase {
             project: "demo",
             roadmap: "api",
             slug: "build",
@@ -50,19 +50,12 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::update_phase(
+    rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
         "demo",
         "api",
         "phase-1-design",
-        Some(PhaseStatus::Done),
-        rdm_core::ops::TagsUpdate::Keep,
-        rdm_core::ops::BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        rdm_core::ops::TitleUpdate::Keep,
+        PhaseStatus::Done,
     )
     .unwrap();
     seed_task(
@@ -1132,9 +1125,9 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
         (!list.is_empty()).then(|| list.iter().map(|t| (*t).to_string()).collect())
     };
     for (slug, list) in [("r1", &["bug", "ui"][..]), ("r2", &["Bug"]), ("r3", &[])] {
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug,
                 title: slug,
@@ -1149,9 +1142,9 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
         (2, "b", &["Bug"]),
         (3, "c", &[]),
     ] {
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "r1",
                 slug,

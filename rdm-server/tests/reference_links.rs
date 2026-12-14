@@ -15,9 +15,9 @@ fn seed() -> TempDir {
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     for (slug, title) in [("api", "API"), ("base", "Base")] {
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug,
                 title,
@@ -27,9 +27,9 @@ fn seed() -> TempDir {
         .unwrap();
     }
     for (number, slug) in [(1, "design"), (2, "build")] {
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "api",
                 slug,
@@ -40,7 +40,9 @@ fn seed() -> TempDir {
         )
         .unwrap();
     }
-    rdm_core::ops::roadmap::add_dependency(&mut store, "demo", "api", "base").unwrap();
+    let mut api = rdm_core::io::load_roadmap(&store, "demo", "api").unwrap();
+    api.frontmatter.dependencies = Some(vec!["base".to_string()]);
+    rdm_core::io::write_roadmap(&mut store, "demo", "api", &api).unwrap();
     store.commit().unwrap();
     dir
 }
@@ -144,9 +146,9 @@ fn seed_corpus(body: &str) -> TempDir {
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     for slug in ["auth", "old"] {
-        rdm_core::ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug,
                 title: slug,
@@ -155,11 +157,19 @@ fn seed_corpus(body: &str) -> TempDir {
         )
         .unwrap();
     }
-    rdm_core::ops::roadmap::archive_roadmap(&mut store, "demo", "old", true).unwrap();
+    // "old" has no phases yet, so archiving it moves only its roadmap file.
+    rdm_core::kernel::relocate::relocate(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        "demo",
+        &rdm_core::kind::DocRef::new(rdm_core::builtin_kinds::ROADMAP, "old"),
+        rdm_core::builtin_kinds::ARCHIVE,
+    )
+    .unwrap();
     for (number, slug) in [(1, "design"), (2, "build")] {
-        rdm_core::ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug,
@@ -382,9 +392,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
     ops::init::init(&mut store).unwrap();
     ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     for (slug, body) in [("auth", "Needs [t](rdm:task/t)."), ("infra", "Infra.")] {
-        ops::roadmap::create_roadmap(
+        rdm_extkit::test_support::seed::seed_roadmap(
             &mut store,
-            ops::roadmap::CreateRoadmap {
+            rdm_extkit::test_support::seed::SeedRoadmap {
                 project: "demo",
                 slug,
                 title: slug,
@@ -402,9 +412,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
         ),
         (2, "build", "After [design](rdm:phase/auth/1)."),
     ] {
-        ops::phase::create_phase(
+        rdm_extkit::test_support::seed::seed_phase(
             &mut store,
-            ops::phase::CreatePhase {
+            rdm_extkit::test_support::seed::SeedPhase {
                 project: "demo",
                 roadmap: "auth",
                 slug,
@@ -416,7 +426,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
         )
         .unwrap();
     }
-    ops::roadmap::add_dependency(&mut store, "demo", "infra", "auth").unwrap();
+    let mut infra = rdm_core::io::load_roadmap(&store, "demo", "infra").unwrap();
+    infra.frontmatter.dependencies = Some(vec!["auth".to_string()]);
+    rdm_core::io::write_roadmap(&mut store, "demo", "infra", &infra).unwrap();
     for (slug, body) in [
         (
             "t",

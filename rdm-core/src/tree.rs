@@ -91,7 +91,7 @@ pub fn build_tree(
     for roadmap_doc in &roadmaps {
         let slug = &roadmap_doc.frontmatter.roadmap;
         let phases = crate::ops::phase::filter_phases(
-            crate::ops::phase::list_phases(store, project, slug)?,
+            crate::io::list_phases(store, project, slug)?,
             &phase_filter,
         );
         if filter.active && phases.is_empty() {

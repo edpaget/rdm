@@ -2,50 +2,15 @@
 
 use chrono::Local;
 
-use crate::builtin_kinds::{ACTIVE, PHASE, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
+use crate::io::{list_phases, resolve_phase_stem};
 use crate::model::{Phase, PhaseStatus};
 use crate::ops::update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate,
     TitleUpdate,
 };
 use crate::store::Store;
-
-/// Lists all phases in a roadmap, sorted by phase number.
-///
-/// Returns `(stem, Document<Phase>)` tuples.
-///
-/// # Errors
-///
-/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
-/// [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
-/// phase file has invalid frontmatter.
-pub fn list_phases(
-    store: &impl Store,
-    project: &str,
-    roadmap: &str,
-) -> Result<Vec<(String, Document<Phase>)>> {
-    let roadmap_file = crate::paths::roadmap_path(project, roadmap);
-    if !store.exists(&roadmap_file) {
-        return Err(Error::RoadmapNotFound(roadmap.to_string()));
-    }
-
-    let mut phases: Vec<(String, Document<Phase>)> = Vec::new();
-    for found in builtin().enumerate(
-        store,
-        PHASE,
-        Some(ACTIVE),
-        &[("project", project), ("roadmap", roadmap)],
-    )? {
-        let stem = found.at.var("stem").unwrap_or_default().to_string();
-        let doc = crate::io::load_phase(store, project, roadmap, &stem)?;
-        phases.push((stem, doc));
-    }
-    phases.sort_by_key(|(_, doc)| doc.frontmatter.phase);
-    Ok(phases)
-}
 
 /// Criteria for narrowing a roadmap's phase list (e.g. [`list_phases`]
 /// output).
@@ -840,115 +805,55 @@ pub fn recorded_started_head(
         .and_then(|doc| doc.frontmatter.started_head)
 }
 
-/// Resolves a phase identifier to a file stem.
+/// The stamps of phase `phase_stem`'s siblings — the other phases of
+/// `roadmap`, in phase order — that a status write's needs-review warning
+/// measures the stamped head against: each one's `review_sha`, or else its
+/// landed `commit`. Both `rdm phase update` and the `phase.update` host
+/// operation read them here.
 ///
-/// If `identifier` parses as a `u32`, looks up the phase by number: every
-/// phase file of the roadmap is read, and the first in file-name order
-/// whose `phase` field holds the number gives the stem. Otherwise,
-/// returns `identifier` as-is, without reading the store, for downstream
-/// validation, so a stem that names no phase is not an error here.
-///
-/// # Errors
-///
-/// Only a numeric `identifier` can fail. Returns
-/// [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
-/// [`Error::Io`] if the roadmap's directory or one of its phase files
-/// cannot be read,
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if any phase
-/// file of the roadmap — before or after the match — has no frontmatter
-/// or frontmatter that does not parse as a phase (the
-/// [`Error::FrontmatterParse`] names the file), or
-/// [`Error::PhaseNotFound`] if no phase of the roadmap has that number.
-pub fn resolve_phase_stem(
+/// A roadmap whose phases cannot be read gives
+/// [`Siblings::Unreadable`](crate::ops::status_write::Siblings::Unreadable),
+/// which warns of nothing.
+#[must_use]
+pub fn sibling_stamps(
     store: &impl Store,
     project: &str,
     roadmap: &str,
-    identifier: &str,
-) -> Result<String> {
-    let aliased = builtin()
-        .kind(PHASE)
-        .and_then(|kind| kind.alias_for("stem", identifier))
-        .is_some();
-    if !aliased {
-        return Ok(identifier.to_string());
-    }
-    if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
-        return Err(Error::RoadmapNotFound(roadmap.to_string()));
-    }
-    builtin()
-        .resolve_alias(
-            store,
-            PHASE,
-            ACTIVE,
-            &[("project", project), ("roadmap", roadmap)],
-            "stem",
-            identifier,
-        )?
-        .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
-}
-
-/// Folds an [`ItemRef`](crate::item_ref::ItemRef) to the form references
-/// compare in, resolving a numeric phase identifier (`phase/auth/2`) to the
-/// roadmap's canonical stem.
-///
-/// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
-/// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
-/// unresolvable roadmap or phase number folds to the input unchanged — it
-/// simply will not equal a canonical stem. Every other kind is returned as
-/// it is.
-///
-/// # Errors
-///
-/// Returns an error only for a genuine store failure while resolving a
-/// numeric phase stem — see [`resolve_phase_stem`].
-pub fn canonical_item_ref(
-    store: &impl Store,
-    project: &str,
-    item: &crate::item_ref::ItemRef,
-) -> Result<crate::item_ref::ItemRef> {
-    use crate::item_ref::ItemRef;
-    match item {
-        ItemRef::Phase { roadmap, stem } => {
-            match resolve_phase_stem(store, project, roadmap, stem) {
-                Ok(resolved) => Ok(ItemRef::Phase {
-                    roadmap: roadmap.clone(),
-                    stem: resolved,
-                }),
-                Err(Error::RoadmapNotFound(_) | Error::PhaseNotFound(_)) => Ok(item.clone()),
-                Err(e) => Err(e),
-            }
-        }
-        other => Ok(other.clone()),
+    phase_stem: &str,
+) -> crate::ops::status_write::Siblings {
+    use crate::ops::status_write::Siblings;
+    match list_phases(store, project, roadmap) {
+        Ok(phases) => Siblings::Stamped(
+            phases
+                .into_iter()
+                .filter(|(stem, _)| stem != phase_stem)
+                .filter_map(|(_, doc)| doc.frontmatter.review_sha.or(doc.frontmatter.commit))
+                .collect(),
+        ),
+        Err(_) => Siblings::Unreadable,
     }
 }
 
-/// Resolves a phase identifier as [`resolve_phase_stem`] does, and when the
-/// roadmap is not an active one, against the archived roadmap's phases: a
-/// number names the archived phase of that number, anything else passes
-/// through as a stem.
+/// Resolves a phase identifier as [`crate::io::resolve_phase_stem`] does,
+/// and when the roadmap is not an active one, as
+/// [`crate::io::resolve_archived_phase_stem`] does against the archived
+/// roadmap: both through the phase kind's one `stem` alias, so a number
+/// names the phase of that number in either layout and anything else
+/// passes through as a stem.
 ///
 /// # Errors
 ///
-/// As [`resolve_phase_stem`]; for an archived roadmap, as
-/// [`crate::ops::roadmap::list_archived_phases`], or
-/// [`Error::PhaseNotFound`] for a number no archived phase has.
+/// As [`crate::io::resolve_phase_stem`]; for a roadmap that is not active,
+/// as [`crate::io::resolve_archived_phase_stem`].
 pub fn resolve_phase_stem_or_archived(
     store: &impl Store,
     project: &str,
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    match resolve_phase_stem(store, project, roadmap, identifier) {
+    match crate::io::resolve_phase_stem(store, project, roadmap, identifier) {
         Err(Error::RoadmapNotFound(_)) => {
-            let phases = crate::ops::roadmap::list_archived_phases(store, project, roadmap)?;
-            let Ok(num) = identifier.parse::<u32>() else {
-                return Ok(identifier.to_string());
-            };
-            phases
-                .into_iter()
-                .find(|(_, doc)| doc.frontmatter.phase == num)
-                .map(|(stem, _)| stem)
-                .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
+            crate::io::resolve_archived_phase_stem(store, project, roadmap, identifier)
         }
         other => other,
     }

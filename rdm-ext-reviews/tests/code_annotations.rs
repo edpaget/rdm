@@ -20,6 +20,7 @@ use rdm_core::ops::links::{BacklinkRef, BacklinkTarget, CodeAnnotation, Referrin
 use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::{Error, Result};
+use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 
 const BASE_SHA: &str = "bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2";
 
@@ -173,9 +174,9 @@ fn seed_code_annotations(store: &mut MemoryStore) {
         },
     )
     .unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    seed_roadmap(
         store,
-        rdm_core::ops::CreateRoadmap {
+        SeedRoadmap {
             project: "demo",
             slug: "auth",
             title: "Auth",
@@ -184,9 +185,9 @@ fn seed_code_annotations(store: &mut MemoryStore) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         store,
-        rdm_core::ops::CreatePhase {
+        SeedPhase {
             project: "demo",
             roadmap: "auth",
             slug: "design",
@@ -194,8 +195,8 @@ fn seed_code_annotations(store: &mut MemoryStore) {
             number: Some(1),
             body: Some("Touches [lib](rdm:src/src/lib.rs)."),
             tags: None,
-            difficulty: rdm_core::ops::DifficultyUpdate::Keep,
-            model: rdm_core::ops::ModelTierUpdate::Keep,
+            difficulty: None,
+            model: None,
         },
     )
     .unwrap();

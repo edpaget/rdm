@@ -229,7 +229,7 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
 /// rdm-core's error when the plan repo cannot be read.
 pub fn read_phases(dir: &Path, project: &str) -> Result<Vec<PhaseState>, String> {
     let store = rdm_store_fs::FsStore::new(dir).with_kinds(rdm_core::builtin_kinds::builtin());
-    match rdm_core::ops::phase::list_phases(&store, project, ROADMAP) {
+    match rdm_core::io::list_phases(&store, project, ROADMAP) {
         Ok(phases) => Ok(phases
             .into_iter()
             .map(|(stem, doc)| PhaseState {

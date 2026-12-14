@@ -305,10 +305,227 @@ pub fn list_tasks(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     Ok(tasks)
 }
 
+/// Lists every active roadmap of a project, in slug order: the roadmap
+/// kind's typed view, with no filter and no sort. The roadmaps extension
+/// filters and sorts it (`rdm_ext_roadmaps::ops::roadmap::list_roadmaps`).
+///
+/// A directory without a `roadmap.md` (a leftover empty one, say) holds no
+/// roadmap, so it is not listed.
+///
+/// # Errors
+///
+/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
+/// [`Error::Io`] if the directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
+/// roadmap file has invalid frontmatter.
+pub fn list_roadmaps(store: &impl Store, project: &str) -> Result<Vec<Document<Roadmap>>> {
+    if !store.exists(&crate::paths::project_md_path(project)) {
+        return Err(Error::ProjectNotFound(project.to_string()));
+    }
+    let mut roadmaps = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::ROADMAP,
+        Some(crate::builtin_kinds::ACTIVE),
+        &[("project", project)],
+    )? {
+        roadmaps.push(load_roadmap(store, project, found.at.id())?);
+    }
+    Ok(roadmaps)
+}
+
+/// Lists all phases of an active roadmap, sorted by phase number: the phase
+/// kind's typed view.
+///
+/// Returns `(stem, Document<Phase>)` tuples.
+///
+/// # Errors
+///
+/// Returns [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
+/// [`Error::Io`] if the directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
+/// phase file has invalid frontmatter.
+pub fn list_phases(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+) -> Result<Vec<(String, Document<Phase>)>> {
+    if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    }
+    let mut phases: Vec<(String, Document<Phase>)> = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::PHASE,
+        Some(crate::builtin_kinds::ACTIVE),
+        &[("project", project), ("roadmap", roadmap)],
+    )? {
+        let stem = found.at.var("stem").unwrap_or_default().to_string();
+        let doc = load_phase(store, project, roadmap, &stem)?;
+        phases.push((stem, doc));
+    }
+    phases.sort_by_key(|(_, doc)| doc.frontmatter.phase);
+    Ok(phases)
+}
+
+/// Lists archived roadmaps in a project.
+///
+/// Returns an empty vec if the archive directory doesn't exist.
+///
+/// # Errors
+///
+/// Returns [`Error::Io`] on read failure, or frontmatter errors
+/// if any archived roadmap file is malformed.
+pub fn list_archived_roadmaps(store: &impl Store, project: &str) -> Result<Vec<Document<Roadmap>>> {
+    let mut roadmaps = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::ROADMAP,
+        Some(crate::builtin_kinds::ARCHIVE),
+        &[("project", project)],
+    )? {
+        roadmaps.push(load_archived_roadmap(store, project, found.at.id())?);
+    }
+    Ok(roadmaps)
+}
+
+/// Lists phases in an archived roadmap, sorted by phase number.
+///
+/// # Errors
+///
+/// Returns [`Error::RoadmapNotFound`] if the archived roadmap doesn't exist,
+/// or frontmatter/IO errors if phase files are malformed or unreadable.
+pub fn list_archived_phases(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+) -> Result<Vec<(String, Document<Phase>)>> {
+    if !store.exists(&crate::paths::archived_roadmap_path(project, roadmap)) {
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    }
+    let mut phases: Vec<(String, Document<Phase>)> = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::PHASE,
+        Some(crate::builtin_kinds::ARCHIVE),
+        &[("project", project), ("roadmap", roadmap)],
+    )? {
+        let stem = found.at.var("stem").unwrap_or_default().to_string();
+        let doc = load_archived_phase(store, project, roadmap, &stem)?;
+        phases.push((stem, doc));
+    }
+    phases.sort_by_key(|(_, doc)| doc.frontmatter.phase);
+    Ok(phases)
+}
+
+/// Resolves a phase identifier of an active roadmap to a file stem, through
+/// the phase kind's `stem` alias.
+///
+/// If `identifier` is a phase number, looks the phase up by number: every
+/// phase file of the roadmap is read, and the first in file-name order
+/// whose `phase` field holds the number gives the stem. Otherwise,
+/// returns `identifier` as-is, without reading the store, for downstream
+/// validation, so a stem that names no phase is not an error here.
+///
+/// # Errors
+///
+/// Only a numeric `identifier` can fail. Returns
+/// [`Error::RoadmapNotFound`] if the roadmap doesn't exist,
+/// [`Error::Io`] if the roadmap's directory or one of its phase files
+/// cannot be read,
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if any phase
+/// file of the roadmap — before or after the match — has no frontmatter
+/// or frontmatter that does not parse as a phase (the
+/// [`Error::FrontmatterParse`] names the file), or
+/// [`Error::PhaseNotFound`] if no phase of the roadmap has that number.
+pub fn resolve_phase_stem(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    identifier: &str,
+) -> Result<String> {
+    if !is_phase_alias(identifier) {
+        return Ok(identifier.to_string());
+    }
+    if !store.exists(&crate::paths::roadmap_path(project, roadmap)) {
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    }
+    resolve_alias_in(
+        store,
+        project,
+        roadmap,
+        crate::builtin_kinds::ACTIVE,
+        identifier,
+    )
+}
+
+/// Resolves a phase identifier of an archived roadmap to a file stem,
+/// through the phase kind's `stem` alias over the archive layout — the
+/// same alias [`resolve_phase_stem`] reads over the active one.
+///
+/// A phase number names the archived phase holding it; anything else passes
+/// through as a stem.
+///
+/// # Errors
+///
+/// Returns [`Error::RoadmapNotFound`] if the archived roadmap doesn't
+/// exist; for a number, as [`resolve_phase_stem`] over the archived
+/// roadmap's phases, or [`Error::PhaseNotFound`] if none holds it.
+pub fn resolve_archived_phase_stem(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    identifier: &str,
+) -> Result<String> {
+    if !store.exists(&crate::paths::archived_roadmap_path(project, roadmap)) {
+        return Err(Error::RoadmapNotFound(roadmap.to_string()));
+    }
+    if !is_phase_alias(identifier) {
+        return Ok(identifier.to_string());
+    }
+    resolve_alias_in(
+        store,
+        project,
+        roadmap,
+        crate::builtin_kinds::ARCHIVE,
+        identifier,
+    )
+}
+
+/// Whether `identifier` is a form of the phase kind's `stem` alias (a
+/// phase number) rather than a stem.
+fn is_phase_alias(identifier: &str) -> bool {
+    crate::builtin_kinds::builtin()
+        .kind(crate::builtin_kinds::PHASE)
+        .and_then(|kind| kind.alias_for("stem", identifier))
+        .is_some()
+}
+
+/// The stem the phase kind's `stem` alias resolves `identifier` to among
+/// `roadmap`'s phases in `layout`, or [`Error::PhaseNotFound`].
+fn resolve_alias_in(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    layout: &str,
+    identifier: &str,
+) -> Result<String> {
+    crate::builtin_kinds::builtin()
+        .resolve_alias(
+            store,
+            crate::builtin_kinds::PHASE,
+            layout,
+            &[("project", project), ("roadmap", roadmap)],
+            "stem",
+            identifier,
+        )?
+        .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
+}
+
 /// Lists the plans implementing `target`, slug-sorted.
 ///
 /// Both the caller's `target` and each plan's stored `implements` are
-/// folded by [`crate::ops::phase::canonical_item_ref`] first, so
+/// folded by [`crate::item_ref::canonical_item_ref`] first, so
 /// `phase/auth/2` and `phase/auth/phase-2-ship` name the same item here
 /// exactly as they do for `rdm backlinks`. This is the back-reference
 /// `phase show` and `task show` list under `plans`.
@@ -325,11 +542,11 @@ pub fn plans_implementing(
     project: &str,
     target: &crate::item_ref::ItemRef,
 ) -> Result<Vec<(String, Document<Plan>)>> {
-    let wanted = crate::ops::phase::canonical_item_ref(store, project, target)?;
+    let wanted = crate::item_ref::canonical_item_ref(store, project, target)?;
     let mut kept = Vec::new();
     for (slug, doc) in list_plans(store, project)? {
         let actual =
-            crate::ops::phase::canonical_item_ref(store, project, &doc.frontmatter.implements)?;
+            crate::item_ref::canonical_item_ref(store, project, &doc.frontmatter.implements)?;
         if actual == wanted {
             kept.push((slug, doc));
         }
@@ -888,7 +1105,7 @@ mod tests {
         );
         crate::ops::roadmap::list_roadmaps(&store, "test", None, None).unwrap();
         crate::ops::roadmap::dependency_graph(&store, "test").unwrap();
-        crate::ops::phase::list_phases(&store, "test", "alpha").unwrap();
+        crate::io::list_phases(&store, "test", "alpha").unwrap();
 
         store.commit().unwrap();
         assert_eq!(store.head_sha().unwrap(), head, "a read staged a change");
@@ -1116,6 +1333,193 @@ mod tests {
         let store = setup_store();
         assert!(matches!(
             load_archived_phase(&store, "test", "alpha", "phase-99-nope"),
+            Err(Error::PhaseNotFound(_))
+        ));
+    }
+
+    // -- the roadmap and phase kinds' readers --
+
+    /// Writes roadmap `slug` and its phases `(number, stem)` in `layout`.
+    fn seed_layout(store: &mut MemoryStore, layout: &str, slug: &str, phases: &[(u32, &str)]) {
+        use crate::builtin_kinds::{PHASE, ROADMAP, builtin};
+        let roadmap = Document {
+            frontmatter: Roadmap {
+                project: "test".to_string(),
+                roadmap: slug.to_string(),
+                title: slug.to_string(),
+                phases: phases.iter().map(|(_, stem)| (*stem).to_string()).collect(),
+                dependencies: None,
+                priority: None,
+                tags: None,
+            },
+            body: String::new(),
+            unknown: crate::document::UnknownKeys::default(),
+        };
+        let bound = [("project", "test"), ("roadmap", slug)];
+        let path = builtin().path(ROADMAP, layout, &bound).unwrap();
+        store.write(&path, roadmap.render().unwrap()).unwrap();
+        for (number, stem) in phases {
+            let phase = Document {
+                frontmatter: Phase {
+                    phase: *number,
+                    title: (*stem).to_string(),
+                    status: PhaseStatus::Done,
+                    tags: None,
+                    completed: None,
+                    commit: None,
+                    review_sha: None,
+                    review_branch: None,
+                    started_head: None,
+                    difficulty: None,
+                    model: None,
+                    blocked_reason: None,
+                    gate_override: None,
+                },
+                body: String::new(),
+                unknown: crate::document::UnknownKeys::default(),
+            };
+            let path = builtin()
+                .path(PHASE, layout, &[bound[0], bound[1], ("stem", stem)])
+                .unwrap();
+            store.write(&path, phase.render().unwrap()).unwrap();
+        }
+    }
+
+    fn stems(phases: Vec<(String, Document<Phase>)>) -> Vec<String> {
+        phases.into_iter().map(|(stem, _)| stem).collect()
+    }
+
+    #[test]
+    fn list_roadmaps_lists_every_active_roadmap_in_slug_order() {
+        let mut store = setup_store();
+        seed_layout(&mut store, crate::builtin_kinds::ACTIVE, "beta", &[]);
+        seed_layout(&mut store, crate::builtin_kinds::ACTIVE, "alpha", &[]);
+        seed_layout(&mut store, crate::builtin_kinds::ARCHIVE, "old", &[]);
+        let slugs: Vec<String> = list_roadmaps(&store, "test")
+            .unwrap()
+            .into_iter()
+            .map(|doc| doc.frontmatter.roadmap)
+            .collect();
+        assert_eq!(slugs, ["alpha", "beta"]);
+        assert!(matches!(
+            list_roadmaps(&store, "nope"),
+            Err(Error::ProjectNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn list_phases_and_archived_phases_sort_by_number() {
+        let mut store = setup_store();
+        let phases = [(2, "phase-2-b"), (10, "phase-10-c"), (1, "phase-1-a")];
+        seed_layout(&mut store, crate::builtin_kinds::ACTIVE, "alpha", &phases);
+        seed_layout(&mut store, crate::builtin_kinds::ARCHIVE, "old", &phases);
+        let order = ["phase-1-a", "phase-2-b", "phase-10-c"];
+        assert_eq!(stems(list_phases(&store, "test", "alpha").unwrap()), order);
+        assert_eq!(
+            stems(list_archived_phases(&store, "test", "old").unwrap()),
+            order
+        );
+        let archived: Vec<String> = list_archived_roadmaps(&store, "test")
+            .unwrap()
+            .into_iter()
+            .map(|doc| doc.frontmatter.roadmap)
+            .collect();
+        assert_eq!(archived, ["old"]);
+        assert!(matches!(
+            list_phases(&store, "test", "old"),
+            Err(Error::RoadmapNotFound(_))
+        ));
+        assert!(matches!(
+            list_archived_phases(&store, "test", "alpha"),
+            Err(Error::RoadmapNotFound(_))
+        ));
+    }
+
+    #[test]
+    fn an_archived_phase_number_resolves_through_the_alias() {
+        let mut store = setup_store();
+        seed_layout(
+            &mut store,
+            crate::builtin_kinds::ARCHIVE,
+            "old",
+            &[(1, "phase-1-a"), (2, "phase-2-b")],
+        );
+        assert_eq!(
+            resolve_archived_phase_stem(&store, "test", "old", "2").unwrap(),
+            "phase-2-b"
+        );
+    }
+
+    #[test]
+    fn an_unknown_archived_phase_number_is_not_found() {
+        let mut store = setup_store();
+        seed_layout(
+            &mut store,
+            crate::builtin_kinds::ARCHIVE,
+            "old",
+            &[(1, "phase-1-a")],
+        );
+        assert!(matches!(
+            resolve_archived_phase_stem(&store, "test", "old", "9"),
+            Err(Error::PhaseNotFound(id)) if id == "9"
+        ));
+    }
+
+    #[test]
+    fn a_missing_archived_roadmap_is_not_found() {
+        let mut store = setup_store();
+        seed_layout(
+            &mut store,
+            crate::builtin_kinds::ACTIVE,
+            "alpha",
+            &[(1, "phase-1-a")],
+        );
+        for identifier in ["1", "phase-1-a"] {
+            assert!(matches!(
+                resolve_archived_phase_stem(&store, "test", "alpha", identifier),
+                Err(Error::RoadmapNotFound(slug)) if slug == "alpha"
+            ));
+        }
+    }
+
+    #[test]
+    fn an_archived_phase_stem_passes_through() {
+        let mut store = setup_store();
+        seed_layout(
+            &mut store,
+            crate::builtin_kinds::ARCHIVE,
+            "old",
+            &[(1, "phase-1-a")],
+        );
+        assert_eq!(
+            resolve_archived_phase_stem(&store, "test", "old", "phase-9-unknown").unwrap(),
+            "phase-9-unknown"
+        );
+    }
+
+    #[test]
+    fn an_active_phase_number_resolves_and_a_stem_passes_through() {
+        let mut store = setup_store();
+        seed_layout(
+            &mut store,
+            crate::builtin_kinds::ACTIVE,
+            "alpha",
+            &[(1, "phase-1-a")],
+        );
+        assert_eq!(
+            resolve_phase_stem(&store, "test", "alpha", "1").unwrap(),
+            "phase-1-a"
+        );
+        assert_eq!(
+            resolve_phase_stem(&store, "test", "nope", "phase-1-a").unwrap(),
+            "phase-1-a"
+        );
+        assert!(matches!(
+            resolve_phase_stem(&store, "test", "nope", "1"),
+            Err(Error::RoadmapNotFound(_))
+        ));
+        assert!(matches!(
+            resolve_phase_stem(&store, "test", "alpha", "2"),
             Err(Error::PhaseNotFound(_))
         ));
     }

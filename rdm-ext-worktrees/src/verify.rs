@@ -140,7 +140,7 @@ fn no_worktree_grammar_error(raw: &str) -> String {
 /// `roadmap` and `phase` are deliberately excluded from the "refuse up
 /// front" treatment `plan`/`change` get in [`normalize_item_grammar`]:
 /// unlike `task`, `plan`, `src`, and `change`
-/// (`rdm_core::ops::roadmap::RESERVED_ROADMAP_SLUGS`), `roadmap` and `phase` are
+/// (`rdm_core::builtin_kinds::RESERVED_ROADMAP_SLUGS`), `roadmap` and `phase` are
 /// **not** reserved roadmap slugs, so a roadmap literally named `roadmap`
 /// or `phase` must still resolve through the ordinary `<roadmap>/<stem>`
 /// grammar `rdm_git::worktree::ItemRef::parse` implements. This predicate
@@ -197,7 +197,7 @@ fn roadmap_named_roadmap_has_phase<C: Calls>(
 /// segment): a malformed reference under either kind still names no
 /// worktree, however it's spelled. The same is true of a malformed
 /// `task/<slug>` reference (e.g. `task/a/b`): `task` is reserved too
-/// (`rdm_core::ops::roadmap::is_reserved_roadmap_slug`), so it is refused up front
+/// (`rdm_core::builtin_kinds::is_reserved_roadmap_slug`), so it is refused up front
 /// rather than silently reinterpreted. None of the three may be handed to
 /// `ItemRef::parse` unchanged: it has no `plan`/`change` case and does not
 /// validate a task slug's shape, so `plan/foo` would silently become phase
@@ -219,7 +219,7 @@ fn roadmap_named_roadmap_has_phase<C: Calls>(
 /// fallthrough. `ReviewTarget::from_str` accepts it whenever `rest` has no
 /// `/`, so ordinarily it is read as "the roadmap named `<rest>`" and `rest`
 /// alone is returned. But a roadmap literally named `roadmap` (legal — it is
-/// not in `rdm_core::ops::roadmap::RESERVED_ROADMAP_SLUGS`) then has no OTHER
+/// not in `rdm_core::builtin_kinds::RESERVED_ROADMAP_SLUGS`) then has no OTHER
 /// two-segment spelling for its own phases: `roadmap/<stem>` always reads as
 /// "the roadmap named `<stem>`" first. [`roadmap_named_roadmap_has_phase`]
 /// is consulted here so that when `rest` genuinely resolves as a phase of a
@@ -269,7 +269,9 @@ pub fn normalize_item_grammar<C: Calls>(
                 // under any reserved kind (`task/a/b` included) gets the
                 // actionable grammar message instead of being silently
                 // misread by `ItemRef::parse`.
-                Ok(kind) if rdm_core::ops::roadmap::is_reserved_roadmap_slug(&kind.to_string()) => {
+                Ok(kind)
+                    if rdm_core::builtin_kinds::is_reserved_roadmap_slug(&kind.to_string()) =>
+                {
                     Err(no_worktree_grammar_error(raw))
                 }
                 // `Roadmap`/`Phase` (not reserved — fall through unchanged)

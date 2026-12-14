@@ -413,7 +413,7 @@ fn archivable_roadmaps(
     let mut out = Vec::new();
     for doc in roadmaps {
         let slug = &doc.frontmatter.roadmap;
-        let phases = rdm_core::ops::phase::list_phases(store, project, slug)?;
+        let phases = rdm_core::io::list_phases(store, project, slug)?;
         let statuses: Vec<_> = phases.iter().map(|(_, d)| d.frontmatter.status).collect();
         if computed_status(&statuses) == RoadmapStatus::Done {
             out.push(ArchivableRoadmap {
@@ -435,6 +435,25 @@ mod tests {
     use rdm_core::error::Error;
     use rdm_core::model::{Priority, TaskStatus};
     use rdm_core::store::MemoryStore;
+    use rdm_extkit::test_support::seed::{
+        SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
+    };
+
+    /// Moves roadmap `slug` and its phases to the archive layout straight
+    /// through the kind registry: the roadmap operations live in the
+    /// roadmaps extension.
+    fn archive_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
+        use rdm_core::builtin_kinds::{ARCHIVE, PHASE, ROADMAP};
+        use rdm_core::kind::DocRef;
+        let phases = rdm_core::io::list_phases(store, project, slug).unwrap();
+        for doc in phases
+            .iter()
+            .map(|(stem, _)| DocRef::new(PHASE, format!("{slug}/{stem}")))
+            .chain(std::iter::once(DocRef::new(ROADMAP, slug)))
+        {
+            rdm_core::kernel::relocate::relocate(builtin(), store, project, &doc, ARCHIVE).unwrap();
+        }
+    }
 
     /// Sets up a store with a single project, ready for task/roadmap setup.
     fn setup_store() -> MemoryStore {
@@ -1103,9 +1122,9 @@ mod tests {
     #[test]
     fn fully_terminal_roadmap_flagged() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "done-roadmap",
                 title: "Done Roadmap",
@@ -1113,9 +1132,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "done-roadmap",
                 slug: "only",
@@ -1125,19 +1144,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "done-roadmap",
             "phase-1-only",
-            Some(rdm_core::model::PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            rdm_core::model::PhaseStatus::Done,
         )
         .unwrap();
         let report = report(
@@ -1160,9 +1172,9 @@ mod tests {
     #[test]
     fn wont_fix_counts_as_terminal() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "wf-roadmap",
                 title: "WF Roadmap",
@@ -1170,9 +1182,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "wf-roadmap",
                 slug: "only",
@@ -1182,19 +1194,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "wf-roadmap",
             "phase-1-only",
-            Some(rdm_core::model::PhaseStatus::WontFix),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            rdm_core::model::PhaseStatus::WontFix,
         )
         .unwrap();
         let report = report(
@@ -1215,9 +1220,9 @@ mod tests {
     #[test]
     fn partially_done_not_archivable() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "partial-roadmap",
                 title: "Partial Roadmap",
@@ -1225,9 +1230,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "partial-roadmap",
                 slug: "one",
@@ -1237,9 +1242,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "partial-roadmap",
                 slug: "two",
@@ -1249,19 +1254,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "partial-roadmap",
             "phase-1-one",
-            Some(rdm_core::model::PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            rdm_core::model::PhaseStatus::Done,
         )
         .unwrap();
         let report = report(
@@ -1282,9 +1280,9 @@ mod tests {
     #[test]
     fn roadmap_with_no_phases_not_archivable() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "empty-roadmap",
                 title: "Empty Roadmap",
@@ -1310,9 +1308,9 @@ mod tests {
     #[test]
     fn already_archived_excluded() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "archive-me",
                 title: "Archive Me",
@@ -1320,9 +1318,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "archive-me",
                 slug: "only",
@@ -1332,19 +1330,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "archive-me",
             "phase-1-only",
-            Some(rdm_core::model::PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            rdm_core::model::PhaseStatus::Done,
         )
         .unwrap();
 
@@ -1363,7 +1354,7 @@ mod tests {
                 .any(|r| r.roadmap == "archive-me")
         );
 
-        rdm_core::ops::roadmap::archive_roadmap(&mut store, "acme", "archive-me", false).unwrap();
+        archive_roadmap(&mut store, "acme", "archive-me");
 
         let after = report(
             &mut rdm_extkit::test_support::StoreTasks(&mut store),
@@ -1385,9 +1376,9 @@ mod tests {
     #[test]
     fn archivable_respect_tag_scope() {
         let mut store = setup_store();
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "tagged-done",
                 title: "Tagged Done",
@@ -1396,9 +1387,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "tagged-done",
                 slug: "only",
@@ -1408,19 +1399,12 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "tagged-done",
             "phase-1-only",
-            Some(rdm_core::model::PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            rdm_core::model::PhaseStatus::Done,
         )
         .unwrap();
 

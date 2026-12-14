@@ -12,14 +12,17 @@ use rdm_ext_reviews::Error;
 use rdm_ext_reviews::ops::{
     AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewTransition, UpdateComment,
 };
+use rdm_extkit::test_support::seed::{
+    SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
+};
 
 fn setup_with_roadmap() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "fbm", "FBM").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    seed_roadmap(
         &mut store,
-        rdm_core::ops::roadmap::CreateRoadmap {
+        SeedRoadmap {
             project: "fbm",
             slug: "two-way",
             title: "Two-Way Players",
@@ -40,9 +43,9 @@ fn setup_with_project() -> MemoryStore {
 #[test]
 fn blocked_phases_lists_only_parked_phases_with_reasons() {
     let mut store = setup_with_roadmap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        SeedPhase {
             project: "fbm",
             roadmap: "two-way",
             slug: "core",
@@ -52,9 +55,9 @@ fn blocked_phases_lists_only_parked_phases_with_reasons() {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        SeedPhase {
             project: "fbm",
             roadmap: "two-way",
             slug: "service",
@@ -66,28 +69,17 @@ fn blocked_phases_lists_only_parked_phases_with_reasons() {
     .unwrap();
 
     // Block phase 1 with a reason; leave phase 2 not-started.
-    rdm_core::ops::phase::update_phase(
+    set_phase_status(
         &mut store,
         "fbm",
         "two-way",
         "phase-1-core",
-        Some(PhaseStatus::Blocked),
-        rdm_core::ops::TagsUpdate::Keep,
-        rdm_core::ops::BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        rdm_core::ops::TitleUpdate::Keep,
+        PhaseStatus::Blocked,
     )
     .unwrap();
-    rdm_core::ops::phase::set_phase_blocked_reason(
-        &mut store,
-        "fbm",
-        "two-way",
-        "phase-1-core",
-        rdm_core::ops::ReasonUpdate::Set("needs an external credential".to_string()),
-    )
+    edit_phase(&mut store, "fbm", "two-way", "phase-1-core", |doc| {
+        doc.frontmatter.blocked_reason = Some("needs an external credential".to_string());
+    })
     .unwrap();
 
     let blocked = rdm_ext_reviews::pending::blocked_phases(&store, "fbm").unwrap();
@@ -105,9 +97,9 @@ fn blocked_phases_lists_only_parked_phases_with_reasons() {
 fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
     let mut store = setup_with_roadmap();
     // Two phases: one needs-review (stamped), one in-progress (excluded).
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        SeedPhase {
             project: "fbm",
             roadmap: "two-way",
             slug: "core",
@@ -116,9 +108,9 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         &mut store,
-        rdm_core::ops::phase::CreatePhase {
+        SeedPhase {
             project: "fbm",
             roadmap: "two-way",
             slug: "svc",
@@ -127,20 +119,11 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::update_phase(
-        &mut store,
-        "fbm",
-        "two-way",
-        "phase-1-core",
-        Some(PhaseStatus::NeedsReview),
-        rdm_core::ops::TagsUpdate::Keep,
-        rdm_core::ops::BodyUpdate::Keep,
-        None,
-        Some("sha-phase".to_string()),
-        Some("branch-phase".to_string()),
-        None,
-        rdm_core::ops::TitleUpdate::Keep,
-    )
+    edit_phase(&mut store, "fbm", "two-way", "phase-1-core", |doc| {
+        doc.frontmatter.status = PhaseStatus::NeedsReview;
+        doc.frontmatter.review_sha = Some("sha-phase".to_string());
+        doc.frontmatter.review_branch = Some("branch-phase".to_string());
+    })
     .unwrap();
 
     // Two tasks: one needs-review (unstamped), one open (excluded).
@@ -208,9 +191,9 @@ fn add_task_fix_login(store: &mut MemoryStore) {
 }
 
 fn add_roadmap_alpha_with_phase(store: &mut MemoryStore) {
-    rdm_core::ops::roadmap::create_roadmap(
+    seed_roadmap(
         store,
-        rdm_core::ops::CreateRoadmap {
+        SeedRoadmap {
             project: "fbm",
             slug: "alpha",
             title: "Alpha",
@@ -218,9 +201,9 @@ fn add_roadmap_alpha_with_phase(store: &mut MemoryStore) {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         store,
-        rdm_core::ops::CreatePhase {
+        SeedPhase {
             project: "fbm",
             roadmap: "alpha",
             slug: "core",

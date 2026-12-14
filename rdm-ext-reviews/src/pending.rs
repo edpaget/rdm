@@ -232,7 +232,7 @@ pub fn pending_review_items<S: Store + Calls>(
     let roadmaps = rdm_core::ops::roadmap::list_roadmaps(&*store, project, None, None)?;
     for roadmap_doc in roadmaps {
         let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::ops::phase::list_phases(&*store, project, roadmap)?;
+        let phases = rdm_core::io::list_phases(&*store, project, roadmap)?;
         for (stem, doc) in phases {
             if doc.frontmatter.status == PhaseStatus::NeedsReview {
                 items.push(PendingReviewItem {
@@ -303,7 +303,7 @@ pub fn blocked_phases(store: &impl Store, project: &str) -> Result<Vec<BlockedPh
     let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     for roadmap_doc in roadmaps {
         let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::ops::phase::list_phases(store, project, roadmap)?;
+        let phases = rdm_core::io::list_phases(store, project, roadmap)?;
         for (stem, doc) in phases {
             if doc.frontmatter.status == PhaseStatus::Blocked {
                 items.push(BlockedPhaseItem {

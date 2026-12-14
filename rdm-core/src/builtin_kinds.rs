@@ -49,6 +49,24 @@ pub const CHANGE: &str = "change";
 /// What [`CHANGE`] names, for a link that names it.
 const CHANGE_NOTE: &str = "a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>";
 
+/// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
+///
+/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
+/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
+/// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
+/// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
+/// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
+/// (see [`CHANGE`]). They are part of the roadmap kind's ID grammar, which
+/// item-reference parsing and `rdm verify` read too; creating a roadmap
+/// refuses them.
+pub const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
+
+/// Whether `slug` is reserved and therefore invalid as a roadmap slug.
+#[must_use]
+pub fn is_reserved_roadmap_slug(slug: &str) -> bool {
+    RESERVED_ROADMAP_SLUGS.contains(&slug)
+}
+
 /// The layout of every kind's live documents.
 pub const ACTIVE: &str = "active";
 /// The layout of archived roadmaps and their phases.
@@ -476,16 +494,160 @@ pub(crate) mod task_seed_support {
     }
 }
 
+/// Roadmaps and phases written straight through their kinds' typed view,
+/// for tests whose subject is not a roadmap or phase operation (the same
+/// helpers `rdm_extkit::test_support::seed` offers other crates).
+#[cfg(test)]
+pub(crate) mod roadmap_seed_support {
+    use crate::document::{Document, UnknownKeys};
+    use crate::error::Result;
+    use crate::model::{Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
+    use crate::store::Store;
+
+    /// A roadmap [`seed_roadmap`] writes; every optional field defaults to
+    /// none and `body` to empty.
+    #[derive(Debug, Clone, Default)]
+    pub(crate) struct SeedRoadmap<'a> {
+        /// Project the roadmap belongs to.
+        pub(crate) project: &'a str,
+        /// Slug (directory name) of the roadmap.
+        pub(crate) slug: &'a str,
+        /// Human-readable title.
+        pub(crate) title: &'a str,
+        /// Markdown body; `None` is empty.
+        pub(crate) body: Option<&'a str>,
+        /// Priority level.
+        pub(crate) priority: Option<Priority>,
+        /// Tags, normalized on write.
+        pub(crate) tags: Option<Vec<String>>,
+    }
+
+    /// Writes `req` as a roadmap with no phases and no dependencies.
+    ///
+    /// # Errors
+    ///
+    /// The write's error.
+    pub(crate) fn seed_roadmap(
+        store: &mut impl Store,
+        req: SeedRoadmap<'_>,
+    ) -> Result<Document<Roadmap>> {
+        let doc = Document {
+            frontmatter: Roadmap {
+                project: req.project.to_string(),
+                roadmap: req.slug.to_string(),
+                title: req.title.to_string(),
+                phases: Vec::new(),
+                dependencies: None,
+                priority: req.priority,
+                tags: crate::tags::normalize_optional_tags(req.tags),
+            },
+            body: req.body.unwrap_or_default().to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        crate::io::write_roadmap(store, req.project, req.slug, &doc)?;
+        Ok(doc)
+    }
+
+    /// A phase [`seed_phase`] writes, `not-started`; every optional field
+    /// defaults to none and `body` to empty.
+    #[derive(Debug, Clone, Default)]
+    pub(crate) struct SeedPhase<'a> {
+        /// Project the phase's roadmap belongs to.
+        pub(crate) project: &'a str,
+        /// Roadmap the phase belongs to.
+        pub(crate) roadmap: &'a str,
+        /// Slug suffix of the phase's stem (`phase-<number>-<slug>`).
+        pub(crate) slug: &'a str,
+        /// Human-readable title.
+        pub(crate) title: &'a str,
+        /// The phase number; `None` is one past the roadmap's last phase.
+        pub(crate) number: Option<u32>,
+        /// Markdown body; `None` is empty.
+        pub(crate) body: Option<&'a str>,
+        /// Tags, normalized on write.
+        pub(crate) tags: Option<Vec<String>>,
+        /// Difficulty estimate.
+        pub(crate) difficulty: Option<Difficulty>,
+        /// Model-tier estimate.
+        pub(crate) model: Option<ModelTier>,
+    }
+
+    /// Writes `req` as a phase, and appends its stem to its roadmap's phase
+    /// list.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::RoadmapNotFound`] if the roadmap does not exist, or the
+    /// write's error.
+    pub(crate) fn seed_phase(
+        store: &mut impl Store,
+        req: SeedPhase<'_>,
+    ) -> Result<Document<Phase>> {
+        let mut roadmap = crate::io::load_roadmap(store, req.project, req.roadmap)?;
+        let number = match req.number {
+            Some(number) => number,
+            None => crate::io::list_phases(store, req.project, req.roadmap)?
+                .last()
+                .map_or(1, |(_, doc)| doc.frontmatter.phase + 1),
+        };
+        let stem = format!("phase-{number}-{}", req.slug);
+        let doc = Document {
+            frontmatter: Phase {
+                phase: number,
+                title: req.title.to_string(),
+                status: PhaseStatus::NotStarted,
+                tags: crate::tags::normalize_optional_tags(req.tags),
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                difficulty: req.difficulty,
+                model: req.model,
+                blocked_reason: None,
+                gate_override: None,
+            },
+            body: req.body.unwrap_or_default().to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        crate::io::write_phase(store, req.project, req.roadmap, &stem, &doc)?;
+        roadmap.frontmatter.phases.push(stem);
+        crate::io::write_roadmap(store, req.project, req.roadmap, &roadmap)?;
+        Ok(doc)
+    }
+
+    /// Rewrites phase `stem` of `roadmap` with `edit` applied to it.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::error::Error::PhaseNotFound`] if the phase does not exist, or the write's
+    /// error.
+    pub(crate) fn edit_phase(
+        store: &mut impl Store,
+        project: &str,
+        roadmap: &str,
+        stem: &str,
+        edit: impl FnOnce(&mut Document<Phase>),
+    ) -> Result<Document<Phase>> {
+        let mut doc = crate::io::load_phase(store, project, roadmap, stem)?;
+        edit(&mut doc);
+        crate::io::write_phase(store, project, roadmap, stem, &doc)?;
+        Ok(doc)
+    }
+}
+
 /// A store holding a document of every kind rdm writes, for tests that walk
 /// every stored document.
 #[cfg(test)]
 pub(crate) mod every_kind_support {
     use chrono::{TimeZone, Utc};
 
+    use super::roadmap_seed_support::{
+        SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
+    };
     use super::task_seed_support::{SeedTask, seed_task};
     use crate::document::{Document, UnknownKeys};
     use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
-    use crate::ops::{CreatePhase, CreateRoadmap, ReasonUpdate};
     use crate::store::{MemoryStore, Store};
 
     use super::{ACTIVE, RUN, builtin};
@@ -538,14 +700,14 @@ pub(crate) mod every_kind_support {
     /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
     /// a run with an ended unit.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
-        use crate::ops::{phase, project, roadmap};
+        use crate::ops::project;
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
         for slug in ["live", "old"] {
-            roadmap::create_roadmap(
+            seed_roadmap(
                 &mut store,
-                CreateRoadmap {
+                SeedRoadmap {
                     project: "p",
                     slug,
                     title: "A roadmap",
@@ -555,9 +717,9 @@ pub(crate) mod every_kind_support {
                 },
             )
             .unwrap();
-            phase::create_phase(
+            seed_phase(
                 &mut store,
-                CreatePhase {
+                SeedPhase {
                     project: "p",
                     roadmap: slug,
                     slug: "first",
@@ -569,13 +731,9 @@ pub(crate) mod every_kind_support {
             )
             .unwrap();
         }
-        phase::set_phase_blocked_reason(
-            &mut store,
-            "p",
-            "live",
-            "phase-1-first",
-            ReasonUpdate::Set("waiting on\nanother team\n".to_string()),
-        )
+        edit_phase(&mut store, "p", "live", "phase-1-first", |doc| {
+            doc.frontmatter.blocked_reason = Some("waiting on\nanother team\n".to_string());
+        })
         .unwrap();
         let mut fix_it = seed_task(
             &mut store,
@@ -672,7 +830,13 @@ pub(crate) mod every_kind_support {
             .path(RUN, ACTIVE, &[("project", "p"), ("run", &run_id)])
             .unwrap();
         store.write(&run_path, run.render().unwrap()).unwrap();
-        roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
+        for doc in [
+            crate::kind::DocRef::new(super::PHASE, "old/phase-1-first"),
+            crate::kind::DocRef::new(super::ROADMAP, "old"),
+        ] {
+            crate::kernel::relocate::relocate(builtin(), &mut store, "p", &doc, super::ARCHIVE)
+                .unwrap();
+        }
 
         (
             store,
@@ -892,8 +1056,6 @@ mod tests {
 
     #[test]
     fn every_document_rdm_writes_is_enumerated_through_a_registered_kind() {
-        use crate::ops::{phase, roadmap};
-
         let (store, ids_written) = store_with_every_kind();
         let p = [("project", "p")];
         let labels = |kind: &str, layout: &str, bound: &[(&str, &str)]| -> Vec<String> {
@@ -943,19 +1105,19 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            roadmaps(roadmap::list_roadmaps(&store, "p", None, None).unwrap()),
+            roadmaps(crate::io::list_roadmaps(&store, "p").unwrap()),
             ["live"]
         );
         assert_eq!(
-            roadmaps(roadmap::list_archived_roadmaps(&store, "p").unwrap()),
+            roadmaps(crate::io::list_archived_roadmaps(&store, "p").unwrap()),
             ["old"]
         );
         assert_eq!(
-            ids(phase::list_phases(&store, "p", "live").unwrap()),
+            ids(crate::io::list_phases(&store, "p", "live").unwrap()),
             ["phase-1-first"]
         );
         assert_eq!(
-            ids(roadmap::list_archived_phases(&store, "p", "old").unwrap()),
+            ids(crate::io::list_archived_phases(&store, "p", "old").unwrap()),
             ["phase-1-first"]
         );
         assert_eq!(ids(crate::io::list_tasks(&store, "p").unwrap()), ["fix-it"]);
@@ -1168,39 +1330,20 @@ mod tests {
 
     #[test]
     fn kernel_tag_write_is_byte_identical_to_a_typed_write() {
-        use crate::ops::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate, phase, roadmap};
+        use crate::ops::TagsUpdate;
 
         let (mut store, _) = store_with_every_kind();
         let raw = || strings(&[" k", "x", "k", ""]);
         let set = |store: &mut MemoryStore, kind: &str, update: TagsUpdate| match kind {
             ROADMAP => {
-                roadmap::update_roadmap(
-                    store,
-                    "p",
-                    "live",
-                    BodyUpdate::Keep,
-                    PriorityUpdate::Keep,
-                    update,
-                    TitleUpdate::Keep,
-                )
-                .unwrap();
+                let mut doc = crate::io::load_roadmap(store, "p", "live").unwrap();
+                update.apply(&mut doc.frontmatter.tags);
+                crate::io::write_roadmap(store, "p", "live", &doc).unwrap();
             }
             PHASE => {
-                phase::update_phase(
-                    store,
-                    "p",
-                    "live",
-                    "phase-1-first",
-                    None,
-                    update,
-                    BodyUpdate::Keep,
-                    None,
-                    None,
-                    None,
-                    None,
-                    TitleUpdate::Keep,
-                )
-                .unwrap();
+                let mut doc = crate::io::load_phase(store, "p", "live", "phase-1-first").unwrap();
+                update.apply(&mut doc.frontmatter.tags);
+                crate::io::write_phase(store, "p", "live", "phase-1-first", &doc).unwrap();
             }
             _ => {
                 let mut doc = crate::io::load_task(store, "p", "fix-it").unwrap();

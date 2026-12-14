@@ -109,9 +109,9 @@ mod tests {
     }
 
     fn roadmap(store: &mut MemoryStore, slug: &str, tags: Option<Vec<String>>) {
-        crate::ops::roadmap::create_roadmap(
+        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
             store,
-            crate::ops::roadmap::CreateRoadmap {
+            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
                 project: "acme",
                 slug,
                 title: slug,

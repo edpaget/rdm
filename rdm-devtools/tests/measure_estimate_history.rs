@@ -11,7 +11,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
 };
-use rdm_core::ops::{self, BodyUpdate, CreatePhase, CreateRoadmap, TagsUpdate, TitleUpdate};
+use rdm_core::ops::{self, BodyUpdate};
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
     CorpusItem, ERAS, Outcome, load_corpus, to_jsonl,
@@ -22,6 +22,9 @@ use rdm_devtools::measure::estimate_history::prompt::{
 use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
 use rdm_ext_plans::ops::CreatePlan;
 use rdm_ext_runs::ops::CreateRun;
+use rdm_extkit::test_support::seed::{
+    SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
+};
 use rdm_store_git::GitStore;
 use serde_json::Value;
 
@@ -42,29 +45,29 @@ fn land(store: &mut GitStore, msg: &str) {
     store.commit_whole_tree(msg).expect("git commit");
 }
 
+/// Moves phase `stem` of roadmap `r` to `status` and applies `body`, as a
+/// phase status write does: `completed` stamped today on a terminal status,
+/// and `commit` and the review stamps cleared.
 fn set_phase(store: &mut GitStore, stem: &str, status: PhaseStatus, body: BodyUpdate) {
-    ops::phase::update_phase(
-        store,
-        "p",
-        "r",
-        stem,
-        Some(status),
-        TagsUpdate::Keep,
-        body,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
-    )
+    edit_phase(store, "p", "r", stem, |doc| {
+        let phase = &mut doc.frontmatter;
+        phase.status = status;
+        phase.completed = status
+            .is_terminal()
+            .then(|| chrono::Local::now().date_naive());
+        phase.commit = None;
+        phase.review_sha = None;
+        phase.review_branch = None;
+        body.apply(&mut doc.body).expect("apply body");
+    })
     .expect("update phase");
     land(store, &format!("{stem} -> {status}"));
 }
 
 fn new_phase(store: &mut GitStore, slug: &str, body: &str) -> String {
-    let doc = ops::phase::create_phase(
+    let doc = seed_phase(
         store,
-        CreatePhase {
+        SeedPhase {
             project: "p",
             roadmap: "r",
             slug,
@@ -87,9 +90,9 @@ fn plan_repo() -> tempfile::TempDir {
     let mut store = GitStore::init(dir.path()).expect("git init");
     ops::init::init(&mut store).expect("rdm init");
     ops::project::create_project(&mut store, "p", "P").expect("project");
-    ops::roadmap::create_roadmap(
+    seed_roadmap(
         &mut store,
-        CreateRoadmap {
+        SeedRoadmap {
             project: "p",
             slug: "r",
             title: "R",

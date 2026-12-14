@@ -477,7 +477,7 @@ fn search_phases<S: Store>(
     };
     for roadmap_doc in &roadmaps {
         let roadmap_slug = &roadmap_doc.frontmatter.roadmap;
-        let Ok(phases) = rdm_core::ops::phase::list_phases(store, project, roadmap_slug) else {
+        let Ok(phases) = rdm_core::io::list_phases(store, project, roadmap_slug) else {
             continue;
         };
         for (stem, phase_doc) in &phases {
@@ -744,6 +744,9 @@ mod tests {
     use rdm_core::builtin_kinds::builtin;
     use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
     use rdm_core::store::MemoryStore;
+    use rdm_extkit::test_support::seed::{
+        SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
+    };
 
     #[test]
     fn item_status_from_str_resolves_kind() {
@@ -778,9 +781,9 @@ mod tests {
         rdm_core::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
 
         // Create a roadmap with body
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "widget-launch",
                 title: "Widget Launch",
@@ -791,9 +794,9 @@ mod tests {
         .unwrap();
 
         // Create phases
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "widget-launch",
                 slug: "design",
@@ -804,9 +807,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "widget-launch",
                 slug: "implementation",
@@ -819,19 +822,12 @@ mod tests {
         .unwrap();
 
         // Mark phase 1 as done
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "widget-launch",
             "phase-1-design",
-            Some(PhaseStatus::Done),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::Done,
         )
         .unwrap();
 
@@ -999,19 +995,12 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move the implementation phase to needs-review.
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "widget-launch",
             "phase-2-implementation",
-            Some(PhaseStatus::NeedsReview),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::NeedsReview,
         )
         .unwrap();
 
@@ -1063,19 +1052,12 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move a phase and a task both to needs-review.
-        rdm_core::ops::phase::update_phase(
+        set_phase_status(
             &mut store,
             "acme",
             "widget-launch",
             "phase-2-implementation",
-            Some(PhaseStatus::NeedsReview),
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
+            PhaseStatus::NeedsReview,
         )
         .unwrap();
         set_task_status(&mut store, "acme", "add-search", TaskStatus::NeedsReview).unwrap();
@@ -1405,9 +1387,9 @@ mod tests {
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
 
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "p",
                 slug: "rust-cleanup",
                 title: "Rust Cleanup",
@@ -1417,9 +1399,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "rust-cleanup",
                 slug: "fmt",
@@ -1431,9 +1413,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "rust-cleanup",
                 slug: "clippy",
@@ -1446,9 +1428,9 @@ mod tests {
         )
         .unwrap();
 
-        rdm_core::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            rdm_core::ops::roadmap::CreateRoadmap {
+            SeedRoadmap {
                 project: "p",
                 slug: "untagged-roadmap",
                 title: "Untagged Roadmap",
@@ -1456,9 +1438,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            rdm_core::ops::phase::CreatePhase {
+            SeedPhase {
                 project: "p",
                 roadmap: "untagged-roadmap",
                 slug: "phase",

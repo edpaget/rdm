@@ -621,6 +621,7 @@ mod prepare_status_write_tests {
             needs_review: false,
             source,
             default_branch: "main",
+            siblings: rdm_core::ops::status_write::Siblings::None,
         }
     }
 

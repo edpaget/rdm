@@ -116,7 +116,7 @@ pub enum Error {
     /// A slug already exists.
     DuplicateSlug(String),
     /// A roadmap slug collided with a reserved prefix (see
-    /// [`crate::ops::roadmap::is_reserved_roadmap_slug`]).
+    /// [`crate::builtin_kinds::is_reserved_roadmap_slug`]).
     ReservedRoadmapSlug(String),
     /// Adding a dependency would create a cycle.
     CyclicDependency(String),

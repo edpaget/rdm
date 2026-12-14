@@ -10,15 +10,15 @@
 //! A test describes the gate as a [`Gate`]: enforcing over a probe, or
 //! disabled, with an optional override. Each evaluation takes the probe's
 //! answer once, as a writer does before its write, and hands the gate that
-//! [`WorktreeObservation`]. The gated writes are [`decide`] plus core's
-//! `*_with_gate_override` write, the pair every surface runs.
+//! [`WorktreeObservation`]. The gated writes are [`decide`] plus one write
+//! stamping its decision, the pair every surface runs.
 
 use chrono::{NaiveDate, Utc};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
-use rdm_core::ops::{BodyUpdate, GateOverrideUpdate, TagsUpdate, TitleUpdate};
+use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, decide};
@@ -146,22 +146,14 @@ fn check_reviewed_gate(
     rdm_ext_gates::check_reviewed_gate(store, project, item, &gate.on(item))
 }
 
-/// A phase status write under `gate`: the gate's decision, then core's one
-/// write stamping it.
-#[allow(clippy::too_many_arguments)]
+/// A phase status write under `gate`: the gate's decision, then one write
+/// stamping it.
 fn update_phase_gated(
     store: &mut impl Store,
     project: &str,
     roadmap: &str,
     stem: &str,
     status: Option<PhaseStatus>,
-    tags: TagsUpdate,
-    body: BodyUpdate,
-    commit: Option<String>,
-    review_sha: Option<String>,
-    review_branch: Option<String>,
-    started_head: Option<String>,
-    title: TitleUpdate,
     gate: &Gate<'_>,
 ) -> rdm_ext_gates::Result<Document<Phase>> {
     let item = ItemRef::Phase {
@@ -175,21 +167,44 @@ fn update_phase_gated(
         status == Some(PhaseStatus::Reviewed),
         &gate.on(&item),
     )?;
-    Ok(rdm_core::ops::phase::update_phase_with_gate_override(
-        store,
-        project,
-        roadmap,
-        stem,
-        status,
-        tags,
-        body,
-        commit,
-        review_sha,
-        review_branch,
-        started_head,
-        title,
-        update,
+    Ok(write_phase_status(
+        store, project, roadmap, stem, status, update,
     )?)
+}
+
+/// One phase write straight through the phase kind's typed view, the phase
+/// operations living in the roadmaps extension: `status` as a phase status
+/// write applies it (stamping `completed` on a terminal status it was not
+/// already at, clearing `completed`, `commit` and the review stamps
+/// otherwise), and `gate_override` in lockstep with it.
+fn write_phase_status(
+    store: &mut impl Store,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+    status: Option<PhaseStatus>,
+    gate_override: GateOverrideUpdate,
+) -> rdm_core::error::Result<Document<Phase>> {
+    let mut doc = rdm_core::io::load_phase(store, project, roadmap, stem)?;
+    let phase = &mut doc.frontmatter;
+    gate_override.apply(
+        &mut phase.gate_override,
+        status.is_some(),
+        status == Some(PhaseStatus::Reviewed),
+    );
+    if let Some(status) = status
+        && !(status.is_terminal() && phase.status == status)
+    {
+        phase.status = status;
+        phase.completed = status
+            .is_terminal()
+            .then(|| chrono::Local::now().date_naive());
+        phase.commit = None;
+        phase.review_sha = None;
+        phase.review_branch = None;
+    }
+    rdm_core::io::write_phase(store, project, roadmap, stem, &doc)?;
+    Ok(doc)
 }
 
 /// A task status write under `gate`: the gate's decision, then one write
@@ -760,13 +775,6 @@ fn the_gate_reads_through_the_same_store_the_write_goes_through() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap();
@@ -788,13 +796,6 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap_err();
@@ -805,19 +806,13 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
 
     // The UNGATED primitive is deliberately unchecked and still writes. Its
     // callers are bounded by convention and code review, not a runtime check.
-    let doc = rdm_core::ops::phase::update_phase(
+    let doc = write_phase_status(
         &mut store,
         PROJECT,
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        GateOverrideUpdate::ClearOnLeavingReviewed,
     )
     .unwrap();
     assert_eq!(doc.frontmatter.status, PhaseStatus::Reviewed);
@@ -861,13 +856,6 @@ fn the_gate_only_fires_on_a_transition_to_reviewed() {
             ROADMAP,
             STEM,
             Some(status),
-            TagsUpdate::Keep,
-            BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
             &Gate::enforcing(None),
         )
         .unwrap_or_else(|e| panic!("{status} must not be gated, got {e}"));
@@ -876,23 +864,17 @@ fn the_gate_only_fires_on_a_transition_to_reviewed() {
 
 #[test]
 fn rewriting_reviewed_onto_an_already_reviewed_item_re_evaluates_the_gate() {
-    // `reviewed` is non-terminal, so `apply_phase_update`'s terminal-status
+    // `reviewed` is non-terminal, so a phase status write's terminal-status
     // short-circuit does not apply here — but assert it, because that
     // short-circuit is the obvious place for a laundering hole.
     let mut store = seed();
-    rdm_core::ops::phase::update_phase(
+    write_phase_status(
         &mut store,
         PROJECT,
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        GateOverrideUpdate::ClearOnLeavingReviewed,
     )
     .unwrap();
     let err = update_phase_gated(
@@ -901,13 +883,6 @@ fn rewriting_reviewed_onto_an_already_reviewed_item_re_evaluates_the_gate() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap_err();
@@ -977,13 +952,6 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None).with_override("operator: hotfix", "alice"),
     )
     .unwrap();
@@ -998,13 +966,6 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::InProgress),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap();
@@ -1018,13 +979,6 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap_err();
@@ -1040,13 +994,6 @@ fn a_satisfied_gate_clears_a_previously_recorded_override() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None).with_override("operator: hotfix", "alice"),
     )
     .unwrap();
@@ -1066,13 +1013,6 @@ fn a_satisfied_gate_clears_a_previously_recorded_override() {
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap();
@@ -2277,13 +2217,6 @@ fn the_gated_phase_write_refuses_a_broken_chain_and_accepts_a_valid_one() {
             ROADMAP,
             STEM,
             Some(PhaseStatus::Reviewed),
-            TagsUpdate::Keep,
-            BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
             &Gate::enforcing(Some(&probe)),
         )
     };
@@ -2447,19 +2380,12 @@ fn an_override_reaches_the_gate_through_the_call_context() {
         matches!(update, rdm_core::ops::GateOverrideUpdate::Set(_)),
         "{update:?}"
     );
-    let doc = rdm_core::ops::phase::update_phase_with_gate_override(
+    let doc = write_phase_status(
         &mut store,
         PROJECT,
         ROADMAP,
         STEM,
         Some(PhaseStatus::Reviewed),
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         update,
     )
     .unwrap();

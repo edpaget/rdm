@@ -160,8 +160,9 @@ fn count<I: Iterator>(it: I) -> u32 {
 mod tests {
     use super::*;
     use rdm_core::model::{RunDriver, RunTarget, TaskStatus};
-    use rdm_core::ops::{self, CreateRoadmap};
+    use rdm_core::ops;
     use rdm_core::store::{MemoryStore, Store};
+    use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
     /// created today, straight through the task kind's typed view: the task
@@ -196,9 +197,9 @@ mod tests {
         let mut s = MemoryStore::new();
         ops::init::init(&mut s).unwrap();
         ops::project::create_project(&mut s, "p", "P").unwrap();
-        ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut s,
-            CreateRoadmap {
+            SeedRoadmap {
                 project: "p",
                 slug: "r",
                 title: "R",

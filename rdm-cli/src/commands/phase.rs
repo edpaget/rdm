@@ -114,7 +114,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let phases = rdm_core::ops::phase::filter_phases(
-                rdm_core::ops::phase::list_phases(store, &project, &roadmap)
+                rdm_core::io::list_phases(store, &project, &roadmap)
                     .context("failed to list phases")?,
                 &rdm_core::ops::phase::PhaseFilter { active },
             );
@@ -198,7 +198,7 @@ pub fn run(
             numbered,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             let mut doc = match at.as_deref() {
                 Some(sha) => rdm_core::io::load_phase_at(store, &project, &roadmap, &stem, sha)
@@ -217,7 +217,7 @@ pub fn run(
             }
 
             // Compute prev/next phase stems for navigation
-            let phases = rdm_core::ops::phase::list_phases(store, &project, &roadmap)
+            let phases = rdm_core::io::list_phases(store, &project, &roadmap)
                 .context("failed to list phases")?;
             let (prev_stem, next_stem) = rdm_core::ops::phase::neighbours(&phases, &stem);
 
@@ -310,7 +310,7 @@ pub fn run(
                 );
             }
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             if let Some(snapshot) = expected_estimate_snapshot {
                 let difficulty =
@@ -356,6 +356,7 @@ pub fn run(
             let reviewed = status == Some(rdm_core::model::PhaseStatus::Reviewed);
             let recorded_started_head =
                 rdm_core::ops::phase::recorded_started_head(store, &project, &roadmap, &stem);
+            let siblings = rdm_core::ops::phase::sibling_stamps(store, &project, &roadmap, &stem);
             let rdm_extkit::status::PreparedWrite {
                 prepared,
                 gate_enabled,
@@ -370,6 +371,7 @@ pub fn run(
                     needs_review: status == Some(rdm_core::model::PhaseStatus::NeedsReview),
                     source: binding,
                     default_branch: &default_branch,
+                    siblings,
                 },
                 recorded_started_head,
                 start_commit,
@@ -446,7 +448,7 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let stem = rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem)
+            let stem = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
                 .context("failed to resolve phase")?;
             commit_mutation(store, "failed to remove phase", |s| {
                 rdm_core::ops::phase::remove_phase(s, &project, &roadmap, &stem)

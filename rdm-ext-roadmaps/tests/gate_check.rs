@@ -10,6 +10,7 @@ use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
+use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
     OperationSpec, Ports,
@@ -94,9 +95,9 @@ fn host(stub: Option<GateStub>) -> ExtensionHost<'static> {
 fn seed(gated: bool) -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    rdm_core::ops::roadmap::create_roadmap(
+    seed_roadmap(
         &mut store,
-        rdm_core::ops::CreateRoadmap {
+        SeedRoadmap {
             project: PROJECT,
             slug: ROADMAP,
             title: "Gates",
@@ -106,9 +107,9 @@ fn seed(gated: bool) -> MemoryStore {
         },
     )
     .unwrap();
-    rdm_core::ops::phase::create_phase(
+    seed_phase(
         &mut store,
-        rdm_core::ops::CreatePhase {
+        SeedPhase {
             project: PROJECT,
             roadmap: ROADMAP,
             slug: "enforce",
@@ -116,8 +117,8 @@ fn seed(gated: bool) -> MemoryStore {
             number: Some(1),
             body: None,
             tags: None,
-            difficulty: rdm_core::ops::DifficultyUpdate::Keep,
-            model: rdm_core::ops::ModelTierUpdate::Keep,
+            difficulty: None,
+            model: None,
         },
     )
     .unwrap();

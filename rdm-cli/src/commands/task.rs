@@ -235,6 +235,7 @@ pub fn run(
                     needs_review: status == Some(rdm_core::model::TaskStatus::NeedsReview),
                     source: binding,
                     default_branch: &default_branch,
+                    siblings: rdm_core::ops::status_write::Siblings::None,
                 },
                 recorded_started_head,
                 start_commit,

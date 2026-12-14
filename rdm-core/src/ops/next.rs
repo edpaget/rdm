@@ -98,7 +98,7 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
     }
 
     // Lowest-numbered actionable phase.
-    let phases = super::phase::list_phases(store, project, roadmap)?;
+    let phases = crate::io::list_phases(store, project, roadmap)?;
     for (stem, phase_doc) in phases {
         let status = phase_doc.frontmatter.status;
         if matches!(status, PhaseStatus::NotStarted | PhaseStatus::InProgress) {
@@ -121,7 +121,7 @@ pub fn next_actionable(store: &impl Store, project: &str, roadmap: &str) -> Resu
 /// A missing dependency roadmap is treated as unmet rather than an error: the
 /// `RoadmapNotFound` from `list_phases` is caught and folded into `Ok(false)`.
 fn dependency_met(store: &impl Store, project: &str, dep: &str) -> Result<bool> {
-    match super::phase::list_phases(store, project, dep) {
+    match crate::io::list_phases(store, project, dep) {
         Ok(phases) => {
             let statuses: Vec<PhaseStatus> =
                 phases.iter().map(|(_, d)| d.frontmatter.status).collect();

@@ -97,26 +97,39 @@ impl<T> HistoryEntry<T> {
 ///
 /// ```
 /// use rdm_core::builtin_kinds::{PHASE, builtin};
+/// use rdm_core::document::{Document, UnknownKeys};
 /// use rdm_core::kind::DocRef;
-/// use rdm_core::model::{Phase, PhaseStatus};
+/// use rdm_core::model::{Phase, PhaseStatus, Roadmap};
 /// use rdm_core::ops::history::history;
-/// use rdm_core::ops::{self, BodyUpdate, CreatePhase, CreateRoadmap, TagsUpdate, TitleUpdate};
 /// use rdm_core::store::{MemoryStore, Store};
+/// use rdm_core::{io, ops};
 ///
 /// let mut store = MemoryStore::new();
 /// ops::init::init(&mut store).unwrap();
 /// ops::project::create_project(&mut store, "acme", "Acme").unwrap();
-/// ops::roadmap::create_roadmap(&mut store, CreateRoadmap {
-///     project: "acme", slug: "auth", title: "Auth", ..Default::default()
-/// }).unwrap();
-/// ops::phase::create_phase(&mut store, CreatePhase {
-///     project: "acme", roadmap: "auth", slug: "core", title: "Core", ..Default::default()
-/// }).unwrap();
+/// let roadmap = Document {
+///     frontmatter: Roadmap {
+///         project: "acme".into(), roadmap: "auth".into(), title: "Auth".into(),
+///         phases: vec!["phase-1-core".into()], dependencies: None, priority: None, tags: None,
+///     },
+///     body: String::new(),
+///     unknown: UnknownKeys::default(),
+/// };
+/// io::write_roadmap(&mut store, "acme", "auth", &roadmap).unwrap();
+/// let mut phase = Document {
+///     frontmatter: Phase {
+///         phase: 1, title: "Core".into(), status: PhaseStatus::NotStarted, tags: None,
+///         completed: None, commit: None, review_sha: None, review_branch: None,
+///         started_head: None, difficulty: None, model: None, blocked_reason: None,
+///         gate_override: None,
+///     },
+///     body: String::new(),
+///     unknown: UnknownKeys::default(),
+/// };
+/// io::write_phase(&mut store, "acme", "auth", "phase-1-core", &phase).unwrap();
 /// store.commit().unwrap();
-/// ops::phase::update_phase(
-///     &mut store, "acme", "auth", "phase-1-core", Some(PhaseStatus::Done),
-///     TagsUpdate::Keep, BodyUpdate::Keep, None, None, None, None, TitleUpdate::Keep,
-/// ).unwrap();
+/// phase.frontmatter.status = PhaseStatus::Done;
+/// io::write_phase(&mut store, "acme", "auth", "phase-1-core", &phase).unwrap();
 /// store.commit().unwrap();
 ///
 /// let doc = DocRef::new(PHASE, "auth/phase-1-core");
@@ -155,22 +168,21 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task};
-    use crate::builtin_kinds::{PHASE, TASK, builtin};
-    use crate::model::{Difficulty, Phase, PhaseStatus, Priority, Task, TaskStatus};
-    use crate::ops::{
-        BodyUpdate, CreatePhase, CreateRoadmap, DifficultyUpdate, ModelTierUpdate, TagsUpdate,
-        TitleUpdate,
+    use crate::builtin_kinds::roadmap_seed_support::{
+        SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
     };
+    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task};
+    use crate::builtin_kinds::{ARCHIVE, PHASE, ROADMAP, TASK, builtin};
+    use crate::model::{Difficulty, Phase, PhaseStatus, Priority, Task, TaskStatus};
     use crate::store::{MemoryStore, Store, VersionedStore};
 
     fn setup() -> MemoryStore {
         let mut store = MemoryStore::new();
         crate::ops::init::init(&mut store).unwrap();
         crate::ops::project::create_project(&mut store, "acme", "Acme").unwrap();
-        crate::ops::roadmap::create_roadmap(
+        seed_roadmap(
             &mut store,
-            CreateRoadmap {
+            SeedRoadmap {
                 project: "acme",
                 slug: "auth",
                 title: "Auth",
@@ -178,9 +190,9 @@ mod tests {
             },
         )
         .unwrap();
-        crate::ops::phase::create_phase(
+        seed_phase(
             &mut store,
-            CreatePhase {
+            SeedPhase {
                 project: "acme",
                 roadmap: "auth",
                 slug: "core",
@@ -203,21 +215,13 @@ mod tests {
         history::<Task>(builtin(), store, "acme", &DocRef::new(TASK, slug)).unwrap()
     }
 
-    fn set(store: &mut MemoryStore, status: PhaseStatus, body: BodyUpdate) {
-        crate::ops::phase::update_phase(
-            store,
-            "acme",
-            "auth",
-            "phase-1-core",
-            Some(status),
-            TagsUpdate::Keep,
-            body,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
-        )
+    fn set(store: &mut MemoryStore, status: PhaseStatus, body: Option<&str>) {
+        edit_phase(store, "acme", "auth", "phase-1-core", |doc| {
+            doc.frontmatter.status = status;
+            if let Some(body) = body {
+                doc.body = body.to_string();
+            }
+        })
         .unwrap();
         store.commit().unwrap();
     }
@@ -225,24 +229,19 @@ mod tests {
     #[test]
     fn phase_history_records_every_status_body_and_difficulty_in_order() {
         let mut store = setup();
-        crate::ops::phase::set_phase_estimate(
-            &mut store,
-            "acme",
-            "auth",
-            "phase-1-core",
-            DifficultyUpdate::Set(Difficulty::Easy),
-            ModelTierUpdate::Keep,
-        )
+        edit_phase(&mut store, "acme", "auth", "phase-1-core", |doc| {
+            doc.frontmatter.difficulty = Some(Difficulty::Easy);
+        })
         .unwrap();
         store.commit().unwrap();
-        set(&mut store, PhaseStatus::InProgress, BodyUpdate::Keep);
+        set(&mut store, PhaseStatus::InProgress, None);
         set(
             &mut store,
             PhaseStatus::NeedsReview,
-            BodyUpdate::Set("edited mid-flight".to_string()),
+            Some("edited mid-flight"),
         );
-        set(&mut store, PhaseStatus::InProgress, BodyUpdate::Keep);
-        set(&mut store, PhaseStatus::Done, BodyUpdate::Keep);
+        set(&mut store, PhaseStatus::InProgress, None);
+        set(&mut store, PhaseStatus::Done, None);
 
         let history = phase_history(&store, "phase-1-core");
         let docs: Vec<_> = history.iter().map(|e| e.document().unwrap()).collect();
@@ -304,8 +303,14 @@ mod tests {
     #[test]
     fn archived_phase_history_joins_live_and_archive_paths() {
         let mut store = setup();
-        set(&mut store, PhaseStatus::Done, BodyUpdate::Keep);
-        crate::ops::roadmap::archive_roadmap(&mut store, "acme", "auth", false).unwrap();
+        set(&mut store, PhaseStatus::Done, None);
+        for doc in [
+            DocRef::new(PHASE, "auth/phase-1-core"),
+            DocRef::new(ROADMAP, "auth"),
+        ] {
+            crate::kernel::relocate::relocate(builtin(), &mut store, "acme", &doc, ARCHIVE)
+                .unwrap();
+        }
         store.commit().unwrap();
 
         let history = phase_history(&store, "phase-1-core");

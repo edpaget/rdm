@@ -500,6 +500,7 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
             no_code,
         },
         default_branch: &default_branch,
+        siblings: rdm_core::ops::status_write::Siblings::None,
     };
     rdm_core::ops::status_write::check_source_binding(&request)
         .map_err(|err| status::write_refusal(KIT, err))?;
