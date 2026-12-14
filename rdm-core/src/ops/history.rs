@@ -1,11 +1,12 @@
-//! Revision history of a phase or task document.
+//! Revision history of a document, parsed through its kind's typed view.
 //!
-//! [`phase_history`] and [`task_history`] list every committed revision that
-//! changed an item's file, oldest first, and parse each one with the same
-//! parser [`crate::io::load_phase_at`] / [`crate::io::load_task_at`] use. This
-//! is how a caller recovers the item's status, difficulty and body as they
-//! were at every step: the needs-review → in-progress bounces, the `blocked`
-//! parks, the body as written when work began.
+//! [`history`] lists every committed revision that changed a document's
+//! file, oldest first, across every layout of its kind (see
+//! [`rdm_kernel::history`], which reads them), and parses each one with the
+//! same parser a load at that revision uses ([`crate::io::parse_stored_at`]).
+//! This is how a caller recovers a phase's or a task's status, difficulty
+//! and body as they were at every step: the needs-review → in-progress
+//! bounces, the `blocked` parks, the body as written when work began.
 //!
 //! A revision whose stored text no longer parses (an old frontmatter format)
 //! is reported as [`HistoryEntry::Unparseable`] with the matchable core
@@ -13,14 +14,15 @@
 //! deleted the file is [`HistoryEntry::Removed`].
 //!
 //! Renames are not followed (see [`VersionedStore::revisions_of`]): a phase
-//! that was renumbered has no history from before the rename. An archived
-//! roadmap's phases are the one move this module knows about: their history
-//! joins the revisions at the live path with those at the archive path.
+//! that was renumbered has no history from before the rename. A move between
+//! the layouts of a kind (an archived roadmap's phases) is followed: the
+//! history joins the revisions in every layout.
 
 use crate::document::Document;
 use crate::error::{Error, Result};
-use crate::model::{Phase, Task};
-use crate::store::{RelPath, Revision, VersionedStore};
+use crate::kernel::history::{RevisionText, revisions};
+use crate::kind::{DocRef, KindRegistry};
+use crate::store::{Revision, VersionedStore};
 
 /// One revision of a document's history.
 #[derive(Debug)]
@@ -69,50 +71,34 @@ impl<T> HistoryEntry<T> {
     }
 }
 
-/// Reads and parses every revision of `path`, oldest first.
-fn history_at<T>(store: &impl VersionedStore, path: &RelPath) -> Result<Vec<HistoryEntry<T>>>
-where
-    T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
-{
-    let mut entries = Vec::new();
-    for revision in store.revisions_of(path)? {
-        let entry = match store.fetch_body_at(path, &revision.sha) {
-            Ok(text) => match crate::io::parse_stored_at::<T>(path, &revision.sha, &text) {
-                Ok(document) => HistoryEntry::Parsed { revision, document },
-                Err(error) => HistoryEntry::Unparseable { revision, error },
-            },
-            Err(rdm_kernel::Error::BodyAtRevisionMissing { .. }) => {
-                HistoryEntry::Removed { revision }
-            }
-            Err(other) => return Err(other.into()),
-        };
-        entries.push(entry);
-    }
-    Ok(entries)
-}
-
-/// Lists every committed revision of a phase, oldest first, each parsed.
+/// Lists every committed revision of `doc` in project `project`, oldest
+/// first, each parsed as a `T` — the kind's typed view.
 ///
-/// The history covers the phase's live path and, for an archived roadmap,
-/// its archive path, merged by commit time. A revision that moved the file
-/// into the archive appears once, as the parsed archive copy, not also as a
-/// removal of the live copy. Renumbered or renamed phases have no history
-/// from before the rename.
+/// The history covers every layout of the document's kind in `kinds`: a
+/// phase's live path and, for an archived roadmap, its archive path, merged
+/// by commit time. A revision that moved the file into another layout
+/// appears once, as the parsed copy there, not also as a removal from the
+/// primary layout. Renumbered or renamed documents have no history from
+/// before the rename.
 ///
-/// An empty list means no revision ever touched the phase (for example it
-/// exists only as a staged change).
+/// An empty list means no revision ever touched the document (for example
+/// it exists only as a staged change).
 ///
 /// # Errors
 ///
-/// Returns [`Error::HistoryUnavailable`] when the backend has no history, or
-/// any other store error while reading it. A revision that fails to parse is
-/// not an error: it is a [`HistoryEntry::Unparseable`] entry.
+/// Returns [`Error::HistoryUnavailable`] when the backend has no history,
+/// [`Error::InvalidPath`] when `doc` names a kind `kinds` does not register
+/// or an ID that makes no path, or any other store error while reading it.
+/// A revision that fails to parse is not an error: it is a
+/// [`HistoryEntry::Unparseable`] entry.
 ///
 /// # Examples
 ///
 /// ```
-/// use rdm_core::model::PhaseStatus;
-/// use rdm_core::ops::history::phase_history;
+/// use rdm_core::builtin_kinds::{PHASE, builtin};
+/// use rdm_core::kind::DocRef;
+/// use rdm_core::model::{Phase, PhaseStatus};
+/// use rdm_core::ops::history::history;
 /// use rdm_core::ops::{self, BodyUpdate, CreatePhase, CreateRoadmap, TagsUpdate, TitleUpdate};
 /// use rdm_core::store::{MemoryStore, Store};
 ///
@@ -132,62 +118,44 @@ where
 /// ).unwrap();
 /// store.commit().unwrap();
 ///
-/// let history = phase_history(&store, "acme", "auth", "phase-1-core").unwrap();
+/// let doc = DocRef::new(PHASE, "auth/phase-1-core");
+/// let history = history::<Phase>(builtin(), &store, "acme", &doc).unwrap();
 /// let statuses: Vec<_> = history
 ///     .iter()
 ///     .map(|e| e.document().unwrap().frontmatter.status)
 ///     .collect();
 /// assert_eq!(statuses, [PhaseStatus::NotStarted, PhaseStatus::Done]);
 /// ```
-pub fn phase_history(
+pub fn history<T>(
+    kinds: &KindRegistry,
     store: &impl VersionedStore,
     project: &str,
-    roadmap: &str,
-    phase_stem: &str,
-) -> Result<Vec<HistoryEntry<Phase>>> {
-    let live = history_at::<Phase>(
-        store,
-        &crate::paths::phase_path(project, roadmap, phase_stem),
-    )?;
-    let archived = history_at::<Phase>(
-        store,
-        &crate::paths::archived_phase_path(project, roadmap, phase_stem),
-    )?;
-    if archived.is_empty() {
-        return Ok(live);
-    }
-    let archived_shas: std::collections::BTreeSet<String> =
-        archived.iter().map(|e| e.revision().sha.clone()).collect();
-    let mut merged: Vec<HistoryEntry<Phase>> = live
+    doc: &DocRef,
+) -> Result<Vec<HistoryEntry<T>>>
+where
+    T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
+{
+    Ok(revisions(kinds, store, project, doc)?
         .into_iter()
-        .filter(|e| {
-            !(matches!(e, HistoryEntry::Removed { .. })
-                && archived_shas.contains(&e.revision().sha))
+        .map(|entry| match entry {
+            RevisionText::Text {
+                revision,
+                path,
+                text,
+            } => match crate::io::parse_stored_at::<T>(&path, &revision.sha, &text) {
+                Ok(document) => HistoryEntry::Parsed { revision, document },
+                Err(error) => HistoryEntry::Unparseable { revision, error },
+            },
+            RevisionText::Removed { revision } => HistoryEntry::Removed { revision },
         })
-        .collect();
-    merged.extend(archived);
-    // Stable: equal times keep live-before-archive order.
-    merged.sort_by_key(|e| e.revision().committed_at);
-    Ok(merged)
-}
-
-/// Lists every committed revision of a task, oldest first, each parsed.
-///
-/// # Errors
-///
-/// As for [`phase_history`].
-pub fn task_history(
-    store: &impl VersionedStore,
-    project: &str,
-    task_slug: &str,
-) -> Result<Vec<HistoryEntry<Task>>> {
-    history_at::<Task>(store, &crate::paths::task_path(project, task_slug))
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Difficulty, PhaseStatus, Priority, TaskStatus};
+    use crate::builtin_kinds::{PHASE, TASK, builtin};
+    use crate::model::{Difficulty, Phase, PhaseStatus, Priority, Task, TaskStatus};
     use crate::ops::{
         BodyUpdate, CreatePhase, CreateRoadmap, CreateTask, DifficultyUpdate, ModelTierUpdate,
         TagsUpdate, TitleUpdate,
@@ -222,6 +190,15 @@ mod tests {
         .unwrap();
         store.commit().unwrap();
         store
+    }
+
+    fn phase_history(store: &MemoryStore, stem: &str) -> Vec<HistoryEntry<Phase>> {
+        let doc = DocRef::new(PHASE, format!("auth/{stem}"));
+        history::<Phase>(builtin(), store, "acme", &doc).unwrap()
+    }
+
+    fn task_history(store: &MemoryStore, slug: &str) -> Vec<HistoryEntry<Task>> {
+        history::<Task>(builtin(), store, "acme", &DocRef::new(TASK, slug)).unwrap()
     }
 
     fn set(store: &mut MemoryStore, status: PhaseStatus, body: BodyUpdate) {
@@ -265,7 +242,7 @@ mod tests {
         set(&mut store, PhaseStatus::InProgress, BodyUpdate::Keep);
         set(&mut store, PhaseStatus::Done, BodyUpdate::Keep);
 
-        let history = phase_history(&store, "acme", "auth", "phase-1-core").unwrap();
+        let history = phase_history(&store, "phase-1-core");
         let docs: Vec<_> = history.iter().map(|e| e.document().unwrap()).collect();
         let statuses: Vec<_> = docs.iter().map(|d| d.frontmatter.status).collect();
         assert_eq!(
@@ -309,7 +286,7 @@ mod tests {
             .unwrap();
         store.commit().unwrap();
 
-        let history = phase_history(&store, "acme", "auth", "phase-1-core").unwrap();
+        let history = phase_history(&store, "phase-1-core");
         assert_eq!(history.len(), 3);
         assert!(matches!(history[0], HistoryEntry::Parsed { .. }));
         match &history[1] {
@@ -329,7 +306,7 @@ mod tests {
         crate::ops::roadmap::archive_roadmap(&mut store, "acme", "auth", false).unwrap();
         store.commit().unwrap();
 
-        let history = phase_history(&store, "acme", "auth", "phase-1-core").unwrap();
+        let history = phase_history(&store, "phase-1-core");
         let statuses: Vec<_> = history
             .iter()
             .map(|e| e.document().expect("no removal entry").frontmatter.status)
@@ -365,7 +342,7 @@ mod tests {
             .unwrap();
         store.commit().unwrap();
 
-        let history = task_history(&store, "acme", "fix").unwrap();
+        let history = task_history(&store, "fix");
         assert_eq!(history.len(), 2);
         assert_eq!(
             history[0].document().unwrap().frontmatter.status,
@@ -377,6 +354,6 @@ mod tests {
     #[test]
     fn an_untouched_item_has_no_history() {
         let store = setup();
-        assert!(task_history(&store, "acme", "nope").unwrap().is_empty());
+        assert!(task_history(&store, "nope").is_empty());
     }
 }

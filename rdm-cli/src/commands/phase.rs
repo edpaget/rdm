@@ -144,16 +144,24 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            // `phase_history` joins an archived roadmap's phases, so a phase
+            // The history joins an archived roadmap's phases, so a phase
             // number resolves against the archive when the roadmap is no
             // longer live.
             let stem = rdm_core::ops::phase::resolve_phase_stem_or_archived(
                 store, &project, &roadmap, &stem,
             )
             .context("failed to resolve phase")?;
-            let history =
-                rdm_core::ops::history::phase_history(store, &project, &roadmap, &stem)
-                    .with_context(|| format!("failed to read the history of phase '{stem}'"))?;
+            let history = rdm_core::ops::history::history::<rdm_core::model::Phase>(
+                rdm_core::builtin_kinds::builtin(),
+                store,
+                &project,
+                &rdm_core::item_ref::ItemRef::Phase {
+                    roadmap: roadmap.clone(),
+                    stem: stem.clone(),
+                }
+                .doc_ref(),
+            )
+            .with_context(|| format!("failed to read the history of phase '{stem}'"))?;
             match format {
                 OutputFormat::Json => {
                     let entries: Vec<_> = history

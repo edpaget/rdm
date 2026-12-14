@@ -569,8 +569,14 @@ impl Extension for TasksExtension {
             }
             "task.history" => {
                 let HistoryInput { project, slug } = KIT.input(raw)?;
-                let history = rdm_core::ops::history::task_history(&store, &project, &slug)
-                    .map_err(|e| KIT.core(e))?;
+                let doc = ItemRef::Task { slug: slug.clone() }.doc_ref();
+                let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
+                    store.host_ref().kinds(),
+                    &store,
+                    &project,
+                    &doc,
+                )
+                .map_err(|e| KIT.core(e))?;
                 if history.is_empty() {
                     // No committed revision: the task is staged-only (an
                     // honest empty history) or does not exist at all.

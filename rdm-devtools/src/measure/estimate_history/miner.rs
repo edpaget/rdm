@@ -15,9 +15,10 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
+use rdm_core::builtin_kinds::builtin;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, Plan, Review, Run, TaskStatus};
+use rdm_core::model::{Phase, PhaseStatus, Plan, Review, Run, Task, TaskStatus};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
 use rdm_transcript::transcript::TranscriptSource;
@@ -356,13 +357,15 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
                 }
                 _ => continue,
             }
-            let history = ops::history::phase_history(store, project, slug, stem)
-                .map_err(e(&format!("reading the history of {id}")))?;
+            let item = ItemRef::Phase {
+                roadmap: slug.clone(),
+                stem: stem.clone(),
+            };
+            let history =
+                ops::history::history::<Phase>(builtin(), store, project, &item.doc_ref())
+                    .map_err(e(&format!("reading the history of {id}")))?;
             candidates.push(Candidate {
-                item: ItemRef::Phase {
-                    roadmap: slug.clone(),
-                    stem: stem.clone(),
-                },
+                item,
                 id,
                 kind: "phase",
                 title: doc.frontmatter.title.clone(),
@@ -388,10 +391,11 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
             }
             _ => continue,
         }
-        let history = ops::history::task_history(store, project, &slug)
+        let item = ItemRef::Task { slug: slug.clone() };
+        let history = ops::history::history::<Task>(builtin(), store, project, &item.doc_ref())
             .map_err(e(&format!("reading the history of {id}")))?;
         candidates.push(Candidate {
-            item: ItemRef::Task { slug: slug.clone() },
+            item,
             id,
             kind: "task",
             title: doc.frontmatter.title.clone(),

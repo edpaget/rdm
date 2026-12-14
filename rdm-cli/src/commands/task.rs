@@ -60,8 +60,13 @@ pub fn run(
         }
         TaskCommand::History { slug, project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let history = rdm_core::ops::history::task_history(store, &project, &slug)
-                .with_context(|| format!("failed to read the history of task '{slug}'"))?;
+            let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
+                rdm_core::builtin_kinds::builtin(),
+                store,
+                &project,
+                &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() }.doc_ref(),
+            )
+            .with_context(|| format!("failed to read the history of task '{slug}'"))?;
             if history.is_empty() {
                 // No committed revision: either the task is staged-only (an
                 // honest empty history) or the slug names no task at all.

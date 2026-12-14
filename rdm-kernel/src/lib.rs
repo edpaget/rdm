@@ -23,6 +23,9 @@ pub mod error;
 /// The YAML frontmatter reader and writer every document read and write
 /// goes through.
 pub mod frontmatter;
+/// The committed history of one document, read across every layout of its
+/// kind.
+pub mod history;
 /// The kind registry: where each kind of document lives, how it is
 /// identified, its aliases, presentation roles and reference fields.
 pub mod kind;

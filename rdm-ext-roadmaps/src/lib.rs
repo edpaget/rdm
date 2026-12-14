@@ -1003,9 +1003,14 @@ impl Extension for RoadmapsExtension {
                     &store, &project, &roadmap, &stem,
                 )
                 .map_err(core)?;
-                let history =
-                    rdm_core::ops::history::phase_history(&store, &project, &roadmap, &stem)
-                        .map_err(core)?;
+                let doc = rdm_core::item_ref::ItemRef::Phase { roadmap, stem }.doc_ref();
+                let history = rdm_core::ops::history::history::<rdm_core::model::Phase>(
+                    store.host_ref().kinds(),
+                    &store,
+                    &project,
+                    &doc,
+                )
+                .map_err(core)?;
                 KIT.output(
                     history
                         .iter()
