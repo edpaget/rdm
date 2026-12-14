@@ -35,7 +35,7 @@ are left as written, as evidence.
 - Porting the `Done:` commit-directive machinery. It is retired, and the
   `retire-done-lines` roadmap deletes the leftover code
   (`rdm-core/src/hook.rs`, `rdm hook post-merge|post-commit|done-line`, the
-  Emacs offer). `ops::roadmap::is_reserved_roadmap_slug`, which only exists to keep
+  Emacs offer). `builtin_kinds::is_reserved_roadmap_slug`, which only exists to keep
   `task/<slug>` unambiguous inside a `Done:` line, goes with it.
 
 ## Naming
@@ -395,7 +395,7 @@ Points that need care:
 
 | Feature | Kinds | Field contributions | Operations | Events | Where it strains |
 |---|---|---|---|---|---|
-| **Roadmaps + phases** | `roadmap`, `phase` | — | `roadmap.*`, `phase.*`, `promote`, `archive` | `validate` (status transitions) | Archive and promote **move** documents between layouts; the kernel needs a relocate primitive. Phase renumbering changes IDs and so breaks inbound links. |
+| **Roadmaps + phases** | `roadmap`, `phase` | — | `roadmap.*`, `phase.*`, `promote`, `archive` | `validate` (status transitions) | Archive and promote **move** documents between layouts, through the kernel's relocate primitive (`rdm_kernel::relocate`), which stages a move as one changeset. Phase renumbering changes IDs and so breaks inbound links. |
 | **Tasks** | `task` | — | `task.*` | `validate` | Clean. The spike built a minimal version. |
 | **Tags** | — | — | — | — | Kernel facility (decision 5). Every list operation can expose `--tag` without a dependency. |
 | **Plans** | `plan` | — | `plan.*` | `validate` | `implements` is already an `rdm:` URI. Clean. |
@@ -858,7 +858,7 @@ independently revertible. The operator has committed to the whole sequence
    not depend on an extension); and `io::change_reviews_for_plan`, the
    back-reference over the review kind's `implements` that `plan show` and
    the gate read. The numeric-phase folding they share is the phase rule
-   `ops::phase::canonical_item_ref`; the `plans` rows of phase and task
+   `item_ref::canonical_item_ref`; the `plans` rows of phase and task
    output stay with those kinds. As with `run` and `review`, these move
    when extensions can contribute kinds. Two plan writes left with their
    only callers: review-start `--implements` parsing and single-approved-
@@ -944,8 +944,47 @@ independently revertible. The operator has committed to the whole sequence
    (`extensions-reach-plans-and-reviews-through-host-ops`): the gate's
    plan and review reads, `--implements` inference through `plan.list`,
    the verdict-derived plan status, and running `rdm review` and `rdm
-   phase update` wholly through a host; `task.promote` still writes the
-   roadmap and phase through core's writers until roadmaps move.
+   phase update` wholly through a host. `task.promote` has since moved
+   with roadmaps (below), as `roadmap.promote`.
+   *Roadmaps and phases have moved* (phase 2 of
+   `extract-roadmaps-and-tasks`): roadmap and phase logic lives in
+   `rdm-ext-roadmaps`, compiled in by the default `ext-roadmaps` feature —
+   creation, update with its transition stamping, estimates and blocked
+   reasons, dependencies, delete, split, archive and unarchive, the list
+   filters and sort (`RoadmapSort`, `PhaseFilter`, `is_active`), `next`,
+   the tree, promote, their refusals (its own error enum, each with the
+   `roadmaps.<variant>` code and the class it had in core), and the
+   roadmap and phase JSON and human output. `rdm roadmap …`, `rdm phase
+   …`, `rdm list`, `rdm next`, `rdm tree` and `rdm promote` call that
+   crate and exist only with the feature; the `roadmap.*`, `phase.*` and
+   `tree.show` operations call the same functions. What stays in
+   `rdm-core` until phase 5 of the same roadmap is the two kinds'
+   declaration and typed view (`builtin_kinds::{ROADMAP, PHASE, ACTIVE,
+   ARCHIVE}` with the reserved roadmap slugs and the phase `stem` alias,
+   `model::{Roadmap, Phase, PhaseStatus}` with `PhaseStatus::{is_terminal,
+   note}`, the `io` readers and writers including `list_roadmaps`,
+   `list_phases`, `resolve_phase_stem` and their archived forms,
+   `Error::{RoadmapNotFound, PhaseNotFound}`), the shared `ops::update`
+   vocabulary, the kind-generic status write `ops::status_write`, and
+   `PlanRefJson`. Archive and unarchive move documents with the kernel's
+   relocate primitive (`rdm_kernel::relocate`), which the host's
+   `relocate` shares: it plans every path of a move between layouts and
+   stages them as one changeset, refusing before staging anything. A
+   numeric phase on an archived roadmap resolves through the kind
+   registry's `stem` alias in the archive layout; the CLI has no
+   resolution rule of its own. Promote is the roadmaps extension's
+   `roadmap.promote`: it reads the task through `task.get` and writes a
+   consolidated task through the new `task.fold-into`. Every other
+   extension reaches roadmaps and phases only through host operations,
+   via `rdm_extkit::items::PlanItems`: review start and comment targets, a
+   plan implementing a phase and a run on a roadmap or phase read
+   `roadmap.get` and `phase.get`; the needs-review and blocked queues,
+   search and the backlog report read the new `roadmap.records` (every
+   roadmap with its computed status and its phases); and `rdm review
+   restamp` writes the new `phase.stamp-review`. In a host without the
+   roadmaps extension, search and the backlog report list no roadmaps or
+   phases, and every other roadmap or phase read fails with
+   `host.unknown-operation`.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

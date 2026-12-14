@@ -5,7 +5,9 @@
 //! frontmatter entries plus a markdown body) and the frontmatter reader and
 //! writer, the kind registry that says where each kind of document lives
 //! and how it is identified, `rdm:` link parsing over a registry, the edge
-//! table, tags, the read-only source-repository port, the storage traits
+//! table, tags, the read-only source-repository port, the relocate
+//! primitive that moves a document between layouts as one changeset
+//! ([`relocate`]), the storage traits
 //! and their in-memory backends, the per-session changeset journal and
 //! lease machinery, and the advisory file lock. It names no domain kind and
 //! depends on no other rdm crate; the kinds rdm ships, and every rule about

@@ -529,14 +529,14 @@ commands; its operations read git only through the host's workspace ports:
 
 | Crate | Feature | Operations |
 |---|---|---|
-| `rdm-ext-tasks` | `ext-tasks` | `task.*` (including `task.get`, `task.records`, `task.stamp-review`), `task.promote` |
+| `rdm-ext-tasks` | `ext-tasks` | `task.*` (including `task.get`, `task.records`, `task.stamp-review`, `task.fold-into`) |
 | `rdm-ext-projects` | `ext-projects` | `project.*`, `config.*`, `verify.resolve`, `describe.show` |
 | `rdm-ext-models` | `ext-models` | `model.resolve`, `model.show`, `model.agents`, `model.step` |
 | `rdm-ext-search` | `ext-search` | `search.query`, `backlog.report`, `tag.list` |
 | `rdm-ext-plans` | `ext-plans` | `plan.*` |
 | `rdm-ext-runs` | `ext-runs` | `run.*`, `cost.session`, `cost.report` |
 | `rdm-ext-links` | `ext-links` | `link.*`, `migrate.links` |
-| `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*`, `phase.*`, `tree.show` |
+| `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*` (including `roadmap.get`, `roadmap.records`, `roadmap.promote`), `phase.*` (including `phase.get`, `phase.stamp-review`), `tree.show` |
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | (none) |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
@@ -615,6 +615,22 @@ own. With no extension offering the task operations, search, the backlog
 report and the tree list no tasks, and every other task read fails with
 `host.unknown-operation`.
 
+Roadmaps and phases followed (`extract-roadmaps-and-tasks` phase 2): `rdm
+roadmap`, `rdm phase`, `rdm list`, `rdm next`, `rdm tree` and `rdm
+promote` call only `rdm_ext_roadmaps` and exist only with the
+`ext-roadmaps` feature, and rdm-server's roadmap and phase handlers call
+the crate directly. `rdm promote` is the roadmaps extension's
+`roadmap.promote`, which reads the task through `task.get` and writes it
+through `task.fold-into`. Every other extension reads roadmaps and phases
+only through the host, by the same `PlanItems` helper: `roadmap.get` and
+`phase.get` for one item (review targets, a plan's `implements`, a run's
+target), `roadmap.records` for every roadmap with its phases (the
+needs-review and blocked queues, search, the backlog report), and
+`phase.stamp-review` for `rdm review restamp`'s write. With no extension
+offering the roadmap operations, search and the backlog report list no
+roadmaps or phases, and every other roadmap or phase read fails with
+`host.unknown-operation`.
+
 ## First-party operations
 
 Every first-party command family is registered as operations. The
@@ -644,7 +660,7 @@ rows, run on two copies of one seeded repo).
 - **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
   `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
   `search.query`, `rdm describe` → `describe.show`, `rdm backlinks` →
-  `link.backlinks`, `rdm promote` → `task.promote`, `rdm cost` →
+  `link.backlinks`, `rdm promote` → `roadmap.promote`, `rdm cost` →
   `cost.session`.
 
 ### In scope (71)
@@ -676,7 +692,7 @@ rows, run on two copies of one seeded repo).
 | task list | JSON read | `task.list` (phase 1) | tasks |
 | task update | mutating, workspace | `task.update` | tasks |
 | task merge | mutating | `task.merge` | tasks |
-| promote | mutating, body from input (`--into`) | `task.promote` | tasks |
+| promote | mutating, body from input (`--into`) | `roadmap.promote` | roadmaps |
 | plan create | mutating (+json), body from input | `plan.create` | plans |
 | plan show | JSON read | `plan.show` | plans |
 | plan list | JSON read | `plan.list` | plans |
@@ -758,7 +774,18 @@ what the needs-review queue, search and the backlog report read) and
 sets the task `needs-review` stamped with that SHA and branch and
 returns it as `task.get` does — what `rdm review restamp` writes). The
 tree reads its task leaves through `task.list` (`status: all`, or
-`active`).
+`active`). Their `roadmaps` counterparts: `roadmap.records` (read-only;
+input `{project, lenient?}`; every roadmap of the project in list order,
+each with its computed `status` and its phases as recorded, bodies and
+review stamps included — what the needs-review and blocked queues,
+search and the backlog report read; `lenient` skips a roadmap or phase
+file that does not parse instead of failing) and `phase.stamp-review`
+(mutating; input `{project, roadmap, stem, sha, branch?}`; sets the
+phase `needs-review` stamped with that SHA and branch — what `rdm review
+restamp` writes). And `task.fold-into` (mutating; input `{project, slug,
+roadmap, stem}`): marks the task done, its body ending with a pointer to
+the phase it was consolidated into, and returns it as `task.get` does —
+what `roadmap.promote` writes to the task once it has created the phase.
 
 ### Excluded (33)
 

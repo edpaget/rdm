@@ -33,7 +33,10 @@
 //!   the task once the roadmaps extension has created the phase.
 //!
 //! No tasks operation calls a `task.*` operation through the host: the
-//! extension reads its own kind directly.
+//! extension reads its own kind directly. Nor does it read a roadmap or a
+//! phase: promoting a task to a roadmap, and the phase it is consolidated
+//! into, are the roadmaps extension's (`roadmap.promote`), which writes
+//! the task through `task.fold-into`.
 //!
 //! What stays in `rdm-core` until extensions can contribute kinds (this
 //! roadmap's phase 5) is the `task` kind's declaration and its typed view:

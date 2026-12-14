@@ -556,8 +556,8 @@ and a one-shot `clippy -D warnings` / `nextest` cliff across five crates.
 **Rejected.** Instead the three public signatures stay byte-identical and gain
 siblings that stamp the gate's decision:
 
-- `ops::phase::update_phase_with_gate_override`
-- `ops::phase::update_phase_with_estimate_and_gate_override`
+- `ops::phase::update_phase_with_gate_override` (now `rdm_ext_roadmaps::ops::phase`)
+- `ops::phase::update_phase_with_estimate_and_gate_override` (now `rdm_ext_roadmaps::ops::phase`)
 - `ops::task::update_task_with_gate_override` (now `rdm_ext_tasks::ops`)
 
 Each takes the same argument list plus a trailing

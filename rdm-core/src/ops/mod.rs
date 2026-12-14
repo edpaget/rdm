@@ -47,7 +47,7 @@ use crate::store::Store;
 /// stage their writes but never commit — so `mutate` owns the single flush.
 ///
 /// `f` receives the store and performs the entity write (e.g.
-/// [`roadmap::create_roadmap`]). The single trailing [`Store::commit`] flushes
+/// [`project::create_project`]). The single trailing [`Store::commit`] flushes
 /// the staged writes to disk without creating a git commit; landing a real
 /// commit is the separate, explicit responsibility of the store's commit-now
 /// pathway.

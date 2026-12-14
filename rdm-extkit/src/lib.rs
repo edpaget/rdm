@@ -13,7 +13,8 @@
 //!
 //! It also holds how an extension reaches plan items it does not own —
 //! only through the host's item operations ([`items`]): every task read of
-//! every extension but the tasks extension goes through
+//! every extension but the tasks extension, and every roadmap and phase
+//! read of every extension but the roadmaps extension, goes through
 //! [`items::PlanItems`], and a direct caller (an `rdm` command, an
 //! rdm-server handler) joins its store to a host with [`items::Hosted`].
 //! Behind the `test-support` feature, a stand-in item extension proves it

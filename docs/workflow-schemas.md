@@ -1580,7 +1580,7 @@ therefore a THIRD variable, `persistReviewTarget`, and `lib/plan-review.mjs`
 derives its own per unit through `persistTargetFor` (`phase/<roadmap>/<ident>` |
 `task/<slug>` | `roadmap/<slug>`). A numeric phase identifier is legal —
 `parse_review_target_ref` resolves `phase/<roadmap>/1` through
-`resolve_phase_stem` — so it is never pre-resolved in the workflow.
+`rdm_core::io::resolve_phase_stem` — so it is never pre-resolved in the workflow.
 
 The writer itself (`persistReviewCommands` in `lib/review.mjs`) treats `target`
 as an OPAQUE, already-well-formed ref: no
