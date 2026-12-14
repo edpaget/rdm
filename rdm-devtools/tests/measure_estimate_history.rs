@@ -11,9 +11,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
 };
-use rdm_core::ops::{
-    self, BodyUpdate, CreatePhase, CreateRoadmap, CreateTask, TagsUpdate, TitleUpdate,
-};
+use rdm_core::ops::{self, BodyUpdate, CreatePhase, CreateRoadmap, TagsUpdate, TitleUpdate};
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
     CorpusItem, ERAS, Outcome, load_corpus, to_jsonl,
@@ -105,9 +103,9 @@ fn plan_repo() -> tempfile::TempDir {
     let parked = new_phase(&mut store, "parked", "parked body");
     let clean = new_phase(&mut store, "clean", "clean body");
     new_phase(&mut store, "unfinished", "later");
-    ops::task::create_task(
+    seed_task(
         &mut store,
-        CreateTask {
+        SeedTask {
             project: "p",
             slug: "chore",
             title: "Chore",
@@ -253,21 +251,7 @@ fn plan_repo() -> tempfile::TempDir {
     set_phase(&mut store, &clean, PhaseStatus::Done, BodyUpdate::Keep);
 
     for st in [TaskStatus::InProgress, TaskStatus::Done] {
-        ops::task::update_task(
-            &mut store,
-            "p",
-            "chore",
-            Some(st),
-            None,
-            TagsUpdate::Keep,
-            BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            TitleUpdate::Keep,
-        )
-        .expect("task update");
+        set_task_status(&mut store, "p", "chore", st).expect("task update");
         land(&mut store, "task");
     }
     dir
@@ -580,4 +564,76 @@ fn score_of_the_baseline_matches_the_golden() {
     let want = std::fs::read_to_string(fixture("estimate-history/expected/baseline-score.json"))
         .expect("golden");
     assert_eq!(got, want);
+}
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+struct SeedTask<'a> {
+    project: &'a str,
+    slug: &'a str,
+    title: &'a str,
+    priority: rdm_core::model::Priority,
+    tags: Option<Vec<String>>,
+    body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today, straight through the task
+/// kind's typed view: the task operations live in the tasks extension.
+fn seed_task(
+    store: &mut impl rdm_core::store::Store,
+    req: SeedTask<'_>,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let doc = rdm_core::document::Document {
+        frontmatter: rdm_core::model::Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: rdm_core::model::TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
+}
+
+/// Moves task `slug` of `project` to `status` through the task kind's typed
+/// view, stamping `completed` today on a terminal status and clearing it
+/// otherwise.
+fn set_task_status(
+    store: &mut impl rdm_core::store::Store,
+    project: &str,
+    slug: &str,
+    status: rdm_core::model::TaskStatus,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    doc.frontmatter.status = status;
+    doc.frontmatter.completed = status
+        .is_terminal()
+        .then(|| chrono::Local::now().date_naive());
+    rdm_core::io::write_task(store, project, slug, &doc)?;
+    Ok(doc)
 }

@@ -144,9 +144,9 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
     .unwrap();
 
     // Two tasks: one needs-review (unstamped), one open (excluded).
-    rdm_core::ops::task::create_task(
+    seed_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
+        SeedTask {
             project: "fbm",
             slug: "t1",
             title: "T1",
@@ -155,9 +155,9 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
         },
     )
     .unwrap();
-    rdm_core::ops::task::create_task(
+    seed_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
+        SeedTask {
             project: "fbm",
             slug: "t2",
             title: "T2",
@@ -166,21 +166,7 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
         },
     )
     .unwrap();
-    rdm_core::ops::task::update_task(
-        &mut store,
-        "fbm",
-        "t1",
-        Some(TaskStatus::NeedsReview),
-        None,
-        rdm_core::ops::TagsUpdate::Keep,
-        rdm_core::ops::BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        rdm_core::ops::TitleUpdate::Keep,
-    )
-    .unwrap();
+    set_task_status(&mut store, "fbm", "t1", TaskStatus::NeedsReview).unwrap();
 
     let items = rdm_ext_reviews::pending::pending_review_items(&store, "fbm").unwrap();
     assert_eq!(items.len(), 2);
@@ -205,9 +191,9 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
 // -- Review operations (rdm_ext_reviews::ops) --
 
 fn add_task_fix_login(store: &mut MemoryStore) {
-    rdm_core::ops::task::create_task(
+    seed_task(
         store,
-        rdm_core::ops::CreateTask {
+        SeedTask {
             project: "fbm",
             slug: "fix-login",
             title: "Fix login",
@@ -1826,4 +1812,76 @@ fn followed_review_head_reports_the_head_a_follow_up_starts_from() {
         rdm_ext_reviews::ops::followed_review_head(&store, "fbm", &task_review),
         Err(Error::ReviewFollowsNotAChange { .. })
     ));
+}
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+struct SeedTask<'a> {
+    project: &'a str,
+    slug: &'a str,
+    title: &'a str,
+    priority: rdm_core::model::Priority,
+    tags: Option<Vec<String>>,
+    body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today, straight through the task
+/// kind's typed view: the task operations live in the tasks extension.
+fn seed_task(
+    store: &mut impl rdm_core::store::Store,
+    req: SeedTask<'_>,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let doc = rdm_core::document::Document {
+        frontmatter: rdm_core::model::Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: rdm_core::model::TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
+}
+
+/// Moves task `slug` of `project` to `status` through the task kind's typed
+/// view, stamping `completed` today on a terminal status and clearing it
+/// otherwise.
+fn set_task_status(
+    store: &mut impl rdm_core::store::Store,
+    project: &str,
+    slug: &str,
+    status: rdm_core::model::TaskStatus,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    doc.frontmatter.status = status;
+    doc.frontmatter.completed = status
+        .is_terminal()
+        .then(|| chrono::Local::now().date_naive());
+    rdm_core::io::write_task(store, project, slug, &doc)?;
+    Ok(doc)
 }

@@ -22,7 +22,16 @@ pub fn run(
 ) -> Result<()> {
     let store = commands::make_store(root)?;
     let project = paths::resolve_project(project, repo_config)?;
-    let node = tree::build_tree(&store, &project, &tree::TreeFilter { active })
+    let tasks: Vec<tree::TaskLeaf> = rdm_core::io::list_tasks(&store, &project)
+        .context("failed to build tree")?
+        .into_iter()
+        .filter(|(_, doc)| !active || doc.frontmatter.status.is_active())
+        .map(|(slug, doc)| tree::TaskLeaf {
+            slug,
+            status: doc.frontmatter.status.to_string(),
+        })
+        .collect();
+    let node = tree::build_tree(&store, &project, &tree::TreeFilter { active }, &tasks)
         .context("failed to build tree")?;
     match format {
         OutputFormat::Human => print!("{}", tree::format_tree(&node)),

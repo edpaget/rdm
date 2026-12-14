@@ -65,9 +65,9 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    rdm_core::ops::task::create_task(
+    seed_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
+        SeedTask {
             project: "demo",
             slug: "bug-1",
             title: "Fix Bug One",
@@ -77,9 +77,9 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
         },
     )
     .unwrap();
-    rdm_core::ops::task::create_task(
+    seed_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
+        SeedTask {
             project: "demo",
             slug: "feature-1",
             title: "Add Feature One",
@@ -336,9 +336,9 @@ async fn tasks_default_filter_shows_active_only() {
         ("wont-fix-task", "Wont Fix Task", Some(TaskStatus::WontFix)),
     ];
     for (slug, title, status) in seed {
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug,
                 title,
@@ -348,21 +348,7 @@ async fn tasks_default_filter_shows_active_only() {
         )
         .unwrap();
         if let Some(status) = status {
-            rdm_core::ops::task::update_task(
-                &mut store,
-                "demo",
-                slug,
-                Some(status),
-                None,
-                rdm_core::ops::TagsUpdate::Keep,
-                rdm_core::ops::BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::TitleUpdate::Keep,
-            )
-            .unwrap();
+            set_task_status(&mut store, "demo", slug, status).unwrap();
         }
     }
     rdm_core::store::Store::commit(&mut store).unwrap();
@@ -1183,9 +1169,9 @@ async fn spawn_tag_server() -> (TempDir, SocketAddr, Client) {
         ("t3", &["ui"]),
         ("t4", &[]),
     ] {
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug,
                 title: slug,
@@ -1324,4 +1310,76 @@ async fn tag_filtered_resources_are_as_before() {
         get("/projects/demo/roadmaps/r1/phases?tag=Bug").await,
         phases(vec![phase(2, "phase-2-b", "b", &["Bug"])])
     );
+}
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+struct SeedTask<'a> {
+    project: &'a str,
+    slug: &'a str,
+    title: &'a str,
+    priority: rdm_core::model::Priority,
+    tags: Option<Vec<String>>,
+    body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today, straight through the task
+/// kind's typed view: the task operations live in the tasks extension.
+fn seed_task(
+    store: &mut impl rdm_core::store::Store,
+    req: SeedTask<'_>,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let doc = rdm_core::document::Document {
+        frontmatter: rdm_core::model::Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: rdm_core::model::TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
+}
+
+/// Moves task `slug` of `project` to `status` through the task kind's typed
+/// view, stamping `completed` today on a terminal status and clearing it
+/// otherwise.
+fn set_task_status(
+    store: &mut impl rdm_core::store::Store,
+    project: &str,
+    slug: &str,
+    status: rdm_core::model::TaskStatus,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    doc.frontmatter.status = status;
+    doc.frontmatter.completed = status
+        .is_terminal()
+        .then(|| chrono::Local::now().date_naive());
+    rdm_core::io::write_task(store, project, slug, &doc)?;
+    Ok(doc)
 }

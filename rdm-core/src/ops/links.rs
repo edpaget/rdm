@@ -2356,12 +2356,12 @@ mod tests {
     fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result<DocRef> {
         Ok(resolve_aliases(builtin(), store, project, doc)?.0)
     }
+    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task};
     use crate::document::Document;
     use crate::model::{
         CommentDoc, CommentDocKind, Priority, Review, ReviewComment, ReviewCommentStatus,
         ReviewState, Source,
     };
-    use crate::ops::CreateTask;
     use crate::source::MemorySourceRepo;
     use crate::store::MemoryStore;
     use chrono::{TimeZone, Utc};
@@ -2818,9 +2818,9 @@ Summary.
     #[test]
     fn resolve_item_link_existing_task() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3286,9 +3286,9 @@ Summary.
     #[test]
     fn resolve_link_dispatches_item_links_to_resolve_item_link() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3621,9 +3621,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3633,9 +3633,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "other-task",
                 title: "Other",
@@ -3677,9 +3677,9 @@ Summary.
     #[test]
     fn backlinks_does_not_deduplicate_repeated_references_in_one_document() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3689,9 +3689,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "twice",
                 title: "Twice",
@@ -3715,9 +3715,9 @@ Summary.
         // orthogonal to backlink scanning, which reads only comment bodies —
         // confirm a comment carrying `doc` doesn't trip anything.
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3787,9 +3787,9 @@ Summary.
         // every other review fixture in this file leaves link-free in
         // favor of putting the link in a comment.
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -3877,9 +3877,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "references-by-number",
                 title: "References by number",
@@ -3903,9 +3903,9 @@ Summary.
 
         // And the reverse: querying with the bare-number form still finds
         // a link written with the canonical stem.
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "references-by-stem",
                 title: "References by stem",
@@ -4032,9 +4032,9 @@ Summary.
     /// implementing that plan, and a second plan that supersedes the first —
     /// the shape the one-hop and dedup rules are about.
     fn seed_implements_chain(store: &mut MemoryStore) {
-        crate::ops::task::create_task(
+        seed_task(
             store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -4362,9 +4362,9 @@ Summary.
     #[test]
     fn check_document_collects_commit_links_separately() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "has-commit",
                 title: "Has commit",
@@ -4471,9 +4471,9 @@ Summary.
                 comment(2, Some(FIX_SHA), "Fixed."),
             ],
         );
-        crate::ops::task::create_task(
+        seed_task(
             store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -4641,9 +4641,9 @@ Summary.
     fn backlinks_commit_target_matches_abbreviations_case_insensitively() {
         let mut store = setup();
         seed_commit_reviews(&mut store);
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "abbrev",
                 title: "Abbrev",
@@ -4677,9 +4677,9 @@ Summary.
     #[test]
     fn backlinks_commit_target_finds_body_commit_links() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "landed",
                 title: "Landed",
@@ -4736,9 +4736,9 @@ Summary.
     #[test]
     fn parse_backlink_target_accepts_commit_and_item_forms() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "x",
                 title: "X",
@@ -4848,9 +4848,9 @@ Summary.
              [e](rdm:src/src/lib.rs@gone-branch) \
              [f](rdm:src@{good}) [g](rdm:src@{unknown}) [h](rdm:src@{failing})"
         );
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "kinds",
                 title: "Kinds",
@@ -4896,9 +4896,9 @@ Summary.
     #[test]
     fn verify_source_links_uses_the_default_rev_only_for_unpinned_links() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "unpinned",
                 title: "Unpinned",
@@ -4978,9 +4978,9 @@ Summary.
     #[test]
     fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "linking",
                 title: "Linking",
@@ -5130,9 +5130,9 @@ Summary.
     #[test]
     fn check_document_clean_task_reports_zero_broken() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "clean",
                 title: "Clean",
@@ -5159,9 +5159,9 @@ Summary.
     #[test]
     fn check_document_finds_dangling_link_with_uri_and_target() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "has-dangling",
                 title: "Has dangling",
@@ -5195,9 +5195,9 @@ Summary.
     #[test]
     fn check_document_existing_target_is_not_dangling() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",
@@ -5207,9 +5207,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "referrer",
                 title: "Referrer",
@@ -5336,9 +5336,9 @@ Summary.
     #[test]
     fn check_project_aggregates_dangling_links_and_code_links_across_documents() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "a",
                 title: "A",
@@ -5348,9 +5348,9 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "b",
                 title: "B",
@@ -5373,9 +5373,9 @@ Summary.
     #[test]
     fn check_project_collects_parse_diagnostics() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "bad-link",
                 title: "Bad link",

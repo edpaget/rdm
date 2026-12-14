@@ -628,8 +628,9 @@ pub mod status {
     }
 
     /// Prepares a status write of `request`, the one sequence every writer
-    /// runs: whether the `reviewed` gate needs an observation, the item's
-    /// recorded `started_head`, the worktree side through the host's
+    /// runs: whether the `reviewed` gate needs an observation, the worktree
+    /// side (handed `started_head`, the item's recorded one, which its
+    /// caller — the item's owner — read) through the host's
     /// `worktree.status` operation, the stamp from the invoking checkout
     /// ([`rdm_core::ops::status_write::prepare_status_write`]), then the
     /// gate setting.
@@ -652,11 +653,13 @@ pub mod status {
     ///
     /// [`PrepareError::Worktree`], [`PrepareError::Write`], then
     /// [`PrepareError::GateSetting`], in that order.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_write<W: StatusWriteSite, E>(
         kit: Kit,
         site: &mut W,
         project: &str,
         request: &StatusWriteRequest<'_>,
+        started_head: Option<String>,
         start_commit: Option<String>,
         reviewed: bool,
         gate_enabled: Result<bool, E>,
@@ -665,11 +668,6 @@ pub mod status {
         // The worktree side reads the workspace through the host the write
         // needs too, so the gate's one observation is taken now, before the
         // write.
-        let started_head = rdm_core::ops::status_write::recorded_started_head(
-            site.store(),
-            project,
-            &request.item,
-        );
         let worktree = worktree_status(
             kit,
             site,

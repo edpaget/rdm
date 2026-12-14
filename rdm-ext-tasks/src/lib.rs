@@ -459,6 +459,11 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
     rdm_core::ops::status_write::check_source_binding(&request)
         .map_err(|err| status::write_refusal(KIT, err))?;
     let item = ItemRef::Task { slug: slug.clone() };
+    // A task that cannot be read records nothing here; the write below
+    // reports why.
+    let recorded_started_head = rdm_core::io::load_task(store, &project, &slug)
+        .ok()
+        .and_then(|doc| doc.frontmatter.started_head);
     let gate_enabled = status::gate_enabled(KIT, store, &project);
     let status::PreparedWrite {
         prepared,
@@ -469,6 +474,7 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
         store,
         &project,
         &request,
+        recorded_started_head,
         start_commit,
         reviewed,
         gate_enabled,
@@ -535,8 +541,7 @@ impl Extension for TasksExtension {
                     tags,
                     active,
                 };
-                let tasks =
-                    rdm_core::ops::task::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
+                let tasks = rdm_core::io::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
                 let filtered = rdm_core::ops::task::filter_tasks(tasks, &filter);
                 KIT.output(
                     filtered

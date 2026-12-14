@@ -155,11 +155,12 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task};
     use crate::builtin_kinds::{PHASE, TASK, builtin};
     use crate::model::{Difficulty, Phase, PhaseStatus, Priority, Task, TaskStatus};
     use crate::ops::{
-        BodyUpdate, CreatePhase, CreateRoadmap, CreateTask, DifficultyUpdate, ModelTierUpdate,
-        TagsUpdate, TitleUpdate,
+        BodyUpdate, CreatePhase, CreateRoadmap, DifficultyUpdate, ModelTierUpdate, TagsUpdate,
+        TitleUpdate,
     };
     use crate::store::{MemoryStore, Store, VersionedStore};
 
@@ -325,9 +326,9 @@ mod tests {
     #[test]
     fn a_deleted_task_ends_with_a_removed_entry() {
         let mut store = setup();
-        crate::ops::task::create_task(
+        seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix",
                 title: "Fix",

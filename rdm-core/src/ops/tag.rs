@@ -81,6 +81,7 @@ pub fn tag_list(store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task, set_task_status};
     use crate::error::Error;
     use crate::model::{Priority, TaskStatus};
     use crate::store::MemoryStore;
@@ -93,9 +94,9 @@ mod tests {
     }
 
     fn task(store: &mut MemoryStore, slug: &str, tags: Option<Vec<String>>) {
-        crate::ops::task::create_task(
+        seed_task(
             store,
-            crate::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug,
                 title: slug,
@@ -200,21 +201,7 @@ mod tests {
     fn terminal_tasks_are_still_counted() {
         let mut store = setup_store();
         task(&mut store, "t1", tags(&["legacy"]));
-        crate::ops::task::update_task(
-            &mut store,
-            "acme",
-            "t1",
-            Some(TaskStatus::Done),
-            None,
-            crate::ops::TagsUpdate::Keep,
-            crate::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            crate::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "t1", TaskStatus::Done).unwrap();
 
         let out = tag_list(&store, "acme").unwrap();
         assert_eq!(out.len(), 1);

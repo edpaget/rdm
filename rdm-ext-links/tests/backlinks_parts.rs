@@ -98,15 +98,31 @@ fn seed() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    // Each task is written as its kind's typed view: the task operations
+    // live in the tasks extension.
     for slug in ["a-first", "z-last"] {
-        rdm_core::ops::task::create_task(
+        rdm_core::io::write_task(
             &mut store,
-            rdm_core::ops::CreateTask {
-                project: PROJECT,
-                slug,
-                title: slug,
-                body: Some("See [lib](rdm:src/src/lib.rs)."),
-                ..Default::default()
+            PROJECT,
+            slug,
+            &rdm_core::document::Document {
+                frontmatter: rdm_core::model::Task {
+                    project: PROJECT.to_string(),
+                    title: slug.to_string(),
+                    status: rdm_core::model::TaskStatus::Open,
+                    priority: rdm_core::model::Priority::Medium,
+                    created: "2026-09-24".parse().unwrap(),
+                    tags: None,
+                    completed: None,
+                    commit: None,
+                    review_sha: None,
+                    review_branch: None,
+                    started_head: None,
+                    close_reason: None,
+                    gate_override: None,
+                },
+                body: "See [lib](rdm:src/src/lib.rs).".to_string(),
+                unknown: rdm_core::document::UnknownKeys::default(),
             },
         )
         .unwrap();

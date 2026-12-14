@@ -146,9 +146,31 @@ pub struct CreateRun<'a> {
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
 /// rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-/// rdm_core::ops::task::create_task(
+/// // Task `fix-bug`, written as the task kind's typed view.
+/// # let task = rdm_core::model::Task {
+/// #     project: "demo".to_string(),
+/// #     title: "Fix".to_string(),
+/// #     status: rdm_core::model::TaskStatus::Open,
+/// #     priority: rdm_core::model::Priority::Medium,
+/// #     created: Utc::now().date_naive(),
+/// #     tags: None,
+/// #     completed: None,
+/// #     commit: None,
+/// #     review_sha: None,
+/// #     review_branch: None,
+/// #     started_head: None,
+/// #     close_reason: None,
+/// #     gate_override: None,
+/// # };
+/// rdm_core::io::write_task(
 ///     &mut store,
-///     rdm_core::ops::CreateTask { project: "demo", slug: "fix-bug", title: "Fix", ..Default::default() },
+///     "demo",
+///     "fix-bug",
+///     &rdm_core::document::Document {
+///         frontmatter: task,
+///         body: String::new(),
+///         unknown: Default::default(),
+///     },
 /// )
 /// .unwrap();
 ///
@@ -480,9 +502,31 @@ pub struct RecordRound<'a> {
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
 /// rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-/// rdm_core::ops::task::create_task(
+/// // Task `fix-bug`, written as the task kind's typed view.
+/// # let task = rdm_core::model::Task {
+/// #     project: "demo".to_string(),
+/// #     title: "Fix".to_string(),
+/// #     status: rdm_core::model::TaskStatus::Open,
+/// #     priority: rdm_core::model::Priority::Medium,
+/// #     created: Utc::now().date_naive(),
+/// #     tags: None,
+/// #     completed: None,
+/// #     commit: None,
+/// #     review_sha: None,
+/// #     review_branch: None,
+/// #     started_head: None,
+/// #     close_reason: None,
+/// #     gate_override: None,
+/// # };
+/// rdm_core::io::write_task(
 ///     &mut store,
-///     rdm_core::ops::CreateTask { project: "demo", slug: "fix-bug", title: "Fix", ..Default::default() },
+///     "demo",
+///     "fix-bug",
+///     &rdm_core::document::Document {
+///         frontmatter: task,
+///         body: String::new(),
+///         unknown: Default::default(),
+///     },
 /// )
 /// .unwrap();
 /// let run = create_run(
@@ -605,6 +649,37 @@ mod tests {
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
 
+    /// Writes open task `slug` of project `test`, titled `title`, created
+    /// today, straight through the task kind's typed view: the task
+    /// operations live in the tasks extension.
+    fn seed_task(store: &mut MemoryStore, slug: &str, title: &str) {
+        rdm_core::io::write_task(
+            store,
+            "test",
+            slug,
+            &Document {
+                frontmatter: rdm_core::model::Task {
+                    project: "test".to_string(),
+                    title: title.to_string(),
+                    status: rdm_core::model::TaskStatus::Open,
+                    priority: rdm_core::model::Priority::Medium,
+                    created: chrono::Local::now().date_naive(),
+                    tags: None,
+                    completed: None,
+                    commit: None,
+                    review_sha: None,
+                    review_branch: None,
+                    started_head: None,
+                    close_reason: None,
+                    gate_override: None,
+                },
+                body: String::new(),
+                unknown: rdm_core::document::UnknownKeys::default(),
+            },
+        )
+        .unwrap();
+    }
+
     fn t(min: u32, sec: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 9, 24, 15, min, sec).unwrap()
     }
@@ -638,16 +713,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::ops::task::create_task(
-            &mut store,
-            rdm_core::ops::task::CreateTask {
-                project: "test",
-                slug: "fix-bug",
-                title: "Fix bug",
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        seed_task(&mut store, "fix-bug", "Fix bug");
         store
     }
 

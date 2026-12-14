@@ -18,7 +18,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
-use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
+use rdm_core::ops::{BodyUpdate, GateOverrideUpdate, TagsUpdate, TitleUpdate};
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, decide};
@@ -192,22 +192,13 @@ fn update_phase_gated(
     )?)
 }
 
-/// A task status write under `gate`: the gate's decision, then core's one
-/// write stamping it.
-#[allow(clippy::too_many_arguments)]
+/// A task status write under `gate`: the gate's decision, then one write
+/// stamping it.
 fn update_task_gated(
     store: &mut impl Store,
     project: &str,
     slug: &str,
     status: Option<TaskStatus>,
-    priority: Option<Priority>,
-    tags: TagsUpdate,
-    body: BodyUpdate,
-    commit: Option<String>,
-    review_sha: Option<String>,
-    review_branch: Option<String>,
-    started_head: Option<String>,
-    title: TitleUpdate,
     gate: &Gate<'_>,
 ) -> rdm_ext_gates::Result<Document<Task>> {
     let item = ItemRef::Task {
@@ -220,21 +211,47 @@ fn update_task_gated(
         status == Some(TaskStatus::Reviewed),
         &gate.on(&item),
     )?;
-    Ok(rdm_core::ops::task::update_task_with_gate_override(
-        store,
-        project,
-        slug,
-        status,
-        priority,
-        tags,
-        body,
-        commit,
-        review_sha,
-        review_branch,
-        started_head,
-        title,
-        update,
+    Ok(write_task_status(
+        store, project, slug, status, None, update,
     )?)
+}
+
+/// One task write straight through the task kind's typed view, the task
+/// operations living in the tasks extension: `status` (stamping or clearing
+/// `completed` with it), `tags` when given, and `gate_override` applied in
+/// lockstep with the status as a task status write applies it — `Set` and
+/// `Clear` unconditionally, `ClearOnLeavingReviewed` dropping the override
+/// on a status change away from `reviewed`.
+fn write_task_status(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    status: Option<TaskStatus>,
+    tags: Option<Vec<String>>,
+    gate_override: GateOverrideUpdate,
+) -> rdm_core::error::Result<Document<Task>> {
+    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    match gate_override {
+        GateOverrideUpdate::Keep => {}
+        GateOverrideUpdate::Set(o) => doc.frontmatter.gate_override = Some(o),
+        GateOverrideUpdate::Clear => doc.frontmatter.gate_override = None,
+        GateOverrideUpdate::ClearOnLeavingReviewed => {
+            if status.is_some_and(|s| s != TaskStatus::Reviewed) {
+                doc.frontmatter.gate_override = None;
+            }
+        }
+    }
+    if let Some(status) = status {
+        doc.frontmatter.status = status;
+        doc.frontmatter.completed = status
+            .is_terminal()
+            .then(|| chrono::Local::now().date_naive());
+    }
+    if let Some(tags) = tags {
+        doc.frontmatter.tags = Some(tags);
+    }
+    rdm_core::io::write_task(store, project, slug, &doc)?;
+    Ok(doc)
 }
 
 const PROJECT: &str = "demo";
@@ -811,31 +828,17 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
         PROJECT,
         "solo",
         Some(TaskStatus::Reviewed),
-        None,
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
-    let doc = rdm_core::ops::task::update_task(
+    let doc = write_task_status(
         &mut store,
         PROJECT,
         "solo",
         Some(TaskStatus::Reviewed),
         None,
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        GateOverrideUpdate::ClearOnLeavingReviewed,
     )
     .unwrap();
     assert_eq!(doc.frontmatter.status, TaskStatus::Reviewed);
@@ -1094,14 +1097,6 @@ fn a_task_override_is_recorded_and_a_status_none_update_preserves_it() {
         PROJECT,
         "solo",
         Some(TaskStatus::Reviewed),
-        None,
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
         &Gate::enforcing(None).with_override("hotfix", "bob"),
     )
     .unwrap();
@@ -1109,38 +1104,26 @@ fn a_task_override_is_recorded_and_a_status_none_update_preserves_it() {
 
     // A `status: None` update preserves it, like every other status-coupled
     // field.
-    let doc = rdm_core::ops::task::update_task(
+    let doc = write_task_status(
         &mut store,
         PROJECT,
         "solo",
         None,
-        None,
-        TagsUpdate::Set(vec!["kept".to_string()]),
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        Some(vec!["kept".to_string()]),
+        GateOverrideUpdate::ClearOnLeavingReviewed,
     )
     .unwrap();
     assert!(doc.frontmatter.gate_override.is_some());
 
     // But a status change away from `reviewed` — even through the UNGATED
     // primitive — drops it.
-    let doc = rdm_core::ops::task::update_task(
+    let doc = write_task_status(
         &mut store,
         PROJECT,
         "solo",
         Some(TaskStatus::InProgress),
         None,
-        TagsUpdate::Keep,
-        BodyUpdate::Keep,
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
+        GateOverrideUpdate::ClearOnLeavingReviewed,
     )
     .unwrap();
     assert!(doc.frontmatter.gate_override.is_none());

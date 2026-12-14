@@ -790,6 +790,7 @@ pub async fn delete_review_form(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_task::{SeedTask, seed_task};
     use axum::http::Request;
     use tempfile::TempDir;
     use tower::ServiceExt;
@@ -831,9 +832,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-login",
                 title: "Fix login",

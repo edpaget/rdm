@@ -218,6 +218,11 @@ pub fn run(
             let default_branch = String::new();
             let item = rdm_core::item_ref::ItemRef::Task { slug: slug.clone() };
             let reviewed = status == Some(rdm_core::model::TaskStatus::Reviewed);
+            // A task that cannot be read records nothing here; the write
+            // below reports why.
+            let recorded_started_head = rdm_core::io::load_task(store, &project, &slug)
+                .ok()
+                .and_then(|doc| doc.frontmatter.started_head);
             let rdm_extkit::status::PreparedWrite {
                 prepared,
                 gate_enabled,
@@ -233,6 +238,7 @@ pub fn run(
                     source: binding,
                     default_branch: &default_branch,
                 },
+                recorded_started_head,
                 start_commit,
                 reviewed,
                 rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {
@@ -326,7 +332,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let all_tasks =
-                rdm_core::ops::task::list_tasks(store, &project).context("failed to list tasks")?;
+                rdm_core::io::list_tasks(store, &project).context("failed to list tasks")?;
 
             let filtered = rdm_core::ops::task::filter_tasks(
                 all_tasks,

@@ -354,6 +354,11 @@ pub fn run(
                 stem: stem.clone(),
             };
             let reviewed = status == Some(rdm_core::model::PhaseStatus::Reviewed);
+            // A phase that cannot be read records nothing here; the write
+            // below reports why.
+            let recorded_started_head = rdm_core::io::load_phase(store, &project, &roadmap, &stem)
+                .ok()
+                .and_then(|doc| doc.frontmatter.started_head);
             let rdm_extkit::status::PreparedWrite {
                 prepared,
                 gate_enabled,
@@ -369,6 +374,7 @@ pub fn run(
                     source: binding,
                     default_branch: &default_branch,
                 },
+                recorded_started_head,
                 start_commit,
                 reviewed,
                 rdm_core::config::resolve_reviewed_gate(Some(&project), raw_repo_config, |k| {

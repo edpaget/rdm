@@ -177,7 +177,7 @@ pub fn report(
 ) -> Result<BacklogReport> {
     let required_tag = opts.tag.as_deref();
 
-    let all_tasks = rdm_core::ops::task::list_tasks(store, project)?;
+    let all_tasks = rdm_core::io::list_tasks(store, project)?;
     let tasks: Vec<_> = all_tasks
         .into_iter()
         .filter(|(_, doc)| {
@@ -413,6 +413,7 @@ fn archivable_roadmaps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_task::{SeedTask, seed_task, set_task_status};
     use rdm_core::builtin_kinds::builtin;
     use rdm_core::error::Error;
     use rdm_core::model::{Priority, TaskStatus};
@@ -434,9 +435,9 @@ mod tests {
         tags: Option<Vec<String>>,
         days_ago: i64,
     ) {
-        rdm_core::ops::task::create_task(
+        seed_task(
             store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug,
                 title,
@@ -482,21 +483,7 @@ mod tests {
     fn in_progress_task_past_threshold_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "wip-task", "WIP Task", None, 90);
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "wip-task",
-            Some(TaskStatus::InProgress),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "wip-task", TaskStatus::InProgress).unwrap();
         let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "wip-task"));
     }
@@ -505,21 +492,7 @@ mod tests {
     fn needs_review_or_reviewed_never_stale() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "nr-task", "NR Task", None, 90);
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "nr-task",
-            Some(TaskStatus::NeedsReview),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "nr-task", TaskStatus::NeedsReview).unwrap();
         let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "nr-task"));
     }
@@ -528,21 +501,7 @@ mod tests {
     fn terminal_task_never_stale() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "done-task", "Done Task", None, 90);
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "done-task",
-            Some(TaskStatus::Done),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "done-task", TaskStatus::Done).unwrap();
         let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "done-task"));
     }
@@ -581,9 +540,9 @@ mod tests {
     #[test]
     fn near_duplicate_titles_cluster() {
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix login bug on mobile",
@@ -593,9 +552,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix-login-bug-2",
                 title: "Fix login bug on mobile devices",
@@ -605,9 +564,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "unrelated-task",
                 title: "Write quarterly financial report",
@@ -643,9 +602,9 @@ mod tests {
             ("auth-b", "Fix authentication timeout errors"),
             ("auth-c", "Fix authentication timeout errors urgently"),
         ] {
-            rdm_core::ops::task::create_task(
+            seed_task(
                 &mut store,
-                rdm_core::ops::task::CreateTask {
+                SeedTask {
                     project: "acme",
                     slug,
                     title,
@@ -669,9 +628,9 @@ mod tests {
     #[test]
     fn terminal_tasks_excluded_from_clustering() {
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "dup-1",
                 title: "Refactor payment gateway module",
@@ -681,9 +640,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "dup-2",
                 title: "Refactor payment gateway modules",
@@ -693,21 +652,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "dup-2",
-            Some(TaskStatus::Done),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "dup-2", TaskStatus::Done).unwrap();
         let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
@@ -719,9 +664,9 @@ mod tests {
     #[test]
     fn duplicate_clusters_respect_tag_scope() {
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "scoped-1",
                 title: "Improve search relevance ranking",
@@ -731,9 +676,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "scoped-2",
                 title: "Improve search relevance rankings",
@@ -763,9 +708,9 @@ mod tests {
         // filtering matches to those actually driven by title similarity,
         // this chains unrelated tasks into the same cluster.
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix login bug on mobile",
@@ -775,9 +720,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix-login-bug-2",
                 title: "Fix login bug on mobile devices",
@@ -787,9 +732,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "unrelated-long-body",
                 title: "Write quarterly financial report",
@@ -836,9 +781,9 @@ mod tests {
         // near-identical (one trailing word) positives and wildly-dissimilar
         // negatives — nothing in the 0.0..RATIO band that this guards.
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "dark-mode-toggle",
                 title: "Add dark mode toggle to settings screen",
@@ -848,9 +793,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "export-csv",
                 title: "Add CSV export button to reports screen",
@@ -874,9 +819,9 @@ mod tests {
     fn tag_cluster_groups_sharing_tag() {
         let mut store = setup_store();
         for slug in ["t1", "t2"] {
-            rdm_core::ops::task::create_task(
+            seed_task(
                 &mut store,
-                rdm_core::ops::task::CreateTask {
+                SeedTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -900,9 +845,9 @@ mod tests {
     fn tag_cluster_excludes_terminal() {
         let mut store = setup_store();
         for slug in ["t1", "t2"] {
-            rdm_core::ops::task::create_task(
+            seed_task(
                 &mut store,
-                rdm_core::ops::task::CreateTask {
+                SeedTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -913,21 +858,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "t2",
-            Some(TaskStatus::Done),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "t2", TaskStatus::Done).unwrap();
         let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
         assert!(
             !report.tag_clusters.iter().any(|c| c.tag == "billing"),
@@ -939,9 +870,9 @@ mod tests {
     #[test]
     fn untagged_never_in_tag_clusters() {
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "untagged",
                 title: "Untagged",
@@ -958,9 +889,9 @@ mod tests {
     #[test]
     fn single_task_unique_tag_not_clustered() {
         let mut store = setup_store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "lonely",
                 title: "Lonely",
@@ -980,9 +911,9 @@ mod tests {
         // a cluster for a tag carried only by out-of-scope tasks must not appear.
         let mut store = setup_store();
         for slug in ["billing-1", "billing-2"] {
-            rdm_core::ops::task::create_task(
+            seed_task(
                 &mut store,
-                rdm_core::ops::task::CreateTask {
+                SeedTask {
                     project: "acme",
                     slug,
                     title: slug,
@@ -994,9 +925,9 @@ mod tests {
             .unwrap();
         }
         for slug in ["auth-1", "auth-2"] {
-            rdm_core::ops::task::create_task(
+            seed_task(
                 &mut store,
-                rdm_core::ops::task::CreateTask {
+                SeedTask {
                     project: "acme",
                     slug,
                     title: slug,

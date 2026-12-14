@@ -478,6 +478,7 @@ pub async fn update_phase(
 
 #[cfg(test)]
 mod tests {
+    use crate::test_task::{SeedTask, seed_task};
     use axum::body::to_bytes;
     use axum::http::Request;
     use rdm_core::item_ref::ItemRef;
@@ -1869,9 +1870,9 @@ mod tests {
     async fn get_phase_html_renders_task_link_with_status_class() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "fix-bug",
                 title: "Fix bug",
@@ -1914,9 +1915,9 @@ mod tests {
     async fn get_phase_json_includes_link_relations() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "referenced",
                 title: "Referenced",

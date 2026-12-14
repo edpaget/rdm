@@ -378,7 +378,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
             });
         }
     }
-    for (slug, doc) in ops::task::list_tasks(store, project).map_err(e("listing tasks"))? {
+    for (slug, doc) in rdm_core::io::list_tasks(store, project).map_err(e("listing tasks"))? {
         let id = format!("task/{slug}");
         match doc.frontmatter.status {
             TaskStatus::Done => {}
@@ -444,6 +444,44 @@ mod tests {
         TitleUpdate,
     };
     use rdm_core::store::{MemoryStore, Store};
+
+    /// Writes open task `slug` of project `p` (low priority, body `b`),
+    /// created today, straight through the task kind's typed view: the task
+    /// operations live in the tasks extension.
+    fn seed_task(s: &mut impl Store, slug: &str) {
+        let doc = rdm_core::document::Document {
+            frontmatter: rdm_core::model::Task {
+                project: "p".to_string(),
+                title: slug.to_string(),
+                status: TaskStatus::Open,
+                priority: rdm_core::model::Priority::Low,
+                created: chrono::Local::now().date_naive(),
+                tags: None,
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: "b".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        };
+        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+    }
+
+    /// Moves task `slug` of project `p` to `status` through the task kind's
+    /// typed view, stamping `completed` today on a terminal status and
+    /// clearing it otherwise.
+    fn set_task_status(s: &mut impl Store, slug: &str, status: TaskStatus) {
+        let mut doc = rdm_core::io::load_task(s, "p", slug).unwrap();
+        doc.frontmatter.status = status;
+        doc.frontmatter.completed = status
+            .is_terminal()
+            .then(|| chrono::Local::now().date_naive());
+        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+    }
 
     fn store_at(at: DateTime<Utc>) -> MemoryStore {
         let mut s = MemoryStore::new();
@@ -637,7 +675,6 @@ mod tests {
     #[test]
     fn with_tokens_joins_input_plus_output_to_the_spending_phase_only() {
         use rdm_core::model::{RunDriver, RunTarget};
-        use rdm_core::ops::CreateTask;
         use rdm_ext_runs::ops::CreateRun;
         use rdm_transcript::transcript::MemoryTranscriptSource;
 
@@ -671,18 +708,7 @@ mod tests {
         .frontmatter
         .stem("spent");
         assert_eq!(twin, spent);
-        ops::task::create_task(
-            &mut s,
-            CreateTask {
-                project: "p",
-                slug: "chore",
-                title: "chore",
-                priority: rdm_core::model::Priority::Low,
-                tags: None,
-                body: Some("b"),
-            },
-        )
-        .unwrap();
+        seed_task(&mut s, "chore");
         s.commit().unwrap();
         for stem in [&spent, &unspent] {
             status(&mut s, stem, PhaseStatus::InProgress, BodyUpdate::Keep);
@@ -707,21 +733,7 @@ mod tests {
             s.commit().unwrap();
         }
         for st in [TaskStatus::InProgress, TaskStatus::Done] {
-            ops::task::update_task(
-                &mut s,
-                "p",
-                "chore",
-                Some(st),
-                None,
-                TagsUpdate::Keep,
-                BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                TitleUpdate::Keep,
-            )
-            .unwrap();
+            set_task_status(&mut s, "chore", st);
             s.commit().unwrap();
         }
         let run = rdm_ext_runs::ops::create_run(

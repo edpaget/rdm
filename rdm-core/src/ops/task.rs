@@ -2,7 +2,6 @@
 
 use chrono::Local;
 
-use crate::builtin_kinds::{ACTIVE, TASK, builtin};
 use crate::document::{DeclaredKeys, Document};
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus, TaskStatusFilter};
@@ -61,7 +60,7 @@ pub fn task_matches(task: &Task, filter: &TaskFilter) -> bool {
 /// Filters `tasks` to those satisfying `filter`, preserving order.
 ///
 /// An owned convenience wrapper over [`task_matches`] for callers that hold a
-/// `Vec` of `(slug, Document<Task>)` pairs (e.g. [`list_tasks`] output).
+/// `Vec` of `(slug, Document<Task>)` pairs (e.g. [`list_tasks`](crate::io::list_tasks) output).
 pub fn filter_tasks(
     tasks: Vec<(String, Document<Task>)>,
     filter: &TaskFilter,
@@ -159,30 +158,6 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
     };
     crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
-}
-
-/// Lists all tasks for a project, sorted by slug.
-///
-/// Returns `(slug, Document<Task>)` tuples. Returns an empty vec if the
-/// tasks directory doesn't exist.
-///
-/// # Errors
-///
-/// Returns [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
-/// task file has invalid frontmatter.
-pub fn list_tasks(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Task>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut tasks: Vec<(String, Document<Task>)> = Vec::new();
-    for found in builtin().enumerate(store, TASK, Some(ACTIVE), &[("project", project)])? {
-        let slug = found.at.id().to_string();
-        let doc = crate::io::load_task(store, project, &slug)?;
-        tasks.push((slug, doc));
-    }
-    tasks.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(tasks)
 }
 
 /// Updates a task's status, priority, tags, and/or body.

@@ -74,14 +74,30 @@ fn store() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
-    rdm_core::ops::task::create_task(
+    // The task is written as its kind's typed view: the task operations
+    // live in the tasks extension.
+    rdm_core::io::write_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
-            project: "p",
-            slug: "buy-oil",
-            title: "Buy lantern oil",
-            priority: Priority::Medium,
-            ..Default::default()
+        "p",
+        "buy-oil",
+        &rdm_core::document::Document {
+            frontmatter: rdm_core::model::Task {
+                project: "p".to_string(),
+                title: "Buy lantern oil".to_string(),
+                status: TaskStatus::Open,
+                priority: Priority::Medium,
+                created: chrono::Local::now().date_naive(),
+                tags: None,
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();

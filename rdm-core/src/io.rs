@@ -244,7 +244,7 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
 ///
 /// Returns `(slug, Document<Plan>)` tuples. Returns an empty vec when the
 /// project has no `plans/` directory yet, mirroring
-/// [`list_tasks`](crate::ops::task::list_tasks) — a project that has never
+/// [`list_tasks`] — a project that has never
 /// had a plan is not an error. The readers of the plan kind's typed view
 /// (phases, tasks, gates, reviews) list with it; the plans extension
 /// filters it (`rdm_ext_plans::ops::filter_plans`).
@@ -272,6 +272,37 @@ pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     }
     plans.sort_by(|(a, _), (b, _)| a.cmp(b));
     Ok(plans)
+}
+
+/// Lists all tasks for a project, sorted by slug: the task kind's typed
+/// view, with no filter. The tasks extension filters it
+/// (`rdm_ext_tasks::ops::filter_tasks`).
+///
+/// Returns `(slug, Document<Task>)` tuples. Returns an empty vec if the
+/// tasks directory doesn't exist.
+///
+/// # Errors
+///
+/// Returns [`Error::Io`] if the directory cannot be read, or
+/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
+/// task file has invalid frontmatter.
+pub fn list_tasks(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Task>)>> {
+    if !store.exists(&crate::paths::project_md_path(project)) {
+        return Err(Error::ProjectNotFound(project.to_string()));
+    }
+    let mut tasks: Vec<(String, Document<Task>)> = Vec::new();
+    for found in crate::builtin_kinds::builtin().enumerate(
+        store,
+        crate::builtin_kinds::TASK,
+        Some(crate::builtin_kinds::ACTIVE),
+        &[("project", project)],
+    )? {
+        let slug = found.at.id().to_string();
+        let doc = load_task(store, project, &slug)?;
+        tasks.push((slug, doc));
+    }
+    tasks.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Ok(tasks)
 }
 
 /// Lists the plans implementing `target`, slug-sorted.

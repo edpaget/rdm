@@ -393,15 +393,99 @@ pub fn builtin() -> &'static KindRegistry {
     &BUILTIN
 }
 
+/// Task documents written straight through the task kind's typed view, for
+/// tests whose subject is not a task operation.
+#[cfg(test)]
+pub(crate) mod task_seed_support {
+    use crate::document::{Document, UnknownKeys};
+    use crate::error::Result;
+    use crate::model::{Priority, Task, TaskStatus};
+    use crate::store::Store;
+
+    /// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+    /// none and `body` to empty.
+    #[derive(Debug, Clone)]
+    pub(crate) struct SeedTask<'a> {
+        /// Project the task belongs to.
+        pub(crate) project: &'a str,
+        /// Slug (file name) of the task.
+        pub(crate) slug: &'a str,
+        /// Human-readable title.
+        pub(crate) title: &'a str,
+        /// Priority level.
+        pub(crate) priority: Priority,
+        /// Tags, normalized on write.
+        pub(crate) tags: Option<Vec<String>>,
+        /// Markdown body; `None` is empty.
+        pub(crate) body: Option<&'a str>,
+    }
+
+    impl Default for SeedTask<'_> {
+        fn default() -> Self {
+            SeedTask {
+                project: "",
+                slug: "",
+                title: "",
+                priority: Priority::Medium,
+                tags: None,
+                body: None,
+            }
+        }
+    }
+
+    /// Writes `req` as an open task created today.
+    pub(crate) fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<Document<Task>> {
+        let doc = Document {
+            frontmatter: Task {
+                project: req.project.to_string(),
+                title: req.title.to_string(),
+                status: TaskStatus::Open,
+                priority: req.priority,
+                created: chrono::Local::now().date_naive(),
+                tags: crate::tags::normalize_optional_tags(req.tags),
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: req.body.unwrap_or_default().to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        crate::io::write_task(store, req.project, req.slug, &doc)?;
+        Ok(doc)
+    }
+
+    /// Moves task `slug` of `project` to `status`, stamping `completed`
+    /// today on a terminal status and clearing it otherwise.
+    pub(crate) fn set_task_status(
+        store: &mut impl Store,
+        project: &str,
+        slug: &str,
+        status: TaskStatus,
+    ) -> Result<Document<Task>> {
+        let mut doc = crate::io::load_task(store, project, slug)?;
+        doc.frontmatter.status = status;
+        doc.frontmatter.completed = status
+            .is_terminal()
+            .then(|| chrono::Local::now().date_naive());
+        crate::io::write_task(store, project, slug, &doc)?;
+        Ok(doc)
+    }
+}
+
 /// A store holding a document of every kind rdm writes, for tests that walk
 /// every stored document.
 #[cfg(test)]
 pub(crate) mod every_kind_support {
     use chrono::{TimeZone, Utc};
 
+    use super::task_seed_support::{SeedTask, seed_task};
     use crate::document::{Document, UnknownKeys};
     use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
-    use crate::ops::{CreatePhase, CreateRoadmap, CreateTask, ReasonUpdate};
+    use crate::ops::{CreatePhase, CreateRoadmap, ReasonUpdate};
     use crate::store::{MemoryStore, Store};
 
     use super::{ACTIVE, RUN, builtin};
@@ -454,7 +538,7 @@ pub(crate) mod every_kind_support {
     /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
     /// a run with an ended unit.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
-        use crate::ops::{phase, project, roadmap, task};
+        use crate::ops::{phase, project, roadmap};
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
@@ -493,9 +577,9 @@ pub(crate) mod every_kind_support {
             ReasonUpdate::Set("waiting on\nanother team\n".to_string()),
         )
         .unwrap();
-        task::create_task(
+        let mut fix_it = seed_task(
             &mut store,
-            CreateTask {
+            SeedTask {
                 project: "p",
                 slug: "fix-it",
                 title: "Fix it: now",
@@ -504,13 +588,8 @@ pub(crate) mod every_kind_support {
             },
         )
         .unwrap();
-        task::set_task_close_reason(
-            &mut store,
-            "p",
-            "fix-it",
-            ReasonUpdate::Set("done\nhere".to_string()),
-        )
-        .unwrap();
+        fix_it.frontmatter.close_reason = Some("done\nhere".to_string());
+        crate::io::write_task(&mut store, "p", "fix-it", &fix_it).unwrap();
         // A plan is written as its kind's typed view: the plan operations
         // live in the plans extension, outside this crate.
         write_plan(
@@ -813,7 +892,7 @@ mod tests {
 
     #[test]
     fn every_document_rdm_writes_is_enumerated_through_a_registered_kind() {
-        use crate::ops::{phase, roadmap, task};
+        use crate::ops::{phase, roadmap};
 
         let (store, ids_written) = store_with_every_kind();
         let p = [("project", "p")];
@@ -879,7 +958,7 @@ mod tests {
             ids(roadmap::list_archived_phases(&store, "p", "old").unwrap()),
             ["phase-1-first"]
         );
-        assert_eq!(ids(task::list_tasks(&store, "p").unwrap()), ["fix-it"]);
+        assert_eq!(ids(crate::io::list_tasks(&store, "p").unwrap()), ["fix-it"]);
         assert_eq!(
             ids(crate::io::list_plans(&store, "p").unwrap()),
             ["fix-it-plan"]
@@ -1089,9 +1168,7 @@ mod tests {
 
     #[test]
     fn kernel_tag_write_is_byte_identical_to_a_typed_write() {
-        use crate::ops::{
-            BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate, phase, roadmap, task,
-        };
+        use crate::ops::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate, phase, roadmap};
 
         let (mut store, _) = store_with_every_kind();
         let raw = || strings(&[" k", "x", "k", ""]);
@@ -1126,21 +1203,9 @@ mod tests {
                 .unwrap();
             }
             _ => {
-                task::update_task(
-                    store,
-                    "p",
-                    "fix-it",
-                    None,
-                    None,
-                    update,
-                    BodyUpdate::Keep,
-                    None,
-                    None,
-                    None,
-                    None,
-                    TitleUpdate::Keep,
-                )
-                .unwrap();
+                let mut doc = crate::io::load_task(store, "p", "fix-it").unwrap();
+                update.apply(&mut doc.frontmatter.tags);
+                crate::io::write_task(store, "p", "fix-it", &doc).unwrap();
             }
         };
         for (kind, path) in [

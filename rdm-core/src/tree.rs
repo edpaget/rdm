@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::document::Document;
 use crate::item_ref::ItemRef;
-use crate::model::{Phase, ReviewTarget, Roadmap, Task};
+use crate::model::{Phase, ReviewTarget, Roadmap};
 use crate::store::Store;
 
 /// A node in the plan hierarchy tree.
@@ -57,15 +57,30 @@ pub enum TreeNodeKind {
     Task,
 }
 
-/// Builds a tree for a single project, narrowed by `filter`.
+/// One task leaf of the tree: a task's slug and status.
+///
+/// The tree does not read tasks itself — the task kind's list filter is the
+/// tasks extension's — so its caller hands it the leaves, already narrowed
+/// by [`TreeFilter::active`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskLeaf {
+    /// The task's slug.
+    pub slug: String,
+    /// The task's status, as it prints (`in-progress`, `done`, ...).
+    pub status: String,
+}
+
+/// Builds a tree for a single project, narrowed by `filter`, with `tasks`
+/// as its task leaves (in the order given, after the roadmaps).
 ///
 /// # Errors
 ///
-/// Returns an error if any repo operations fail (loading roadmaps, phases, or tasks).
+/// Returns an error if any repo operations fail (loading roadmaps or phases).
 pub fn build_tree(
     store: &impl Store,
     project: &str,
     filter: &TreeFilter,
+    tasks: &[TaskLeaf],
 ) -> crate::error::Result<TreeNode> {
     let mut children = Vec::new();
 
@@ -85,12 +100,8 @@ pub fn build_tree(
         children.push(build_roadmap_node(roadmap_doc, &phases));
     }
 
-    let tasks = crate::ops::task::list_tasks(store, project)?;
-    for (slug, task_doc) in &tasks {
-        if filter.active && !task_doc.frontmatter.status.is_active() {
-            continue;
-        }
-        children.push(build_task_node(slug, task_doc));
+    for task in tasks {
+        children.push(build_task_node(task));
     }
 
     Ok(TreeNode {
@@ -150,13 +161,13 @@ fn build_roadmap_node(doc: &Document<Roadmap>, phases: &[(String, Document<Phase
     )
 }
 
-fn build_task_node(slug: &str, doc: &Document<Task>) -> TreeNode {
+fn build_task_node(task: &TaskLeaf) -> TreeNode {
     item_node(
-        slug.to_string(),
+        task.slug.clone(),
         TreeNodeKind::Task,
-        Some(doc.frontmatter.status.to_string()),
+        Some(task.status.clone()),
         &ReviewTarget::Item(ItemRef::Task {
-            slug: slug.to_string(),
+            slug: task.slug.clone(),
         }),
         Vec::new(),
     )

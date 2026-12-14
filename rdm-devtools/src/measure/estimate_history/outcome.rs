@@ -159,9 +159,35 @@ fn count<I: Iterator>(it: I) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{Priority, RunDriver, RunTarget};
-    use rdm_core::ops::{self, CreateRoadmap, CreateTask};
-    use rdm_core::store::MemoryStore;
+    use rdm_core::model::{RunDriver, RunTarget, TaskStatus};
+    use rdm_core::ops::{self, CreateRoadmap};
+    use rdm_core::store::{MemoryStore, Store};
+
+    /// Writes open task `slug` of project `p` (low priority, body `b`),
+    /// created today, straight through the task kind's typed view: the task
+    /// operations live in the tasks extension.
+    fn seed_task(s: &mut impl Store, slug: &str) {
+        let doc = rdm_core::document::Document {
+            frontmatter: rdm_core::model::Task {
+                project: "p".to_string(),
+                title: slug.to_string(),
+                status: TaskStatus::Open,
+                priority: rdm_core::model::Priority::Low,
+                created: chrono::Local::now().date_naive(),
+                tags: None,
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: "b".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        };
+        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+    }
     use rdm_ext_plans::ops::CreatePlan;
     use rdm_ext_runs::ops::CreateRun;
 
@@ -181,18 +207,7 @@ mod tests {
         )
         .unwrap();
         for slug in ["chore", "other"] {
-            ops::task::create_task(
-                &mut s,
-                CreateTask {
-                    project: "p",
-                    slug,
-                    title: slug,
-                    priority: Priority::Low,
-                    tags: None,
-                    body: Some("b"),
-                },
-            )
-            .unwrap();
+            seed_task(&mut s, slug);
         }
         s
     }

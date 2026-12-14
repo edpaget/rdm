@@ -242,7 +242,7 @@ pub fn pending_review_items(store: &impl Store, project: &str) -> Result<Vec<Pen
         }
     }
 
-    let tasks = rdm_core::ops::task::list_tasks(store, project)?;
+    let tasks = rdm_core::io::list_tasks(store, project)?;
     for (slug, doc) in tasks {
         if doc.frontmatter.status == TaskStatus::NeedsReview {
             items.push(PendingReviewItem {

@@ -102,7 +102,7 @@ pub async fn list_tasks(
 
     let store = state.store();
     let tasks =
-        rdm_core::ops::task::list_tasks(&store, &project).map_err(|e| error_response(e, format))?;
+        rdm_core::io::list_tasks(&store, &project).map_err(|e| error_response(e, format))?;
 
     // Filter tasks.
     let mut filtered: Vec<_> = tasks

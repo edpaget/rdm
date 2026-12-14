@@ -149,28 +149,13 @@ impl std::fmt::Display for StatusWriteError {
     }
 }
 
-/// The `started_head` recorded on the phase or task `item`, if it has one:
-/// what a status write hands the worktrees extension to default a source
-/// binding's base to. `None` for any other item, or one that cannot be read.
-#[must_use]
-pub fn recorded_started_head(store: &impl Store, project: &str, item: &ItemRef) -> Option<String> {
-    match item {
-        ItemRef::Phase { roadmap, stem } => crate::io::load_phase(store, project, roadmap, stem)
-            .ok()
-            .and_then(|doc| doc.frontmatter.started_head),
-        ItemRef::Task { slug } => crate::io::load_task(store, project, slug)
-            .ok()
-            .and_then(|doc| doc.frontmatter.started_head),
-        _ => None,
-    }
-}
-
 /// The needs-review warning: the stamped `review_sha` has nothing to review.
 ///
 /// For a phase, a sibling phase's stamped (or landed) commit that `HEAD`
 /// contains is the baseline: `review_sha` equal to the latest such sibling
-/// means no new commit since. Otherwise — and always for a task — the
-/// baseline is the default branch. Any git failure suppresses the warning.
+/// means no new commit since. Otherwise — and always for any other kind —
+/// the baseline is the default branch, and the warning names the item by
+/// its kind. Any git failure suppresses the warning.
 fn needs_review_warning(
     store: &impl Store,
     project: &str,
@@ -183,13 +168,19 @@ fn needs_review_warning(
     if review_branch == Some(default_branch) {
         return None;
     }
+    let (kind, name) = match &req.item {
+        ItemRef::Roadmap { roadmap } => ("roadmap", roadmap.as_str()),
+        ItemRef::Phase { stem, .. } => ("phase", stem.as_str()),
+        ItemRef::Task { slug } => ("task", slug.as_str()),
+        ItemRef::Plan { slug } => ("plan", slug.as_str()),
+    };
+    let beyond_default = || match (env.is_ancestor)(review_sha, default_branch) {
+        Ok(true) => Some(format!(
+            "warning: {kind} '{name}' is now needs-review, but HEAD has no commits beyond '{default_branch}' — there may be nothing to review. Confirm this {kind}'s work was committed before finalizing."
+        )),
+        _ => None,
+    };
     match &req.item {
-        ItemRef::Task { slug } => match (env.is_ancestor)(review_sha, default_branch) {
-            Ok(true) => Some(format!(
-                "warning: task '{slug}' is now needs-review, but HEAD has no commits beyond '{default_branch}' — there may be nothing to review. Confirm this task's work was committed before finalizing."
-            )),
-            _ => None,
-        },
         ItemRef::Phase { roadmap, stem } => {
             env.checkout?;
             let phases = crate::ops::phase::list_phases(store, project, roadmap).ok()?;
@@ -239,14 +230,9 @@ fn needs_review_warning(
                 }
                 return None;
             }
-            match (env.is_ancestor)(review_sha, default_branch) {
-                Ok(true) => Some(format!(
-                    "warning: phase '{stem}' is now needs-review, but HEAD has no commits beyond '{default_branch}' — there may be nothing to review. Confirm this phase's work was committed before finalizing."
-                )),
-                _ => None,
-            }
+            beyond_default()
         }
-        _ => None,
+        _ => beyond_default(),
     }
 }
 

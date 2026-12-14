@@ -16,7 +16,6 @@ use rdm_core::model::{
     Anchor, AnchorState, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
     ReviewTarget,
 };
-use rdm_core::ops::CreateTask;
 use rdm_core::ops::links::{BacklinkRef, BacklinkTarget, CodeAnnotation, ReferringDoc};
 use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_core::store::MemoryStore;
@@ -162,9 +161,9 @@ fn seed_code_annotations(store: &mut MemoryStore) {
             anchorless_comment(4, AnchorState::PathMissing, Some("src/gone.rs")),
         ],
     );
-    rdm_core::ops::task::create_task(
+    seed_task(
         store,
-        CreateTask {
+        SeedTask {
             project: "demo",
             slug: "floating",
             title: "Floating",
@@ -600,9 +599,9 @@ fn head_missing_is_an_unverified_file_match() {
 /// Seeds a task whose body is `[x](<uri>)`.
 fn seed_linking_task(store: &mut MemoryStore, slug: &str, uri: &str) {
     let body = format!("See [x]({uri}).");
-    rdm_core::ops::task::create_task(
+    seed_task(
         store,
-        CreateTask {
+        SeedTask {
             project: "demo",
             slug,
             title: slug,
@@ -711,4 +710,58 @@ fn revision_query_propagates_a_document_revision_git_failure() {
     let err =
         code_annotations(&store, &source, "demo", &code_target(LIB, Some(H1), None)).unwrap_err();
     assert!(matches!(&err, Error::Core(CoreError::Git(_))), "{err:?}");
+}
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+struct SeedTask<'a> {
+    project: &'a str,
+    slug: &'a str,
+    title: &'a str,
+    priority: rdm_core::model::Priority,
+    tags: Option<Vec<String>>,
+    body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today, straight through the task
+/// kind's typed view: the task operations live in the tasks extension.
+fn seed_task(
+    store: &mut impl rdm_core::store::Store,
+    req: SeedTask<'_>,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let doc = rdm_core::document::Document {
+        frontmatter: rdm_core::model::Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: rdm_core::model::TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
 }

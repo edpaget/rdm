@@ -114,15 +114,30 @@ fn seed(gated: bool) -> MemoryStore {
         },
     )
     .unwrap();
-    rdm_core::ops::task::create_task(
+    // The task is written as its kind's typed view: the task operations
+    // live in the tasks extension.
+    rdm_core::io::write_task(
         &mut store,
-        rdm_core::ops::CreateTask {
-            project: PROJECT,
-            slug: TASK,
-            title: "Solo",
-            priority: rdm_core::model::Priority::Medium,
-            tags: None,
-            body: None,
+        PROJECT,
+        TASK,
+        &rdm_core::document::Document {
+            frontmatter: rdm_core::model::Task {
+                project: PROJECT.to_string(),
+                title: "Solo".to_string(),
+                status: rdm_core::model::TaskStatus::Open,
+                priority: rdm_core::model::Priority::Medium,
+                created: chrono::Local::now().date_naive(),
+                tags: None,
+                completed: None,
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         },
     )
     .unwrap();

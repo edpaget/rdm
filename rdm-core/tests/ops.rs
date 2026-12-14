@@ -2459,12 +2459,44 @@ fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, t
     .unwrap();
 }
 
+/// Writes task `slug` of `project` at `status` as the task kind's typed view,
+/// created today and, at a terminal status, completed today: the task
+/// operations live in the tasks extension, outside rdm-core.
+fn seed_task(store: &mut MemoryStore, project: &str, slug: &str, title: &str, status: TaskStatus) {
+    let today = chrono::Local::now().date_naive();
+    rdm_core::io::write_task(
+        store,
+        project,
+        slug,
+        &Document {
+            frontmatter: Task {
+                project: project.to_string(),
+                title: title.to_string(),
+                status,
+                priority: Priority::Medium,
+                created: today,
+                tags: None,
+                completed: status.is_terminal().then_some(today),
+                commit: None,
+                review_sha: None,
+                review_branch: None,
+                started_head: None,
+                close_reason: None,
+                gate_override: None,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        },
+    )
+    .unwrap();
+}
+
 const PLAN_TEXT: &str = "---\nproject: fbm\nplan: x\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n";
 const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments: []\n---\n";
 
 #[test]
 fn listing_skips_what_is_not_a_document_of_the_kind() {
-    use rdm_core::ops::{phase, roadmap, task};
+    use rdm_core::ops::{phase, roadmap};
 
     let mut store = setup_with_roadmap();
     let p = "projects/fbm";
@@ -2501,12 +2533,12 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         put(&mut store, &format!("{p}/{dir}/sub/nested.md"), text);
     }
     let expected = ["B", "a", "foo", "foo-bar"];
-    let listed: Vec<String> = task::list_tasks(&store, "fbm")
+    let listed: Vec<String> = rdm_core::io::list_tasks(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(slug, _)| slug)
         .collect();
-    assert_eq!(listed, expected, "task::list_tasks");
+    assert_eq!(listed, expected, "io::list_tasks");
     let listed: Vec<String> = rdm_core::io::list_plans(&store, "fbm")
         .unwrap()
         .into_iter()
@@ -2571,28 +2603,19 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
 
 #[test]
 fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
-    use rdm_core::ops::{project, task};
+    use rdm_core::ops::project;
 
     // Before the kind registry, listing these failed: the lister stripped
     // every `.md` off `x.md.md` and then could not load task `x`.
     let mut store = MemoryStore::new();
     project::create_project(&mut store, "p", "P").unwrap();
-    task::create_task(
-        &mut store,
-        rdm_core::ops::CreateTask {
-            project: "p",
-            slug: "x.md",
-            title: "X",
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    seed_task(&mut store, "p", "x.md", "X", TaskStatus::Open);
     // A plan is written as its kind's typed view: the plan operations live
     // in the plans extension, outside rdm-core, whose
     // `create_plan_keeps_a_slug_ending_in_md` covers `create_plan`.
     write_plan(&mut store, "p", "y.md", "Y", "x.md");
 
-    let tasks: Vec<(String, String)> = task::list_tasks(&store, "p")
+    let tasks: Vec<(String, String)> = rdm_core::io::list_tasks(&store, "p")
         .unwrap()
         .into_iter()
         .map(|(slug, doc)| (slug, doc.frontmatter.title))
@@ -2625,7 +2648,7 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
     use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
-    use rdm_core::ops::{phase, project, roadmap, task};
+    use rdm_core::ops::{phase, project, roadmap};
     use rdm_core::paths::describe_path;
     use rdm_core::store::{DirEntryKind, RelPath};
 
@@ -2655,16 +2678,7 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         )
         .unwrap();
     }
-    task::create_task(
-        &mut store,
-        rdm_core::ops::CreateTask {
-            project: "p",
-            slug: "fix-it",
-            title: "Fix it",
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    seed_task(&mut store, "p", "fix-it", "Fix it", TaskStatus::Open);
     write_plan(&mut store, "p", "fix-it-plan", "Plan", "fix-it");
     // A review is written as its kind's typed view: the review operations
     // live in the reviews extension, outside rdm-core.
@@ -3089,7 +3103,7 @@ fn list_tasks_sorted() {
         },
     )
     .unwrap();
-    let tasks = rdm_core::ops::task::list_tasks(&store, "fbm").unwrap();
+    let tasks = rdm_core::io::list_tasks(&store, "fbm").unwrap();
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].0, "aaa-task");
     assert_eq!(tasks[1].0, "zzz-task");
@@ -3098,7 +3112,7 @@ fn list_tasks_sorted() {
 #[test]
 fn list_tasks_empty() {
     let store = setup_with_project();
-    let tasks = rdm_core::ops::task::list_tasks(&store, "fbm").unwrap();
+    let tasks = rdm_core::io::list_tasks(&store, "fbm").unwrap();
     assert!(tasks.is_empty());
 }
 
@@ -3106,7 +3120,7 @@ fn list_tasks_empty() {
 fn list_tasks_project_not_found() {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
-    let result = rdm_core::ops::task::list_tasks(&store, "nonexistent");
+    let result = rdm_core::io::list_tasks(&store, "nonexistent");
     assert!(matches!(result, Err(Error::ProjectNotFound(_))));
 }
 
@@ -7275,7 +7289,7 @@ fn merged_sources_leave_active_list() {
     seed_merge_task(&mut store, "dup", &[], "Dup.");
     rdm_core::ops::task::merge_tasks(&mut store, "fbm", "survivor", &["dup".to_string()]).unwrap();
 
-    let all = rdm_core::ops::task::list_tasks(&store, "fbm").unwrap();
+    let all = rdm_core::io::list_tasks(&store, "fbm").unwrap();
     let active =
         rdm_core::ops::task::filter_tasks(all.clone(), &rdm_core::ops::task::TaskFilter::default());
     let active_slugs: Vec<&str> = active.iter().map(|(s, _)| s.as_str()).collect();
@@ -7445,31 +7459,7 @@ fn seed_every_status() -> MemoryStore {
         TaskStatus::WontFix,
     ] {
         let slug = format!("task-{status}");
-        rdm_core::ops::task::create_task(
-            &mut store,
-            rdm_core::ops::task::CreateTask {
-                project: "fbm",
-                slug: &slug,
-                title: &slug,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "fbm",
-            &slug,
-            Some(status),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        seed_task(&mut store, "fbm", &slug, &slug, status);
     }
     store
 }
@@ -7499,11 +7489,24 @@ fn filter_phases_active_keeps_exactly_the_active_work_group() {
     assert_eq!(every.len(), all.len());
 }
 
+/// Every task in `fbm` as a tree leaf, unfiltered.
+fn every_task_leaf(store: &MemoryStore) -> Vec<rdm_core::tree::TaskLeaf> {
+    rdm_core::io::list_tasks(store, "fbm")
+        .unwrap()
+        .into_iter()
+        .map(|(slug, doc)| rdm_core::tree::TaskLeaf {
+            slug,
+            status: doc.frontmatter.status.to_string(),
+        })
+        .collect()
+}
+
 #[test]
 fn build_tree_default_keeps_everything_and_carries_refs() {
     use rdm_core::tree::{TreeFilter, TreeNodeKind, build_tree};
     let store = seed_every_status();
-    let tree = build_tree(&store, "fbm", &TreeFilter::default()).unwrap();
+    let leaves = every_task_leaf(&store);
+    let tree = build_tree(&store, "fbm", &TreeFilter::default(), &leaves).unwrap();
     assert_eq!(tree.item_ref, None);
     let roadmaps: Vec<_> = tree
         .children
@@ -7537,10 +7540,12 @@ fn build_tree_default_keeps_everything_and_carries_refs() {
 }
 
 #[test]
-fn build_tree_active_keeps_active_items_and_drops_idle_roadmaps() {
+fn build_tree_active_keeps_active_phases_and_the_given_task_leaves() {
     use rdm_core::tree::{TreeFilter, TreeNodeKind, build_tree};
     let store = seed_every_status();
-    let tree = build_tree(&store, "fbm", &TreeFilter { active: true }).unwrap();
+    // The caller narrows the task leaves; the tree keeps exactly those.
+    let leaves: Vec<_> = every_task_leaf(&store).into_iter().take(2).collect();
+    let tree = build_tree(&store, "fbm", &TreeFilter { active: true }, &leaves).unwrap();
     let roadmaps: Vec<_> = tree
         .children
         .iter()
@@ -7554,7 +7559,6 @@ fn build_tree_active_keeps_active_items_and_drops_idle_roadmaps() {
     );
 
     let active_phase = |s: &str| s.parse::<PhaseStatus>().unwrap().is_active();
-    let active_task = |s: &str| s.parse::<TaskStatus>().unwrap().is_active();
     let two_way = &tree.children[0];
     assert_eq!(two_way.children.len(), 3);
     assert!(
@@ -7567,13 +7571,13 @@ fn build_tree_active_keeps_active_items_and_drops_idle_roadmaps() {
         .children
         .iter()
         .filter(|n| n.kind == TreeNodeKind::Task)
+        .map(|n| (n.name.clone(), n.status.clone().unwrap()))
         .collect();
-    assert_eq!(tasks.len(), 3);
-    assert!(
-        tasks
-            .iter()
-            .all(|t| active_task(t.status.as_deref().unwrap()))
-    );
+    let expected: Vec<_> = leaves
+        .iter()
+        .map(|leaf| (leaf.slug.clone(), leaf.status.clone()))
+        .collect();
+    assert_eq!(tasks, expected);
 }
 
 // -- Pin: review targets and plan references read and render byte for byte

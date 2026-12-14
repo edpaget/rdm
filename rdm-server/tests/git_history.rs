@@ -68,9 +68,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
         },
     )
     .unwrap();
-    rdm_core::ops::task::create_task(
+    seed_task(
         &mut store,
-        rdm_core::ops::task::CreateTask {
+        SeedTask {
             project: "demo",
             slug: "bug-1",
             title: "Fix Bug One",
@@ -111,21 +111,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
         TitleUpdate::Keep,
     )
     .unwrap();
-    rdm_core::ops::task::update_task(
-        &mut store,
-        "demo",
-        "bug-1",
-        None,
-        None,
-        TagsUpdate::Keep,
-        BodyUpdate::Set("new-body-marker".to_string()),
-        None,
-        None,
-        None,
-        None,
-        TitleUpdate::Keep,
-    )
-    .unwrap();
+    let mut task = rdm_core::io::load_task(&store, "demo", "bug-1").unwrap();
+    task.body = "new-body-marker".to_string();
+    rdm_core::io::write_task(&mut store, "demo", "bug-1", &task).unwrap();
     Store::commit(&mut store).unwrap();
     store
         .commit_whole_tree("overwrite bodies with new markers")
@@ -356,4 +344,58 @@ async fn default_store_factory_uses_git_store_for_git_repo() {
     let body = resp.text().await.unwrap();
     assert!(body.contains("original-body-marker"));
     assert!(!body.contains("new-body-marker"));
+}
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+struct SeedTask<'a> {
+    project: &'a str,
+    slug: &'a str,
+    title: &'a str,
+    priority: rdm_core::model::Priority,
+    tags: Option<Vec<String>>,
+    body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today, straight through the task
+/// kind's typed view: the task operations live in the tasks extension.
+fn seed_task(
+    store: &mut impl rdm_core::store::Store,
+    req: SeedTask<'_>,
+) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
+    let doc = rdm_core::document::Document {
+        frontmatter: rdm_core::model::Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: rdm_core::model::TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
 }

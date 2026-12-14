@@ -333,7 +333,8 @@ impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
 /// Prepares a `phase update`/`task update` status write at `site` through
 /// [`rdm_extkit::status::prepare_write`], the sequence the `phase.update`
 /// and `task.update` operations run: the worktree side through the host's
-/// `worktree.status` operation, the stamp from the invoking checkout, then
+/// `worktree.status` operation (handed `started_head`, the item's recorded
+/// one, which the caller read), the stamp from the invoking checkout, then
 /// the `reviewed` gate's setting `gate_enabled`. `kit` names the extension
 /// whose operation the command mirrors, the namespace of a refusal's code.
 ///
@@ -341,11 +342,13 @@ impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
 ///
 /// The worktree side's error, the write's refusal, then the gate setting's
 /// error, each with its own message.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_status_write<E: std::fmt::Display>(
     kit: rdm_extkit::Kit,
     mut site: CommandSite<'_>,
     project: &str,
     request: &rdm_core::ops::status_write::StatusWriteRequest<'_>,
+    started_head: Option<String>,
     start_commit: Option<String>,
     reviewed: bool,
     gate_enabled: std::result::Result<bool, E>,
@@ -357,6 +360,7 @@ pub(crate) fn prepare_status_write<E: std::fmt::Display>(
         &mut site,
         project,
         request,
+        started_head,
         start_commit,
         reviewed,
         gate_enabled,
@@ -628,6 +632,7 @@ mod prepare_status_write_tests {
             site,
             "demo",
             request,
+            None,
             start_commit,
             reviewed,
             Ok::<bool, String>(true),

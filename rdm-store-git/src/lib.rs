@@ -4179,20 +4179,40 @@ with its new content identity: {after:?}"
     /// need a project whose `project.md` is *not* in HEAD.
     fn make_task_in(store: &mut GitStore, project: &str, slug: &str) {
         rdm_core::ops::mutate(store, |s| {
-            rdm_core::ops::task::create_task(
-                s,
-                rdm_core::ops::task::CreateTask {
-                    project,
-                    slug,
-                    title: slug,
+            let doc = rdm_core::document::Document {
+                frontmatter: rdm_core::model::Task {
+                    project: project.to_string(),
+                    title: slug.to_string(),
+                    status: rdm_core::model::TaskStatus::Open,
                     priority: rdm_core::model::Priority::Medium,
+                    created: chrono::Local::now().date_naive(),
                     tags: None,
-                    body: Some("body"),
+                    completed: None,
+                    commit: None,
+                    review_sha: None,
+                    review_branch: None,
+                    started_head: None,
+                    close_reason: None,
+                    gate_override: None,
                 },
-            )
-            .map(|_| ())
+                body: "body".to_string(),
+                unknown: rdm_core::document::UnknownKeys::default(),
+            };
+            rdm_core::io::write_task(s, project, slug, &doc)
         })
         .unwrap();
+    }
+
+    /// Rewrites task `slug` of project `demo` through the task kind's typed
+    /// view, with `edit` applied to its document.
+    fn edit_task(
+        store: &mut impl rdm_core::store::Store,
+        slug: &str,
+        edit: impl FnOnce(&mut rdm_core::document::Document<rdm_core::model::Task>),
+    ) -> rdm_core::error::Result<()> {
+        let mut doc = rdm_core::io::load_task(store, "demo", slug)?;
+        edit(&mut doc);
+        rdm_core::io::write_task(store, "demo", slug, &doc)
     }
 
     /// Every path in HEAD's tree — not just the ones the tip commit changed.
@@ -4360,21 +4380,7 @@ with its new content identity: {after:?}"
         // byte-identical to what's already at HEAD.
         let path = rdm_core::paths::task_path("demo", "t1");
         rdm_core::ops::mutate(&mut store_a, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "t1",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Set("t1".to_string()),
-            )
-            .map(|_| ())
+            edit_task(s, "t1", |doc| doc.frontmatter.title = "t1".to_string())
         })
         .unwrap();
 
@@ -4397,21 +4403,7 @@ with its new content identity: {after:?}"
         // Another session overwrites the same path and lands its edit.
         let mut store_b = switch_session(&dir, "unit-noop-b");
         rdm_core::ops::mutate(&mut store_b, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "t1",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("b's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "t1", |doc| doc.body = "b's edit".to_string())
         })
         .unwrap();
         let b_outcome = store_b.commit_changeset(Some("b's edit"), &[]).unwrap();
@@ -4442,21 +4434,7 @@ with its new content identity: {after:?}"
         store_a.commit_changeset(Some("land t1"), &[]).unwrap();
 
         rdm_core::ops::mutate(&mut store_a, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "t1",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Keep,
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Set("t1".to_string()),
-            )
-            .map(|_| ())
+            edit_task(s, "t1", |doc| doc.frontmatter.title = "t1".to_string())
         })
         .unwrap();
 
@@ -4475,21 +4453,7 @@ with its new content identity: {after:?}"
 
         let mut store_b = switch_session(&dir, "unit-all-noop-b");
         rdm_core::ops::mutate(&mut store_b, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "t1",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("b's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "t1", |doc| doc.body = "b's edit".to_string())
         })
         .unwrap();
         let b_outcome = store_b.commit_changeset(Some("b's edit"), &[]).unwrap();
@@ -5127,21 +5091,7 @@ with its new content identity: {after:?}"
         // Write-then-discard: a follow-up edit to an already-committed path,
         // touched only by this session, inside one uncommitted batch.
         rdm_core::ops::mutate(&mut store, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "existing",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("updated body".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "existing", |doc| doc.body = "updated body".to_string())
         })
         .unwrap();
 
@@ -5183,21 +5133,7 @@ with its new content identity: {after:?}"
         mine.commit_changeset(Some("seed contested"), &[]).unwrap();
         // A's own edit, journaled but never committed.
         rdm_core::ops::mutate(&mut mine, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "contested",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("A's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "contested", |doc| doc.body = "A's edit".to_string())
         })
         .unwrap();
         drop(mine);
@@ -5211,21 +5147,7 @@ with its new content identity: {after:?}"
         };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         rdm_core::ops::mutate(&mut theirs, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "contested",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("B's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "contested", |doc| doc.body = "B's edit".to_string())
         })
         .unwrap();
         drop(theirs);
@@ -5274,21 +5196,9 @@ with its new content identity: {after:?}"
         let mut theirs = GitStore::new(dir.path()).unwrap();
         make_task(&mut theirs, "deleted-then-recreated");
         rdm_core::ops::mutate(&mut theirs, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "deleted-then-recreated",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("B's recreated content".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "deleted-then-recreated", |doc| {
+                doc.body = "B's recreated content".to_string()
+            })
         })
         .unwrap();
         drop(theirs);
@@ -5328,21 +5238,9 @@ with its new content identity: {after:?}"
             .unwrap();
         // A's own edit, journaled but never committed.
         rdm_core::ops::mutate(&mut mine, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "legacy-contested",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("A's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "legacy-contested", |doc| {
+                doc.body = "A's edit".to_string()
+            })
         })
         .unwrap();
 
@@ -5366,21 +5264,9 @@ with its new content identity: {after:?}"
         unsafe { std::env::set_var(rdm_kernel::session::RDM_SESSION_ENV, "unit-disc-legacy-b") };
         let mut theirs = GitStore::new(dir.path()).unwrap();
         rdm_core::ops::mutate(&mut theirs, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "legacy-contested",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("B's edit".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "legacy-contested", |doc| {
+                doc.body = "B's edit".to_string()
+            })
         })
         .unwrap();
         drop(theirs);
@@ -5429,21 +5315,9 @@ with its new content identity: {after:?}"
             .commit_changeset(Some("seed vanishing-write"), &[])
             .unwrap();
         rdm_core::ops::mutate(&mut store, |s| {
-            rdm_core::ops::task::update_task(
-                s,
-                "demo",
-                "vanishing-write",
-                None,
-                None,
-                rdm_core::ops::update::TagsUpdate::Keep,
-                rdm_core::ops::update::BodyUpdate::Set("uncommitted update".to_string()),
-                None,
-                None,
-                None,
-                None,
-                rdm_core::ops::update::TitleUpdate::Keep,
-            )
-            .map(|_| ())
+            edit_task(s, "vanishing-write", |doc| {
+                doc.body = "uncommitted update".to_string()
+            })
         })
         .unwrap();
 

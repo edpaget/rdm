@@ -486,7 +486,7 @@ fn search_tasks<S: Store>(
     if !filter.wants(ItemKind::Task) {
         return;
     }
-    let Ok(tasks) = rdm_core::ops::task::list_tasks(store, project) else {
+    let Ok(tasks) = rdm_core::io::list_tasks(store, project) else {
         return;
     };
     for (slug, task_doc) in &tasks {
@@ -698,6 +698,7 @@ impl SearchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_task::{SeedTask, seed_task, set_task_status};
     use rdm_core::builtin_kinds::builtin;
     use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
     use rdm_core::store::MemoryStore;
@@ -793,9 +794,9 @@ mod tests {
         .unwrap();
 
         // Create tasks
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "fix-login-bug",
                 title: "Fix Login Bug",
@@ -805,9 +806,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "add-search",
                 title: "Add Search Feature",
@@ -819,21 +820,7 @@ mod tests {
         .unwrap();
 
         // Mark one task as done
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "fix-login-bug",
-            Some(TaskStatus::Done),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "fix-login-bug", TaskStatus::Done).unwrap();
 
         store
     }
@@ -962,21 +949,7 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move the add-search task to reviewed.
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "add-search",
-            Some(TaskStatus::Reviewed),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "add-search", TaskStatus::Reviewed).unwrap();
 
         let filter = SearchFilter {
             status: Some(ItemStatus::Task(TaskStatus::Reviewed)),
@@ -1009,21 +982,7 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        rdm_core::ops::task::update_task(
-            &mut store,
-            "acme",
-            "add-search",
-            Some(TaskStatus::NeedsReview),
-            None,
-            rdm_core::ops::TagsUpdate::Keep,
-            rdm_core::ops::BodyUpdate::Keep,
-            None,
-            None,
-            None,
-            None,
-            rdm_core::ops::TitleUpdate::Keep,
-        )
-        .unwrap();
+        set_task_status(&mut store, "acme", "add-search", TaskStatus::NeedsReview).unwrap();
 
         let filter = SearchFilter {
             status: Some(ItemStatus::Either(
@@ -1070,9 +1029,9 @@ mod tests {
 
         // Create a second project
         rdm_core::ops::project::create_project(&mut store, "other", "Other Project").unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "other",
                 slug: "other-task",
                 title: "Other Task",
@@ -1133,9 +1092,9 @@ mod tests {
         rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
 
         // One task with a title that exactly matches the query
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "p",
                 slug: "exact-match",
                 title: "authentication",
@@ -1145,9 +1104,9 @@ mod tests {
         )
         .unwrap();
         // Another task whose body vaguely matches (low score)
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "p",
                 slug: "vague-match",
                 title: "Unrelated Topic",
@@ -1336,9 +1295,9 @@ mod tests {
         )
         .unwrap();
 
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "p",
                 slug: "bug-fix",
                 title: "Bug Fix Task",
@@ -1348,9 +1307,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "p",
                 slug: "untagged-task",
                 title: "Untagged Task",
@@ -1766,9 +1725,9 @@ mod tests {
     fn multi_kind_filter_drops_reviews_before_any_limit() {
         let mut store = setup_test_store();
         add_review(&mut store);
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "acme",
                 slug: "quokka-habitat",
                 title: "Quokka habitat",

@@ -2288,6 +2288,44 @@ pub(crate) mod test_plan {
     }
 }
 
+/// Tasks written as the task kind's typed view, for tests that need one
+/// without the tasks extension.
+#[cfg(test)]
+pub(crate) mod test_task {
+    use rdm_core::document::{Document, UnknownKeys};
+    use rdm_core::model::{Priority, Task, TaskStatus};
+    use rdm_core::store::Store;
+
+    /// Writes open task `slug` of `project`, titled `title`, created today.
+    pub(crate) fn write(store: &mut impl Store, project: &str, slug: &str, title: &str) {
+        rdm_core::io::write_task(
+            store,
+            project,
+            slug,
+            &Document {
+                frontmatter: Task {
+                    project: project.to_string(),
+                    title: title.to_string(),
+                    status: TaskStatus::Open,
+                    priority: Priority::Medium,
+                    created: chrono::Local::now().date_naive(),
+                    tags: None,
+                    completed: None,
+                    commit: None,
+                    review_sha: None,
+                    review_branch: None,
+                    started_head: None,
+                    close_reason: None,
+                    gate_override: None,
+                },
+                body: String::new(),
+                unknown: UnknownKeys::default(),
+            },
+        )
+        .expect("write the task");
+    }
+}
+
 #[cfg(test)]
 mod start_target_tests {
     use super::*;
@@ -2363,16 +2401,7 @@ mod start_target_tests {
                 project.render().unwrap(),
             )
             .unwrap();
-        rdm_core::ops::task::create_task(
-            &mut store,
-            rdm_core::ops::task::CreateTask {
-                project: "test",
-                slug: "fix-login",
-                title: "Fix login",
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        test_task::write(&mut store, "test", "fix-login", "Fix login");
         test_plan::write(
             &mut store,
             "test",
@@ -3211,16 +3240,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
-            &mut store,
-            rdm_core::ops::task::CreateTask {
-                project: "test",
-                slug: "fix-login",
-                title: "Fix login",
-                ..Default::default()
-            },
-        )
-        .unwrap();
+        test_task::write(&mut store, "test", "fix-login", "Fix login");
         store
     }
 

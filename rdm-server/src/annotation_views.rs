@@ -253,6 +253,7 @@ fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_task::{SeedTask, seed_task};
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{
         Anchor, AnchorState, Plan, PlanStatus, Review, ReviewComment, ReviewCommentStatus,
@@ -365,9 +366,9 @@ mod tests {
             project.render().unwrap(),
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        seed_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug: "linker",
                 title: "Linker",

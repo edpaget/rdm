@@ -650,6 +650,7 @@ fn review_ref_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_task::SeedTask;
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::Priority;
     use rdm_store_fs::FsStore;
@@ -664,9 +665,9 @@ mod tests {
     }
 
     fn seed_task(store: &mut FsStore, slug: &str, title: &str) {
-        rdm_core::ops::task::create_task(
+        crate::test_task::seed_task(
             store,
-            rdm_core::ops::task::CreateTask {
+            SeedTask {
                 project: "demo",
                 slug,
                 title,
