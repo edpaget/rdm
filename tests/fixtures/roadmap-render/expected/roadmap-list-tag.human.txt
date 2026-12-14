@@ -1,0 +1,5 @@
+$ rdm roadmap list --tag core --format human --project test
+status: 0
+--- stdout
+alpha — Alpha (1/4 done) [high] [tags: core]
+--- stderr

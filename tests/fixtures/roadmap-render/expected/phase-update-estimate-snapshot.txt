@@ -1,0 +1,38 @@
+$ rdm phase update 2 --roadmap alpha --difficulty easy --expected-estimate-snapshot <snapshot> --body Estimated. --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Estimated.\n",
+  "difficulty": "easy",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "model": "small",
+  "next_phase": "phase-3-three",
+  "phase": 2,
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "prev_phase": "phase-1-one",
+  "ref": "alpha/phase-2-two",
+  "review_ref": "phase/alpha/phase-2-two",
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-2-two",
+  "tags": [
+    "parser"
+  ],
+  "title": "Two"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

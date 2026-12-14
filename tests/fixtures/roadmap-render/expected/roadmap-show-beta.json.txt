@@ -1,0 +1,30 @@
+$ rdm roadmap show beta --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "beta",
+  "ref": "beta",
+  "review_ref": "roadmap/beta",
+  "title": "Beta",
+  "total_phases": 1,
+  "done_phases": 0,
+  "progress": "0/1 done",
+  "phases": [
+    {
+      "number": 1,
+      "stem": "phase-1-start",
+      "ref": "beta/phase-1-start",
+      "review_ref": "phase/beta/phase-1-start",
+      "title": "Start",
+      "status": "not-started"
+    }
+  ],
+  "dependencies": [
+    "alpha"
+  ],
+  "priority": "low",
+  "body": "The beta roadmap.\n"
+}
+--- stderr

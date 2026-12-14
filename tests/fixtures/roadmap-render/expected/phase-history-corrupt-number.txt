@@ -1,0 +1,5 @@
+$ rdm phase history 1 --roadmap corrupt --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to resolve phase: failed to parse frontmatter in projects/test/archive/roadmaps/corrupt/phase-2-bad.md: invalid u32 at line 2, column 8

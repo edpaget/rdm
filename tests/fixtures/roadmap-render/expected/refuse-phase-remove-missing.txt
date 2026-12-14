@@ -1,0 +1,5 @@
+$ rdm phase remove 9 --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to resolve phase: phase not found: 9

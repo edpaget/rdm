@@ -1,0 +1,14 @@
+$ rdm roadmap depend gamma --on alpha --format human --project test
+status: 0
+--- stdout
+Added dependency: gamma → alpha
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+beta → alpha
+gamma → alpha
+--- stderr
+
+  (2 uncommitted change(s) — run `rdm status` for details)

@@ -1,0 +1,41 @@
+$ rdm list --all --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "slug": "alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "title": "Alpha",
+    "total_phases": 4,
+    "done_phases": 1,
+    "progress": "1/4 done",
+    "priority": "high",
+    "tags": [
+      "core"
+    ]
+  },
+  {
+    "slug": "beta",
+    "ref": "beta",
+    "review_ref": "roadmap/beta",
+    "title": "Beta",
+    "total_phases": 1,
+    "done_phases": 0,
+    "progress": "0/1 done",
+    "priority": "low"
+  },
+  {
+    "slug": "gamma",
+    "ref": "gamma",
+    "review_ref": "roadmap/gamma",
+    "title": "Gamma",
+    "total_phases": 2,
+    "done_phases": 2,
+    "progress": "complete",
+    "tags": [
+      "cleanup"
+    ]
+  }
+]
+--- stderr

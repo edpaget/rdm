@@ -1,0 +1,5 @@
+$ rdm phase history 1 --roadmap nope --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to resolve phase: roadmap not found: nope — create it with `rdm roadmap create`

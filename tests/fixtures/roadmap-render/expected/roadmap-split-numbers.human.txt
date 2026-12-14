@@ -1,0 +1,81 @@
+$ rdm roadmap split alpha --phases 3 4 --into delta --title Delta --depends-on --format human --project test
+status: 0
+--- stdout
+Split 2 phase(s) from 'alpha' into new roadmap 'delta'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Two | in-progress | - | - | phase-2-two |
+--- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase list --roadmap delta --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | Three | not-started | moderate | large | phase-1-three |
+| 2 | Four | blocked | - | - | phase-2-four |
+--- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
+$ rdm roadmap show delta --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "delta",
+  "ref": "delta",
+  "review_ref": "roadmap/delta",
+  "title": "Delta",
+  "total_phases": 2,
+  "done_phases": 0,
+  "progress": "0/2 done",
+  "phases": [
+    {
+      "number": 1,
+      "stem": "phase-1-three",
+      "ref": "delta/phase-1-three",
+      "review_ref": "phase/delta/phase-1-three",
+      "title": "Three",
+      "status": "not-started",
+      "difficulty": "moderate",
+      "model": "large"
+    },
+    {
+      "number": 2,
+      "stem": "phase-2-four",
+      "ref": "delta/phase-2-four",
+      "review_ref": "phase/delta/phase-2-four",
+      "title": "Four",
+      "status": "blocked"
+    }
+  ],
+  "dependencies": [
+    "alpha"
+  ],
+  "body": ""
+}
+--- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  deleted:  projects/test/roadmaps/alpha/phase-3-three.md
+  deleted:  projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  added:    projects/test/roadmaps/delta/phase-1-three.md
+  added:    projects/test/roadmaps/delta/phase-2-four.md
+  added:    projects/test/roadmaps/delta/roadmap.md
+  modified: rdm.toml
+
+7 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr

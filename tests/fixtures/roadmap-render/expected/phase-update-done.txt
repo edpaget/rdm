@@ -1,0 +1,46 @@
+$ rdm phase update 2 --roadmap alpha --status done --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → done
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Ship it.\n\nThen tell everyone.\n",
+  "completed": "<today>",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "next_phase": "phase-3-three",
+  "phase": 2,
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "prev_phase": "phase-1-one",
+  "ref": "alpha/phase-2-two",
+  "review_ref": "phase/alpha/phase-2-two",
+  "roadmap": "alpha",
+  "status": "done",
+  "stem": "phase-2-two",
+  "tags": [
+    "parser"
+  ],
+  "title": "Two"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+$ rdm roadmap list --project test
+status: 0
+--- stdout
+alpha — Alpha (2/4 done) [high] [tags: core]
+beta — Beta (0/1 done) [low]
+gamma — Gamma (2/2 done) [tags: cleanup]
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

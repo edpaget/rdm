@@ -1,0 +1,5 @@
+$ rdm roadmap split alpha --phases 3 --into beta --title Beta --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to split roadmap: 'beta' already exists — choose a different name

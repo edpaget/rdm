@@ -1,0 +1,13 @@
+$ rdm phase show 4 --roadmap alpha --format markdown --project test
+status: 0
+--- stdout
+# Phase 4: Four
+
+- **Stem:** phase-4-four
+- **Status:** blocked
+- **Blocked reason:** waiting on upstream
+
+Wait.
+
+> Prev: `rdm phase show phase-3-three --roadmap alpha --project test`
+--- stderr

@@ -1,0 +1,11 @@
+$ rdm roadmap list --format markdown --project test
+status: 0
+--- stdout
+## Roadmaps
+
+| Slug | Title | Progress | Priority | Tags |
+|---|---|---|---|---|
+| alpha | Alpha | 1/4 done | high | core |
+| beta | Beta | 0/1 done | low |  |
+| gamma | Gamma | complete |  | cleanup |
+--- stderr

@@ -1,0 +1,5 @@
+$ rdm next --roadmap beta --format markdown --project test
+status: 0
+--- stdout
+Blocked on dependencies: alpha
+--- stderr

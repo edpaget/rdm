@@ -1,0 +1,93 @@
+$ rdm phase create five --title Five --roadmap alpha --tags new --difficulty easy --model small --body The fifth phase. --no-edit --format human --project test
+status: 0
+--- stdout
+Created phase 'phase-5-five' in roadmap 'alpha'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Two | in-progress | - | - | phase-2-two |
+| 3 | Three | not-started | moderate | large | phase-3-three |
+| 4 | Four | blocked | - | - | phase-4-four |
+| 5 | Five | not-started | easy | small | phase-5-five |
+--- stderr
+
+  (3 uncommitted change(s) — run `rdm status` for details)
+$ rdm roadmap show alpha --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "alpha",
+  "ref": "alpha",
+  "review_ref": "roadmap/alpha",
+  "title": "Alpha",
+  "total_phases": 5,
+  "done_phases": 1,
+  "progress": "1/5 done",
+  "phases": [
+    {
+      "number": 1,
+      "stem": "phase-1-one",
+      "ref": "alpha/phase-1-one",
+      "review_ref": "phase/alpha/phase-1-one",
+      "title": "One",
+      "status": "done"
+    },
+    {
+      "number": 2,
+      "stem": "phase-2-two",
+      "ref": "alpha/phase-2-two",
+      "review_ref": "phase/alpha/phase-2-two",
+      "title": "Two",
+      "status": "in-progress",
+      "tags": [
+        "parser"
+      ]
+    },
+    {
+      "number": 3,
+      "stem": "phase-3-three",
+      "ref": "alpha/phase-3-three",
+      "review_ref": "phase/alpha/phase-3-three",
+      "title": "Three",
+      "status": "not-started",
+      "difficulty": "moderate",
+      "model": "large"
+    },
+    {
+      "number": 4,
+      "stem": "phase-4-four",
+      "ref": "alpha/phase-4-four",
+      "review_ref": "phase/alpha/phase-4-four",
+      "title": "Four",
+      "status": "blocked"
+    },
+    {
+      "number": 5,
+      "stem": "phase-5-five",
+      "ref": "alpha/phase-5-five",
+      "review_ref": "phase/alpha/phase-5-five",
+      "title": "Five",
+      "status": "not-started",
+      "tags": [
+        "new"
+      ],
+      "difficulty": "easy",
+      "model": "small"
+    }
+  ],
+  "priority": "high",
+  "tags": [
+    "core"
+  ],
+  "body": ""
+}
+--- stderr
+
+  (3 uncommitted change(s) — run `rdm status` for details)

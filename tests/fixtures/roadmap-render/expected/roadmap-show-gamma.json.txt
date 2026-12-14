@@ -1,0 +1,37 @@
+$ rdm roadmap show gamma --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "gamma",
+  "ref": "gamma",
+  "review_ref": "roadmap/gamma",
+  "title": "Gamma",
+  "total_phases": 2,
+  "done_phases": 2,
+  "progress": "complete",
+  "phases": [
+    {
+      "number": 1,
+      "stem": "phase-1-first",
+      "ref": "gamma/phase-1-first",
+      "review_ref": "phase/gamma/phase-1-first",
+      "title": "First",
+      "status": "done"
+    },
+    {
+      "number": 2,
+      "stem": "phase-2-second",
+      "ref": "gamma/phase-2-second",
+      "review_ref": "phase/gamma/phase-2-second",
+      "title": "Second",
+      "status": "done"
+    }
+  ],
+  "tags": [
+    "cleanup"
+  ],
+  "body": "The gamma roadmap.\n"
+}
+--- stderr

@@ -1,0 +1,43 @@
+$ rdm roadmap archive gamma --project test
+status: 0
+--- stdout
+Archived roadmap 'gamma' from project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  added:    projects/test/archive/roadmaps/gamma/notes.txt
+  added:    projects/test/archive/roadmaps/gamma/phase-1-first.md
+  added:    projects/test/archive/roadmaps/gamma/phase-2-second.md
+  added:    projects/test/archive/roadmaps/gamma/roadmap.md
+  deleted:  projects/test/roadmaps/gamma/notes.txt
+  deleted:  projects/test/roadmaps/gamma/phase-1-first.md
+  deleted:  projects/test/roadmaps/gamma/phase-2-second.md
+  deleted:  projects/test/roadmaps/gamma/roadmap.md
+
+8 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr
+$ rdm commit -m archive gamma
+status: 0
+--- stdout
+Committed 8 file(s).
+  commit: <commit>
+  changeset: cli-roadmap-render-test
+--- stderr
+$ git show --name-status --format=%s HEAD
+status: 0
+--- stdout
+archive gamma
+
+R100	projects/test/roadmaps/gamma/notes.txt	projects/test/archive/roadmaps/gamma/notes.txt
+R100	projects/test/roadmaps/gamma/phase-1-first.md	projects/test/archive/roadmaps/gamma/phase-1-first.md
+R100	projects/test/roadmaps/gamma/phase-2-second.md	projects/test/archive/roadmaps/gamma/phase-2-second.md
+R100	projects/test/roadmaps/gamma/roadmap.md	projects/test/archive/roadmaps/gamma/roadmap.md
+--- stderr
+$ rdm roadmap show gamma --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to load roadmap: roadmap not found: gamma — create it with `rdm roadmap create`

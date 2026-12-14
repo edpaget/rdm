@@ -1,0 +1,7 @@
+$ rdm next --roadmap gamma --format json --project test
+status: 0
+--- stdout
+{
+  "result": "nothing"
+}
+--- stderr

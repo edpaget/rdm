@@ -1,0 +1,7 @@
+$ rdm phase show 2 --roadmap alpha --numbered --project test
+status: 0
+--- stdout
+     1	Ship it.
+     2	
+     3	Then tell everyone.
+--- stderr

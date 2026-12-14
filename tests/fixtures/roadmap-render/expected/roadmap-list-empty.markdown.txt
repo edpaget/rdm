@@ -1,0 +1,5 @@
+$ rdm roadmap list --project empty --format markdown
+status: 0
+--- stdout
+No roadmaps found.
+--- stderr

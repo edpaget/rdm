@@ -1,0 +1,15 @@
+$ rdm tree --format human --project test
+status: 0
+--- stdout
+test
+├── alpha
+│   ├── phase-1-one [done]
+│   ├── phase-2-two [in-progress]
+│   ├── phase-3-three [not-started]
+│   └── phase-4-four [blocked]
+├── beta
+│   └── phase-1-start [not-started]
+└── gamma
+    ├── phase-1-first [done]
+    └── phase-2-second [done]
+--- stderr

@@ -1,0 +1,19 @@
+$ rdm roadmap list --tag core --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "slug": "alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "title": "Alpha",
+    "total_phases": 4,
+    "done_phases": 1,
+    "progress": "1/4 done",
+    "priority": "high",
+    "tags": [
+      "core"
+    ]
+  }
+]
+--- stderr

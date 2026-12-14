@@ -1,0 +1,23 @@
+$ rdm roadmap update beta --title Beta, renamed --priority critical --no-edit --format json --project test
+status: 0
+--- stdout
+Updated 'beta'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show beta --no-body --project test
+status: 0
+--- stdout
+# Beta, renamed
+
+Project: test  Slug: beta
+Priority: critical
+Progress: 0/1 phases done
+
+| # | Phase | Status |
+|---|---|---|
+| 1 | Start | not-started |
+
+Hint: rdm phase show <stem> --roadmap beta --project test
+--- stderr
+
+  (2 uncommitted change(s) — run `rdm status` for details)

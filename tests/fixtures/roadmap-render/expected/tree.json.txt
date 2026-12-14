@@ -1,0 +1,90 @@
+$ rdm tree --format json --project test
+status: 0
+--- stdout
+{
+  "name": "test",
+  "kind": "project",
+  "children": [
+    {
+      "name": "alpha",
+      "kind": "roadmap",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha",
+      "children": [
+        {
+          "name": "phase-1-one",
+          "kind": "phase",
+          "status": "done",
+          "ref": "alpha/phase-1-one",
+          "review_ref": "phase/alpha/phase-1-one",
+          "children": []
+        },
+        {
+          "name": "phase-2-two",
+          "kind": "phase",
+          "status": "in-progress",
+          "ref": "alpha/phase-2-two",
+          "review_ref": "phase/alpha/phase-2-two",
+          "children": []
+        },
+        {
+          "name": "phase-3-three",
+          "kind": "phase",
+          "status": "not-started",
+          "ref": "alpha/phase-3-three",
+          "review_ref": "phase/alpha/phase-3-three",
+          "children": []
+        },
+        {
+          "name": "phase-4-four",
+          "kind": "phase",
+          "status": "blocked",
+          "ref": "alpha/phase-4-four",
+          "review_ref": "phase/alpha/phase-4-four",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "beta",
+      "kind": "roadmap",
+      "ref": "beta",
+      "review_ref": "roadmap/beta",
+      "children": [
+        {
+          "name": "phase-1-start",
+          "kind": "phase",
+          "status": "not-started",
+          "ref": "beta/phase-1-start",
+          "review_ref": "phase/beta/phase-1-start",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "gamma",
+      "kind": "roadmap",
+      "ref": "gamma",
+      "review_ref": "roadmap/gamma",
+      "children": [
+        {
+          "name": "phase-1-first",
+          "kind": "phase",
+          "status": "done",
+          "ref": "gamma/phase-1-first",
+          "review_ref": "phase/gamma/phase-1-first",
+          "children": []
+        },
+        {
+          "name": "phase-2-second",
+          "kind": "phase",
+          "status": "done",
+          "ref": "gamma/phase-2-second",
+          "review_ref": "phase/gamma/phase-2-second",
+          "children": []
+        }
+      ]
+    }
+  ]
+}
+--- stderr

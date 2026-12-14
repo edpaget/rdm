@@ -1,0 +1,10 @@
+$ rdm next --roadmap beta --format json --project test
+status: 0
+--- stdout
+{
+  "result": "blocked-on-dependencies",
+  "unmet": [
+    "alpha"
+  ]
+}
+--- stderr

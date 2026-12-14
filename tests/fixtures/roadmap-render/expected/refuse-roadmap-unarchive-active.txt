@@ -1,0 +1,17 @@
+$ rdm roadmap archive gamma --project test
+status: 0
+--- stdout
+Archived roadmap 'gamma' from project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap create gamma --title Gamma again --no-edit --project test
+status: 0
+--- stdout
+Created roadmap 'gamma' in project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap unarchive gamma --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to unarchive roadmap: 'gamma' already exists — choose a different name

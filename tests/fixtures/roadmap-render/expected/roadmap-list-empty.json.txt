@@ -1,0 +1,5 @@
+$ rdm roadmap list --project empty --format json
+status: 0
+--- stdout
+[]
+--- stderr

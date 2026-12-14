@@ -1,0 +1,47 @@
+(in <source>) $ rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>__worktrees/roadmap-alpha
+--- stderr
+(in <source>) $ rdm phase update 2 --roadmap alpha --start-commit <source-head> --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Ship it.\n\nThen tell everyone.\n",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "next_phase": "phase-3-three",
+  "phase": 2,
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "prev_phase": "phase-1-one",
+  "ref": "alpha/phase-2-two",
+  "review_ref": "phase/alpha/phase-2-two",
+  "roadmap": "alpha",
+  "started_head": "<source-head>",
+  "status": "in-progress",
+  "stem": "phase-2-two",
+  "tags": [
+    "parser"
+  ],
+  "title": "Two"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+(in <source>) $ rdm phase update 2 --roadmap alpha --start-commit <source-head> --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update phase: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses

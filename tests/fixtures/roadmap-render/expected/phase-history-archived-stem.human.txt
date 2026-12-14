@@ -1,0 +1,5 @@
+$ rdm phase history phase-2-second --roadmap old --format human --project test
+status: 0
+--- stdout
+<fixture>c  2026-01-08 00:00  done          -          fixture
+--- stderr

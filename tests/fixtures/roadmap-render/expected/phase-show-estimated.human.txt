@@ -1,0 +1,15 @@
+$ rdm phase show 3 --roadmap alpha --format human --project test
+status: 0
+--- stdout
+# Phase 3: Three
+
+Stem: phase-3-three
+Status: not-started
+Difficulty: moderate
+Model: large
+
+Polish.
+
+Prev: rdm phase show phase-2-two --roadmap alpha --project test
+Next: rdm phase show phase-4-four --roadmap alpha --project test
+--- stderr

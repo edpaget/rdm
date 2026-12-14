@@ -1,0 +1,5 @@
+$ rdm next --roadmap alpha --format table --project test
+status: 1
+--- stdout
+--- stderr
+error: --format table is not supported for 'next'; use --format human, --format json, --format markdown, or omit --format

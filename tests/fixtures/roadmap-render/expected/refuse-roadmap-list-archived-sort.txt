@@ -1,0 +1,5 @@
+$ rdm roadmap list --archived --sort priority --project test
+status: 1
+--- stdout
+--- stderr
+error: --sort and --priority are not supported with --archived

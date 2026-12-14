@@ -1,0 +1,5 @@
+$ rdm next --roadmap nope --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to resolve next actionable phase: roadmap not found: nope — create it with `rdm roadmap create`

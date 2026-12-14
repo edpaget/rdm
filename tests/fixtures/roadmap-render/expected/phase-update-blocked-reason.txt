@@ -1,0 +1,52 @@
+$ rdm phase update 3 --roadmap alpha --status blocked --reason needs a decision --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-3-three' → blocked
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 3 --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 3: Three
+
+Stem: phase-3-three
+Status: blocked
+Difficulty: moderate
+Model: large
+Blocked reason: needs a decision
+
+Polish.
+
+Prev: rdm phase show phase-2-two --roadmap alpha --project test
+Next: rdm phase show phase-4-four --roadmap alpha --project test
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase update 3 --roadmap alpha --clear-reason --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-3-three' → blocked
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 3 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Polish.\n",
+  "difficulty": "moderate",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "model": "large",
+  "next_phase": "phase-4-four",
+  "phase": 3,
+  "prev_phase": "phase-2-two",
+  "ref": "alpha/phase-3-three",
+  "review_ref": "phase/alpha/phase-3-three",
+  "roadmap": "alpha",
+  "status": "blocked",
+  "stem": "phase-3-three",
+  "title": "Three"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

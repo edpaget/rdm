@@ -1,0 +1,21 @@
+$ rdm phase update 2 --roadmap alpha --add-tag lexer --remove-tag parser --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-2-two' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 2 --roadmap alpha --no-body --project test
+status: 0
+--- stdout
+# Phase 2: Two
+
+Stem: phase-2-two
+Status: in-progress
+Tags: lexer
+Plans: plan-a (approved)
+
+Prev: rdm phase show phase-1-one --roadmap alpha --project test
+Next: rdm phase show phase-3-three --roadmap alpha --project test
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

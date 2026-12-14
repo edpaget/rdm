@@ -1,0 +1,19 @@
+$ rdm phase show 1 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Build the parser.\n",
+  "commit": "b2b2b2b2",
+  "completed": "2026-01-04",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "next_phase": "phase-2-two",
+  "phase": 1,
+  "ref": "alpha/phase-1-one",
+  "review_ref": "phase/alpha/phase-1-one",
+  "roadmap": "alpha",
+  "status": "done",
+  "stem": "phase-1-one",
+  "title": "One"
+}
+--- stderr

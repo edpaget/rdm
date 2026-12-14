@@ -1,0 +1,28 @@
+$ rdm phase update 3 --roadmap alpha --status in-progress --no-edit --format json --project test
+status: 0
+--- stdout
+Updated 'phase-3-three' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase show 3 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "body": "Polish.\n",
+  "difficulty": "moderate",
+  "estimate_snapshot": "<digest>",
+  "kind": "phase",
+  "model": "large",
+  "next_phase": "phase-4-four",
+  "phase": 3,
+  "prev_phase": "phase-2-two",
+  "ref": "alpha/phase-3-three",
+  "review_ref": "phase/alpha/phase-3-three",
+  "roadmap": "alpha",
+  "status": "in-progress",
+  "stem": "phase-3-three",
+  "title": "Three"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

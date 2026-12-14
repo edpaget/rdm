@@ -1,0 +1,30 @@
+$ rdm roadmap create delta --title Delta --priority medium --tags new,ui --body The delta roadmap. --no-edit --format human --project test
+status: 0
+--- stdout
+Created roadmap 'delta' in project 'test'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show delta --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "delta",
+  "ref": "delta",
+  "review_ref": "roadmap/delta",
+  "title": "Delta",
+  "total_phases": 0,
+  "done_phases": 0,
+  "progress": "no phases",
+  "phases": [],
+  "priority": "medium",
+  "tags": [
+    "new",
+    "ui"
+  ],
+  "body": "The delta roadmap.\n"
+}
+--- stderr
+
+  (2 uncommitted change(s) — run `rdm status` for details)

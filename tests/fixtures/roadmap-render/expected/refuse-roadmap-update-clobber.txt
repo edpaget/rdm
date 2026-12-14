@@ -1,0 +1,5 @@
+$ rdm roadmap update alpha --body  --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: refusing to clear an existing body; pass `--clear-body` to confirm or `--body <text>` to replace it

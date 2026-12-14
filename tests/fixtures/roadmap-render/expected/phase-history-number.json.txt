@@ -1,0 +1,21 @@
+$ rdm phase history 2 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "sha": "<fixture>",
+    "committed_at": "2026-01-08T00:00:00Z",
+    "summary": "fixture",
+    "state": "parsed",
+    "frontmatter": {
+      "phase": 2,
+      "title": "Two",
+      "status": "in-progress",
+      "tags": [
+        "parser"
+      ]
+    },
+    "body": "Ship it.\n\nThen tell everyone.\n"
+  }
+]
+--- stderr

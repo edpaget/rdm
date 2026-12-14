@@ -1,0 +1,11 @@
+$ rdm next --roadmap alpha --format json --project test
+status: 0
+--- stdout
+{
+  "result": "phase",
+  "roadmap": "alpha",
+  "number": 2,
+  "stem": "phase-2-two",
+  "status": "in-progress"
+}
+--- stderr

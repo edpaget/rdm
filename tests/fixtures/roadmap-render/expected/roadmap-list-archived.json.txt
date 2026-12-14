@@ -1,0 +1,15 @@
+$ rdm roadmap list --archived --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "slug": "old",
+    "ref": "old",
+    "review_ref": "roadmap/old",
+    "title": "Old",
+    "total_phases": 2,
+    "done_phases": 2,
+    "progress": "complete"
+  }
+]
+--- stderr

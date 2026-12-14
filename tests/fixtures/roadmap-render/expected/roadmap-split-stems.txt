@@ -1,0 +1,33 @@
+$ rdm roadmap split alpha --phases phase-2-two phase-4-four --into delta --title Delta --project test
+status: 0
+--- stdout
+Split 2 phase(s) from 'alpha' into new roadmap 'delta'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Three | not-started | moderate | large | phase-2-three |
+--- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase list --roadmap delta --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | Two | in-progress | - | - | phase-1-two |
+| 2 | Four | blocked | - | - | phase-2-four |
+--- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)
+$ rdm roadmap deps --project test
+status: 0
+--- stdout
+beta → alpha
+--- stderr
+
+  (9 uncommitted change(s) — run `rdm status` for details)

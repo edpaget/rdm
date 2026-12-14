@@ -1,0 +1,9 @@
+$ rdm roadmap list --archived --format markdown --project test
+status: 0
+--- stdout
+## Roadmaps
+
+| Slug | Title | Progress | Priority |
+|---|---|---|---|
+| old | Old | complete |  |
+--- stderr

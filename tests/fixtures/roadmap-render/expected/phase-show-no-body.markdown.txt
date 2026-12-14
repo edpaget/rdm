@@ -1,0 +1,13 @@
+$ rdm phase show 2 --roadmap alpha --no-body --format markdown --project test
+status: 0
+--- stdout
+# Phase 2: Two
+
+- **Stem:** phase-2-two
+- **Status:** in-progress
+- **Tags:** parser
+- **Plans:** plan-a (approved)
+
+> Prev: `rdm phase show phase-1-one --roadmap alpha --project test`
+> Next: `rdm phase show phase-3-three --roadmap alpha --project test`
+--- stderr

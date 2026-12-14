@@ -1,0 +1,5 @@
+$ rdm next --roadmap gamma --format markdown --project test
+status: 0
+--- stdout
+Nothing actionable in gamma.
+--- stderr
