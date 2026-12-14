@@ -506,6 +506,24 @@ fn a_refused_inserting_create_writes_nothing() {
     assert_eq!(files_beneath(&store, &project_dir()), before);
 }
 
+#[test]
+fn an_inserting_create_that_would_shift_a_phase_past_u32_max_writes_nothing() {
+    let mut store = seeded(&[(1, "a", true), (u32::MAX, "z", true)]);
+    let before = files_beneath(&store, &project_dir());
+    for number in [u32::MAX, 1] {
+        let err = create(&mut store, "mid", Some(number));
+        assert!(
+            matches!(
+                err,
+                Err(Error::PhasePositionOutOfRange { to, count: 2, ref roadmap })
+                    if to == number && roadmap == ROADMAP
+            ),
+            "{err:?}"
+        );
+    }
+    assert_eq!(files_beneath(&store, &project_dir()), before);
+}
+
 // -- `split_phase` --
 
 fn split_req<'a>(source: &'a str, slug: &'a str) -> SplitPhase<'a> {
