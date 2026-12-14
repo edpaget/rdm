@@ -1,0 +1,40 @@
+$ rdm phase show bare --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 3: Bare
+
+Stem: bare
+Status: not-started
+
+Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+--- stderr
+$ rdm phase show phase-1-bare --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 3: Bare
+
+Stem: bare
+Status: not-started
+
+Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+--- stderr
+$ rdm phase show phase-9-bare --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 3: Bare
+
+Stem: bare
+Status: not-started
+
+Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+--- stderr
+$ rdm phase show 3 --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 3: Bare
+
+Stem: bare
+Status: not-started
+
+Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+--- stderr

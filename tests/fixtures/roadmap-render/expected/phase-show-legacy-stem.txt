@@ -1,0 +1,22 @@
+$ rdm phase show phase-1-legacy --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 1: Legacy
+
+Stem: phase-1-legacy
+Status: done
+Completed: 2026-01-03
+
+Next: rdm phase show bare --roadmap mixed --project test
+--- stderr
+$ rdm phase show 1 --roadmap mixed --no-body --project test
+status: 0
+--- stdout
+# Phase 1: Legacy
+
+Stem: phase-1-legacy
+Status: done
+Completed: 2026-01-03
+
+Next: rdm phase show bare --roadmap mixed --project test
+--- stderr

@@ -122,7 +122,7 @@ fn next_fresh_roadmap_prints_phase_one() {
         .args(["next", "--roadmap", "two-way", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-1-core"));
+        .stdout(predicate::str::contains("1 core (not-started)"));
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn next_fresh_roadmap_json() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"result\": \"phase\""))
-        .stdout(predicate::str::contains("\"stem\": \"phase-1-core\""))
+        .stdout(predicate::str::contains("\"stem\": \"core\""))
         .stdout(predicate::str::contains("\"number\": 1"));
 }
 
@@ -286,7 +286,7 @@ fn next_markdown_format_succeeds() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-1-core"));
+        .stdout(predicate::str::contains("1 core (not-started)"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 $ rdm promote other --into alpha --body A phase body. --no-edit --project test
 status: 0
 --- stdout
-Consolidated task 'other' → roadmap 'alpha' as phase 'phase-3-other' (task status: done)
+Consolidated task 'other' → roadmap 'alpha' as phase 'other' (task status: done)
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase show 3 --roadmap alpha --project test
@@ -9,7 +9,7 @@ status: 0
 --- stdout
 # Phase 3: Other
 
-Stem: phase-3-other
+Stem: other
 Status: not-started
 
 Consolidated from task `other`.

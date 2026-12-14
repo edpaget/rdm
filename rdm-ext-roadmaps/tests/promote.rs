@@ -109,7 +109,7 @@ fn promote_task_to_roadmap() {
     .unwrap();
     assert_eq!(roadmap_doc.frontmatter.title, "Big Feature");
     assert_eq!(roadmap_doc.frontmatter.roadmap, "big-feature-rm");
-    assert_eq!(roadmap_doc.frontmatter.phases, vec!["phase-1-big-feature"]);
+    assert_eq!(roadmap_doc.frontmatter.phases, vec!["big-feature"]);
 
     // The task file is removed.
     assert!(!store.exists(&rdm_core::paths::task_path(PROJECT, "big-feature")));
@@ -122,7 +122,7 @@ fn promote_task_to_roadmap() {
     assert!(loaded_rm.body.contains("tags: infra"));
 
     let loaded_phase =
-        rdm_core::io::load_phase(&store, PROJECT, "big-feature-rm", "phase-1-big-feature").unwrap();
+        rdm_core::io::load_phase(&store, PROJECT, "big-feature-rm", "big-feature").unwrap();
     assert_eq!(loaded_phase.frontmatter.title, "Big Feature");
     assert_eq!(loaded_phase.body, "Task body content.\n");
     // The task's tags carry onto the seed phase too.
@@ -185,12 +185,12 @@ fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
 
     promote_task(&mut StoreItems::new(&mut store), PROJECT, "fix", "fix-map").unwrap();
 
-    let phase_path = rdm_core::paths::phase_path(PROJECT, "fix-map", "phase-1-fix");
+    let phase_path = rdm_core::paths::phase_path(PROJECT, "fix-map", "fix");
     let frontmatter = stored_frontmatter(&store, &phase_path);
     assert!(frontmatter.starts_with("phase: 1\n"), "{frontmatter}");
     assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     assert!(!frontmatter.contains("difficulty"), "{frontmatter}");
-    let phase = rdm_core::io::load_phase(&store, PROJECT, "fix-map", "phase-1-fix").unwrap();
+    let phase = rdm_core::io::load_phase(&store, PROJECT, "fix-map", "fix").unwrap();
     assert_eq!(phase.frontmatter.difficulty, None);
 }
 
@@ -208,10 +208,7 @@ fn promote_task_writes_links_and_raises_min_rdm_version() {
     let roadmap = store
         .read(&rdm_core::paths::roadmap_path(PROJECT, "fix-map"))
         .unwrap();
-    assert!(
-        roadmap.contains("- rdm:phase/fix-map/phase-1-fix\n"),
-        "{roadmap}"
-    );
+    assert!(roadmap.contains("- rdm:phase/fix-map/fix\n"), "{roadmap}");
     let config = rdm_core::io::load_config(&store).unwrap();
     assert_eq!(
         config.min_rdm_version,
@@ -249,11 +246,7 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
     assert!(err.problem().contains("`*d`"), "{err}");
 
     assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "fix-map")));
-    assert!(!store.exists(&rdm_core::paths::phase_path(
-        PROJECT,
-        "fix-map",
-        "phase-1-fix"
-    )));
+    assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "fix-map", "fix")));
     assert_eq!(store.read(&path).unwrap(), content);
 }
 
@@ -292,7 +285,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
     assert_eq!(
         items.calls.last().map(String::as_str),
         Some(
-            r#"task.fold-into {"project":"fbm","roadmap":"theme-rm","slug":"fold-me","stem":"phase-2-fold-me"}"#
+            r#"task.fold-into {"project":"fbm","roadmap":"theme-rm","slug":"fold-me","stem":"fold-me"}"#
         )
     );
 
@@ -305,23 +298,20 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
     let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
     assert_eq!(
         loaded_rm.frontmatter.phases,
-        vec![
-            "phase-1-existing".to_string(),
-            "phase-2-fold-me".to_string()
-        ]
+        vec!["phase-1-existing".to_string(), "fold-me".to_string()]
     );
 
     assert_eq!(task_record.status, TaskStatus::Done);
     assert!(task_record.completed.is_some());
     assert!(task_record.body.contains("Original task body."));
-    assert!(task_record.body.contains("phase-2-fold-me"));
+    assert!(task_record.body.contains("as `fold-me`"));
     assert!(task_record.body.contains("theme-rm"));
 
     let reloaded_task = rdm_core::io::load_task(&store, PROJECT, "fold-me").unwrap();
     assert_eq!(reloaded_task.frontmatter.status, TaskStatus::Done);
     assert!(reloaded_task.frontmatter.completed.is_some());
     assert!(reloaded_task.body.contains("Original task body."));
-    assert!(reloaded_task.body.contains("phase-2-fold-me"));
+    assert!(reloaded_task.body.contains("as `fold-me`"));
 }
 
 #[test]
@@ -466,7 +456,117 @@ fn consolidate_already_terminal_task_errors() {
         assert!(!store.exists(&rdm_core::paths::phase_path(
             PROJECT,
             "theme-rm",
-            "phase-1-terminal-task"
+            "terminal-task"
         )));
     }
+}
+
+#[test]
+fn promote_writes_the_phase_under_the_task_slug() {
+    let mut store = setup();
+    write_task(
+        &mut store,
+        "big-feature",
+        &task("Big Feature", TaskStatus::Open, None, "Body.\n"),
+    );
+    let doc = promote_task(
+        &mut StoreItems::new(&mut store),
+        PROJECT,
+        "big-feature",
+        "rm",
+    )
+    .unwrap();
+    assert_eq!(doc.frontmatter.phases, ["big-feature"]);
+    let path = rdm_core::paths::phase_path(PROJECT, "rm", "big-feature");
+    assert!(store.read(&path).unwrap().starts_with("---\nphase: 1\n"));
+}
+
+#[test]
+fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
+    let mut store = setup();
+    write_task(
+        &mut store,
+        "roadmap",
+        &task("Roadmap", TaskStatus::Open, None, "Body.\n"),
+    );
+    let result = promote_task(&mut StoreItems::new(&mut store), PROJECT, "roadmap", "rm");
+    assert!(
+        matches!(result, Err(Error::ReservedPhaseSlug(ref s)) if s == "roadmap"),
+        "{result:?}"
+    );
+    assert!(store.exists(&rdm_core::paths::task_path(PROJECT, "roadmap")));
+    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));
+}
+
+#[test]
+fn consolidate_writes_the_phase_under_the_task_slug() {
+    let mut store = setup();
+    roadmap(&mut store, "theme-rm");
+    write_task(
+        &mut store,
+        "fold-me",
+        &task("Fold Me", TaskStatus::Open, None, "Body."),
+    );
+    let mut items = StoreItems::new(&mut store);
+    consolidate_task(&mut items, PROJECT, "fold-me", "theme-rm", None).unwrap();
+    assert_eq!(
+        items.calls.last().map(String::as_str),
+        Some(
+            r#"task.fold-into {"project":"fbm","roadmap":"theme-rm","slug":"fold-me","stem":"fold-me"}"#
+        )
+    );
+    let path = rdm_core::paths::phase_path(PROJECT, "theme-rm", "fold-me");
+    assert!(store.read(&path).unwrap().starts_with("---\nphase: 1\n"));
+}
+
+#[test]
+fn consolidate_refuses_a_taken_slug_and_a_legacy_stem_claiming_it_distinctly() {
+    let mut store = setup();
+    roadmap(&mut store, "theme-rm");
+    seed_phase(
+        &mut store,
+        SeedPhase {
+            project: PROJECT,
+            roadmap: "theme-rm",
+            slug: "legacy",
+            title: "Legacy",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    rdm_ext_roadmaps::ops::phase::create_phase(
+        &mut store,
+        rdm_ext_roadmaps::ops::phase::CreatePhase {
+            project: PROJECT,
+            roadmap: "theme-rm",
+            slug: "fresh",
+            title: "Fresh",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for slug in ["legacy", "fresh"] {
+        write_task(
+            &mut store,
+            slug,
+            &task("T", TaskStatus::Open, None, "Body."),
+        );
+    }
+    let mut items = StoreItems::new(&mut store);
+
+    let taken = consolidate_task(&mut items, PROJECT, "fresh", "theme-rm", None);
+    assert!(
+        matches!(taken, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "fresh"),
+        "{taken:?}"
+    );
+    let shadowed = consolidate_task(&mut items, PROJECT, "legacy", "theme-rm", None);
+    assert!(
+        matches!(
+            shadowed,
+            Err(Error::PhaseSlugShadowsLegacyStem { ref slug, ref stem })
+                if slug == "legacy" && stem == "phase-1-legacy"
+        ),
+        "{shadowed:?}"
+    );
+    assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
 }

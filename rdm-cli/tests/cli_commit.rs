@@ -297,7 +297,7 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         .success()
         .stdout(predicate::str::contains("Uncommitted changes"))
         .stdout(predicate::str::contains("roadmap.md"))
-        .stdout(predicate::str::contains("phase-1-e2e-phase.md"))
+        .stdout(predicate::str::contains("e2e-roadmap/e2e-phase.md"))
         .stdout(predicate::str::contains("modified: rdm.toml"))
         .stdout(predicate::str::contains("3 file(s) changed"))
         .get_output()
@@ -347,8 +347,10 @@ fn end_to_end_stage_then_commit_lands_one_commit() {
         "commit should include roadmap.md, got: {files:?}"
     );
     assert!(
-        files.iter().any(|f| f.ends_with("phase-1-e2e-phase.md")),
-        "commit should include phase-1-e2e-phase.md, got: {files:?}"
+        files
+            .iter()
+            .any(|f| f.ends_with("e2e-roadmap/e2e-phase.md")),
+        "commit should include e2e-phase.md, got: {files:?}"
     );
     // And nothing else: the commit is exactly what the session authored —
     // the two entity files and the `min_rdm_version` raise.

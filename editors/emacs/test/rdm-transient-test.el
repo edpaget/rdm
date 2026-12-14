@@ -385,7 +385,7 @@ The terminal statuses and the `blocked' note flag come from the real
                                                     :roadmap "sample-roadmap")
                                      :tags)
                           nil))
-      (should (seq-find (lambda (p) (string-search "phase-3-seed-three" p))
+      (should (seq-find (lambda (p) (string-search "/seed-three.md" p))
                         (funcall user-paths (rdm-plan-status))))
       (should (plist-get (rdm-plan-commit "emacs: dispatch") :commit))
       (should-not (funcall user-paths (rdm-plan-status))))))

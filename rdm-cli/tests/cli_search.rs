@@ -417,7 +417,7 @@ fn search_ambiguous_status_both_phase_and_task_without_type() {
         .clone();
     let stdout = String::from_utf8(output).unwrap();
     assert!(
-        stdout.contains("widget-launch/phase-2-implementation"),
+        stdout.contains("widget-launch/implementation"),
         "Expected phase identifier in output: {stdout}"
     );
     assert!(
@@ -433,7 +433,7 @@ fn search_ambiguous_status_both_phase_and_task_without_type() {
         .assert()
         .success()
         .stdout(predicate::str::contains("add-search"))
-        .stdout(predicate::str::contains("widget-launch/phase-2-implementation").not());
+        .stdout(predicate::str::contains("widget-launch/implementation").not());
 
     // Verify --type phase narrows to only the phase
     rdm()
@@ -442,9 +442,7 @@ fn search_ambiguous_status_both_phase_and_task_without_type() {
         .args(["search", "", "--status", "needs-review", "--type", "phase"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "widget-launch/phase-2-implementation",
-        ))
+        .stdout(predicate::str::contains("widget-launch/implementation"))
         .stdout(predicate::str::contains("add-search").not());
 }
 
@@ -804,14 +802,14 @@ fn search_json_hits_carry_status_structured_ids_and_refs() {
     let hits = search_json(&dir, &["widget", "--min-score-ratio", "0"]);
     let phase = hits
         .iter()
-        .find(|h| h["identifier"] == "widget-launch/phase-1-design")
+        .find(|h| h["identifier"] == "widget-launch/design")
         .expect("phase hit");
     assert_eq!(phase["status"], "done");
     assert_eq!(phase["roadmap"], "widget-launch");
-    assert_eq!(phase["stem"], "phase-1-design");
+    assert_eq!(phase["stem"], "design");
     assert!(phase.get("slug").is_none());
-    assert_eq!(phase["ref"], "widget-launch/phase-1-design");
-    assert_eq!(phase["review_ref"], "phase/widget-launch/phase-1-design");
+    assert_eq!(phase["ref"], "widget-launch/design");
+    assert_eq!(phase["review_ref"], "phase/widget-launch/design");
 
     let roadmap = hits
         .iter()

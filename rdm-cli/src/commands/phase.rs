@@ -95,7 +95,7 @@ pub fn run(
                     },
                 )
             })?;
-            let stem = rdm_ext_roadmaps::ops::phase::stem(&doc.frontmatter, &slug);
+            let stem = rdm_ext_roadmaps::ops::phase::phase_stem(&slug);
             match format {
                 OutputFormat::Json => {
                     let j = json::phase_to_json(&stem, &doc, &roadmap, None, None, None);

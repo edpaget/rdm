@@ -149,19 +149,11 @@ fn roadmap_worktrees_scope_pending_and_restamp() {
 
     // Isolation: each worktree sees only its own roadmap, on its own branch.
     let pa = review_json(&plan, &alpha, "pending");
-    assert_eq!(
-        identifiers(&pa),
-        vec!["alpha/phase-1-work".to_owned()],
-        "{pa}"
-    );
-    assert_eq!(branch_of(&pa, "alpha/phase-1-work"), "roadmap/alpha");
+    assert_eq!(identifiers(&pa), vec!["alpha/work".to_owned()], "{pa}");
+    assert_eq!(branch_of(&pa, "alpha/work"), "roadmap/alpha");
     let pb = review_json(&plan, &beta, "pending");
-    assert_eq!(
-        identifiers(&pb),
-        vec!["beta/phase-1-work".to_owned()],
-        "{pb}"
-    );
-    assert_eq!(branch_of(&pb, "beta/phase-1-work"), "roadmap/beta");
+    assert_eq!(identifiers(&pb), vec!["beta/work".to_owned()], "{pb}");
+    assert_eq!(branch_of(&pb, "beta/work"), "roadmap/beta");
 
     // From main nothing is in scope, before and after alpha's worktree and
     // branch are removed.
@@ -189,8 +181,8 @@ fn roadmap_worktrees_scope_pending_and_restamp() {
     let restamped = review_json(&plan, &beta, "restamp");
     let refreshed = items(&restamped)
         .into_iter()
-        .find(|i| i["identifier"] == "beta/phase-1-work")
-        .unwrap_or_else(|| panic!("restamp refreshes beta/phase-1-work: {restamped}"));
+        .find(|i| i["identifier"] == "beta/work")
+        .unwrap_or_else(|| panic!("restamp refreshes beta/work: {restamped}"));
     assert_eq!(refreshed["sha"], after.as_str(), "{restamped}");
     let again = review_json(&plan, &beta, "restamp");
     assert!(
@@ -199,6 +191,6 @@ fn roadmap_worktrees_scope_pending_and_restamp() {
     );
     assert_eq!(
         identifiers(&review_json(&plan, &beta, "pending")),
-        vec!["beta/phase-1-work".to_owned()]
+        vec!["beta/work".to_owned()]
     );
 }

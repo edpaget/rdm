@@ -324,7 +324,7 @@ fn real_roadmap_json_drives_decisions() {
         )?;
         check_eq!(
             stems(&incomplete),
-            vec![json!("phase-1-started")],
+            vec![json!("started")],
             "the in-flight phase"
         );
         check_eq!(
@@ -405,11 +405,7 @@ fn read_commands_execute_with_injected_axes() {
                 let out = fx.repo.run_ok(run, ph.as_str().unwrap_or_default())?;
                 let v: Value = serde_json::from_str(&out)
                     .map_err(|e| Failure::Check(format!("{e}: {out}")))?;
-                check_eq!(
-                    v["stem"],
-                    json!("phase-1-one"),
-                    "the phase command reads the phase"
-                );
+                check_eq!(v["stem"], json!("one"), "the phase command reads the phase");
                 Ok(())
             };
         let fx = fixture(None)?;
@@ -526,7 +522,7 @@ fn engine_aborts_incomplete_before_any_agent() {
         check_eq!(r["aborted"], json!(true), "an incomplete roadmap aborts");
         check_eq!(
             stems(&r["incompletePhases"]),
-            vec![json!("phase-1-started")],
+            vec![json!("started")],
             "naming the phase"
         );
         check_eq!(r["path"], Value::Null, "nothing to write");
@@ -544,11 +540,11 @@ fn engine_gathers_then_synthesizes_and_writes() {
         let draft =
             "# Feature\n\nIt's `done` — costs $HOME and \"quotes\".\n\n## Usage\n\n    rdm thing";
         let agent = Agent::scripted(move |call| match call.label.as_str() {
-            "gather:phase-1-one" => Reply::Value(
-                json!({ "stem": "phase-1-one", "title": "one", "shipped": shipped,
-                                                         "hasSha": true, "fallback": false }),
-            ),
-            "gather:phase-2-two" => Reply::Throw("gatherer crashed".into()),
+            "gather:one" => {
+                Reply::Value(json!({ "stem": "one", "title": "one", "shipped": shipped,
+                                                         "hasSha": true, "fallback": false }))
+            }
+            "gather:two" => Reply::Throw("gatherer crashed".into()),
             "synthesize:draft" => Reply::Value(json!({ "draft": draft })),
             other => Reply::Throw(format!("unexpected agent {other}")),
         });
@@ -603,7 +599,7 @@ fn engine_gathers_then_synthesizes_and_writes() {
         )?;
         let show = m.call(
             "documentPhaseCommand",
-            vec![json!("rm-done"), json!("phase-2-two"), cfg],
+            vec![json!("rm-done"), json!("two"), cfg],
         )?;
         let show = show.as_str().unwrap_or_default();
         check!(
@@ -612,7 +608,7 @@ fn engine_gathers_then_synthesizes_and_writes() {
         );
         let phase = fx.repo.run_ok(&Run::bare(), show)?;
         check!(
-            phase.contains("\"phase-2-two\""),
+            phase.contains("\"two\""),
             "and that command reads the phase: {phase}"
         );
 

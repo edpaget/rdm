@@ -704,7 +704,7 @@ fn promote_op(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionE
             let (phase, _) =
                 promote::consolidate_task(store, &project, &task_slug, &existing, body.as_deref())
                     .map_err(Error::into_extension_error)?;
-            let stem = crate::ops::phase::phase_stem(phase.frontmatter.phase, &task_slug);
+            let stem = crate::ops::phase::phase_stem(&task_slug);
             // The task as its owner reports it, after the fold.
             let task = rdm_extkit::items::Calls::call(
                 store,
@@ -1165,7 +1165,7 @@ impl Extension for RoadmapsExtension {
                     },
                 )
                 .map_err(core)?;
-                let stem = crate::ops::phase::stem(&doc.frontmatter, &slug);
+                let stem = crate::ops::phase::phase_stem(&slug);
                 KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
             }
             "phase.update" => phase_update(raw, &mut store),

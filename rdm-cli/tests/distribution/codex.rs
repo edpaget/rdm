@@ -223,7 +223,9 @@ fn emitted_commands_execute_against_a_foreign_plan() {
         .as_array()
         .into_iter()
         .flatten()
-        .find(|i| i["identifier"] == format!("{ROADMAP}/{PHASE}"))
+        // The phase was created as `checkout-form.md`; `PHASE` is its legacy
+        // alias, which commands accept but listings never print.
+        .find(|i| i["identifier"] == format!("{ROADMAP}/checkout-form"))
         .unwrap_or_else(|| panic!("the finalized phase is pending on this branch: {pending}"));
     assert_eq!(item["branch"], BRANCH, "{item}");
     assert_eq!(

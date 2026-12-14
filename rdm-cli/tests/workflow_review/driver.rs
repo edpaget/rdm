@@ -1457,13 +1457,14 @@ fn document_run(
 fn item_document_finding_persists_as_a_document_comment() {
     run_real(|lib| {
         let fx = fixture()?;
-        let item = format!("phase/{ROADMAP}/phase-2-dirty");
+        // The finder names the phase's legacy alias; the comment stores
+        // the stem the phase was created under.
         let review = document_run(
             lib,
             &fx,
             persist_args(&fx.roadmap_pin),
-            &item,
-            &format!("rdm:{item}"),
+            &format!("phase/{ROADMAP}/phase-2-dirty"),
+            &format!("rdm:phase/{ROADMAP}/dirty"),
         )?;
         assert_closes(&fx, &review)
     });
@@ -1495,7 +1496,7 @@ fn item_document_finding_matches_a_phase_given_by_number() {
             &fx,
             merge(&[persist_args(&fx.roadmap_pin), json!({ "phase": "2" })]),
             &format!("phase/{ROADMAP}/phase-2-dirty:3"),
-            &format!("rdm:phase/{ROADMAP}/phase-2-dirty"),
+            &format!("rdm:phase/{ROADMAP}/dirty"),
         )?;
         Ok(())
     });
@@ -1542,7 +1543,7 @@ fn findings_about_other_plan_documents_persist_as_document_comments() {
             &mut js,
             &review,
             "about-a-sibling-phase",
-            &format!("rdm:phase/{ROADMAP}/phase-1-clean"),
+            &format!("rdm:phase/{ROADMAP}/clean"),
         )?;
         assert_document_comment(
             &mut js,
@@ -1588,7 +1589,7 @@ fn a_bare_phase_stem_resolves_against_the_reviewed_roadmap() {
             ],
         )?;
         let (review, _) = land(&fx, &r)?;
-        let sibling = format!("rdm:phase/{ROADMAP}/phase-1-clean");
+        let sibling = format!("rdm:phase/{ROADMAP}/clean");
         assert_document_comment(&mut js, &review, "by-bare-stem", &sibling)?;
         assert_document_comment(&mut js, &review, "by-bare-number", &sibling)?;
 

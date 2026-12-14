@@ -38,7 +38,7 @@ fn git(dir: &Path, args: &[&str]) -> std::process::Output {
 }
 
 /// A plan repo with a `demo` project, three tasks, and a roadmap with one phase
-/// (`roadmap-z/phase-1-build`) so phase scoping can be exercised end-to-end too.
+/// (`roadmap-z/build`) so phase scoping can be exercised end-to-end too.
 fn init_plan_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     rdm()
@@ -238,7 +238,7 @@ fn pending_scopes_to_current_branch_and_fails_open() {
         "expected legacy (fail open): {ids:?}"
     );
     assert!(
-        ids.contains(&"roadmap-z/phase-1-build"),
+        ids.contains(&"roadmap-z/build"),
         "expected in-branch phase (roadmap/stem identifier) in scope: {ids:?}"
     );
     assert!(
@@ -251,7 +251,7 @@ fn pending_scopes_to_current_branch_and_fails_open() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|i| i["identifier"] == "roadmap-z/phase-1-build")
+        .find(|i| i["identifier"] == "roadmap-z/build")
         .expect("phase item present");
     assert_eq!(phase_item["kind"], "phase");
 
@@ -272,7 +272,7 @@ fn pending_scopes_to_current_branch_and_fails_open() {
         .args(["review", "pending", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("roadmap-z/phase-1-build"))
+        .stdout(predicate::str::contains("roadmap-z/build"))
         .stdout(predicate::str::contains("item-y"))
         .stdout(predicate::str::contains("item-x").not());
 }
@@ -373,7 +373,7 @@ fn pending_scopes_by_branch_identity_and_falls_back_to_reachability() {
         .collect();
 
     assert!(
-        ids.contains(&"roadmap-z/phase-1-build"),
+        ids.contains(&"roadmap-z/build"),
         "branch-a phase must be in scope: {ids:?}"
     );
     assert!(
@@ -381,14 +381,14 @@ fn pending_scopes_by_branch_identity_and_falls_back_to_reachability() {
         "legacy item must survive via reachability fallback: {ids:?}"
     );
     assert!(
-        !ids.contains(&"roadmap-w/phase-1-build"),
+        !ids.contains(&"roadmap-w/build"),
         "roadmap-w phase stamped branch-b must be excluded (roadmap isolation): {ids:?}"
     );
 
     // The JSON exposes the stamped branch for the phase-6 skill to consume.
     let phase_item = entries
         .iter()
-        .find(|i| i["identifier"] == "roadmap-z/phase-1-build")
+        .find(|i| i["identifier"] == "roadmap-z/build")
         .expect("phase item present");
     assert_eq!(phase_item["branch"], "branch-a");
     // The fallback legacy item carries a null branch.
@@ -521,7 +521,7 @@ fn restamp_refreshes_stale_review_sha_after_amend() {
     let entries = restamp_entries(&plan, src.path());
     let entry = entries
         .iter()
-        .find(|e| e["identifier"] == "roadmap-z/phase-1-build")
+        .find(|e| e["identifier"] == "roadmap-z/build")
         .expect("phase must be restamped");
     assert_eq!(entry["sha"], sha2, "stamp must refresh to the new HEAD");
     assert_eq!(entry["branch"], "branch-a");
@@ -618,7 +618,7 @@ fn restamp_never_touches_out_of_scope_items() {
     git(src.path(), &["add", "."]);
     git(src.path(), &["commit", "-m", "work on b"]);
 
-    // roadmap-z/phase-1-build finalized on branch-b; item-x finalized on branch-a.
+    // roadmap-z/build finalized on branch-b; item-x finalized on branch-a.
     git(src.path(), &["checkout", "branch-b"]);
     finalize_phase(&plan, src.path(), "roadmap-z", "phase-1-build");
     git(src.path(), &["checkout", "branch-a"]);
@@ -644,7 +644,7 @@ fn restamp_never_touches_out_of_scope_items() {
         "in-scope stale item-x must be restamped: {ids:?}"
     );
     assert!(
-        !ids.contains(&"roadmap-z/phase-1-build"),
+        !ids.contains(&"roadmap-z/build"),
         "out-of-scope branch-b phase must never be restamped from branch-a: {ids:?}"
     );
 }
@@ -837,7 +837,7 @@ fn blocked_lists_parked_phases_with_recorded_reasons() {
         .args(["review", "blocked", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("roadmap-z/phase-1-build"))
+        .stdout(predicate::str::contains("roadmap-z/build"))
         .stdout(predicate::str::contains(
             "AC 2 is ambiguous about which crate owns parsing",
         ));
@@ -855,7 +855,7 @@ fn blocked_lists_parked_phases_with_recorded_reasons() {
     let json: Value = serde_json::from_slice(&output).unwrap();
     let arr = json.as_array().unwrap();
     assert_eq!(arr.len(), 1);
-    assert_eq!(arr[0]["identifier"], "roadmap-z/phase-1-build");
+    assert_eq!(arr[0]["identifier"], "roadmap-z/build");
     assert_eq!(
         arr[0]["reason"],
         "AC 2 is ambiguous about which crate owns parsing"
@@ -1078,7 +1078,7 @@ fn review_start_phase_target_resolves_number_to_stem() {
     let json = show_review_json(&plan, &id);
     assert_eq!(json["target"]["kind"], "phase");
     assert_eq!(json["target"]["roadmap"], "roadmap-z");
-    assert_eq!(json["target"]["stem"], "phase-1-build");
+    assert_eq!(json["target"]["stem"], "build");
 }
 
 #[test]
@@ -1496,7 +1496,7 @@ fn review_comment_doc_scopes_roadmap_review_to_phase() {
         .assert()
         .success();
     let json = show_review_json(&plan, &id);
-    assert_eq!(json["comments"][0]["doc"]["stem"], "phase-1-build");
+    assert_eq!(json["comments"][0]["doc"]["stem"], "build");
 }
 
 #[test]
@@ -3392,7 +3392,7 @@ fn a_roadmap_review_line_comment_scoped_to_a_phase_numbers_the_phase_body() {
     let c = &show_review_json(&plan, &id)["comments"][0];
     assert_eq!(c["anchor"]["snippet"], text.as_str());
     assert_eq!(c["target"]["level"], "plan-item");
-    assert_eq!(c["target"]["link"], "rdm:phase/roadmap-z/phase-1-build");
+    assert_eq!(c["target"]["link"], "rdm:phase/roadmap-z/build");
 }
 
 #[test]
@@ -3709,7 +3709,7 @@ fn review_json_carries_target_ref_and_comment_closed() {
     assert_eq!(shown["comments"][0]["closed"], false);
     assert_eq!(
         show_review_json(&plan, &phase_review)["target"]["ref"],
-        "phase/roadmap-z/phase-1-build"
+        "phase/roadmap-z/build"
     );
 
     let listed = review_list_json(&plan, &[], &[]);
@@ -3718,7 +3718,7 @@ fn review_json_carries_target_ref_and_comment_closed() {
         .map(|r| r["target"]["ref"].as_str().unwrap())
         .collect();
     assert!(refs.contains(&"task/item-x"), "{refs:?}");
-    assert!(refs.contains(&"phase/roadmap-z/phase-1-build"), "{refs:?}");
+    assert!(refs.contains(&"phase/roadmap-z/build"), "{refs:?}");
 }
 
 #[test]
@@ -4029,15 +4029,15 @@ fn review_targets_are_stored_and_reported_as_before() {
         ),
         (
             "phase/auth/phase-1-design",
-            "target:\n  kind: phase\n  roadmap: auth\n  stem: phase-1-design\n",
-            json!({"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
-                   "ref": "phase/auth/phase-1-design", "item_ref": "auth/phase-1-design"}),
+            "target:\n  kind: phase\n  roadmap: auth\n  stem: design\n",
+            json!({"kind": "phase", "roadmap": "auth", "stem": "design",
+                   "ref": "phase/auth/design", "item_ref": "auth/design"}),
         ),
         (
             "phase/auth/2",
-            "target:\n  kind: phase\n  roadmap: auth\n  stem: phase-2-build\n",
-            json!({"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
-                   "ref": "phase/auth/phase-2-build", "item_ref": "auth/phase-2-build"}),
+            "target:\n  kind: phase\n  roadmap: auth\n  stem: build\n",
+            json!({"kind": "phase", "roadmap": "auth", "stem": "build",
+                   "ref": "phase/auth/build", "item_ref": "auth/build"}),
         ),
         (
             "task/t",

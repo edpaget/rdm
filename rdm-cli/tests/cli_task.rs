@@ -797,7 +797,7 @@ fn promote_into_existing_roadmap() {
         .stdout(
             predicate::str::contains("Consolidated task 'fold-me'")
                 .and(predicate::str::contains("theme-rm"))
-                .and(predicate::str::contains("phase-2-fold-me")),
+                .and(predicate::str::contains("as phase 'fold-me'")),
         );
 
     rdm()
@@ -806,7 +806,9 @@ fn promote_into_existing_roadmap() {
         .args(["phase", "list", "--roadmap", "theme-rm", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-2-fold-me"));
+        .stdout(predicate::str::contains(
+            "| 2 | Fold Me | not-started | - | - | fold-me |",
+        ));
 
     rdm()
         .arg("--root")
@@ -835,8 +837,7 @@ fn promote_into_existing_roadmap() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("Status: done")
-                .and(predicate::str::contains("phase-2-fold-me")),
+            predicate::str::contains("Status: done").and(predicate::str::contains("as `fold-me`")),
         );
 
     // The folded task drops out of the default (active) task list...

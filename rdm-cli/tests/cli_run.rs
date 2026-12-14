@@ -267,28 +267,22 @@ fn unit_start_then_end_records_one_complete_entry() {
     let id = repo.record(Session::Unset, &["--roadmap", "alpha"]);
 
     let started = repo.human(&["run", "unit-start", &id, "--unit", "1"]);
-    assert!(
-        started.contains("Started phase-1-one (attempt 1)"),
-        "{started}"
-    );
+    assert!(started.contains("Started one (attempt 1)"), "{started}");
     let ended = repo.human(&["run", "unit-end", &id, "--outcome", "reviewed"]);
-    assert!(
-        ended.contains("Ended phase-1-one (attempt 1): reviewed"),
-        "{ended}"
-    );
+    assert!(ended.contains("Ended one (attempt 1): reviewed"), "{ended}");
 
     let run = repo.show(&id);
     let units = run["units"].as_array().unwrap();
     assert_eq!(units.len(), 1);
     let unit = &units[0];
-    assert_eq!(unit["unit"], "phase-1-one");
+    assert_eq!(unit["unit"], "one");
     assert_eq!(unit["attempt"], 1);
     assert_eq!(unit["outcome"], "reviewed");
     assert_eq!(unit["complete"], true);
     assert!(parse_time(&unit["started"]) <= parse_time(&unit["ended"]));
 
     let show = repo.human(&["run", "show", &id]);
-    assert!(show.contains("phase-1-one (attempt 1)"), "{show}");
+    assert!(show.contains("one (attempt 1)"), "{show}");
     assert!(show.contains("reviewed"), "{show}");
 }
 
@@ -330,7 +324,7 @@ fn two_attempts_of_one_stem_then_close_yields_ordinals_one_and_two() {
     assert_eq!(run["status"], "closed");
     let units = run["units"].as_array().unwrap();
     assert_eq!(units.len(), 2);
-    assert!(units.iter().all(|u| u["unit"] == "phase-1-one"));
+    assert!(units.iter().all(|u| u["unit"] == "one"));
     let attempts: Vec<u64> = units
         .iter()
         .map(|u| u["attempt"].as_u64().unwrap())
@@ -403,7 +397,7 @@ fn a_never_closed_run_loads_open_and_is_labelled_incomplete() {
         show.contains("Status: open — incomplete (never closed)"),
         "{show}"
     );
-    assert!(show.contains("phase-2-two (attempt 1)"), "{show}");
+    assert!(show.contains("two (attempt 1)"), "{show}");
     assert!(show.contains("— incomplete"), "{show}");
     let list = repo.human(&["run", "list"]);
     assert!(list.contains("open (incomplete)"), "{list}");
@@ -687,7 +681,7 @@ fn round_entries_list_step_model_effort_and_round_in_json() {
 
     let recorded = repo.human(&round_args(&id, "implement", "opus", "medium", "0"));
     assert!(
-        recorded.contains("Recorded implement round 0 (opus @ medium) on phase-1-one (attempt 1)"),
+        recorded.contains("Recorded implement round 0 (opus @ medium) on one (attempt 1)"),
         "{recorded}"
     );
     let mut rework = round_args(&id, "implement-rework", "fable", "high", "1");

@@ -275,13 +275,13 @@ fn agent_discovery_workflow() {
     // Navigation: prev/next
     assert_eq!(
         phase["prev_phase"].as_str().unwrap(),
-        "phase-1-design",
-        "prev_phase should be phase-1-design"
+        "design",
+        "prev_phase should be design"
     );
     assert_eq!(
         phase["next_phase"].as_str().unwrap(),
-        "phase-3-review",
-        "next_phase should be phase-3-review"
+        "review",
+        "next_phase should be review"
     );
 
     // 5. task list → 2 tasks

@@ -1,11 +1,11 @@
 {
   "kind": "phase",
-  "stem": "phase-1-created-phase",
+  "stem": "created-phase",
   "phase": 1,
   "title": "Created Phase",
   "status": "not-started",
   "roadmap": "fixture-created-roadmap",
-  "ref": "fixture-created-roadmap/phase-1-created-phase",
-  "review_ref": "phase/fixture-created-roadmap/phase-1-created-phase",
+  "ref": "fixture-created-roadmap/created-phase",
+  "review_ref": "phase/fixture-created-roadmap/created-phase",
   "body": "Created by the golden capture."
 }

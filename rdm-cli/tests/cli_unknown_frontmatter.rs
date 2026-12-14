@@ -145,7 +145,7 @@ fn a_rewriting_command_keeps_unknown_frontmatter_for_every_kind() {
     repo.ok(&["commit", "-m", "seed"]);
 
     let roadmap = paths::roadmap_path("test", "auth");
-    let phase = paths::phase_path("test", "auth", "phase-1-design");
+    let phase = paths::phase_path("test", "auth", "design");
     let task = paths::task_path("test", "fix");
     let plan = paths::plan_path("test", "impl");
     let review = paths::review_path("test", &review_id);

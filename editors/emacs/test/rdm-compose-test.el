@@ -351,13 +351,13 @@ phase in it (the bare slug numbered by rdm), get their composed bodies."
                                      '("from-emacs" "Phase from Emacs" "" "")
                                    (rdm-create-phase (list :kind 'roadmap :roadmap roadmap)))
                                  "Phase body\n")))))
-            ;; The stem is the one rdm numbered, read from its create JSON.
+            ;; The stem is the one rdm wrote, read from its create JSON.
             (should (equal created
                            (list :kind 'phase :roadmap roadmap
-                                 :stem "phase-1-from-emacs"
-                                 :ref (concat roadmap "/phase-1-from-emacs")
+                                 :stem "from-emacs"
+                                 :ref (concat roadmap "/from-emacs")
                                  :review-ref (concat "phase/" roadmap
-                                                     "/phase-1-from-emacs")))))
+                                                     "/from-emacs")))))
           (let ((shown (rdm-call-sync 'phase-show "phase-1-from-emacs"
                                       :roadmap roadmap)))
             (should (equal (string-trim-right (plist-get shown :body) "\n")

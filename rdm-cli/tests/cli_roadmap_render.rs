@@ -322,6 +322,92 @@ Looks fine.
     ),
 ];
 
+/// A roadmap holding a legacy `phase-1-legacy.md` beside a bare `bare.md`
+/// (phase 3), relative to `projects/`; only the cases that resolve legacy
+/// identifiers write it.
+const MIXED: &[(&str, &str)] = &[
+    (
+        "test/roadmaps/mixed/roadmap.md",
+        "---
+project: test
+roadmap: mixed
+title: Mixed
+phases:
+- rdm:phase/mixed/phase-1-legacy
+- rdm:phase/mixed/bare
+---
+
+A roadmap holding both phase file names.
+",
+    ),
+    (
+        "test/roadmaps/mixed/phase-1-legacy.md",
+        "---
+phase: 1
+title: Legacy
+status: done
+completed: 2026-01-03
+---
+
+A phase under its legacy file name.
+",
+    ),
+    (
+        "test/roadmaps/mixed/bare.md",
+        "---
+phase: 3
+title: Bare
+status: not-started
+---
+
+A phase under its bare file name.
+",
+    ),
+];
+
+/// An archived roadmap holding a legacy `phase-1-a.md` beside a bare
+/// `b.md` (phase 2), relative to `projects/`.
+const OLDMIX: &[(&str, &str)] = &[
+    (
+        "test/archive/roadmaps/oldmix/roadmap.md",
+        "---
+project: test
+roadmap: oldmix
+title: Old mix
+phases:
+- rdm:phase/oldmix/phase-1-a
+- rdm:phase/oldmix/b
+---
+
+An archived roadmap holding both phase file names.
+",
+    ),
+    (
+        "test/archive/roadmaps/oldmix/phase-1-a.md",
+        "---
+phase: 1
+title: A
+status: done
+completed: 2025-12-01
+---
+
+The legacy phase.
+",
+    ),
+    (
+        "test/archive/roadmaps/oldmix/b.md",
+        "---
+phase: 2
+title: B
+status: done
+completed: 2025-12-02
+---
+
+The bare phase.
+",
+    ),
+];
+
 /// Where a step runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cwd {
@@ -873,6 +959,66 @@ fn phase_cases() -> Vec<Case> {
             "--no-edit",
         ],
     ));
+    // A new phase's file is its bare slug.
+    cases.push(steps(
+        "phase-create-file",
+        &[
+            &[
+                "phase",
+                "create",
+                "five",
+                "--title",
+                "Five",
+                "--roadmap",
+                "alpha",
+                "--no-edit",
+            ],
+            &["status"],
+        ],
+    ));
+    for (name, slug) in [
+        ("refuse-phase-create-reserved", "roadmap"),
+        ("refuse-phase-create-legacy-shaped", "phase-2-bar"),
+    ] {
+        cases.push(case(
+            name,
+            &[
+                "phase",
+                "create",
+                slug,
+                "--title",
+                "X",
+                "--roadmap",
+                "alpha",
+                "--no-edit",
+            ],
+        ));
+    }
+    cases.push(steps(
+        "refuse-phase-create-duplicate-bare",
+        &[
+            &[
+                "phase",
+                "create",
+                "five",
+                "--title",
+                "Five",
+                "--roadmap",
+                "alpha",
+                "--no-edit",
+            ],
+            &[
+                "phase",
+                "create",
+                "five",
+                "--title",
+                "Five",
+                "--roadmap",
+                "alpha",
+                "--no-edit",
+            ],
+        ],
+    ));
     cases.push(case(
         "refuse-phase-create-missing-roadmap",
         &[
@@ -985,6 +1131,32 @@ fn phase_cases() -> Vec<Case> {
         "refuse-phase-show-missing-roadmap",
         &["phase", "show", "1", "--roadmap", "nope"],
     ));
+    // A legacy identifier names a bare file, silently; never the reverse.
+    let show_in_mixed = |id: &'static str| -> [&'static str; 6] {
+        ["phase", "show", id, "--roadmap", "mixed", "--no-body"]
+    };
+    for (name, ids) in [
+        (
+            "phase-show-legacy-alias",
+            &["bare", "phase-1-bare", "phase-9-bare", "3"][..],
+        ),
+        ("phase-show-legacy-stem", &["phase-1-legacy", "1"][..]),
+        ("refuse-phase-show-bare-of-legacy", &["legacy"][..]),
+    ] {
+        let runs: Vec<[&str; 6]> = ids.iter().map(|id| show_in_mixed(id)).collect();
+        let runs: Vec<&[&str]> = runs.iter().map(|run| &run[..]).collect();
+        cases.push(Case {
+            extra: MIXED,
+            ..steps(name, &runs)
+        });
+    }
+    cases.push(steps(
+        "refuse-phase-show-reserved",
+        &[
+            &["phase", "show", "roadmap", "--roadmap", "alpha"],
+            &["phase", "show", "phase-1-roadmap", "--roadmap", "alpha"],
+        ],
+    ));
     // `phase history`.
     for (name, id, roadmap) in [
         ("phase-history-stem", "phase-2-two", "alpha"),
@@ -1002,6 +1174,16 @@ fn phase_cases() -> Vec<Case> {
         "refuse-phase-history-archived-unknown-number",
         &["phase", "history", "9", "--roadmap", "old"],
     ));
+    cases.push(Case {
+        extra: OLDMIX,
+        ..steps(
+            "phase-history-archived-legacy-alias",
+            &[
+                &["phase", "history", "phase-5-b", "--roadmap", "oldmix"],
+                &["phase", "history", "2", "--roadmap", "oldmix"],
+            ],
+        )
+    });
     for (name, id) in [
         ("phase-history-corrupt-number", "1"),
         ("phase-history-corrupt-stem", "phase-1-ok"),

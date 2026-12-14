@@ -27,16 +27,58 @@ pub fn is_active(status: PhaseStatus) -> bool {
     )
 }
 
-/// Builds a phase file-stem from a number and slug (e.g. `phase-1-design`).
+/// The stem a new phase named `slug` is created under: the slug itself, so
+/// its file is `<slug>.md` and its number lives only in its `phase:` field.
+/// A phase created before this rule keeps its `phase-<n>-<slug>` stem.
 #[must_use]
-pub fn phase_stem(number: u32, slug: &str) -> String {
-    format!("phase-{number}-{slug}")
+pub fn phase_stem(slug: &str) -> String {
+    slug.to_string()
 }
 
-/// The file-stem of `phase` named by `slug` (e.g. `phase-1-design`).
-#[must_use]
-pub fn stem(phase: &Phase, slug: &str) -> String {
-    phase_stem(phase.phase, slug)
+/// Checks that a new phase may be created under `slug` in `roadmap`, which
+/// need not exist yet: what [`create_phase`] and promoting a task check
+/// before anything is written.
+///
+/// # Errors
+///
+/// [`Error::ReservedPhaseSlug`] when the phase's file would be the
+/// roadmap's own `roadmap.md`; [`Error::LegacyShapedPhaseSlug`] when `slug`
+/// is spelled `phase-<n>-<rest>`, since a new file of that name would
+/// capture identifiers that already name the bare `<rest>` phase;
+/// [`Error::PhaseSlugShadowsLegacyStem`] when a phase of the roadmap is
+/// stored under a legacy `phase-<n>-<slug>` stem, which `slug` would then
+/// shadow; or a store error listing the roadmap's phases.
+pub fn validate_new_phase_slug(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    slug: &str,
+) -> Result<()> {
+    use rdm_core::builtin_kinds::{ACTIVE, PHASE, builtin, legacy_phase_remainder};
+    let path = rdm_core::paths::phase_path(project, roadmap, &phase_stem(slug));
+    if !builtin().holds(PHASE, ACTIVE, &path) {
+        return Err(Error::ReservedPhaseSlug(slug.to_string()));
+    }
+    if legacy_phase_remainder(slug).is_some() {
+        return Err(Error::LegacyShapedPhaseSlug(slug.to_string()));
+    }
+    for found in builtin().enumerate(
+        store,
+        PHASE,
+        Some(ACTIVE),
+        &[("project", project), ("roadmap", roadmap)],
+    )? {
+        let Some(stem) = found.at.var("stem") else {
+            continue;
+        };
+        if legacy_phase_remainder(stem) == Some(slug) {
+            return Err(Error::PhaseSlugShadowsLegacyStem {
+                slug: slug.to_string(),
+                stem: stem.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Criteria for narrowing a roadmap's phase list (e.g. [`list_phases`]
@@ -106,7 +148,9 @@ pub struct CreatePhase<'a> {
     pub model: ModelTierUpdate,
 }
 
-/// Creates a new phase within a roadmap.
+/// Creates a new phase within a roadmap, stored under its bare slug
+/// ([`phase_stem`]): its file is `<slug>.md` and its number is its
+/// `phase:` field.
 ///
 /// See [`CreatePhase`] for the field semantics: if `number` is `None` the next
 /// phase number is auto-assigned, `body` of `None` yields an empty body, and
@@ -118,6 +162,8 @@ pub struct CreatePhase<'a> {
 /// # Errors
 ///
 /// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
+/// what [`validate_new_phase_slug`] refuses (a `roadmap` slug, a
+/// `phase-<n>-…` slug, or one an existing `phase-<n>-<slug>` phase claims),
 /// [`CoreError::DuplicateSlug`] if a phase with the same stem already exists,
 /// [`CoreError::Io`] if file creation fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
@@ -143,6 +189,7 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
     if !store.exists(&roadmap_file) {
         return Err(CoreError::RoadmapNotFound(roadmap.to_string()).into());
     }
+    validate_new_phase_slug(store, project, roadmap, slug)?;
 
     let number = match phase_number {
         Some(n) => n,
@@ -155,7 +202,7 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
         }
     };
 
-    let stem = phase_stem(number, slug);
+    let stem = phase_stem(slug);
     if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
     }
@@ -858,25 +905,34 @@ pub fn sibling_stamps(
 /// and when the roadmap is not an active one, as
 /// [`rdm_core::io::resolve_archived_phase_stem`] does against the archived
 /// roadmap: both through the phase kind's one `stem` alias, so a number
-/// names the phase of that number in either layout and anything else
-/// passes through as a stem.
+/// names the phase of that number and a legacy `phase-<n>-<slug>` stem a
+/// bare `<slug>.md` in either layout, and anything else passes through as
+/// a stem.
+///
+/// The layout is chosen by which roadmap file exists, not by the active
+/// resolution failing: a legacy stem on a missing active roadmap passes
+/// through rather than failing, so it would never reach the archive.
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::resolve_phase_stem`]; for a roadmap that is not active,
-/// as [`rdm_core::io::resolve_archived_phase_stem`].
+/// As [`rdm_core::io::resolve_phase_stem`]; for a roadmap that is only
+/// archived, as [`rdm_core::io::resolve_archived_phase_stem`].
 pub fn resolve_phase_stem_or_archived(
     store: &impl Store,
     project: &str,
     roadmap: &str,
     identifier: &str,
 ) -> Result<String> {
-    match rdm_core::io::resolve_phase_stem(store, project, roadmap, identifier) {
-        Err(CoreError::RoadmapNotFound(_)) => Ok(rdm_core::io::resolve_archived_phase_stem(
+    let active = store.exists(&rdm_core::paths::roadmap_path(project, roadmap));
+    let archived = store.exists(&rdm_core::paths::archived_roadmap_path(project, roadmap));
+    if !active && archived {
+        return Ok(rdm_core::io::resolve_archived_phase_stem(
             store, project, roadmap, identifier,
-        )?),
-        other => Ok(other?),
+        )?);
     }
+    Ok(rdm_core::io::resolve_phase_stem(
+        store, project, roadmap, identifier,
+    )?)
 }
 
 /// The stems before and after `stem` in `phases` (in roadmap order).
@@ -1028,14 +1084,14 @@ mod tests {
             },
         )
         .unwrap();
-        let path = rdm_core::paths::phase_path("acme", "r", "phase-1-a");
+        let path = rdm_core::paths::phase_path("acme", "r", "a");
         add_unknown_keys(&mut store, &path);
 
         update_phase(
             &mut store,
             "acme",
             "r",
-            "phase-1-a",
+            "a",
             Some(PhaseStatus::InProgress),
             TagsUpdate::Keep,
             BodyUpdate::Keep,
@@ -1082,17 +1138,14 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            recorded_started_head(&store, "acme", "r", "phase-1-a"),
-            None
-        );
+        assert_eq!(recorded_started_head(&store, "acme", "r", "a"), None);
 
         let head = "c".repeat(40);
         update_phase(
             &mut store,
             "acme",
             "r",
-            "phase-1-a",
+            "a",
             None,
             TagsUpdate::Keep,
             BodyUpdate::Keep,
@@ -1103,10 +1156,7 @@ mod tests {
             TitleUpdate::Keep,
         )
         .unwrap();
-        assert_eq!(
-            recorded_started_head(&store, "acme", "r", "phase-1-a"),
-            Some(head)
-        );
+        assert_eq!(recorded_started_head(&store, "acme", "r", "a"), Some(head));
         assert_eq!(
             recorded_started_head(&store, "acme", "r", "phase-9-x"),
             None

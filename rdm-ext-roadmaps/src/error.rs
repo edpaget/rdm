@@ -51,6 +51,20 @@ pub enum Error {
     /// cannot be consolidated into a roadmap — a task can only be folded
     /// once.
     TaskAlreadyConsolidated(String),
+    /// A new phase's slug would make its file the roadmap's own
+    /// `roadmap.md` (the slug `roadmap`).
+    ReservedPhaseSlug(String),
+    /// A new phase's slug is spelled `phase-<n>-<rest>`: its file would
+    /// capture identifiers that already name a bare `<rest>` phase.
+    LegacyShapedPhaseSlug(String),
+    /// A new phase's slug is already claimed by an existing phase stored
+    /// under the legacy stem `phase-<n>-<slug>`.
+    PhaseSlugShadowsLegacyStem {
+        /// The refused slug.
+        slug: String,
+        /// The existing phase's legacy stem.
+        stem: String,
+    },
     /// The kernel refused to relocate a document between layouts. A store
     /// failure is reported as [`Error::Core`] instead; archive and unarchive
     /// check that what they move exists first, so any other refusal is
@@ -92,6 +106,21 @@ impl fmt::Display for Error {
             Error::PhaseEstimateConflict(stem) => write!(
                 f,
                 "conditional estimate refused for '{stem}': phase changed or difficulty/model is already set; read the phase again before estimating"
+            ),
+            Error::ReservedPhaseSlug(slug) => write!(
+                f,
+                "'{slug}' cannot be a phase slug: the phase's file would be the roadmap's own \
+                 roadmap.md"
+            ),
+            Error::LegacyShapedPhaseSlug(slug) => write!(
+                f,
+                "'{slug}' cannot be a phase slug: a new phase's file is <slug>.md and its number \
+                 is its `phase:` field, so drop the `phase-<n>-` prefix"
+            ),
+            Error::PhaseSlugShadowsLegacyStem { slug, stem } => write!(
+                f,
+                "phase slug '{slug}' is already claimed by the existing phase '{stem}' in this \
+                 roadmap"
             ),
             Error::Relocate(err) => fmt::Display::fmt(err, f),
             Error::TaskAlreadyConsolidated(slug) => {
@@ -157,10 +186,12 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
-            Error::ReservedRoadmapSlug(..) | Error::InvalidPhaseSelection(..) => {
-                ErrorClass::InvalidInput
-            }
+            Error::ReservedRoadmapSlug(..)
+            | Error::InvalidPhaseSelection(..)
+            | Error::ReservedPhaseSlug(..)
+            | Error::LegacyShapedPhaseSlug(..) => ErrorClass::InvalidInput,
             Error::CyclicDependency(..)
+            | Error::PhaseSlugShadowsLegacyStem { .. }
             | Error::RoadmapHasIncompletePhases(..)
             | Error::StartHeadAlreadyRecorded { .. }
             | Error::PhaseEstimateConflict(..)
@@ -303,5 +334,33 @@ mod tests {
             (ext.code.as_str(), ext.class),
             ("roadmaps.task-already-consolidated", ErrorClass::Conflict)
         );
+    }
+
+    #[test]
+    fn the_new_phase_slug_refusals_are_distinct() {
+        let cases = [
+            (
+                Error::ReservedPhaseSlug("roadmap".to_string()),
+                "roadmaps.reserved-phase-slug",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::LegacyShapedPhaseSlug("phase-2-bar".to_string()),
+                "roadmaps.legacy-shaped-phase-slug",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::PhaseSlugShadowsLegacyStem {
+                    slug: "foo".to_string(),
+                    stem: "phase-1-foo".to_string(),
+                },
+                "roadmaps.phase-slug-shadows-legacy-stem",
+                ErrorClass::Conflict,
+            ),
+        ];
+        for (err, code, class) in cases {
+            let ext = err.into_extension_error();
+            assert_eq!((ext.code.as_str(), ext.class), (code, class));
+        }
     }
 }

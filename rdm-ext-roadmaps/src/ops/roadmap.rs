@@ -1219,8 +1219,8 @@ mod tests {
         }
         for path in [
             rdm_core::paths::roadmap_path("acme", "src-map"),
-            rdm_core::paths::phase_path("acme", "src-map", "phase-2-b"),
-            rdm_core::paths::phase_path("acme", "src-map", "phase-3-c"),
+            rdm_core::paths::phase_path("acme", "src-map", "b"),
+            rdm_core::paths::phase_path("acme", "src-map", "c"),
         ] {
             add_unknown_keys(&mut store, &path);
         }
@@ -1233,28 +1233,21 @@ mod tests {
             "src-map",
             "dst-map",
             "Destination",
-            &["phase-2-b".to_string()],
+            &["b".to_string()],
             None,
         )
         .unwrap();
 
-        let moved = stored_frontmatter(
-            &store,
-            &rdm_core::paths::phase_path("acme", "dst-map", "phase-2-b"),
-        );
+        let moved =
+            stored_frontmatter(&store, &rdm_core::paths::phase_path("acme", "dst-map", "b"));
         assert!(moved.starts_with("phase: 1\n"), "{moved}");
         assert!(moved.ends_with(BLOCK), "{moved}");
-        let stayed = stored_frontmatter(
-            &store,
-            &rdm_core::paths::phase_path("acme", "src-map", "phase-3-c"),
-        );
+        let stayed =
+            stored_frontmatter(&store, &rdm_core::paths::phase_path("acme", "src-map", "c"));
         assert!(stayed.starts_with("phase: 2\n"), "{stayed}");
         assert!(stayed.ends_with(BLOCK), "{stayed}");
         let source = stored_frontmatter(&store, &rdm_core::paths::roadmap_path("acme", "src-map"));
-        assert!(
-            source.contains("- rdm:phase/src-map/phase-3-c\n"),
-            "{source}"
-        );
+        assert!(source.contains("- rdm:phase/src-map/c\n"), "{source}");
         assert!(source.ends_with(BLOCK), "{source}");
     }
 }

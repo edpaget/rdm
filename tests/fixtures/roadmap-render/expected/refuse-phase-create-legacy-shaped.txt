@@ -1,0 +1,5 @@
+$ rdm phase create phase-2-bar --title X --roadmap alpha --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to create phase: 'phase-2-bar' cannot be a phase slug: a new phase's file is <slug>.md and its number is its `phase:` field, so drop the `phase-<n>-` prefix

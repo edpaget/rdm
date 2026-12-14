@@ -195,8 +195,8 @@ Returns the compose buffer."
   "Create a KIND (`roadmap', `phase' or `task') named SLUG titled TITLE.
 BODY is piped to rdm on stdin (never `--body').  TAGS is a
 comma-separated string passed to rdm as typed (rdm trims it, drops empty
-tags and de-duplicates), or nil.  A phase needs ROADMAP; SLUG is its bare
-slug (rdm prepends `phase-<n>-'), and NUMBER, when non-nil, its number
+tags and de-duplicates), or nil.  A phase needs ROADMAP; SLUG is its
+slug (its file is SLUG.md), and NUMBER, when non-nil, its number
 \(passed to rdm as typed).  The item plist is built from the created item
 rdm reports: its `kind', `roadmap'/`stem'/`slug', `ref' and
 `review_ref'.  Refreshes the views the new item affects and returns
@@ -272,7 +272,7 @@ at point in a detail buffer."
   (interactive (list (rdm-dispatch--at-point)))
   (let* ((roadmap (rdm--context-roadmap context))
          (slug (rdm--read-required
-                (format "New phase slug in %s (rdm adds phase-N-): " roadmap)))
+                (format "New phase slug in %s: " roadmap)))
          (title (rdm--read-required "Title: "))
          (number (rdm--nonempty
                   (string-trim (read-string "Number (empty for the next): "))))

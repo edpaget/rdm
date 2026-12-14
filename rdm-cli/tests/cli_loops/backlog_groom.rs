@@ -174,7 +174,7 @@ fn groom_loop_end_to_end() {
     ]);
     assert!(
         promoted.lines().any(|l| l
-            == "Consolidated task 'consolidate-me' → roadmap 'existing-rm' as phase 'phase-2-consolidate-me' (task status: done)"),
+            == "Consolidated task 'consolidate-me' → roadmap 'existing-rm' as phase 'consolidate-me' (task status: done)"),
         "promote --into confirms the consolidation: {promoted}"
     );
     let existing = plan.json(&[
@@ -187,7 +187,7 @@ fn groom_loop_end_to_end() {
         PROJECT,
     ]);
     assert!(
-        field(&existing["phases"], "stem").contains(&"phase-2-consolidate-me".to_owned()),
+        field(&existing["phases"], "stem").contains(&"consolidate-me".to_owned()),
         "{existing}"
     );
     let consolidated = task(&plan, "consolidate-me");

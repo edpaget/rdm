@@ -53,14 +53,17 @@ fn read_doc(store: &impl Store, path: &RelPath) -> Result<Doc> {
 /// Promotes a task to a roadmap.
 ///
 /// Creates a new roadmap directory, writes `roadmap.md` from task metadata,
-/// creates `phase-1-*.md` from the task body, and removes the original task
-/// file. The task's frontmatter keys neither a task nor a phase declares
-/// move onto the phase.
+/// creates phase 1 as `<task-slug>.md` from the task body, and removes the
+/// original task file. The task's frontmatter keys neither a task nor a
+/// phase declares move onto the phase.
 ///
 /// # Errors
 ///
 /// [`CoreError::TaskNotFound`] if the task doesn't exist,
 /// [`CoreError::DuplicateSlug`] if the roadmap already exists,
+/// what [`crate::ops::phase::validate_new_phase_slug`] refuses for the
+/// task's slug (`roadmap`, or a `phase-<n>-…` slug) before anything is
+/// written,
 /// [`CoreError::Io`] if file operations fail, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails —
 /// among others when a task key the phase does not declare aliases an
@@ -87,7 +90,9 @@ pub fn promote_task<S: Store + Calls>(
         return Err(CoreError::DuplicateSlug(roadmap_slug.to_string()).into());
     }
 
-    let phase_slug = crate::ops::phase::phase_stem(1, task_slug);
+    // The task's slug is the phase's: refused before anything is written.
+    crate::ops::phase::validate_new_phase_slug(store, project, roadmap_slug, task_slug)?;
+    let phase_slug = crate::ops::phase::phase_stem(task_slug);
 
     let mut roadmap_body = String::new();
     roadmap_body.push_str(&format!(
@@ -179,7 +184,10 @@ pub fn promote_task<S: Store + Calls>(
 /// `wont-fix`,
 /// [`CoreError::RoadmapNotFound`] if the target roadmap doesn't exist,
 /// [`CoreError::DuplicateSlug`] if a phase with the task's slug already
-/// exists in the roadmap,
+/// exists in the roadmap, what
+/// [`crate::ops::phase::validate_new_phase_slug`] refuses for the task's
+/// slug (including a legacy `phase-<n>-<task-slug>` phase already claiming
+/// it),
 /// [`CoreError::Io`] if file operations fail, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
 /// `task.get`'s or `task.fold-into`'s error ([`Error::Host`]) when it
@@ -217,7 +225,7 @@ pub fn consolidate_task<S: Store + Calls>(
         },
     )?;
 
-    let stem = crate::ops::phase::phase_stem(phase_doc.frontmatter.phase, task_slug);
+    let stem = crate::ops::phase::phase_stem(task_slug);
     let task =
         PlanItems::new(&mut *store).fold_task_into(project, task_slug, roadmap_slug, &stem)?;
 

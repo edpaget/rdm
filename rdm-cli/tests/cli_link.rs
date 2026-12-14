@@ -1101,8 +1101,8 @@ fn rdm_in(plan: &Path, args: &[&str]) -> Command {
     cmd
 }
 
-/// A plan repo holding roadmap `auth` (phases `phase-1-design` and
-/// `phase-2-build`), an archived roadmap `old`, task `t`, and plan `p`
+/// A plan repo holding roadmap `auth` (phases `design` and `build`,
+/// numbered 1 and 2), an archived roadmap `old`, task `t`, and plan `p`
 /// implementing `phase/auth/1`.
 fn link_corpus_repo() -> TempDir {
     let plan = init_plan_repo();
@@ -1200,11 +1200,11 @@ fn resolving_corpus() -> Vec<(&'static str, Value)> {
         ),
         (
             "rdm:phase/auth/phase-2-build",
-            item("projects/demo/roadmaps/auth/phase-2-build.md", true),
+            item("projects/demo/roadmaps/auth/build.md", true),
         ),
         (
             "rdm:phase/auth/2",
-            item("projects/demo/roadmaps/auth/phase-2-build.md", true),
+            item("projects/demo/roadmaps/auth/build.md", true),
         ),
         (
             "rdm:phase/auth/9",
@@ -1312,7 +1312,7 @@ fn resolve_reports_the_same_result_for_every_link_form() {
         };
         assert_eq!(
             text("rdm:phase/auth/2"),
-            "rdm:phase/auth/2 -> projects/demo/roadmaps/auth/phase-2-build.md (exists)\n"
+            "rdm:phase/auth/2 -> projects/demo/roadmaps/auth/build.md (exists)\n"
         );
         let (code, commit) = if with_source {
             (
@@ -1554,10 +1554,10 @@ fn backlinks_find_every_reference_form_as_before() {
     let review = started.split('\'').nth(1).unwrap().to_string();
 
     let expected = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
-         "range_start": 4, "range_end": 27},
-        {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+        {"kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 4, "range_end": 43},
+        {"kind": "phase", "roadmap": "auth", "stem": "design",
+         "range_start": 4, "range_end": 27},
         {"kind": "plan", "slug": "p", "field": "implements"},
         {"kind": "review", "id": review, "comment": null, "field": "implements",
          "via": "rdm:plan/p"},
@@ -1678,8 +1678,8 @@ const EDGE_RUN_ID: &str = "2026-01-01-0000-abcd";
 /// A plan repo holding every reference source the edge table reads, and
 /// several it must not turn into backlinks:
 ///
-/// - roadmap `auth` (body links `rdm:task/t`) with phases `phase-1-design`
-///   (links `rdm:task/t` twice and `rdm:phase/auth/2`) and `phase-2-build`
+/// - roadmap `auth` (body links `rdm:task/t`) with phases `design`, number 1
+///   (links `rdm:task/t` twice and `rdm:phase/auth/2`) and `build`, number 2
 ///   (links `rdm:phase/auth/1`);
 /// - roadmap `infra`, whose `dependencies` names `auth`;
 /// - task `t` (links `rdm:phase/auth/phase-1-design` and the malformed
@@ -1843,7 +1843,7 @@ fn backlinks_list_every_referring_document_as_before() {
     let p = plan.path();
 
     let design = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
+        {"kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 6, "range_end": 32},
         {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
         {"kind": "plan", "slug": "p", "field": "implements"},
@@ -1853,7 +1853,7 @@ fn backlinks_list_every_referring_document_as_before() {
          "range_start": 7, "range_end": 46},
     ]);
     let design_text = format!(
-        "phase/auth/phase-1-design: 5 backlink(s)\n  phase/auth/phase-2-build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
+        "phase/auth/design: 5 backlink(s)\n  phase/auth/build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
     );
     let cases = [
         ("phase/auth/1", design.clone(), design_text.clone()),
@@ -1861,18 +1861,18 @@ fn backlinks_list_every_referring_document_as_before() {
         (
             "phase/auth/2",
             json!([
-                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                {"kind": "phase", "roadmap": "auth", "stem": "design",
                  "range_start": 55, "range_end": 80},
             ]),
-            "phase/auth/phase-2-build: 1 backlink(s)\n  phase/auth/phase-1-design\n".to_string(),
+            "phase/auth/build: 1 backlink(s)\n  phase/auth/design\n".to_string(),
         ),
         (
             "task/t",
             json!([
                 {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
-                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                {"kind": "phase", "roadmap": "auth", "stem": "design",
                  "range_start": 3, "range_end": 18},
-                {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+                {"kind": "phase", "roadmap": "auth", "stem": "design",
                  "range_start": 25, "range_end": 46},
                 {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
                 {"kind": "plan", "slug": "q", "field": "implements"},
@@ -1881,7 +1881,7 @@ fn backlinks_list_every_referring_document_as_before() {
                 {"kind": "run", "run": EDGE_RUN_ID, "range_start": 4, "range_end": 19},
             ]),
             format!(
-                "task/t: 7 backlink(s)\n  roadmap/auth\n  phase/auth/phase-1-design\n  phase/auth/phase-1-design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n  run/{EDGE_RUN_ID}\n"
+                "task/t: 7 backlink(s)\n  roadmap/auth\n  phase/auth/design\n  phase/auth/design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n  run/{EDGE_RUN_ID}\n"
             ),
         ),
         (
@@ -1925,19 +1925,19 @@ fn list_reports_each_documents_outgoing_links_as_before() {
             json!([
                 to_t(),
                 to_t(),
-                item("rdm:phase/auth/2", "projects/demo/roadmaps/auth/phase-2-build.md"),
+                item("rdm:phase/auth/2", "projects/demo/roadmaps/auth/build.md"),
             ]),
             format!(
-                "phase/auth/phase-1-design: 3 outgoing link(s)\n{t_line}{t_line}  rdm:phase/auth/2 -> projects/demo/roadmaps/auth/phase-2-build.md (exists)\n"
+                "phase/auth/design: 3 outgoing link(s)\n{t_line}{t_line}  rdm:phase/auth/2 -> projects/demo/roadmaps/auth/build.md (exists)\n"
             ),
         ),
         (
             "task/t",
             json!([item(
                 "rdm:phase/auth/phase-1-design",
-                "projects/demo/roadmaps/auth/phase-1-design.md"
+                "projects/demo/roadmaps/auth/design.md"
             )]),
-            "task/t: 1 outgoing link(s)\n  rdm:phase/auth/phase-1-design -> projects/demo/roadmaps/auth/phase-1-design.md (exists)\n".to_string(),
+            "task/t: 1 outgoing link(s)\n  rdm:phase/auth/phase-1-design -> projects/demo/roadmaps/auth/design.md (exists)\n".to_string(),
         ),
         (
             "task/u",

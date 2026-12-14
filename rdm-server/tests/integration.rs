@@ -514,7 +514,7 @@ async fn create_phase_returns_201_and_exists_on_disk() {
     assert!(resp.headers().get("location").is_some());
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_phase(&store, "demo", "api", "phase-3-test-ph").unwrap();
+    let doc = rdm_core::io::load_phase(&store, "demo", "api", "test-ph").unwrap();
     assert_eq!(doc.frontmatter.title, "Test Phase");
 }
 

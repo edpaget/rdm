@@ -346,7 +346,7 @@ pub async fn create_phase(
     // touches a commit primitive itself.
     state.post_mutate();
 
-    let stem = format!("phase-{}-{}", doc.frontmatter.phase, req.slug);
+    let stem = rdm_ext_roadmaps::ops::phase::phase_stem(&req.slug);
     let location = format!("/projects/{project}/roadmaps/{roadmap}/phases/{stem}");
     match format {
         ResponseFormat::HalJson => {
@@ -885,13 +885,13 @@ mod tests {
         assert_eq!(response.status(), 201);
         assert_eq!(
             response.headers().get("location").unwrap(),
-            "/projects/demo/roadmaps/alpha/phases/phase-4-fourth"
+            "/projects/demo/roadmaps/alpha/phases/fourth"
         );
         let body = to_bytes(response.into_body(), 65536).await.unwrap();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(json["phase"], 4);
         assert_eq!(json["title"], "Fourth Phase");
-        assert_eq!(json["stem"], "phase-4-fourth");
+        assert_eq!(json["stem"], "fourth");
     }
 
     #[tokio::test]
@@ -909,7 +909,7 @@ mod tests {
         // Should auto-assign number 4 (after 1, 2, 3)
         assert_eq!(
             response.headers().get("location").unwrap(),
-            "/projects/demo/roadmaps/alpha/phases/phase-4-auto"
+            "/projects/demo/roadmaps/alpha/phases/auto"
         );
     }
 
@@ -965,7 +965,7 @@ mod tests {
                 .unwrap()
                 .to_str()
                 .unwrap()
-                .contains("phase-4-fourth")
+                .ends_with("/phases/fourth")
         );
     }
 

@@ -3,12 +3,12 @@
   "completed": "<DATE>",
   "estimate_snapshot": "<SNAPSHOT>",
   "kind": "phase",
-  "next_phase": "phase-2-seed-two",
+  "next_phase": "seed-two",
   "phase": 1,
-  "ref": "sample-roadmap/phase-1-seed-one",
-  "review_ref": "phase/sample-roadmap/phase-1-seed-one",
+  "ref": "sample-roadmap/seed-one",
+  "review_ref": "phase/sample-roadmap/seed-one",
   "roadmap": "sample-roadmap",
   "status": "done",
-  "stem": "phase-1-seed-one",
+  "stem": "seed-one",
   "title": "Seed One"
 }

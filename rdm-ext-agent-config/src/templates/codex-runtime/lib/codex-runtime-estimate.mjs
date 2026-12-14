@@ -81,7 +81,7 @@ export async function runEstimate({ ctx, roadmap, apply = false, agent }) {
   }
   try {
     const phaseList = await ctx.rdm(['phase', 'list', ...scope, '--format', 'json'], { json: true });
-    if (!Array.isArray(phaseList) || phaseList.some(p => !p || typeof p.stem !== 'string' || !/^phase-[A-Za-z0-9._-]+$/.test(p.stem)) || new Set(phaseList.map(p => p.stem)).size !== phaseList.length) throw new Error('invalid phase list');
+    if (!Array.isArray(phaseList) || phaseList.some(p => !p || typeof p.stem !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(p.stem)) || new Set(phaseList.map(p => p.stem)).size !== phaseList.length) throw new Error('invalid phase list');
     const summary = await run({ roadmap, project: ctx.identity.project, rdmBin: shellQuote(ctx.identity.rdmBin), phaseList });
     if (failure) throw failure;
     if (apply) for (const estimate of summary.estimated) estimate.tier = await writeback(estimate);

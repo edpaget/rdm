@@ -313,9 +313,9 @@ fn rdm_writes_phases_and_dependencies_as_links_and_raises_min_rdm_version() {
 
     let alpha = repo.read(ALPHA);
     for entry in [
-        "- rdm:phase/alpha/phase-1-first\n",
-        "- rdm:phase/alpha/phase-2-second\n",
-        "- rdm:phase/alpha/phase-3-third\n",
+        "- rdm:phase/alpha/first\n",
+        "- rdm:phase/alpha/second\n",
+        "- rdm:phase/alpha/third\n",
         "- rdm:roadmap/beta\n",
     ] {
         assert!(alpha.contains(entry), "{entry} missing from:\n{alpha}");
@@ -346,7 +346,7 @@ fn every_read_is_the_same_for_link_bare_and_mixed_spellings() {
 
     let expected = run_matrix(&linked);
     assert!(
-        expected[8].contains("phase-1-first"),
+        expected[8].contains("1 first"),
         "next resolves the met dependency: {}",
         expected[8]
     );
@@ -376,14 +376,8 @@ fn reads_never_respell_a_bare_repo_and_the_next_write_does() {
 
     repo.create_phase("alpha", "4", "fourth");
     let alpha = repo.read(ALPHA);
-    assert!(
-        alpha.contains("- rdm:phase/alpha/phase-1-first\n"),
-        "{alpha}"
-    );
-    assert!(
-        alpha.contains("- rdm:phase/alpha/phase-4-fourth\n"),
-        "{alpha}"
-    );
+    assert!(alpha.contains("- rdm:phase/alpha/first\n"), "{alpha}");
+    assert!(alpha.contains("- rdm:phase/alpha/fourth\n"), "{alpha}");
     assert!(alpha.contains("- rdm:roadmap/beta\n"), "{alpha}");
     assert_eq!(
         repo.read("rdm.toml"),
@@ -414,7 +408,7 @@ fn removal_undepend_and_split_work_on_a_bare_spelled_roadmap() {
         "test",
     ]);
     let alpha = repo.read(ALPHA);
-    assert!(!alpha.contains("phase-1-first"), "{alpha}");
+    assert!(!alpha.contains("first"), "{alpha}");
 
     repo.ok(&[
         "roadmap",
@@ -443,12 +437,9 @@ fn removal_undepend_and_split_work_on_a_bare_spelled_roadmap() {
         "test",
     ]);
     // Both phases keep their stems: the one left is renumbered in place.
-    assert_eq!(alpha_phases(&repo), ["phase-2-second"]);
+    assert_eq!(alpha_phases(&repo), ["second"]);
     let gamma = repo.read("projects/test/roadmaps/gamma/roadmap.md");
-    assert!(
-        gamma.contains("- rdm:phase/gamma/phase-3-third\n"),
-        "{gamma}"
-    );
+    assert!(gamma.contains("- rdm:phase/gamma/third\n"), "{gamma}");
     assert!(gamma.contains("- rdm:roadmap/alpha\n"), "{gamma}");
 }
 
@@ -478,27 +469,24 @@ fn split_of_a_mixed_spelled_roadmap_keeps_frontmatter_phase_order() {
     // they were named in, and are renumbered from 1 under their own stems.
     assert_eq!(
         frontmatter_phases(&repo.read("projects/test/roadmaps/gamma/roadmap.md")),
-        [
-            "rdm:phase/gamma/phase-1-first",
-            "rdm:phase/gamma/phase-3-third"
-        ]
+        ["rdm:phase/gamma/first", "rdm:phase/gamma/third"]
     );
     assert_eq!(
         phases_of(&repo, "gamma"),
         [
-            (1, "phase-1-first".to_string(), "first".to_string()),
-            (2, "phase-3-third".to_string(), "third".to_string()),
+            (1, "first".to_string(), "first".to_string()),
+            (2, "third".to_string(), "third".to_string()),
         ]
     );
     // The bare middle entry stays behind, renumbered in place and
     // re-spelled.
     assert_eq!(
         frontmatter_phases(&repo.read(ALPHA)),
-        ["rdm:phase/alpha/phase-2-second"]
+        ["rdm:phase/alpha/second"]
     );
     assert_eq!(
         phases_of(&repo, "alpha"),
-        [(1, "phase-2-second".to_string(), "second".to_string())]
+        [(1, "second".to_string(), "second".to_string())]
     );
 }
 

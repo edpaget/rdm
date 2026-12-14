@@ -579,10 +579,7 @@ fn create_phase_auto_number() {
 
     // Verify roadmap phases list was updated
     let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
-    assert_eq!(
-        roadmap.frontmatter.phases,
-        vec!["phase-1-core", "phase-2-service"]
-    );
+    assert_eq!(roadmap.frontmatter.phases, vec!["core", "service"]);
 }
 
 #[test]
@@ -602,9 +599,143 @@ fn create_phase_explicit_number() {
     .unwrap();
     assert_eq!(doc.frontmatter.phase, 5);
 
-    // Stem should be phase-5-core
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-5-core").unwrap();
+    // The stem is the bare slug; the number lives in frontmatter.
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter, doc.frontmatter);
+}
+
+/// Creates phase `slug` (numbered `number`, or the next) in `fbm/two-way`.
+fn create_in_two_way(
+    store: &mut MemoryStore,
+    slug: &str,
+    number: Option<u32>,
+) -> Result<Document<Phase>, Error> {
+    rdm_ext_roadmaps::ops::phase::create_phase(
+        store,
+        rdm_ext_roadmaps::ops::phase::CreatePhase {
+            project: "fbm",
+            roadmap: "two-way",
+            slug,
+            title: slug,
+            number,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn a_new_phase_is_stored_under_its_bare_slug_with_its_number_in_frontmatter() {
+    for (number, expected) in [(None, 1), (Some(7), 7)] {
+        let mut store = setup_with_roadmap();
+        create_in_two_way(&mut store, "foo", number).unwrap();
+        let path = rdm_core::paths::phase_path("fbm", "two-way", "foo");
+        let text = store.read(&path).unwrap();
+        assert!(
+            text.starts_with(&format!("---\nphase: {expected}\n")),
+            "{text}"
+        );
+        let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
+        assert_eq!(roadmap.frontmatter.phases, ["foo"]);
+    }
+}
+
+#[test]
+fn a_new_phase_slug_that_is_reserved_legacy_shaped_shadowing_or_taken_is_refused() {
+    use rdm_extkit::test_support::seed::{SeedPhase, seed_phase};
+    let mut store = setup_with_roadmap();
+    seed_phase(
+        &mut store,
+        SeedPhase {
+            project: "fbm",
+            roadmap: "two-way",
+            slug: "foo",
+            title: "Foo",
+            number: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    create_in_two_way(&mut store, "bar", None).unwrap();
+    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let before = files_beneath(&store, &dir);
+
+    let reserved = create_in_two_way(&mut store, "roadmap", None);
+    assert!(
+        matches!(reserved, Err(Error::ReservedPhaseSlug(ref s)) if s == "roadmap"),
+        "{reserved:?}"
+    );
+    let legacy = create_in_two_way(&mut store, "phase-2-baz", None);
+    assert!(
+        matches!(legacy, Err(Error::LegacyShapedPhaseSlug(ref s)) if s == "phase-2-baz"),
+        "{legacy:?}"
+    );
+    let shadow = create_in_two_way(&mut store, "foo", None);
+    assert!(
+        matches!(
+            shadow,
+            Err(Error::PhaseSlugShadowsLegacyStem { ref slug, ref stem })
+                if slug == "foo" && stem == "phase-1-foo"
+        ),
+        "{shadow:?}"
+    );
+    let duplicate = create_in_two_way(&mut store, "bar", None);
+    assert!(
+        matches!(duplicate, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "bar"),
+        "{duplicate:?}"
+    );
+    assert_eq!(files_beneath(&store, &dir), before);
+}
+
+#[test]
+fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() {
+    use rdm_extkit::test_support::seed::{SeedPhase, seed_phase};
+    let mut store = setup_with_roadmap();
+    seed_phase(
+        &mut store,
+        SeedPhase {
+            project: "fbm",
+            roadmap: "two-way",
+            slug: "a",
+            title: "A",
+            number: Some(1),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    create_in_two_way(&mut store, "b", None).unwrap();
+
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(&mut store, "fbm", "two-way", true).unwrap();
+    for stem in ["phase-1-a", "b"] {
+        assert!(store.exists(&rdm_core::paths::archived_phase_path(
+            "fbm", "two-way", stem
+        )));
+        assert!(!store.exists(&rdm_core::paths::phase_path("fbm", "two-way", stem)));
+    }
+    let archived =
+        |id: &str| rdm_core::io::resolve_archived_phase_stem(&store, "fbm", "two-way", id).unwrap();
+    assert_eq!(archived("phase-4-b"), "b");
+    assert_eq!(archived("b"), "b");
+    assert_eq!(archived("2"), "b");
+    assert_eq!(archived("1"), "phase-1-a");
+    let either = |id: &str| {
+        rdm_ext_roadmaps::ops::phase::resolve_phase_stem_or_archived(&store, "fbm", "two-way", id)
+            .unwrap()
+    };
+    assert_eq!(either("phase-4-b"), "b");
+    assert_eq!(either("2"), "b");
+    assert_eq!(either("phase-1-a"), "phase-1-a");
+
+    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(&mut store, "fbm", "two-way").unwrap();
+    let active = |id: &str| rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", id).unwrap();
+    assert_eq!(active("phase-4-b"), "b");
+    assert_eq!(active("1"), "phase-1-a");
+    assert_eq!(
+        rdm_core::io::load_phase(&store, "fbm", "two-way", "b")
+            .unwrap()
+            .frontmatter
+            .phase,
+        2
+    );
 }
 
 #[test]
@@ -626,7 +757,7 @@ fn create_phase_with_body() {
     .unwrap();
     assert_eq!(doc.body, body);
 
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, body);
 }
 
@@ -651,7 +782,7 @@ fn create_phase_with_tags() {
         doc.frontmatter.tags,
         Some(vec!["infra".to_string(), "search".to_string()])
     );
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.tags,
         Some(vec!["infra".to_string(), "search".to_string()])
@@ -679,7 +810,7 @@ fn update_phase_replace_tags() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Set(vec!["new".to_string(), "fresh".to_string()]),
         rdm_core::ops::BodyUpdate::Keep,
@@ -717,7 +848,7 @@ fn update_phase_clear_tags() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Set(vec![]),
         rdm_core::ops::BodyUpdate::Keep,
@@ -803,7 +934,7 @@ fn update_phase_to_done_sets_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -837,7 +968,7 @@ fn update_phase_to_done_with_commit_stores_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -853,7 +984,7 @@ fn update_phase_to_done_with_commit_stores_sha() {
     assert_eq!(updated.frontmatter.commit, Some("abc123".to_string()));
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.commit, Some("abc123".to_string()));
 }
 
@@ -875,7 +1006,7 @@ fn update_phase_to_needs_review_stamps_review_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -890,7 +1021,7 @@ fn update_phase_to_needs_review_stamps_review_sha() {
     assert_eq!(updated.frontmatter.review_sha, Some("deadbeef".to_string()));
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("deadbeef".to_string()));
 }
 
@@ -912,7 +1043,7 @@ fn update_phase_leaving_needs_review_clears_review_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -928,7 +1059,7 @@ fn update_phase_leaving_needs_review_clears_review_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -961,7 +1092,7 @@ fn update_phase_already_needs_review_restamps_on_reapply() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -978,7 +1109,7 @@ fn update_phase_already_needs_review_restamps_on_reapply() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -994,7 +1125,7 @@ fn update_phase_already_needs_review_restamps_on_reapply() {
         updated.frontmatter.review_branch,
         Some("branch-b".to_string())
     );
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("sha2".to_string()));
     assert_eq!(
         loaded.frontmatter.review_branch,
@@ -1020,7 +1151,7 @@ fn update_phase_status_none_preserves_review_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1036,7 +1167,7 @@ fn update_phase_status_none_preserves_review_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Set(vec!["x".to_string()]),
         rdm_core::ops::BodyUpdate::Keep,
@@ -1072,7 +1203,7 @@ fn update_phase_to_needs_review_stamps_review_branch() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1089,7 +1220,7 @@ fn update_phase_to_needs_review_stamps_review_branch() {
     );
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.review_branch,
         Some("feature/x".to_string())
@@ -1114,7 +1245,7 @@ fn update_phase_leaving_needs_review_clears_review_branch() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1130,7 +1261,7 @@ fn update_phase_leaving_needs_review_clears_review_branch() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1165,7 +1296,7 @@ fn update_phase_start_commit_records_started_head_independent_of_status() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1184,7 +1315,7 @@ fn update_phase_start_commit_records_started_head_independent_of_status() {
     assert_eq!(updated.frontmatter.status, PhaseStatus::NotStarted);
 
     // Verify persistence.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string())
@@ -1211,7 +1342,7 @@ fn update_phase_start_commit_combines_with_status_transition() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1250,7 +1381,7 @@ fn update_phase_start_commit_refuses_to_overwrite() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1265,7 +1396,7 @@ fn update_phase_start_commit_refuses_to_overwrite() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1282,7 +1413,7 @@ fn update_phase_start_commit_refuses_to_overwrite() {
     ));
 
     // The original value is untouched, both on disk and via a fresh load.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string()),
@@ -1310,7 +1441,7 @@ fn update_phase_started_head_none_supplied_leaves_field_untouched() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1358,7 +1489,7 @@ fn update_phase_status_transitions_alone_never_touch_started_head() {
             &mut store,
             "fbm",
             "two-way",
-            "phase-1-core",
+            "core",
             Some(status),
             rdm_core::ops::TagsUpdate::Keep,
             rdm_core::ops::BodyUpdate::Keep,
@@ -1394,7 +1525,7 @@ fn update_phase_from_done_clears_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1409,7 +1540,7 @@ fn update_phase_from_done_clears_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1445,7 +1576,7 @@ fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Blocked),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1460,7 +1591,7 @@ fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::ReasonUpdate::Set("AC 2 is ambiguous: which crate owns this?".to_string()),
     )
     .unwrap();
@@ -1476,7 +1607,7 @@ fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1499,7 +1630,7 @@ fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::ReasonUpdate::Clear,
     )
     .unwrap();
@@ -1526,7 +1657,7 @@ fn update_phase_body_replaces_existing() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Set("Replaced body.\n".to_string()),
@@ -1539,7 +1670,7 @@ fn update_phase_body_replaces_existing() {
     .unwrap();
     assert_eq!(updated.body, "Replaced body.\n");
 
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, "Replaced body.\n");
 }
 
@@ -1563,7 +1694,7 @@ fn update_phase_none_body_preserves_existing() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1619,7 +1750,7 @@ fn set_phase_estimate_sets_and_persists_both() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Set(ModelTier::Large),
     )
@@ -1628,7 +1759,7 @@ fn set_phase_estimate_sets_and_persists_both() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Large));
 
     // Persisted to disk, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
 }
@@ -1651,7 +1782,7 @@ fn set_phase_estimate_clears_one_keeps_other() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Easy),
         rdm_core::ops::ModelTierUpdate::Set(ModelTier::Small),
     )
@@ -1662,7 +1793,7 @@ fn set_phase_estimate_clears_one_keeps_other() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Clear,
         rdm_core::ops::ModelTierUpdate::Keep,
     )
@@ -1675,7 +1806,7 @@ fn set_phase_estimate_clears_one_keeps_other() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Keep,
         rdm_core::ops::ModelTierUpdate::Clear,
     )
@@ -1721,7 +1852,7 @@ fn set_phase_estimate_difficulty_only_derives_model_tier() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Moderate),
         rdm_core::ops::ModelTierUpdate::Keep,
     )
@@ -1730,7 +1861,7 @@ fn set_phase_estimate_difficulty_only_derives_model_tier() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Medium));
 
     // Persisted, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Medium));
 }
 
@@ -1754,7 +1885,7 @@ fn set_phase_estimate_explicit_model_overrides_derive() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Set(ModelTier::Small),
     )
@@ -1783,7 +1914,7 @@ fn set_phase_estimate_preserves_existing_model_on_difficulty_change() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Keep,
         rdm_core::ops::ModelTierUpdate::Set(ModelTier::Small),
     )
@@ -1794,7 +1925,7 @@ fn set_phase_estimate_preserves_existing_model_on_difficulty_change() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Keep,
     )
@@ -1823,7 +1954,7 @@ fn set_phase_estimate_rederives_stale_tier_on_repeated_difficulty_change() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Easy),
         rdm_core::ops::ModelTierUpdate::Keep,
     )
@@ -1836,7 +1967,7 @@ fn set_phase_estimate_rederives_stale_tier_on_repeated_difficulty_change() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Keep,
     )
@@ -1866,7 +1997,7 @@ fn set_phase_estimate_clear_model_prevents_derive() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Clear,
     )
@@ -1893,7 +2024,7 @@ fn update_phase_done_to_done_with_new_commit_updates_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1910,7 +2041,7 @@ fn update_phase_done_to_done_with_new_commit_updates_sha() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1944,7 +2075,7 @@ fn update_phase_done_to_done_without_commit_is_noop() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1961,7 +2092,7 @@ fn update_phase_done_to_done_without_commit_is_noop() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1995,7 +2126,7 @@ fn update_phase_to_wont_fix_sets_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::WontFix),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -2011,7 +2142,7 @@ fn update_phase_to_wont_fix_sets_completed() {
     assert_eq!(updated.frontmatter.commit, None);
 
     // Verify persistence
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.status, PhaseStatus::WontFix);
     assert!(loaded.frontmatter.completed.is_some());
 }
@@ -2034,7 +2165,7 @@ fn update_phase_wont_fix_to_not_started_clears_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::WontFix),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -2049,7 +2180,7 @@ fn update_phase_wont_fix_to_not_started_clears_completed() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NotStarted),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -2093,14 +2224,14 @@ fn resolve_by_number() {
     )
     .unwrap();
     let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "2").unwrap();
-    assert_eq!(stem, "phase-2-service");
+    assert_eq!(stem, "service");
 }
 
 #[test]
 fn resolve_by_stem_passthrough() {
     let store = setup_with_roadmap();
-    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "phase-1-core").unwrap();
-    assert_eq!(stem, "phase-1-core");
+    let stem = rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", "core").unwrap();
+    assert_eq!(stem, "core");
 }
 
 #[test]
@@ -2578,13 +2709,13 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
             ),
         ),
         (
-            "projects/p/roadmaps/live/phase-1-first.md".to_string(),
-            "phase/live/phase-1-first".to_string(),
+            "projects/p/roadmaps/live/first.md".to_string(),
+            "phase/live/first".to_string(),
             item(
-                "projects/p/roadmaps/live/phase-1-first.md",
+                "projects/p/roadmaps/live/first.md",
                 ConflictItemKind::Phase,
                 Some("live"),
-                Some("phase-1-first"),
+                Some("first"),
             ),
         ),
         (
@@ -2593,9 +2724,9 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
             other("projects/p/archive/roadmaps/old/roadmap.md"),
         ),
         (
-            "projects/p/archive/roadmaps/old/phase-1-first.md".to_string(),
-            "phase/old/phase-1-first".to_string(),
-            other("projects/p/archive/roadmaps/old/phase-1-first.md"),
+            "projects/p/archive/roadmaps/old/first.md".to_string(),
+            "phase/old/first".to_string(),
+            other("projects/p/archive/roadmaps/old/first.md"),
         ),
         (
             "projects/p/tasks/fix-it.md".to_string(),
@@ -2712,11 +2843,10 @@ fn remove_phase_deletes_file() {
         },
     )
     .unwrap();
-    let path = rdm_core::paths::phase_path("fbm", "two-way", "phase-1-core");
+    let path = rdm_core::paths::phase_path("fbm", "two-way", "core");
     assert!(store.exists(&path));
 
-    rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "phase-1-core")
-        .unwrap();
+    rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "core").unwrap();
     assert!(!store.exists(&path));
 }
 
@@ -2746,11 +2876,10 @@ fn remove_phase_updates_roadmap() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "phase-1-core")
-        .unwrap();
+    rdm_ext_roadmaps::ops::phase::remove_phase(&mut store, "fbm", "two-way", "core").unwrap();
 
     let roadmap = rdm_core::io::load_roadmap(&store, "fbm", "two-way").unwrap();
-    assert_eq!(roadmap.frontmatter.phases, vec!["phase-2-service"]);
+    assert_eq!(roadmap.frontmatter.phases, vec!["service"]);
 }
 
 #[test]
@@ -3423,24 +3552,18 @@ fn split_roadmap_basic() {
         "big-rm",
         "big-rm-v2",
         "Big Roadmap V2",
-        &["phase-3-test".to_string(), "phase-4-deploy".to_string()],
+        &["test".to_string(), "deploy".to_string()],
         None,
     )
     .unwrap();
 
     assert_eq!(target.frontmatter.roadmap, "big-rm-v2");
     assert_eq!(target.frontmatter.title, "Big Roadmap V2");
-    assert_eq!(
-        target.frontmatter.phases,
-        vec!["phase-3-test", "phase-4-deploy"]
-    );
+    assert_eq!(target.frontmatter.phases, vec!["test", "deploy"]);
 
     // Source should have remaining 2 phases
     let source = rdm_core::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
-    assert_eq!(
-        source.frontmatter.phases,
-        vec!["phase-1-design", "phase-2-impl"]
-    );
+    assert_eq!(source.frontmatter.phases, vec!["design", "impl"]);
 }
 
 #[test]
@@ -3455,26 +3578,23 @@ fn split_roadmap_renumbers_source() {
         "big-rm",
         "design-rm",
         "Design Roadmap",
-        &["phase-1-design".to_string()],
+        &["design".to_string()],
         None,
     )
     .unwrap();
 
     let source = rdm_core::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
-    assert_eq!(
-        source.frontmatter.phases,
-        vec!["phase-2-impl", "phase-3-test", "phase-4-deploy"]
-    );
+    assert_eq!(source.frontmatter.phases, vec!["impl", "test", "deploy"]);
 
     // Verify phase files have correct numbers
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-2-impl").unwrap();
+    let p1 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-3-test").unwrap();
+    let p2 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "test").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
 
-    let p3 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-4-deploy").unwrap();
+    let p3 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "deploy").unwrap();
     assert_eq!(p3.frontmatter.phase, 3);
 }
 
@@ -3489,21 +3609,18 @@ fn split_roadmap_renumbers_target() {
         "big-rm",
         "new-rm",
         "New Roadmap",
-        &["phase-2-impl".to_string(), "phase-4-deploy".to_string()],
+        &["impl".to_string(), "deploy".to_string()],
         None,
     )
     .unwrap();
 
-    assert_eq!(
-        target.frontmatter.phases,
-        vec!["phase-2-impl", "phase-4-deploy"]
-    );
+    assert_eq!(target.frontmatter.phases, vec!["impl", "deploy"]);
 
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-2-impl").unwrap();
+    let p1 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-4-deploy").unwrap();
+    let p2 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "deploy").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
     assert_eq!(p2.frontmatter.title, "Deployment");
 }
@@ -3518,7 +3635,7 @@ fn split_roadmap_with_dependency() {
         "big-rm",
         "new-rm",
         "New Roadmap",
-        &["phase-3-test".to_string()],
+        &["test".to_string()],
         Some("big-rm"),
     )
     .unwrap();
@@ -3698,7 +3815,7 @@ fn split_roadmap_target_exists() {
         "big-rm",
         "existing",
         "Existing",
-        &["phase-1-design".to_string()],
+        &["design".to_string()],
         None,
     );
     assert!(matches!(result, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "existing"));
@@ -3749,10 +3866,10 @@ fn split_roadmap_all_phases() {
         "new-rm",
         "New",
         &[
-            "phase-1-design".to_string(),
-            "phase-2-impl".to_string(),
-            "phase-3-test".to_string(),
-            "phase-4-deploy".to_string(),
+            "design".to_string(),
+            "impl".to_string(),
+            "test".to_string(),
+            "deploy".to_string(),
         ],
         None,
     );
@@ -3875,7 +3992,7 @@ fn archive_roadmap_moves_files() {
         &mut store,
         "fbm",
         "alpha",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -3972,12 +4089,12 @@ fn archivable() -> Flushes {
             },
         )
         .unwrap();
-        let stem = format!("phase-{}-{slug}", doc.frontmatter.phase);
+        assert_eq!(doc.frontmatter.status, PhaseStatus::NotStarted);
         rdm_ext_roadmaps::ops::phase::update_phase(
             &mut store,
             "fbm",
             "alpha",
-            &stem,
+            slug,
             Some(PhaseStatus::Done),
             rdm_core::ops::TagsUpdate::Keep,
             rdm_core::ops::BodyUpdate::Keep,
@@ -4021,13 +4138,13 @@ fn archiving_a_roadmap_is_one_changeset_the_caller_flushes() {
         landed,
         [
             "projects/fbm/archive/roadmaps/alpha/notes.txt",
-            "projects/fbm/archive/roadmaps/alpha/phase-1-one.md",
-            "projects/fbm/archive/roadmaps/alpha/phase-2-two.md",
+            "projects/fbm/archive/roadmaps/alpha/one.md",
             "projects/fbm/archive/roadmaps/alpha/roadmap.md",
+            "projects/fbm/archive/roadmaps/alpha/two.md",
             "projects/fbm/roadmaps/alpha/notes.txt",
-            "projects/fbm/roadmaps/alpha/phase-1-one.md",
-            "projects/fbm/roadmaps/alpha/phase-2-two.md",
+            "projects/fbm/roadmaps/alpha/one.md",
             "projects/fbm/roadmaps/alpha/roadmap.md",
+            "projects/fbm/roadmaps/alpha/two.md",
         ]
     );
     assert_eq!(
@@ -4155,7 +4272,7 @@ fn archive_roadmap_all_done_no_force_needed() {
         &mut store,
         "fbm",
         "alpha",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -4211,7 +4328,7 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
         &mut store,
         "fbm",
         "alpha",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::Done),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -4226,7 +4343,7 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
         &mut store,
         "fbm",
         "alpha",
-        "phase-2-skip",
+        "skip",
         Some(PhaseStatus::WontFix),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -4399,10 +4516,10 @@ fn list_archived_phases_returns_archived_phases() {
     let phases = rdm_core::io::list_archived_phases(&store, "fbm", "alpha").unwrap();
     assert_eq!(phases.len(), 2);
     // Sorted by phase number.
-    assert_eq!(phases[0].0, "phase-1-core");
+    assert_eq!(phases[0].0, "core");
     assert_eq!(phases[0].1.frontmatter.phase, 1);
     assert_eq!(phases[0].1.frontmatter.title, "Core");
-    assert_eq!(phases[1].0, "phase-2-polish");
+    assert_eq!(phases[1].0, "polish");
     assert_eq!(phases[1].1.frontmatter.phase, 2);
     assert_eq!(phases[1].1.frontmatter.title, "Polish");
 }
@@ -4527,7 +4644,7 @@ fn update_phase_empty_body_refused_when_existing_nonempty() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Set(String::new()),
@@ -4541,7 +4658,7 @@ fn update_phase_empty_body_refused_when_existing_nonempty() {
         result,
         Err(Error::Core(CoreError::BodyClobberRefused))
     ));
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.body, "Existing body.\n");
 }
 
@@ -4576,7 +4693,7 @@ fn update_phase_empty_body_allowed_when_existing_empty() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Set(String::new()),
@@ -4622,7 +4739,7 @@ fn update_phase_empty_body_allowed_with_flag() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Clear,
@@ -4747,7 +4864,7 @@ fn next_actionable_fresh_roadmap_returns_phase_one() {
     match result {
         NextActionable::Phase(p) => {
             assert_eq!(p.number, 1);
-            assert_eq!(p.stem, "phase-1-p1");
+            assert_eq!(p.stem, "p1");
             assert_eq!(p.status, PhaseStatus::NotStarted);
             assert_eq!(p.roadmap, "two-way");
         }
@@ -4759,14 +4876,14 @@ fn next_actionable_fresh_roadmap_returns_phase_one() {
 fn next_actionable_in_progress_outranks_later_not_started() {
     let mut store = setup_with_roadmap();
     make_phases(&mut store, "two-way", 3);
-    set_status(&mut store, "two-way", "phase-1-p1", PhaseStatus::Done);
-    set_status(&mut store, "two-way", "phase-2-p2", PhaseStatus::InProgress);
+    set_status(&mut store, "two-way", "p1", PhaseStatus::Done);
+    set_status(&mut store, "two-way", "p2", PhaseStatus::InProgress);
     // phase 3 left not-started
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     match result {
         NextActionable::Phase(p) => {
             assert_eq!(p.number, 2);
-            assert_eq!(p.stem, "phase-2-p2");
+            assert_eq!(p.stem, "p2");
             assert_eq!(p.status, PhaseStatus::InProgress);
         }
         other => panic!("expected Phase 2, got {other:?}"),
@@ -4777,8 +4894,8 @@ fn next_actionable_in_progress_outranks_later_not_started() {
 fn next_actionable_all_terminal_returns_nothing() {
     let mut store = setup_with_roadmap();
     make_phases(&mut store, "two-way", 2);
-    set_status(&mut store, "two-way", "phase-1-p1", PhaseStatus::Done);
-    set_status(&mut store, "two-way", "phase-2-p2", PhaseStatus::WontFix);
+    set_status(&mut store, "two-way", "p1", PhaseStatus::Done);
+    set_status(&mut store, "two-way", "p2", PhaseStatus::WontFix);
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     assert_eq!(result, NextActionable::Nothing);
 }
@@ -4787,14 +4904,9 @@ fn next_actionable_all_terminal_returns_nothing() {
 fn next_actionable_skips_non_actionable_non_terminal() {
     let mut store = setup_with_roadmap();
     make_phases(&mut store, "two-way", 3);
-    set_status(
-        &mut store,
-        "two-way",
-        "phase-1-p1",
-        PhaseStatus::NeedsReview,
-    );
-    set_status(&mut store, "two-way", "phase-2-p2", PhaseStatus::Reviewed);
-    set_status(&mut store, "two-way", "phase-3-p3", PhaseStatus::Blocked);
+    set_status(&mut store, "two-way", "p1", PhaseStatus::NeedsReview);
+    set_status(&mut store, "two-way", "p2", PhaseStatus::Reviewed);
+    set_status(&mut store, "two-way", "p3", PhaseStatus::Blocked);
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     assert_eq!(result, NextActionable::Nothing);
 }
@@ -4803,7 +4915,7 @@ fn next_actionable_skips_non_actionable_non_terminal() {
 fn next_actionable_reviewed_phase_is_skipped_for_later_not_started() {
     let mut store = setup_with_roadmap();
     make_phases(&mut store, "two-way", 2);
-    set_status(&mut store, "two-way", "phase-1-p1", PhaseStatus::Reviewed);
+    set_status(&mut store, "two-way", "p1", PhaseStatus::Reviewed);
     // phase 2 left not-started: a reviewed phase must not outrank it.
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
     match result {
@@ -4876,7 +4988,7 @@ fn next_actionable_met_dependency_proceeds() {
     )
     .unwrap();
     make_phases(&mut store, "dep", 1);
-    set_status(&mut store, "dep", "phase-1-p1", PhaseStatus::Done);
+    set_status(&mut store, "dep", "p1", PhaseStatus::Done);
     rdm_ext_roadmaps::ops::roadmap::add_dependency(&mut store, "fbm", "two-way", "dep").unwrap();
 
     let result = next_actionable(&store, "fbm", "two-way").unwrap();
@@ -4904,7 +5016,7 @@ fn next_actionable_carries_difficulty_and_model() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-p1",
+        "p1",
         rdm_core::ops::DifficultyUpdate::Set(Difficulty::Hard),
         rdm_core::ops::ModelTierUpdate::Set(ModelTier::Large),
     )
@@ -4949,7 +5061,7 @@ fn create_phase_with_estimate_applies_estimate_in_one_op() {
     assert_eq!(doc.body, "Body text.");
 
     // Persisted to disk in the same op, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
     assert_eq!(loaded.frontmatter.status, PhaseStatus::NotStarted);
@@ -5024,7 +5136,7 @@ fn update_phase_with_estimate_applies_status_review_and_estimate_in_one_op() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::NeedsReview),
         rdm_core::ops::TagsUpdate::Set(vec!["reviewed".to_string()]),
         rdm_core::ops::BodyUpdate::Set("Updated body.".to_string()),
@@ -5056,7 +5168,7 @@ fn update_phase_with_estimate_applies_status_review_and_estimate_in_one_op() {
     assert_eq!(doc.frontmatter.model, Some(ModelTier::Large));
 
     // Persisted, not just returned.
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.status, PhaseStatus::NeedsReview);
     assert_eq!(loaded.frontmatter.difficulty, Some(Difficulty::Hard));
     assert_eq!(loaded.frontmatter.model, Some(ModelTier::Large));
@@ -5095,7 +5207,7 @@ fn update_phase_with_estimate_keep_keep_matches_plain_update() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Set(vec!["x".to_string()]),
         rdm_core::ops::BodyUpdate::Set("Body.".to_string()),
@@ -5111,7 +5223,7 @@ fn update_phase_with_estimate_keep_keep_matches_plain_update() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-2-svc",
+        "svc",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Set(vec!["x".to_string()]),
         rdm_core::ops::BodyUpdate::Set("Body.".to_string()),
@@ -5224,7 +5336,7 @@ fn update_phase_with_estimate_writes_phase_file_exactly_once() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         Some(PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -5241,7 +5353,7 @@ fn update_phase_with_estimate_writes_phase_file_exactly_once() {
     // Exactly ONE write to the phase file — the whole point of the consolidation
     // (the old two-op composition wrote it twice: update_phase + set_phase_estimate).
     assert_eq!(
-        store.writes_matching("phase-1-core"),
+        store.writes_matching("core"),
         1,
         "update_phase_with_estimate must write the phase file exactly once; writes: {:?}",
         store.writes
@@ -5277,14 +5389,14 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
             "review_sha" => changed.frontmatter.review_sha = Some("concurrent".into()),
             _ => unreachable!(),
         }
-        rdm_core::io::write_phase(&mut store, "fbm", "two-way", "phase-1-core", &changed).unwrap();
-        let changed = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap();
+        rdm_core::io::write_phase(&mut store, "fbm", "two-way", "core", &changed).unwrap();
+        let changed = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
         store.writes.clear();
         let result = apply_unset_phase_estimate(
             &mut store,
             "fbm",
             "two-way",
-            "phase-1-core",
+            "core",
             &token,
             Difficulty::Easy,
             rdm_core::ops::BodyUpdate::Set("Stale body".into()),
@@ -5298,7 +5410,7 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
             "{change} must be rejected before write"
         );
         assert_eq!(
-            rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-1-core").unwrap(),
+            rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap(),
             changed
         );
         if matches!(change, "difficulty" | "model") {
@@ -5308,7 +5420,7 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
                     &mut store,
                     "fbm",
                     "two-way",
-                    "phase-1-core",
+                    "core",
                     &fresh,
                     Difficulty::Easy,
                     rdm_core::ops::BodyUpdate::Keep
@@ -5343,7 +5455,7 @@ fn conditional_estimate_preserves_metadata_and_writes_once() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-1-core",
+        "core",
         &token,
         Difficulty::Easy,
         rdm_core::ops::BodyUpdate::Set("Original body\nEstimate note".into()),
@@ -5357,7 +5469,7 @@ fn conditional_estimate_preserves_metadata_and_writes_once() {
         Some(Difficulty::Easy.model_tier())
     );
     assert_eq!(updated.body, "Original body\nEstimate note");
-    assert_eq!(store.writes_matching("phase-1-core"), 1);
+    assert_eq!(store.writes_matching("core"), 1);
 }
 
 // -- Title rename on update (Phase 5) --
@@ -5443,7 +5555,7 @@ fn update_phase_title_updates_in_place() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-3-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -5457,7 +5569,7 @@ fn update_phase_title_updates_in_place() {
     assert_eq!(updated.frontmatter.title, "Renamed Phase");
     // Stem and number (identity) are unchanged.
     assert_eq!(updated.frontmatter.phase, 3);
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-3-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Renamed Phase");
     assert_eq!(loaded.frontmatter.phase, 3);
 }
@@ -5469,7 +5581,7 @@ fn update_phase_title_empty_rejected_leaves_title_untouched() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-3-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -5481,7 +5593,7 @@ fn update_phase_title_empty_rejected_leaves_title_untouched() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::Core(CoreError::EmptyTitle)));
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-3-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Core Valuation");
 }
 
@@ -5492,7 +5604,7 @@ fn update_phase_keep_title_preserves_existing() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-3-core",
+        "core",
         Some(rdm_core::model::PhaseStatus::InProgress),
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -5503,7 +5615,7 @@ fn update_phase_keep_title_preserves_existing() {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "phase-3-core").unwrap();
+    let loaded = rdm_core::io::load_phase(&store, "fbm", "two-way", "core").unwrap();
     assert_eq!(loaded.frontmatter.title, "Core Valuation");
     assert_eq!(loaded.frontmatter.phase, 3);
 }
@@ -5515,7 +5627,7 @@ fn update_phase_with_estimate_title_updates_in_place() {
         &mut store,
         "fbm",
         "two-way",
-        "phase-3-core",
+        "core",
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -5559,12 +5671,12 @@ fn seed_every_status() -> MemoryStore {
             },
         )
         .unwrap();
-        let stem = format!("phase-{}-{slug}", doc.frontmatter.phase);
+        assert_eq!(doc.frontmatter.phase, i as u32 + 1);
         rdm_ext_roadmaps::ops::phase::update_phase(
             &mut store,
             "fbm",
             "two-way",
-            &stem,
+            &slug,
             Some(*status),
             rdm_core::ops::TagsUpdate::Keep,
             rdm_core::ops::BodyUpdate::Keep,

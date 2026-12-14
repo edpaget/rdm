@@ -515,7 +515,7 @@ mod tests {
         )
         .unwrap();
         s.commit().unwrap();
-        rdm_ext_roadmaps::ops::phase::stem(&doc.frontmatter, slug)
+        rdm_extkit::test_support::seed::legacy_stem(doc.frontmatter.phase, slug)
     }
 
     /// Moves phase `stem` of roadmap `r` to `st` and applies `body`, as a
@@ -591,8 +591,8 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
         let mut s = store_at(at);
         // Created and finished in one commit: no pre-dispatch revision.
-        let a = rdm_ext_roadmaps::ops::phase::stem(
-            &seed_phase(
+        let a = rdm_extkit::test_support::seed::legacy_stem(
+            seed_phase(
                 &mut s,
                 SeedPhase {
                     project: "p",
@@ -604,7 +604,8 @@ mod tests {
                 },
             )
             .unwrap()
-            .frontmatter,
+            .frontmatter
+            .phase,
             "born-done",
         );
         set_phase_status(&mut s, "p", "r", &a, PhaseStatus::Done).unwrap();
@@ -674,8 +675,8 @@ mod tests {
             },
         )
         .unwrap();
-        let twin = rdm_ext_roadmaps::ops::phase::stem(
-            &seed_phase(
+        let twin = rdm_extkit::test_support::seed::legacy_stem(
+            seed_phase(
                 &mut s,
                 SeedPhase {
                     project: "p",
@@ -687,7 +688,8 @@ mod tests {
                 },
             )
             .unwrap()
-            .frontmatter,
+            .frontmatter
+            .phase,
             "spent",
         );
         assert_eq!(twin, spent);

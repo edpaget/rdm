@@ -16,7 +16,7 @@ fn rdm() -> Command {
 }
 
 /// A plan repo with a `fbm` project, one task (`fix-login`), and one roadmap
-/// (`auth`) with a single phase (`phase-1-design`).
+/// (`auth`) with a single phase (`design`, phase 1).
 fn init_repo() -> TempDir {
     let dir = TempDir::new().unwrap();
     rdm()
@@ -221,7 +221,7 @@ fn plan_create_accepts_a_numeric_phase_implements() {
     create_plan(&dir, "impl-design", "phase/auth/1");
     let j = json_out(&dir, &["plan", "show", "impl-design", "--project", "fbm"]);
     assert_eq!(
-        j["implements"], "rdm:phase/auth/phase-1-design",
+        j["implements"], "rdm:phase/auth/design",
         "the numeric stem must be normalized at create time: {j}"
     );
 }
@@ -1313,7 +1313,7 @@ fn plan_references_are_stored_and_refused_as_before() {
     .success();
     let text = fs::read_to_string(dir.path().join("projects/fbm/plans/p2.md")).unwrap();
     assert!(
-        text.contains("\nimplements: rdm:phase/auth/phase-2-build\n"),
+        text.contains("\nimplements: rdm:phase/auth/build\n"),
         "{text}"
     );
     assert!(text.contains("\nsupersedes: rdm:plan/p\n"), "{text}");

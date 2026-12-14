@@ -920,7 +920,7 @@ pub(crate) enum RoadmapCommand {
 pub(crate) enum PhaseCommand {
     /// Create a new phase in a roadmap.
     Create {
-        /// Phase slug (appended to phase-N-).
+        /// Phase slug; the phase's file is `<slug>.md` (`roadmap` and `phase-<n>-…` slugs are refused).
         slug: String,
         /// Human-readable title.
         #[arg(long)]

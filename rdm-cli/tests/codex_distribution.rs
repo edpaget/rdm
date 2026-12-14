@@ -218,10 +218,8 @@ fn codex_emitted_manual_commands_read_and_finalize_foreign_phase() {
     invoke(&skill, "--status needs-review");
     let after: serde_json::Value = serde_json::from_slice(&invoke(&skill, "phase show")).unwrap();
     assert_eq!(after["status"], "needs-review");
-    let doc = std::fs::read_to_string(
-        plan.join("projects/foreign/roadmaps/delivery/phase-1-delivery.md"),
-    )
-    .unwrap();
+    let doc = std::fs::read_to_string(plan.join("projects/foreign/roadmaps/delivery/delivery.md"))
+        .unwrap();
     let doc = rdm_core::document::Document::<rdm_core::model::Phase>::parse(&doc).unwrap();
     let head = git_test_support::git(&source, &["rev-parse", "HEAD"]);
     assert_eq!(

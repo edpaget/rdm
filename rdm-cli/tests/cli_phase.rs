@@ -151,9 +151,7 @@ fn conditional_estimate_rejects_stale_snapshot_without_overwriting_concurrent_ed
         ])
         .assert()
         .success();
-    let phase = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let before = fs::read_to_string(&phase).unwrap();
     rdm()
         .arg("--root")
@@ -251,7 +249,7 @@ fn phase_create_human_output_is_exact() {
         ])
         .assert()
         .success()
-        .stdout("Created phase 'phase-1-core' in roadmap 'two-way'\n");
+        .stdout("Created phase 'core' in roadmap 'two-way'\n");
 }
 
 #[test]
@@ -275,7 +273,7 @@ fn phase_create_auto_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Created phase 'phase-1-core'"));
+        .stdout(predicate::str::contains("Created phase 'core'"));
 
     rdm()
         .arg("--root")
@@ -293,7 +291,7 @@ fn phase_create_auto_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Created phase 'phase-2-service'"));
+        .stdout(predicate::str::contains("Created phase 'service'"));
 }
 
 #[test]
@@ -319,7 +317,7 @@ fn phase_create_explicit_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-5-core"));
+        .stdout(predicate::str::contains("Created phase 'core'"));
 }
 
 #[test]
@@ -402,7 +400,7 @@ fn phase_update_to_done() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Updated 'phase-1-core' → done"));
+        .stdout(predicate::str::contains("Updated 'core' → done"));
 
     // Verify completed date is set
     rdm()
@@ -518,10 +516,10 @@ fn phase_list() {
         .stdout(
             predicate::str::contains("| # | Phase | Status | Difficulty | Model | Stem |")
                 .and(predicate::str::contains(
-                    "| 1 | Core Valuation | not-started | - | - | phase-1-core |",
+                    "| 1 | Core Valuation | not-started | - | - | core |",
                 ))
                 .and(predicate::str::contains(
-                    "| 2 | Keeper Service | not-started | - | - | phase-2-service |",
+                    "| 2 | Keeper Service | not-started | - | - | service |",
                 )),
         );
 }
@@ -836,9 +834,7 @@ fn phase_update_status_and_estimate_in_one_invocation() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "Updated 'phase-1-core' → in-progress",
-        ));
+        .stdout(predicate::str::contains("Updated 'core' → in-progress"));
 
     // Both the status change and the estimate (hard → derived large) landed.
     rdm()
@@ -951,7 +947,7 @@ fn phase_list_shows_difficulty_and_model_columns() {
         .stdout(
             predicate::str::contains("| # | Phase | Status | Difficulty | Model | Stem |").and(
                 predicate::str::contains(
-                    "| 1 | Core Valuation | not-started | moderate | medium | phase-1-core |",
+                    "| 1 | Core Valuation | not-started | moderate | medium | core |",
                 ),
             ),
         );
@@ -1014,7 +1010,7 @@ fn phase_show_by_number() {
         .success()
         .stdout(
             predicate::str::contains("Phase 1: Core Valuation")
-                .and(predicate::str::contains("Stem: phase-1-core")),
+                .and(predicate::str::contains("Stem: core")),
         );
 }
 
@@ -1063,7 +1059,7 @@ fn phase_update_by_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Updated 'phase-1-core' → done"));
+        .stdout(predicate::str::contains("Updated 'core' → done"));
 }
 
 #[test]
@@ -1172,9 +1168,7 @@ fn phase_create_with_stdin_pipe() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains("piped phase content"),
@@ -1203,7 +1197,7 @@ fn phase_remove_by_stem() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Removed phase 'phase-1-core'"));
+        .stdout(predicate::str::contains("Removed phase 'core'"));
 
     // Verify it no longer appears in phase list
     rdm()
@@ -1238,7 +1232,7 @@ fn phase_remove_by_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Removed phase 'phase-1-core'"));
+        .stdout(predicate::str::contains("Removed phase 'core'"));
 
     // Verify phase list is empty
     rdm()
@@ -1279,9 +1273,7 @@ fn phase_show_body_and_no_body() {
     create_phase(&dir, "core", "Core Valuation");
 
     // Append body text to the phase file
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     fs::write(
         &phase_file,
@@ -1495,8 +1487,8 @@ fn phase_show_includes_navigation_hints() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("Prev: rdm phase show phase-1-core")
-                .and(predicate::str::contains("Next: rdm phase show phase-3-ui")),
+            predicate::str::contains("Prev: rdm phase show core")
+                .and(predicate::str::contains("Next: rdm phase show ui")),
         );
 }
 
@@ -1522,7 +1514,7 @@ fn phase_show_first_phase_no_prev() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("Next: rdm phase show phase-2-service")
+            predicate::str::contains("Next: rdm phase show service")
                 .and(predicate::str::contains("Prev:").not()),
         );
 }
@@ -1679,7 +1671,7 @@ fn phase_show_last_phase_no_next() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("Prev: rdm phase show phase-1-core")
+            predicate::str::contains("Prev: rdm phase show core")
                 .and(predicate::str::contains("Next:").not()),
         );
 }
@@ -1859,9 +1851,7 @@ fn phase_update_body_flag_beats_stdin() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains("inline body wins"),
@@ -1902,9 +1892,7 @@ fn phase_update_with_special_character_body_content() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains(SPECIAL_BODY),
@@ -1937,9 +1925,7 @@ fn phase_create_with_special_character_body_content() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains(SPECIAL_BODY),
@@ -2041,9 +2027,7 @@ fn phase_update_empty_body_refuses_clobber() {
         .failure()
         .stderr(predicate::str::contains("--clear-body"));
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains("existing content"),
@@ -2092,9 +2076,7 @@ fn phase_update_clear_body_succeeds() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         !content.contains("existing content"),
@@ -2147,9 +2129,7 @@ fn phase_update_tags_ignores_stdin() {
         .assert()
         .success();
 
-    let phase_file = dir
-        .path()
-        .join("projects/fbm/roadmaps/two-way/phase-1-core.md");
+    let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();
     assert!(
         content.contains("Original phase body."),
@@ -2251,8 +2231,7 @@ fn phase_update_title_renames_in_place() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("New Phase Title")
-                .and(predicate::str::contains("phase-1-core")),
+            predicate::str::contains("New Phase Title").and(predicate::str::contains("Stem: core")),
         );
 }
 

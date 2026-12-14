@@ -66,8 +66,7 @@ fn ok(root: &Path, args: &[&str]) {
 
 /// The stem `phase create` gives the phase for `status` in roadmap `busy`.
 pub fn phase_stem(status: PhaseStatus) -> String {
-    let n = PHASE_STATUSES.iter().position(|s| *s == status).unwrap() + 1;
-    format!("phase-{n}-{status}")
+    status.to_string()
 }
 
 /// Builds the fixture in a fresh temp dir.

@@ -652,12 +652,11 @@ shows its error with `message' instead of dropping it."
             (push (plist-get item :stem) stems))
           (forward-line 1))
         (should (equal (nreverse stems)
-                       '("phase-1-seed-one" "phase-2-seed-two"
-                         "phase-3-seed-three"))))
+                       '("seed-one" "seed-two" "seed-three"))))
       (goto-char (point-min))
-      (search-forward "phase-2-seed-two")
+      (search-forward "seed-two")
       (with-current-buffer (rdm-view-open-at-point)
-        (should (equal (plist-get rdm-view--item :stem) "phase-2-seed-two"))
+        (should (equal (plist-get rdm-view--item :stem) "seed-two"))
         (should (string-match-p "Second phase: in progress\\." (buffer-string)))
         (should (string-match-p "Status: in-progress" (buffer-string)))))))
 
@@ -687,7 +686,7 @@ is the hit's ref."
       (should (string-match-p "roadmap" (rdm-pick-annotate roadmap))))
     (let* ((cands (rdm-pick-search-candidates "seed"))
            (phase (cl-find-if (lambda (c) (equal (substring-no-properties c)
-                                                 "sample-roadmap/phase-2-seed-two"))
+                                                 "sample-roadmap/seed-two"))
                               cands)))
       (should phase)
       (should (cl-every (lambda (c) (memq (plist-get (rdm-item-from c) :kind)
@@ -695,7 +694,7 @@ is the hit's ref."
                         cands))
       (let ((item (rdm-item-from phase)))
         (should (equal (plist-get item :roadmap) "sample-roadmap"))
-        (should (equal (plist-get item :stem) "phase-2-seed-two"))
+        (should (equal (plist-get item :stem) "seed-two"))
         (should (equal (plist-get item :status) "in-progress")))
       (should (string-match-p "phase in-progress" (rdm-pick-annotate phase))))
     (let* ((cands (rdm-pick-search-candidates "fixture"))
@@ -714,9 +713,9 @@ is the hit's ref."
     (with-current-buffer (rdm-next "sample-roadmap")
       (should (equal rdm-view--item
                      '(:kind phase :roadmap "sample-roadmap"
-                             :stem "phase-2-seed-two"
-                             :ref "sample-roadmap/phase-2-seed-two"
-                             :review-ref "phase/sample-roadmap/phase-2-seed-two")))
+                             :stem "seed-two"
+                             :ref "sample-roadmap/seed-two"
+                             :review-ref "phase/sample-roadmap/seed-two")))
       (should (string-match-p "Second phase: in progress\\." (buffer-string))))))
 
 (provide 'rdm-ui-test)

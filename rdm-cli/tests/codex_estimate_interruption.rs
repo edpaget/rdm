@@ -163,7 +163,7 @@ fn interruption(boundary: &str) {
         String::from_utf8_lossy(&compile.stderr)
     );
     std::fs::copy(&fixture_binary, f.root.path().join("bin/codex")).unwrap();
-    for stem in ["phase-1-first", "phase-2-second"] {
+    for stem in ["first", "second"] {
         std::fs::write(
             f.root.path().join(stem),
             json!({"stem":stem,"difficulty":"moderate","justification":"Bounded fixture work."})
@@ -299,10 +299,7 @@ fn interruption(boundary: &str) {
             .trim(),
         "Unrelated pending edit."
     );
-    assert!(
-        !f.committed("phase-3-other")
-            .contains("Unrelated pending edit.")
-    );
+    assert!(!f.committed("other").contains("Unrelated pending edit."));
     if boundary == "missing" {
         let intent = journal
             .iter()
@@ -361,7 +358,7 @@ fn interruption(boundary: &str) {
     } else {
         assert_ne!(f.head(), initial_head);
         f.rdm(&["status"], session);
-        assert!(f.committed("phase-1-first").contains("Original body."));
+        assert!(f.committed("first").contains("Original body."));
     }
     assert!(
         !command::bounded_output(&mut f.command("node", &args, "parent"))
@@ -388,10 +385,7 @@ fn interruption(boundary: &str) {
             .trim(),
         "Unrelated pending edit."
     );
-    assert!(
-        !f.committed("phase-3-other")
-            .contains("Unrelated pending edit.")
-    );
+    assert!(!f.committed("other").contains("Unrelated pending edit."));
 }
 #[test]
 fn estimate_sigterm_after_actual_update_requires_reconciliation() {

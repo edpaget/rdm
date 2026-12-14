@@ -243,7 +243,7 @@ fn create_json_is_a_subset_of_show_json() {
         ],
         &[
             ("roadmap", Value::from("subset-roadmap")),
-            ("stem", Value::from("phase-2-subset-phase")),
+            ("stem", Value::from("subset-phase")),
             ("phase", Value::from(2)),
             ("title", Value::from("Subset Phase")),
         ],

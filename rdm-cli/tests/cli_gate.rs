@@ -303,7 +303,7 @@ fn reviewed_gate_refuses_each_precondition_then_succeeds() {
     let err = stderr_of(mark_reviewed(plan.path(), &wt, &[]).failure());
     assert!(err.contains("rdm plan create"), "rung 1 remediation: {err}");
     assert!(
-        err.contains("phase/auth/phase-1-design"),
+        err.contains("phase/auth/design"),
         "rung 1 item label: {err}"
     );
     assert!(

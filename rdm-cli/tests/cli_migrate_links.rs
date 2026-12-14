@@ -432,8 +432,8 @@ fn migrate_links_twice_stages_nothing_the_second_time() {
     let repo = Repo::bare();
     // One entry of each kind the migration leaves alone.
     let alpha = repo.read(ALPHA).replace(
-        "- phase-2-second\n",
-        "- phase-2-second\n- a/b\n- rdm:phase/other/x\n- &anchored phase-9-z\n",
+        "- second\n",
+        "- second\n- a/b\n- rdm:phase/other/x\n- &anchored phase-9-z\n",
     );
     repo.write(ALPHA, &alpha);
     repo.git_commit_all("odd entries");

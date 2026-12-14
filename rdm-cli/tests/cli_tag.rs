@@ -288,8 +288,8 @@ fn without_dates(text: &str) -> String {
 
 /// A plan repo, project `demo`, holding:
 ///
-/// - roadmap `alpha` tagged `cli, api`, with phases `phase-1-a` (tagged
-///   `cli, perf`) and `phase-2-b` (untagged); roadmap `beta` tagged `cli`,
+/// - roadmap `alpha` tagged `cli, api`, with phases `a` (tagged
+///   `cli, perf`) and `b` (untagged); roadmap `beta` tagged `cli`,
 ///   archived; roadmap `gamma`, untagged;
 /// - tasks `t1` (`cli, bug`), `t2` (`CLI`), `t3` (`bug`, done) and `t4`
 ///   (untagged), every date in them rewritten to `2026-01-01`;
@@ -425,7 +425,7 @@ fn tag_list_output_is_as_before() {
     let p = plan.path();
 
     // `cli` counts roadmap `alpha` and task `t1` only: not archived `beta`,
-    // not phase `phase-1-a`, not the plan, review or run. `CLI` is its own
+    // not phase `a`, not the plan, review or run. `CLI` is its own
     // tag, done `t3` counts, and `plan-only` is not listed.
     assert_eq!(
         demo_json(p, &["tag", "list"]),
@@ -512,10 +512,10 @@ fn tag_filtered_lists_are_as_before() {
             {"kind": "roadmap", "identifier": "alpha", "project": "demo", "title": "Alpha",
              "snippet": "Alpha", "score": 0, "tags": ["cli", "api"], "roadmap": "alpha",
              "ref": "alpha", "review_ref": "roadmap/alpha"},
-            {"kind": "phase", "identifier": "alpha/phase-1-a", "project": "demo", "title": "A",
+            {"kind": "phase", "identifier": "alpha/a", "project": "demo", "title": "A",
              "snippet": "A", "score": 0, "tags": ["cli", "perf"], "status": "not-started",
-             "roadmap": "alpha", "stem": "phase-1-a", "ref": "alpha/phase-1-a",
-             "review_ref": "phase/alpha/phase-1-a"},
+             "roadmap": "alpha", "stem": "a", "ref": "alpha/a",
+             "review_ref": "phase/alpha/a"},
             {"kind": "task", "identifier": "t1", "project": "demo", "title": "t1",
              "snippet": "t1", "score": 0, "tags": ["cli", "bug"], "status": "open",
              "slug": "t1", "ref": "task/t1", "review_ref": "task/t1"},
@@ -523,7 +523,7 @@ fn tag_filtered_lists_are_as_before() {
     );
     assert_eq!(
         demo_stdout(p, search),
-        "| # | Type | Title | Identifier | Snippet |\n|---|---|---|---|---|\n| 1 | roadmap | Alpha | alpha | Alpha |\n| 2 | phase | A | alpha/phase-1-a | A |\n| 3 | task | t1 | t1 | t1 |\n"
+        "| # | Type | Title | Identifier | Snippet |\n|---|---|---|---|---|\n| 1 | roadmap | Alpha | alpha | Alpha |\n| 2 | phase | A | alpha/a | A |\n| 3 | task | t1 | t1 | t1 |\n"
     );
     let reviews = &["search", "", "--tag", "cli", "--type", "review"];
     assert_eq!(demo_json(p, reviews), json!([]));
@@ -637,10 +637,10 @@ fn tag_writes_normalise_as_before() {
                 "--no-edit"
             ]
         ),
-        "Updated 'phase-1-a' → not-started\n"
+        "Updated 'a' → not-started\n"
     );
     assert_eq!(
-        read("projects/demo/roadmaps/alpha/phase-1-a.md"),
+        read("projects/demo/roadmaps/alpha/a.md"),
         "---\nphase: 1\ntitle: A\nstatus: not-started\n---\n"
     );
 
@@ -678,7 +678,7 @@ fn undeclared_tags_survive_plan_review_and_run_writes() {
     for (path, rewritten) in [
         (&plan_path, "title: Q2\n"),
         (&review_path, "  body: Note.\n"),
-        (&run_path, "- unit: phase-1-a\n"),
+        (&run_path, "- unit: a\n"),
     ] {
         let text = std::fs::read_to_string(path).unwrap();
         let frontmatter = &text[..text[3..].find("\n---\n").unwrap() + 3];

@@ -9,27 +9,27 @@
       "review_ref": "roadmap/sample-roadmap",
       "children": [
         {
-          "name": "phase-1-seed-one",
+          "name": "seed-one",
           "kind": "phase",
           "status": "done",
-          "ref": "sample-roadmap/phase-1-seed-one",
-          "review_ref": "phase/sample-roadmap/phase-1-seed-one",
+          "ref": "sample-roadmap/seed-one",
+          "review_ref": "phase/sample-roadmap/seed-one",
           "children": []
         },
         {
-          "name": "phase-2-seed-two",
+          "name": "seed-two",
           "kind": "phase",
           "status": "in-progress",
-          "ref": "sample-roadmap/phase-2-seed-two",
-          "review_ref": "phase/sample-roadmap/phase-2-seed-two",
+          "ref": "sample-roadmap/seed-two",
+          "review_ref": "phase/sample-roadmap/seed-two",
           "children": []
         },
         {
-          "name": "phase-3-seed-three",
+          "name": "seed-three",
           "kind": "phase",
           "status": "not-started",
-          "ref": "sample-roadmap/phase-3-seed-three",
-          "review_ref": "phase/sample-roadmap/phase-3-seed-three",
+          "ref": "sample-roadmap/seed-three",
+          "review_ref": "phase/sample-roadmap/seed-three",
           "children": []
         }
       ]

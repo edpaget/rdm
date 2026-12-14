@@ -32,6 +32,9 @@ impl Fixture {
                 p.as_object_mut().unwrap().remove("estimate_snapshot");
             }
         }
+        if fault == "bare_stem" {
+            f.phases["bare-a"] = json!({"stem":"bare-a","body":"A bare phase.\n", "tags":[], "difficulty":null,"model":null,"estimate_snapshot":"initial"});
+        }
         f.persist();
         f
     }
@@ -174,6 +177,19 @@ fn estimate_preview_validates_proposals_without_writes() {
     assert_eq!(f.writes(), 0);
 }
 #[test]
+fn estimate_accepts_a_bare_phase_stem() {
+    let mut f = Fixture::new("bare_stem");
+    let result = f.run(false).unwrap();
+    let stems: Vec<&str> = result["proposed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["stem"].as_str().unwrap())
+        .collect();
+    assert!(stems.contains(&"bare-a"), "{result}");
+    assert_eq!(stems.len(), 3);
+}
+#[test]
 fn estimate_apply_preserves_body_tags_and_is_idempotent() {
     let mut f = Fixture::new("");
     let before = f.phases.clone();
@@ -310,7 +326,7 @@ impl RealRepo {
             "session":"estimate","rdm":{"$callback":"rdm"},"record":{"$callback":"record"}}}]);
         codex_bridge::invoke("scripts/lib/codex-runtime-estimate.mjs", "runEstimate", args, |name, args| {
             match name {
-                "agent" => Ok(json!({"stem":"phase-1-target","difficulty":"moderate","justification":"Bounded change."})),
+                "agent" => Ok(json!({"stem":"target","difficulty":"moderate","justification":"Bounded change."})),
                 "record" => Ok(Value::Null),
                 "rdm" => {
                     let argv: Vec<&str> = args[0].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
@@ -441,10 +457,7 @@ fn estimate_real_repository_preview_scoped_apply_and_repeat_noop() {
     let committed = repo
         .command(
             std::ffi::OsStr::new("git"),
-            &[
-                "show",
-                "HEAD:projects/fixture/roadmaps/example/phase-2-other.md",
-            ],
+            &["show", "HEAD:projects/fixture/roadmaps/example/other.md"],
             "seed",
         )
         .unwrap();
@@ -489,7 +502,7 @@ fn estimate_spike_current_contract_and_body_preservation() {
     )
     .unwrap();
     assert_eq!(result["first"]["estimated"].as_array().unwrap().len(), 2);
-    assert_eq!(result["first"]["skipped"], json!(["phase-2-b"]));
+    assert_eq!(result["first"]["skipped"], json!(["b"]));
     assert_eq!(
         result["counters"]["first"],
         json!({"agentCalls":2,"writes":2})
@@ -529,11 +542,11 @@ fn spike_rejects_malformed_rating(fault: &str) {
         assert_eq!(name, "agent");
         let stem = args[0].as_str().unwrap().split("Phase stem: ").nth(1).unwrap().split_whitespace().next().unwrap();
         let mut rating = json!({"stem":stem,"difficulty":"moderate","justification":"Bounded fixture; literal `code` and $text."});
-        if stem == "phase-3-c" {
+        if stem == "c" {
             match fault {
                 "missing_target" => { rating.as_object_mut().unwrap().remove("stem"); }
                 "unknown_target" => rating["stem"] = json!("phase-999-foreign"),
-                "wrong_target" => rating["stem"] = json!("phase-2-b"),
+                "wrong_target" => rating["stem"] = json!("b"),
                 "missing_result" => rating = Value::Null,
                 "difficulty" => rating["difficulty"] = json!("extreme"),
                 "empty" => rating["justification"] = json!("  "),

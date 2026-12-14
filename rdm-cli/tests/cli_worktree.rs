@@ -253,8 +253,8 @@ fn add_resolves_phase_by_number() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("my-roadmap/phase-1-foo"))
-        .stdout(predicate::str::contains("phase/my-roadmap/phase-1-foo"));
+        .stdout(predicate::str::contains("\"my-roadmap/foo\""))
+        .stdout(predicate::str::contains("phase/my-roadmap/foo"));
 }
 
 #[test]
@@ -439,20 +439,20 @@ fn prune_removes_done_keeps_open() {
         .args(["prune", "--project", "demo"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-1-foo"));
+        .stdout(predicate::str::contains("my-roadmap/foo"));
 
     // The done one is gone; the open one remains.
     worktree_cmd(&plan, &project)
         .arg("list")
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-2-bar"))
-        .stdout(predicate::str::contains("phase-1-foo").not());
+        .stdout(predicate::str::contains("my-roadmap/bar"))
+        .stdout(predicate::str::contains("my-roadmap/foo").not());
 }
 
 /// Stands up a done-phase worktree carrying an unmerged commit on its branch,
-/// then returns `(plan, project)`. The done phase is `phase-1-foo` / branch
-/// `phase/my-roadmap/phase-1-foo`.
+/// then returns `(plan, project)`. The done phase is `foo` / branch
+/// `phase/my-roadmap/foo`.
 fn setup_done_worktree_with_unmerged_branch() -> (TempDir, SourceRepo) {
     let plan = init_plan_repo();
     let project = init_project_repo();
@@ -508,12 +508,12 @@ fn prune_reports_branch_kept_for_unmerged() {
         .arg("list")
         .assert()
         .success()
-        .stdout(predicate::str::contains("phase-1-foo").not());
+        .stdout(predicate::str::contains("my-roadmap/foo").not());
 
     // ...but the branch survives.
     let out = git_test_support::git(
         project.path(),
-        &["branch", "--list", "phase/my-roadmap/phase-1-foo"],
+        &["branch", "--list", "phase/my-roadmap/foo"],
     );
     assert!(
         !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
@@ -770,9 +770,9 @@ fn json_carries_structured_item_fields() {
     );
     assert_eq!(phase["kind"], "phase");
     assert_eq!(phase["roadmap"], "my-roadmap");
-    assert_eq!(phase["stem"], "phase-1-foo");
-    assert_eq!(phase["ref"], "my-roadmap/phase-1-foo");
-    assert_eq!(phase["review_ref"], "phase/my-roadmap/phase-1-foo");
+    assert_eq!(phase["stem"], "foo");
+    assert_eq!(phase["ref"], "my-roadmap/foo");
+    assert_eq!(phase["review_ref"], "phase/my-roadmap/foo");
 
     let list = worktree_json(&plan, project.path(), &["list"]);
     let list = list.as_array().expect("list is an array");
@@ -982,7 +982,7 @@ fn worktree_commands_read_only_the_item_beside_a_malformed_sibling_phase_and_pla
         .assert()
         .success()
         .stdout(predicate::str::contains("task/fix-bug").not())
-        .stdout(predicate::str::contains("my-roadmap/phase-1-foo"));
+        .stdout(predicate::str::contains("my-roadmap/foo"));
 }
 
 #[test]
@@ -996,7 +996,7 @@ fn a_malformed_plan_does_not_break_a_phase_addressed_by_number() {
         project.path(),
         &["add", "my-roadmap/1", "--project", "demo"],
     );
-    assert_eq!(added["stem"], "phase-1-foo");
+    assert_eq!(added["stem"], "foo");
     worktree_cmd(&plan, &project)
         .args(["add", "my-roadmap", "--project", "demo"])
         .assert()

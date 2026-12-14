@@ -5074,9 +5074,9 @@ fn document_comment_stores_the_plan_document_and_targets_it() {
 
     let j = review_json(plan.path(), src.path(), &id);
     let phase = &j["comments"][0];
-    assert_eq!(phase["document"], "rdm:phase/auth/phase-1-design");
+    assert_eq!(phase["document"], "rdm:phase/auth/design");
     assert_eq!(phase["target"]["level"], "plan-item");
-    assert_eq!(phase["target"]["link"], "rdm:phase/auth/phase-1-design");
+    assert_eq!(phase["target"]["link"], "rdm:phase/auth/design");
     assert_eq!(phase["anchor_state"], "whole-document");
     assert!(phase.get("intended_path").is_none(), "{phase}");
     assert!(phase["anchor"].is_null(), "{phase}");
@@ -5096,10 +5096,7 @@ fn document_comment_stores_the_plan_document_and_targets_it() {
 
     let (ok, stdout, stderr) = run_rdm(plan.path(), src.path(), &["review", "show", &id]);
     assert!(ok, "{stderr}");
-    assert!(
-        stdout.contains("[document: phase/auth/phase-1-design]"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("[document: phase/auth/design]"), "{stdout}");
     assert!(stdout.contains("[document: plan/design-plan]"), "{stdout}");
     assert!(!stdout.contains("Anchors degraded"), "{stdout}");
 }
@@ -5566,10 +5563,11 @@ fn follows_cannot_be_combined_with_base() {
 #[test]
 fn follows_is_refused_on_every_non_change_target() {
     let (src, plan, full, _) = fixture_with_a_full_review();
-    for on in [
-        "phase/auth/phase-1-design",
-        "roadmap/auth",
-        "plan/design-plan",
+    // A legacy phase identifier is named by the phase's stored target.
+    for (on, named) in [
+        ("phase/auth/phase-1-design", "phase/auth/design"),
+        ("roadmap/auth", "roadmap/auth"),
+        ("plan/design-plan", "plan/design-plan"),
     ] {
         let (ok, _, stderr) = run_rdm(
             plan.path(),
@@ -5589,7 +5587,7 @@ fn follows_is_refused_on_every_non_change_target() {
             stderr.contains("--follows records which earlier *change* review"),
             "for {on}: {stderr}"
         );
-        assert!(stderr.contains(on), "the target must be named: {stderr}");
+        assert!(stderr.contains(named), "the target must be named: {stderr}");
         assert!(stderr.contains("change/<sha>"), "for {on}: {stderr}");
     }
 }
@@ -5654,7 +5652,7 @@ fn following_a_review_that_is_not_a_change_review_is_refused() {
     );
     assert!(!ok);
     assert!(
-        stderr.contains(&document_review) && stderr.contains("phase/auth/phase-1-design"),
+        stderr.contains(&document_review) && stderr.contains("phase/auth/design"),
         "{stderr}"
     );
     assert!(stderr.contains("not a change"), "{stderr}");
@@ -5976,7 +5974,7 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
         ])
     );
     let on_path = json!([
-        {"kind": "phase", "roadmap": "auth", "stem": "phase-1-design",
+        {"kind": "phase", "roadmap": "auth", "stem": "design",
          "found_in": "body", "range_start": 6, "range_end": 31,
          "link": format!("rdm:src/src/lib.rs@{topic}"), "path": "src/lib.rs",
          "rev": topic, "level": "file", "unverified": false},

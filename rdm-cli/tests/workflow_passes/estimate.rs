@@ -433,7 +433,7 @@ fn real_phase_list_selects_unestimated() {
         picked.sort();
         check_eq!(
             picked,
-            vec!["phase-1-a".to_owned(), "phase-3-c".to_owned()],
+            vec!["a".to_owned(), "c".to_owned()],
             "the real JSON omits difficulty/model on an unestimated phase"
         );
         Ok(())
@@ -485,7 +485,7 @@ fn run_writebacks(repo: &PlanRepo, summary: &Value) -> Result<(), Failure> {
 }
 
 fn ratings() -> Value {
-    json!({ "phase-1-a": "easy", "phase-2-b": "moderate" })
+    json!({ "a": "easy", "b": "moderate" })
 }
 
 #[test]
@@ -497,25 +497,25 @@ fn writeback_sets_difficulty_and_core_tier() {
         let (summary, rated) = pass(&mut m, &repo, ratings())?;
         check_eq!(
             rated,
-            vec![json!(["phase-1-a", "phase-2-b"])],
+            vec![json!(["a", "b"])],
             "exactly the unestimated phases are rated, once"
         );
         check_eq!(
             summary["estimated"]
                 .as_array()
                 .map(|a| a.iter().map(|e| e["stem"].clone()).collect::<Vec<_>>()),
-            Some(vec![json!("phase-1-a"), json!("phase-2-b")]),
+            Some(vec![json!("a"), json!("b")]),
             "both come back with a writeback"
         );
         check_eq!(
             summary["skipped"],
-            json!(["phase-3-c"]),
+            json!(["c"]),
             "the estimated phase is never rated"
         );
         run_writebacks(&repo, &summary)?;
         for (stem, difficulty, model, body) in [
-            ("phase-1-a", "easy", "small", "ORIGINAL BODY A"),
-            ("phase-2-b", "moderate", "medium", "ORIGINAL BODY B"),
+            ("a", "easy", "small", "ORIGINAL BODY A"),
+            ("b", "moderate", "medium", "ORIGINAL BODY B"),
         ] {
             let p = show(&repo, stem)?;
             check_eq!(
@@ -573,7 +573,7 @@ fn second_pass_idempotent() {
         check_eq!(second["estimated"], json!([]), "no writeback on a re-run");
         check_eq!(
             second["skipped"],
-            json!(["phase-1-a", "phase-2-b", "phase-3-c"]),
+            json!(["a", "b", "c"]),
             "every phase now reads back as estimated"
         );
         Ok(())
@@ -619,10 +619,7 @@ fn engine_commands_use_injected_axes() {
         let rated: Vec<String> = agent.labels();
         check_eq!(
             rated,
-            vec![
-                "estimate:rate:phase-1-a".to_owned(),
-                "estimate:rate:phase-2-b".to_owned()
-            ],
+            vec!["estimate:rate:a".to_owned(), "estimate:rate:b".to_owned()],
             "one rater per unestimated phase"
         );
         for c in agent.calls() {
@@ -634,7 +631,7 @@ fn engine_commands_use_injected_axes() {
             );
         }
         run_writebacks(&repo, &r)?;
-        for stem in ["phase-1-a", "phase-2-b"] {
+        for stem in ["a", "b"] {
             check_eq!(
                 show(&repo, stem)?["difficulty"],
                 json!("moderate"),

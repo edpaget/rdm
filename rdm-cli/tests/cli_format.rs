@@ -524,7 +524,7 @@ fn format_table_on_phase_list() {
         .success()
         .stdout(predicate::str::contains("Setup Phase"))
         .stdout(predicate::str::contains(
-            "│ # │ Phase       │ Status      │ Stem          │",
+            "│ # │ Phase       │ Status      │ Stem  │",
         ))
         .stdout(predicate::str::contains("╭"));
 }

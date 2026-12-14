@@ -366,7 +366,7 @@ fn task_create_no_plan_review_is_accepted_and_changes_nothing() {
 fn an_item_already_tagged_needs_plan_review_shows_keeps_and_loses_it_like_any_tag() {
     let fixture = Fixture::new(REPO_KEY);
     fixture.create_each_kind("old", &["--tags", "needs-plan-review,keep"]);
-    let every_kind = strs(&["phase:old/phase-1-build", "roadmap:old", "task:old"]);
+    let every_kind = strs(&["phase:old/build", "roadmap:old", "task:old"]);
 
     // It shows.
     for tags in fixture.tags_of_each_kind("old") {

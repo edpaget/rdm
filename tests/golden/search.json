@@ -1,41 +1,41 @@
 [
   {
     "kind": "phase",
-    "identifier": "sample-roadmap/phase-1-seed-one",
+    "identifier": "sample-roadmap/seed-one",
     "project": "fixture-proj",
     "title": "Seed One",
     "snippet": "Seed One",
     "score": 114,
     "status": "done",
     "roadmap": "sample-roadmap",
-    "stem": "phase-1-seed-one",
-    "ref": "sample-roadmap/phase-1-seed-one",
-    "review_ref": "phase/sample-roadmap/phase-1-seed-one"
+    "stem": "seed-one",
+    "ref": "sample-roadmap/seed-one",
+    "review_ref": "phase/sample-roadmap/seed-one"
   },
   {
     "kind": "phase",
-    "identifier": "sample-roadmap/phase-2-seed-two",
+    "identifier": "sample-roadmap/seed-two",
     "project": "fixture-proj",
     "title": "Seed Two",
     "snippet": "Seed Two",
     "score": 114,
     "status": "in-progress",
     "roadmap": "sample-roadmap",
-    "stem": "phase-2-seed-two",
-    "ref": "sample-roadmap/phase-2-seed-two",
-    "review_ref": "phase/sample-roadmap/phase-2-seed-two"
+    "stem": "seed-two",
+    "ref": "sample-roadmap/seed-two",
+    "review_ref": "phase/sample-roadmap/seed-two"
   },
   {
     "kind": "phase",
-    "identifier": "sample-roadmap/phase-3-seed-three",
+    "identifier": "sample-roadmap/seed-three",
     "project": "fixture-proj",
     "title": "Seed Three",
     "snippet": "Seed Three",
     "score": 114,
     "status": "not-started",
     "roadmap": "sample-roadmap",
-    "stem": "phase-3-seed-three",
-    "ref": "sample-roadmap/phase-3-seed-three",
-    "review_ref": "phase/sample-roadmap/phase-3-seed-three"
+    "stem": "seed-three",
+    "ref": "sample-roadmap/seed-three",
+    "review_ref": "phase/sample-roadmap/seed-three"
   }
 ]

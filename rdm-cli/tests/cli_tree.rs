@@ -103,8 +103,8 @@ fn tree_shows_project_and_roadmaps() {
         .stdout(
             predicate::str::contains("fbm")
                 .and(predicate::str::contains("two-way"))
-                .and(predicate::str::contains("phase-1-core"))
-                .and(predicate::str::contains("phase-2-service")),
+                .and(predicate::str::contains("core"))
+                .and(predicate::str::contains("service")),
         );
 }
 
@@ -165,7 +165,7 @@ fn tree_markdown_format() {
         .stdout(
             predicate::str::contains("# fbm")
                 .and(predicate::str::contains("- **two-way**"))
-                .and(predicate::str::contains("- **phase-1-core**")),
+                .and(predicate::str::contains("- **core**")),
         );
 }
 

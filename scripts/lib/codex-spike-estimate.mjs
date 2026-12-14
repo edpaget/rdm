@@ -86,7 +86,7 @@ export async function runEstimateExperiment({ rdmBin, sourceDir, evidenceDir, ag
     assert.deepEqual(counters.second, { agentCalls: 0, writes: 0 });
     assert.deepEqual(second.estimated, []);
     assert.deepEqual(snapshot(), after);
-    assert.deepEqual(before.find(p => p.stem === 'phase-2-b'), after.find(p => p.stem === 'phase-2-b'));
+    assert.deepEqual(before.find(p => p.stem === 'b'), after.find(p => p.stem === 'b'));
     return { identity: { rdmBin, sourceDir, sourceHead, root, fixtureSeedHead, session, project, roadmap }, before, first, second, after,
       counters, commandLog, logs, idempotent: true };
   } catch (error) {
