@@ -1,0 +1,25 @@
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree remove task/fix-it --delete-branch --project test --format json
+status: 0
+--- stdout
+{
+  "item": "task/fix-it",
+  "branch": "task/fix-it",
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "kind": "task",
+  "slug": "fix-it",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "branch_deleted": true
+}
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
+verify: passed (git branch --list)
+--- stderr

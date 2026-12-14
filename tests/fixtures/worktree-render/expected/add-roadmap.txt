@@ -1,0 +1,21 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "item": "alpha",
+    "branch": "roadmap/alpha",
+    "path": "<source>/repo__worktrees/roadmap-alpha",
+    "kind": "roadmap",
+    "roadmap": "alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "dirty": false
+  }
+]
+--- stderr

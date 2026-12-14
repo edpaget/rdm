@@ -1,0 +1,23 @@
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree add alpha --base main --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git log --format=%s" rdm verify run --item task/fix-it --project test
+status: 0
+--- stdout
+feature work
+initial
+verify: passed (git log --format=%s)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git log --format=%s" rdm verify run --item alpha --project test
+status: 0
+--- stdout
+initial
+verify: passed (git log --format=%s)
+--- stderr

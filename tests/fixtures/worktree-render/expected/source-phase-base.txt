@@ -1,0 +1,22 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm review source --on phase/alpha/phase-1-one --base {head:repo} --project test
+status: 0
+--- stdout
+{
+  "item": "phase/alpha/phase-1-one",
+  "repository": "<source>/repo/.git",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "branch": "roadmap/alpha",
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "head": "b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119",
+  "changedFiles": [
+    "parser.rs"
+  ],
+  "diffText": "diff --git a/parser.rs b/parser.rs\nnew file mode 100644\nindex 0000000..ebb104c\n--- /dev/null\n+++ b/parser.rs\n@@ -0,0 +1 @@\n+fn parse() {}\n",
+  "noCode": false
+}
+--- stderr

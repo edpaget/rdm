@@ -1,0 +1,5 @@
+$ (in {repo}) rdm worktree add task/nope --project test
+status: 1
+--- stdout
+--- stderr
+error: no rdm worktree found for 'task 'nope' not found — check `rdm task list`'

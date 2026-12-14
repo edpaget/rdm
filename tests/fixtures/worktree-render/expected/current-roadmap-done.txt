@@ -1,0 +1,22 @@
+$ (in {repo}) rdm worktree add beta --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-beta
+--- stderr
+$ (in {wt:roadmap-beta}) rdm worktree current --project test --format json
+status: 0
+--- stdout
+{
+  "item": "beta",
+  "branch": "roadmap/beta",
+  "path": "<source>/repo__worktrees/roadmap-beta",
+  "kind": "roadmap",
+  "roadmap": "beta",
+  "ref": "beta",
+  "review_ref": "roadmap/beta",
+  "rdm_managed": true,
+  "total_phases": 1,
+  "done_phases": 1,
+  "progress": "complete"
+}
+--- stderr

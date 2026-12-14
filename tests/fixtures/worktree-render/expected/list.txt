@@ -1,0 +1,42 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
+task/fix-it  task/fix-it  <source>/repo__worktrees/task-fix-it (dirty)
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "item": "alpha",
+    "branch": "roadmap/alpha",
+    "path": "<source>/repo__worktrees/roadmap-alpha",
+    "kind": "roadmap",
+    "roadmap": "alpha",
+    "ref": "alpha",
+    "review_ref": "roadmap/alpha",
+    "dirty": false
+  },
+  {
+    "item": "task/fix-it",
+    "branch": "task/fix-it",
+    "path": "<source>/repo__worktrees/task-fix-it",
+    "kind": "task",
+    "slug": "fix-it",
+    "ref": "task/fix-it",
+    "review_ref": "task/fix-it",
+    "dirty": true
+  }
+]
+--- stderr

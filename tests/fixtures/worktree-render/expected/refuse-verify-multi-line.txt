@@ -1,0 +1,5 @@
+$ (in {repo}) RDM_DISPATCH_VERIFY="cargo fmt --check\ncargo test" rdm verify run --project test
+status: 1
+--- stdout
+--- stderr
+error: 'dispatch.verify' is multi-line, which rdm refuses to run — it executes ONE command and never decomposes it. Put the steps in a script (e.g. 'bash scripts/ci.sh') and set RDM_DISPATCH_VERIFY to that single command (e.g. 'bash scripts/ci.sh')

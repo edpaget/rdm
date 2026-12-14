@@ -1,0 +1,22 @@
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm review source --on task/fix-it --source {wt:task-fix-it} --base {head:repo} --project test
+status: 0
+--- stdout
+{
+  "item": "task/fix-it",
+  "repository": "<source>/repo/.git",
+  "path": "<source>/repo__worktrees/task-fix-it",
+  "branch": "task/fix-it",
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "head": "13969a0b45a6bdb0ba9af3efccbb95619028f4eb",
+  "changedFiles": [
+    "lexer.rs"
+  ],
+  "diffText": "diff --git a/lexer.rs b/lexer.rs\nnew file mode 100644\nindex 0000000..063c5f6\n--- /dev/null\n+++ b/lexer.rs\n@@ -0,0 +1 @@\n+fn lex() {}\n",
+  "noCode": false
+}
+--- stderr

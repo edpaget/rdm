@@ -1,0 +1,20 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree remove alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: worktree has uncommitted changes: <source>/repo__worktrees/roadmap-alpha — commit/stash them or pass --force
+$ (in {repo}) rdm worktree remove alpha --force --project test
+status: 0
+--- stdout
+Removed worktree for alpha
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+No rdm worktrees.
+--- stderr

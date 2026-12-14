@@ -1,0 +1,43 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm phase update 1 --roadmap alpha --status needs-review --source {wt:roadmap-alpha} --base {head:repo} --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-1-one' → needs-review
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ (in {repo}) rdm phase show 1 --roadmap alpha --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "body": "",
+  "kind": "phase",
+  "next_phase": "phase-2-two",
+  "phase": 1,
+  "ref": "alpha/phase-1-one",
+  "review_ref": "phase/alpha/phase-1-one",
+  "roadmap": "alpha",
+  "status": "needs-review",
+  "stem": "phase-1-one",
+  "title": "One"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+$ (in {repo}) RDM_DISPATCH_VERIFY="cat {plan}/projects/test/roadmaps/alpha/phase-1-one.md" rdm verify run --project test
+status: 0
+--- stdout
+---
+phase: 1
+title: One
+status: needs-review
+review_sha: b6a0e12f1df0baeebc0bbfdd3b7b7164938e4119
+review_branch: roadmap/alpha
+---
+
+Build the parser.
+verify: passed (cat <plan>/projects/test/roadmaps/alpha/phase-1-one.md)
+--- stderr

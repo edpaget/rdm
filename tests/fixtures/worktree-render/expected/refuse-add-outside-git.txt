@@ -1,0 +1,5 @@
+$ (in {outside}) rdm worktree add alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: not inside a git repository: <outside>

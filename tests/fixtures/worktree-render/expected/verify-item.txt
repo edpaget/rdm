@@ -1,0 +1,56 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha/1 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item phase/alpha/phase-1-one --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item phase/alpha/1 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item roadmap/alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+verify: passed (pwd)
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item task/fix-it --project test --format json
+status: 0
+--- stdout
+{
+  "command": "pwd",
+  "exit": 0,
+  "resolved": true,
+  "tail": "<source>/repo__worktrees/task-fix-it\n"
+}
+--- stderr

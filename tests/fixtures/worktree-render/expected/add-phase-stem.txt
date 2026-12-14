@@ -1,0 +1,22 @@
+$ (in {repo}) rdm worktree add alpha/phase-1-one --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-1-one
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[
+  {
+    "item": "alpha/phase-1-one",
+    "branch": "phase/alpha/phase-1-one",
+    "path": "<source>/repo__worktrees/phase-alpha-phase-1-one",
+    "kind": "phase",
+    "roadmap": "alpha",
+    "stem": "phase-1-one",
+    "ref": "alpha/phase-1-one",
+    "review_ref": "phase/alpha/phase-1-one",
+    "dirty": false
+  }
+]
+--- stderr

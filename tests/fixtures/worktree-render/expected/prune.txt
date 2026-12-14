@@ -1,0 +1,89 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree add alpha/2 --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/phase-alpha-phase-2-two
+--- stderr
+$ (in {repo}) rdm worktree add beta --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-beta
+--- stderr
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm worktree add task/shipped --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-shipped
+--- stderr
+$ (in {repo}) rdm worktree prune --delete-branch --project test
+status: 0
+--- stdout
+alpha/phase-2-two  <source>/repo__worktrees/phase-alpha-phase-2-two  removed
+beta  <source>/repo__worktrees/roadmap-beta  skipped (dirty — pass --force)
+task/shipped  <source>/repo__worktrees/task-shipped  removed, branch kept (branch 'task/shipped' not merged into HEAD — pass --force to delete)
+1 removed, 1 branch kept, 1 skipped (dirty), 0 failed.
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
+beta  roadmap/beta  <source>/repo__worktrees/roadmap-beta (dirty)
+task/fix-it  task/fix-it  <source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
++ roadmap/alpha
++ roadmap/beta
++ task/fix-it
+  task/shipped
+verify: passed (git branch --list)
+--- stderr
+$ (in {repo}) rdm worktree prune --delete-branch --force --project test --format json
+status: 0
+--- stdout
+{
+  "branch_kept": 0,
+  "failed": 0,
+  "removed": 1,
+  "results": [
+    {
+      "action": "removed",
+      "branch": "roadmap/beta",
+      "item": "beta",
+      "path": "<source>/repo__worktrees/roadmap-beta"
+    }
+  ],
+  "skipped_dirty": 0,
+  "would_remove": 0
+}
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+alpha  roadmap/alpha  <source>/repo__worktrees/roadmap-alpha
+task/fix-it  task/fix-it  <source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
++ roadmap/alpha
++ task/fix-it
+  task/shipped
+verify: passed (git branch --list)
+--- stderr
+$ (in {repo}) rdm worktree prune --project test
+status: 0
+--- stdout
+No done worktrees to prune.
+--- stderr

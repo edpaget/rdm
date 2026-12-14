@@ -1,0 +1,22 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm worktree remove alpha --project test
+status: 0
+--- stdout
+Removed worktree for alpha
+--- stderr
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+No rdm worktrees.
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="git branch --list" rdm verify run --project test
+status: 0
+--- stdout
+* main
+  roadmap/alpha
+verify: passed (git branch --list)
+--- stderr

@@ -1,0 +1,10 @@
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) rdm review source --on task/fix-it --source {wt:task-fix-it} --project test
+status: 1
+--- stdout
+--- stderr
+error: git error: review source: explicit task checkout requires --base

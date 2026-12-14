@@ -1,0 +1,15 @@
+$ (in {repo}) rdm worktree list
+status: 0
+--- stdout
+No rdm worktrees.
+--- stderr
+$ (in {repo}) rdm worktree list --format table
+status: 0
+--- stdout
+No rdm worktrees.
+--- stderr
+$ (in {repo}) rdm worktree list --format json
+status: 0
+--- stdout
+[]
+--- stderr

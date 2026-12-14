@@ -1,0 +1,10 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm phase update 1 --roadmap alpha --status needs-review --source {wt:roadmap-alpha} --expected-head {head:repo} --no-code --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: git error: review source: HEAD moved; restart review at the new commit

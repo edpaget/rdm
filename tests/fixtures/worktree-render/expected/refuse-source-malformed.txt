@@ -1,0 +1,5 @@
+$ (in {repo}) rdm review source --on nonsense --project test
+status: 1
+--- stdout
+--- stderr
+error: invalid review target 'nonsense' — expected roadmap/<slug>, phase/<roadmap-slug>/<stem-or-number>, task/<slug>, plan/<slug>, or change/<head-sha>

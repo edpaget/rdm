@@ -1,0 +1,88 @@
+$ (in {repo}) rdm worktree add task/fix-it --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/task-fix-it
+--- stderr
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item plan/x --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: 'plan/x' names no worktree — --item accepts <roadmap>, <roadmap>/<phase>, task/<slug>, roadmap/<slug>, or phase/<roadmap>/<stem>
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item change/HEAD --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: 'change/HEAD' names no worktree — --item accepts <roadmap>, <roadmap>/<phase>, task/<slug>, roadmap/<slug>, or phase/<roadmap>/<stem>
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item task/a/b --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: 'task/a/b' names no worktree — --item accepts <roadmap>, <roadmap>/<phase>, task/<slug>, roadmap/<slug>, or phase/<roadmap>/<stem>
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item phase/alpha --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: 'phase/alpha' names no worktree — --item accepts <roadmap>, <roadmap>/<phase>, task/<slug>, roadmap/<slug>, or phase/<roadmap>/<stem>
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item roadmap/a/b --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: 'roadmap/a/b' names no worktree — --item accepts <roadmap>, <roadmap>/<phase>, task/<slug>, roadmap/<slug>, or phase/<roadmap>/<stem>
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha/phase-9-nope --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: cannot resolve item 'alpha/phase-9-nope': no rdm worktree found for 'phase 'alpha/phase-9-nope' not found — check `rdm phase list`'
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha/9 --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: cannot resolve item 'alpha/9': no rdm worktree found for 'unknown item 'alpha/9' — check `rdm phase list`'
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item task/nope --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: cannot resolve item 'task/nope': no rdm worktree found for 'task 'nope' not found — check `rdm task list`'
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item nope --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: cannot resolve item 'nope': no rdm worktree found for 'roadmap 'nope' not found — check `rdm roadmap list`'
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: no rdm worktree for 'alpha' — create one with `rdm worktree add alpha`, or omit --item to run in the current directory
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item task/shipped --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: no rdm worktree for 'task/shipped' — create one with `rdm worktree add task/shipped`, or omit --item to run in the current directory
+$ (in {repo}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha --project test --format json
+status: 3
+--- stdout
+{
+  "command": "pwd",
+  "exit": null,
+  "resolved": true,
+  "tail": null
+}
+--- stderr
+error: no rdm worktree for 'alpha' — create one with `rdm worktree add alpha`, or omit --item to run in the current directory
+$ (in {outside}) RDM_DISPATCH_VERIFY="pwd" rdm verify run --item alpha --project test
+status: 3
+--- stdout
+verify: FAILED — the command was not run to completion (pwd)
+--- stderr
+error: not inside a git repository: <outside>

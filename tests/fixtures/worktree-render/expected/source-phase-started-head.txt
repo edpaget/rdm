@@ -1,0 +1,46 @@
+$ (in {repo}) rdm worktree add alpha --project test
+status: 0
+--- stdout
+<source>/repo__worktrees/roadmap-alpha
+--- stderr
+$ (in {repo}) rdm phase update 1 --roadmap alpha --status in-progress --start-commit {head:wt:roadmap-alpha} --no-edit --project test
+status: 0
+--- stdout
+Updated 'phase-1-one' → in-progress
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ (in {repo}) rdm review source --on phase/alpha/phase-1-one --project test
+status: 0
+--- stdout
+{
+  "item": "phase/alpha/phase-1-one",
+  "repository": "<source>/repo/.git",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "branch": "roadmap/alpha",
+  "base": "3c161f066305cc5538e6e73e20002ec324a6a9f0",
+  "head": "2af0e483a5b0a9ca267912b6b878b995e3c2246a",
+  "changedFiles": [
+    "parser.rs"
+  ],
+  "diffText": "diff --git a/parser.rs b/parser.rs\nnew file mode 100644\nindex 0000000..ebb104c\n--- /dev/null\n+++ b/parser.rs\n@@ -0,0 +1 @@\n+fn parse() {}\n",
+  "noCode": false
+}
+--- stderr
+$ (in {repo}) rdm review source --on phase/alpha/phase-1-one --base {head:repo} --project test
+status: 0
+--- stdout
+{
+  "item": "phase/alpha/phase-1-one",
+  "repository": "<source>/repo/.git",
+  "path": "<source>/repo__worktrees/roadmap-alpha",
+  "branch": "roadmap/alpha",
+  "base": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
+  "head": "2af0e483a5b0a9ca267912b6b878b995e3c2246a",
+  "changedFiles": [
+    "earlier.rs",
+    "parser.rs"
+  ],
+  "diffText": "diff --git a/earlier.rs b/earlier.rs\nnew file mode 100644\nindex 0000000..d27a975\n--- /dev/null\n+++ b/earlier.rs\n@@ -0,0 +1 @@\n+fn earlier() {}\ndiff --git a/parser.rs b/parser.rs\nnew file mode 100644\nindex 0000000..ebb104c\n--- /dev/null\n+++ b/parser.rs\n@@ -0,0 +1 @@\n+fn parse() {}\n",
+  "noCode": false
+}
+--- stderr

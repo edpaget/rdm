@@ -1,0 +1,20 @@
+$ (in {repo}) rdm worktree current
+status: 0
+--- stdout
+task/fix-it  task/fix-it  <source>/repo  (inferred from branch)
+--- stderr
+$ (in {repo}) rdm worktree current --project test --format json
+status: 0
+--- stdout
+{
+  "item": "task/fix-it",
+  "branch": "task/fix-it",
+  "path": "<source>/repo",
+  "kind": "task",
+  "slug": "fix-it",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "rdm_managed": false,
+  "status": "in-progress"
+}
+--- stderr
