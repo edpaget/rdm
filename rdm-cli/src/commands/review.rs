@@ -745,7 +745,7 @@ impl rdm_ext_reviews::ops::StartEnv for StartEnv<'_> {
         {
             let cwd = std::env::current_dir()
                 .map_err(|e| format!("failed to read the current directory: {e}"))?;
-            crate::worktree_item::checkout_item(&cwd)
+            crate::workspace::checkout_item(&cwd)
         }
         // Unreached: without git, `source` refuses every `change/` target
         // before a plan is inferred.

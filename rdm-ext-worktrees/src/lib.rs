@@ -5,8 +5,11 @@
 //! The crate owns worktree policy: the read-only probe that observes an
 //! item's worktree for the `reviewed` gate ([`probe`]), the review-source
 //! pin a review of an item binds ([`source`]), the worktree side of a
-//! `phase update`/`task update` status write ([`status`]), and how it
-//! reaches plan items ([`items`]), plus its refusals ([`Error`]).
+//! `phase update`/`task update` status write ([`status`]), how it reaches
+//! plan items ([`items`]), the `rdm worktree` compositions over `rdm-git`
+//! ([`commands`]) with their JSON ([`json`]) and human output
+//! ([`display`]), and `rdm verify run` ([`verify`]), plus its refusals
+//! ([`Error`]).
 //!
 //! What stays in `rdm-core` is the observation vocabulary
 //! (`rdm_core::worktree::{WorktreeCheck, WorktreeObservation}`), the data
@@ -22,8 +25,9 @@
 //! - **Host operations** ([`WorktreesExtension`]): `review.source` and
 //!   `worktree.status`. The `phase.update` and `task.update` operations
 //!   reach the worktree side of their write through `worktree.status`.
-//! - **Direct calls** by `rdm phase update`, `rdm task update` and
-//!   `rdm worktree …`, which do not run through the host for it.
+//! - **Direct calls** by `rdm phase update`, `rdm task update`,
+//!   `rdm worktree …` and `rdm verify run`, which do not run through the
+//!   host for it (they read plan items through it).
 //!
 //! It reads plan items only through the host's `phase.show`, `task.show`
 //! and `roadmap.show` operations ([`items::PlanItems`]), never the store.
@@ -34,12 +38,16 @@
 //! `rdm` binary compiles it in behind its default `ext-worktrees` cargo
 //! feature.
 
+pub mod commands;
+pub mod display;
 pub mod error;
 mod extension;
 pub mod items;
+pub mod json;
 pub mod probe;
 pub mod source;
 pub mod status;
+pub mod verify;
 
 pub use error::{Error, Result};
 pub use extension::WorktreesExtension;

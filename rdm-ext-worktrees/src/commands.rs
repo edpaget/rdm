@@ -1,0 +1,197 @@
+//! The `rdm worktree` compositions: `rdm-git`'s worktree mechanics over the
+//! plan items [`PlanItems`] reads through the host.
+//!
+//! `rdm-git` knows only git and its own worktree naming (`<roadmap>`,
+//! `<roadmap>/<phase>`, `task/<slug>`); every rule about which plan items
+//! exist and which are done is [`PlanItems`]'. These functions compose the
+//! two for the `rdm worktree` and `rdm verify run` commands. Their errors
+//! are `rdm-git`'s [`WorktreeError`], whose messages the commands print.
+
+use std::path::Path;
+
+use rdm_git::worktree::{
+    self, CurrentWorktree, ItemRef, PruneOptions, PruneResult, RemoveOptions, Removed, Result,
+    WorktreeError, WorktreeInfo,
+};
+
+use crate::items::{Calls, PlanItems, from_core, to_core};
+
+/// Canonicalizes an item reference against the plan items, validating that
+/// it exists before any git mutation. A numeric phase identifier is resolved
+/// to its stem.
+///
+/// # Errors
+///
+/// [`WorktreeError::NotFound`] if `raw` is not a valid item reference, if
+/// the roadmap/phase number cannot be resolved, or if the referenced
+/// roadmap, phase or task does not exist in `project`.
+pub fn resolve_item<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    raw: &str,
+) -> Result<ItemRef> {
+    let item = ItemRef::parse(raw)?;
+    let resolved = items
+        .resolve(project, to_core(&item))
+        .map_err(|e| WorktreeError::NotFound(e.to_string()))?;
+    from_core(resolved)
+}
+
+/// Best-effort canonicalization of a `remove` target.
+///
+/// An item reference with a numeric phase identifier is resolved to its stem
+/// through the plan items; anything that does not parse or resolve as an
+/// item (a filesystem path, or an item whose phase no longer exists) is
+/// returned verbatim so it can still match by path or stored canonical
+/// string.
+pub fn resolve_target<C: Calls>(items: &mut PlanItems<C>, project: &str, raw: &str) -> String {
+    let Ok(item) = ItemRef::parse(raw) else {
+        return raw.to_string();
+    };
+    // Only a numeric phase stem needs plan-repo resolution; everything else is
+    // already canonical.
+    if let ItemRef::Phase { roadmap, stem } = &item
+        && stem.parse::<u32>().is_ok()
+    {
+        if let Ok(resolved) = items.phase_stem(project, roadmap, stem) {
+            return format!("{roadmap}/{resolved}");
+        }
+        return raw.to_string();
+    }
+    item.canonical()
+}
+
+/// Resolves the single registered worktree at `repo_root` that serves
+/// `item`, using the roadmap-collapse policy every review-source reader
+/// shares: [`crate::probe::review_worktree_item`] computes the key (a phase
+/// collapses to its roadmap's shared worktree; a task keys `task/<slug>`),
+/// then `rdm_git::worktree::registered_worktree` looks it up.
+///
+/// Returns `Ok(None)` both when `item` names no worktree at all (never true
+/// for a [`Phase`](ItemRef::Phase)/[`Task`](ItemRef::Task)/[`Roadmap`](ItemRef::Roadmap),
+/// which always yield a key) and when no registered entry matches that key —
+/// callers that need to distinguish those report the same "no worktree"
+/// outcome for both.
+///
+/// # Errors
+///
+/// Returns any error from listing the registered worktrees at `repo_root`.
+pub fn registered_worktree_for(repo_root: &Path, item: &ItemRef) -> Result<Option<WorktreeInfo>> {
+    let Some(key) = crate::probe::review_worktree_item(&to_core(item)) else {
+        return Ok(None);
+    };
+    worktree::registered_worktree(repo_root, &key)
+}
+
+/// `rdm worktree add`: creates (or reuses) a worktree for `raw_item` in the
+/// project repo `cwd` is in, which must not be the plan repo at
+/// `plan_root`.
+///
+/// When `base` is not supplied, the new branch defaults to the invoking
+/// checkout's current branch (resolved via [`rdm_git::current_branch_at`])
+/// rather than always basing off `HEAD` at the main working tree. This falls
+/// back to the prior `HEAD` default when the invoking checkout is in
+/// detached HEAD, or when its branch is the item's own target branch (the
+/// self/idempotent case). An explicit `base` always takes precedence.
+///
+/// # Errors
+///
+/// [`resolve_item`]'s, discovering the project repo's, or adding the
+/// worktree's.
+pub fn add<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    cwd: &Path,
+    plan_root: &Path,
+    raw_item: &str,
+    base: Option<&str>,
+) -> Result<WorktreeInfo> {
+    let item = resolve_item(items, project, raw_item)?;
+    let repo = worktree::discover_distinct_project_repo(cwd, plan_root)?;
+    // Default the base to the invoking checkout's current branch rather than
+    // always resolving HEAD at the main working tree. `.ok().flatten()`
+    // degrades to the prior `HEAD` default on any error (never a git repo,
+    // etc.) or detached HEAD; the first `.filter` drops the self-referential
+    // case where the invoking branch is already the item's own target branch;
+    // the second drops an unborn branch (symbolic-ref reports a branch name
+    // before its first commit, but that name is not a usable base ref).
+    let resolved_base: Option<String> = match base {
+        Some(explicit) => Some(explicit.to_string()),
+        None => rdm_git::current_branch_at(cwd)
+            .ok()
+            .flatten()
+            .filter(|b| b != &item.branch_name())
+            .filter(|b| {
+                rdm_git::run_git_at(
+                    cwd,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--quiet",
+                        &format!("refs/heads/{b}"),
+                    ],
+                )
+                .map(|out| out.status.success())
+                .unwrap_or(false)
+            }),
+    };
+    worktree::add(&repo, &item, &item.branch_name(), resolved_base.as_deref())
+}
+
+/// `rdm worktree list`: the rdm worktrees of the project repo `cwd` is in.
+///
+/// # Errors
+///
+/// Discovering the project repo's, or listing its worktrees'.
+pub fn list(cwd: &Path) -> Result<Vec<WorktreeInfo>> {
+    let repo = worktree::discover_project_repo(cwd)?;
+    worktree::list(&repo)
+}
+
+/// `rdm worktree current`: the plan item the checkout `cwd` is in
+/// corresponds to, if any.
+///
+/// # Errors
+///
+/// Reading the checkout's.
+pub fn current(cwd: &Path) -> Result<Option<CurrentWorktree>> {
+    worktree::current(cwd)
+}
+
+/// `rdm worktree remove`: removes the worktree `target` (an item, a number
+/// phase resolved through the plan items, or a path) names in the project
+/// repo `cwd` is in.
+///
+/// # Errors
+///
+/// Discovering the project repo's, or removing the worktree's.
+pub fn remove<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    cwd: &Path,
+    target: &str,
+    opts: RemoveOptions,
+) -> Result<Removed> {
+    let resolved = resolve_target(items, project, target);
+    let repo = worktree::discover_project_repo(cwd)?;
+    worktree::remove(&repo, &resolved, opts)
+}
+
+/// `rdm worktree prune`: removes every rdm worktree of the project repo
+/// `cwd` is in whose plan item is already `done` in `project`, as
+/// [`PlanItems::is_done`] decides.
+///
+/// # Errors
+///
+/// Discovering the project repo's, or `rdm_git::worktree::prune`'s single
+/// listing pass; a single worktree's removal failure is reported in its
+/// [`PruneResult`] instead.
+pub fn prune<C: Calls>(
+    items: &mut PlanItems<C>,
+    project: &str,
+    cwd: &Path,
+    opts: PruneOptions,
+) -> Result<Vec<PruneResult>> {
+    let repo = worktree::discover_project_repo(cwd)?;
+    worktree::prune(&repo, |item| items.is_done(project, &to_core(item)), opts)
+}

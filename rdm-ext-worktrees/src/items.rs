@@ -276,6 +276,22 @@ impl<C: Calls> PlanItems<C> {
         Ok(shown["stem"].as_str().unwrap_or(identifier).to_string())
     }
 
+    /// The state of the roadmap, phase or task `target` names, as
+    /// `rdm worktree current` reports it: a phase's or task's status, or a
+    /// roadmap's progress. `None` for a plan or change target, or an item
+    /// that cannot be read.
+    pub fn state(
+        &mut self,
+        project: &str,
+        target: &rdm_core::model::ReviewTarget,
+    ) -> Option<crate::json::ItemStateJson> {
+        let rdm_core::model::ReviewTarget::Item(item) = target else {
+            return None;
+        };
+        let shown = self.show(project, item)?.ok()?;
+        crate::json::ItemStateJson::from_show(target, &shown)
+    }
+
     /// Whether the roadmap `slug` exists in `project`.
     pub fn roadmap_exists(&mut self, project: &str, slug: &str) -> bool {
         let item = ItemRef::Roadmap {
