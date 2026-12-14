@@ -39,6 +39,16 @@ pub fn extension_error_response(err: rdm_host::ExtensionError, format: ResponseF
     problem_response(ProblemDetail::from(&err), format)
 }
 
+/// Returns a reviews-extension error in the appropriate format: a wrapped
+/// core error as [`error_response`] answers it, and a review refusal through
+/// its class as [`extension_error_response`] answers it.
+pub fn review_error_response(err: rdm_ext_reviews::Error, format: ResponseFormat) -> Response {
+    match err {
+        rdm_ext_reviews::Error::Core(err) => error_response(err, format),
+        err => extension_error_response(err.into_extension_error(), format),
+    }
+}
+
 /// Returns `pd` in the negotiated format: Problem Details JSON, or the HTML
 /// error page carrying the same status, title and detail.
 pub(crate) fn problem_response(pd: ProblemDetail, format: ResponseFormat) -> Response {
@@ -196,5 +206,58 @@ mod tests {
             response.headers().get("content-type").unwrap(),
             "application/problem+json"
         );
+    }
+
+    /// The reviews extension's refusals reach a response through their
+    /// class: one per status, `LineRangeOutOfRange` now 400 (it was 422
+    /// while it was a core error), and a wrapped core error as core maps it.
+    #[tokio::test]
+    async fn moved_review_refusals_keep_their_status() {
+        let cases = [
+            (
+                rdm_ext_reviews::Error::CommentNotFound {
+                    review_id: "r1".to_string(),
+                    comment_id: 3,
+                },
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                rdm_ext_reviews::Error::ReviewNotDraft("r1".to_string()),
+                StatusCode::CONFLICT,
+            ),
+            (
+                rdm_ext_reviews::Error::QuoteNotFound {
+                    quote: "q".to_string(),
+                    commit: None,
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                rdm_ext_reviews::Error::LineRangeOutOfRange {
+                    start: 9,
+                    end: 9,
+                    line_count: 1,
+                    commit: None,
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                rdm_ext_reviews::Error::Core(rdm_core::error::Error::ReviewNotFound(
+                    "r1".to_string(),
+                )),
+                StatusCode::NOT_FOUND,
+            ),
+        ];
+        for (err, status) in cases {
+            let message = err.to_string();
+            let response = review_error_response(err, ResponseFormat::HalJson);
+            assert_eq!(response.status(), status, "{message}");
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let pd: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(pd["status"], status.as_u16(), "{message}");
+            if status != StatusCode::NOT_FOUND || message.starts_with("comment") {
+                assert_eq!(pd["detail"], message.as_str());
+            }
+        }
     }
 }

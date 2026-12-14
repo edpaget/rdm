@@ -58,7 +58,7 @@ pub mod remote;
 pub(crate) mod report_json;
 #[cfg(feature = "git")]
 pub mod resolve;
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 pub mod review;
 #[cfg(feature = "git")]
 pub mod status;
@@ -166,7 +166,7 @@ pub fn resolve_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<S
 /// the same class of bug in `task`/`phase`/`roadmap update`): `start`,
 /// `comment`, and `submit` have no existing value to "keep", so that type
 /// doesn't fit here.
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 pub fn resolve_review_body(body_flag: Option<String>, no_edit: bool) -> Result<Option<String>> {
     if let Some(b) = body_flag {
         return Ok(Some(b));
@@ -506,7 +506,7 @@ mod resolve_review_body_tests {
 
 /// Resolves and validates a `--applied-commit <sha>` value for `review
 /// update --comment <n>`, before it is threaded into
-/// [`rdm_core::ops::reviews::UpdateComment`].
+/// [`rdm_ext_reviews::ops::UpdateComment`].
 ///
 /// Unlike `--start-commit` (which requires a full 40-hex SHA already
 /// resolved by the caller), `sha` may be an abbreviated SHA, `HEAD`, a
@@ -565,7 +565,7 @@ mod resolve_review_body_tests {
 /// SHA did not resolve (with a hint that an abbreviated SHA may be
 /// ambiguous), the path is not a git checkout, or — when a repository could
 /// not be discovered at all — that discovery failure's own actionable text.
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 pub fn resolve_applied_commit(
     store: &AppStore,
     project: &str,
@@ -573,8 +573,8 @@ pub fn resolve_applied_commit(
     target: &rdm_core::model::ReviewTarget,
     sha: &str,
 ) -> Result<(String, rdm_core::model::CommitRepo)> {
-    use rdm_core::ops::reviews::AppliedCommitCandidate;
     use rdm_core::source::SourceRepo;
+    use rdm_ext_reviews::ops::AppliedCommitCandidate;
 
     let plan_repo = rdm_git::GitSourceRepo::new(root);
     let plan_resolve =
@@ -604,7 +604,7 @@ pub fn resolve_applied_commit(
         Ok(repo) => AppliedCommitCandidate::NotAGitCheckout(repo.root().display().to_string()),
         Err(e) => AppliedCommitCandidate::Unavailable(format!("{e:#}")),
     };
-    match rdm_core::ops::reviews::resolve_applied_commit(target, sha, plan, source)
+    match rdm_ext_reviews::ops::resolve_applied_commit(target, sha, plan, source)
         .map_err(|e| anyhow::anyhow!("{e}"))?
     {
         Ok(found) => Ok(found),
@@ -615,8 +615,8 @@ pub fn resolve_applied_commit(
 // No `#[cfg(not(feature = "git"))]` counterpart: unlike `--start-commit`
 // (validated by call sites in `phase.rs`/`task.rs` that exist in every
 // build), `--applied-commit` is only reachable through the `review update`
-// subcommand, which is itself `#[cfg(feature = "git")]`-gated in its
-// entirety (see `Command::Review` in `cli.rs`) — there is no non-git call
+// subcommand, which is itself gated on `git` and `ext-reviews` in its
+// entirety (see `Command::Review` in `cli.rs`) — there is no other call
 // site for a stub to serve.
 
 /// review 2026-09-23-1257-1982, finding

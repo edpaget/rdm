@@ -375,7 +375,7 @@ fn run() -> Result<()> {
             commands::session::run(&root, format, command)?;
         }
 
-        #[cfg(feature = "git")]
+        #[cfg(all(feature = "git", feature = "ext-reviews"))]
         Command::Review { command } => {
             let mut store = commands::make_store(&root)?;
             commands::review::run(

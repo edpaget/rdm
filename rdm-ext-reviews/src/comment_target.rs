@@ -3,7 +3,7 @@
 //!
 //! A comment is not always anchored. It may be whole-document on purpose, or
 //! its anchor may have been lost when it was written (the stored
-//! [`AnchorState`](crate::model::AnchorState) says why), or it may predate the field entirely. Readers
+//! [`AnchorState`](rdm_core::model::AnchorState) says why), or it may predate the field entirely. Readers
 //! that want to attach a comment to code — reverse lookup, per-comment links
 //! in review JSON — need one answer to "what does this comment point at?",
 //! and that answer lives here so they share it rather than re-deriving it
@@ -35,16 +35,16 @@
 //! target for every comment, from the same rungs with every existence answer
 //! unknown: an anchored comment keeps its range and an anchorless one with an
 //! intended path its file, both unverified; anything else gets the commit.
-//! [`crate::ops::reviews::resolve_review`] is the entry point that covers both
+//! [`crate::ops::resolve_review`] is the entry point that covers both
 //! cases, so no surface builds its own fallback.
 
-use crate::kind_links::{CommentTarget, TargetLevel, TargetReason};
+use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
 
 use crate::change::{ineligibility_note, permalink_for};
-use crate::item_ref::ItemRef;
-use crate::link::Link;
-use crate::model::{Anchor, CommentDocKind, Review, ReviewComment, ReviewTarget};
-use crate::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
+use rdm_core::item_ref::ItemRef;
+use rdm_core::link::Link;
+use rdm_core::model::{Anchor, CommentDocKind, Review, ReviewComment, ReviewTarget};
+use rdm_core::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
 
 /// Whether a path exists as a file at the reviewed head — the one question
 /// the change rungs ask of a source repository.
@@ -79,7 +79,7 @@ enum Existence {
 /// it meant, targets that whole file when it exists at the head:
 ///
 /// ```
-/// use rdm_core::comment_target::comment_target;
+/// use rdm_ext_reviews::comment_target::comment_target;
 /// use rdm_core::kind_links::{TargetLevel, TargetReason};
 /// use rdm_core::model::{AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
 /// use rdm_core::source::MemorySourceRepo;
@@ -266,8 +266,8 @@ fn plan_item_target(target: &ItemRef, comment: &ReviewComment) -> CommentTarget 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{AnchorState, CommentDoc, ReviewCommentStatus, ReviewState};
-    use crate::source::MemorySourceRepo;
+    use rdm_core::model::{AnchorState, CommentDoc, ReviewCommentStatus, ReviewState};
+    use rdm_core::source::MemorySourceRepo;
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

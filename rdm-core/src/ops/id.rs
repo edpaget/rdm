@@ -85,7 +85,6 @@ pub fn next_available_id<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Error;
     use chrono::TimeZone;
 
     #[test]
@@ -107,9 +106,9 @@ mod tests {
                 calls += 1;
                 "stuck".to_string()
             },
-            Error::ReviewIdExhausted,
+            "exhausted",
         );
-        assert!(matches!(result, Err(Error::ReviewIdExhausted)));
+        assert_eq!(result, Err("exhausted"));
         assert_eq!(calls, MAX_ID_ATTEMPTS);
     }
 }

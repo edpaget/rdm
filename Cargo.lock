@@ -2268,6 +2268,7 @@ dependencies = [
  "minijinja",
  "rdm-core",
  "rdm-ext-models",
+ "rdm-ext-reviews",
  "rdm-ext-runs",
  "rdm-host",
  "rdm-kernel",
@@ -2362,11 +2363,13 @@ dependencies = [
 name = "rdm-ext-reviews"
 version = "0.25.0"
 dependencies = [
+ "chrono",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2480,6 +2483,7 @@ dependencies = [
  "pulldown-cmark",
  "rdm-core",
  "rdm-ext-gates",
+ "rdm-ext-reviews",
  "rdm-ext-search",
  "rdm-git",
  "rdm-host",

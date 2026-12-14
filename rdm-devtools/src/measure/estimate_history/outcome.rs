@@ -205,9 +205,9 @@ mod tests {
     /// Starts a review of `target` with `comments` comments, submitting it
     /// with `verdict` when one is given.
     fn review(s: &mut MemoryStore, target: ItemRef, comments: usize, verdict: Option<Verdict>) {
-        let id = ops::reviews::create_review(
+        let id = rdm_ext_reviews::ops::create_review(
             s,
-            ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "p",
                 author: "t",
                 target: ReviewTarget::from(target),
@@ -221,9 +221,9 @@ mod tests {
         .frontmatter
         .id;
         for _ in 0..comments {
-            ops::reviews::add_comment(
+            rdm_ext_reviews::ops::add_comment(
                 s,
-                ops::reviews::AddComment {
+                rdm_ext_reviews::ops::AddComment {
                     project: "p",
                     review_id: &id,
                     body: "fix this",
@@ -237,7 +237,7 @@ mod tests {
             .unwrap();
         }
         if verdict.is_some() {
-            ops::reviews::submit_review(s, "p", &id, verdict).unwrap();
+            rdm_ext_reviews::ops::submit_review(s, "p", &id, verdict).unwrap();
         }
     }
 

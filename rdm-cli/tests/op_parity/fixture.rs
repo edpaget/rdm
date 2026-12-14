@@ -881,7 +881,9 @@ fn start_review(fixture: &SeededPlan, args: &[&str]) -> Result<String, Failure> 
 /// - `review_roadmap_draft`: a draft on `roadmap/second-roadmap`, by
 ///   `fixture-author` (every other review's author is the sandbox's);
 /// - `review_change`: a submitted `change/` review of `feature_sha`, with a
-///   comment anchored in `src/lib.rs`.
+///   comment anchored in `src/lib.rs`; and a draft review of the same
+///   change with a whole-document comment, a commit-level annotation of
+///   `feature_sha`.
 fn reviews(
     fixture: &SeededPlan,
     meta: &mut BTreeMap<String, String>,
@@ -1029,6 +1031,25 @@ fn reviews(
                 p,
             ],
         ],
+    )?;
+    // A draft review of the same change whose one comment is about the
+    // change as a whole: a commit-level annotation of `feature_sha`.
+    let change_draft = start_review(
+        fixture,
+        &["--on", &change_ref, "--implements", "rdm:plan/beta-plan"],
+    )?;
+    steps(
+        fixture,
+        &[&[
+            "review",
+            "comment",
+            &change_draft,
+            "--body",
+            "The change as a whole.",
+            "--no-edit",
+            "--project",
+            p,
+        ]],
     )?;
     meta.insert("review_draft".to_string(), draft);
     meta.insert("review_rc".to_string(), rc);

@@ -583,7 +583,7 @@ fn the_probe_mismatch_refusals_are_409s_with_details() {
     ] {
         let p = rdm_server::problem::ProblemDetail::from(&err);
         assert_eq!(p.status, 409, "{err:?} must be conflict-shaped");
-        assert!(p.detail.is_some(), "{err:?} must carry a detail");
+        assert!(p.detail.is_some(), "must carry a detail");
     }
 }
 
@@ -763,28 +763,28 @@ fn a_follow_up_chain_refusal_is_a_409_with_a_detail() {
 #[test]
 fn the_follow_up_start_refusals_are_400s_with_details() {
     for err in [
-        rdm_core::error::Error::ReviewFollowsNotApplicable("task/solo".to_string()),
-        rdm_core::error::Error::ReviewFollowsNotAChange {
+        rdm_ext_reviews::Error::ReviewFollowsNotApplicable("task/solo".to_string()),
+        rdm_ext_reviews::Error::ReviewFollowsNotAChange {
             followed: "r1".to_string(),
             target: "task/solo".to_string(),
         },
-        rdm_core::error::Error::ReviewFollowsImplementsMismatch {
+        rdm_ext_reviews::Error::ReviewFollowsImplementsMismatch {
             followed: "r1".to_string(),
             given: "plan/other".to_string(),
             recorded: Some("plan/design-plan".to_string()),
         },
-        rdm_core::error::Error::ChangeFollowUpNotAncestor {
+        rdm_ext_reviews::Error::ChangeFollowUpNotAncestor {
             followed: "r1".to_string(),
             followed_head: "a".repeat(40),
             head: "b".repeat(40),
         },
-        rdm_core::error::Error::ChangeFollowUpEmptyRange {
+        rdm_ext_reviews::Error::ChangeFollowUpEmptyRange {
             followed: "r1".to_string(),
             head: "a".repeat(40),
         },
     ] {
-        let p = rdm_server::problem::ProblemDetail::from(&err);
-        assert_eq!(p.status, 400, "{err:?} must be a bad request");
-        assert!(p.detail.is_some(), "{err:?} must carry a detail");
+        let p = rdm_server::problem::ProblemDetail::from(&err.into_extension_error());
+        assert_eq!(p.status, 400, "must be a bad request");
+        assert!(p.detail.is_some(), "must carry a detail");
     }
 }

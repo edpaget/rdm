@@ -4,7 +4,7 @@
 //! Two layers:
 //!
 //! - [`resolve`](crate::anchor::resolve) is pure text resolution: given a
-//!   body and an [`Anchor`](crate::model::Anchor), find the byte range the
+//!   body and an [`Anchor`](rdm_core::model::Anchor), find the byte range the
 //!   anchor points at.
 //! - [`resolve_against_history`](crate::anchor::resolve_against_history)
 //!   is history-aware: it resolves against the body the reviewer actually
@@ -15,7 +15,7 @@
 //!
 //! # Resolution algorithm
 //!
-//! For an [`Anchor::TextQuote`](crate::model::Anchor) `{ quote, prefix,
+//! For an [`Anchor::TextQuote`](rdm_core::model::Anchor) `{ quote, prefix,
 //! suffix }`, [`resolve`](crate::anchor::resolve) walks a decision ladder:
 //!
 //! 1. **Exact, unique** — if `quote` occurs exactly once in the body, that
@@ -54,11 +54,11 @@
 //!
 //! # Line-range anchors
 //!
-//! An [`Anchor::LineRange`](crate::model::Anchor) names 1-based lines of a
+//! An [`Anchor::LineRange`](rdm_core::model::Anchor) names 1-based lines of a
 //! document body (frontmatter excluded) as numbered by [`body_lines`] — the
 //! one line model shared by capture ([`derive_line_range`]), resolution and
 //! the `show --numbered` renderer
-//! ([`render_numbered_body`](crate::display::render_numbered_body)). It is
+//! ([`render_numbered_body`](rdm_core::display::render_numbered_body)). It is
 //! never remapped through edits: [`resolve`] returns the span of lines
 //! `start_line..=end_line` if and only if those lines exist in the body
 //! **and** their text still equals the captured `snippet`. At the review's
@@ -71,14 +71,15 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
-use crate::display::body_lines;
 use crate::error::{Error, Result};
-use crate::io;
-use crate::item_ref::ItemRef;
-use crate::model::{
+use rdm_core::display::body_lines;
+use rdm_core::error::Error as CoreError;
+use rdm_core::io;
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{
     Anchor, CommentDoc, CommentDocKind, ParseError, Review, ReviewComment, ReviewTarget,
 };
-use crate::store::VersionedStore;
+use rdm_core::store::VersionedStore;
 
 /// The byte span of lines `start..=end` (1-based) of `body`: from the start
 /// of line `start` to the end of line `end`, interior terminators kept and
@@ -104,7 +105,7 @@ fn line_span(body: &str, start: u32, end: u32) -> Option<Range<usize>> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::LineRange;
+/// use rdm_ext_reviews::anchor::LineRange;
 ///
 /// let range: LineRange = "3-5".parse().unwrap();
 /// assert_eq!((range.start(), range.end()), (3, 5));
@@ -208,7 +209,7 @@ impl FromStr for LineRange {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::derive_line_range;
+/// use rdm_ext_reviews::anchor::derive_line_range;
 /// use rdm_core::model::Anchor;
 ///
 /// let body = "one\ntwo\nthree\n";
@@ -266,7 +267,7 @@ pub struct QuoteOccurrence {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::{derive_text_quote, QuoteSelector};
+/// use rdm_ext_reviews::anchor::{derive_text_quote, QuoteSelector};
 /// use rdm_core::model::Anchor;
 ///
 /// let body = "dup\nother\nother\ndup\n";
@@ -392,7 +393,7 @@ pub(crate) fn select_occurrence(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::{derive_text_quote, QuoteSelector};
+/// use rdm_ext_reviews::anchor::{derive_text_quote, QuoteSelector};
 /// use rdm_core::model::Anchor;
 ///
 /// let body = "Alpha beta gamma.";
@@ -482,7 +483,7 @@ fn occurrence_context(body: &str, start: usize, quote_len: usize) -> String {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::anchor::resolve;
+/// use rdm_ext_reviews::anchor::resolve;
 /// use rdm_core::model::Anchor;
 ///
 /// let body = "Alpha beta gamma.";
@@ -663,9 +664,9 @@ pub enum Resolution {
     Original {
         /// Byte range into the *historical* body — the document's body as
         /// it existed at the review's `created_commit` (what
-        /// [`crate::io::load_roadmap_at`] / [`crate::io::load_phase_at`] /
-        /// [`crate::io::load_task_at`] return while the document still
-        /// exists, or [`crate::store::VersionedStore::fetch_body_at`]
+        /// [`rdm_core::io::load_roadmap_at`] / [`rdm_core::io::load_phase_at`] /
+        /// [`rdm_core::io::load_task_at`] return while the document still
+        /// exists, or [`rdm_core::store::VersionedStore::fetch_body_at`]
         /// regardless). Not valid against the current body.
         range: Range<usize>,
         /// `true` when the current body no longer resolves the same anchor
@@ -690,8 +691,8 @@ pub enum Resolution {
     /// against the current body instead.
     Current {
         /// Byte range into the *current* body (the one returned by
-        /// [`crate::io::load_roadmap`] / [`crate::io::load_phase`] /
-        /// [`crate::io::load_task`]).
+        /// [`rdm_core::io::load_roadmap`] / [`rdm_core::io::load_phase`] /
+        /// [`rdm_core::io::load_task`]).
         range: Range<usize>,
     },
     /// The anchor could not be resolved in any available body: the comment
@@ -778,12 +779,12 @@ fn doc_selector_for<'a>(
 }
 
 /// Store path of the selected document.
-fn doc_path(project: &str, selector: DocSelector<'_>) -> crate::store::RelPath {
+fn doc_path(project: &str, selector: DocSelector<'_>) -> rdm_core::store::RelPath {
     match selector {
-        DocSelector::Roadmap { roadmap } => crate::paths::roadmap_path(project, roadmap),
-        DocSelector::Phase { roadmap, stem } => crate::paths::phase_path(project, roadmap, stem),
-        DocSelector::Task { slug } => crate::paths::task_path(project, slug),
-        DocSelector::Plan { slug } => crate::paths::plan_path(project, slug),
+        DocSelector::Roadmap { roadmap } => rdm_core::paths::roadmap_path(project, roadmap),
+        DocSelector::Phase { roadmap, stem } => rdm_core::paths::phase_path(project, roadmap, stem),
+        DocSelector::Task { slug } => rdm_core::paths::task_path(project, slug),
+        DocSelector::Plan { slug } => rdm_core::paths::plan_path(project, slug),
     }
 }
 
@@ -791,7 +792,7 @@ fn doc_path(project: &str, selector: DocSelector<'_>) -> crate::store::RelPath {
 /// purely from history via [`VersionedStore::fetch_body_at`].
 ///
 /// Deliberately does not require the document to *currently* exist (unlike
-/// [`crate::io::load_roadmap_at`] and friends, which also load the current
+/// [`rdm_core::io::load_roadmap_at`] and friends, which also load the current
 /// frontmatter): a review's anchor must still resolve against the body the
 /// reviewer saw even after the target document has been deleted.
 fn load_body_at(
@@ -799,9 +800,9 @@ fn load_body_at(
     project: &str,
     selector: DocSelector<'_>,
     sha: &str,
-) -> crate::error::Result<String> {
+) -> rdm_core::error::Result<String> {
     let content = store.fetch_body_at(&doc_path(project, selector), sha)?;
-    let (_, body) = crate::markdown::split_frontmatter(&content)?;
+    let (_, body) = rdm_core::markdown::split_frontmatter(&content)?;
     Ok(body.to_string())
 }
 
@@ -810,7 +811,7 @@ fn load_body_current(
     store: &impl VersionedStore,
     project: &str,
     selector: DocSelector<'_>,
-) -> crate::error::Result<String> {
+) -> rdm_core::error::Result<String> {
     match selector {
         DocSelector::Roadmap { roadmap } => {
             io::load_roadmap(store, project, roadmap).map(|d| d.body)
@@ -850,12 +851,12 @@ fn load_body_current(
 ///    them with [`crate::change::resolve_change_comments`] instead.
 ///
 /// Store errors are classified rather than propagated: benign history
-/// errors ([`Error::RevisionUnknown`], [`Error::BodyAtRevisionMissing`],
-/// [`Error::HistoryUnavailable`]) and unparseable historical content
+/// errors ([`CoreError::RevisionUnknown`], [`CoreError::BodyAtRevisionMissing`],
+/// [`CoreError::HistoryUnavailable`]) and unparseable historical content
 /// degrade down the ladder, and any failure to load the current body
 /// (e.g. a dangling target) degrades the current-body attempt. This
 /// function is deliberately infallible, so unexpected failures (e.g.
-/// [`Error::Io`]) also degrade; a fallible sibling that surfaces them can
+/// [`CoreError::Io`]) also degrade; a fallible sibling that surfaces them can
 /// be added later without changing this contract.
 ///
 /// # Panics
@@ -906,13 +907,13 @@ pub fn resolve_against_history(
             // document was absent at it (including a dangling `doc`
             // selector), or the backend has no history.
             Err(
-                Error::RevisionUnknown { .. }
-                | Error::BodyAtRevisionMissing { .. }
-                | Error::HistoryUnavailable,
+                CoreError::RevisionUnknown { .. }
+                | CoreError::BodyAtRevisionMissing { .. }
+                | CoreError::HistoryUnavailable,
             ) => {}
             // Corrupt historical content: degrade rather than fail.
-            Err(Error::FrontmatterMissing | Error::FrontmatterParse(_)) => {}
-            // Unexpected failures (e.g. `Error::Io`) would ideally surface,
+            Err(CoreError::FrontmatterMissing | CoreError::FrontmatterParse(_)) => {}
+            // Unexpected failures (e.g. `CoreError::Io`) would ideally surface,
             // but this resolver is contractually infallible; degrade here
             // and leave propagation to a future fallible sibling.
             Err(_) => {}
@@ -957,17 +958,17 @@ pub fn resolve_against_history(
 ///
 /// # Errors
 ///
-/// Returns [`Error::ChangeTargetHasNoDocument`] before any store lookup
+/// Returns [`CoreError::ChangeTargetHasNoDocument`] before any store lookup
 /// when `review.target` is [`ReviewTarget::Change`]: a change review's
 /// anchors live in the source repository, not in a plan-repo document, so
 /// there is no body here to derive against (see
 /// [`crate::change::derive_file_quote`]).
 ///
 /// Otherwise propagates the current-body load failure (e.g.
-/// [`Error::RoadmapNotFound`], [`Error::PhaseNotFound`],
-/// [`Error::TaskNotFound`]) when no body can be found at all.
-/// [`Error::FrontmatterMissing`] can arise from either path (content with
-/// no frontmatter delimiters); [`Error::FrontmatterParse`] only from the
+/// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
+/// [`CoreError::TaskNotFound`]) when no body can be found at all.
+/// [`CoreError::FrontmatterMissing`] can arise from either path (content with
+/// no frontmatter delimiters); [`CoreError::FrontmatterParse`] only from the
 /// current-body fallback — the historical path splits the frontmatter off
 /// without deserializing it.
 pub fn body_for_comment(
@@ -977,17 +978,17 @@ pub fn body_for_comment(
     doc: Option<&CommentDoc>,
 ) -> Result<(String, Option<String>)> {
     let selector = doc_selector_for(&review.target, doc)
-        .ok_or_else(|| Error::ChangeTargetHasNoDocument(review.target.label()))?;
+        .ok_or_else(|| CoreError::ChangeTargetHasNoDocument(review.target.label()))?;
     if let Some(sha) = &review.created_commit {
         match load_body_at(store, project, selector, sha) {
             Ok(body) => return Ok((body, Some(sha.clone()))),
             // Benign history gaps: fall back to the current body.
             Err(
-                Error::RevisionUnknown { .. }
-                | Error::BodyAtRevisionMissing { .. }
-                | Error::HistoryUnavailable,
+                CoreError::RevisionUnknown { .. }
+                | CoreError::BodyAtRevisionMissing { .. }
+                | CoreError::HistoryUnavailable,
             ) => {}
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         }
     }
     Ok((load_body_current(store, project, selector)?, None))
@@ -1009,16 +1010,16 @@ pub fn body_for_comment(
 ///
 /// # Errors
 ///
-/// Returns [`Error::ChangeTargetHasNoDocument`] before any store lookup
+/// Returns [`CoreError::ChangeTargetHasNoDocument`] before any store lookup
 /// when `review.target` is [`ReviewTarget::Change`]: a change review's
 /// anchors live in the source repository, not in a plan-repo document, so
 /// there is no body here to validate against (see
 /// [`crate::change::derive_file_quote`]).
 ///
 /// Otherwise propagates the current-body load failure (e.g.
-/// [`Error::RoadmapNotFound`], [`Error::PhaseNotFound`],
-/// [`Error::TaskNotFound`], [`Error::FrontmatterMissing`],
-/// [`Error::FrontmatterParse`]).
+/// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
+/// [`CoreError::TaskNotFound`], [`CoreError::FrontmatterMissing`],
+/// [`CoreError::FrontmatterParse`]).
 pub fn current_body_for_comment(
     store: &impl VersionedStore,
     project: &str,
@@ -1026,8 +1027,8 @@ pub fn current_body_for_comment(
     doc: Option<&CommentDoc>,
 ) -> Result<String> {
     let selector = doc_selector_for(&review.target, doc)
-        .ok_or_else(|| Error::ChangeTargetHasNoDocument(review.target.label()))?;
-    load_body_current(store, project, selector)
+        .ok_or_else(|| CoreError::ChangeTargetHasNoDocument(review.target.label()))?;
+    Ok(load_body_current(store, project, selector)?)
 }
 
 /// A comment's resolved anchor paired with the literal text at the resolved
@@ -1121,13 +1122,13 @@ pub fn resolve_comments(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Document;
-    use crate::io::{write_phase, write_plan, write_roadmap, write_task};
-    use crate::model::{
+    use rdm_core::document::Document;
+    use rdm_core::io::{write_phase, write_plan, write_roadmap, write_task};
+    use rdm_core::model::{
         Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewCommentStatus, ReviewState, Roadmap,
         Task, TaskStatus,
     };
-    use crate::store::{MemoryStore, Store};
+    use rdm_core::store::{MemoryStore, Store};
 
     fn tq(quote: &str, prefix: &str, suffix: &str) -> Anchor {
         Anchor::TextQuote {
@@ -1310,7 +1311,7 @@ mod tests {
                 tags: None,
             },
             body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         write_roadmap(store, "test", "alpha", &doc).unwrap();
     }
@@ -1333,7 +1334,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
@@ -1356,7 +1357,7 @@ mod tests {
                 gate_override: None,
             },
             body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         write_task(store, "test", "fix", &doc).unwrap();
     }
@@ -1376,7 +1377,7 @@ mod tests {
                 updated: chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
             },
             body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
+            unknown: rdm_core::document::UnknownKeys::default(),
         };
         write_plan(store, "test", "impl-fix", &doc).unwrap();
     }
@@ -1441,7 +1442,7 @@ mod tests {
                 assert!(!drifted);
                 // Range indexes the historical body, which equals the
                 // current body here.
-                let body = crate::io::load_task_at(&store, "test", "fix", &sha)
+                let body = rdm_core::io::load_task_at(&store, "test", "fix", &sha)
                     .unwrap()
                     .body;
                 assert_eq!(&body[range], "quoted span");
@@ -1464,7 +1465,7 @@ mod tests {
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
-                let orig = crate::io::load_task_at(&store, "test", "fix", &sha1)
+                let orig = rdm_core::io::load_task_at(&store, "test", "fix", &sha1)
                     .unwrap()
                     .body;
                 assert_eq!(&orig[range], "quoted span");
@@ -1490,7 +1491,7 @@ mod tests {
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
-                let body = crate::io::load_plan(&store, "test", "impl-fix")
+                let body = rdm_core::io::load_plan(&store, "test", "impl-fix")
                     .unwrap()
                     .body;
                 assert_eq!(&body[range], "quoted span");
@@ -1532,7 +1533,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1568,7 +1569,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1585,7 +1586,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1599,7 +1600,7 @@ mod tests {
         store.commit().unwrap();
         let sha = store.head_sha().unwrap();
         store
-            .delete(&crate::paths::task_path("test", "fix"))
+            .delete(&rdm_core::paths::task_path("test", "fix"))
             .unwrap();
         store.commit().unwrap();
 
@@ -1611,9 +1612,9 @@ mod tests {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
                 let content = store
-                    .fetch_body_at(&crate::paths::task_path("test", "fix"), &sha)
+                    .fetch_body_at(&rdm_core::paths::task_path("test", "fix"), &sha)
                     .unwrap();
-                let (_, body) = crate::markdown::split_frontmatter(&content).unwrap();
+                let (_, body) = rdm_core::markdown::split_frontmatter(&content).unwrap();
                 assert_eq!(&body[range], "quoted span");
             }
             other => panic!("expected Original, got {other:?}"),
@@ -1706,9 +1707,10 @@ mod tests {
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
-                let body = crate::io::load_phase_at(&store, "test", "alpha", "phase-1-one", &sha)
-                    .unwrap()
-                    .body;
+                let body =
+                    rdm_core::io::load_phase_at(&store, "test", "alpha", "phase-1-one", &sha)
+                        .unwrap()
+                        .body;
                 assert_eq!(&body[range], "quoted span");
             }
             other => panic!("expected Original, got {other:?}"),
@@ -1725,7 +1727,7 @@ mod tests {
         let c = comment(Some(tq("résumé", "the ", " draft")), None);
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert!(cur.is_char_boundary(range.start));
                 assert!(cur.is_char_boundary(range.end));
                 assert_eq!(&cur[range], "résumé");
@@ -1747,7 +1749,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         let res = resolve_against_history(&store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: false, .. }));
-        let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+        let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
         assert_eq!(&cur[res.current_range().unwrap()], "quoted span");
     }
 
@@ -1768,7 +1770,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         let res = resolve_against_history(&store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: true, .. }));
-        let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+        let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
         assert_eq!(&cur[res.current_range().unwrap()], "reworded span");
     }
 
@@ -1779,7 +1781,7 @@ mod tests {
         store.commit().unwrap();
         let sha = store.head_sha().unwrap();
         store
-            .delete(&crate::paths::task_path("test", "fix"))
+            .delete(&rdm_core::paths::task_path("test", "fix"))
             .unwrap();
         store.commit().unwrap();
 
@@ -2129,7 +2131,10 @@ mod tests {
 
         let rev = review(task_target(), None);
         let err = body_for_comment(&store, "test", &rev, None).unwrap_err();
-        assert!(matches!(err, Error::TaskNotFound(_)), "got {err:?}");
+        assert!(
+            matches!(err, Error::Core(CoreError::TaskNotFound(_))),
+            "got {err:?}"
+        );
     }
 
     // -- resolve_comment --
@@ -2438,7 +2443,7 @@ mod tests {
         let c = comment(Some(line_anchor(2, 2, "beta")), None);
         match resolve_against_history(&store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = crate::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "beta");
             }
             other => panic!("expected Current, got {other:?}"),

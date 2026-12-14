@@ -450,7 +450,7 @@ fn open_run_span(range: &Range<usize>) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightSpan {
     /// Byte range into the markdown **source** (not the rendered HTML), as
-    /// produced by `rdm_core::anchor::resolve_comments` against the same
+    /// produced by `rdm_ext_reviews::anchor::resolve_comments` against the same
     /// body being rendered. Must lie on `char` boundaries; ranges that
     /// don't (or that fall outside the source) are silently dropped.
     pub range: Range<usize>,

@@ -41,11 +41,28 @@ pub struct FieldCommit {
 
 /// The code location a [`PartAnnotation`] lookup is asked about.
 ///
-/// Serialized externally tagged in snake case, the `query` of the
-/// `review.annotations` operation: `{"commit": {"rev": "<full sha>"}}` or
-/// `{"path": {"path": "<path>", "pinned": "<sha>"}}`.
+/// Serialized as the `query` of the `review.annotations` operation:
+/// `{"commit": "<full sha>"}`, or `{"path": "<path>"}` with an optional
+/// `"pinned": "<sha>"`.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::kind_links::AnnotationQuery;
+///
+/// let query: AnnotationQuery =
+///     serde_json::from_value(serde_json::json!({ "path": "src/lib.rs" })).unwrap();
+/// assert_eq!(
+///     query,
+///     AnnotationQuery::Path { path: "src/lib.rs".to_string(), pinned: None }
+/// );
+/// assert_eq!(
+///     serde_json::to_value(AnnotationQuery::Commit { rev: "a".repeat(40) }).unwrap(),
+///     serde_json::json!({ "commit": "a".repeat(40) })
+/// );
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(into = "AnnotationQueryWire", try_from = "AnnotationQueryWire")]
 pub enum AnnotationQuery {
     /// A commit, already resolved to its full SHA: the parts whose coarsest
     /// true target is that commit.
@@ -59,9 +76,60 @@ pub enum AnnotationQuery {
         /// The normalized source path.
         path: String,
         /// The resolved revision the query is pinned to, if any.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         pinned: Option<String>,
     },
+}
+
+/// [`AnnotationQuery`] as it crosses the extension wire.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnnotationQueryWire {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinned: Option<String>,
+}
+
+impl From<AnnotationQuery> for AnnotationQueryWire {
+    fn from(query: AnnotationQuery) -> Self {
+        match query {
+            AnnotationQuery::Commit { rev } => AnnotationQueryWire {
+                commit: Some(rev),
+                path: None,
+                pinned: None,
+            },
+            AnnotationQuery::Path { path, pinned } => AnnotationQueryWire {
+                commit: None,
+                path: Some(path),
+                pinned,
+            },
+        }
+    }
+}
+
+impl TryFrom<AnnotationQueryWire> for AnnotationQuery {
+    type Error = String;
+
+    fn try_from(wire: AnnotationQueryWire) -> std::result::Result<Self, String> {
+        match wire {
+            AnnotationQueryWire {
+                commit: Some(rev),
+                path: None,
+                pinned: None,
+            } => Ok(AnnotationQuery::Commit { rev }),
+            AnnotationQueryWire {
+                commit: None,
+                path: Some(path),
+                pinned,
+            } => Ok(AnnotationQuery::Path { path, pinned }),
+            _ => Err(
+                "an annotation query is either `commit`, or `path` with an optional `pinned`"
+                    .to_string(),
+            ),
+        }
+    }
 }
 
 /// The structural source-commit references of the document stored at a

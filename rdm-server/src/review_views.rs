@@ -2,7 +2,7 @@
 //!
 //! The roadmap, phase, and task detail handlers all render the same thing:
 //! every non-draft review of the page's document, each comment resolved via
-//! `rdm_core::anchor::resolve_comments`, plus the inline highlight spans to
+//! `rdm_ext_reviews::anchor::resolve_comments`, plus the inline highlight spans to
 //! thread through `render_markdown_with_highlights`. This module is the one
 //! implementation of that sequence; the handlers only differ in the
 //! [`PageDoc`](crate::review_views::PageDoc) they pass (which also drives the cross-document links between
@@ -14,12 +14,12 @@ use crate::templates::{
     ReviewView, comment_status_class, comment_status_label, relative_time, review_state_class,
     review_state_label, verdict_class, verdict_label,
 };
-use rdm_core::anchor::Resolution;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     Anchor, CommentDoc, CommentDocKind, Phase, Review, ReviewComment, ReviewState, ReviewTarget,
 };
+use rdm_ext_reviews::anchor::Resolution;
 
 /// Detail-page path for a review target (the page its reviews render on).
 ///
@@ -174,7 +174,7 @@ pub fn page_reviews(
     for (id, doc) in &selected {
         let review = &doc.frontmatter;
         // The same one per-review read the JSON endpoints use
-        // (`rdm_core::ops::reviews::resolve_review`): a change review's
+        // (`rdm_ext_reviews::ops::resolve_review`): a change review's
         // anchors resolve against the source repository, and each comment's
         // coarsest true target — the degradation reason an anchorless comment
         // shows — is core's, never re-derived here.
@@ -259,7 +259,7 @@ pub fn page_reviews(
                 line_label: comment
                     .anchor
                     .as_ref()
-                    .and_then(rdm_core::display::anchor_line_label),
+                    .and_then(rdm_ext_reviews::display::anchor_line_label),
                 quote_highlightable,
                 outdated,
             });
@@ -355,9 +355,9 @@ pub fn draft_panel(
         None => None,
         Some(author) => {
             let all = rdm_core::io::list_reviews(store, project)?;
-            let matches = rdm_core::ops::reviews::filter_reviews(
+            let matches = rdm_ext_reviews::ops::filter_reviews(
                 all,
-                &rdm_core::ops::reviews::ReviewFilter {
+                &rdm_ext_reviews::ops::ReviewFilter {
                     target: Some(target.clone()),
                     state: Some(ReviewState::Draft),
                     verdict: None,

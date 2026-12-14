@@ -52,7 +52,7 @@ impl BodyUpdate {
     /// Returns [`Error::BodyClobberRefused`] when [`Set`](BodyUpdate::Set) would
     /// replace a non-empty body with an empty string (use
     /// [`Clear`](BodyUpdate::Clear) to confirm that).
-    pub(crate) fn apply(self, body: &mut String) -> Result<()> {
+    pub fn apply(self, body: &mut String) -> Result<()> {
         match self {
             BodyUpdate::Keep => {}
             BodyUpdate::Clear => body.clear(),

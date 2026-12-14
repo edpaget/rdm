@@ -1,6 +1,6 @@
 use rdm_core::display::RoadmapWithPhases;
 use rdm_core::document::Document;
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::Run;
@@ -156,7 +156,7 @@ pub fn format_run_table(runs: &[(String, Document<Run>)]) -> String {
     )
 }
 
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 pub fn format_review_table(reviews: &[(String, Document<Review>)]) -> String {
     if reviews.is_empty() {
         return "No reviews found.\n".to_string();

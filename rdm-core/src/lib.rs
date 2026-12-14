@@ -1,21 +1,11 @@
 #![warn(missing_docs)]
 //! rdm-core: data model, parsing, file I/O, and index generation for rdm.
 
-/// Anchor resolution: locating a review comment's span in a body,
-/// including after the body has been edited.
-pub mod anchor;
 /// Internal Markdown AST types for structured document generation.
 pub mod ast;
 /// The kinds rdm stores — roadmap, phase, task, plan, review and run —
 /// registered on the kind registry.
 pub mod builtin_kinds;
-/// Cross-repository change review: hunk-restricted anchoring of a review
-/// comment to a quoted span of a source-repository file, and resolving it
-/// again against a later tip.
-pub mod change;
-/// A review comment's coarsest true target: the range, file, commit, or
-/// plan item it can honestly link to.
-pub mod comment_target;
 /// Plan repo configuration (`rdm.toml`).
 pub mod config;
 /// Conflict classification for merge conflict paths.

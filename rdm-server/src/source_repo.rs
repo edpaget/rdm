@@ -22,7 +22,7 @@
 //! *without* the `git` feature still returns a note rather than nothing.
 
 use rdm_core::model::Review;
-use rdm_core::ops::reviews::ReviewResolution;
+use rdm_ext_reviews::ops::ReviewResolution;
 
 /// The note a surface reports when this server cannot resolve change-review
 /// anchors at all.
@@ -33,7 +33,7 @@ const NO_RESOLUTION_NOTE: &str = "this server does not resolve change-review anc
 
 /// The whole per-review read for `review` — resolutions, per-comment notes,
 /// the source note, and every comment's target — from
-/// [`rdm_core::ops::reviews::resolve_review`], against the project's
+/// [`rdm_ext_reviews::ops::resolve_review`], against the project's
 /// configured local source repository, or degraded with a note saying why
 /// there is none.
 ///
@@ -51,8 +51,8 @@ pub fn resolve_review_for_project(
     project: &str,
     review: &Review,
 ) -> ReviewResolution {
-    use rdm_core::ops::reviews::resolve_review;
     use rdm_core::source::MemorySourceRepo;
+    use rdm_ext_reviews::ops::resolve_review;
 
     // `MemorySourceRepo` only names the type of `None`; it is never built.
     let no_source = None::<&MemorySourceRepo>;
@@ -94,7 +94,7 @@ pub enum AnnotationsOutcome {
 }
 
 /// Lists what annotates `target` (a commit or a source path) through
-/// [`rdm_core::ops::links::code_annotations`], reading the project's
+/// [`rdm_ext_reviews::code_annotations`], reading the project's
 /// configured local source repository — the only place this server obtains
 /// a source for it.
 ///
@@ -113,7 +113,7 @@ pub fn code_annotations_for_project(
     store: &impl rdm_core::store::VersionedStore,
     project: &str,
     target: &rdm_core::ops::links::BacklinkTarget,
-) -> rdm_core::error::Result<AnnotationsOutcome> {
+) -> rdm_ext_reviews::Result<AnnotationsOutcome> {
     // Only an EXISTING project with no readable source fails open: an unknown
     // project, or one whose project.md does not parse, is that error — never
     // misreported as "configures no local source repo".
@@ -123,7 +123,7 @@ pub fn code_annotations_for_project(
     // source repository is available — never masked as "could not look". The
     // empty repository handed over here is therefore never consulted.
     if matches!(target, rdm_core::ops::links::BacklinkTarget::Item(_)) {
-        return rdm_core::ops::reviews::code_annotations(
+        return rdm_ext_reviews::ops::code_annotations(
             rdm_core::builtin_kinds::builtin(),
             store,
             &rdm_core::source::MemorySourceRepo::new(),
@@ -135,7 +135,7 @@ pub fn code_annotations_for_project(
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => rdm_core::ops::reviews::code_annotations(
+            Ok(source) => rdm_ext_reviews::ops::code_annotations(
                 rdm_core::builtin_kinds::builtin(),
                 store,
                 &source,
@@ -223,7 +223,7 @@ fn describe(cause: &rdm_core::source_select::SourceUnavailable) -> &'static str 
 
 /// Resolves and validates an `applied_commit` value for `PATCH
 /// /projects/:project/reviews/:review_id/comments/:comment_id`, before it is
-/// threaded into [`rdm_core::ops::reviews::UpdateComment`].
+/// threaded into [`rdm_ext_reviews::ops::UpdateComment`].
 ///
 /// Mirrors `rdm-cli`'s `resolve_applied_commit`
 /// (`rdm-cli/src/commands/mod.rs`): `sha` may be an abbreviated SHA, `HEAD`,

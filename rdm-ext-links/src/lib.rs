@@ -7,7 +7,9 @@
 //! same `rdm_core` functions the commands call, and returns what each
 //! prints with `--format json`. Documents are read and written through a
 //! [`HostStore`]; a source-repository backlinks target reads the source the
-//! caller attached through a [`HostChangeSource`].
+//! caller attached through a [`HostChangeSource`], and asks the host's
+//! `review.annotations` operation for the review comments anchored on it
+//! (none when no extension offers it).
 //!
 //! `link.check` returns its report whatever it finds; the command's nonzero
 //! exit on a broken link is the adapter's. Its code-link verification reads
@@ -143,6 +145,58 @@ struct BacklinksInput {
 struct MigrateInput {
     #[serde(default)]
     dry_run: bool,
+}
+
+/// The operation that answers which document parts (review comments) are
+/// anchored on a code location.
+const ANNOTATIONS: &str = "review.annotations";
+
+/// The parts anchored on the code location `query` names, as the
+/// [`ANNOTATIONS`] operation reports them through the host. With no such
+/// operation registered — a build without reviews — there are none. Any
+/// other failure of the call passes on unchanged.
+///
+/// Each part's `document` label is read back with the host's kinds, so this
+/// crate never names the kind that owns the parts.
+fn part_annotations(
+    kinds: &rdm_core::kind::KindRegistry,
+    store: &mut HostStore<'_>,
+    project: &str,
+    query: &rdm_core::kind_links::AnnotationQuery,
+) -> Result<Vec<rdm_core::kind_links::PartAnnotation>, ExtensionError> {
+    let output = match store
+        .host()
+        .call(ANNOTATIONS, json!({ "project": project, "query": query }))
+    {
+        Ok(output) => output,
+        Err(rdm_host::Error::UnknownOperation { .. }) => return Ok(Vec::new()),
+        Err(err) => return Err(ExtensionError::from(err)),
+    };
+    let malformed = || KIT.internal("annotations", format!("{ANNOTATIONS} returned {output}"));
+    let Some(parts) = output["parts"].as_array() else {
+        return Err(malformed());
+    };
+    parts
+        .iter()
+        .map(|part| {
+            let document = part["document"].as_str().ok_or_else(malformed)?;
+            let Ok(rdm_core::link::Link::Doc(document)) =
+                rdm_core::link::parse_in(kinds, &format!("rdm:{document}"))
+            else {
+                return Err(malformed());
+            };
+            let number = part["part"]
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(malformed)?;
+            let target = serde_json::from_value(part["target"].clone()).map_err(|_| malformed())?;
+            Ok(rdm_core::kind_links::PartAnnotation {
+                document,
+                part: number,
+                target,
+            })
+        })
+        .collect()
 }
 
 impl Extension for LinksExtension {
@@ -290,9 +344,15 @@ impl Extension for LinksExtension {
                             .collect::<Vec<_>>(),
                     );
                 }
+                let query = rdm_core::ops::links::annotation_query(
+                    &HostChangeSource::new(store.host_ref(), RepoRole::Source),
+                    &target,
+                )
+                .map_err(core)?;
+                let parts = part_annotations(kinds, &mut store, &project, &query)?;
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations = rdm_core::ops::reviews::code_annotations(
-                    kinds, &store, &source, &project, &target,
+                let annotations = rdm_core::ops::links::code_annotations(
+                    kinds, &store, &source, &project, &target, parts,
                 )
                 .map_err(core)?;
                 KIT.output(

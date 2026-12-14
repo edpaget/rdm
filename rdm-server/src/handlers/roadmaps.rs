@@ -230,8 +230,8 @@ pub async fn list_roadmaps(
         ResponseFormat::Html => {
             // Phase-targeted reviews roll up into their parent roadmap so
             // the roadmap row reports a single combined count.
-            let review_counts = rdm_core::ops::reviews::count_open_reviews(&store, &project)
-                .map_err(|e| error_response(e, format))?;
+            let review_counts = rdm_ext_reviews::ops::count_open_reviews(&store, &project)
+                .map_err(|e| crate::error::review_error_response(e, format))?;
             let views: Vec<RoadmapSummaryView> = summaries
                 .into_iter()
                 .map(|s| {
@@ -1812,9 +1812,9 @@ mod tests {
         comments: &[(Option<Anchor>, Option<CommentDoc>, &str)],
     ) -> String {
         let mut store = state.store();
-        let doc = rdm_core::ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
                 target,
@@ -1827,9 +1827,9 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         for (anchor, doc_scope, body) in comments {
-            rdm_core::ops::reviews::add_comment(
+            rdm_ext_reviews::ops::add_comment(
                 &mut store,
-                rdm_core::ops::reviews::AddComment {
+                rdm_ext_reviews::ops::AddComment {
                     project: "demo",
                     review_id: &id,
                     body,
@@ -1840,7 +1840,7 @@ mod tests {
             )
             .unwrap();
         }
-        rdm_core::ops::reviews::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
+        rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
             .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
         id
@@ -1982,9 +1982,9 @@ mod tests {
     async fn get_roadmap_html_draft_panel_doc_dropdown_lists_all_phases() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::reviews::create_review(
+        rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
                 target: rdm_core::model::ReviewTarget::Item(ItemRef::Roadmap {
@@ -2067,9 +2067,9 @@ mod tests {
     /// annotation tests browse with).
     fn start_roadmap_draft(state: &AppState) {
         let mut store = state.store();
-        rdm_core::ops::reviews::create_review(
+        rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
                 target: ReviewTarget::Item(ItemRef::Roadmap {

@@ -1,5 +1,3 @@
-use crate::model::ReviewState;
-
 pub use rdm_kernel::error::FrontmatterError;
 
 /// Errors that can occur in rdm-core operations.
@@ -60,8 +58,6 @@ pub enum Error {
     /// A plan's `implements` named a reference kind that cannot be
     /// implemented (only a phase or a task can be).
     PlanImplementsInvalidKind(String),
-    /// A review's `--implements` named a plan that does not exist.
-    ReviewImplementsMissing(String),
     /// A review's `--implements` named a reference kind other than
     /// `plan/<slug>`.
     ReviewImplementsInvalidKind(String),
@@ -78,60 +74,6 @@ pub enum Error {
         item: String,
         /// Every approved plan, as a `rdm:plan/<slug>` reference.
         candidates: Vec<String>,
-    },
-    /// A review's `--implements` was left to inference, but the invoking
-    /// checkout is not a worktree for a phase or task.
-    ReviewImplementsNoWorktree,
-    /// A review's `--implements` was left to inference, but the invoking
-    /// checkout's plan item could not be read; the payload says why.
-    ReviewImplementsUnreadableWorktree(String),
-    /// A review's `--implements` was left to inference, but the invoking
-    /// checkout is the worktree of a whole roadmap (its slug), which has no
-    /// single plan.
-    ReviewImplementsWholeRoadmap(String),
-    /// `--base` was given on a review whose target is not a
-    /// `change/<sha>`.
-    ReviewBaseNotApplicable,
-    /// `--follows` was given on a review whose target is not a
-    /// `change/<sha>`; the payload is the target's label.
-    ReviewFollowsNotApplicable(String),
-    /// `--follows` named a review that does not review a change, so there is
-    /// no head for a follow-up to start from.
-    ReviewFollowsNotAChange {
-        /// Id of the review that was to be followed.
-        followed: String,
-        /// Label of what that review targets.
-        target: String,
-    },
-    /// A follow-up review was given an `--implements` that differs from the
-    /// plan the followed review implements. A follow-up inherits that plan.
-    ReviewFollowsImplementsMismatch {
-        /// Id of the review that was to be followed.
-        followed: String,
-        /// The plan the caller passed, as a `plan/<slug>` label.
-        given: String,
-        /// The plan the followed review implements, as a `plan/<slug>`
-        /// label, or `None` when it implements none.
-        recorded: Option<String>,
-    },
-    /// A follow-up review's head does not descend from the head of the
-    /// review it would follow, so "the commits since that review" is not a
-    /// range of this change.
-    ChangeFollowUpNotAncestor {
-        /// Id of the review that was to be followed.
-        followed: String,
-        /// The head that review was recorded at, as a full SHA.
-        followed_head: String,
-        /// The head the follow-up would review, as a full SHA.
-        head: String,
-    },
-    /// A follow-up review's head is the head of the review it would follow,
-    /// so the follow-up range holds no commits.
-    ChangeFollowUpEmptyRange {
-        /// Id of the review that was to be followed.
-        followed: String,
-        /// The shared head, as a full SHA.
-        head: String,
     },
     /// A [`crate::worktree::WorktreeProbe`] bound to one item (via a review
     /// source selection) was asked about a different item. A caller bug, not
@@ -174,65 +116,6 @@ pub enum Error {
     PlanSupersedesSelf(String),
     /// The specified review was not found.
     ReviewNotFound(String),
-    /// The plan item a review would target does not exist.
-    ReviewTargetMissing(String),
-    /// Repeated review-id generation attempts all collided with existing
-    /// review files.
-    ReviewIdExhausted,
-    /// The operation requires the review to be a draft (comment structure
-    /// changes, submission, and un-forced deletion are draft-only).
-    ReviewNotDraft(String),
-    /// The operation requires the review to have been submitted at least
-    /// once — a comment's `status`, `applied_commit`, or `reply` cannot
-    /// change on a review still in `draft`. Once submitted, `applied_commit`
-    /// and `reply` remain correctable through `addressed`/`dismissed`; only
-    /// `status` freezes at that point (see [`Error::ReviewClosed`]).
-    ReviewNotSubmitted(String),
-    /// A comment's resolution `status` was changed on a review that has
-    /// already closed (`addressed` or `dismissed`). `status` is fixed once
-    /// a review closes; `applied_commit` and `reply` remain correctable.
-    ReviewClosed {
-        /// The review that is closed.
-        review_id: String,
-        /// The review's current (closed) state.
-        state: ReviewState,
-    },
-    /// An `applied_commit` value is not exactly 40 lowercase ASCII
-    /// hexadecimal characters.
-    InvalidAppliedCommit(String),
-    /// A comment's `doc` names a document outside the review's scope.
-    CommentDocOutOfScope(String),
-    /// A comment's `doc` was set on a review whose target kind does not
-    /// support document scoping (only roadmap reviews do).
-    CommentDocNotApplicable,
-    /// The referenced comment does not exist within the review.
-    CommentNotFound {
-        /// The review the comment was looked up in.
-        review_id: String,
-        /// The comment id that was not found.
-        comment_id: u32,
-    },
-    /// A review was submitted without a verdict.
-    ReviewMissingVerdict(String),
-    /// A review was submitted with no comments and no summary.
-    ReviewEmpty(String),
-    /// The requested review state transition is not allowed by the review
-    /// lifecycle state machine.
-    ReviewInvalidTransition {
-        /// The review whose transition was rejected.
-        review_id: String,
-        /// The review's current state.
-        from: ReviewState,
-        /// The state the transition attempted to reach.
-        to: ReviewState,
-    },
-    /// A review cannot be marked addressed while comments remain open.
-    ReviewOpenComments {
-        /// The review whose transition was rejected.
-        review_id: String,
-        /// How many comments are still open.
-        open_count: usize,
-    },
     /// A review target reference did not match `roadmap/<slug>`,
     /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`,
     /// `plan/<slug>`, or `change/<head-sha>`.
@@ -245,81 +128,6 @@ pub enum Error {
         reference: String,
         /// Why it is not a backlinks target, and what to write instead.
         reason: String,
-    },
-    /// A comment document reference did not match `phase/<stem-or-number>`.
-    InvalidCommentDocRef(String),
-    /// The quoted text for a new comment anchor was not found in the
-    /// document body it was searched against.
-    QuoteNotFound {
-        /// The quote that was searched for.
-        quote: String,
-        /// The commit the searched body was read at (`None` when the
-        /// current body was used).
-        commit: Option<String>,
-    },
-    /// The quoted text for a new comment anchor occurred more than once and
-    /// no occurrence selector was given.
-    QuoteAmbiguous {
-        /// The quote that was searched for.
-        quote: String,
-        /// The commit the searched body was read at (`None` when the
-        /// current body was used).
-        commit: Option<String>,
-        /// Every occurrence of the quote, with surrounding context, so the
-        /// caller can pick one by its 1-based position.
-        occurrences: Vec<crate::anchor::QuoteOccurrence>,
-    },
-    /// The requested quote occurrence is outside the range of matches found.
-    QuoteOccurrenceOutOfRange {
-        /// The quote that was searched for.
-        quote: String,
-        /// The 1-based occurrence that was requested.
-        occurrence: usize,
-        /// How many occurrences actually exist.
-        available: usize,
-    },
-    /// A `--line` range for a new line-range anchor runs past the last line
-    /// of the document body it was checked against.
-    LineRangeOutOfRange {
-        /// 1-based first line requested.
-        start: u32,
-        /// 1-based last line requested (inclusive).
-        end: u32,
-        /// How many lines the checked body actually has.
-        line_count: usize,
-        /// The commit the checked body was read at (`None` when the current
-        /// body was used).
-        commit: Option<String>,
-    },
-    /// A line-range anchor was requested on a review whose target has no
-    /// plan-repo document body (a `change/` review); the payload is the
-    /// target's label.
-    LineAnchorNotApplicable(String),
-    /// A comment asked for both a line-range anchor and a text-quote
-    /// anchor; a comment carries at most one anchor.
-    LineAnchorWithQuote,
-    /// A caller handed a ready-made [`Anchor::LineRange`] to a comment
-    /// write. Its snippet is only trustworthy when rdm captures it, so line
-    /// anchors are accepted only as a line range to derive from.
-    ///
-    /// [`Anchor::LineRange`]: crate::model::Anchor::LineRange
-    LineAnchorMustBeDerived,
-    /// A `--path --quote` comment on a `change/<sha>` review quoted text
-    /// that lies outside every hunk the reviewed change touches in that
-    /// file.
-    QuoteOutsideChangedHunks {
-        /// Repo-relative path the quote was located in.
-        path: String,
-        /// 1-based first line the quote spans.
-        start_line: u32,
-        /// 1-based last line the quote spans (inclusive).
-        end_line: u32,
-        /// The nearest touched hunk's 1-based inclusive line range, or
-        /// `None` when the change touches no hunk in this file at all.
-        nearest: Option<(u32, u32)>,
-        /// The base..head range the hunks were computed from, for the
-        /// message.
-        range: String,
     },
     /// An operation that needs a plan-repo document was handed a
     /// `change/<sha>` target, which names commits in the project's source
@@ -346,101 +154,10 @@ pub enum Error {
         /// The first reserved character found in it.
         delimiter: char,
     },
-    /// A `--path` named a directory or a submodule rather than a regular
-    /// file — a comment can only anchor to a blob.
-    ChangePathNotAFile {
-        /// Repo-relative path that was looked up.
-        path: String,
-        /// The revision it was looked up at.
-        rev: String,
-        /// The object kind it actually named.
-        found: crate::source::SourceObjectKind,
-    },
-    /// The revision a `change/<rev>` review names does not resolve in the
-    /// project's source repository.
-    ChangeRevisionNotFound(String),
-    /// The revision `--base` names does not resolve in the project's source
-    /// repository.
-    ChangeBaseNotFound(String),
-    /// The source repository being read does not contain the commit a
-    /// `change/<sha>` review names as its head, so nothing about the reviewed
-    /// content can be verified there.
-    ///
-    /// Distinct from [`Self::ChangePathNotInRevision`] on purpose: the remedy
-    /// is environmental (fetch the branch, or point `source.repo` at the right
-    /// checkout), and reporting it as a missing *path* was a confidently false
-    /// statement about a file the commit does contain.
-    ChangeHeadNotInSource {
-        /// The reviewed head, as a full SHA.
-        head: String,
-        /// Where the repository was read from, when the implementation can
-        /// name it (see [`crate::source::SourceRepo::location`]).
-        location: Option<String>,
-    },
-    /// A `change/` review's derived reviewed range is empty: the merge base of
-    /// its head and the project's default branch IS that head, so the range
-    /// contains no commits and there is nothing to review.
-    ///
-    /// Raised only for a *derived* base. An explicit `--base` equal to the
-    /// head is a supported shape (a deliberately code-free review), so the
-    /// guard never fires on one.
-    ChangeEmptyReviewedRange {
-        /// The reviewed head, as a full SHA.
-        head: String,
-        /// The branch the merge base was derived against.
-        branch: String,
-    },
-    /// A `change/` review's head and the project's default branch share no
-    /// common ancestor, so the reviewed range cannot be derived.
-    ChangeNoMergeBase {
-        /// The reviewed head, as a full SHA.
-        head: String,
-        /// The branch the merge base was looked for against.
-        branch: String,
-    },
-    /// The revision a change review's drift is measured against cannot be
-    /// determined at all: the review's stamped branch (if any) no longer
-    /// resolves and the source repository has no HEAD to fall back to — an
-    /// unborn HEAD, or a directory that is not a usable repository.
-    ///
-    /// Produced by [`crate::change::resolve_drift_tip`].
-    ChangeTipUnresolvable {
-        /// The branch the review stamped at start time, when it stamped one.
-        branch: Option<String>,
-    },
-    /// A `--quote` was given on a `change/` review without the `--path`
-    /// that says which file to locate it in.
-    ChangeQuoteNeedsPath,
-    /// A `--path` was given on a `change/` review with no `--quote` to
-    /// locate in it.
-    ChangePathNeedsQuote,
-    /// A comment was given an anchor together with an anchor state or an
-    /// intended path. An anchored comment's anchor is authoritative, so
-    /// neither field may accompany it.
-    CommentAnchorStateWithAnchor,
-    /// A source path (`--path` or an intended path) was given on a review
-    /// whose target is not a `change/` review; the payload is the target's
-    /// label (e.g. `task/fix-login`).
-    CommentPathNotApplicable(String),
-    /// A comment named the plan-repo document it is about (`--document`) on
-    /// a review whose target is not a `change/` review; the payload is the
-    /// target's label (e.g. `task/fix-login`).
-    CommentDocumentNotApplicable(String),
-    /// A comment named the plan-repo document it is about together with an
-    /// anchor, an intended path, or a lost-anchor state. A document comment
-    /// is a deliberate whole-document comment on that document, so none of
-    /// them may accompany it.
-    CommentDocumentWithAnchor,
-    /// A comment's document named a `change/` reference; the payload is that
-    /// reference's label. A document is a roadmap, phase, task or plan.
-    CommentDocumentIsChange(String),
-    /// A `--path`/`--quote` anchor was requested on a `change/` review, but
-    /// no source repository was supplied to derive it against.
-    ChangeAnchorNeedsSource,
     /// A source-side lookup (a reverse lookup from a code location) named a
     /// revision that does not resolve to a commit in the source repository.
     ///
-    /// Distinct from [`Self::ChangeRevisionNotFound`], whose message
+    /// Distinct from `rdm_ext_reviews::Error::ChangeRevisionNotFound`, whose message
     /// prescribes a `--on change/…` remedy.
     SourceRevisionNotFound {
         /// The revision as given (or `HEAD`, for an unborn one).
@@ -705,16 +422,6 @@ pub enum Error {
     },
 }
 
-/// The first 12 characters of `rev`, the abbreviation every operator-facing
-/// message uses for a commit SHA.
-fn short_rev(rev: &str) -> String {
-    let mut at = rev.len().min(12);
-    while at > 0 && !rev.is_char_boundary(at) {
-        at -= 1;
-    }
-    rev[..at].to_string()
-}
-
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -803,12 +510,6 @@ impl std::fmt::Display for Error {
                     "'{label}' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>"
                 )
             }
-            Error::ReviewImplementsMissing(slug) => {
-                write!(
-                    f,
-                    "plan '{slug}' not found — pass --implements rdm:plan/<slug> naming an existing plan (see `rdm plan list`)"
-                )
-            }
             Error::ReviewImplementsInvalidKind(label) => {
                 write!(
                     f,
@@ -833,64 +534,6 @@ impl std::fmt::Display for Error {
                     "{item} has {} approved plans, so the implemented plan is ambiguous — pass --implements with one of: {}",
                     candidates.len(),
                     candidates.join(", ")
-                )
-            }
-            Error::ReviewImplementsNoWorktree => write!(
-                f,
-                "not inside a recognized phase or task worktree, so the implemented plan cannot be inferred — pass --implements rdm:plan/<slug>"
-            ),
-            Error::ReviewImplementsUnreadableWorktree(why) => write!(
-                f,
-                "could not read this worktree's plan item ({why}) — pass --implements rdm:plan/<slug>"
-            ),
-            Error::ReviewImplementsWholeRoadmap(roadmap) => write!(
-                f,
-                "this worktree covers the whole roadmap '{roadmap}', which has no single plan to infer — pass --implements rdm:plan/<slug>"
-            ),
-            Error::ReviewBaseNotApplicable => write!(
-                f,
-                "--base only applies to a change review — pass --on change/<sha> to use it"
-            ),
-            Error::ReviewFollowsNotApplicable(label) => {
-                write!(
-                    f,
-                    "--follows records which earlier *change* review a change review follows, so it does not apply to a review of '{label}' — start the review with --on change/<sha> to use it"
-                )
-            }
-            Error::ReviewFollowsNotAChange { followed, target } => {
-                write!(
-                    f,
-                    "review {followed} reviews '{target}', not a change, so it cannot be followed — pass --follows the id of a `change/` review, or start a full review without --follows"
-                )
-            }
-            Error::ReviewFollowsImplementsMismatch {
-                followed,
-                given,
-                recorded,
-            } => {
-                write!(
-                    f,
-                    "--implements {given} differs from what review {followed} implements ({}) — a follow-up inherits the followed review's plan, so drop --implements, or start a full review without --follows",
-                    recorded.as_deref().unwrap_or("no plan"),
-                )
-            }
-            Error::ChangeFollowUpNotAncestor {
-                followed,
-                followed_head,
-                head,
-            } => {
-                write!(
-                    f,
-                    "review {followed} was recorded at HEAD {}, which is not an ancestor of {} — a follow-up covers only the commits after the review it follows, so start a full review without --follows",
-                    short_rev(followed_head),
-                    short_rev(head),
-                )
-            }
-            Error::ChangeFollowUpEmptyRange { followed, head } => {
-                write!(
-                    f,
-                    "a follow-up of review {followed} at {} would cover no commits — that review was recorded at this same HEAD, so its verdict already stands there; commit the follow-up changes first, or drop --follows",
-                    short_rev(head),
                 )
             }
             Error::ReviewSourceItemMismatch { expected, found } => {
@@ -942,82 +585,6 @@ impl std::fmt::Display for Error {
             Error::ReviewNotFound(id) => {
                 write!(f, "review not found: {id}")
             }
-            Error::ReviewTargetMissing(msg) => {
-                write!(f, "review target not found: {msg}")
-            }
-            Error::ReviewIdExhausted => {
-                write!(
-                    f,
-                    "failed to generate a unique review id after repeated attempts — try again"
-                )
-            }
-            Error::ReviewNotDraft(id) => {
-                write!(
-                    f,
-                    "review '{id}' is not a draft — comment structure, submission, and un-forced deletion all require the draft state"
-                )
-            }
-            Error::ReviewNotSubmitted(id) => {
-                write!(
-                    f,
-                    "review '{id}' has not been submitted — a comment's status, applied_commit, and reply can only change after submission"
-                )
-            }
-            Error::ReviewClosed { review_id, state } => {
-                write!(
-                    f,
-                    "review '{review_id}' is {state} — a comment's resolution status is fixed once a review closes; correct applied_commit or reply directly if the record itself was wrong"
-                )
-            }
-            Error::InvalidAppliedCommit(sha) => {
-                write!(
-                    f,
-                    "applied commit '{sha}' is not a 40-character lowercase hex commit SHA"
-                )
-            }
-            Error::CommentDocOutOfScope(msg) => {
-                write!(f, "comment doc out of scope: {msg}")
-            }
-            Error::CommentDocNotApplicable => {
-                write!(
-                    f,
-                    "'doc' can only be set on a roadmap review, to scope a comment to one of the roadmap's phases"
-                )
-            }
-            Error::CommentNotFound {
-                review_id,
-                comment_id,
-            } => {
-                write!(f, "comment {comment_id} not found in review '{review_id}'")
-            }
-            Error::ReviewMissingVerdict(id) => {
-                write!(
-                    f,
-                    "review '{id}' cannot be submitted without a verdict — provide approve, request-changes, or comment"
-                )
-            }
-            Error::ReviewEmpty(id) => {
-                write!(
-                    f,
-                    "review '{id}' has no comments and no summary — add at least one before submitting"
-                )
-            }
-            Error::ReviewInvalidTransition {
-                review_id,
-                from,
-                to,
-            } => {
-                write!(f, "review '{review_id}' cannot move from {from} to {to}")
-            }
-            Error::ReviewOpenComments {
-                review_id,
-                open_count,
-            } => {
-                write!(
-                    f,
-                    "review '{review_id}' has {open_count} open comment(s) — resolve them (addressed or wont-fix) before marking the review addressed"
-                )
-            }
             Error::InvalidReviewTargetRef(reference) => {
                 write!(
                     f,
@@ -1027,109 +594,6 @@ impl std::fmt::Display for Error {
             Error::InvalidBacklinkTarget { reference, reason } => {
                 write!(f, "invalid backlinks target '{reference}': {reason}")
             }
-            Error::InvalidCommentDocRef(reference) => {
-                write!(
-                    f,
-                    "invalid comment doc '{reference}' — expected phase/<stem-or-number>"
-                )
-            }
-            Error::QuoteNotFound { quote, commit } => match commit {
-                Some(sha) => write!(
-                    f,
-                    "quote {quote:?} not found in the document as of the review's created commit ({sha}) — the document may have changed since the review started; view that version with `--at {sha}`, or start a fresh review to comment on the current text"
-                ),
-                None => write!(
-                    f,
-                    "quote {quote:?} not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment"
-                ),
-            },
-            Error::QuoteAmbiguous {
-                quote,
-                commit,
-                occurrences,
-            } => {
-                let where_ = match commit {
-                    Some(sha) => {
-                        format!("the document as of the review's created commit ({sha})")
-                    }
-                    None => "the current document".to_string(),
-                };
-                writeln!(
-                    f,
-                    "quote {quote:?} occurs {} times in {where_} — pass --occurrence <n> (1-based) or --near-line <line> to pick one:",
-                    occurrences.len()
-                )?;
-                for occ in occurrences {
-                    writeln!(f, "  {}: {}", occ.occurrence, occ.context)?;
-                }
-                Ok(())
-            }
-            Error::QuoteOccurrenceOutOfRange {
-                quote,
-                occurrence,
-                available,
-            } => {
-                write!(
-                    f,
-                    "--occurrence {occurrence} is out of range for quote {quote:?} — only {available} occurrence(s) found (valid: 1..={available})"
-                )
-            }
-            Error::LineRangeOutOfRange {
-                start,
-                end,
-                line_count,
-                commit,
-            } => {
-                let lines = if start == end {
-                    format!("line {start}")
-                } else {
-                    format!("lines {start}-{end}")
-                };
-                match commit {
-                    Some(sha) => write!(
-                        f,
-                        "{lines} out of range — the document has {line_count} line(s) as of the review's created commit ({sha}); number its lines with `show --numbered --at {sha}`, or omit --line for a whole-document comment"
-                    ),
-                    None => write!(
-                        f,
-                        "{lines} out of range — the current document has {line_count} line(s); number its lines with `show --numbered`, or omit --line for a whole-document comment"
-                    ),
-                }
-            }
-            Error::LineAnchorNotApplicable(label) => {
-                write!(
-                    f,
-                    "--line only applies to a review of a plan-repo document — {label} is a change review, whose comments anchor with --path/--quote"
-                )
-            }
-            Error::LineAnchorWithQuote => {
-                write!(
-                    f,
-                    "--line and --quote are mutually exclusive — anchor a comment by line range or by quote, not both"
-                )
-            }
-            Error::LineAnchorMustBeDerived => {
-                write!(
-                    f,
-                    "a line-range anchor is captured by rdm, never supplied — pass the line range (`--line <start>[-<end>]`, or the REST `line` field) and rdm derives its snippet from the document at the review's created commit"
-                )
-            }
-            Error::QuoteOutsideChangedHunks {
-                path,
-                start_line,
-                end_line,
-                nearest,
-                range,
-            } => match nearest {
-                Some((hs, he)) => write!(
-                    f,
-                    "the quote lands on {path} lines {start_line}-{end_line}, which {range} does not touch — quote text inside a changed hunk (nearest: lines {hs}-{he}), or omit --path/--quote for a whole-change comment"
-                ),
-                None => write!(
-                    f,
-                    "'{path}' is not touched by {range} — comment on a file the change modifies, or omit --path/--quote for a whole-change comment"
-                ),
-            },
             Error::ChangeTargetHasNoDocument(label) => {
                 write!(
                     f,
@@ -1149,109 +613,6 @@ impl std::fmt::Display for Error {
                 write!(
                     f,
                     "source path '{path}' contains '{delimiter}', which the rdm:src/<path>@<rev>#L<n> permalink grammar reserves — the anchor could not be linked back to the file; rename the file, or omit --path/--quote for a whole-change comment"
-                )
-            }
-            Error::ChangePathNotAFile { path, rev, found } => {
-                let noun = match found {
-                    crate::source::SourceObjectKind::Tree => "a directory",
-                    crate::source::SourceObjectKind::Gitlink => "a submodule",
-                    crate::source::SourceObjectKind::Blob => "not a file",
-                };
-                write!(
-                    f,
-                    "'{path}' is {noun} at {rev} — anchor a comment to a file, or omit --path/--quote for a whole-change comment"
-                )
-            }
-            Error::ChangeRevisionNotFound(rev) => {
-                write!(
-                    f,
-                    "'{rev}' does not name a commit in the source repository — pass --on change/<sha>, a branch name, or change/HEAD from inside the checkout"
-                )
-            }
-            Error::ChangeBaseNotFound(rev) => {
-                write!(
-                    f,
-                    "--base '{rev}' does not name a commit in the source repository"
-                )
-            }
-            Error::ChangeHeadNotInSource { head, location } => match location {
-                Some(location) => write!(
-                    f,
-                    "the source repository at {location} does not contain the reviewed commit {head} — anchor resolution skipped (fetch the branch, or point the project's `source.repo` at the right checkout)"
-                ),
-                None => write!(
-                    f,
-                    "the source repository does not contain the reviewed commit {head} — anchor resolution skipped (fetch the branch, or point the project's `source.repo` at the right checkout)"
-                ),
-            },
-            Error::ChangeEmptyReviewedRange { head, branch } => {
-                write!(
-                    f,
-                    "an empty reviewed range is never a reviewable change — the merge base of {head} and '{branch}' IS {head}, so nothing is under review; review a commit that changes something, or pass --base <rev> naming the revision the change is diffed against"
-                )
-            }
-            Error::ChangeNoMergeBase { head, branch } => {
-                write!(
-                    f,
-                    "no merge base between {head} and '{branch}' — unrelated history, an orphan branch, or a shallow clone; pass --base <rev> to name the revision the change is diffed against"
-                )
-            }
-            Error::ChangeTipUnresolvable { branch } => match branch {
-                Some(branch) => write!(
-                    f,
-                    "branch '{branch}' no longer resolves in the source repository and it has no HEAD to fall back to — restore the branch, or run this from a checkout with at least one commit"
-                ),
-                None => write!(
-                    f,
-                    "the source repository has no resolvable HEAD to measure drift against — run this from a checkout with at least one commit"
-                ),
-            },
-            Error::ChangeQuoteNeedsPath => {
-                write!(
-                    f,
-                    "--quote on a change review needs --path <repo-relative path> naming the file the quote lives in"
-                )
-            }
-            Error::ChangePathNeedsQuote => {
-                write!(
-                    f,
-                    "--path needs --quote — pass both, or neither for a whole-change comment"
-                )
-            }
-            Error::CommentAnchorStateWithAnchor => {
-                write!(
-                    f,
-                    "an anchored comment cannot also carry an anchor state or an intended path — the anchor itself says where the comment points; pass --anchor-state/--intended-path only on a comment without --quote or --line"
-                )
-            }
-            Error::CommentPathNotApplicable(label) => {
-                write!(
-                    f,
-                    "--path only applies to a change review — this review targets {label}, whose quotes are located in the plan-repo document itself"
-                )
-            }
-            Error::CommentDocumentNotApplicable(label) => {
-                write!(
-                    f,
-                    "--document only applies to a change review — this review targets {label}, so its comments are already about that plan-repo document; on a roadmap review, point a comment at one of its phases with --doc phase/<stem-or-number>"
-                )
-            }
-            Error::CommentDocumentWithAnchor => {
-                write!(
-                    f,
-                    "a comment about a plan-repo document is a whole-document comment on that document — pass --document without --quote, --path, --line, --intended-path or a lost-anchor --anchor-state"
-                )
-            }
-            Error::CommentDocumentIsChange(label) => {
-                write!(
-                    f,
-                    "'{label}' names a change, not a plan-repo document — --document takes phase/<roadmap>/<stem-or-number>, task/<slug>, plan/<slug> or roadmap/<slug>"
-                )
-            }
-            Error::ChangeAnchorNeedsSource => {
-                write!(
-                    f,
-                    "this build has no git support — `change/` reviews require the `git` feature"
                 )
             }
             Error::SourceRevisionNotFound { rev, location } => match location {
@@ -1756,53 +1117,6 @@ mod tests {
     fn operator_facing_gate_and_review_source_messages_render_without_space_runs() {
         let rendered: Vec<(&str, String)> = vec![
             (
-                "ReviewFollowsNotApplicable",
-                Error::ReviewFollowsNotApplicable("task/fix-bug".to_string()).to_string(),
-            ),
-            (
-                "ReviewFollowsNotAChange",
-                Error::ReviewFollowsNotAChange {
-                    followed: "r1".to_string(),
-                    target: "task/fix-bug".to_string(),
-                }
-                .to_string(),
-            ),
-            (
-                "ReviewFollowsImplementsMismatch",
-                Error::ReviewFollowsImplementsMismatch {
-                    followed: "r1".to_string(),
-                    given: "plan/other".to_string(),
-                    recorded: Some("plan/fix-bug".to_string()),
-                }
-                .to_string(),
-            ),
-            (
-                "ReviewFollowsImplementsMismatch (followed implements none)",
-                Error::ReviewFollowsImplementsMismatch {
-                    followed: "r1".to_string(),
-                    given: "plan/other".to_string(),
-                    recorded: None,
-                }
-                .to_string(),
-            ),
-            (
-                "ChangeFollowUpNotAncestor",
-                Error::ChangeFollowUpNotAncestor {
-                    followed: "r1".to_string(),
-                    followed_head: "a".repeat(40),
-                    head: "b".repeat(40),
-                }
-                .to_string(),
-            ),
-            (
-                "ChangeFollowUpEmptyRange",
-                Error::ChangeFollowUpEmptyRange {
-                    followed: "r1".to_string(),
-                    head: "a".repeat(40),
-                }
-                .to_string(),
-            ),
-            (
                 "ReviewSourceItemMismatch",
                 Error::ReviewSourceItemMismatch {
                     expected: "task/foo".to_string(),
@@ -1836,22 +1150,6 @@ mod tests {
                 .to_string(),
             ),
             (
-                "ChangeHeadNotInSource (named location)",
-                Error::ChangeHeadNotInSource {
-                    head: "a".repeat(40),
-                    location: Some("/srv/source".to_string()),
-                }
-                .to_string(),
-            ),
-            (
-                "ChangeHeadNotInSource (no location)",
-                Error::ChangeHeadNotInSource {
-                    head: "a".repeat(40),
-                    location: None,
-                }
-                .to_string(),
-            ),
-            (
                 "SourceRevisionNotFound (named location)",
                 Error::SourceRevisionNotFound {
                     rev: "main".to_string(),
@@ -1881,14 +1179,6 @@ mod tests {
                     path: "src".to_string(),
                     rev: "a".repeat(40),
                     found: crate::source::SourceObjectKind::Tree,
-                }
-                .to_string(),
-            ),
-            (
-                "ChangeEmptyReviewedRange",
-                Error::ChangeEmptyReviewedRange {
-                    head: "a".repeat(40),
-                    branch: "main".to_string(),
                 }
                 .to_string(),
             ),

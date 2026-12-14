@@ -319,9 +319,9 @@ async fn a_review_link_renders_as_an_item_link() {
     use serde_json::json;
     let dir = seed_corpus("Links:\n- [R0](rdm:review/REVIEW)\n- [R1](rdm:review/nope)\n");
     let mut store = FsStore::new(dir.path());
-    let review = rdm_core::ops::reviews::create_review(
+    let review = rdm_ext_reviews::ops::create_review(
         &mut store,
-        rdm_core::ops::reviews::CreateReview {
+        rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
             target: "task/t".parse().unwrap(),
@@ -459,9 +459,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
         )
         .unwrap();
     }
-    let review = ops::reviews::create_review(
+    let review = rdm_ext_reviews::ops::create_review(
         &mut store,
-        ops::reviews::CreateReview {
+        rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
             target: "task/t".parse().unwrap(),
@@ -477,9 +477,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
         "First: [design](rdm:phase/auth/phase-1-design).",
         "Second: [t](rdm:task/t).",
     ] {
-        ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
                 body,

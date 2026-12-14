@@ -140,9 +140,9 @@ fn plan_repo() -> tempfile::TempDir {
         slug: "bouncy-plan".to_owned(),
     });
     let review = |store: &mut GitStore, target: ReviewTarget, implements, verdict, comment| {
-        let doc = ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             store,
-            ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "p",
                 author: "t",
                 target,
@@ -155,9 +155,9 @@ fn plan_repo() -> tempfile::TempDir {
         .expect("review");
         let id = doc.frontmatter.id;
         if comment {
-            ops::reviews::add_comment(
+            rdm_ext_reviews::ops::add_comment(
                 store,
-                ops::reviews::AddComment {
+                rdm_ext_reviews::ops::AddComment {
                     project: "p",
                     review_id: &id,
                     body: "fix this",
@@ -170,7 +170,7 @@ fn plan_repo() -> tempfile::TempDir {
             )
             .expect("comment");
         }
-        ops::reviews::submit_review(store, "p", &id, Some(verdict)).expect("submit");
+        rdm_ext_reviews::ops::submit_review(store, "p", &id, Some(verdict)).expect("submit");
         land(store, "review");
     };
     review(

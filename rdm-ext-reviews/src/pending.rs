@@ -3,8 +3,8 @@
 use serde::Serialize;
 
 use crate::error::Result;
-use crate::model::{PhaseStatus, TaskStatus};
-use crate::store::Store;
+use rdm_core::model::{PhaseStatus, TaskStatus};
+use rdm_core::store::Store;
 
 /// The kind of plan item awaiting review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -138,15 +138,15 @@ pub fn restamps(
 ///
 /// # Errors
 ///
-/// As [`crate::ops::phase::update_phase`] / [`crate::ops::task::update_task`].
+/// As [`rdm_core::ops::phase::update_phase`] / [`rdm_core::ops::task::update_task`].
 pub fn restamp(store: &mut impl Store, project: &str, item: &Restamp, head: &str) -> Result<()> {
-    use crate::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
+    use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
     match item.kind {
         PendingReviewKind::Phase => {
             let Some((roadmap, stem)) = item.identifier.split_once('/') else {
                 return Ok(());
             };
-            crate::ops::phase::update_phase(
+            rdm_core::ops::phase::update_phase(
                 store,
                 project,
                 roadmap,
@@ -162,7 +162,7 @@ pub fn restamp(store: &mut impl Store, project: &str, item: &Restamp, head: &str
             )?;
         }
         PendingReviewKind::Task => {
-            crate::ops::task::update_task(
+            rdm_core::ops::task::update_task(
                 store,
                 project,
                 &item.identifier,
@@ -215,19 +215,19 @@ pub fn restamps_json(
 ///
 /// # Errors
 ///
-/// Returns [`Error::ProjectNotFound`](crate::error::Error::ProjectNotFound) if
-/// the project doesn't exist, [`Error::Io`](crate::error::Error::Io) if a
+/// Returns [`CoreError::ProjectNotFound`](rdm_core::error::Error::ProjectNotFound) if
+/// the project doesn't exist, [`CoreError::Io`](rdm_core::error::Error::Io) if a
 /// directory cannot be read, or
-/// [`Error::FrontmatterMissing`](crate::error::Error::FrontmatterMissing) /
-/// [`Error::FrontmatterParse`](crate::error::Error::FrontmatterParse) if any
+/// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
+/// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
 /// item file has invalid frontmatter.
 pub fn pending_review_items(store: &impl Store, project: &str) -> Result<Vec<PendingReviewItem>> {
     let mut items = Vec::new();
 
-    let roadmaps = crate::ops::roadmap::list_roadmaps(store, project, None, None)?;
+    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     for roadmap_doc in roadmaps {
         let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = crate::ops::phase::list_phases(store, project, roadmap)?;
+        let phases = rdm_core::ops::phase::list_phases(store, project, roadmap)?;
         for (stem, doc) in phases {
             if doc.frontmatter.status == PhaseStatus::NeedsReview {
                 items.push(PendingReviewItem {
@@ -242,7 +242,7 @@ pub fn pending_review_items(store: &impl Store, project: &str) -> Result<Vec<Pen
         }
     }
 
-    let tasks = crate::ops::task::list_tasks(store, project)?;
+    let tasks = rdm_core::ops::task::list_tasks(store, project)?;
     for (slug, doc) in tasks {
         if doc.frontmatter.status == TaskStatus::NeedsReview {
             items.push(PendingReviewItem {
@@ -287,19 +287,19 @@ pub struct BlockedPhaseItem {
 ///
 /// # Errors
 ///
-/// Returns [`Error::ProjectNotFound`](crate::error::Error::ProjectNotFound) if
-/// the project doesn't exist, [`Error::Io`](crate::error::Error::Io) if a
+/// Returns [`CoreError::ProjectNotFound`](rdm_core::error::Error::ProjectNotFound) if
+/// the project doesn't exist, [`CoreError::Io`](rdm_core::error::Error::Io) if a
 /// directory cannot be read, or
-/// [`Error::FrontmatterMissing`](crate::error::Error::FrontmatterMissing) /
-/// [`Error::FrontmatterParse`](crate::error::Error::FrontmatterParse) if any
+/// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
+/// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
 /// phase file has invalid frontmatter.
 pub fn blocked_phases(store: &impl Store, project: &str) -> Result<Vec<BlockedPhaseItem>> {
     let mut items = Vec::new();
 
-    let roadmaps = crate::ops::roadmap::list_roadmaps(store, project, None, None)?;
+    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     for roadmap_doc in roadmaps {
         let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = crate::ops::phase::list_phases(store, project, roadmap)?;
+        let phases = rdm_core::ops::phase::list_phases(store, project, roadmap)?;
         for (stem, doc) in phases {
             if doc.frontmatter.status == PhaseStatus::Blocked {
                 items.push(BlockedPhaseItem {

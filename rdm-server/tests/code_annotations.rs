@@ -379,7 +379,7 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
         },
     )
     .unwrap();
-    rdm_core::ops::reviews::code_annotations(
+    rdm_ext_reviews::ops::code_annotations(
         rdm_core::builtin_kinds::builtin(),
         &store,
         &source,

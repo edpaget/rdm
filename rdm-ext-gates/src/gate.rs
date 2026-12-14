@@ -45,7 +45,7 @@
 //!
 //! Ancestry between a follow-up's head and the head it follows is proven once,
 //! when the follow-up is started
-//! (`rdm_core::change::resolve_follow_up_target`), not here: the gate has no
+//! (`rdm_ext_reviews::change::resolve_follow_up_target`), not here: the gate has no
 //! source-repository access, and ancestry between two fixed commits cannot
 //! change afterwards. What a *record* can get wrong is continuity, which is
 //! invariant 6.

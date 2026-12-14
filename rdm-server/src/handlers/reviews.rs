@@ -8,7 +8,7 @@
 //!
 //! All lifecycle rules (draft-only structural edits, submitted-only
 //! resolutions, verdict-gated submit, resolved-comments-required
-//! `addressed`) are enforced by `rdm_core::ops::reviews` — this layer only
+//! `addressed`) are enforced by `rdm_ext_reviews::ops` — this layer only
 //! maps requests onto core ops and core errors onto Problem+JSON.
 
 use axum::extract::rejection::JsonRejection;
@@ -18,31 +18,29 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use rdm_core::anchor::LineRange;
 use rdm_core::document::Document;
-use rdm_core::json::ReviewJson;
 use rdm_core::model::{
     Anchor, AnchorState, CommentDoc, Review, ReviewCommentStatus, ReviewState, ReviewTarget,
     Verdict,
 };
 use rdm_core::ops::BodyUpdate;
-use rdm_core::ops::reviews::{
+use rdm_ext_reviews::anchor::LineRange;
+use rdm_ext_reviews::json::ReviewJson;
+use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, AnchorUpdate, CreateReview, DocUpdate, OnAnchorFailure,
     ReviewFilter, ReviewResolution, ReviewTransition, UpdateComment,
 };
 
-use crate::error::{
-    AppError, json_rejection_response, problem_detail_into_response, validation_error,
-};
+use crate::error::{json_rejection_response, problem_detail_into_response, validation_error};
 use crate::extract::{hal_created_response, hal_response};
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
 use crate::state::AppState;
 
-/// Maps a core error to its Problem+JSON response (reviews are API-only, so
-/// there is no HTML error-page branch).
-fn core_error(err: rdm_core::error::Error) -> Response {
-    AppError(err).into_response()
+/// Maps a review or core error to its Problem+JSON response (reviews are
+/// API-only, so there is no HTML error-page branch).
+fn core_error(err: impl Into<rdm_ext_reviews::Error>) -> Response {
+    crate::error::review_error_response(err.into(), crate::content_type::ResponseFormat::HalJson)
 }
 
 /// Builds a `400 Bad Request` Problem+JSON response with the given detail.
@@ -95,7 +93,7 @@ fn review_resource(
     reading: &ReviewResolution,
 ) -> HalResource<ReviewJson> {
     let resource = HalResource::new(
-        rdm_core::json::review_to_json(
+        rdm_ext_reviews::json::review_to_json(
             id,
             doc,
             &reading.resolutions,
@@ -192,7 +190,7 @@ pub struct ReviewFilters {
 }
 
 /// `GET /projects/:project/reviews` — list reviews with optional filters,
-/// newest first (see [`rdm_core::ops::reviews::query_reviews`]).
+/// newest first (see [`rdm_ext_reviews::ops::query_reviews`]).
 pub async fn list_reviews(
     State(state): State<AppState>,
     Path(project): Path<String>,
@@ -225,7 +223,7 @@ pub async fn list_reviews(
     };
 
     // Newest first — the same listing `rdm review list` returns.
-    let filtered = rdm_core::ops::reviews::query_reviews(
+    let filtered = rdm_ext_reviews::ops::query_reviews(
         &store,
         &project,
         &ReviewFilter {
@@ -288,8 +286,8 @@ pub async fn create_review(
         .filter(|a| !a.trim().is_empty())
         .unwrap_or_else(|| "api".to_string());
 
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::create_review(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::create_review(
             s,
             CreateReview {
                 project: &project,
@@ -331,8 +329,7 @@ pub async fn get_review(
     Path((project, review_id)): Path<(String, String)>,
 ) -> Result<Response, Response> {
     let store = state.store();
-    let doc =
-        rdm_core::ops::reviews::get_review(&store, &project, &review_id).map_err(core_error)?;
+    let doc = rdm_ext_reviews::ops::get_review(&store, &project, &review_id).map_err(core_error)?;
     let reading =
         crate::source_repo::resolve_review_for_project(&store, &project, &doc.frontmatter);
     Ok(hal_response(review_resource(
@@ -435,8 +432,8 @@ pub async fn add_comment(
     // against the rendered current body, as a browser selection is): a line
     // number names a line of the version under review. With no `line`, the
     // empty request makes core fall through to a plain `add_comment`.
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::add_comment_with_anchor(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::add_comment_with_anchor(
             s,
             None::<&rdm_core::source::MemorySourceRepo>,
             comment,
@@ -545,7 +542,7 @@ pub async fn update_comment(
     // not the caller's literal input, with the repository it resolved in.
     let resolved_applied_commit = match req.applied_commit.as_deref() {
         Some(sha) => {
-            let review_doc = rdm_core::ops::reviews::get_review(&store, &project, &review_id)
+            let review_doc = rdm_ext_reviews::ops::get_review(&store, &project, &review_id)
                 .map_err(core_error)?;
             Some(
                 crate::source_repo::resolve_applied_commit(
@@ -560,8 +557,8 @@ pub async fn update_comment(
         }
         None => None,
     };
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::update_comment(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::update_comment(
             s,
             UpdateComment {
                 project: &project,
@@ -629,16 +626,16 @@ pub async fn submit_review(
         ));
     }
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         if let Some(summary) = &req.summary {
-            rdm_core::ops::reviews::set_summary(
+            rdm_ext_reviews::ops::set_summary(
                 s,
                 &project,
                 &review_id,
                 BodyUpdate::Set(summary.clone()),
             )?;
         }
-        rdm_core::ops::reviews::submit_review(s, &project, &review_id, req.verdict)
+        rdm_ext_reviews::ops::submit_review(s, &project, &review_id, req.verdict)
     });
     // One shared post-mutate helper for all 22 handler mutation sites — the
     // policy lives in `AppState`, and no handler ever touches a commit
@@ -682,8 +679,8 @@ pub async fn update_review(
         }
     };
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::update_review(s, &project, &review_id, transition)
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::update_review(s, &project, &review_id, transition)
     })
     .map_err(core_error)?;
     // One shared post-mutate helper for all 22 handler mutation
@@ -707,8 +704,8 @@ pub async fn delete_review(
     Path((project, review_id)): Path<(String, String)>,
 ) -> Result<Response, Response> {
     let mut store = state.store();
-    rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::delete_review(s, &project, &review_id, false)
+    rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::delete_review(s, &project, &review_id, false)
     })
     .map_err(core_error)?;
     // One shared post-mutate helper for all 22 handler mutation
@@ -1585,13 +1582,16 @@ mod tests {
         }
     }
 
+    /// A line range past the end of the document is a refusal of the
+    /// caller's input: 400, its class in the reviews extension (it was 422
+    /// while the refusal was a core error).
     #[tokio::test]
-    async fn add_comment_out_of_range_line_returns_422() {
+    async fn add_comment_out_of_range_line_returns_400() {
         let (_dir, state) = setup();
         let id = create_draft(&state, "task/fix-login", "ed").await;
         let uri = format!("/projects/demo/reviews/{id}/comments");
         let response = send(&state, post_json(&uri, r#"{"body":"x","line":"50"}"#)).await;
-        assert_eq!(response.status(), 422);
+        assert_eq!(response.status(), 400);
         let json = json_body(response).await;
         assert!(
             json["detail"]

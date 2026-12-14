@@ -89,7 +89,7 @@ pub async fn get_annotations(
     )
     .map_err(|e| error_response(e, format))?;
     let outcome = crate::source_repo::code_annotations_for_project(&store, &project, &target)
-        .map_err(|e| error_response(e, format))?;
+        .map_err(|e| crate::error::review_error_response(e, format))?;
     let (annotations, source_note) = match outcome {
         AnnotationsOutcome::Found(annotations) => (Some(annotations), None),
         AnnotationsOutcome::SourceUnavailable(note) => (None, Some(note)),

@@ -349,9 +349,9 @@ fn seed_degraded_review(plan: &Path, head: &str) {
         (None, None),
     ];
     for (anchor_state, intended_path) in comments {
-        rdm_core::ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            rdm_core::ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: PROJECT,
                 review_id: DEGRADED_REVIEW_ID,
                 body: "An anchorless finding.",
@@ -362,7 +362,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
         )
         .unwrap();
     }
-    rdm_core::ops::reviews::submit_review(
+    rdm_ext_reviews::ops::submit_review(
         &mut store,
         PROJECT,
         DEGRADED_REVIEW_ID,
@@ -456,7 +456,7 @@ fn assert_never_unresolved_without_a_note(review: &Value) {
 /// AC6, case (a). With a configured local source, the REST response reports the
 /// states the fixture dictates — and the very same resolution objects the CLI's
 /// pass produces for this review file, because both now go through
-/// `rdm_core::change::resolve_change_review`.
+/// `rdm_ext_reviews::change::resolve_change_review`.
 #[cfg(feature = "git")]
 #[tokio::test]
 async fn rest_change_review_matches_cli_resolution_when_a_source_resolves() {
@@ -490,12 +490,12 @@ async fn rest_change_review_matches_cli_resolution_when_a_source_resolves() {
     // is what would fail if the server stopped routing through core, or routed
     // through it with the wrong notes slice.
     let store = FsStore::new(plan.path());
-    let doc = rdm_core::ops::reviews::get_review(&store, PROJECT, REVIEW_ID).unwrap();
+    let doc = rdm_ext_reviews::ops::get_review(&store, PROJECT, REVIEW_ID).unwrap();
     let source = rdm_git::GitSourceRepo::new(src.path());
     let reading =
-        rdm_core::ops::reviews::resolve_review(&store, PROJECT, &doc.frontmatter, Some(&source));
+        rdm_ext_reviews::ops::resolve_review(&store, PROJECT, &doc.frontmatter, Some(&source));
     let expected = serde_json::to_value(
-        rdm_core::json::review_to_json(
+        rdm_ext_reviews::json::review_to_json(
             REVIEW_ID,
             &doc,
             &reading.resolutions,

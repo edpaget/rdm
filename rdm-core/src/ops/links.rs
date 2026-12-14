@@ -341,7 +341,7 @@ pub enum BacklinkRef {
         via: Option<DocRef>,
     },
     /// The review comment's own anchor, i.e. its coarsest true target (see
-    /// [`crate::comment_target::comment_target`]). Only a code annotation
+    /// `rdm_ext_reviews::comment_target::comment_target`). Only a code annotation
     /// ([`CodeAnnotation`]) carries it; it is distinct from an `rdm:src`
     /// link written in that comment's body, and both can occur on one
     /// comment as two entries.
@@ -397,7 +397,7 @@ impl BacklinkEntry {
 /// [`crate::ops::links::code_annotations`].
 ///
 /// The level, reason and unverified fields reuse
-/// [`crate::comment_target`]'s vocabulary, so a document link and a review
+/// `rdm_ext_reviews::comment_target`'s vocabulary, so a document link and a review
 /// comment's anchor are described in the same terms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeAnnotation {
@@ -871,7 +871,8 @@ fn ensure_project(store: &impl Store, project: &str) -> Result<()> {
 /// `rdm:src@<sha>` grammar, or a stored full SHA). An ambiguous abbreviation
 /// therefore matches every commit sharing that prefix; only the full SHA is
 /// unambiguous.
-pub(crate) fn revs_match(a: &str, b: &str) -> bool {
+#[must_use]
+pub fn revs_match(a: &str, b: &str) -> bool {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     long.get(..short.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(short))
@@ -1928,8 +1929,9 @@ pub fn verify_links_in_environment(
     verify_source_links(&ByRef(checkout), &default_rev, report);
 }
 
-/// A [`SourceRepo`] trait object as a sized [`SourceRepo`].
-pub(crate) struct ByRef<'a>(pub(crate) &'a dyn SourceRepo);
+/// A [`SourceRepo`] trait object as a sized [`SourceRepo`], for a caller
+/// holding `&dyn SourceRepo` that calls a function generic over it.
+pub struct ByRef<'a>(pub &'a dyn SourceRepo);
 
 impl SourceRepo for ByRef<'_> {
     fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
@@ -2302,8 +2304,9 @@ mod tests {
         source: &impl SourceRepo,
         project: &str,
         target: &BacklinkTarget,
+        parts: Vec<PartAnnotation>,
     ) -> Result<Vec<CodeAnnotation>> {
-        crate::ops::reviews::code_annotations(builtin(), store, source, project, target)
+        super::code_annotations(builtin(), store, source, project, target, parts)
     }
 
     /// [`super::parse_backlink_target`] with the review-target parser the
@@ -2355,8 +2358,8 @@ mod tests {
     }
     use crate::document::Document;
     use crate::model::{
-        AnchorState, CommentDoc, CommentDocKind, Priority, Review, ReviewComment,
-        ReviewCommentStatus, ReviewState, Source,
+        CommentDoc, CommentDocKind, Priority, Review, ReviewComment, ReviewCommentStatus,
+        ReviewState, Source,
     };
     use crate::ops::CreateTask;
     use crate::source::MemorySourceRepo;
@@ -4812,547 +4815,6 @@ Summary.
         assert!(err.to_string().contains("git rev-parse"), "{err}");
     }
 
-    // --- reverse lookup from a code location: `code_annotations` ---
-
-    const H1: &str = "1111111111111111111111111111111111111111";
-    const H2: &str = "2222222222222222222222222222222222222222";
-    const REVIEW_H1: &str = "2026-07-02-1000-rvw1";
-    const LIB: &str = "src/lib.rs";
-
-    fn anchored_comment(id: u32, path: &str, start_line: u32, end_line: u32) -> ReviewComment {
-        ReviewComment {
-            anchor_state: None,
-            intended_path: None,
-            document: None,
-            id,
-            doc: None,
-            status: ReviewCommentStatus::Open,
-            applied_commit: None,
-            applied_commit_repo: None,
-            anchor: Some(Anchor::FileQuote {
-                path: path.to_string(),
-                quote: "fn main() {}".to_string(),
-                occurrence: 1,
-                start_line,
-                end_line,
-            }),
-            body: "Anchored.".to_string(),
-            reply: None,
-        }
-    }
-
-    fn anchorless_comment(id: u32, state: AnchorState, intended: Option<&str>) -> ReviewComment {
-        ReviewComment {
-            anchor_state: Some(state),
-            intended_path: intended.map(str::to_string),
-            document: None,
-            id,
-            doc: None,
-            status: ReviewCommentStatus::Open,
-            applied_commit: None,
-            applied_commit_repo: None,
-            anchor: None,
-            body: "Anchorless.".to_string(),
-            reply: None,
-        }
-    }
-
-    /// Two heads each holding `src/lib.rs` (plus `README.md` at `H1`), with
-    /// `main` → `H1` and `HEAD` at `H1`.
-    fn code_source() -> MemorySourceRepo {
-        MemorySourceRepo::new()
-            .with_rev("main", H1)
-            .with_rev(H2, H2)
-            .with_file(H1, LIB, "fn main() {}\n")
-            .with_file(H2, LIB, "fn main() {}\n")
-            .with_file(H1, "README.md", "readme\n")
-            .with_head(H1)
-    }
-
-    /// A change review at `H1` with a range comment (1), a failed-anchor
-    /// file comment (2), a whole-document comment (3) and a comment whose
-    /// intended path is gone (4); a task with a floating
-    /// `rdm:src/src/lib.rs#L10`; and a phase stamped with `H2` linking the
-    /// whole file.
-    fn seed_code_annotations(store: &mut MemoryStore) {
-        write_review_with(
-            store,
-            REVIEW_H1,
-            ReviewTarget::Change {
-                head: H1.to_string(),
-                base: Some(BASE_SHA.to_string()),
-            },
-            vec![
-                anchored_comment(1, LIB, 3, 4),
-                anchorless_comment(2, AnchorState::OutsideHunk, Some(LIB)),
-                anchorless_comment(3, AnchorState::WholeDocument, None),
-                anchorless_comment(4, AnchorState::PathMissing, Some("src/gone.rs")),
-            ],
-        );
-        crate::ops::task::create_task(
-            store,
-            CreateTask {
-                project: "demo",
-                slug: "floating",
-                title: "Floating",
-                priority: Priority::Medium,
-                tags: None,
-                body: Some("See [x](rdm:src/src/lib.rs#L10)."),
-            },
-        )
-        .unwrap();
-        crate::ops::roadmap::create_roadmap(
-            store,
-            crate::ops::CreateRoadmap {
-                project: "demo",
-                slug: "auth",
-                title: "Auth",
-                body: None,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        crate::ops::phase::create_phase(
-            store,
-            crate::ops::CreatePhase {
-                project: "demo",
-                roadmap: "auth",
-                slug: "design",
-                title: "Design",
-                number: Some(1),
-                body: Some("Touches [lib](rdm:src/src/lib.rs)."),
-                tags: None,
-                difficulty: crate::ops::DifficultyUpdate::Keep,
-                model: crate::ops::ModelTierUpdate::Keep,
-            },
-        )
-        .unwrap();
-        let mut phase = crate::io::load_phase(store, "demo", "auth", "phase-1-design").unwrap();
-        phase.frontmatter.commit = Some(H2.to_string());
-        crate::io::write_phase(store, "demo", "auth", "phase-1-design", &phase).unwrap();
-    }
-
-    fn code_target(
-        path: &str,
-        rev: Option<&str>,
-        lines: Option<(u32, Option<u32>)>,
-    ) -> BacklinkTarget {
-        BacklinkTarget::Code {
-            path: path.to_string(),
-            rev: rev.map(str::to_string),
-            lines,
-        }
-    }
-
-    fn lib_link(rev: Option<&str>, lines: Option<(u32, Option<u32>)>) -> Link {
-        Link::Code {
-            path: LIB.to_string(),
-            rev: rev.map(str::to_string),
-            lines,
-        }
-    }
-
-    fn phase_doc() -> ReferringDoc {
-        builtin_referring("phase", "auth/phase-1-design", None)
-    }
-
-    fn floating_doc() -> ReferringDoc {
-        builtin_referring("task", "floating".to_string(), None)
-    }
-
-    /// `(document, level, link)` of each entry, for compact assertions.
-    fn summarize(entries: &[CodeAnnotation]) -> Vec<(ReferringDoc, TargetLevel, String)> {
-        entries
-            .iter()
-            .map(|e| (e.document.clone(), e.level, e.link.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn path_query_returns_range_and_file_comments_and_document_links() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let entries = code_annotations(
-            &store,
-            &code_source(),
-            "demo",
-            &code_target(LIB, None, None),
-        )
-        .unwrap();
-        let body = |e: &CodeAnnotation| matches!(e.reference, BacklinkRef::Body { .. });
-        assert_eq!(
-            entries.iter().map(body).collect::<Vec<_>>(),
-            [true, true, false, false]
-        );
-        assert_eq!(
-            entries[0],
-            CodeAnnotation {
-                document: phase_doc(),
-                reference: entries[0].reference.clone(),
-                link: lib_link(Some(H2), None),
-                level: TargetLevel::File,
-                reason: None,
-                unverified: false,
-            }
-        );
-        assert_eq!(
-            entries[1],
-            CodeAnnotation {
-                document: floating_doc(),
-                reference: entries[1].reference.clone(),
-                link: lib_link(None, Some((10, None))),
-                level: TargetLevel::Range,
-                reason: None,
-                unverified: false,
-            }
-        );
-        assert_eq!(
-            entries[2..],
-            [
-                CodeAnnotation {
-                    document: review_doc(REVIEW_H1, Some(1)),
-                    reference: BacklinkRef::Anchor,
-                    link: lib_link(Some(H1), Some((3, Some(4)))),
-                    level: TargetLevel::Range,
-                    reason: None,
-                    unverified: false,
-                },
-                CodeAnnotation {
-                    document: review_doc(REVIEW_H1, Some(2)),
-                    reference: BacklinkRef::Anchor,
-                    link: lib_link(Some(H1), None),
-                    level: TargetLevel::File,
-                    reason: Some(TargetReason::Stored(AnchorState::OutsideHunk)),
-                    unverified: false,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn commit_query_returns_commit_level_comments_not_path_level_ones() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let entries = code_annotations(&store, &code_source(), "demo", &commit_target(H1)).unwrap();
-        assert_eq!(
-            entries,
-            vec![
-                CodeAnnotation {
-                    document: review_doc(REVIEW_H1, None),
-                    reference: field_ref("head"),
-                    link: Link::Commit {
-                        rev: H1.to_string()
-                    },
-                    level: TargetLevel::Commit,
-                    reason: None,
-                    unverified: false,
-                },
-                CodeAnnotation {
-                    document: review_doc(REVIEW_H1, Some(3)),
-                    reference: BacklinkRef::Anchor,
-                    link: Link::Commit {
-                        rev: H1.to_string()
-                    },
-                    level: TargetLevel::Commit,
-                    reason: Some(TargetReason::Stored(AnchorState::WholeDocument)),
-                    unverified: false,
-                },
-                CodeAnnotation {
-                    document: review_doc(REVIEW_H1, Some(4)),
-                    reference: BacklinkRef::Anchor,
-                    link: Link::Commit {
-                        rev: H1.to_string()
-                    },
-                    level: TargetLevel::Commit,
-                    reason: Some(TargetReason::Stored(AnchorState::PathMissing)),
-                    unverified: false,
-                },
-            ]
-        );
-    }
-
-    /// A comment about a plan-repo document targets that document, not the
-    /// reviewed commit, so a commit query does not list it.
-    #[test]
-    fn commit_query_does_not_list_a_comment_about_a_plan_document() {
-        let mut store = setup();
-        let mut about_document = anchorless_comment(1, AnchorState::WholeDocument, None);
-        about_document.document = Some(ItemRef::Task {
-            slug: "floating".to_string(),
-        });
-        write_review_with(
-            &mut store,
-            "2026-07-02-1100-rvw2",
-            ReviewTarget::Change {
-                head: H2.to_string(),
-                base: None,
-            },
-            vec![
-                about_document,
-                anchorless_comment(2, AnchorState::WholeDocument, None),
-            ],
-        );
-        let entries = code_annotations(&store, &code_source(), "demo", &commit_target(H2)).unwrap();
-        let comments: Vec<Option<u32>> = entries
-            .iter()
-            .filter(|e| e.document.doc().kind() == "review")
-            .map(|e| e.document.part())
-            .collect();
-        assert_eq!(comments, vec![None, Some(2)], "{entries:?}");
-        assert!(
-            entries.iter().all(|e| e.level == TargetLevel::Commit),
-            "{entries:?}"
-        );
-    }
-
-    #[test]
-    fn commit_query_resolves_its_sha_in_the_source_repository() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        // An abbreviation is expanded exactly by the source repository.
-        let source = code_source().with_rev(&H1[..7], H1);
-        let entries = code_annotations(&store, &source, "demo", &commit_target(&H1[..7])).unwrap();
-        assert_eq!(entries.len(), 3, "{entries:?}");
-        // A SHA the checkout lacks is an error, not an empty answer.
-        let err =
-            code_annotations(&store, &source, "demo", &commit_target("deadbeef")).unwrap_err();
-        assert!(
-            matches!(&err, crate::error::Error::SourceRevisionNotFound { rev, .. } if rev == "deadbeef"),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn path_query_never_infers_from_a_diff() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let source = code_source().with_diff(BASE_SHA, H1, LIB, "@@ -1 +1 @@\n-a\n+b\n");
-        let entries =
-            code_annotations(&store, &source, "demo", &code_target(LIB, None, None)).unwrap();
-        for absent in [3, 4] {
-            assert!(
-                entries
-                    .iter()
-                    .all(|e| e.document != review_doc(REVIEW_H1, Some(absent))),
-                "comment {absent} matched a path query: {entries:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn revision_narrowing() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let query = |rev: &str| {
-            summarize(
-                &code_annotations(
-                    &store,
-                    &code_source(),
-                    "demo",
-                    &code_target(LIB, Some(rev), None),
-                )
-                .unwrap(),
-            )
-        };
-        let at_h1 = vec![
-            (
-                review_doc(REVIEW_H1, Some(1)),
-                TargetLevel::Range,
-                format!("rdm:src/src/lib.rs@{H1}#L3-L4"),
-            ),
-            (
-                review_doc(REVIEW_H1, Some(2)),
-                TargetLevel::File,
-                format!("rdm:src/src/lib.rs@{H1}"),
-            ),
-        ];
-        assert_eq!(query(H1), at_h1);
-        // A branch name resolves through `rev_parse`.
-        assert_eq!(query("main"), at_h1);
-        assert_eq!(
-            query(H2),
-            vec![(
-                phase_doc(),
-                TargetLevel::File,
-                format!("rdm:src/src/lib.rs@{H2}")
-            )]
-        );
-        // The floating link is pinned to nothing: absent from every revision
-        // query, present without one.
-        for rev in [H1, "main", H2] {
-            assert!(query(rev).iter().all(|(d, ..)| *d != floating_doc()));
-        }
-        let all = code_annotations(
-            &store,
-            &code_source(),
-            "demo",
-            &code_target(LIB, None, None),
-        )
-        .unwrap();
-        assert!(all.iter().any(|e| e.document == floating_doc()));
-    }
-
-    #[test]
-    fn line_narrowing() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let docs = |lines| -> Vec<ReferringDoc> {
-            code_annotations(
-                &store,
-                &code_source(),
-                "demo",
-                &code_target(LIB, None, Some(lines)),
-            )
-            .unwrap()
-            .into_iter()
-            .map(|e| e.document)
-            .collect()
-        };
-        // L3-L4 overlaps L4-L8; the file-level comment and whole-file phase
-        // link annotate every line.
-        assert_eq!(
-            docs((4, Some(8))),
-            vec![
-                phase_doc(),
-                review_doc(REVIEW_H1, Some(1)),
-                review_doc(REVIEW_H1, Some(2)),
-            ]
-        );
-        // L20 overlaps neither L3-L4 nor the floating L10.
-        assert_eq!(
-            docs((20, None)),
-            vec![phase_doc(), review_doc(REVIEW_H1, Some(2))]
-        );
-    }
-
-    #[test]
-    fn empty_versus_missing_versus_unresolvable() {
-        use crate::error::Error;
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let source = code_source().with_object_kind(H1, "src", SourceObjectKind::Tree);
-        let query = |source: &MemorySourceRepo, target: BacklinkTarget| {
-            code_annotations(&store, source, "demo", &target)
-        };
-
-        assert_eq!(
-            query(&source, code_target("README.md", None, None)).unwrap(),
-            vec![]
-        );
-        let err = query(&source, code_target("src/nope.rs", None, None)).unwrap_err();
-        assert!(
-            matches!(&err, Error::SourcePathNotFound { path, rev } if path == "src/nope.rs" && rev == H1),
-            "{err:?}"
-        );
-        let err = query(&source, code_target("src", None, None)).unwrap_err();
-        assert!(
-            matches!(
-                &err,
-                Error::SourcePathNotAFile {
-                    found: SourceObjectKind::Tree,
-                    ..
-                }
-            ),
-            "{err:?}"
-        );
-        assert!(err.to_string().contains("is a directory"), "{err}");
-        let err = query(&source, code_target(LIB, Some("deadbeef"), None)).unwrap_err();
-        assert!(
-            matches!(&err, Error::SourceRevisionNotFound { rev, .. } if rev == "deadbeef"),
-            "{err:?}"
-        );
-        // An unreadable repository propagates, distinct from empty or missing.
-        let err = query(
-            &source.clone().with_failing_head(),
-            code_target("README.md", None, None),
-        )
-        .unwrap_err();
-        assert!(matches!(err, Error::Git(_)), "{err:?}");
-        // An unborn HEAD is a missing revision.
-        let unborn = MemorySourceRepo::new().with_file(H1, "README.md", "readme\n");
-        let err = query(&unborn, code_target("README.md", None, None)).unwrap_err();
-        assert!(
-            matches!(&err, Error::SourceRevisionNotFound { rev, .. } if rev == "HEAD"),
-            "{err:?}"
-        );
-    }
-
-    #[test]
-    fn a_path_absent_at_head_but_annotated_earlier_returns_its_entries() {
-        let mut store = setup();
-        write_review_with(
-            &mut store,
-            REVIEW_H1,
-            ReviewTarget::Change {
-                head: H1.to_string(),
-                base: Some(BASE_SHA.to_string()),
-            },
-            vec![anchorless_comment(
-                1,
-                AnchorState::OutsideHunk,
-                Some("src/old.rs"),
-            )],
-        );
-        // `src/old.rs` exists at H1 only; HEAD is H2.
-        let source = MemorySourceRepo::new()
-            .with_rev(H1, H1)
-            .with_rev(H2, H2)
-            .with_file(H1, "src/old.rs", "old\n")
-            .with_file(H2, LIB, "lib\n")
-            .with_head(H2);
-        let entries = code_annotations(
-            &store,
-            &source,
-            "demo",
-            &code_target("src/old.rs", None, None),
-        )
-        .unwrap();
-        assert_eq!(
-            summarize(&entries),
-            vec![(
-                review_doc(REVIEW_H1, Some(1)),
-                TargetLevel::File,
-                format!("rdm:src/src/old.rs@{H1}")
-            )]
-        );
-    }
-
-    #[test]
-    fn head_missing_is_an_unverified_file_match() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        let source = code_source().with_missing_rev(H1);
-        let entries =
-            code_annotations(&store, &source, "demo", &code_target(LIB, None, None)).unwrap();
-        let comment_2 = entries
-            .iter()
-            .find(|e| e.document == review_doc(REVIEW_H1, Some(2)))
-            .expect("the intended-path comment is returned");
-        assert_eq!(comment_2.level, TargetLevel::File);
-        assert!(comment_2.unverified);
-    }
-
-    /// Seeds a task whose body is `[x](<uri>)`.
-    fn seed_linking_task(store: &mut MemoryStore, slug: &str, uri: &str) {
-        let body = format!("See [x]({uri}).");
-        crate::ops::task::create_task(
-            store,
-            CreateTask {
-                project: "demo",
-                slug,
-                title: slug,
-                priority: Priority::Medium,
-                tags: None,
-                body: Some(&body),
-            },
-        )
-        .unwrap();
-    }
-
-    fn task_doc(slug: &str) -> ReferringDoc {
-        builtin_referring("task", slug.to_string(), None)
-    }
-
     // --- verify_source_links: link check's verification over the port ---
 
     /// The code-link finding for `path` in `report`, by path and revision.
@@ -5471,91 +4933,178 @@ Summary.
         );
     }
 
-    /// A [`MemorySourceRepo`] whose `rev_parse` rejects option-shaped input
-    /// with [`Error::InvalidChangeRevisionInput`], the way the real git
-    /// adapter does before any subprocess.
-    struct RejectsOptionShaped(MemorySourceRepo);
+    // --- reverse lookup from a code location: `code_annotations` ---
+    //
+    // The review comments anchored on a location are computed by the
+    // reviews extension and handed in as parts; its cases live in
+    // `rdm-ext-reviews/tests/code_annotations.rs`. Here the parts are
+    // stand-ins, to pin how they are merged with document links.
 
-    impl SourceRepo for RejectsOptionShaped {
-        fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
-            if rev.starts_with('-') {
-                return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
-            }
-            self.0.rev_parse(rev)
-        }
-        fn read_at(&self, rev: &str, path: &str) -> rdm_kernel::Result<crate::source::SourceEntry> {
-            if rev.starts_with('-') {
-                return Err(rdm_kernel::Error::InvalidRevisionInput(rev.to_string()));
-            }
-            self.0.read_at(rev, path)
-        }
-        fn unified_diff(
-            &self,
-            base: &str,
-            head: &str,
-            path: &str,
-        ) -> rdm_kernel::Result<Option<String>> {
-            self.0.unified_diff(base, head, path)
+    const H1: &str = "1111111111111111111111111111111111111111";
+    const LIB: &str = "src/lib.rs";
+
+    /// `src/lib.rs` at `H1`, which is `HEAD` and `main`.
+    fn code_source() -> MemorySourceRepo {
+        MemorySourceRepo::new()
+            .with_rev("main", H1)
+            .with_file(H1, LIB, "fn main() {}\n")
+            .with_head(H1)
+    }
+
+    fn code_target(
+        path: &str,
+        rev: Option<&str>,
+        lines: Option<(u32, Option<u32>)>,
+    ) -> BacklinkTarget {
+        BacklinkTarget::Code {
+            path: path.to_string(),
+            rev: rev.map(str::to_string),
+            lines,
         }
     }
 
-    /// The comments a path query at `H1` returns from the shared seed.
-    fn lib_comments_at_h1() -> Vec<ReferringDoc> {
-        vec![
-            review_doc(REVIEW_H1, Some(1)),
-            review_doc(REVIEW_H1, Some(2)),
-        ]
+    /// A stand-in part: comment `part` of review `id`, at `level` on
+    /// `link`.
+    fn stand_in(id: &str, part: u32, link: Link, level: TargetLevel) -> PartAnnotation {
+        PartAnnotation {
+            document: DocRef::new("review", id),
+            part,
+            target: crate::kind_links::CommentTarget {
+                link,
+                level,
+                reason: Some(TargetReason::NotRecorded),
+                unverified: true,
+            },
+        }
     }
 
     #[test]
-    fn revision_query_omits_a_document_whose_revision_does_not_resolve() {
+    fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
         let mut store = setup();
-        seed_code_annotations(&mut store);
-        // `gone-branch` is not in the source: `rev_parse` misses (`Ok(None)`).
-        seed_linking_task(&mut store, "gone", "rdm:src/src/lib.rs@gone-branch");
-        // A resolvable sibling proves the walk carries on past the miss.
-        seed_linking_task(&mut store, "on-main", "rdm:src/src/lib.rs@main");
+        crate::ops::task::create_task(
+            &mut store,
+            CreateTask {
+                project: "demo",
+                slug: "linking",
+                title: "Linking",
+                priority: Priority::Medium,
+                tags: None,
+                body: Some("See [x](rdm:src/src/lib.rs#L10)."),
+            },
+        )
+        .unwrap();
+        let range = Link::Code {
+            path: LIB.to_string(),
+            rev: Some(H1.to_string()),
+            lines: Some((3, Some(4))),
+        };
+        let parts = vec![
+            stand_in("r2", 1, range.clone(), TargetLevel::Range),
+            stand_in("r1", 2, range.clone(), TargetLevel::Range),
+        ];
         let entries = code_annotations(
             &store,
             &code_source(),
             "demo",
-            &code_target(LIB, Some(H1), None),
+            &code_target(LIB, None, None),
+            parts,
         )
         .unwrap();
-        let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-        let mut expected = vec![task_doc("on-main")];
-        expected.extend(lib_comments_at_h1());
-        assert_eq!(docs, expected);
-    }
+        let summary: Vec<(String, bool)> = entries
+            .iter()
+            .map(|e| {
+                (
+                    e.document.label(),
+                    matches!(e.reference, BacklinkRef::Anchor),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("task/linking".to_string(), false),
+                ("review/r1#comment-2".to_string(), true),
+                ("review/r2#comment-1".to_string(), true),
+            ]
+        );
+        assert_eq!(entries[1].link, range);
+        assert_eq!(entries[1].reason, Some(TargetReason::NotRecorded));
+        assert!(entries[1].unverified);
 
-    #[test]
-    fn revision_query_omits_a_document_whose_revision_is_option_shaped() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        seed_linking_task(&mut store, "optiony", "rdm:src/src/lib.rs@--all");
-        seed_linking_task(&mut store, "on-main", "rdm:src/src/lib.rs@main");
+        // A line query keeps a range part only where it overlaps.
+        let parts = vec![stand_in("r1", 2, range.clone(), TargetLevel::Range)];
         let entries = code_annotations(
             &store,
-            &RejectsOptionShaped(code_source()),
+            &code_source(),
             "demo",
-            &code_target(LIB, Some(H1), None),
+            &code_target(LIB, None, Some((10, None))),
+            parts,
         )
         .unwrap();
-        let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-        let mut expected = vec![task_doc("on-main")];
-        expected.extend(lib_comments_at_h1());
-        assert_eq!(docs, expected);
+        let docs: Vec<String> = entries.iter().map(|e| e.document.label()).collect();
+        assert_eq!(docs, ["task/linking"]);
     }
 
     #[test]
-    fn revision_query_propagates_a_document_revision_git_failure() {
-        let mut store = setup();
-        seed_code_annotations(&mut store);
-        seed_linking_task(&mut store, "broken", "rdm:src/src/lib.rs@broken-branch");
-        let source = code_source().with_failing_rev_parse("broken-branch");
-        let err = code_annotations(&store, &source, "demo", &code_target(LIB, Some(H1), None))
-            .unwrap_err();
-        assert!(matches!(&err, Error::Git(_)), "{err:?}");
+    fn code_annotations_with_no_parts_and_no_links_checks_the_path() {
+        let store = setup();
+        let source = code_source();
+        let entries = code_annotations(
+            &store,
+            &source,
+            "demo",
+            &code_target(LIB, None, None),
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(entries.is_empty());
+        let err = code_annotations(
+            &store,
+            &source,
+            "demo",
+            &code_target("src/nope.rs", None, None),
+            Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::Error::SourcePathNotFound { .. }),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn annotation_query_resolves_the_targets_revision() {
+        let source = code_source();
+        assert_eq!(
+            annotation_query(
+                &source,
+                &BacklinkTarget::Commit {
+                    rev: H1.to_string()
+                }
+            )
+            .unwrap(),
+            AnnotationQuery::Commit {
+                rev: H1.to_string()
+            }
+        );
+        assert_eq!(
+            annotation_query(&source, &code_target(LIB, Some("main"), Some((2, None)))).unwrap(),
+            AnnotationQuery::Path {
+                path: LIB.to_string(),
+                pinned: Some(H1.to_string()),
+            }
+        );
+        let err = annotation_query(
+            &source,
+            &BacklinkTarget::Commit {
+                rev: "deadbeef".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, crate::error::Error::SourceRevisionNotFound { .. }),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -5572,7 +5121,7 @@ Summary.
             }
             .doc_ref(),
         );
-        let err = code_annotations(&store, &code_source(), "demo", &item).unwrap_err();
+        let err = code_annotations(&store, &code_source(), "demo", &item, Vec::new()).unwrap_err();
         assert!(
             matches!(err, crate::error::Error::InvalidBacklinkTarget { .. }),
             "{err:?}"

@@ -1540,34 +1540,42 @@ mod tests {
     /// Adds a review of `fix-login-bug` with a distinctive summary and one
     /// distinctive comment body, returning its id.
     fn add_review(store: &mut MemoryStore) -> String {
-        let doc = rdm_core::ops::reviews::create_review(
-            store,
-            rdm_core::ops::reviews::CreateReview {
-                project: "acme",
-                author: "ed",
+        // Written as the review kind's typed view: the review operations
+        // live in the reviews extension, which this crate does not link.
+        let id = "2026-07-01-1100-rvw1".to_string();
+        let doc = rdm_core::document::Document {
+            frontmatter: rdm_core::model::Review {
+                id: id.clone(),
+                author: "ed".to_string(),
                 target: rdm_core::model::ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login-bug".to_string(),
                 }),
-                body: Some("Summary mentions zanzibar explicitly."),
+                state: rdm_core::model::ReviewState::Draft,
+                verdict: None,
+                created: chrono::Utc::now(),
+                submitted: None,
+                created_commit: None,
                 implements: None,
                 change_branch: None,
                 follows: None,
+                comments: vec![rdm_core::model::ReviewComment {
+                    anchor_state: Some(rdm_core::model::AnchorState::WholeDocument),
+                    intended_path: None,
+                    document: None,
+                    id: 1,
+                    doc: None,
+                    status: rdm_core::model::ReviewCommentStatus::Open,
+                    applied_commit: None,
+                    applied_commit_repo: None,
+                    anchor: None,
+                    body: "Comment mentions quokka explicitly.".to_string(),
+                    reply: None,
+                }],
             },
-        )
-        .unwrap();
-        let id = doc.frontmatter.id.clone();
-        rdm_core::ops::reviews::add_comment(
-            store,
-            rdm_core::ops::reviews::AddComment {
-                project: "acme",
-                review_id: &id,
-                body: "Comment mentions quokka explicitly.",
-                doc: None,
-                anchor: None,
-                ..Default::default()
-            },
-        )
-        .unwrap();
+            body: "Summary mentions zanzibar explicitly.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        };
+        rdm_core::io::write_review(store, "acme", &id, &doc).unwrap();
         id
     }
 

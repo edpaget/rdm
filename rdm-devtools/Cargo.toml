@@ -50,3 +50,4 @@ toml = { workspace = true }
 
 [dev-dependencies]
 minijinja = { workspace = true }
+rdm-ext-reviews = { path = "../rdm-ext-reviews" }

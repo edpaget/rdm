@@ -203,7 +203,7 @@ fn parse_ls_tree_kind(bytes: &[u8]) -> Option<SourceObjectKind> {
 ///   external diff driver replaces git's own diff machinery entirely: it is
 ///   *executed*, and whatever it writes is the output. A driver that prints
 ///   nothing in git's unified format — a `difftool`-style wrapper, a
-///   graphical differ, a linting script — makes `rdm_core::change::parse_hunks`-shaped
+///   graphical differ, a linting script — makes `rdm_ext_reviews::change::parse_hunks`-shaped
 ///   output come back empty, so a genuinely
 ///   modified file is refused as "not touched by `<base>..<head>`"; a driver
 ///   that exits non-zero fails the diff outright. Executing an

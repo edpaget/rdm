@@ -1415,7 +1415,8 @@ impl From<ItemRef> for ReviewTarget {
 /// This is a pure shape check with no repository access: it does not prove
 /// the SHA names an existing commit, only that it has the right form to be
 /// one.
-pub(crate) fn is_full_commit_sha(s: &str) -> bool {
+#[must_use]
+pub fn is_full_commit_sha(s: &str) -> bool {
     s.len() == 40
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -1561,7 +1562,7 @@ impl ReviewTarget {
     }
 
     /// Returns the target's kind discriminant, for kind-only filtering (see
-    /// [`ReviewFilter`](crate::ops::reviews::ReviewFilter)).
+    /// `rdm_ext_reviews::ops::ReviewFilter`).
     #[must_use]
     pub fn kind(&self) -> ReviewTargetKind {
         match self {
@@ -1761,7 +1762,7 @@ pub enum Anchor {
     /// terminator dropped), captured by rdm at write time — a caller never
     /// supplies it. The range is never remapped through later edits: it
     /// resolves only where the same-numbered lines still equal `snippet`
-    /// (see [`crate::anchor::resolve`]).
+    /// (see `rdm_ext_reviews::anchor::resolve`).
     ///
     /// Well-formed means all three fields are present and typed,
     /// `start_line >= 1` and `end_line >= start_line`; any other
@@ -1786,12 +1787,12 @@ pub enum Anchor {
     /// quote the reviewer chose is only literally true if nothing else from
     /// the file is copied in. Duplicate occurrences are therefore
     /// disambiguated with `occurrence` (1-based, exactly the vocabulary
-    /// [`crate::anchor::derive_text_quote`] already uses) plus the recorded
+    /// `rdm_ext_reviews::anchor::derive_text_quote` already uses) plus the recorded
     /// `start_line`/`end_line`, rather than with surrounding text.
     ///
     /// The line range is the range the quote occupied in `path` at the
     /// review target's `head`, recorded so
-    /// [`crate::change::permalink_for`] can emit an
+    /// `rdm_ext_reviews::change::permalink_for` can emit an
     /// `rdm:src/<path>@<head>#L<start>-L<end>` permalink with no source
     /// checkout present.
     FileQuote {
@@ -1995,7 +1996,7 @@ impl<'de> Deserialize<'de> for Anchor {
 /// without a quote on purpose. Every other known value is a reason an
 /// anchor that *was* wanted could not be kept: the run-time refusals core
 /// reports when it derives an anchor (see
-/// [`crate::ops::reviews::anchor_refusal_reason`]) plus the build-time drops a
+/// `rdm_ext_reviews::ops::anchor_refusal_reason`) plus the build-time drops a
 /// writer decides before asking (`path-missing`, `outside-hunk`,
 /// `start-fallback`).
 ///
@@ -2293,7 +2294,7 @@ pub struct Review {
     /// covers the commits from the followed review's head to its own head
     /// (`followed.head..head`), and its `target.base` is the followed
     /// review's head. Written only at creation
-    /// ([`crate::ops::reviews::create_review`]) and never changed afterwards.
+    /// (`rdm_ext_reviews::ops::create_review`) and never changed afterwards.
     /// Absent on a review that follows nothing, so every pre-existing review
     /// file still loads and re-serializes unchanged.
     ///
@@ -2371,7 +2372,7 @@ impl Review {
     ///
     /// This is the single definition of "open" shared by the
     /// `open_comments` list filter
-    /// ([`ReviewFilter`](crate::ops::reviews::ReviewFilter)), the check that
+    /// (`rdm_ext_reviews::ops::ReviewFilter`), the check that
     /// refuses to close a review as `addressed`, and the open-review counts,
     /// so they cannot disagree.
     ///

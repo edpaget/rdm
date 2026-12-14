@@ -12,14 +12,14 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::RunDriver;
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_core::model::{
     Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, RoadmapSort, TaskStatus,
     TaskStatusFilter,
 };
-#[cfg(feature = "git")]
-use rdm_core::ops::reviews::OnAnchorFailure;
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
+use rdm_ext_reviews::ops::OnAnchorFailure;
 
 #[derive(Parser)]
 #[command(
@@ -324,7 +324,7 @@ pub(crate) enum Command {
         command: SessionCommand,
     },
     /// Author document reviews and inspect items awaiting implementation review.
-    #[cfg(feature = "git")]
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
     #[command(
         after_help = "Command families:\n  Author document reviews:\n      start, comment, submit, list, show, update, delete, requests\n  Inspect items awaiting implementation review (the needs-review queue):\n      pending, restamp, blocked"
     )]
@@ -1641,7 +1641,7 @@ pub(crate) struct ReviewSourceArgs {
     pub no_code: bool,
 }
 
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 #[derive(Subcommand)]
 pub(crate) enum ReviewCommand {
     /// Resolve a committed source range without creating or changing worktrees.
@@ -1825,7 +1825,7 @@ pub(crate) enum ReviewCommand {
             value_name = "START[-END]",
             conflicts_with_all = ["quote", "anchor_state", "intended_path"]
         )]
-        line: Option<rdm_core::anchor::LineRange>,
+        line: Option<rdm_ext_reviews::anchor::LineRange>,
         /// Scope the comment to one of the roadmap's phases
         /// (`phase/<stem-or-number>`). Only valid on roadmap reviews.
         #[arg(long)]
@@ -1995,7 +1995,7 @@ pub(crate) enum ReviewCommand {
 ///
 /// `draft` and `submitted` are deliberately unrepresentable: submission goes
 /// through `rdm review submit` (verdict-gated) and nothing returns to draft.
-#[cfg(feature = "git")]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(crate) enum ReviewTransitionArg {
     /// Close the review as addressed (every comment must be resolved).
@@ -2004,8 +2004,8 @@ pub(crate) enum ReviewTransitionArg {
     Dismissed,
 }
 
-#[cfg(feature = "git")]
-impl From<ReviewTransitionArg> for rdm_core::ops::reviews::ReviewTransition {
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
+impl From<ReviewTransitionArg> for rdm_ext_reviews::ops::ReviewTransition {
     fn from(arg: ReviewTransitionArg) -> Self {
         match arg {
             ReviewTransitionArg::Addressed => Self::Addressed,

@@ -19,9 +19,9 @@
 //! 1. **Bounds** — the range is non-empty, in bounds, on `char`
 //!    boundaries, and not whitespace-only.
 //! 2. **Round-trip through core** — the source slice is turned into a
-//!    text-quote anchor via [`rdm_core::anchor::derive_text_quote`]
+//!    text-quote anchor via [`rdm_ext_reviews::anchor::derive_text_quote`]
 //!    (occurrence-disambiguated when the quote repeats), and
-//!    [`rdm_core::anchor::resolve`] must re-locate that anchor at
+//!    [`rdm_ext_reviews::anchor::resolve`] must re-locate that anchor at
 //!    *exactly* the claimed byte range.
 //! 3. **Rendered cross-check** — the visible text of the source range
 //!    (reconstructed from [`crate::markdown::source_runs`]) must equal the
@@ -31,8 +31,8 @@
 //!    mapped the selection to the wrong source position produces a slice
 //!    whose visible text does not match.
 
-use rdm_core::anchor::{QuoteSelector, derive_text_quote, resolve};
 use rdm_core::model::Anchor;
+use rdm_ext_reviews::anchor::{QuoteSelector, derive_text_quote, resolve};
 
 use crate::markdown::source_runs;
 
@@ -418,10 +418,10 @@ mod tests {
     /// Pins the arbitrated capture semantics ahead of a git-backed server
     /// store: web selections are made against the RENDERED CURRENT body,
     /// so the web path derives against
-    /// `rdm_core::anchor::current_body_for_comment` and anchors text
+    /// `rdm_ext_reviews::anchor::current_body_for_comment` and anchors text
     /// added after the review started — while the CLI-semantics path
     /// (quotes typed blind, pinned to `created_commit` via
-    /// `rdm_core::anchor::body_for_comment`) rejects that same text.
+    /// `rdm_ext_reviews::anchor::body_for_comment`) rejects that same text.
     #[test]
     fn web_path_anchors_current_body_where_cli_pinned_path_rejects() {
         use rdm_core::document::Document;
@@ -479,7 +479,8 @@ mod tests {
         // WEB path: the browser selected "Added since review" in the
         // rendered current body; the anchor derives and round-trips.
         let current =
-            rdm_core::anchor::current_body_for_comment(&store, "test", &review, None).unwrap();
+            rdm_ext_reviews::anchor::current_body_for_comment(&store, "test", &review, None)
+                .unwrap();
         let (s, e) = range_of(&current, "Added since review");
         match anchor_from_selection(&current, s, e, "Added since review") {
             SelectionOutcome::Anchored(anchor) => {
@@ -491,12 +492,16 @@ mod tests {
         // CLI-semantics path: the created_commit-pinned body predates the
         // text, so a blind quote for it is rejected outright.
         let (pinned, at) =
-            rdm_core::anchor::body_for_comment(&store, "test", &review, None).unwrap();
+            rdm_ext_reviews::anchor::body_for_comment(&store, "test", &review, None).unwrap();
         assert_eq!(at.as_deref(), Some(created_sha.as_str()));
         assert!(!pinned.contains("Added since review"));
-        let err =
-            rdm_core::anchor::derive_text_quote(&pinned, "Added since review", None, at.as_deref())
-                .unwrap_err();
-        assert!(matches!(err, rdm_core::error::Error::QuoteNotFound { .. }));
+        let err = rdm_ext_reviews::anchor::derive_text_quote(
+            &pinned,
+            "Added since review",
+            None,
+            at.as_deref(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, rdm_ext_reviews::Error::QuoteNotFound { .. }));
     }
 }

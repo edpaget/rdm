@@ -34,6 +34,11 @@ read_rows! {
     }; Opts::default().cwd(crate::fixture::code()),
     backlinks_path: ["backlinks", "rdm:src/src/lib.rs", "--project", "fbm"]
         => "link.backlinks" { "project": "fbm", "reference": "rdm:src/src/lib.rs" },
+    backlinks_change_head: [
+        "backlinks", format!("rdm:src@{}", meta("feature_sha")), "--project", "fbm"
+    ] => "link.backlinks" {
+        "project": "fbm", "reference": format!("rdm:src@{}", meta("feature_sha"))
+    }; Opts::default().cwd(crate::fixture::code()),
 }
 
 write_rows! {

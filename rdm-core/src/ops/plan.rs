@@ -540,7 +540,7 @@ pub fn update_plan(
 /// Sets a plan's status, bumping its `updated` date.
 ///
 /// This is the one write path for a plan's status, and it enforces two rules
-/// the review-derived flips in [`crate::ops::reviews::submit_review`] depend
+/// the review-derived flips in `rdm_ext_reviews::ops::submit_review` depend
 /// on:
 ///
 /// - **`superseded` is terminal.** A plan already

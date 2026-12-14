@@ -26,11 +26,6 @@ pub mod phase;
 pub mod plan;
 /// Project operations: create, list.
 pub mod project;
-/// Review operations: enumerate items awaiting review.
-pub mod review;
-/// Review-document operations: create, comment, submit, transition, list,
-/// delete.
-pub mod reviews;
 /// Roadmap operations: create, update, delete, list, archive, split, dependencies.
 pub mod roadmap;
 /// What `phase update`/`task update` read from the invoking environment
@@ -49,7 +44,6 @@ pub mod update;
 pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
 pub use phase::CreatePhase;
 pub use plan::CreatePlan;
-pub use reviews::CreateReview;
 pub use roadmap::CreateRoadmap;
 pub use task::CreateTask;
 pub use update::{
@@ -82,7 +76,23 @@ use crate::store::Store;
 /// Propagates any error from `f` or from the commit. On error nothing is
 /// committed; the caller may discard the staged changes.
 pub fn mutate<S: Store, T>(store: &mut S, f: impl FnOnce(&mut S) -> Result<T>) -> Result<T> {
+    mutate_with(store, f)
+}
+
+/// [`mutate`] for an operation whose error type is not core's own — an
+/// extension's, which wraps core's errors (`rdm_ext_reviews::Error`, say).
+///
+/// # Errors
+///
+/// Propagates any error from `f`, or the commit's, converted into `E`. On
+/// error nothing is committed; the caller may discard the staged changes.
+pub fn mutate_with<S: Store, T, E: From<crate::error::Error>>(
+    store: &mut S,
+    f: impl FnOnce(&mut S) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
     let out = f(store)?;
-    store.commit()?;
+    store
+        .commit()
+        .map_err(|err| E::from(crate::error::Error::from(err)))?;
     Ok(out)
 }

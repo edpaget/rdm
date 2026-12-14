@@ -456,7 +456,7 @@ mod tests {
             |_| unreachable!("a source path is not a document"),
         )
         .unwrap();
-        let annotations = rdm_core::ops::reviews::code_annotations(
+        let annotations = rdm_ext_reviews::ops::code_annotations(
             rdm_core::builtin_kinds::builtin(),
             &store,
             &source,

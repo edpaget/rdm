@@ -2015,7 +2015,7 @@ fn malformed_identities_without_comments_are_rejected_offline() {
 
 /// An option-shaped stored `change_branch` is refused by the adapter's
 /// pre-spawn guard ([`rdm_core::error::Error::InvalidChangeRevisionInput`]),
-/// and under `rdm_core::change::resolve_drift_tip` that refusal is
+/// and under `rdm_ext_reviews::change::resolve_drift_tip` that refusal is
 /// **propagated, not swallowed**: `rdm review show` degrades to
 /// all-unresolved with a note naming the refusal, rather than silently
 /// measuring drift against a *different* revision (HEAD).

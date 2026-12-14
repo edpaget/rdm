@@ -216,12 +216,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::DocumentNotFound(_)
         | E::PlanImplementsMissing(_)
         | E::PlanSupersedesMissing(_)
-        | E::ReviewImplementsMissing(_)
         | E::ReviewNotFound(_)
-        | E::ReviewTargetMissing(_)
-        | E::CommentNotFound { .. }
-        | E::ChangeRevisionNotFound(_)
-        | E::ChangeBaseNotFound(_)
         | E::SourceRevisionNotFound { .. }
         | E::SourcePathNotFound { .. }
         | E::BodyAtRevisionMissing { .. }
@@ -234,11 +229,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::TaskAlreadyConsolidated(_)
         | E::CyclicDependency(_)
         | E::RoadmapHasIncompletePhases(_)
-        | E::ReviewNotDraft(_)
-        | E::ReviewNotSubmitted(_)
-        | E::ReviewClosed { .. }
-        | E::ReviewInvalidTransition { .. }
-        | E::ReviewOpenComments { .. }
         | E::StartHeadAlreadyRecorded { .. }
         | E::PhaseEstimateConflict(_)
         | E::StaleWrite { .. }
@@ -258,51 +248,15 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ReviewImplementsNotApplicable(_)
         | E::ReviewImplementsNoApprovedPlan(_)
         | E::ReviewImplementsAmbiguous { .. }
-        | E::ReviewImplementsNoWorktree
-        | E::ReviewImplementsUnreadableWorktree(_)
-        | E::ReviewImplementsWholeRoadmap(_)
-        | E::ReviewBaseNotApplicable
-        | E::ReviewFollowsNotApplicable(_)
-        | E::ReviewFollowsNotAChange { .. }
-        | E::ReviewFollowsImplementsMismatch { .. }
-        | E::ChangeFollowUpNotAncestor { .. }
-        | E::ChangeFollowUpEmptyRange { .. }
         | E::ReviewSourceItemMismatch { .. }
         | E::ReviewSourceBranchChanged { .. }
         | E::ReviewSourceDetached { .. }
-        | E::InvalidAppliedCommit(_)
-        | E::CommentDocOutOfScope(_)
-        | E::CommentDocNotApplicable
-        | E::ReviewMissingVerdict(_)
-        | E::ReviewEmpty(_)
         | E::InvalidReviewTargetRef(_)
         | E::InvalidBacklinkTarget { .. }
-        | E::InvalidCommentDocRef(_)
-        | E::QuoteNotFound { .. }
-        | E::QuoteAmbiguous { .. }
-        | E::QuoteOccurrenceOutOfRange { .. }
-        | E::LineRangeOutOfRange { .. }
-        | E::LineAnchorNotApplicable(_)
-        | E::LineAnchorWithQuote
-        | E::LineAnchorMustBeDerived
-        | E::QuoteOutsideChangedHunks { .. }
         | E::ChangeTargetHasNoDocument(_)
         | E::UnregisteredKind(_)
         | E::ChangePathNotInRevision { .. }
         | E::ChangePathNotLinkable { .. }
-        | E::ChangePathNotAFile { .. }
-        | E::ChangeHeadNotInSource { .. }
-        | E::ChangeEmptyReviewedRange { .. }
-        | E::ChangeNoMergeBase { .. }
-        | E::ChangeTipUnresolvable { .. }
-        | E::ChangeQuoteNeedsPath
-        | E::ChangePathNeedsQuote
-        | E::CommentAnchorStateWithAnchor
-        | E::CommentPathNotApplicable(_)
-        | E::CommentDocumentNotApplicable(_)
-        | E::CommentDocumentWithAnchor
-        | E::CommentDocumentIsChange(_)
-        | E::ChangeAnchorNeedsSource
         | E::SourcePathNotAFile { .. }
         | E::ReservedRoadmapSlug(_)
         | E::ProjectNotSpecified

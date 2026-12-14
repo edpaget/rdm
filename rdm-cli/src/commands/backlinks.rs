@@ -85,9 +85,21 @@ fn run_code(
     target: &BacklinkTarget,
 ) -> Result<()> {
     let source = crate::source_repo::discover_source_repo(store, project)?;
-    let annotations =
-        rdm_core::ops::reviews::code_annotations(builtin(), store, &source, project, target)
-            .context("failed to find code annotations")?;
+    // The review comments anchored on the location are the reviews
+    // extension's; a build without it lists document links only.
+    #[cfg(feature = "ext-reviews")]
+    let annotations = rdm_ext_reviews::code_annotations(builtin(), store, &source, project, target)
+        .context("failed to find code annotations")?;
+    #[cfg(not(feature = "ext-reviews"))]
+    let annotations = rdm_core::ops::links::code_annotations(
+        builtin(),
+        store,
+        &source,
+        project,
+        target,
+        Vec::new(),
+    )
+    .context("failed to find code annotations")?;
     match format {
         OutputFormat::Json => {
             let arr: Vec<_> = annotations

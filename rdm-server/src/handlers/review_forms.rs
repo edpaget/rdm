@@ -4,7 +4,7 @@
 //! `GET`/`POST` with urlencoded bodies, while the review REST API
 //! (`crate::handlers::reviews`) is JSON-only and needs `PATCH`/`DELETE`
 //! for half its operations. Each handler here is a thin urlencoded shim
-//! over the same `rdm_core::ops::reviews` operations — no business rule is
+//! over the same `rdm_ext_reviews::ops` operations — no business rule is
 //! re-implemented at this layer.
 //!
 //! Every action follows Post/Redirect/Get: on success it `303`s back to
@@ -44,7 +44,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_perc
 use serde::Deserialize;
 
 use crate::content_type::ResponseFormat;
-use crate::error::error_response;
+use crate::error::{error_response, review_error_response};
 use crate::extract::see_other_response;
 use crate::review_views::target_detail_href;
 use crate::selection::{SelectionOutcome, anchor_from_selection};
@@ -53,7 +53,7 @@ use crate::templates::DraftPanelFragment;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{CommentDoc, CommentDocKind, ReviewState, ReviewTarget, Verdict};
 use rdm_core::ops::BodyUpdate;
-use rdm_core::ops::reviews::{
+use rdm_ext_reviews::ops::{
     AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewFilter, ReviewTransition,
     UpdateComment,
 };
@@ -214,8 +214,8 @@ fn review_target_href(
     project: &str,
     review_id: &str,
 ) -> Result<String, Response> {
-    let doc = rdm_core::ops::reviews::get_review(store, project, review_id)
-        .map_err(|e| error_response(e, ResponseFormat::Html))?;
+    let doc = rdm_ext_reviews::ops::get_review(store, project, review_id)
+        .map_err(|e| review_error_response(e, ResponseFormat::Html))?;
     Ok(target_detail_href(project, &doc.frontmatter.target))
 }
 
@@ -270,7 +270,7 @@ pub async fn start_review_form(
 
     // Resume semantics: one open draft per (document, author).
     let existing = match rdm_core::io::list_reviews(&store, &project) {
-        Ok(all) => rdm_core::ops::reviews::filter_reviews(
+        Ok(all) => rdm_ext_reviews::ops::filter_reviews(
             all,
             &ReviewFilter {
                 target: Some(target.clone()),
@@ -285,8 +285,8 @@ pub async fn start_review_form(
         Err(e) => return redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
     };
     if existing.is_none() {
-        let created = rdm_core::ops::mutate(&mut store, |s| {
-            rdm_core::ops::reviews::create_review(
+        let created = rdm_core::ops::mutate_with(&mut store, |s| {
+            rdm_ext_reviews::ops::create_review(
                 s,
                 CreateReview {
                     project: &project,
@@ -341,9 +341,9 @@ pub async fn add_comment_form(
     Form(req): Form<AddCommentForm>,
 ) -> Response {
     let mut store = state.store();
-    let review = match rdm_core::ops::reviews::get_review(&store, &project, &review_id) {
+    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
         Ok(doc) => doc,
-        Err(e) => return error_response(e, ResponseFormat::Html),
+        Err(e) => return review_error_response(e, ResponseFormat::Html),
     };
     let target = review.frontmatter.target.clone();
     let target_href = target_detail_href(&project, &target);
@@ -356,8 +356,8 @@ pub async fn add_comment_form(
             redirect_err(&target_href, DRAFT_FRAGMENT, message)
         };
     }
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::add_comment(
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::add_comment(
             s,
             AddComment {
                 project: &project,
@@ -443,9 +443,9 @@ pub async fn anchor_comment_form(
     Form(req): Form<AnchorCommentForm>,
 ) -> Response {
     let mut store = state.store();
-    let review = match rdm_core::ops::reviews::get_review(&store, &project, &review_id) {
+    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
         Ok(doc) => doc,
-        Err(e) => return error_response(e, ResponseFormat::Html),
+        Err(e) => return review_error_response(e, ResponseFormat::Html),
     };
     let target = review.frontmatter.target.clone();
     let target_href = target_detail_href(&project, &target);
@@ -475,7 +475,7 @@ pub async fn anchor_comment_form(
     // capture-time one. The derivation context is therefore "current"
     // (`derive_text_quote` runs with `commit: None` inside
     // `anchor_from_selection`).
-    let anchor_body = match rdm_core::anchor::current_body_for_comment(
+    let anchor_body = match rdm_ext_reviews::anchor::current_body_for_comment(
         &store,
         &project,
         &review.frontmatter,
@@ -505,8 +505,8 @@ pub async fn anchor_comment_form(
             "fallback",
         ),
     };
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::add_comment(
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::add_comment(
             s,
             AddComment {
                 project: &project,
@@ -565,9 +565,9 @@ pub async fn edit_comment_form(
     let mut store = state.store();
     // Loaded (not just href-resolved) so the posted scope can be compared
     // against the comment's current one below.
-    let review = match rdm_core::ops::reviews::get_review(&store, &project, &review_id) {
+    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
         Ok(doc) => doc,
-        Err(e) => return error_response(e, ResponseFormat::Html),
+        Err(e) => return review_error_response(e, ResponseFormat::Html),
     };
     let target = review.frontmatter.target.clone();
     let target_href = target_detail_href(&project, &target);
@@ -575,8 +575,8 @@ pub async fn edit_comment_form(
     let Ok(comment_id) = comment_id.parse::<u32>() else {
         // Comment ids are template-generated; a non-numeric one is a
         // tampered URL, not a user mistake worth a friendly banner.
-        return error_response(
-            rdm_core::error::Error::CommentNotFound {
+        return review_error_response(
+            rdm_ext_reviews::Error::CommentNotFound {
                 review_id: review_id.clone(),
                 comment_id: 0,
             },
@@ -606,8 +606,8 @@ pub async fn edit_comment_form(
             None => DocUpdate::Clear,
         }
     };
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::update_comment(
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::update_comment(
             s,
             UpdateComment {
                 project: &project,
@@ -643,24 +643,24 @@ pub async fn remove_comment_form(
     headers: HeaderMap,
 ) -> Response {
     let mut store = state.store();
-    let review = match rdm_core::ops::reviews::get_review(&store, &project, &review_id) {
+    let review = match rdm_ext_reviews::ops::get_review(&store, &project, &review_id) {
         Ok(doc) => doc,
-        Err(e) => return error_response(e, ResponseFormat::Html),
+        Err(e) => return review_error_response(e, ResponseFormat::Html),
     };
     let target = review.frontmatter.target.clone();
     let target_href = target_detail_href(&project, &target);
     let json = wants_json(&headers);
     let Ok(comment_id) = comment_id.parse::<u32>() else {
-        return error_response(
-            rdm_core::error::Error::CommentNotFound {
+        return review_error_response(
+            rdm_ext_reviews::Error::CommentNotFound {
                 review_id: review_id.clone(),
                 comment_id: 0,
             },
             ResponseFormat::Html,
         );
     };
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::remove_comment(s, &project, &review_id, comment_id)
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::remove_comment(s, &project, &review_id, comment_id)
     });
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
@@ -713,16 +713,16 @@ pub async fn submit_review_form(
             }
         },
     };
-    let result = rdm_core::ops::mutate(&mut store, |s| {
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
         if !req.summary.trim().is_empty() {
-            rdm_core::ops::reviews::set_summary(
+            rdm_ext_reviews::ops::set_summary(
                 s,
                 &project,
                 &review_id,
                 BodyUpdate::Set(req.summary.clone()),
             )?;
         }
-        rdm_core::ops::reviews::submit_review(s, &project, &review_id, verdict)
+        rdm_ext_reviews::ops::submit_review(s, &project, &review_id, verdict)
     });
     // One shared post-mutate helper for all 22 handler mutation sites — the
     // policy lives in `AppState`, and no handler ever touches a commit
@@ -749,8 +749,8 @@ pub async fn dismiss_review_form(
         Err(response) => return response,
     };
     let fragment = format!("review-{review_id}");
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::update_review(s, &project, &review_id, ReviewTransition::Dismissed)
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::update_review(s, &project, &review_id, ReviewTransition::Dismissed)
     });
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
@@ -775,8 +775,8 @@ pub async fn delete_review_form(
         Ok(href) => href,
         Err(response) => return response,
     };
-    let result = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::reviews::delete_review(s, &project, &review_id, false)
+    let result = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_reviews::ops::delete_review(s, &project, &review_id, false)
     });
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
@@ -1128,7 +1128,7 @@ mod tests {
             decoded_location(&response),
             "/projects/demo/tasks/fix-login#review-draft"
         );
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.comments.len(), 1);
         assert_eq!(doc.frontmatter.comments[0].body, "General note.");
         assert!(doc.frontmatter.comments[0].doc.is_none());
@@ -1147,7 +1147,7 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), 303);
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         let comment = &doc.frontmatter.comments[0];
         assert_eq!(comment.doc.as_ref().unwrap().stem, "phase-1-one");
     }
@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
         assert!(location.contains("must not be empty"), "{location}");
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert!(doc.frontmatter.comments.is_empty());
     }
 
@@ -1232,7 +1232,7 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), 303);
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.comments[0].body, "Reworded.");
         assert!(doc.frontmatter.comments[0].doc.is_none());
 
@@ -1246,7 +1246,7 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), 303);
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(
             doc.frontmatter.comments[0].doc.as_ref().unwrap().stem,
             "phase-1-one"
@@ -1392,7 +1392,7 @@ mod tests {
             !location.contains("draft_error="),
             "unchanged stale scope must not error: {location}"
         );
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.comments[0].body, "Reworded note.");
         assert_eq!(
             doc.frontmatter.comments[0].doc.as_ref().unwrap().stem,
@@ -1463,7 +1463,7 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), 303);
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.comments.len(), 1);
         // Remaining ids are not renumbered.
         assert_eq!(doc.frontmatter.comments[0].id, 1);
@@ -1513,7 +1513,7 @@ mod tests {
         let location = decoded_location(&response);
         assert!(location.contains("verdict"), "{location}");
         assert!(location.ends_with("#review-draft"), "{location}");
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Draft);
     }
 
@@ -1542,7 +1542,7 @@ mod tests {
             decoded_location(&response),
             format!("/projects/demo/tasks/fix-login#review-{id}")
         );
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
         assert_eq!(
             doc.frontmatter.verdict,
@@ -1558,7 +1558,7 @@ mod tests {
         // Seed a summary through core, then submit with a blank textarea.
         {
             let mut store = state.store();
-            rdm_core::ops::reviews::set_summary(
+            rdm_ext_reviews::ops::set_summary(
                 &mut store,
                 "demo",
                 &id,
@@ -1576,7 +1576,7 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), 303);
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
         assert_eq!(doc.body, "Existing notes.\n");
     }
@@ -1623,7 +1623,7 @@ mod tests {
             decoded_location(&response),
             format!("/projects/demo/tasks/fix-login#review-{id}")
         );
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Dismissed);
     }
 
@@ -1683,7 +1683,7 @@ mod tests {
         let location = decoded_location(&response);
         assert!(location.contains("not a draft"), "{location}");
         // Still there.
-        assert!(rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).is_ok());
+        assert!(rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).is_ok());
     }
 
     // -- full loop (acceptance criteria sequence, zero JS) --
@@ -1735,7 +1735,7 @@ mod tests {
         // The file on disk matches: submitted, request-changes, two
         // comments with the edited body and the doc scope intact.
         let store = state.store();
-        let doc = rdm_core::ops::reviews::get_review(&store, "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&store, "demo", &id).unwrap();
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
         assert_eq!(
             doc.frontmatter.verdict,
@@ -1755,9 +1755,9 @@ mod tests {
 
         // `rdm review requests` lists submitted request-changes reviews:
         // pin the same filter the CLI applies.
-        let requests = rdm_core::ops::reviews::filter_reviews(
+        let requests = rdm_ext_reviews::ops::filter_reviews(
             rdm_core::io::list_reviews(&store, "demo").unwrap(),
-            &rdm_core::ops::reviews::ReviewFilter {
+            &rdm_ext_reviews::ops::ReviewFilter {
                 state: Some(ReviewState::Submitted),
                 verdict: Some(rdm_core::model::Verdict::RequestChanges),
                 ..Default::default()
@@ -1773,7 +1773,7 @@ mod tests {
 
     /// The one comment of review `id`, straight from core.
     fn only_comment(state: &AppState, id: &str) -> rdm_core::model::ReviewComment {
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", id).unwrap();
         assert_eq!(doc.frontmatter.comments.len(), 1);
         doc.frontmatter.comments[0].clone()
     }
@@ -1813,7 +1813,7 @@ mod tests {
         );
         // The stored anchor re-resolves to the exact selected span.
         assert_eq!(
-            rdm_core::anchor::resolve("Task body.\n", &anchor),
+            rdm_ext_reviews::anchor::resolve("Task body.\n", &anchor),
             Some(0..9)
         );
     }
@@ -1899,7 +1899,7 @@ mod tests {
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
         assert!(location.contains("must not be empty"), "{location}");
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert!(doc.frontmatter.comments.is_empty());
     }
 
@@ -1968,7 +1968,7 @@ mod tests {
         assert_eq!(comment.doc.as_ref().unwrap().stem, "phase-1-one");
         let anchor = comment.anchor.expect("anchor stored");
         assert_eq!(
-            rdm_core::anchor::resolve("Phase body.\n", &anchor),
+            rdm_ext_reviews::anchor::resolve("Phase body.\n", &anchor),
             Some(0..10),
             "anchor must re-resolve against the phase body"
         );
@@ -2011,7 +2011,7 @@ mod tests {
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
         assert!(location.contains("draft_error="), "{location}");
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert!(doc.frontmatter.comments.is_empty(), "no comment stored");
     }
 
@@ -2030,7 +2030,7 @@ mod tests {
         assert_eq!(response.status(), 303);
         let location = decoded_location(&response);
         assert!(location.contains("roadmap review"), "{location}");
-        let doc = rdm_core::ops::reviews::get_review(&state.store(), "demo", &id).unwrap();
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
         assert!(doc.frontmatter.comments.is_empty(), "no comment stored");
     }
 
@@ -2051,7 +2051,7 @@ mod tests {
         assert!(comment.doc.is_none());
         let anchor = comment.anchor.expect("anchor stored");
         assert_eq!(
-            rdm_core::anchor::resolve("Roadmap body.\n", &anchor),
+            rdm_ext_reviews::anchor::resolve("Roadmap body.\n", &anchor),
             Some(0..12)
         );
     }

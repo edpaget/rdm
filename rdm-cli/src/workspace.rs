@@ -181,7 +181,7 @@ impl WorkspaceOwner {
     /// The source repository's worktrees for `review source`, which binds
     /// the selected source whether or not it is distinct from the plan
     /// repo; or why there is none.
-    #[cfg(feature = "git")]
+    #[cfg(all(feature = "git", feature = "ext-reviews"))]
     pub(crate) fn source_worktrees(&self) -> Result<&dyn rdm_core::source::WorktreeRepo, String> {
         match (&self.source_location, &self.source_worktrees) {
             (Some(Err(reason)), _) => Err(reason.clone()),

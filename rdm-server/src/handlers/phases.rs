@@ -1424,9 +1424,9 @@ mod tests {
         submit: bool,
     ) -> String {
         let mut store = state.store();
-        let doc = rdm_core::ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
                 target,
@@ -1439,9 +1439,9 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         for (anchor, doc_scope, body) in comments {
-            rdm_core::ops::reviews::add_comment(
+            rdm_ext_reviews::ops::add_comment(
                 &mut store,
-                rdm_core::ops::reviews::AddComment {
+                rdm_ext_reviews::ops::AddComment {
                     project: "demo",
                     review_id: &id,
                     body,
@@ -1453,7 +1453,7 @@ mod tests {
             .unwrap();
         }
         if submit {
-            rdm_core::ops::reviews::submit_review(
+            rdm_ext_reviews::ops::submit_review(
                 &mut store,
                 "demo",
                 &id,
@@ -1648,15 +1648,15 @@ mod tests {
             true,
         );
         let mut store = state.store();
-        rdm_core::ops::reviews::update_comment(
+        rdm_ext_reviews::ops::update_comment(
             &mut store,
-            rdm_core::ops::reviews::UpdateComment {
+            rdm_ext_reviews::ops::UpdateComment {
                 project: "demo",
                 review_id: &id,
                 comment_id: 1,
                 body: None,
-                anchor: rdm_core::ops::reviews::AnchorUpdate::Keep,
-                doc: rdm_core::ops::reviews::DocUpdate::Keep,
+                anchor: rdm_ext_reviews::ops::AnchorUpdate::Keep,
+                doc: rdm_ext_reviews::ops::DocUpdate::Keep,
                 status: Some(rdm_core::model::ReviewCommentStatus::Addressed),
                 applied_commit: Some("c2d9db220824277d2518d7cbeab8560ddd7f9448"),
                 applied_commit_repo: None,
@@ -1850,11 +1850,11 @@ mod tests {
 
         // Once dismissed, the control disappears.
         let mut store = state.store();
-        rdm_core::ops::reviews::update_review(
+        rdm_ext_reviews::ops::update_review(
             &mut store,
             "demo",
             &id,
-            rdm_core::ops::reviews::ReviewTransition::Dismissed,
+            rdm_ext_reviews::ops::ReviewTransition::Dismissed,
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();

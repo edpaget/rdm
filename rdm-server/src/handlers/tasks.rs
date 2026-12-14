@@ -158,8 +158,8 @@ pub async fn list_tasks(
             Ok(hal_response(resource))
         }
         ResponseFormat::Html => {
-            let review_counts = rdm_core::ops::reviews::count_open_reviews(&store, &project)
-                .map_err(|e| error_response(e, format))?;
+            let review_counts = rdm_ext_reviews::ops::count_open_reviews(&store, &project)
+                .map_err(|e| crate::error::review_error_response(e, format))?;
             let rows: Vec<TaskRow> = filtered
                 .iter()
                 .map(|(slug, doc)| {
@@ -1451,9 +1451,9 @@ mod tests {
     /// Authors a review of the `bug-fix` task via core ops; returns its id.
     fn author_review(state: &AppState, anchor: Option<Anchor>, submit: bool) -> String {
         let mut store = state.store();
-        let doc = rdm_core::ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
                 target: ReviewTarget::Item(ItemRef::Task {
@@ -1467,9 +1467,9 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        rdm_core::ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            rdm_core::ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
                 body: "Look at this.",
@@ -1480,7 +1480,7 @@ mod tests {
         )
         .unwrap();
         if submit {
-            rdm_core::ops::reviews::submit_review(&mut store, "demo", &id, Some(Verdict::Approve))
+            rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Approve))
                 .unwrap();
         }
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -1601,9 +1601,9 @@ mod tests {
     async fn get_task_html_renders_rdm_links_in_review_bodies() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        let doc = rdm_core::ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
                 target: ReviewTarget::Item(ItemRef::Task {
@@ -1617,9 +1617,9 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        rdm_core::ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            rdm_core::ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
                 body: "Also see [a ghost](rdm:task/does-not-exist).",
@@ -1629,7 +1629,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::reviews::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
+        rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
             .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
 
@@ -1657,9 +1657,9 @@ mod tests {
     async fn get_task_html_escapes_reviewer_controlled_fields() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        let doc = rdm_core::ops::reviews::create_review(
+        let doc = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "<script>alert(1)</script>",
                 target: ReviewTarget::Item(ItemRef::Task {
@@ -1675,9 +1675,9 @@ mod tests {
         let id = doc.frontmatter.id.clone();
         // The quote does not occur in the task body, so it renders through
         // the unresolved stored-quote preview path.
-        rdm_core::ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            rdm_core::ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,
                 body: "Hostile quote.",
@@ -1691,7 +1691,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::reviews::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
+        rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
             .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
 

@@ -84,8 +84,7 @@ impl From<&Error> for ProblemDetail {
             },
             Error::DocumentNotFound(_)
             | Error::PlanImplementsMissing(_)
-            | Error::PlanSupersedesMissing(_)
-            | Error::ReviewImplementsMissing(_) => ProblemDetail {
+            | Error::PlanSupersedesMissing(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),
                 status: 404,
@@ -122,49 +121,13 @@ impl From<&Error> for ProblemDetail {
             | Error::ReviewImplementsNotApplicable(_)
             | Error::ReviewImplementsNoApprovedPlan(_)
             | Error::ReviewImplementsAmbiguous { .. }
-            | Error::ReviewImplementsNoWorktree
-            | Error::ReviewImplementsUnreadableWorktree(_)
-            | Error::ReviewImplementsWholeRoadmap(_)
-            | Error::ReviewBaseNotApplicable
-            // Follow-up usage errors, the same class as the `implements`
-            // rules above. No route creates a follow-up yet, so these can
-            // only surface via a shared code path.
-            | Error::ReviewFollowsNotApplicable(_)
-            | Error::ReviewFollowsNotAChange { .. }
-            | Error::ReviewFollowsImplementsMismatch { .. }
-            | Error::ChangeFollowUpNotAncestor { .. }
-            | Error::ChangeFollowUpEmptyRange { .. }
+            // Change-review usage errors raised by core's shared code (the
+            // reviews extension's own refusals are mapped by class, in
+            // `From<&ExtensionError>`).
             | Error::ChangeTargetHasNoDocument(_)
             | Error::ChangePathNotInRevision { .. }
             | Error::ChangePathNotLinkable { .. }
-            | Error::ChangePathNotAFile { .. }
-            | Error::InvalidChangeRevisionInput(_)
-            | Error::ChangeRevisionNotFound(_)
-            | Error::ChangeBaseNotFound(_)
-            | Error::ChangeNoMergeBase { .. }
-            | Error::ChangeHeadNotInSource { .. }
-            // No source repository was supplied to derive a change anchor
-            // against — the same source-unavailable class as the head
-            // missing from the checkout.
-            | Error::ChangeAnchorNeedsSource
-            | Error::ChangeEmptyReviewedRange { .. }
-            | Error::ChangeQuoteNeedsPath
-            | Error::ChangePathNeedsQuote
-            // Comment-field usage errors, the same class as the
-            // quote/path pairing rules above.
-            | Error::CommentAnchorStateWithAnchor
-            | Error::CommentPathNotApplicable(_)
-            // A comment's `document` on a review that cannot carry one,
-            // combined with an anchor, or naming a change.
-            | Error::CommentDocumentNotApplicable(_)
-            | Error::CommentDocumentWithAnchor
-            | Error::CommentDocumentIsChange(_)
-            // Line-anchor usage errors: `line` on a change review, `line`
-            // alongside a quote, or a caller-built line-range anchor.
-            | Error::LineAnchorNotApplicable(_)
-            | Error::LineAnchorWithQuote
-            | Error::LineAnchorMustBeDerived
-            | Error::QuoteOutsideChangedHunks { .. } => ProblemDetail {
+            | Error::InvalidChangeRevisionInput(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
                 status: 400,
@@ -184,124 +147,20 @@ impl From<&Error> for ProblemDetail {
                     instance: None,
                 }
             }
-            // A well-formed line range the document at the review's
-            // `created_commit` cannot satisfy: the request is valid, the
-            // document is too short for it.
-            Error::SourcePathNotAFile { .. } | Error::LineRangeOutOfRange { .. } => ProblemDetail {
+            Error::SourcePathNotAFile { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Unprocessable Content".to_string(),
                 status: 422,
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::ReviewTargetMissing(msg) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("review target not found: {msg}")),
-                instance: None,
-            },
-            Error::CommentNotFound {
-                review_id,
-                comment_id,
-            } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!(
-                    "comment {comment_id} not found in review '{review_id}'"
-                )),
-                instance: None,
-            },
-            Error::ReviewNotDraft(id) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!("review '{id}' is not a draft")),
-                instance: None,
-            },
-            Error::ReviewNotSubmitted(id) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!("review '{id}' has not been submitted")),
-                instance: None,
-            },
-            Error::ReviewClosed { .. } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(err.to_string()),
-                instance: None,
-            },
-            Error::ReviewInvalidTransition {
-                review_id,
-                from,
-                to,
-            } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!(
-                    "review '{review_id}' cannot move from {from} to {to}"
-                )),
-                instance: None,
-            },
-            Error::ReviewOpenComments {
-                review_id,
-                open_count,
-            } => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!(
-                    "review '{review_id}' has {open_count} open comment(s)"
-                )),
-                instance: None,
-            },
-            Error::CommentDocOutOfScope(msg) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!("comment doc out of scope: {msg}")),
-                instance: None,
-            },
-            Error::CommentDocNotApplicable => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(
-                    "'doc' can only be set on a roadmap review, to scope a comment to one of the roadmap's phases"
-                        .to_string(),
-                ),
-                instance: None,
-            },
-            Error::ReviewMissingVerdict(id) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!(
-                    "review '{id}' cannot be submitted without a verdict"
-                )),
-                instance: None,
-            },
-            Error::ReviewEmpty(id) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!("review '{id}' has no comments and no summary")),
-                instance: None,
-            },
-            // Review target/doc reference and quote-anchor derivation errors
-            // are caller mistakes; the core Display text is already
-            // actionable (it names the searched commit and remediation).
+            // Item and backlink reference errors are caller mistakes; the
+            // core Display text is already actionable. (Comment-doc and
+            // quote-anchor refusals are the reviews extension's errors,
+            // mapped by class in `From<&ExtensionError>`.)
             Error::InvalidReviewTargetRef(_)
             | Error::UnregisteredKind(_)
             | Error::InvalidBacklinkTarget { .. }
-            | Error::InvalidCommentDocRef(_)
-            | Error::QuoteNotFound { .. }
-            | Error::QuoteAmbiguous { .. }
-            | Error::QuoteOccurrenceOutOfRange { .. }
             | Error::ReservedRoadmapSlug(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Bad Request".to_string(),
@@ -449,13 +308,6 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::InvalidAppliedCommit(_) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(err.to_string()),
-                instance: None,
-            },
             Error::ConflictingUpdate { field } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Unprocessable Content".to_string(),
@@ -491,8 +343,7 @@ impl From<&Error> for ProblemDetail {
                 }
             }
             // Internal errors: no detail leak
-            Error::ReviewIdExhausted
-            | Error::Io(_)
+            Error::Io(_)
             | Error::InvalidStoredChangeRevision { .. }
             | Error::FrontmatterParse(_)
             | Error::FrontmatterMissing
@@ -507,7 +358,6 @@ impl From<&Error> for ProblemDetail {
             | Error::Git(_)
             // The source repository has no resolvable tip: an environment
             // problem the caller cannot fix, exactly like `Error::Git`.
-            | Error::ChangeTipUnresolvable { .. }
             | Error::RootNotDetermined
             | Error::HomeNotSet { .. }
             | Error::PathResolutionFailed { .. } => ProblemDetail {
@@ -691,8 +541,8 @@ mod tests {
 
     #[test]
     fn from_invalid_applied_commit() {
-        let err = Error::InvalidAppliedCommit("abc123".to_string());
-        let pd = ProblemDetail::from(&err);
+        let err = rdm_ext_reviews::Error::InvalidAppliedCommit("abc123".to_string());
+        let pd = ProblemDetail::from(&err.into_extension_error());
         assert_eq!(pd.status, 400);
         assert_eq!(pd.title, "Bad Request");
         assert!(pd.detail.as_ref().unwrap().contains("abc123"));
@@ -743,11 +593,11 @@ mod tests {
 
     #[test]
     fn from_review_closed() {
-        let err = Error::ReviewClosed {
+        let err = rdm_ext_reviews::Error::ReviewClosed {
             review_id: "2026-09-23-1234-abcd".to_string(),
             state: rdm_core::model::ReviewState::Addressed,
         };
-        let pd = ProblemDetail::from(&err);
+        let pd = ProblemDetail::from(&err.into_extension_error());
         assert_eq!(pd.status, 409);
         assert_eq!(pd.title, "Conflict");
         let detail = pd.detail.unwrap();

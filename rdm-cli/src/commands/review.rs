@@ -1,16 +1,16 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use rdm_core::anchor::QuoteSelector;
 use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::document::Document;
 use rdm_core::model::{Review, ReviewState, ReviewTarget};
 use rdm_core::ops::BodyUpdate;
-use rdm_core::ops::review::{PendingReviewItem, PendingReviewKind};
-use rdm_core::ops::reviews::{
+use rdm_ext_reviews::anchor::QuoteSelector;
+use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, UpdateComment,
 };
-use rdm_core::{display, json};
+use rdm_ext_reviews::pending::{PendingReviewItem, PendingReviewKind};
+use rdm_ext_reviews::{display, json};
 
 use super::{commit_mutation, maybe_print_uncommitted_hint, resolve_review_body};
 use crate::paths;
@@ -19,11 +19,11 @@ use crate::{AppStore, OutputFormat, ReviewCommand};
 use rdm_core::item_ref::ItemRef;
 
 /// The pending items in scope of the checkout at `cwd`, through
-/// [`rdm_core::ops::review::filter_in_scope`]: identity by branch, else
+/// [`rdm_ext_reviews::pending::filter_in_scope`]: identity by branch, else
 /// reachability of the stamped SHA from `HEAD`, failing open.
 fn filter_in_scope(items: Vec<PendingReviewItem>, cwd: &Path) -> Vec<PendingReviewItem> {
     let current_branch = rdm_git::current_branch_at(cwd).ok().flatten();
-    rdm_core::ops::review::filter_in_scope(items, current_branch.as_deref(), &|sha| {
+    rdm_ext_reviews::pending::filter_in_scope(items, current_branch.as_deref(), &|sha| {
         rdm_git::is_ancestor_of_head_at(cwd, sha).unwrap_or(true)
     })
 }
@@ -71,7 +71,7 @@ pub fn run(
         }
         ReviewCommand::Pending { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_core::ops::review::pending_review_items(store, &project)
+            let items = rdm_ext_reviews::pending::pending_review_items(store, &project)
                 .context("failed to list pending-review items")?;
 
             let cwd = std::env::current_dir().context("failed to read current directory")?;
@@ -81,7 +81,7 @@ pub fn run(
                 OutputFormat::Json => {
                     let arr: Vec<_> = in_scope
                         .iter()
-                        .map(rdm_core::ops::review::pending_item_json)
+                        .map(rdm_ext_reviews::pending::pending_item_json)
                         .collect();
                     println!(
                         "{}",
@@ -109,7 +109,7 @@ pub fn run(
             // the architectural rule that `pending` is a pure read (no surprise
             // commits / staged diffs for anyone scripting it).
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_core::ops::review::pending_review_items(store, &project)
+            let items = rdm_ext_reviews::pending::pending_review_items(store, &project)
                 .context("failed to list pending-review items")?;
 
             let cwd = std::env::current_dir().context("failed to read current directory")?;
@@ -128,7 +128,7 @@ pub fn run(
             // actually stamped (which may be the item's preserved branch, not the
             // unresolved current one) so the JSON output reports the truth.
             let restamped =
-                rdm_core::ops::review::restamps(in_scope, sha.as_deref(), branch.as_deref());
+                rdm_ext_reviews::pending::restamps(in_scope, sha.as_deref(), branch.as_deref());
             for item in &restamped {
                 let head = sha.as_deref().unwrap_or_default();
                 let context = match item.kind {
@@ -136,14 +136,17 @@ pub fn run(
                     PendingReviewKind::Task => "failed to restamp task",
                 };
                 commit_mutation(store, context, |s| {
-                    rdm_core::ops::review::restamp(s, &project, item, head)
+                    rdm_ext_reviews::pending::restamp(s, &project, item, head)
                 })?;
             }
 
             match format {
                 OutputFormat::Json => {
-                    let arr =
-                        rdm_core::ops::review::restamps_json(&project, sha.as_deref(), &restamped);
+                    let arr = rdm_ext_reviews::pending::restamps_json(
+                        &project,
+                        sha.as_deref(),
+                        &restamped,
+                    );
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&arr)
@@ -169,7 +172,7 @@ pub fn run(
         }
         ReviewCommand::Blocked { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_core::ops::review::blocked_phases(store, &project)
+            let items = rdm_ext_reviews::pending::blocked_phases(store, &project)
                 .context("failed to list blocked phases")?;
 
             match format {
@@ -218,15 +221,15 @@ pub fn run(
             let body = resolve_review_body(body, no_edit)?;
             let parsed = rdm_core::model::parse_review_target_ref(store, &project, &on)
                 .context("failed to resolve review target")?;
-            let rdm_core::ops::reviews::StartTarget {
+            let rdm_ext_reviews::ops::StartTarget {
                 target,
                 change_branch,
                 implements: implements_ref,
-            } = rdm_core::ops::reviews::start_target(
+            } = rdm_ext_reviews::ops::start_target(
                 store,
                 &project,
                 parsed,
-                rdm_core::ops::reviews::StartRequest {
+                rdm_ext_reviews::ops::StartRequest {
                     base: base.as_deref(),
                     implements: implements.as_deref(),
                     follows: follows.as_deref(),
@@ -239,7 +242,7 @@ pub fn run(
                 },
             )?;
             let doc = commit_mutation(store, "failed to start review", |s| {
-                rdm_core::ops::reviews::create_review(
+                rdm_ext_reviews::ops::create_review(
                     s,
                     CreateReview {
                         project: &project,
@@ -282,12 +285,12 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let review_doc = rdm_core::ops::reviews::get_review(store, &project, &review_id)
+            let review_doc = rdm_ext_reviews::ops::get_review(store, &project, &review_id)
                 .context("failed to load review")?;
             // Fail early with core's lifecycle error so a submitted review
             // rejects the comment before any quote-derivation work.
             if review_doc.frontmatter.state != ReviewState::Draft {
-                return Err(anyhow::Error::new(rdm_core::error::Error::ReviewNotDraft(
+                return Err(anyhow::Error::new(rdm_ext_reviews::Error::ReviewNotDraft(
                     review_id.clone(),
                 )));
             }
@@ -295,14 +298,14 @@ pub fn run(
                 None => None,
                 Some(reference) => match &review_doc.frontmatter.target {
                     ReviewTarget::Item(ItemRef::Roadmap { roadmap }) => Some(
-                        rdm_core::ops::reviews::parse_comment_doc_ref(
+                        rdm_ext_reviews::ops::parse_comment_doc_ref(
                             store, &project, roadmap, reference,
                         )
                         .context("failed to resolve --doc")?,
                     ),
                     _ => {
                         return Err(anyhow::Error::new(
-                            rdm_core::error::Error::CommentDocNotApplicable,
+                            rdm_ext_reviews::Error::CommentDocNotApplicable,
                         ));
                     }
                 },
@@ -316,7 +319,7 @@ pub fn run(
                         .context("failed to resolve --document")
                 })
                 .transpose()?;
-            let Some(body) = rdm_core::ops::reviews::nonblank(resolve_review_body(body, no_edit)?)
+            let Some(body) = rdm_ext_reviews::ops::nonblank(resolve_review_body(body, no_edit)?)
             else {
                 bail!("comment body must not be empty — pass --body <text>");
             };
@@ -332,7 +335,7 @@ pub fn run(
                 .map(QuoteSelector::Occurrence)
                 .or(near_line.map(QuoteSelector::NearLine));
             let added = commit_mutation(store, "failed to add comment", |s| {
-                rdm_core::ops::reviews::add_comment_with_anchor(
+                rdm_ext_reviews::ops::add_comment_with_anchor(
                     s,
                     source.as_ref(),
                     AddComment {
@@ -392,28 +395,26 @@ pub fn run(
             let raw_body = resolve_review_body(body, no_edit)?;
             let blank_body_given = raw_body.as_deref().is_some_and(|b| b.trim().is_empty());
             if blank_body_given {
-                let existing = rdm_core::ops::reviews::get_review(store, &project, &review_id)
+                let existing = rdm_ext_reviews::ops::get_review(store, &project, &review_id)
                     .context("failed to load review")?;
-                if rdm_core::ops::reviews::blank_summary_refused(
-                    raw_body.as_deref(),
-                    &existing.body,
-                ) {
+                if rdm_ext_reviews::ops::blank_summary_refused(raw_body.as_deref(), &existing.body)
+                {
                     bail!(
                         "refusing to replace the review's non-empty summary with a blank --body — pass non-empty text, or omit --body to keep the existing summary"
                     );
                 }
             }
-            let body = rdm_core::ops::reviews::nonblank(raw_body);
+            let body = rdm_ext_reviews::ops::nonblank(raw_body);
             let doc = commit_mutation(store, "failed to submit review", |s| {
                 if let Some(b) = &body {
-                    rdm_core::ops::reviews::set_summary(
+                    rdm_ext_reviews::ops::set_summary(
                         s,
                         &project,
                         &review_id,
                         BodyUpdate::Set(b.clone()),
                     )?;
                 }
-                rdm_core::ops::reviews::submit_review(s, &project, &review_id, Some(verdict))
+                rdm_ext_reviews::ops::submit_review(s, &project, &review_id, Some(verdict))
             })
             .map_err(|e| map_blank_summary(e, blank_body_given))?;
             println!(
@@ -446,7 +447,7 @@ pub fn run(
                 ),
                 None => None,
             };
-            let filtered = rdm_core::ops::reviews::query_reviews(
+            let filtered = rdm_ext_reviews::ops::query_reviews(
                 store,
                 &project,
                 &ReviewFilter {
@@ -463,7 +464,7 @@ pub fn run(
         }
         ReviewCommand::Requests { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let filtered = rdm_core::ops::reviews::change_requests(store, &project)
+            let filtered = rdm_ext_reviews::ops::change_requests(store, &project)
                 .context("failed to list change requests")?;
             render_review_list(store, &project, &filtered, format)?;
         }
@@ -473,7 +474,7 @@ pub fn run(
             project,
         } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let mut doc = rdm_core::ops::reviews::get_review(store, &project, &review_id)
+            let mut doc = rdm_ext_reviews::ops::get_review(store, &project, &review_id)
                 .context("failed to load review")?;
             let reading = resolve_all(store, &project, &doc);
             if no_body {
@@ -543,9 +544,8 @@ pub fn run(
             // input — together with the repository it resolved in.
             let resolved_applied_commit = match applied_commit.as_deref() {
                 Some(sha) => {
-                    let review_doc =
-                        rdm_core::ops::reviews::get_review(store, &project, &review_id)
-                            .context("failed to load review to resolve --applied-commit")?;
+                    let review_doc = rdm_ext_reviews::ops::get_review(store, &project, &review_id)
+                        .context("failed to load review to resolve --applied-commit")?;
                     Some(super::resolve_applied_commit(
                         store,
                         &project,
@@ -558,7 +558,7 @@ pub fn run(
             };
             let doc = commit_mutation(store, "failed to update review", |s| {
                 if let Some(comment_id) = comment {
-                    rdm_core::ops::reviews::update_comment(
+                    rdm_ext_reviews::ops::update_comment(
                         s,
                         UpdateComment {
                             project: &project,
@@ -577,13 +577,13 @@ pub fn run(
                     )?;
                 }
                 match state {
-                    Some(transition) => rdm_core::ops::reviews::update_review(
+                    Some(transition) => rdm_ext_reviews::ops::update_review(
                         s,
                         &project,
                         &review_id,
                         transition.into(),
                     ),
-                    None => rdm_core::ops::reviews::get_review(s, &project, &review_id),
+                    None => rdm_ext_reviews::ops::get_review(s, &project, &review_id),
                 }
             })?;
             match format {
@@ -604,7 +604,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to delete review", |s| {
-                rdm_core::ops::reviews::delete_review(s, &project, &review_id, force)
+                rdm_ext_reviews::ops::delete_review(s, &project, &review_id, force)
             })
             .map_err(map_delete_not_draft)?;
             println!("Deleted review '{review_id}' from project '{project}'");
@@ -619,7 +619,7 @@ pub fn run(
 fn review_json(
     review_id: &str,
     doc: &Document<Review>,
-    reading: rdm_core::ops::reviews::ReviewResolution,
+    reading: rdm_ext_reviews::ops::ReviewResolution,
 ) -> json::ReviewJson {
     json::review_reading_to_json(review_id, doc, reading)
 }
@@ -628,7 +628,7 @@ fn review_json(
 fn print_review_json(
     review_id: &str,
     doc: &Document<Review>,
-    reading: rdm_core::ops::reviews::ReviewResolution,
+    reading: rdm_ext_reviews::ops::ReviewResolution,
 ) -> Result<()> {
     println!(
         "{}",
@@ -640,7 +640,7 @@ fn print_review_json(
 
 /// Runs the shared per-review read — resolutions, per-comment notes, the
 /// source note, and every comment's target — through
-/// [`rdm_core::ops::reviews::resolve_review`].
+/// [`rdm_ext_reviews::ops::resolve_review`].
 ///
 /// Core owns the whole read, including the dispatch on the review's target
 /// kind and the fail-open targets when there is no source. What stays in the
@@ -659,9 +659,9 @@ fn resolve_all(
     store: &AppStore,
     project: &str,
     doc: &Document<Review>,
-) -> rdm_core::ops::reviews::ReviewResolution {
-    use rdm_core::ops::reviews::read_review;
+) -> rdm_ext_reviews::ops::ReviewResolution {
     use rdm_core::source::MemorySourceRepo;
+    use rdm_ext_reviews::ops::read_review;
 
     let review = &doc.frontmatter;
     // `MemorySourceRepo` only names the type of `None`; it is never built.
@@ -694,7 +694,7 @@ fn resolve_all(
     }
 }
 
-/// `review start`'s environment, as [`rdm_core::ops::reviews::start_target`]
+/// `review start`'s environment, as [`rdm_ext_reviews::ops::start_target`]
 /// asks it: the source checkout this process selects (the cwd's, or the
 /// project's configured `source.repo`), the default branch the project's
 /// configuration names, and the plan item the cwd's checkout is a worktree
@@ -706,14 +706,14 @@ struct StartEnv<'a> {
     global_config: &'a GlobalConfig,
 }
 
-impl rdm_core::ops::reviews::StartEnv for StartEnv<'_> {
+impl rdm_ext_reviews::ops::StartEnv for StartEnv<'_> {
     type Error = anyhow::Error;
     #[cfg(feature = "git")]
     type Source = rdm_git::GitSourceRepo;
     #[cfg(not(feature = "git"))]
-    type Source = rdm_core::change::MemoryChangeSource;
+    type Source = rdm_ext_reviews::change::MemoryChangeSource;
 
-    fn core(&self, err: rdm_core::error::Error) -> anyhow::Error {
+    fn core(&self, err: rdm_ext_reviews::Error) -> anyhow::Error {
         anyhow::Error::new(err)
     }
 
@@ -771,7 +771,7 @@ fn project_default_branch(
 ///
 /// Anchor derivation itself — and the fall-back that maps a refusal to a
 /// stored reason — lives in
-/// [`rdm_core::ops::reviews::add_comment_with_anchor`]. The CLI's share is
+/// [`rdm_ext_reviews::ops::add_comment_with_anchor`]. The CLI's share is
 /// the environmental part: which checkout to read.
 #[cfg(feature = "git")]
 fn discover_anchor_source(
@@ -827,14 +827,14 @@ fn render_review_list(
     Ok(())
 }
 
-/// Maps [`rdm_core::error::Error::ReviewEmpty`] into a message that names
+/// Maps [`rdm_ext_reviews::Error::ReviewEmpty`] into a message that names
 /// `--body` when the user *did* pass one but it was whitespace-only (and
 /// therefore treated as no summary) — otherwise the core message would
 /// gaslight them with "no summary".
 fn map_blank_summary(err: anyhow::Error, blank_body_given: bool) -> anyhow::Error {
     if blank_body_given
-        && let Some(rdm_core::error::Error::ReviewEmpty(id)) =
-            err.downcast_ref::<rdm_core::error::Error>()
+        && let Some(rdm_ext_reviews::Error::ReviewEmpty(id)) =
+            err.downcast_ref::<rdm_ext_reviews::Error>()
     {
         return anyhow::anyhow!(
             "review '{id}' has no comments, and the --body you passed is blank — pass non-empty summary text to --body (or add a comment first)"
@@ -843,11 +843,11 @@ fn map_blank_summary(err: anyhow::Error, blank_body_given: bool) -> anyhow::Erro
     err
 }
 
-/// Maps [`rdm_core::error::Error::ReviewNotDraft`] from a delete into a
+/// Maps [`rdm_ext_reviews::Error::ReviewNotDraft`] from a delete into a
 /// message that names `--force` (the generic draft-state message doesn't).
 fn map_delete_not_draft(err: anyhow::Error) -> anyhow::Error {
-    if let Some(rdm_core::error::Error::ReviewNotDraft(id)) =
-        err.downcast_ref::<rdm_core::error::Error>()
+    if let Some(rdm_ext_reviews::Error::ReviewNotDraft(id)) =
+        err.downcast_ref::<rdm_ext_reviews::Error>()
     {
         return anyhow::anyhow!(
             "review '{id}' has been submitted and is part of the record — pass --force to delete it anyway"

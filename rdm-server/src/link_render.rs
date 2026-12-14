@@ -1050,9 +1050,9 @@ mod tests {
         seed_task(&mut store, "fix-bug", "Fix bug");
         seed_task(&mut store, "reviewed-task", "Reviewed task");
 
-        let review = rdm_core::ops::reviews::create_review(
+        let review = rdm_ext_reviews::ops::create_review(
             &mut store,
-            rdm_core::ops::reviews::CreateReview {
+            rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
                 target: rdm_core::model::ReviewTarget::from(ItemRef::Task {
@@ -1066,9 +1066,9 @@ mod tests {
         )
         .unwrap();
         let review_id = review.frontmatter.id.clone();
-        rdm_core::ops::reviews::add_comment(
+        rdm_ext_reviews::ops::add_comment(
             &mut store,
-            rdm_core::ops::reviews::AddComment {
+            rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &review_id,
                 body: "See [the other task](rdm:task/fix-bug).",
