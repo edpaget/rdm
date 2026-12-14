@@ -1775,7 +1775,7 @@ than be laundered into a whole-document comment by a blanket flag-strip.
 
 **An unanchorable quote is DOWNGRADED at build time, never emitted.**
 `rdm review comment` on a `change/<sha>` review refuses `--quote` without
-`--path` outright (`rdm_core::change::derive_change_anchor` ->
+`--path` outright (`rdm_ext_reviews::change::derive_change_anchor` ->
 `Error::ChangeQuoteNeedsPath`, "--quote on a change review needs --path
 <repo-relative path> naming the file the quote lives in"). That text matches NO
 rung of the ladder above, so under the ladder's own never-blanket-fallback rule

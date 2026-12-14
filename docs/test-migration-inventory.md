@@ -282,7 +282,7 @@ Now: the `rdm-cli` nextest binary `cli_loops` (`rdm-cli/tests/cli_loops/`); the 
 
 | Script § | Actual behaviour exercised | Owning code | Dependencies | Dest. | CI | Retirement rationale |
 |---|---|---|---|---|---|---|
-| setup | Submitted request-changes review with 4 comments; comment 3's span reworded after submit | `rdm-core/src/ops/reviews.rs` | rdm bin, git | **phase 5 (done)** — § 8 | required (nextest) | — |
+| setup | Submitted request-changes review with 4 comments; comment 3's span reworded after submit | `rdm-ext-reviews/src/ops.rs` (was `rdm-core/src/ops/reviews.rs`) | rdm bin, git | **phase 5 (done)** — § 8 | required (nextest) | — |
 | A | Resolved anchor → `--status addressed --applied-commit` recorded | reviews.rs update, anchor resolution | rdm bin, git | **phase 5 (done)** — § 8 | required (nextest) | — |
 | B | Whole-document comment reports `unresolved` and is addressed | reviews.rs | rdm bin | **phase 5 (done)** — § 8 | required (nextest) | — |
 | C | `drifted` anchor; a clarification reply keeps it open; `--state addressed` is refused | reviews.rs drift and close guard | rdm bin, git | **phase 5 (done)** — § 8 | required (nextest) | — |

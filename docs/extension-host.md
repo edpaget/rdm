@@ -529,7 +529,7 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 | `rdm-ext-runs` | `ext-runs` | `run.*`, `cost.session`, `cost.report` |
 | `rdm-ext-links` | `ext-links` | `link.*`, `migrate.links` |
 | `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*`, `phase.*`, `tree.show` |
-| `rdm-ext-reviews` | `ext-reviews` | `review.*` |
+| `rdm-ext-reviews` | `ext-reviews` | `review.*` (including `review.annotations`) |
 | `rdm-ext-agent-config` | `ext-agent-config` | (none) |
 | `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
 
@@ -563,6 +563,14 @@ read-only `gate.check` operation rather than by linking it, and its
 that moves an item into `reviewed`. `rdm phase update`/`rdm task update` and
 rdm-server call the crate directly. See
 [`docs/core-enforced-gates.md`](core-enforced-gates.md).
+
+Reviews followed (`extract-review-workflow` phase 2): `rdm review` calls
+only `rdm_ext_reviews` and exists only with the `ext-reviews` feature, and
+rdm-server calls the crate directly. `link.backlinks` reaches the review
+comments anchored on a code location through the read-only
+`review.annotations` operation rather than by linking the crate; with no
+extension offering it, a code location's backlinks are its document links
+alone.
 
 ## First-party operations
 
@@ -679,7 +687,11 @@ agents the `[models]` policy dispatches through on the Claude host (what
 checks a dispatch step name and returns its canonical form (what
 `run.round` calls). Both are listed on the guide's `rdm op call` line.
 Likewise the `gates` extension's `gate.check`, which `phase.update` and
-`task.update` call to decide the `reviewed` gate.
+`task.update` call to decide the `reviewed` gate. And the `reviews` extension's `review.annotations`, which
+`link.backlinks` calls for the review comments anchored on a commit or a
+source path (input `{project, query}`, `query` being `{"commit": "<sha>"}`
+or `{"path": "<path>", "pinned"?: "<sha>"}`; output `{parts: [{document,
+part, target}]}`).
 
 ### Excluded (33)
 

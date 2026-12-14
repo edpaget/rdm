@@ -178,7 +178,7 @@ What the rules mean:
 
 **Ancestry is proven once, when the follow-up is started, not at the gate.**
 `rdm review start --follows` refuses unless the followed review's head is an
-ancestor of the new head (`rdm_core::change::resolve_follow_up_target`). The
+ancestor of the new head (`rdm_ext_reviews::change::resolve_follow_up_target`). The
 gate has no source-repository access (`check_reviewed_gate` takes a `Store`
 and the writer's worktree observation), the server and a cwd outside a project
 repo run with no probe at all, and ancestry between two fixed commits cannot change

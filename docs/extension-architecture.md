@@ -774,7 +774,8 @@ independently revertible. The operator has committed to the whole sequence
    `kernel.*`. The extension's `on`/`reference` input, and the CLI's, are
    still parsed as a review target (`parse_review_target_ref`, decision
    D6), so the accepted forms and every error text are unchanged; that
-   parser moves with reviews. Byte-for-byte goldens pin every command's
+   parser stays as the shared item-reference grammar, in
+   `rdm_core::model`, when reviews move. Byte-for-byte goldens pin every command's
    output (`cli_link_render`, `cli_history_render`, `cli_migrate_render`).
    Three accepted deviations: run records are now read by `link check` and
    backlinks like every other kind (a run body's link is a backlink, and a
@@ -802,8 +803,42 @@ independently revertible. The operator has committed to the whole sequence
    (`refused` to 409), with no gate-specific arm. Whether the gate is
    enabled stays resolved in core, and enabling it implies the requirement
    `gates = "*"`, so a build without the extension refuses the repo. The
-   gate still reads plans and reviews through `rdm_core`; it calls
-   `plan.*`/`review.*` through the host once those families move.
+   gate reads plans through `rdm_core`, and review records through the
+   `review` kind's typed view, which stays in core with the kind's
+   declaration; it calls `plan.*` through the host once plans move.
+   *Reviews have moved* (phase 2 of `extract-review-workflow`): review
+   logic lives in `rdm-ext-reviews`, compiled in by the default
+   `ext-reviews` feature — the review operations, comment anchoring,
+   comment targets, change reviews (targets, follow-ups, hunks, change
+   anchors), the needs-review queue and restamping, their refusals (its
+   own error enum, each with the `reviews.<variant>` code and class it had
+   in core), and the review JSON and human output. `rdm review …`,
+   rdm-server and the `review.*` operations call that crate. What stays in
+   `rdm-core` is the `review` kind's declaration and its typed view as
+   data — `builtin_kinds::REVIEW_KIND` with its `Parts`, view check and
+   `commit_refs` hook (now `Review::commit_refs`), `model::Review` and its
+   accessors, `io::{load_review, write_review, list_reviews}` — because
+   core's link parser, edge table, `link check`, search and error naming
+   read it and no extension can contribute a kind yet: the run precedent.
+   So does the shared vocabulary around it: the item-reference grammar
+   `model::parse_review_target_ref`, the code-annotation types
+   (`kind_links::{CommentTarget, TargetLevel, TargetReason,
+   PartAnnotation}`), the source-path grammar
+   `paths::normalize_source_path` and the body-line numbering
+   `display::body_lines` that `show --numbered` and line anchors share.
+   Core's one call into anchor logic, the `annotations` link hook, is gone:
+   `ops::links::code_annotations` takes the parts anchored on a code
+   location as data. The CLI and the server compute them with
+   `rdm_ext_reviews::comment_annotations`, and `link.backlinks` asks the
+   new read-only `review.annotations` operation through the host (none,
+   when no extension offers it), so no extension crate links another. The
+   spike's wildcard field-path reference declarations (finding 7) were not
+   built: the kernel's `Parts` already gives a link in a comment's body a
+   `Locator::Part` at that comment, `Review::commit_refs` already reports a
+   source `applied_commit` on its comment, and the remaining structural
+   values inside comments are not link strings. The review code still
+   reaches roadmaps, phases, tasks and plans through `rdm_core`; routing
+   those reads through host operations waits until those families move.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

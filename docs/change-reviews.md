@@ -265,7 +265,7 @@ Everything else still fails the command in fall-back mode: the usage errors
 review, a source repository that cannot be queried, and source *discovery*
 failing — which is environmental and review-wide, and which `review start`
 already required to succeed. The mapping and the fall-back live in core
-(`ops::reviews::{anchor_refusal_reason, add_comment_with_anchor}`), because
+(`rdm_ext_reviews::ops::{anchor_refusal_reason, add_comment_with_anchor}`), because
 only core knows its own refusal variants. `POST
 /projects/<p>/reviews/<id>/comments` accepts the same optional `anchor_state`,
 `intended_path` and `document` fields; an unknown `anchor_state` is a 422
@@ -275,7 +275,7 @@ field is `--line` (see
 
 ## The coarsest true target
 
-`rdm_core::comment_target::comment_target` turns one stored comment into the
+`rdm_ext_reviews::comment_target::comment_target` turns one stored comment into the
 most specific thing it can honestly link to — the single answer reverse lookup
 and per-comment links build on. For a `change/` review with head `H`:
 
@@ -358,13 +358,13 @@ level, and both it and every detail page's Reviews section label an anchorless
 comment by its reason: "Whole document" (or "Whole file …") for a deliberate
 one, "Anchor lost: <reason>" with a warning marker for a lost one, and "Anchor
 not recorded" for a legacy one — both surfaces call
-`ops::reviews::resolve_review`, so the reason is core's, never re-derived by
+`rdm_ext_reviews::ops::resolve_review`, so the reason is core's, never re-derived by
 the server.
 
 ## Resolution: resolved / drifted / unresolved
 
 `rdm review show` resolves each anchor against a **tip**, chosen by
-`rdm_core::change::resolve_drift_tip` — the single implementation of that
+`rdm_ext_reviews::change::resolve_drift_tip` — the single implementation of that
 policy, which every consumer delegates to rather than re-deriving:
 
 | `TipOrigin` | when | tip |
@@ -409,7 +409,7 @@ and "no resolvable HEAD". It exists because reporting an unreachable commit as
 a missing *path* was a confidently false statement: the file is present in
 every checkout that has the commit, and the remedy is environmental (fetch the
 branch, or point `source.repo` at the right checkout) rather than anything
-about the path. `rdm_core::change::change_anchor_ineligibility` therefore maps
+about the path. `rdm_ext_reviews::change::change_anchor_ineligibility` therefore maps
 that case to `None`, widening the same carve-out it already made for a
 source-repository failure.
 
@@ -485,7 +485,7 @@ renderers are unchanged.
 
 The on-disk review format does not change. `head`, `base` and `applied_commit`
 stay raw SHAs, and rdm derives the link from them whenever it reads a review.
-One core helper (`rdm_core::ops::reviews::review_commit_refs`) does the
+One core helper (`rdm_core::model::Review::commit_refs`) does the
 derivation, and every consumer calls it: `review show` JSON, `link check`, and
 `backlinks`.
 
@@ -585,7 +585,7 @@ a comment is never `unresolved` with **both** channels empty.
 
 The rule holds on **every** read surface, not just the CLI. `GET
 /projects/<p>/reviews/<id>` and the HTML review section both resolve through the
-same `rdm_core::ops::reviews::resolve_review` pass, against the project's
+same `rdm_ext_reviews::ops::resolve_review` pass, against the project's
 configured local `source.repo`; when that does not resolve they set
 `source_verification_skipped` to a note naming the server and the cause. They
 previously reported every change-review comment `unresolved` with both channels
@@ -656,7 +656,7 @@ re-serialize without it.
 **The ancestry rule.** The followed review's head must be an ancestor of the
 new head, or "the commits since that review" is not a range of this change.
 That happens when the reviewed commit was amended or rebased away, or the
-branch was reset. `rdm_core::change::resolve_follow_up_target` proves it with
+branch was reset. `rdm_ext_reviews::change::resolve_follow_up_target` proves it with
 the read-only port: the merge base of the two heads must be the followed
 head. Any other merge base, and no merge base at all (unrelated history, a
 shallow clone, a checkout that does not contain the followed head), is
@@ -744,7 +744,7 @@ directory, a submodule, or which miss occurred), `unified_diff`, and
 `location`, a label for error messages rather than a read. Change reviews
 need two further read-only queries the port cannot express, so they live on
 `ChangeSource`, the port's history extension in the kernel source module
-(`rdm-kernel/src/source.rs`, re-exported as `rdm_core::change::ChangeSource`):
+(`rdm-kernel/src/source.rs`, re-exported as `rdm_ext_reviews::change::ChangeSource`):
 `merge_base` (a review's default base, and a follow-up's ancestry) and
 `current_branch` (the branch a review records). Only `review start` reaches
 for them. There is no write method on either, and there never should be: the
@@ -755,7 +755,7 @@ site.
 spawns only `rev-parse`, `merge-base`, `ls-tree`, `show` and `diff`; that
 allow-list is asserted directly over the argv each method builds.
 `rdm-core`'s own `MemorySourceRepo` is the in-memory implementation the pure
-anchoring logic in `rdm_core::change` is unit-tested against, so every
+anchoring logic in `rdm_ext_reviews::change` is unit-tested against, so every
 correctness-critical rule is testable with no process spawned.
 
 ## Source discovery
@@ -861,7 +861,7 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | concern | module |
 |---|---|
 | the read-only port + test double | `rdm-kernel/src/source.rs` |
-| the history extension (`ChangeSource`) | `rdm-kernel/src/source.rs`, re-exported as `rdm_core::change::ChangeSource` |
+| the history extension (`ChangeSource`) | `rdm-kernel/src/source.rs`, re-exported as `rdm_ext_reviews::change::ChangeSource` |
 | its change-review test double (`MemoryChangeSource`) | `rdm-core/src/change.rs` |
 | hunk parsing, anchoring, resolution, permalinks | `rdm-core/src/change.rs` |
 | target pinning (`resolve_change_target`) and anchor derivation (`derive_change_anchor`) | `rdm-core/src/change.rs` |
