@@ -3425,6 +3425,63 @@ mod tests {
     }
 
     #[test]
+    fn parse_comment_doc_ref_resolves_a_legacy_stem_to_the_bare_phase() {
+        let mut store = setup_store_with_items();
+        rdm_extkit::test_support::seed::seed_bare_phase(
+            &mut store,
+            rdm_extkit::test_support::seed::SeedPhase {
+                project: "test",
+                roadmap: "alpha",
+                slug: "build",
+                title: "Build",
+                number: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        // The legacy spelling's number is ignored: phase 1 is `phase-1-one`.
+        let doc = parse_comment_doc_ref(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            "alpha",
+            "phase/phase-1-build",
+        )
+        .unwrap();
+        assert_eq!(doc.stem, "build");
+    }
+
+    #[test]
+    fn parse_comment_doc_ref_leaves_a_legacy_stem_naming_no_phase_to_the_scope_check() {
+        let mut store = setup_store_with_items();
+        let doc = parse_comment_doc_ref(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            "alpha",
+            "phase/phase-9-ghost",
+        )
+        .unwrap();
+        assert_eq!(doc.stem, "phase-9-ghost");
+        let target = ReviewTarget::Item(ItemRef::Roadmap {
+            roadmap: "alpha".to_string(),
+        });
+        let err = validate_comment_doc(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            &target,
+            &doc,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::CommentDocOutOfScope(ref message)
+                    if message == "phase 'phase-9-ghost' is not part of roadmap 'alpha'"
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[test]
     fn parse_comment_doc_ref_rejects_malformed() {
         let mut store = setup_store_with_items();
         for bad in ["", "phase-1-one", "phase/", "phase/a/b", "task/x"] {
