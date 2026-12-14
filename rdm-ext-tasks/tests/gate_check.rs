@@ -123,9 +123,17 @@ fn task_path() -> RelPath {
 
 /// Sets the task `reviewed` through `task.update`.
 fn update(host: &mut ExtensionHost<'_>, store: &mut MemoryStore) -> Result<Value, rdm_host::Error> {
-    let context = CallContext::new(Some("alice".to_string()));
+    update_in(host, store, &CallContext::new(Some("alice".to_string())))
+}
+
+/// Sets the task `reviewed` through `task.update` under `context`.
+fn update_in(
+    host: &mut ExtensionHost<'_>,
+    store: &mut MemoryStore,
+    context: &CallContext,
+) -> Result<Value, rdm_host::Error> {
     host.call(
-        Ports::new(store, &context),
+        Ports::new(store, context),
         "task.update",
         json!({ "project": PROJECT, "slug": TASK, "status": "reviewed" }),
     )
@@ -186,6 +194,11 @@ fn an_enabled_gate_without_the_gates_extension_refuses() {
     let mut store = seed(true);
     let err = ExtensionError::from(update(&mut host, &mut store).unwrap_err());
     assert_eq!(err.class, ErrorClass::Refused, "{err:?}");
+    assert_eq!(
+        err.code,
+        format!("{}.gate-unenforced", TasksExtension::NAME),
+        "{err:?}"
+    );
     assert!(
         err.message.contains("no `gates` extension is registered"),
         "{err:?}"
@@ -201,4 +214,26 @@ fn a_disabled_gate_without_the_gates_extension_writes_reviewed() {
     let text = store.read(&task_path()).unwrap();
     assert!(text.contains("status: reviewed"), "{text}");
     assert!(!text.contains("gate_override"), "{text}");
+}
+
+#[test]
+fn a_disabled_gate_without_the_gates_extension_refuses_an_override() {
+    let mut host = host(None);
+    let mut store = seed(false);
+    let context = CallContext::new(Some("alice".to_string()))
+        .with_entry(rdm_extkit::status::GATE_OVERRIDE, json!("hotfix"))
+        .unwrap();
+    let err = ExtensionError::from(update_in(&mut host, &mut store, &context).unwrap_err());
+    assert_eq!(err.class, ErrorClass::InvalidInput, "{err:?}");
+    assert_eq!(
+        err.code,
+        format!("{}.invalid-input", TasksExtension::NAME),
+        "{err:?}"
+    );
+    assert!(
+        err.message
+            .contains("`gate.override` has nothing to bypass: no `gates` extension is registered"),
+        "{err:?}"
+    );
+    assert_untouched(&mut store);
 }

@@ -83,10 +83,7 @@ use rdm_host::CallContext;
 
 use crate::error::{Error, Result};
 
-/// The call-context entry carrying an operator's override of the
-/// `reviewed` gate: the reason, a string. The actor it is recorded against
-/// is the context's actor.
-pub const GATE_OVERRIDE: &str = "gate.override";
+pub use rdm_extkit::status::GATE_OVERRIDE;
 
 /// What is wrong with one link of a follow-up review's chain.
 ///
@@ -294,7 +291,9 @@ impl ReviewedGate {
     /// context: enforcing over `observed` when `enabled`, disabled
     /// otherwise, with the context's `gate.override` reason and actor
     /// attached either way — so the gate can refuse an override of a
-    /// disabled gate rather than drop it.
+    /// disabled gate rather than drop it. The entry is read with
+    /// [`rdm_extkit::status::context_override`], the reading `phase.update`
+    /// and `task.update` share.
     ///
     /// # Errors
     ///
@@ -311,12 +310,10 @@ impl ReviewedGate {
         } else {
             Self::disabled()
         };
-        let Some(value) = context.get(GATE_OVERRIDE) else {
-            return Ok(gate);
-        };
-        let reason = value.as_str().ok_or(Error::GateOverrideNotAString)?;
-        let actor = context.actor().ok_or(Error::GateOverrideNoActor)?;
-        Ok(gate.with_override(reason, actor))
+        Ok(match rdm_extkit::status::context_override(context)? {
+            Some(over) => gate.with_override(over.reason, over.actor),
+            None => gate,
+        })
     }
 
     /// A gate that never fires — every `reviewed` write is

@@ -362,6 +362,72 @@ fn an_override_while_the_gate_is_disabled_is_refused() {
 }
 
 #[test]
+fn a_blank_override_reason_is_refused_even_when_recorded() {
+    let mut store = seed(true);
+    let context = CallContext::new(Some("alice".to_string()))
+        .with_entry(rdm_ext_gates::GATE_OVERRIDE, json!("   "))
+        .unwrap();
+    let text = phase_text(
+        &store,
+        "reviewed",
+        "\ngate_override:\n  reason: \"   \"\n  actor: alice\n  at: 2026-09-13",
+    );
+    let err = put(&mut store, &context, "phase", &phase_id(), &text)
+        .expect_err("a blank override reason is refused");
+    assert!(matches!(err, rdm_host::Error::Refused { .. }), "{err:?}");
+    assert!(
+        err.to_string()
+            .contains(&rdm_ext_gates::Error::GateOverrideEmptyReason.to_string()),
+        "{err}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn an_override_without_an_actor_is_refused() {
+    let mut store = seed(true);
+    let context = CallContext::new(None)
+        .with_entry(rdm_ext_gates::GATE_OVERRIDE, json!("hotfix"))
+        .unwrap();
+    let text = phase_text(
+        &store,
+        "reviewed",
+        "\ngate_override:\n  reason: hotfix\n  actor: alice\n  at: 2026-09-13",
+    );
+    let err = put(&mut store, &context, "phase", &phase_id(), &text)
+        .expect_err("an override with no actor is refused");
+    assert!(matches!(err, rdm_host::Error::Refused { .. }), "{err:?}");
+    assert!(
+        err.to_string()
+            .contains(&rdm_ext_gates::Error::GateOverrideNoActor.to_string()),
+        "{err}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn an_override_that_is_not_a_string_is_refused() {
+    let mut store = seed(true);
+    let context = CallContext::new(Some("alice".to_string()))
+        .with_entry(rdm_ext_gates::GATE_OVERRIDE, json!(7))
+        .unwrap();
+    let text = phase_text(
+        &store,
+        "reviewed",
+        "\ngate_override:\n  reason: \"7\"\n  actor: alice\n  at: 2026-09-13",
+    );
+    let err = put(&mut store, &context, "phase", &phase_id(), &text)
+        .expect_err("a non-string override is refused");
+    assert!(matches!(err, rdm_host::Error::Refused { .. }), "{err:?}");
+    assert!(
+        err.to_string()
+            .contains(&rdm_ext_gates::Error::GateOverrideNotAString.to_string()),
+        "{err}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
 fn a_disabled_gate_accepts_a_write_into_reviewed() {
     let mut store = seed(false);
     let text = phase_text(&store, "reviewed", "");

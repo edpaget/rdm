@@ -352,8 +352,8 @@ pub mod status {
     use rdm_core::source::WorktreeRepo;
     use rdm_core::worktree::WorktreeObservation;
     use rdm_host::{
-        ErrorClass, ExtensionError, Host, HostChangeSource, HostStore, HostWorktreeRepo, RepoFacet,
-        RepoRole,
+        CallContext, ErrorClass, ExtensionError, Host, HostChangeSource, HostStore,
+        HostWorktreeRepo, RepoFacet, RepoRole,
     };
 
     use crate::Kit;
@@ -435,13 +435,13 @@ pub mod status {
         host: &dyn Host,
         reviewed: bool,
     ) -> Result<(), ExtensionError> {
-        let Some(value) = host.context().get(GATE_OVERRIDE) else {
-            return Ok(());
-        };
-        if !value.is_string() {
-            return Err(kit.invalid_input(format!(
-                "the `{GATE_OVERRIDE}` context entry must be a string"
-            )));
+        let parsed = context_override(host.context());
+        match parsed {
+            Ok(None) => return Ok(()),
+            Err(err @ OverrideShapeError::NotAString) => {
+                return Err(kit.invalid_input(err.to_string()));
+            }
+            Ok(Some(_)) | Err(OverrideShapeError::NoActor) => {}
         }
         if !reviewed {
             return Err(kit.invalid_input(format!(
@@ -449,12 +449,61 @@ pub mod status {
                  `reviewed` transition gate, and no other transition is gated"
             )));
         }
-        if host.context().actor().is_none() {
-            return Err(kit.invalid_input(format!(
-                "`{GATE_OVERRIDE}` needs an actor in the call context"
-            )));
+        parsed
+            .map(drop)
+            .map_err(|err| kit.invalid_input(err.to_string()))
+    }
+
+    /// An operator's override of the `reviewed` gate as a call context
+    /// carries it: the `gate.override` reason and the context's actor.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct ContextOverride<'a> {
+        /// The override's reason, the `gate.override` entry's string value.
+        pub reason: &'a str,
+        /// The actor the override is recorded against.
+        pub actor: &'a str,
+    }
+
+    /// What makes a `gate.override` context entry one no write can carry.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OverrideShapeError {
+        /// The `gate.override` entry is not a string.
+        NotAString,
+        /// The `gate.override` entry is set, but the context has no actor
+        /// to record the override against.
+        NoActor,
+    }
+
+    impl std::fmt::Display for OverrideShapeError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::NotAString => {
+                    write!(f, "the `{GATE_OVERRIDE}` context entry must be a string")
+                }
+                Self::NoActor => write!(f, "`{GATE_OVERRIDE}` needs an actor in the call context"),
+            }
         }
-        Ok(())
+    }
+
+    impl std::error::Error for OverrideShapeError {}
+
+    /// The `gate.override` a call context carries, if any — the one reading
+    /// of the entry every surface shares. The entry must be a string, and
+    /// the context must name an actor; the string is checked first.
+    ///
+    /// # Errors
+    ///
+    /// [`OverrideShapeError::NotAString`] for an entry that is not a string,
+    /// then [`OverrideShapeError::NoActor`] for a context with no actor.
+    pub fn context_override(
+        context: &CallContext,
+    ) -> Result<Option<ContextOverride<'_>>, OverrideShapeError> {
+        let Some(value) = context.get(GATE_OVERRIDE) else {
+            return Ok(None);
+        };
+        let reason = value.as_str().ok_or(OverrideShapeError::NotAString)?;
+        let actor = context.actor().ok_or(OverrideShapeError::NoActor)?;
+        Ok(Some(ContextOverride { reason, actor }))
     }
 
     /// The `gate_override` update a `reviewed` write of `item` stamps, as

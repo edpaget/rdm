@@ -9,10 +9,11 @@
 use std::fmt;
 
 use rdm_core::model::ReviewState;
+use rdm_extkit::status::OverrideShapeError;
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
 
-use crate::gate::{FollowUpChainProblem, GATE_OVERRIDE};
+use crate::gate::FollowUpChainProblem;
 
 /// Errors the `reviewed` gate returns.
 #[derive(Debug)]
@@ -287,12 +288,8 @@ impl fmt::Display for Error {
                      audit trail for the bypass, e.g. --override-gate \"hotfix: plan filed retroactively\""
                 )
             }
-            Error::GateOverrideNotAString => {
-                write!(f, "the `{GATE_OVERRIDE}` context entry must be a string")
-            }
-            Error::GateOverrideNoActor => {
-                write!(f, "`{GATE_OVERRIDE}` needs an actor in the call context")
-            }
+            Error::GateOverrideNotAString => OverrideShapeError::NotAString.fmt(f),
+            Error::GateOverrideNoActor => OverrideShapeError::NoActor.fmt(f),
         }
     }
 }
@@ -304,6 +301,15 @@ impl std::error::Error for Error {
             // so a chain does not print its message twice.
             Error::Core(err) => std::error::Error::source(err),
             _ => None,
+        }
+    }
+}
+
+impl From<OverrideShapeError> for Error {
+    fn from(err: OverrideShapeError) -> Self {
+        match err {
+            OverrideShapeError::NotAString => Error::GateOverrideNotAString,
+            OverrideShapeError::NoActor => Error::GateOverrideNoActor,
         }
     }
 }
