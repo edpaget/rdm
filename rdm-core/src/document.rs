@@ -156,10 +156,9 @@ where
     /// Returns [`Error::FrontmatterParse`] if the frontmatter cannot be
     /// serialized to YAML as a mapping.
     pub fn to_doc(&self) -> Result<Doc> {
-        let mut entries =
+        let declared =
             frontmatter::serialized_entries(&self.frontmatter).map_err(Error::FrontmatterParse)?;
-        entries.extend_from_slice(self.unknown.entries());
-        Ok(Doc::from_parts(entries, self.body.clone()))
+        Ok(Doc::from_view(declared, &self.unknown, self.body.clone()))
     }
 }
 

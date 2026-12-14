@@ -84,6 +84,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 
 - **Breaking for direct `rdm-kernel` library consumers: the reference-respelling internals are crate-private.** `rdm_kernel::frontmatter::{reference_scalars, ReferenceScalar, ReferenceStyle, Sharing}` are no longer public; `rdm_kernel::migrate::respell` is the respelling they served.
+- **Breaking for direct `rdm-kernel` library consumers: `UnknownKeys::entries` is crate-private.** A typed view writes its document through the new `Doc::from_view(declared, &unknown, body)`, which writes the entries of the keys it declares, then the keys it does not declare as they were read, then the body — what `rdm_core::document::Document::to_doc` now uses.
 
 ### Fixed
 

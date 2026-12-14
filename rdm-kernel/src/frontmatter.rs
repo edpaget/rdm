@@ -272,7 +272,7 @@ impl UnknownKeys {
     }
 
     /// The entries, in the order they were read.
-    pub fn entries(&self) -> &[Entry] {
+    pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }
 

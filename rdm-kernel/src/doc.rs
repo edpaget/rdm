@@ -8,7 +8,7 @@
 //! into one.
 
 use crate::error::{Error, FrontmatterError, Result};
-use crate::frontmatter::{self, Entry};
+use crate::frontmatter::{self, Entry, UnknownKeys};
 use crate::markdown::{self, lines_before};
 
 /// A document seen generically: its top-level frontmatter entries in
@@ -27,6 +27,29 @@ pub struct Doc {
 impl Doc {
     /// A document of `entries` and `body`.
     pub fn from_parts(entries: Vec<Entry>, body: String) -> Doc {
+        Doc { entries, body }
+    }
+
+    /// A typed view's document: `declared`, the entries of the keys the
+    /// view declares as it writes them, then the entries of `unknown`, the
+    /// keys it does not declare, as they were read, then `body`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::doc::Doc;
+    /// use rdm_kernel::frontmatter::{UnknownKeys, read_entries};
+    ///
+    /// let read = read_entries("title: Old\nowner_tool: 1.10\n").unwrap().unwrap();
+    /// let unknown = UnknownKeys::undeclared_in(&read, &["title"]);
+    /// let declared = read_entries("title: New\n").unwrap().unwrap();
+    /// let doc = Doc::from_view(declared, &unknown, "Body.\n".to_string());
+    /// assert_eq!(doc.render().unwrap(), "---\ntitle: New\nowner_tool: 1.10\n---\n\nBody.\n");
+    /// ```
+    #[must_use]
+    pub fn from_view(declared: Vec<Entry>, unknown: &UnknownKeys, body: String) -> Doc {
+        let mut entries = declared;
+        entries.extend_from_slice(unknown.entries());
         Doc { entries, body }
     }
 
