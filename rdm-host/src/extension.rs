@@ -224,6 +224,33 @@ impl ExtensionError {
             class,
         }
     }
+
+    /// An error of `code` and `class` whose message is `err` with its cause
+    /// chain: `err`'s `Display`, then each [`source`](std::error::Error::source)
+    /// in turn as `": {source}"` — `outer: middle: root cause`, as anyhow's
+    /// `{:#}` renders an error.
+    ///
+    /// A source whose text the message rendered so far already ends with is
+    /// skipped, so an error that both prints its payload and returns it as
+    /// its source (`I/O error: disk`, source `disk`) is not repeated.
+    #[must_use]
+    pub fn from_error(
+        code: impl Into<String>,
+        err: &(dyn std::error::Error + 'static),
+        class: ErrorClass,
+    ) -> Self {
+        let mut message = err.to_string();
+        let mut source = err.source();
+        while let Some(cause) = source {
+            let text = cause.to_string();
+            if !message.ends_with(&text) {
+                message.push_str(": ");
+                message.push_str(&text);
+            }
+            source = cause.source();
+        }
+        ExtensionError::new(code, message, class)
+    }
 }
 
 impl fmt::Display for ExtensionError {
@@ -276,11 +303,9 @@ impl From<&Error> for ExtensionError {
     fn from(err: &Error) -> Self {
         match err {
             Error::Extension { error, .. } => error.clone(),
-            other => ExtensionError::new(
-                format!("host.{}", other.code()),
-                other.to_string(),
-                other.class(),
-            ),
+            other => {
+                ExtensionError::from_error(format!("host.{}", other.code()), other, other.class())
+            }
         }
     }
 }
@@ -294,5 +319,52 @@ impl From<Error> for ExtensionError {
 impl From<rdm_kernel::Error> for ExtensionError {
     fn from(err: rdm_kernel::Error) -> Self {
         ExtensionError::from(Error::Kernel(err))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error whose message is `.0` and whose source is `.1`.
+    #[derive(Debug)]
+    struct Chained(&'static str, Option<Box<Chained>>);
+
+    impl fmt::Display for Chained {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Chained {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1.as_deref().map(|e| e as _)
+        }
+    }
+
+    fn outer() -> Chained {
+        Chained("outer", Some(Box::new(Chained("root cause", None))))
+    }
+
+    #[test]
+    fn from_error_renders_the_source_chain() {
+        let err = ExtensionError::from_error("x.failed", &outer(), ErrorClass::Internal);
+        assert_eq!(err.message, "outer: root cause");
+        assert_eq!(err.code, "x.failed");
+        assert_eq!(err.class, ErrorClass::Internal);
+    }
+
+    #[test]
+    fn from_error_skips_a_cause_the_message_already_ends_with() {
+        let err = Chained("I/O error: disk", Some(Box::new(Chained("disk", None))));
+        let err = ExtensionError::from_error("x.io", &err, ErrorClass::Internal);
+        assert_eq!(err.message, "I/O error: disk");
+    }
+
+    #[test]
+    fn a_host_error_keeps_its_cause_chain() {
+        let err = Error::Kernel(rdm_kernel::Error::Io(std::io::Error::other(outer())));
+        let message = ExtensionError::from(&err).message;
+        assert!(message.contains("root cause"), "{message}");
     }
 }

@@ -599,6 +599,21 @@ mod prepare_status_write_tests {
         start_commit: Option<String>,
         reviewed: bool,
     ) -> Result<rdm_extkit::status::PreparedWrite> {
+        prepare_with(
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build(),
+            request,
+            start_commit,
+            reviewed,
+        )
+    }
+
+    /// [`prepare`], with the worktree side called through `host`.
+    fn prepare_with(
+        host: rdm_host::ExtensionHost<'static>,
+        request: &StatusWriteRequest<'_>,
+        start_commit: Option<String>,
+        reviewed: bool,
+    ) -> Result<rdm_extkit::status::PreparedWrite> {
         let dir = tempfile::TempDir::new().unwrap();
         let mut store = make_init_store(dir.path()).unwrap();
         let global = rdm_core::config::GlobalConfig::default();
@@ -606,9 +621,7 @@ mod prepare_status_write_tests {
             store: &mut store,
             workspace: crate::workspace::WorkspaceOwner::default(),
             global: &global,
-            host: Some(
-                rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build(),
-            ),
+            host: Some(host),
         };
         prepare_status_write(
             rdm_extkit::Kit::new("roadmaps"),
@@ -656,6 +669,61 @@ mod prepare_status_write_tests {
         let prepared = prepare(&request(SourceBinding::default()), None, true).unwrap();
         assert!(prepared.gate_enabled);
         assert!(prepared.observed.is_none());
+    }
+
+    /// A `worktrees` extension whose `worktree.status` fails on a core
+    /// error with a cause.
+    struct FailingWorktrees;
+
+    impl rdm_host::Extension for FailingWorktrees {
+        fn manifest(
+            &mut self,
+        ) -> std::result::Result<rdm_host::Manifest, rdm_host::ExtensionError> {
+            rdm_extkit::Kit::new("worktrees").manifest(
+                "1.0.0",
+                vec![rdm_host::OperationSpec {
+                    name: rdm_extkit::status::WORKTREE_STATUS.to_string(),
+                    summary: "fails".to_string(),
+                    input: serde_json::json!({ "type": "object" }),
+                    output: serde_json::json!({ "type": "object" }),
+                    mutates: false,
+                    hints: rdm_host::AdapterHints::default(),
+                    renders: Vec::new(),
+                }],
+            )
+        }
+
+        fn call(
+            &mut self,
+            _: &str,
+            _: serde_json::Value,
+            _: &mut dyn rdm_host::Host,
+        ) -> std::result::Result<serde_json::Value, rdm_host::ExtensionError> {
+            Err(rdm_extkit::Kit::new("worktrees").core(
+                rdm_core::error::Error::PathResolutionFailed {
+                    path: "/wt/alpha".into(),
+                    source: std::io::Error::other("permission denied"),
+                },
+            ))
+        }
+    }
+
+    #[test]
+    fn a_worktree_side_failure_keeps_its_cause_chain() {
+        let host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            .extension(Box::new(FailingWorktrees))
+            .build();
+        let binding = SourceBinding {
+            path: Some("/wt/alpha".to_string()),
+            ..SourceBinding::default()
+        };
+        let Err(err) = prepare_with(host, &request(binding), None, false) else {
+            panic!("a failing worktree side was prepared");
+        };
+        assert_eq!(
+            format!("{err:#}"),
+            "failed to resolve path: /wt/alpha: permission denied"
+        );
     }
 }
 

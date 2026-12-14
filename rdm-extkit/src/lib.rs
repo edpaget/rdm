@@ -100,7 +100,8 @@ impl Kit {
         })
     }
 
-    /// A core error as this extension reports it: the core error's message,
+    /// A core error as this extension reports it: the core error's message
+    /// and its cause chain (as [`ExtensionError::from_error`] renders it),
     /// the code `<ns>.<variant in kebab-case>`, and the class
     /// [`class_of`] gives it.
     #[must_use]
@@ -111,11 +112,7 @@ impl Kit {
             .take_while(char::is_ascii_alphanumeric)
             .collect();
         let class = class_of(&err);
-        ExtensionError::new(
-            format!("{}.{}", self.ns, kebab(&variant)),
-            err.to_string(),
-            class,
-        )
+        ExtensionError::from_error(format!("{}.{}", self.ns, kebab(&variant)), &err, class)
     }
 
     /// An error for an anyhow-style failure outside the core error type
@@ -1051,6 +1048,21 @@ mod tests {
     use serde_json::json;
 
     const KIT: Kit = Kit::new("demo");
+
+    #[test]
+    fn core_keeps_the_cause_chain() {
+        let err = Kit::new("x").core(CoreError::PathResolutionFailed {
+            path: "/wt/alpha".into(),
+            source: std::io::Error::other("permission denied"),
+        });
+        assert_eq!(
+            err.message,
+            "failed to resolve path: /wt/alpha: permission denied"
+        );
+        assert_eq!(err.code, "x.path-resolution-failed");
+        let io = Kit::new("x").core(CoreError::Io(std::io::Error::other("disk")));
+        assert_eq!(io.message, "I/O error: disk");
+    }
 
     #[test]
     fn kit_warning_is_namespaced() {
