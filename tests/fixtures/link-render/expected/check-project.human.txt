@@ -1,0 +1,14 @@
+$ rdm link check --format human --project test
+status: 1
+--- stdout
+dangling link in roadmap/alpha: rdm:roadmap/nope -> roadmap/nope does not exist
+dangling link in phase/alpha/phase-2-two: rdm:phase/alpha/3 -> phase/alpha/3 does not exist
+dangling link in phase/alpha/phase-10-ten: rdm:phase/alpha/phase-9-gone -> phase/alpha/phase-9-gone does not exist
+dangling link in phase/beta/phase-1-one: rdm:plan/nope -> plan/nope does not exist
+dangling link in task/broken: rdm:review/2026-01-01-0000-zzzz -> review/2026-01-01-0000-zzzz does not exist
+dangling link in task/pinned: rdm:task/nope -> task/nope does not exist
+dangling link in plan/plan-a: rdm:task/ghost -> task/ghost does not exist
+parse error in task/broken: 'rdm:foo/bar' — unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src
+8 problem(s) found.
+note: path verification skipped: not inside a source-repo checkout
+--- stderr

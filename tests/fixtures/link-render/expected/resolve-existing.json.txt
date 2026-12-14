@@ -1,0 +1,9 @@
+$ rdm link resolve rdm:task/stamped --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "item",
+  "path": "projects/test/tasks/stamped.md",
+  "exists": true
+}
+--- stderr

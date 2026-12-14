@@ -1,0 +1,5 @@
+$ rdm link resolve rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 --format human --project test
+status: 0
+--- stdout
+rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 -> src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 (<source>/blob/fecbcc45ba003595deba02c80490165c1ca177c3/src/lib.rs#L3-L5)
+--- stderr

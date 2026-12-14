@@ -1,0 +1,30 @@
+$ rdm backlinks plan/plan-a --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "kind": "plan",
+    "slug": "plan-b",
+    "range_start": 8,
+    "range_end": 33
+  },
+  {
+    "kind": "plan",
+    "slug": "plan-b",
+    "field": "implements"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": null,
+    "field": "implements"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-11-1000-bbbb",
+    "comment": 2,
+    "range_start": 4,
+    "range_end": 31
+  }
+]
+--- stderr

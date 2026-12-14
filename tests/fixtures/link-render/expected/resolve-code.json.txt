@@ -1,0 +1,10 @@
+$ rdm link resolve rdm:src/src/lib.rs#L2 --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "code",
+  "path": "src/lib.rs",
+  "line": 2,
+  "web_url": "<source>/blob/main/src/lib.rs#L2"
+}
+--- stderr

@@ -1,0 +1,5 @@
+$ rdm link check --on task/missing --format json --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to check document links: task not found: missing

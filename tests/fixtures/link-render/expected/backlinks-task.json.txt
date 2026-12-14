@@ -1,0 +1,44 @@
+$ rdm backlinks task/stamped --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "kind": "roadmap",
+    "roadmap": "alpha",
+    "range_start": 6,
+    "range_end": 33
+  },
+  {
+    "kind": "phase",
+    "roadmap": "alpha",
+    "stem": "phase-2-two",
+    "range_start": 70,
+    "range_end": 97
+  },
+  {
+    "kind": "task",
+    "slug": "pinned",
+    "range_start": 235,
+    "range_end": 262
+  },
+  {
+    "kind": "plan",
+    "slug": "plan-a",
+    "field": "implements"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": null,
+    "field": "implements",
+    "via": "rdm:plan/plan-a"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 1,
+    "range_start": 43,
+    "range_end": 70
+  }
+]
+--- stderr

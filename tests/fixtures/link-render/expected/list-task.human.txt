@@ -1,0 +1,10 @@
+$ rdm link list --on task/pinned --format human --project test
+status: 0
+--- stdout
+task/pinned: 5 outgoing link(s)
+  rdm:src/src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 -> src/lib.rs@fecbcc45ba003595deba02c80490165c1ca177c3#L3-L5 (<source>/blob/fecbcc45ba003595deba02c80490165c1ca177c3/src/lib.rs#L3-L5)
+  rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96 -> commit 02e5ccc709debb289c2e58be6b4016176cd9ac96 (<source>/commit/02e5ccc709debb289c2e58be6b4016176cd9ac96)
+  rdm:src/gone.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96 -> gone.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96 (<source>/blob/02e5ccc709debb289c2e58be6b4016176cd9ac96/gone.rs)
+  rdm:task/nope -> projects/test/tasks/nope.md (missing)
+  rdm:task/stamped -> projects/test/tasks/stamped.md (exists)
+--- stderr

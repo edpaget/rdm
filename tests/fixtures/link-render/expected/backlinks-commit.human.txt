@@ -1,0 +1,9 @@
+$ rdm backlinks rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96 --format human --project test
+status: 0
+--- stdout
+src@02e5ccc709debb289c2e58be6b4016176cd9ac96: 4 annotation(s)
+  task/pinned  rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96  (commit)
+  review/2026-01-10-1000-aaaa  [head]  rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96  (commit)
+  review/2026-01-10-1000-aaaa#comment-1  [applied_commit]  rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96  (commit)
+  review/2026-01-10-1000-aaaa#comment-1  [anchor]  rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96  (commit: whole-document)
+--- stderr

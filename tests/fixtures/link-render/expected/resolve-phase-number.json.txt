@@ -1,0 +1,9 @@
+$ rdm link resolve rdm:phase/alpha/10 --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "item",
+  "path": "projects/test/roadmaps/alpha/phase-10-ten.md",
+  "exists": true
+}
+--- stderr

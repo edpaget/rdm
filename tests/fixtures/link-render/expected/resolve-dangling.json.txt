@@ -1,0 +1,9 @@
+$ rdm link resolve rdm:task/nope --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "item",
+  "path": "projects/test/tasks/nope.md",
+  "exists": false
+}
+--- stderr

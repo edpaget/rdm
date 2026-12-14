@@ -1,0 +1,9 @@
+$ rdm backlinks plan/plan-a --format human --project test
+status: 0
+--- stdout
+plan/plan-a: 4 backlink(s)
+  plan/plan-b
+  plan/plan-b  [implements]
+  review/2026-01-10-1000-aaaa  [implements]
+  review/2026-01-11-1000-bbbb#comment-2
+--- stderr

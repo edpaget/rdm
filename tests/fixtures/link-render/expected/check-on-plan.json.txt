@@ -1,0 +1,24 @@
+$ rdm link check --on plan/plan-a --format json --project test
+status: 1
+--- stdout
+{
+  "on": "plan/plan-a",
+  "links_checked": 2,
+  "code_links_checked": 0,
+  "commit_links_checked": 0,
+  "dangling": [
+    {
+      "kind": "plan",
+      "slug": "plan-a",
+      "range_start": 43,
+      "range_end": 66,
+      "uri": "rdm:task/ghost",
+      "target": "task/ghost"
+    }
+  ],
+  "diagnostics": [],
+  "missing_at_rev": [],
+  "unresolved_commits": [],
+  "path_verification_skipped": "not inside a source-repo checkout"
+}
+--- stderr

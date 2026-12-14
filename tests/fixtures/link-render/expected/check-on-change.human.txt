@@ -1,0 +1,5 @@
+$ rdm link check --on change/02e5ccc709debb289c2e58be6b4016176cd9ac96 --format human --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to check document links: 'change/02e5ccc709debb289c2e58be6b4016176cd9ac96' names commits in the source repository, not a document in the plan repo — its comment anchors resolve through `rdm review show`, and its code is linked with rdm:src/<path>@<sha>

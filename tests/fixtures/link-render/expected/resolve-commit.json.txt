@@ -1,0 +1,9 @@
+$ rdm link resolve rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96 --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "commit",
+  "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+  "web_url": "<source>/commit/02e5ccc709debb289c2e58be6b4016176cd9ac96"
+}
+--- stderr

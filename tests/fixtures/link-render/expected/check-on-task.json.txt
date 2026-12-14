@@ -1,0 +1,24 @@
+$ rdm link check --on task/pinned --format json --project test
+status: 1
+--- stdout
+{
+  "on": "task/pinned",
+  "links_checked": 5,
+  "code_links_checked": 2,
+  "commit_links_checked": 1,
+  "dangling": [
+    {
+      "kind": "task",
+      "slug": "pinned",
+      "range_start": 209,
+      "range_end": 230,
+      "uri": "rdm:task/nope",
+      "target": "task/nope"
+    }
+  ],
+  "diagnostics": [],
+  "missing_at_rev": [],
+  "unresolved_commits": [],
+  "path_verification_skipped": "not inside a source-repo checkout"
+}
+--- stderr

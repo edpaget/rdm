@@ -1,0 +1,33 @@
+$ rdm backlinks phase/alpha/2 --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "kind": "phase",
+    "roadmap": "alpha",
+    "stem": "phase-10-ten",
+    "range_start": 82,
+    "range_end": 116
+  },
+  {
+    "kind": "task",
+    "slug": "broken",
+    "range_start": 75,
+    "range_end": 109
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": null,
+    "range_start": 22,
+    "range_end": 46
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-11-1000-bbbb",
+    "comment": 1,
+    "range_start": 38,
+    "range_end": 72
+  }
+]
+--- stderr

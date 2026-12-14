@@ -1,0 +1,50 @@
+$ rdm backlinks rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96 --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "kind": "task",
+    "slug": "pinned",
+    "found_in": "body",
+    "range_start": 83,
+    "range_end": 141,
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "level": "commit",
+    "unverified": false
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": null,
+    "found_in": "field",
+    "field": "head",
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "level": "commit",
+    "unverified": false
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 1,
+    "found_in": "field",
+    "field": "applied_commit",
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "level": "commit",
+    "unverified": false
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 1,
+    "found_in": "anchor",
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "level": "commit",
+    "reason": "whole-document",
+    "unverified": false
+  }
+]
+--- stderr

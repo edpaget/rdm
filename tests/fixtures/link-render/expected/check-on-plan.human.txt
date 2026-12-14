@@ -1,0 +1,7 @@
+$ rdm link check --on plan/plan-a --format human --project test
+status: 1
+--- stdout
+dangling link in plan/plan-a: rdm:task/ghost -> task/ghost does not exist
+1 problem(s) found.
+note: path verification skipped: not inside a source-repo checkout
+--- stderr

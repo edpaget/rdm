@@ -1,0 +1,9 @@
+$ rdm backlinks phase/alpha/2 --format human --project test
+status: 0
+--- stdout
+phase/alpha/phase-2-two: 4 backlink(s)
+  phase/alpha/phase-10-ten
+  task/broken
+  review/2026-01-10-1000-aaaa
+  review/2026-01-11-1000-bbbb#comment-1
+--- stderr

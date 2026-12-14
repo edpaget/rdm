@@ -1,0 +1,83 @@
+$ rdm link check --format json --project test
+status: 1
+--- stdout
+{
+  "links_checked": 32,
+  "code_links_checked": 7,
+  "commit_links_checked": 4,
+  "dangling": [
+    {
+      "kind": "roadmap",
+      "roadmap": "alpha",
+      "range_start": 38,
+      "range_end": 65,
+      "uri": "rdm:roadmap/nope",
+      "target": "roadmap/nope"
+    },
+    {
+      "kind": "phase",
+      "roadmap": "alpha",
+      "stem": "phase-2-two",
+      "range_start": 38,
+      "range_end": 64,
+      "uri": "rdm:phase/alpha/3",
+      "target": "phase/alpha/3"
+    },
+    {
+      "kind": "phase",
+      "roadmap": "alpha",
+      "stem": "phase-10-ten",
+      "range_start": 41,
+      "range_end": 77,
+      "uri": "rdm:phase/alpha/phase-9-gone",
+      "target": "phase/alpha/phase-9-gone"
+    },
+    {
+      "kind": "phase",
+      "roadmap": "beta",
+      "stem": "phase-1-one",
+      "range_start": 6,
+      "range_end": 29,
+      "uri": "rdm:plan/nope",
+      "target": "plan/nope"
+    },
+    {
+      "kind": "task",
+      "slug": "broken",
+      "range_start": 29,
+      "range_end": 70,
+      "uri": "rdm:review/2026-01-01-0000-zzzz",
+      "target": "review/2026-01-01-0000-zzzz"
+    },
+    {
+      "kind": "task",
+      "slug": "pinned",
+      "range_start": 209,
+      "range_end": 230,
+      "uri": "rdm:task/nope",
+      "target": "task/nope"
+    },
+    {
+      "kind": "plan",
+      "slug": "plan-a",
+      "range_start": 43,
+      "range_end": 66,
+      "uri": "rdm:task/ghost",
+      "target": "task/ghost"
+    }
+  ],
+  "diagnostics": [
+    {
+      "kind": "task",
+      "slug": "broken",
+      "range_start": 2,
+      "range_end": 20,
+      "uri": "rdm:foo/bar",
+      "error": "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src"
+    }
+  ],
+  "missing_at_rev": [],
+  "unresolved_commits": [],
+  "path_verification_skipped": "not inside a source-repo checkout"
+}
+--- stderr

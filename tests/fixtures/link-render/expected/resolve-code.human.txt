@@ -1,0 +1,5 @@
+$ rdm link resolve rdm:src/src/lib.rs#L2 --format human --project test
+status: 0
+--- stdout
+rdm:src/src/lib.rs#L2 -> src/lib.rs#L2 (<source>/blob/main/src/lib.rs#L2)
+--- stderr

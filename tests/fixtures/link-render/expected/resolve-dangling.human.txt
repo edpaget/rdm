@@ -1,0 +1,5 @@
+$ rdm link resolve rdm:task/nope --format human --project test
+status: 0
+--- stdout
+rdm:task/nope -> projects/test/tasks/nope.md (missing)
+--- stderr

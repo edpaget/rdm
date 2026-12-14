@@ -1,0 +1,7 @@
+$ rdm link check --on phase/alpha/10 --format human --project test
+status: 1
+--- stdout
+dangling link in phase/alpha/phase-10-ten: rdm:phase/alpha/phase-9-gone -> phase/alpha/phase-9-gone does not exist
+1 problem(s) found.
+note: path verification skipped: not inside a source-repo checkout
+--- stderr
