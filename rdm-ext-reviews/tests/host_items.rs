@@ -109,3 +109,37 @@ fn a_restamp_writes_the_task_through_task_stamp_review() {
         )]
     );
 }
+
+/// What every failure below reports: the host's own `host.unknown-operation`
+/// for `op`, passed through unchanged as `Error::Host`.
+fn assert_unoffered(err: rdm_ext_reviews::Error, op: &str) {
+    assert!(matches!(err, rdm_ext_reviews::Error::Host(_)), "{err:?}");
+    assert_eq!(err.class(), rdm_host::ErrorClass::NotFound);
+    let message = err.to_string();
+    let reported = err.into_extension_error();
+    assert_eq!(reported.code, "host.unknown-operation");
+    assert_eq!(reported.class, rdm_host::ErrorClass::NotFound);
+    assert_eq!(reported.message, message);
+    assert!(
+        reported.message.contains(&format!("`{op}`")),
+        "{reported:?}"
+    );
+}
+
+#[test]
+fn a_review_on_a_task_fails_in_a_host_without_task_operations() {
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = create_review(&mut hosted, review_on("hosted")).unwrap_err();
+    assert_unoffered(err, "task.get");
+}
+
+#[test]
+fn the_needs_review_queue_fails_in_a_host_without_task_operations() {
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = pending_review_items(&mut hosted, PROJECT).unwrap_err();
+    assert_unoffered(err, "task.records");
+}

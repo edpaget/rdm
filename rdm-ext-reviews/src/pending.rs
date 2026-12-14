@@ -220,7 +220,9 @@ pub fn restamps_json(
 /// directory cannot be read, or
 /// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
 /// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
-/// item file has invalid frontmatter.
+/// item file has invalid frontmatter, or [`Error::Host`](crate::Error::Host)
+/// carrying `task.records`' own error — `host.unknown-operation` in a host
+/// without the tasks extension, so the queue never passes for empty of tasks.
 pub fn pending_review_items<S: Store + Calls>(
     store: &mut S,
     project: &str,

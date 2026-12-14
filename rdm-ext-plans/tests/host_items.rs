@@ -47,3 +47,20 @@ fn a_plan_implements_a_task_only_the_host_knows() {
         ]
     );
 }
+
+#[test]
+fn a_plan_implementing_a_task_fails_in_a_host_without_task_operations() {
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = create_plan(&mut hosted, plan_for("hosted")).unwrap_err();
+    assert!(matches!(err, rdm_ext_plans::Error::Host(_)), "{err:?}");
+    assert_eq!(err.class(), rdm_host::ErrorClass::NotFound);
+    let message = err.to_string();
+    let reported = err.into_extension_error();
+    assert_eq!(reported.code, "host.unknown-operation");
+    assert_eq!(reported.class, rdm_host::ErrorClass::NotFound);
+    assert_eq!(reported.message, message);
+    assert!(reported.message.contains("`task.get`"), "{reported:?}");
+}
