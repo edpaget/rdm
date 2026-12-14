@@ -52,9 +52,10 @@ pub fn source_default_branch(
 ///
 /// The phase may be named by stem or number; a number, or a legacy
 /// `phase-<n>-<slug>` stem, is resolved to its stem through the host's
-/// `phase.get` ([`PlanItems::phase_stem`]), whoever serves phases, and any
-/// other stem passes through unread, as does a legacy one naming no phase. Scope validity (the phase belonging to the reviewed
-/// roadmap) is enforced by [`add_comment`]/[`update_comment`], not here.
+/// `phase.get` ([`PlanItems::resolve_phase_stem`]), whoever serves phases,
+/// and any other stem passes through unread, as does a legacy one naming
+/// no phase. Scope validity (the phase belonging to the reviewed roadmap)
+/// is enforced by [`add_comment`]/[`update_comment`], not here.
 ///
 /// # Errors
 ///
@@ -75,30 +76,18 @@ pub fn parse_comment_doc_ref<S: Store + Calls>(
     if kind != "phase" || phase.is_empty() || phase.contains('/') {
         return Err(invalid());
     }
-    let stem = if rdm_extkit::items::is_stem_alias(phase) {
-        let mut items = PlanItems::new(&mut *store);
-        match items.phase_stem(project, roadmap, phase) {
-            Ok(stem) => stem,
-            // A legacy `phase-<n>-<slug>` stem naming no phase passes
-            // through as written, as any other stem does.
-            Err(err)
-                if rdm_extkit::items::is_absent(&err)
-                    && !rdm_extkit::items::is_phase_number(phase) =>
-            {
-                phase.to_string()
+    let mut items = PlanItems::new(&mut *store);
+    let stem = match items.resolve_phase_stem(project, roadmap, phase) {
+        Ok(stem) => stem,
+        Err(err) if rdm_extkit::items::is_absent(&err) => {
+            return Err(if items.roadmap_exists(project, roadmap)? {
+                CoreError::PhaseNotFound(phase.to_string())
+            } else {
+                CoreError::RoadmapNotFound(roadmap.to_string())
             }
-            Err(err) if rdm_extkit::items::is_absent(&err) => {
-                return Err(if items.roadmap_exists(project, roadmap)? {
-                    CoreError::PhaseNotFound(phase.to_string())
-                } else {
-                    CoreError::RoadmapNotFound(roadmap.to_string())
-                }
-                .into());
-            }
-            Err(err) => return Err(err.into()),
+            .into());
         }
-    } else {
-        phase.to_string()
+        Err(err) => return Err(err.into()),
     };
     Ok(CommentDoc {
         kind: CommentDocKind::Phase,

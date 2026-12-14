@@ -533,8 +533,10 @@ impl<C: Calls> PlanItems<C> {
         }
     }
 
-    /// The stem of the phase `identifier` (a stem or a number) names in
-    /// `roadmap`, which must exist.
+    /// The stem of the phase `identifier` (a stem, a number or a legacy
+    /// `phase-<n>-<slug>` stem) names in `roadmap`, which must exist. To
+    /// resolve an identifier the way a reference is, without requiring the
+    /// phase, see [`resolve_phase_stem`](Self::resolve_phase_stem).
     ///
     /// # Errors
     ///
@@ -551,6 +553,37 @@ impl<C: Calls> PlanItems<C> {
         };
         let read = self.get(project, &item).expect("a phase is read")?;
         Ok(read["stem"].as_str().unwrap_or(identifier).to_string())
+    }
+
+    /// The stem the phase identifier `identifier` stands for in `roadmap`,
+    /// resolved as `rdm_core::io::resolve_phase_stem` resolves it: an
+    /// identifier in no form of the phase kind's `stem` alias
+    /// ([`is_stem_alias`]) is returned as written, with no call; a phase
+    /// number or a legacy `phase-<n>-<slug>` stem is resolved through
+    /// `phase.get` ([`phase_stem`](Self::phase_stem)), and a legacy stem
+    /// naming no phase — on a roadmap that does not exist too — is returned
+    /// as written, for whatever reads it next to refuse.
+    ///
+    /// # Errors
+    ///
+    /// `phase.get`'s error when a phase number names no phase of `roadmap`
+    /// or `roadmap` does not exist (both [`is_absent`]), or when the phase
+    /// cannot be read.
+    pub fn resolve_phase_stem(
+        &mut self,
+        project: &str,
+        roadmap: &str,
+        identifier: &str,
+    ) -> Result<String, ExtensionError> {
+        if !is_stem_alias(identifier) {
+            return Ok(identifier.to_string());
+        }
+        match self.phase_stem(project, roadmap, identifier) {
+            Err(err) if is_absent(&err) && !is_phase_number(identifier) => {
+                Ok(identifier.to_string())
+            }
+            resolved => resolved,
+        }
     }
 
     /// Whether the roadmap `slug` exists in `project`, reading its own

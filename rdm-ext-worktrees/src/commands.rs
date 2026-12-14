@@ -78,24 +78,20 @@ pub fn resolve_item<C: Calls>(
 ///
 /// An item reference with a phase identifier in an alias form (a number, or
 /// a legacy `phase-<n>-<slug>` stem) is resolved to its stem through the
-/// plan items; anything that does not parse or resolve as an item (a
-/// filesystem path, or an item whose phase no longer exists) is returned
-/// verbatim — a legacy stem in its canonical spelling — so it can still
-/// match by path or stored canonical string.
+/// plan items ([`PlanItems::resolve_phase_stem`]); anything that does not
+/// parse or resolve as an item (a filesystem path, or an item whose phase
+/// no longer exists) is returned verbatim — a legacy stem in its canonical
+/// spelling — so it can still match by path or stored canonical string.
 pub fn resolve_target<C: Calls>(items: &mut PlanItems<C>, project: &str, raw: &str) -> String {
     let Ok(item) = ItemRef::parse(raw) else {
         return raw.to_string();
     };
-    // Only an aliased phase stem needs plan-repo resolution; everything else
-    // is already canonical.
-    if let ItemRef::Phase { roadmap, stem } = &item
-        && crate::items::is_stem_alias(stem)
-    {
-        if let Ok(resolved) = items.phase_stem(project, roadmap, stem) {
-            return format!("{roadmap}/{resolved}");
-        }
-        if crate::items::is_phase_number(stem) {
-            return raw.to_string();
+    if let ItemRef::Phase { roadmap, stem } = &item {
+        match items.resolve_phase_stem(project, roadmap, stem) {
+            Ok(resolved) => return format!("{roadmap}/{resolved}"),
+            // A number that resolves to no stem has no canonical spelling.
+            Err(_) if crate::items::is_phase_number(stem) => return raw.to_string(),
+            Err(_) => {}
         }
     }
     item.canonical()

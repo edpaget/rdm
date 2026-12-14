@@ -13,7 +13,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
-use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
+use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_error};
 use rdm_host::{
     CallContext, Extension, ExtensionError, ExtensionHost, Host, HostStore, Manifest, OperationSpec,
 };
@@ -148,6 +148,70 @@ fn started_head_phase_stem_and_roadmap_existence_each_read_one_item() {
             "roadmap.get",
             "roadmap.get"
         ]
+    );
+}
+
+/// [`Items::standard`] plus phase 3 of `rm`, stored under the bare stem
+/// `begun`.
+fn with_bare_phase() -> Items {
+    let mut fixture = Items::standard();
+    fixture.phases.push(Phase {
+        roadmap: "rm",
+        number: 3,
+        stem: "begun",
+        status: "in-progress",
+        started_head: None,
+    });
+    fixture
+}
+
+#[test]
+fn resolve_phase_stem_resolves_an_alias_and_passes_a_legacy_stem_naming_no_phase_through() {
+    let (mut host, calls) = host(with_bare_phase());
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    // A stem in no alias form is returned as written, without a call.
+    assert_eq!(
+        items.resolve_phase_stem("proj", "rm", "ghost").unwrap(),
+        "ghost"
+    );
+    assert!(ops(&calls).is_empty());
+    for (roadmap, identifier, stem) in [
+        ("rm", "3", "begun"),
+        ("rm", "phase-7-begun", "begun"),
+        ("rm", "phase-1-done", "phase-1-done"),
+        ("rm", "phase-9-ghost", "phase-9-ghost"),
+        ("gone", "phase-1-x", "phase-1-x"),
+    ] {
+        assert_eq!(
+            items
+                .resolve_phase_stem("proj", roadmap, identifier)
+                .unwrap(),
+            stem,
+            "{roadmap} {identifier}"
+        );
+    }
+    // Only a phase number can name nothing.
+    let missing = items.resolve_phase_stem("proj", "rm", "9").unwrap_err();
+    assert!(is_absent(&missing));
+    assert_eq!(missing.code, "roadmaps.phase-not-found");
+    let gone = items.resolve_phase_stem("proj", "gone", "1").unwrap_err();
+    assert_eq!(gone.code, "roadmaps.roadmap-not-found");
+    assert_eq!(ops(&calls), ["phase.get"; 7]);
+}
+
+#[test]
+fn resolve_phase_stem_reports_a_legacy_stem_that_cannot_be_read() {
+    let mut fixture = with_bare_phase();
+    fixture.unreadable = vec!["phase/rm/begun"];
+    let (mut host, _) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    assert_eq!(
+        items
+            .resolve_phase_stem("proj", "rm", "phase-7-begun")
+            .unwrap_err(),
+        unreadable_error("phase/rm/begun")
     );
 }
 

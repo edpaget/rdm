@@ -304,7 +304,8 @@ impl ItemsStub {
     }
 
     /// The phase alone; a number is resolved against every phase of the
-    /// roadmap, as `phase.get` resolves one.
+    /// roadmap, and a legacy `phase-<n>-<slug>` stem naming no phase to the
+    /// bare `<slug>` one, as `phase.get` resolves them.
     fn phase_get(&self, input: &Value) -> Result<Value, ExtensionError> {
         let roadmap = input["roadmap"].as_str().unwrap_or_default();
         let id = input["stem"].as_str().unwrap_or_default();
@@ -322,7 +323,10 @@ impl ItemsStub {
             }
             siblings.clone().find(|p| p.number == number)
         } else {
-            siblings.clone().find(|p| p.stem == id)
+            siblings.clone().find(|p| p.stem == id).or_else(|| {
+                rdm_core::builtin_kinds::legacy_phase_remainder(id)
+                    .and_then(|rest| siblings.clone().find(|p| p.stem == rest))
+            })
         };
         let Some(phase) = phase else {
             return Err(not_found(

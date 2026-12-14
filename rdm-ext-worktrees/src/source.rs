@@ -199,8 +199,10 @@ pub fn bind_source<'a>(
 
 /// The item `review source --on <on>` names in `project`, with its
 /// recorded `started_head`, both read through `items`: a phase identifier
-/// that is the phase kind's `stem` alias (a number) is resolved to its
-/// stem.
+/// in a form of the phase kind's `stem` alias (a number, or a legacy
+/// `phase-<n>-<slug>` stem) is resolved to its stem
+/// ([`PlanItems::resolve_phase_stem`]), and a legacy stem naming no phase
+/// is kept as written.
 ///
 /// # Errors
 ///
@@ -219,22 +221,9 @@ pub fn resolve_target<C: Calls>(
         .map_err(|_| rdm_core::error::Error::InvalidReviewTargetRef(on.to_string()))?;
     let item = match target {
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
-            let stem = if crate::items::is_stem_alias(&stem) {
-                match items.phase_stem(project, &roadmap, &stem) {
-                    Ok(resolved) => resolved,
-                    // A legacy `phase-<n>-<slug>` stem naming no phase
-                    // passes through as written, as any other stem does.
-                    Err(err)
-                        if crate::items::is_absent(&err)
-                            && !crate::items::is_phase_number(&stem) =>
-                    {
-                        stem
-                    }
-                    Err(err) => return Err(Error::Lookup(err)),
-                }
-            } else {
-                stem
-            };
+            let stem = items
+                .resolve_phase_stem(project, &roadmap, &stem)
+                .map_err(Error::Lookup)?;
             ItemRef::Phase { roadmap, stem }
         }
         ReviewTarget::Item(item) => item,
