@@ -895,7 +895,8 @@ impl Extension for ReviewsExtension {
             }
             "review.pending" | "review.restamp" => {
                 let ProjectInput { project } = KIT.input(raw)?;
-                let items = crate::pending::pending_review_items(&store, &project).map_err(core)?;
+                let items =
+                    crate::pending::pending_review_items(&mut store, &project).map_err(core)?;
                 let host = store.host_ref();
                 let checkout = host.repo_attached(RepoRole::Checkout, rdm_host::RepoFacet::Changes);
                 let branch = if checkout {

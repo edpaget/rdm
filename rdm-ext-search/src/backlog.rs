@@ -16,6 +16,7 @@ use rdm_core::kind::KindRegistry;
 use rdm_core::model::TaskStatus;
 use rdm_core::ops::roadmap::{RoadmapStatus, computed_status};
 use rdm_core::store::Store;
+use rdm_extkit::items::{Calls, PlanItems, TaskRecord, is_unoffered};
 
 use crate::search::SearchFilter;
 
@@ -168,27 +169,35 @@ pub struct BacklogReport {
 ///
 /// Returns [`rdm_core::error::Error::ProjectNotFound`] if `project` does not
 /// exist. Propagates I/O and frontmatter errors from the underlying
-/// task/roadmap/phase reads.
-pub fn report(
-    store: &impl Store,
+/// roadmap/phase reads, and the host's `task.records` error (as
+/// [`crate::Error::Host`]) unless the host offers no task operations — then
+/// the report has no tasks.
+pub fn report<S: Store + Calls>(
+    store: &mut S,
     kinds: &KindRegistry,
     project: &str,
     opts: &ReportOptions,
-) -> Result<BacklogReport> {
+) -> std::result::Result<BacklogReport, crate::Error> {
     let required_tag = opts.tag.as_deref();
 
-    let all_tasks = rdm_core::io::list_tasks(store, project)?;
+    if !store.exists(&rdm_core::paths::project_md_path(project)) {
+        return Err(rdm_core::error::Error::ProjectNotFound(project.to_string()).into());
+    }
+    let all_tasks = match PlanItems::new(&mut *store).tasks(project) {
+        Ok(tasks) => tasks,
+        Err(err) if is_unoffered(&err) => Vec::new(),
+        Err(err) => return Err(err.into()),
+    };
     let tasks: Vec<_> = all_tasks
-        .into_iter()
-        .filter(|(_, doc)| {
+        .iter()
+        .filter(|task| {
             opts.tag.as_ref().is_none_or(|t| {
-                rdm_core::tags::matches_all_tags(
-                    doc.frontmatter.tags.as_deref(),
-                    std::slice::from_ref(t),
-                )
+                rdm_core::tags::matches_all_tags(task.tags.as_deref(), std::slice::from_ref(t))
             })
         })
+        .cloned()
         .collect();
+    let store = &*store;
 
     let all_roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
     let roadmaps: Vec<_> = all_roadmaps
@@ -204,7 +213,10 @@ pub fn report(
         .collect();
 
     let stale_tasks = stale_tasks(&tasks, opts.older_than_days);
-    let duplicate_clusters = duplicate_clusters(store, kinds, project, &tasks, required_tag)?;
+    let mut every_task = crate::search::TaskRecords::new();
+    every_task.insert(project.to_string(), all_tasks);
+    let duplicate_clusters =
+        duplicate_clusters(store, kinds, project, &tasks, &every_task, required_tag)?;
     let tag_clusters = tag_clusters(&tasks);
     let archivable_roadmaps = archivable_roadmaps(store, project, &roadmaps)?;
 
@@ -217,15 +229,12 @@ pub fn report(
 }
 
 /// Computes the stale-tasks section, sorted by age descending.
-fn stale_tasks(
-    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
-    older_than_days: i64,
-) -> Vec<StaleTask> {
+fn stale_tasks(tasks: &[TaskRecord], older_than_days: i64) -> Vec<StaleTask> {
     let today = chrono::Local::now().date_naive();
     let mut out: Vec<StaleTask> = tasks
         .iter()
-        .filter_map(|(slug, doc)| {
-            let t = &doc.frontmatter;
+        .filter_map(|t| {
+            let slug = &t.slug;
             if !matches!(t.status, TaskStatus::Open | TaskStatus::InProgress) {
                 return None;
             }
@@ -257,13 +266,15 @@ fn duplicate_clusters(
     store: &impl Store,
     kinds: &KindRegistry,
     project: &str,
-    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
+    tasks: &[TaskRecord],
+    every_task: &crate::search::TaskRecords,
     required_tag: Option<&str>,
 ) -> Result<Vec<DuplicateCluster>> {
-    let candidates: Vec<&(String, rdm_core::document::Document<rdm_core::model::Task>)> = tasks
+    let candidates: Vec<&TaskRecord> = tasks
         .iter()
-        .filter(|(_, doc)| !doc.frontmatter.status.is_terminal())
+        .filter(|task| !task.status.is_terminal())
         .collect();
+    let projects = [project.to_string()];
 
     // Union-find over candidate indices.
     let mut parent: Vec<usize> = (0..candidates.len()).collect();
@@ -283,7 +294,8 @@ fn duplicate_clusters(
 
     let tag_filter = required_tag.map(|t| vec![t.to_string()]);
 
-    for (i, (slug_i, doc_i)) in candidates.iter().enumerate() {
+    for (i, task_i) in candidates.iter().enumerate() {
+        let slug_i = &task_i.slug;
         let filter = SearchFilter {
             kinds: vec![ItemKind::Task],
             project: Some(project.to_string()),
@@ -291,7 +303,14 @@ fn duplicate_clusters(
             tags: tag_filter.clone(),
             min_score_ratio: Some(0.0),
         };
-        let results = crate::search::search(store, kinds, &doc_i.frontmatter.title, &filter)?;
+        let results = crate::search::search_with(
+            store,
+            kinds,
+            &task_i.title,
+            &filter,
+            &projects,
+            every_task,
+        )?;
         let Some(self_score) = results
             .iter()
             .find(|r| &r.identifier == slug_i)
@@ -322,7 +341,7 @@ fn duplicate_clusters(
             if r.snippet != r.title {
                 continue;
             }
-            if let Some(j) = candidates.iter().position(|(s, _)| s == &r.identifier) {
+            if let Some(j) = candidates.iter().position(|t| t.slug == r.identifier) {
                 union(&mut parent, i, j);
             }
         }
@@ -342,8 +361,8 @@ fn duplicate_clusters(
             let mut members: Vec<DuplicateMember> = members
                 .into_iter()
                 .map(|idx| DuplicateMember {
-                    slug: candidates[idx].0.clone(),
-                    title: candidates[idx].1.frontmatter.title.clone(),
+                    slug: candidates[idx].slug.clone(),
+                    title: candidates[idx].title.clone(),
                 })
                 .collect();
             members.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -355,13 +374,11 @@ fn duplicate_clusters(
 }
 
 /// Computes the tag-clusters section, sorted by tag ascending.
-fn tag_clusters(
-    tasks: &[(String, rdm_core::document::Document<rdm_core::model::Task>)],
-) -> Vec<TagCluster> {
+fn tag_clusters(tasks: &[TaskRecord]) -> Vec<TagCluster> {
     let mut by_tag: std::collections::BTreeMap<String, Vec<TagClusterMember>> =
         std::collections::BTreeMap::new();
-    for (slug, doc) in tasks {
-        let t = &doc.frontmatter;
+    for t in tasks {
+        let slug = &t.slug;
         if t.status.is_terminal() {
             continue;
         }
@@ -459,7 +476,13 @@ mod tests {
     fn stale_task_past_threshold_is_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "old-task", "Old Task", None, 90);
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "old-task"));
     }
 
@@ -467,7 +490,13 @@ mod tests {
     fn fresh_task_under_threshold_not_flagged() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "new-task", "New Task", None, 5);
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "new-task"));
     }
 
@@ -475,7 +504,13 @@ mod tests {
     fn stale_boundary_inclusive_at_exact_threshold() {
         let mut store = setup_store();
         create_backdated_task(&mut store, "boundary-task", "Boundary Task", None, 60);
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "boundary-task"));
     }
 
@@ -484,7 +519,13 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "wip-task", "WIP Task", None, 90);
         set_task_status(&mut store, "acme", "wip-task", TaskStatus::InProgress).unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(report.stale_tasks.iter().any(|t| t.slug == "wip-task"));
     }
 
@@ -493,7 +534,13 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "nr-task", "NR Task", None, 90);
         set_task_status(&mut store, "acme", "nr-task", TaskStatus::NeedsReview).unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "nr-task"));
     }
 
@@ -502,7 +549,13 @@ mod tests {
         let mut store = setup_store();
         create_backdated_task(&mut store, "done-task", "Done Task", None, 90);
         set_task_status(&mut store, "acme", "done-task", TaskStatus::Done).unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(!report.stale_tasks.iter().any(|t| t.slug == "done-task"));
     }
 
@@ -518,8 +571,20 @@ mod tests {
             older_than_days: 100,
             tag: None,
         };
-        let narrow_report = report(&store, builtin(), "acme", &narrow).unwrap();
-        let wide_report = report(&store, builtin(), "acme", &wide).unwrap();
+        let narrow_report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &narrow,
+        )
+        .unwrap();
+        let wide_report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &wide,
+        )
+        .unwrap();
         assert!(
             narrow_report
                 .stale_tasks
@@ -577,7 +642,13 @@ mod tests {
         )
         .unwrap();
 
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -615,7 +686,13 @@ mod tests {
             )
             .unwrap();
         }
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -653,7 +730,13 @@ mod tests {
         )
         .unwrap();
         set_task_status(&mut store, "acme", "dup-2", TaskStatus::Done).unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "a terminal task must not participate in clustering: {:?}",
@@ -692,7 +775,13 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("search".to_string()),
         };
-        let report = report(&store, builtin(), "acme", &opts).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &opts,
+        )
+        .unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "untagged candidate must be excluded by tag scope: {:?}",
@@ -750,7 +839,13 @@ mod tests {
         )
         .unwrap();
 
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert_eq!(
             report.duplicate_clusters.len(),
             1,
@@ -805,7 +900,13 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             report.duplicate_clusters.is_empty(),
             "distinct tasks that merely share vocabulary must not cluster: {:?}",
@@ -832,7 +933,13 @@ mod tests {
             )
             .unwrap();
         }
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         let cluster = report
             .tag_clusters
             .iter()
@@ -859,7 +966,13 @@ mod tests {
             .unwrap();
         }
         set_task_status(&mut store, "acme", "t2", TaskStatus::Done).unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             !report.tag_clusters.iter().any(|c| c.tag == "billing"),
             "only one active task carries billing; must not cluster: {:?}",
@@ -882,7 +995,13 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(report.tag_clusters.is_empty());
     }
 
@@ -901,7 +1020,13 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(!report.tag_clusters.iter().any(|c| c.tag == "unique"));
     }
 
@@ -939,7 +1064,13 @@ mod tests {
             .unwrap();
         }
         // Without scoping, both a billing and an auth cluster exist.
-        let unscoped = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let unscoped = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(unscoped.tag_clusters.iter().any(|c| c.tag == "billing"));
         assert!(unscoped.tag_clusters.iter().any(|c| c.tag == "auth"));
         // Scoped to "auth": the billing tasks are out of scope, so no billing
@@ -948,7 +1079,13 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("auth".to_string()),
         };
-        let scoped = report(&store, builtin(), "acme", &opts).unwrap();
+        let scoped = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &opts,
+        )
+        .unwrap();
         assert!(
             !scoped.tag_clusters.iter().any(|c| c.tag == "billing"),
             "out-of-scope tag must not cluster under --tag auth: {:?}",
@@ -1003,7 +1140,13 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             report
                 .archivable_roadmaps
@@ -1054,7 +1197,13 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             report
                 .archivable_roadmaps
@@ -1115,7 +1264,13 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1137,7 +1292,13 @@ mod tests {
             },
         )
         .unwrap();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1188,7 +1349,13 @@ mod tests {
         .unwrap();
 
         // Sanity: flagged before archiving.
-        let before = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let before = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             before
                 .archivable_roadmaps
@@ -1198,7 +1365,13 @@ mod tests {
 
         rdm_core::ops::roadmap::archive_roadmap(&mut store, "acme", "archive-me", false).unwrap();
 
-        let after = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let after = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(
             !after
                 .archivable_roadmaps
@@ -1255,7 +1428,13 @@ mod tests {
             older_than_days: DEFAULT_STALE_THRESHOLD_DAYS,
             tag: Some("nonexistent-tag".to_string()),
         };
-        let report = report(&store, builtin(), "acme", &opts).unwrap();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &opts,
+        )
+        .unwrap();
         assert!(
             !report
                 .archivable_roadmaps
@@ -1269,8 +1448,14 @@ mod tests {
 
     #[test]
     fn empty_project_returns_empty_report() {
-        let store = setup_store();
-        let report = report(&store, builtin(), "acme", &ReportOptions::default()).unwrap();
+        let mut store = setup_store();
+        let report = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "acme",
+            &ReportOptions::default(),
+        )
+        .unwrap();
         assert!(report.stale_tasks.is_empty());
         assert!(report.duplicate_clusters.is_empty());
         assert!(report.tag_clusters.is_empty());
@@ -1279,8 +1464,14 @@ mod tests {
 
     #[test]
     fn report_errors_on_missing_project() {
-        let store = MemoryStore::new();
-        let err = report(&store, builtin(), "nope", &ReportOptions::default()).unwrap_err();
-        assert!(matches!(err, Error::ProjectNotFound(_)));
+        let mut store = MemoryStore::new();
+        let err = report(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "nope",
+            &ReportOptions::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(err, crate::Error::Core(Error::ProjectNotFound(_))));
     }
 }

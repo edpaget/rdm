@@ -664,10 +664,10 @@ pub enum Resolution {
     Original {
         /// Byte range into the *historical* body — the document's body as
         /// it existed at the review's `created_commit` (what
-        /// [`rdm_core::io::load_roadmap_at`] / [`rdm_core::io::load_phase_at`] /
-        /// [`rdm_core::io::load_task_at`] return while the document still
-        /// exists, or [`rdm_core::store::VersionedStore::fetch_body_at`]
-        /// regardless). Not valid against the current body.
+        /// [`rdm_core::io::load_roadmap_at`] / [`rdm_core::io::load_phase_at`]
+        /// return while the document still exists — for any kind, the body
+        /// of the document [`rdm_core::store::VersionedStore::fetch_body_at`]
+        /// returns, regardless). Not valid against the current body.
         range: Range<usize>,
         /// `true` when the current body no longer resolves the same anchor
         /// to text identical to the span the reviewer saw — because the
@@ -691,8 +691,8 @@ pub enum Resolution {
     /// against the current body instead.
     Current {
         /// Byte range into the *current* body (the one returned by
-        /// [`rdm_core::io::load_roadmap`] / [`rdm_core::io::load_phase`] /
-        /// [`rdm_core::io::load_task`]).
+        /// [`rdm_core::io::load_roadmap`] / [`rdm_core::io::load_phase`], or
+        /// for a task the body of its document as the store holds it).
         range: Range<usize>,
     },
     /// The anchor could not be resolved in any available body: the comment
@@ -722,11 +722,12 @@ impl Resolution {
 /// The document a comment's anchor should be resolved against.
 ///
 /// Adding a kind here requires arms in exactly three places —
-/// [`doc_selector_for`], [`doc_path`], and [`load_body_current`].
+/// [`doc_selector_for`], `DocSelector::doc_ref`, and [`load_body_current`].
 /// [`load_body_at`] deliberately needs none: it reads history generically
-/// through [`doc_path`], so a new kind's historical-body reads (and
-/// therefore `body_for_comment`, `current_body_for_comment`, and
-/// `resolve_against_history`) light up for free.
+/// through [`doc_path`] (the kind registry's path), so a new kind's
+/// historical-body reads (and therefore `body_for_comment`,
+/// `current_body_for_comment`, and `resolve_against_history`) light up for
+/// free.
 #[derive(Clone, Copy)]
 enum DocSelector<'a> {
     Roadmap { roadmap: &'a str },
@@ -778,14 +779,42 @@ fn doc_selector_for<'a>(
     })
 }
 
-/// Store path of the selected document.
-fn doc_path(project: &str, selector: DocSelector<'_>) -> rdm_core::store::RelPath {
-    match selector {
-        DocSelector::Roadmap { roadmap } => rdm_core::paths::roadmap_path(project, roadmap),
-        DocSelector::Phase { roadmap, stem } => rdm_core::paths::phase_path(project, roadmap, stem),
-        DocSelector::Task { slug } => rdm_core::paths::task_path(project, slug),
-        DocSelector::Plan { slug } => rdm_core::paths::plan_path(project, slug),
+impl DocSelector<'_> {
+    /// The selected document's generic reference.
+    fn doc_ref(self) -> rdm_core::kind::DocRef {
+        match self {
+            DocSelector::Roadmap { roadmap } => ItemRef::Roadmap {
+                roadmap: roadmap.to_string(),
+            },
+            DocSelector::Phase { roadmap, stem } => ItemRef::Phase {
+                roadmap: roadmap.to_string(),
+                stem: stem.to_string(),
+            },
+            DocSelector::Task { slug } => ItemRef::Task {
+                slug: slug.to_string(),
+            },
+            DocSelector::Plan { slug } => ItemRef::Plan {
+                slug: slug.to_string(),
+            },
+        }
+        .doc_ref()
     }
+}
+
+/// Store path of the selected document, located through the kind registry
+/// (its kind's first-declared layout), as for every kind alike.
+///
+/// # Errors
+///
+/// The kind's not-found error when the reference locates no path.
+fn doc_path(
+    project: &str,
+    selector: DocSelector<'_>,
+) -> rdm_core::error::Result<rdm_core::store::RelPath> {
+    let doc = selector.doc_ref();
+    rdm_core::builtin_kinds::builtin()
+        .doc_path(&doc, project)
+        .ok_or_else(|| rdm_core::kind_links::missing(&doc))
 }
 
 /// Loads the selected document's body as it existed at `sha`, reading
@@ -801,7 +830,7 @@ fn load_body_at(
     selector: DocSelector<'_>,
     sha: &str,
 ) -> rdm_core::error::Result<String> {
-    let content = store.fetch_body_at(&doc_path(project, selector), sha)?;
+    let content = store.fetch_body_at(&doc_path(project, selector)?, sha)?;
     let (_, body) = rdm_core::markdown::split_frontmatter(&content)?;
     Ok(body.to_string())
 }
@@ -819,7 +848,24 @@ fn load_body_current(
         DocSelector::Phase { roadmap, stem } => {
             io::load_phase(store, project, roadmap, stem).map(|d| d.body)
         }
-        DocSelector::Task { slug } => io::load_task(store, project, slug).map(|d| d.body),
+        // A task's raw body is read kind-generically, through the kernel
+        // registry's path for it, never through the task kind's typed view.
+        task @ DocSelector::Task { .. } => {
+            let path = doc_path(project, task)?;
+            if !store.exists(&path) {
+                return Err(rdm_core::kind_links::missing(&task.doc_ref()));
+            }
+            let content = store.read(&path)?;
+            Ok(rdm_core::doc::Doc::parse(&content)
+                .map_err(|err| match rdm_core::error::Error::from(err) {
+                    rdm_core::error::Error::FrontmatterParse(problem) => {
+                        rdm_core::error::Error::FrontmatterParse(problem.in_document(path.as_str()))
+                    }
+                    other => other,
+                })?
+                .body()
+                .to_string())
+        }
         DocSelector::Plan { slug } => io::load_plan(store, project, slug).map(|d| d.body),
     }
 }

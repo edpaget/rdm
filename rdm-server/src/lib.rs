@@ -20,6 +20,8 @@ pub mod extract;
 pub mod hal;
 /// HTTP request handlers.
 pub mod handlers;
+/// The extension host handlers read plan items through.
+pub mod host;
 /// Classification of resolved `rdm:` links into renderable actions, and
 /// "Referenced by" backlink views.
 pub mod link_render;

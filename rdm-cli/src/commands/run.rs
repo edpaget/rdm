@@ -53,6 +53,7 @@ pub fn run(
     command: RunCommand,
     store: &mut AppStore,
     repo_config: &Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
 ) -> Result<()> {
     match command {
@@ -71,9 +72,10 @@ pub fn run(
                 _ => bail!("pass exactly one of --roadmap <slug> or --task <slug>"),
             };
             let session = session_uuid(flag);
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to record run", |s| {
                 runs::create_run(
-                    s,
+                    &mut super::hosted(s, &mut host),
                     CreateRun {
                         project: &project,
                         driver,

@@ -452,6 +452,24 @@ pub(crate) fn source_binding(
     }
 }
 
+/// `store` joined to `host`: how a command hands a function both the store
+/// it writes and the host it reads plan items through — every task read
+/// goes through the host's `task.*` operations, whoever serves them (see
+/// `rdm_extkit::items::Hosted`). `host` is this build's
+/// ([`crate::extensions::host`]).
+#[cfg(any(
+    feature = "ext-plans",
+    feature = "ext-runs",
+    feature = "ext-search",
+    all(feature = "git", feature = "ext-reviews")
+))]
+pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
+    store: &'a mut S,
+    host: &'a mut rdm_host::ExtensionHost<'static>,
+) -> rdm_extkit::items::Hosted<'a, 'static, S> {
+    rdm_extkit::items::Hosted::new(store, host, rdm_host::CallContext::new(None))
+}
+
 /// Runs a mutating op as a single transaction and prints the staging hint.
 ///
 /// Runs `f`, then flushes the store once, as [`rdm_core::ops::mutate`] does,

@@ -17,6 +17,7 @@ use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget};
 use rdm_core::ops::phase::canonical_item_ref;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
+use rdm_extkit::items::{Calls, PlanItems};
 
 /// Request describing a new implementation plan to create.
 ///
@@ -92,7 +93,7 @@ pub struct PlanFilter {
 /// [`Error::PlanSupersedesMissing`] if the superseded plan does not exist,
 /// [`CoreError::Io`] if file creation fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
-pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Document<Plan>> {
+pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Result<Document<Plan>> {
     let CreatePlan {
         project,
         slug,
@@ -118,13 +119,16 @@ pub fn create_plan(store: &mut impl Store, req: CreatePlan<'_>) -> Result<Docume
         }
         other => return Err(Error::PlanImplementsInvalidKind(other.label())),
     };
-    let implements_path = match &implements {
-        ItemRef::Phase { roadmap, stem } => rdm_core::paths::phase_path(project, roadmap, stem),
-        ItemRef::Task { slug } => rdm_core::paths::task_path(project, slug),
+    // A task is read through the host's `task.get`, whoever serves tasks.
+    let implements_exists = match &implements {
+        ItemRef::Phase { roadmap, stem } => {
+            store.exists(&rdm_core::paths::phase_path(project, roadmap, stem))
+        }
+        ItemRef::Task { slug } => PlanItems::new(&mut *store).task_exists(project, slug)?,
         // Unreachable: the match above admits only Phase and Task.
         other => return Err(Error::PlanImplementsInvalidKind(other.label())),
     };
-    if !store.exists(&implements_path) {
+    if !implements_exists {
         return Err(Error::PlanImplementsMissing(implements.label()));
     }
 
@@ -451,7 +455,7 @@ mod tests {
 
     fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<Document<Plan>> {
         create_plan(
-            store,
+            &mut rdm_extkit::test_support::StoreTasks(store),
             CreatePlan {
                 project: "test",
                 slug,
@@ -591,7 +595,7 @@ mod tests {
         create(&mut store, "plan-a", task_ref()).unwrap();
         create(&mut store, "plan-b", task_ref()).unwrap();
         create_plan(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-c",
@@ -617,7 +621,7 @@ mod tests {
     fn create_plan_rejects_self_supersede() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-a",
@@ -638,7 +642,7 @@ mod tests {
     fn create_plan_rejects_missing_supersede_target() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",
@@ -659,7 +663,7 @@ mod tests {
     fn create_plan_rejects_a_non_plan_supersede_kind() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",

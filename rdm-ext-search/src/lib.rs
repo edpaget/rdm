@@ -27,10 +27,12 @@
 
 pub mod backlog;
 pub mod display;
+mod error;
 mod extension;
 pub mod json;
 pub mod search;
 
+pub use error::Error;
 pub use extension::SearchExtension;
 
 /// Tasks written as the task kind's typed view, for tests that need one

@@ -229,13 +229,13 @@ fn run() -> Result<()> {
         #[cfg(feature = "ext-plans")]
         Command::Plan { command } => {
             let mut store = commands::make_store(&root)?;
-            commands::plan::run(command, &mut store, &repo_config, format)?;
+            commands::plan::run(command, &mut store, &repo_config, &global_config, format)?;
         }
 
         #[cfg(feature = "ext-runs")]
         Command::Run { command } => {
             let mut store = commands::make_store(&root)?;
-            commands::run::run(command, &mut store, &repo_config, format)?;
+            commands::run::run(command, &mut store, &repo_config, &global_config, format)?;
         }
 
         Command::Promote {
@@ -257,7 +257,7 @@ fn run() -> Result<()> {
         )?,
 
         Command::Tree { project, active } => {
-            commands::tree::run(&root, &repo_config, format, project, active)?
+            commands::tree::run(&root, &repo_config, &global_config, format, project, active)?
         }
 
         Command::Describe { entity } => commands::describe::run(format, entity)?,
@@ -296,6 +296,7 @@ fn run() -> Result<()> {
             min_score_ratio,
         } => commands::search::run(
             &root,
+            &global_config,
             format,
             query,
             kinds,
@@ -417,7 +418,7 @@ fn run() -> Result<()> {
         #[cfg(feature = "ext-search")]
         Command::Backlog { command } => {
             let mut store = commands::make_store(&root)?;
-            commands::backlog::run(command, &mut store, &repo_config, format)?;
+            commands::backlog::run(command, &mut store, &repo_config, &global_config, format)?;
         }
         Command::Tag { command } => {
             let mut store = commands::make_store(&root)?;

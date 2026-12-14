@@ -78,8 +78,12 @@ pub fn run(
         }
         ReviewCommand::Pending { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_ext_reviews::pending::pending_review_items(store, &project)
-                .context("failed to list pending-review items")?;
+            let mut host = crate::extensions::host(global_config);
+            let items = rdm_ext_reviews::pending::pending_review_items(
+                &mut super::hosted(store, &mut host),
+                &project,
+            )
+            .context("failed to list pending-review items")?;
 
             let cwd = std::env::current_dir().context("failed to read current directory")?;
             let in_scope = filter_in_scope(items, &cwd);
@@ -116,8 +120,12 @@ pub fn run(
             // the architectural rule that `pending` is a pure read (no surprise
             // commits / staged diffs for anyone scripting it).
             let project = paths::resolve_project(project, repo_config)?;
-            let items = rdm_ext_reviews::pending::pending_review_items(store, &project)
-                .context("failed to list pending-review items")?;
+            let mut host = crate::extensions::host(global_config);
+            let items = rdm_ext_reviews::pending::pending_review_items(
+                &mut super::hosted(store, &mut host),
+                &project,
+            )
+            .context("failed to list pending-review items")?;
 
             let cwd = std::env::current_dir().context("failed to read current directory")?;
             let in_scope = filter_in_scope(items, &cwd);
@@ -143,7 +151,12 @@ pub fn run(
                     PendingReviewKind::Task => "failed to restamp task",
                 };
                 commit_mutation(store, context, |s| {
-                    rdm_ext_reviews::pending::restamp(s, &project, item, head)
+                    rdm_ext_reviews::pending::restamp(
+                        &mut super::hosted(s, &mut host),
+                        &project,
+                        item,
+                        head,
+                    )
                 })?;
             }
 
@@ -248,9 +261,10 @@ pub fn run(
                     global_config,
                 },
             )?;
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to start review", |s| {
                 rdm_ext_reviews::ops::create_review(
-                    s,
+                    &mut super::hosted(s, &mut host),
                     CreateReview {
                         project: &project,
                         author: &author,
@@ -341,9 +355,10 @@ pub fn run(
             let selector = occurrence
                 .map(QuoteSelector::Occurrence)
                 .or(near_line.map(QuoteSelector::NearLine));
+            let mut host = crate::extensions::host(global_config);
             let added = commit_mutation(store, "failed to add comment", |s| {
                 rdm_ext_reviews::ops::add_comment_with_anchor(
-                    s,
+                    &mut super::hosted(s, &mut host),
                     source.as_ref(),
                     AddComment {
                         project: &project,

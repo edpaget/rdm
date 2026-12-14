@@ -130,7 +130,7 @@ pub async fn search_items(
 
     let limit = params.limit.unwrap_or(20);
 
-    let store = state.store();
+    let mut store = state.store();
     let filter = SearchFilter {
         kinds,
         project: Some(project.clone()),
@@ -140,8 +140,14 @@ pub async fn search_items(
         min_score_ratio: params.min_score_ratio,
     };
 
-    let results =
-        search(&store, builtin(), &query, &filter).map_err(|e| error_response(e, format))?;
+    let mut host = crate::host::host();
+    let results = search(
+        &mut crate::host::hosted(&mut store, &mut host),
+        builtin(),
+        &query,
+        &filter,
+    )
+    .map_err(|e| error_response(e, format))?;
     let truncated: Vec<_> = results.into_iter().take(limit).collect();
 
     match format {

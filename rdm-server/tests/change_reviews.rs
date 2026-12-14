@@ -350,7 +350,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
     ];
     for (anchor_state, intended_path) in comments {
         rdm_ext_reviews::ops::add_comment(
-            &mut store,
+            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
             rdm_ext_reviews::ops::AddComment {
                 project: PROJECT,
                 review_id: DEGRADED_REVIEW_ID,

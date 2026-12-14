@@ -204,21 +204,27 @@ fn a_projects_tasks_are_read_in_one_call() {
         .map(|record| record.slug)
         .collect();
     assert_eq!(slugs, ["a-done", "b-open", "stamped"]);
-    let listed: Vec<Value> = items.task_list("proj", false).unwrap();
+    let leaf = |slug: &str, status: &str| rdm_core::tree::TaskLeaf {
+        slug: slug.to_string(),
+        status: status.to_string(),
+    };
     assert_eq!(
-        listed.iter().map(|t| t["slug"].clone()).collect::<Vec<_>>(),
-        [json!("b-open"), json!("stamped")]
+        items.task_leaves("proj", false).unwrap(),
+        [
+            leaf("a-done", "done"),
+            leaf("b-open", "open"),
+            leaf("stamped", "needs-review")
+        ]
     );
-    let active: Vec<Value> = items.task_list("proj", true).unwrap();
     assert_eq!(
-        active.iter().map(|t| t["slug"].clone()).collect::<Vec<_>>(),
-        [json!("stamped")]
+        items.task_leaves("proj", true).unwrap(),
+        [leaf("stamped", "needs-review")]
     );
     assert_eq!(
         *calls.lock().unwrap(),
         [
             r#"task.records {"project":"proj"}"#,
-            r#"task.list {"project":"proj"}"#,
+            r#"task.list {"project":"proj","status":"all"}"#,
             r#"task.list {"active":true,"project":"proj"}"#,
         ]
     );
@@ -265,13 +271,14 @@ fn a_missing_task_is_absent_but_a_missing_operation_is_a_failure() {
         items.task_exists("proj", "t").unwrap_err(),
         items.task("proj", "t").unwrap_err(),
         items.tasks("proj").unwrap_err(),
-        items.task_list("proj", false).unwrap_err(),
         items.started_head("proj", &task("t")).unwrap_err(),
     ] {
         assert_eq!(err.code, "host.unknown-operation", "{err:?}");
         assert!(!is_absent(&err));
     }
     assert!(!items.is_done("proj", &task("t")));
+    // The tree alone lists no tasks rather than failing.
+    assert!(items.task_leaves("proj", false).unwrap().is_empty());
 }
 
 #[test]

@@ -23,6 +23,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 use rdm_core::store::{RelPath, Store};
+use rdm_extkit::items::{Calls, PlanItems};
 
 use crate::error::{Error, Result};
 
@@ -146,33 +147,15 @@ pub struct CreateRun<'a> {
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
 /// rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-/// // Task `fix-bug`, written as the task kind's typed view.
-/// # let task = rdm_core::model::Task {
-/// #     project: "demo".to_string(),
-/// #     title: "Fix".to_string(),
-/// #     status: rdm_core::model::TaskStatus::Open,
-/// #     priority: rdm_core::model::Priority::Medium,
-/// #     created: Utc::now().date_naive(),
-/// #     tags: None,
-/// #     completed: None,
-/// #     commit: None,
-/// #     review_sha: None,
-/// #     review_branch: None,
-/// #     started_head: None,
-/// #     close_reason: None,
-/// #     gate_override: None,
-/// # };
-/// rdm_core::io::write_task(
-///     &mut store,
-///     "demo",
-///     "fix-bug",
-///     &rdm_core::document::Document {
-///         frontmatter: task,
-///         body: String::new(),
-///         unknown: Default::default(),
-///     },
-/// )
-/// .unwrap();
+/// // Task `fix-bug` is read through the host's `task.get`: here a
+/// // stand-in host that serves it, from rdm-extkit's `test-support`.
+/// # use rdm_extkit::test_support::{Items, ItemsStub, Task};
+/// # let (stub, _) = ItemsStub::new(Items::tasks(vec![Task::new("fix-bug", "open")]));
+/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+/// #     .extension(Box::new(stub))
+/// #     .build();
+/// let mut store =
+///     rdm_extkit::items::Hosted::new(&mut store, &mut host, rdm_host::CallContext::new(None));
 ///
 /// let run = create_run(
 ///     &mut store,
@@ -189,7 +172,7 @@ pub struct CreateRun<'a> {
 /// assert_eq!(run.frontmatter.status, RunStatus::Open);
 /// assert!(run.frontmatter.units.is_empty());
 /// ```
-pub fn create_run(store: &mut impl Store, req: CreateRun<'_>) -> Result<Document<Run>> {
+pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result<Document<Run>> {
     let CreateRun {
         project,
         driver,
@@ -207,8 +190,9 @@ pub fn create_run(store: &mut impl Store, req: CreateRun<'_>) -> Result<Document
                 return Err(CoreError::RoadmapNotFound(slug.clone()).into());
             }
         }
+        // A task is read through the host's `task.get`, whoever serves tasks.
         RunTarget::Task(slug) => {
-            if !store.exists(&rdm_core::paths::task_path(project, slug)) {
+            if !PlanItems::new(&mut *store).task_exists(project, slug)? {
                 return Err(CoreError::TaskNotFound(slug.clone()).into());
             }
         }
@@ -502,33 +486,15 @@ pub struct RecordRound<'a> {
 /// let mut store = MemoryStore::new();
 /// rdm_core::ops::init::init(&mut store).unwrap();
 /// rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-/// // Task `fix-bug`, written as the task kind's typed view.
-/// # let task = rdm_core::model::Task {
-/// #     project: "demo".to_string(),
-/// #     title: "Fix".to_string(),
-/// #     status: rdm_core::model::TaskStatus::Open,
-/// #     priority: rdm_core::model::Priority::Medium,
-/// #     created: Utc::now().date_naive(),
-/// #     tags: None,
-/// #     completed: None,
-/// #     commit: None,
-/// #     review_sha: None,
-/// #     review_branch: None,
-/// #     started_head: None,
-/// #     close_reason: None,
-/// #     gate_override: None,
-/// # };
-/// rdm_core::io::write_task(
-///     &mut store,
-///     "demo",
-///     "fix-bug",
-///     &rdm_core::document::Document {
-///         frontmatter: task,
-///         body: String::new(),
-///         unknown: Default::default(),
-///     },
-/// )
-/// .unwrap();
+/// // Task `fix-bug` is read through the host's `task.get`: here a
+/// // stand-in host that serves it, from rdm-extkit's `test-support`.
+/// # use rdm_extkit::test_support::{Items, ItemsStub, Task};
+/// # let (stub, _) = ItemsStub::new(Items::tasks(vec![Task::new("fix-bug", "open")]));
+/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+/// #     .extension(Box::new(stub))
+/// #     .build();
+/// let mut store =
+///     rdm_extkit::items::Hosted::new(&mut store, &mut host, rdm_host::CallContext::new(None));
 /// let run = create_run(
 ///     &mut store,
 ///     CreateRun {
@@ -719,7 +685,7 @@ mod tests {
 
     fn record(store: &mut MemoryStore, target: RunTarget, now: DateTime<Utc>) -> String {
         create_run(
-            store,
+            &mut rdm_extkit::test_support::StoreTasks(store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -786,7 +752,7 @@ mod tests {
     fn create_run_records_an_open_run() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::DispatchPhase,
@@ -810,7 +776,7 @@ mod tests {
     fn create_run_treats_empty_session_and_args_as_absent() {
         let mut store = setup_store();
         let doc = create_run(
-            &mut store,
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
             CreateRun {
                 project: "test",
                 driver: RunDriver::Autopilot,
@@ -830,7 +796,7 @@ mod tests {
         let mut store = setup_store();
         let mut req = |project: &'static str, target: RunTarget| {
             create_run(
-                &mut store,
+                &mut rdm_extkit::test_support::StoreTasks(&mut store),
                 CreateRun {
                     project,
                     driver: RunDriver::Autopilot,

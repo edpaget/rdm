@@ -285,9 +285,10 @@ pub async fn start_review_form(
         Err(e) => return redirect_err(&target_href, DRAFT_FRAGMENT, &e.to_string()),
     };
     if existing.is_none() {
+        let mut host = crate::host::host();
         let created = rdm_core::ops::mutate_with(&mut store, |s| {
             rdm_ext_reviews::ops::create_review(
-                s,
+                &mut crate::host::hosted(s, &mut host),
                 CreateReview {
                     project: &project,
                     author: &author,
@@ -356,9 +357,10 @@ pub async fn add_comment_form(
             redirect_err(&target_href, DRAFT_FRAGMENT, message)
         };
     }
+    let mut host = crate::host::host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment(
-            s,
+            &mut crate::host::hosted(s, &mut host),
             AddComment {
                 project: &project,
                 review_id: &review_id,
@@ -505,9 +507,10 @@ pub async fn anchor_comment_form(
             "fallback",
         ),
     };
+    let mut host = crate::host::host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment(
-            s,
+            &mut crate::host::hosted(s, &mut host),
             AddComment {
                 project: &project,
                 review_id: &review_id,

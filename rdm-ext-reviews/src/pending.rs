@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::error::Result;
 use rdm_core::model::{PhaseStatus, TaskStatus};
 use rdm_core::store::Store;
+use rdm_extkit::items::{Calls, PlanItems};
 
 /// The kind of plan item awaiting review.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -138,8 +139,14 @@ pub fn restamps(
 ///
 /// # Errors
 ///
-/// As [`rdm_core::ops::phase::update_phase`] / [`rdm_core::ops::task::update_task`].
-pub fn restamp(store: &mut impl Store, project: &str, item: &Restamp, head: &str) -> Result<()> {
+/// As [`rdm_core::ops::phase::update_phase`] for a phase; for a task,
+/// the host's `task.stamp-review` error.
+pub fn restamp<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+    item: &Restamp,
+    head: &str,
+) -> Result<()> {
     use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
     match item.kind {
         PendingReviewKind::Phase => {
@@ -162,19 +169,11 @@ pub fn restamp(store: &mut impl Store, project: &str, item: &Restamp, head: &str
             )?;
         }
         PendingReviewKind::Task => {
-            rdm_core::ops::task::update_task(
-                store,
+            PlanItems::new(&mut *store).stamp_review(
                 project,
                 &item.identifier,
-                Some(TaskStatus::NeedsReview),
-                None,
-                TagsUpdate::Keep,
-                BodyUpdate::Keep,
-                None,
-                Some(head.to_string()),
-                item.branch.clone(),
-                None,
-                TitleUpdate::Keep,
+                head,
+                item.branch.as_deref(),
             )?;
         }
     }
@@ -205,6 +204,7 @@ pub fn restamps_json(
 }
 
 /// Lists every phase and task in `project` whose status is `needs-review`.
+/// Tasks are read through the host's `task.records`, whoever serves them.
 ///
 /// Phases are reported with identifier `roadmap/stem`; tasks with their slug.
 /// Each item carries its stamped `review_branch` and `review_sha` (if any) so
@@ -221,13 +221,16 @@ pub fn restamps_json(
 /// [`CoreError::FrontmatterMissing`](rdm_core::error::Error::FrontmatterMissing) /
 /// [`CoreError::FrontmatterParse`](rdm_core::error::Error::FrontmatterParse) if any
 /// item file has invalid frontmatter.
-pub fn pending_review_items(store: &impl Store, project: &str) -> Result<Vec<PendingReviewItem>> {
+pub fn pending_review_items<S: Store + Calls>(
+    store: &mut S,
+    project: &str,
+) -> Result<Vec<PendingReviewItem>> {
     let mut items = Vec::new();
 
-    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(store, project, None, None)?;
+    let roadmaps = rdm_core::ops::roadmap::list_roadmaps(&*store, project, None, None)?;
     for roadmap_doc in roadmaps {
         let roadmap = &roadmap_doc.frontmatter.roadmap;
-        let phases = rdm_core::ops::phase::list_phases(store, project, roadmap)?;
+        let phases = rdm_core::ops::phase::list_phases(&*store, project, roadmap)?;
         for (stem, doc) in phases {
             if doc.frontmatter.status == PhaseStatus::NeedsReview {
                 items.push(PendingReviewItem {
@@ -242,16 +245,15 @@ pub fn pending_review_items(store: &impl Store, project: &str) -> Result<Vec<Pen
         }
     }
 
-    let tasks = rdm_core::io::list_tasks(store, project)?;
-    for (slug, doc) in tasks {
-        if doc.frontmatter.status == TaskStatus::NeedsReview {
+    for task in PlanItems::new(&mut *store).tasks(project)? {
+        if task.status == TaskStatus::NeedsReview {
             items.push(PendingReviewItem {
                 kind: PendingReviewKind::Task,
-                identifier: slug,
+                identifier: task.slug,
                 project: project.to_string(),
-                title: doc.frontmatter.title,
-                review_sha: doc.frontmatter.review_sha,
-                review_branch: doc.frontmatter.review_branch,
+                title: task.title,
+                review_sha: task.review_sha,
+                review_branch: task.review_branch,
             });
         }
     }

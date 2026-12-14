@@ -286,9 +286,11 @@ pub async fn create_review(
         .filter(|a| !a.trim().is_empty())
         .unwrap_or_else(|| "api".to_string());
 
+    let mut host = crate::host::host();
+
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::create_review(
-            s,
+            &mut crate::host::hosted(s, &mut host),
             CreateReview {
                 project: &project,
                 author: &author,
@@ -432,9 +434,10 @@ pub async fn add_comment(
     // against the rendered current body, as a browser selection is): a line
     // number names a line of the version under review. With no `line`, the
     // empty request makes core fall through to a plain `add_comment`.
+    let mut host = crate::host::host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_reviews::ops::add_comment_with_anchor(
-            s,
+            &mut crate::host::hosted(s, &mut host),
             None::<&rdm_core::source::MemorySourceRepo>,
             comment,
             AnchorRequest {

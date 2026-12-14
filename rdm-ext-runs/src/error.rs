@@ -17,6 +17,10 @@ pub enum Error {
     /// An `rdm_core` error: a missing project, roadmap, phase or task, a
     /// read or write failure, malformed frontmatter.
     Core(rdm_core::error::Error),
+    /// An item operation another extension serves (`task.get`, …) failed
+    /// for a reason other than the item's absence: that operation's error,
+    /// whose message this one prints and whose code and class it keeps.
+    Host(ExtensionError),
     /// The specified run record was not found.
     RunNotFound(String),
     /// Repeated run-id generation attempts all collided with existing run
@@ -66,6 +70,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::Host(err) => f.write_str(&err.message),
             Error::RunNotFound(id) => {
                 write!(f, "run not found: {id} — list runs with `rdm run list`")
             }
@@ -140,6 +145,12 @@ impl std::error::Error for Error {
     }
 }
 
+impl From<ExtensionError> for Error {
+    fn from(err: ExtensionError) -> Self {
+        Error::Host(err)
+    }
+}
+
 impl From<rdm_core::error::Error> for Error {
     fn from(err: rdm_core::error::Error) -> Self {
         Error::Core(err)
@@ -164,7 +175,7 @@ impl Error {
     #[must_use]
     pub fn into_extension_error(self, kit: Kit) -> ExtensionError {
         let class = match &self {
-            Error::Core(_) => None,
+            Error::Core(_) | Error::Host(_) => None,
             Error::RunNotFound(_) => Some(ErrorClass::NotFound),
             Error::RunNotOpen { .. }
             | Error::RunUnitAlreadyOpen { .. }
@@ -177,6 +188,7 @@ impl Error {
         };
         match (self, class) {
             (Error::Core(err), _) => kit.core(err),
+            (Error::Host(err), _) => err,
             (err, class) => {
                 let debug = format!("{err:?}");
                 let variant: String = debug

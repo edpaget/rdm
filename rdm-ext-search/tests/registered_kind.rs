@@ -135,8 +135,14 @@ fn hit<'a>(results: &'a [SearchResult], kind: &str) -> Option<&'a SearchResult> 
 
 #[test]
 fn a_searchable_registered_kind_is_searched_and_a_non_searchable_one_is_not() {
-    let store = store();
-    let results = search(&store, &registry(), "lantern", &every_hit()).unwrap();
+    let mut store = store();
+    let results = search(
+        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &registry(),
+        "lantern",
+        &every_hit(),
+    )
+    .unwrap();
 
     let widget = hit(&results, "widget").expect("a widget hit");
     assert_eq!(widget.identifier, "w1");
@@ -155,8 +161,11 @@ fn a_searchable_registered_kind_is_searched_and_a_non_searchable_one_is_not() {
 fn query_through_the_host(kinds: &KindRegistry) -> Vec<Value> {
     let mut store = store();
     let context = CallContext::new(None);
+    // The tasks extension serves the store's tasks to search, through the
+    // host, as it does in the shipped build.
     let mut host = ExtensionHost::builder(kinds)
         .extension(Box::new(SearchExtension::new()))
+        .extension(Box::new(rdm_ext_tasks::TasksExtension))
         .build();
     let outcome = host
         .call(
@@ -185,10 +194,16 @@ fn the_host_s_registry_brings_the_kind_into_search_query() {
 
 #[test]
 fn kind_and_status_filters_leave_a_registered_kind_out_and_tags_select_it() {
-    let store = store();
+    let mut store = store();
     let registry = registry();
-    let found = |filter: SearchFilter| {
-        let results = search(&store, &registry, "lantern", &filter).unwrap();
+    let mut found = |filter: SearchFilter| {
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            &registry,
+            "lantern",
+            &filter,
+        )
+        .unwrap();
         hit(&results, "widget").is_some()
     };
 
@@ -230,22 +245,40 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
         // YAML whose tagged value the frontmatter reader rejects.
         "---\ntitle: !!int Lantern\nstatus: open\n---\n\nA widget.\n",
     ] {
-        let store = store_with_widget(text);
+        let mut store = store_with_widget(text);
         assert!(
-            search(&store, &registry(), "lantern", &every_hit()).is_err(),
+            search(
+                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                &registry(),
+                "lantern",
+                &every_hit()
+            )
+            .is_err(),
             "{text:?}"
         );
         // Over the built-in registry the widget is not searched, so the
         // same store searches cleanly.
-        let results = search(&store, builtin(), "lantern", &every_hit()).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "lantern",
+            &every_hit(),
+        )
+        .unwrap();
         assert!(hit(&results, "task").is_some(), "{results:?}");
     }
 }
 
 #[test]
 fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
-    let store = store_with_widget("---\ntitle:\n- Lantern\nstatus: open\n---\n\nA lantern.\n");
-    let results = search(&store, &registry(), "lantern", &every_hit()).unwrap();
+    let mut store = store_with_widget("---\ntitle:\n- Lantern\nstatus: open\n---\n\nA lantern.\n");
+    let results = search(
+        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &registry(),
+        "lantern",
+        &every_hit(),
+    )
+    .unwrap();
     let bad = results
         .iter()
         .find(|r| r.kind == "widget" && r.identifier == "bad")
@@ -255,8 +288,14 @@ fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
 
 #[test]
 fn a_kind_without_a_title_role_is_titled_by_its_label() {
-    let store = store();
-    let results = search(&store, &registry(), "lantern", &every_hit()).unwrap();
+    let mut store = store();
+    let results = search(
+        &mut rdm_extkit::test_support::StoreTasks(&mut store),
+        &registry(),
+        "lantern",
+        &every_hit(),
+    )
+    .unwrap();
     let note = hit(&results, "note").expect("a note hit");
     assert_eq!(note.title, "note/n1");
     assert_eq!(note.identifier, "n1");

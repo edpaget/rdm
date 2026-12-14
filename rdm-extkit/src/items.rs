@@ -504,20 +504,42 @@ impl<C: Calls> PlanItems<C> {
         serde_json::from_value(read).map_err(|err| malformed("task.records", &err))
     }
 
-    /// The task summaries `task.list` lists in `project`: the non-terminal
-    /// ones, or with `active` only the in-progress, needs-review and
-    /// reviewed ones.
+    /// The task leaves of `project`'s tree, as `task.list` lists them: every
+    /// task (`status: all`), or with `active` only the in-progress,
+    /// needs-review and reviewed ones — each one's slug and status. A host
+    /// that offers no task operations has none: the tree then lists no
+    /// tasks.
     ///
     /// # Errors
     ///
-    /// `task.list`'s error.
-    pub fn task_list(&mut self, project: &str, active: bool) -> Result<Vec<Value>, ExtensionError> {
+    /// `task.list`'s error, unless the operation is unoffered.
+    pub fn task_leaves(
+        &mut self,
+        project: &str,
+        active: bool,
+    ) -> Result<Vec<rdm_core::tree::TaskLeaf>, ExtensionError> {
+        #[derive(Deserialize)]
+        struct Leaf {
+            slug: String,
+            status: String,
+        }
         let mut input = json!({ "project": project });
         if active {
             input["active"] = json!(true);
+        } else {
+            input["status"] = json!("all");
         }
-        let read = self.calls.call("task.list", input)?;
-        serde_json::from_value(read).map_err(|err| malformed("task.list", &err))
+        let read = match self.calls.call("task.list", input) {
+            Ok(read) => read,
+            Err(err) if is_unoffered(&err) => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let leaves: Vec<Leaf> =
+            serde_json::from_value(read).map_err(|err| malformed("task.list", &err))?;
+        Ok(leaves
+            .into_iter()
+            .map(|Leaf { slug, status }| rdm_core::tree::TaskLeaf { slug, status })
+            .collect())
     }
 
     /// Sets the task `slug` in `project` to `needs-review`, stamped with

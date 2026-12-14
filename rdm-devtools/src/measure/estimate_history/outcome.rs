@@ -222,7 +222,7 @@ mod tests {
     /// with `verdict` when one is given.
     fn review(s: &mut MemoryStore, target: ItemRef, comments: usize, verdict: Option<Verdict>) {
         let id = rdm_ext_reviews::ops::create_review(
-            s,
+            &mut rdm_extkit::test_support::StoreTasks(s),
             rdm_ext_reviews::ops::CreateReview {
                 project: "p",
                 author: "t",
@@ -238,7 +238,7 @@ mod tests {
         .id;
         for _ in 0..comments {
             rdm_ext_reviews::ops::add_comment(
-                s,
+                &mut rdm_extkit::test_support::StoreTasks(s),
                 rdm_ext_reviews::ops::AddComment {
                     project: "p",
                     review_id: &id,
@@ -286,7 +286,7 @@ mod tests {
     fn document_reviews_do_not_count_once_the_item_has_a_plan() {
         let mut s = store();
         rdm_ext_plans::ops::create_plan(
-            &mut s,
+            &mut rdm_extkit::test_support::StoreTasks(&mut s),
             CreatePlan {
                 project: "p",
                 slug: "chore-plan",
@@ -309,7 +309,7 @@ mod tests {
         let mut s = store();
         let plan = |s: &mut MemoryStore, slug: &str, supersedes: Option<&str>| {
             rdm_ext_plans::ops::create_plan(
-                s,
+                &mut rdm_extkit::test_support::StoreTasks(s),
                 CreatePlan {
                     project: "p",
                     slug,
@@ -337,7 +337,7 @@ mod tests {
         let mut s = store();
         let at = DateTime::<Utc>::UNIX_EPOCH;
         let run = rdm_ext_runs::ops::create_run(
-            &mut s,
+            &mut rdm_extkit::test_support::StoreTasks(&mut s),
             CreateRun {
                 project: "p",
                 driver: RunDriver::Autopilot,

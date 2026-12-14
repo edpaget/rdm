@@ -18,6 +18,7 @@ use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
 use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
+use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
 ///
@@ -312,25 +313,61 @@ pub struct SearchResult {
 /// Returns an error if the plan repo cannot be read (e.g., missing projects
 /// directory, unreadable files, or invalid frontmatter). A roadmap, phase or
 /// task listing that fails is skipped; a review, or a document of any other
-/// kind, that cannot be read fails the search.
-pub fn search(
-    store: &impl Store,
+/// kind, that cannot be read fails the search. Tasks are read through the
+/// host's `task.records`, whoever serves them; a host that offers no task
+/// operations searches no tasks.
+pub fn search<S: Store + Calls>(
+    store: &mut S,
     kinds: &KindRegistry,
     query: &str,
     filter: &SearchFilter,
 ) -> Result<Vec<SearchResult>> {
+    let projects = rdm_core::ops::project::list_projects(&*store)?;
+    let mut tasks = TaskRecords::new();
+    let searches_tasks = filter.wants(ItemKind::Task)
+        && kinds
+            .kinds()
+            .any(|kind| kind.name() == TASK && kind.roles().searchable);
+    if searches_tasks {
+        for project in in_scope(&projects, filter) {
+            // A task listing that fails — the host offers no task
+            // operations, or the tasks cannot be read — is skipped.
+            let records = PlanItems::new(&mut *store)
+                .tasks(project)
+                .unwrap_or_default();
+            tasks.insert(project.clone(), records);
+        }
+    }
+    search_with(&*store, kinds, query, filter, &projects, &tasks)
+}
+
+/// Each project's tasks, as the host's `task.records` answered them.
+pub(crate) type TaskRecords = std::collections::HashMap<String, Vec<TaskRecord>>;
+
+/// The projects `filter` searches, of `projects`.
+fn in_scope<'p>(
+    projects: &'p [String],
+    filter: &'p SearchFilter,
+) -> impl Iterator<Item = &'p String> + 'p {
+    projects
+        .iter()
+        .filter(move |project| filter.project.as_ref().is_none_or(|fp| fp == *project))
+}
+
+/// [`search`] over `projects`, with each project's tasks already read.
+pub(crate) fn search_with(
+    store: &impl Store,
+    kinds: &KindRegistry,
+    query: &str,
+    filter: &SearchFilter,
+    projects: &[String],
+    tasks: &TaskRecords,
+) -> Result<Vec<SearchResult>> {
     let mut scorer = Scorer::new(query);
     let mut results = Vec::new();
-
-    let projects = rdm_core::ops::project::list_projects(store)?;
     let required_tags: &[String] = filter.tags.as_deref().unwrap_or(&[]);
 
-    for project in &projects {
-        if let Some(ref fp) = filter.project
-            && fp != project
-        {
-            continue;
-        }
+    for project in in_scope(projects, filter) {
         let scope = Scope {
             store,
             project,
@@ -341,7 +378,12 @@ pub fn search(
             match kind.name() {
                 ROADMAP => search_roadmaps(&scope, &mut scorer, &mut results),
                 PHASE => search_phases(&scope, &mut scorer, &mut results),
-                TASK => search_tasks(&scope, &mut scorer, &mut results),
+                TASK => search_tasks(
+                    &scope,
+                    tasks.get(project).map_or(&[], Vec::as_slice),
+                    &mut scorer,
+                    &mut results,
+                ),
                 REVIEW => search_reviews(&scope, &mut scorer, &mut results)?,
                 _ => search_registered(&scope, kinds, kind, &mut scorer, &mut results)?,
             }
@@ -471,44 +513,44 @@ fn search_phases<S: Store>(
     }
 }
 
-/// Searches a project's tasks.
+/// Searches a project's tasks, read through the host's `task.records`.
 fn search_tasks<S: Store>(
     scope: &Scope<'_, S>,
+    tasks: &[TaskRecord],
     scorer: &mut Scorer,
     results: &mut Vec<SearchResult>,
 ) {
     let Scope {
-        store,
         project,
         filter,
         required_tags,
+        ..
     } = *scope;
     if !filter.wants(ItemKind::Task) {
         return;
     }
-    let Ok(tasks) = rdm_core::io::list_tasks(store, project) else {
-        return;
-    };
-    for (slug, task_doc) in &tasks {
+    for task in tasks {
         if let Some(fs) = filter.status
-            && !fs.matches_task(task_doc.frontmatter.status)
+            && !fs.matches_task(task.status)
         {
             continue;
         }
-        if !rdm_core::tags::matches_all_tags(task_doc.frontmatter.tags.as_deref(), required_tags) {
+        if !rdm_core::tags::matches_all_tags(task.tags.as_deref(), required_tags) {
             continue;
         }
         if let Some(result) = scorer.score(
             TASK,
-            slug,
+            &task.slug,
             project,
-            &task_doc.frontmatter.title,
-            &task_doc.body,
-            task_doc.frontmatter.tags.as_deref(),
+            &task.title,
+            &task.body,
+            task.tags.as_deref(),
         ) {
             results.push(result.with_item(
-                Some(task_doc.frontmatter.status.to_string()),
-                ItemRef::Task { slug: slug.clone() },
+                Some(task.status.to_string()),
+                ItemRef::Task {
+                    slug: task.slug.clone(),
+                },
             ));
         }
     }
@@ -827,18 +869,30 @@ mod tests {
 
     #[test]
     fn exact_title_match() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, builtin(), "Fix Login Bug", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Fix Login Bug",
+            &filter,
+        )
+        .unwrap();
         assert!(!results.is_empty());
         assert_eq!(results[0].title, "Fix Login Bug");
     }
 
     #[test]
     fn fuzzy_title_match() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, builtin(), "fx logn bg", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "fx logn bg",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.title == "Fix Login Bug"),
             "Expected fuzzy match for 'Fix Login Bug', got: {results:?}"
@@ -847,9 +901,15 @@ mod tests {
 
     #[test]
     fn body_content_match() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, builtin(), "special characters", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "special characters",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Expected body match for task with 'special characters', got: {results:?}"
@@ -858,20 +918,32 @@ mod tests {
 
     #[test]
     fn no_results() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, builtin(), "xyzzy-nonexistent-qqq", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "xyzzy-nonexistent-qqq",
+            &filter,
+        )
+        .unwrap();
         assert!(results.is_empty(), "Expected no results, got: {results:?}");
     }
 
     #[test]
     fn filter_by_kind_task() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter {
             kinds: vec![ItemKind::Task],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "widget",
+            &filter,
+        )
+        .unwrap();
         for r in &results {
             assert_eq!(r.kind, "task", "Expected only tasks, got: {r:?}");
         }
@@ -879,12 +951,18 @@ mod tests {
 
     #[test]
     fn filter_by_kind_phase() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter {
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "widget",
+            &filter,
+        )
+        .unwrap();
         assert!(!results.is_empty(), "Expected phase results for 'widget'");
         for r in &results {
             assert_eq!(r.kind, "phase", "Expected only phases, got: {r:?}");
@@ -893,12 +971,18 @@ mod tests {
 
     #[test]
     fn filter_by_status() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter {
             status: Some(ItemStatus::Task(TaskStatus::Done)),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "bug", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "bug",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Expected done task 'fix-login-bug', got: {results:?}"
@@ -935,7 +1019,13 @@ mod tests {
             status: Some(ItemStatus::Phase(PhaseStatus::NeedsReview)),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "widget",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results
                 .iter()
@@ -955,7 +1045,13 @@ mod tests {
             status: Some(ItemStatus::Task(TaskStatus::Reviewed)),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "search", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "search",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "add-search"),
             "Expected reviewed task, got: {results:?}"
@@ -991,7 +1087,13 @@ mod tests {
             )),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results
                 .iter()
@@ -1006,7 +1108,7 @@ mod tests {
 
     #[test]
     fn filter_by_either_excludes_other_status() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
 
         // fix-login-bug is done; an Either(_, NeedsReview) filter must exclude it.
         let filter = SearchFilter {
@@ -1016,7 +1118,13 @@ mod tests {
             )),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "",
+            &filter,
+        )
+        .unwrap();
         assert!(
             !results.iter().any(|r| r.identifier == "fix-login-bug"),
             "Done task should be excluded by needs-review Either filter, got: {results:?}"
@@ -1046,7 +1154,13 @@ mod tests {
             project: Some("acme".to_string()),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "task", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "task",
+            &filter,
+        )
+        .unwrap();
         for r in &results {
             assert_eq!(r.project, "acme", "Expected only acme results, got: {r:?}");
         }
@@ -1054,11 +1168,17 @@ mod tests {
 
     #[test]
     fn results_ranked_by_score() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
         // "search" appears in the title of "Add Search Feature" and in the body
         // The title match should score higher.
-        let results = search(&store, builtin(), "search", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "search",
+            &filter,
+        )
+        .unwrap();
         assert!(!results.is_empty(), "Expected at least one result");
 
         // Verify descending score order
@@ -1074,9 +1194,15 @@ mod tests {
 
     #[test]
     fn searches_roadmaps() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter::default();
-        let results = search(&store, builtin(), "Widget Launch", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Widget Launch",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results
                 .iter()
@@ -1122,7 +1248,13 @@ mod tests {
             project: Some("p".to_string()),
             ..Default::default()
         };
-        let results_default = search(&store, builtin(), "authentication", &filter_default).unwrap();
+        let results_default = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "authentication",
+            &filter_default,
+        )
+        .unwrap();
 
         // With cutoff disabled, all matching results are kept
         let filter_no_cutoff = SearchFilter {
@@ -1130,7 +1262,13 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results_all = search(&store, builtin(), "authentication", &filter_no_cutoff).unwrap();
+        let results_all = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "authentication",
+            &filter_no_cutoff,
+        )
+        .unwrap();
 
         // Disabling cutoff should keep at least as many results
         assert!(
@@ -1143,13 +1281,19 @@ mod tests {
 
     #[test]
     fn relevance_cutoff_zero_keeps_all() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
         // A vague query that matches many items with varying scores
-        let results = search(&store, builtin(), "w", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "w",
+            &filter,
+        )
+        .unwrap();
         // With 0.0 ratio, nothing is cut — every scored item remains
         assert!(!results.is_empty(), "Expected results with cutoff disabled");
         // Compare with strict cutoff
@@ -1157,7 +1301,13 @@ mod tests {
             min_score_ratio: Some(0.9),
             ..Default::default()
         };
-        let strict_results = search(&store, builtin(), "w", &strict_filter).unwrap();
+        let strict_results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "w",
+            &strict_filter,
+        )
+        .unwrap();
         assert!(
             results.len() >= strict_results.len(),
             "Zero cutoff should keep at least as many results as strict cutoff"
@@ -1166,14 +1316,20 @@ mod tests {
 
     #[test]
     fn relevance_cutoff_clamps_out_of_range() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
 
         // Ratio > 1.0 is clamped to 1.0 (only the top scorer survives)
         let filter_high = SearchFilter {
             min_score_ratio: Some(5.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "Widget", &filter_high).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Widget",
+            &filter_high,
+        )
+        .unwrap();
         // Should not be empty — top result always survives at ratio 1.0
         assert!(
             !results.is_empty(),
@@ -1185,12 +1341,24 @@ mod tests {
             min_score_ratio: Some(-1.0),
             ..Default::default()
         };
-        let results_neg = search(&store, builtin(), "Widget", &filter_neg).unwrap();
+        let results_neg = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Widget",
+            &filter_neg,
+        )
+        .unwrap();
         let filter_zero = SearchFilter {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results_zero = search(&store, builtin(), "Widget", &filter_zero).unwrap();
+        let results_zero = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Widget",
+            &filter_zero,
+        )
+        .unwrap();
         assert_eq!(
             results_neg.len(),
             results_zero.len(),
@@ -1200,14 +1368,20 @@ mod tests {
 
     #[test]
     fn relevance_cutoff_keeps_close_scores() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         // "Widget" appears in multiple titles — scores should be close
         let filter = SearchFilter {
             min_score_ratio: Some(0.25),
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "Widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Widget",
+            &filter,
+        )
+        .unwrap();
         // Both phases have "Widget" in the title, scores should be close enough
         // that neither is dropped at 0.25 ratio
         assert!(
@@ -1324,13 +1498,19 @@ mod tests {
 
     #[test]
     fn tag_filter_matches_tasks() {
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             tags: Some(vec!["bug".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "task", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "task",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.identifier == "bug-fix"),
             "Expected tagged task 'bug-fix' to match, got: {results:?}"
@@ -1343,13 +1523,19 @@ mod tests {
 
     #[test]
     fn tag_filter_matches_phases_and_roadmaps() {
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             tags: Some(vec!["refactor".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "rust", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "rust",
+            &filter,
+        )
+        .unwrap();
 
         let has = |kind: ItemKind, id: &str| {
             results
@@ -1378,14 +1564,20 @@ mod tests {
 
     #[test]
     fn tag_filter_and_semantics() {
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         // Both `refactor` and `lint` — only the clippy phase qualifies.
         let filter = SearchFilter {
             tags: Some(vec!["refactor".to_string(), "lint".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "rust", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "rust",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results
                 .iter()
@@ -1406,14 +1598,20 @@ mod tests {
 
     #[test]
     fn tag_filter_combined_with_kind() {
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             kinds: vec![ItemKind::Task],
             tags: Some(vec!["refactor".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "task", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "task",
+            &filter,
+        )
+        .unwrap();
         // Only the bug-fix task carries `refactor`; phases/roadmaps are excluded by kind.
         for r in &results {
             assert_eq!(r.kind, "task");
@@ -1425,13 +1623,19 @@ mod tests {
     fn tag_filter_empty_query_returns_all_tagged() {
         // Empty query + tag filter: every tagged item matches; relevance cutoff
         // at 0.0 ensures none are dropped. Validates the "tag-only" UX.
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             tags: Some(vec!["refactor".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "",
+            &filter,
+        )
+        .unwrap();
         let has_id = |id: &str| results.iter().any(|r| r.identifier == id);
         assert!(has_id("rust-cleanup"), "got: {results:?}");
         assert!(has_id("rust-cleanup/phase-1-fmt"));
@@ -1443,13 +1647,19 @@ mod tests {
 
     #[test]
     fn tag_filter_results_carry_tags() {
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             tags: Some(vec!["bug".to_string()]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "task", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "task",
+            &filter,
+        )
+        .unwrap();
         let bug = results
             .iter()
             .find(|r| r.identifier == "bug-fix")
@@ -1463,13 +1673,19 @@ mod tests {
     #[test]
     fn empty_tags_vec_treated_as_no_filter() {
         // `Some(vec![])` should behave like `None` — no constraint applied.
-        let store = setup_tag_store();
+        let mut store = setup_tag_store();
         let filter = SearchFilter {
             tags: Some(vec![]),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "task", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "task",
+            &filter,
+        )
+        .unwrap();
         // Should include the untagged task too since no constraint.
         assert!(
             results.iter().any(|r| r.identifier == "untagged-task"),
@@ -1479,12 +1695,18 @@ mod tests {
 
     #[test]
     fn phase_identifier_includes_roadmap() {
-        let store = setup_test_store();
+        let mut store = setup_test_store();
         let filter = SearchFilter {
             kinds: vec![ItemKind::Phase],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "Design", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Design",
+            &filter,
+        )
+        .unwrap();
         assert!(!results.is_empty(), "Expected phase results for 'Design'");
         let phase_result = &results[0];
         assert!(
@@ -1588,14 +1810,26 @@ mod tests {
             ..Default::default()
         };
         for query in ["aardvark", "wombat"] {
-            let results = search(&store, builtin(), query, &filter).unwrap();
+            let results = search(
+                &mut rdm_extkit::test_support::StoreTasks(&mut store),
+                builtin(),
+                query,
+                &filter,
+            )
+            .unwrap();
             assert!(
                 results.iter().any(|r| r.identifier == id),
                 "expected the change review in results for {query:?}: {results:?}"
             );
         }
         // The title names the change target like any other kind.
-        let results = search(&store, builtin(), "aardvark", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "aardvark",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results[0].title.starts_with("review of change/"),
             "unexpected title: {}",
@@ -1622,7 +1856,13 @@ mod tests {
                 doc.render().unwrap(),
             )
             .unwrap();
-        let err = search(&store, builtin(), "Review", &SearchFilter::default()).unwrap_err();
+        let err = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Review",
+            &SearchFilter::default(),
+        )
+        .unwrap_err();
         assert!(
             matches!(
                 err,
@@ -1641,7 +1881,13 @@ mod tests {
             kinds: vec![ItemKind::Review],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "zanzibar",
+            &filter,
+        )
+        .unwrap();
         assert_eq!(results.len(), 1, "expected one review hit: {results:?}");
         assert_eq!(results[0].kind, "review");
         assert_eq!(results[0].identifier, id);
@@ -1656,7 +1902,13 @@ mod tests {
             kinds: vec![ItemKind::Review],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "quokka", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "quokka",
+            &filter,
+        )
+        .unwrap();
         assert_eq!(
             results.len(),
             1,
@@ -1675,7 +1927,13 @@ mod tests {
             ..Default::default()
         };
         // "widget" matches roadmap/phase content but no review text.
-        let results = search(&store, builtin(), "widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "widget",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().all(|r| r.kind == "review"),
             "kind filter must keep only reviews: {results:?}"
@@ -1686,7 +1944,13 @@ mod tests {
     fn search_reviews_appear_in_unfiltered_results() {
         let mut store = setup_test_store();
         add_review(&mut store);
-        let results = search(&store, builtin(), "zanzibar", &SearchFilter::default()).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "zanzibar",
+            &SearchFilter::default(),
+        )
+        .unwrap();
         assert!(
             results.iter().any(|r| r.kind == "review"),
             "reviews must be indexed without a kind filter too: {results:?}"
@@ -1703,7 +1967,13 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "zanzibar",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().all(|r| r.kind != "review"),
             "status filter must skip reviews: {results:?}"
@@ -1714,7 +1984,13 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "zanzibar",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().all(|r| r.kind != "review"),
             "tag filter must skip reviews: {results:?}"
@@ -1735,7 +2011,13 @@ mod tests {
             },
         )
         .unwrap();
-        let unfiltered = search(&store, builtin(), "quokka", &SearchFilter::default()).unwrap();
+        let unfiltered = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "quokka",
+            &SearchFilter::default(),
+        )
+        .unwrap();
         assert!(
             unfiltered.iter().any(|r| r.kind == "review"),
             "precondition: the review matches the query: {unfiltered:?}"
@@ -1745,7 +2027,13 @@ mod tests {
             kinds: vec![ItemKind::Roadmap, ItemKind::Phase, ItemKind::Task],
             ..Default::default()
         };
-        let results = search(&store, builtin(), "quokka", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "quokka",
+            &filter,
+        )
+        .unwrap();
         assert!(
             results.iter().all(|r| r.kind != "review"),
             "a review is never a hit of roadmap,phase,task: {results:?}"
@@ -1806,7 +2094,13 @@ mod tests {
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
-        let results = search(&store, builtin(), "widget", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "widget",
+            &filter,
+        )
+        .unwrap();
         let phase = results
             .iter()
             .find(|r| r.identifier == "widget-launch/phase-1-design")
@@ -1831,7 +2125,13 @@ mod tests {
             })
         );
 
-        let results = search(&store, builtin(), "Fix Login Bug", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "Fix Login Bug",
+            &filter,
+        )
+        .unwrap();
         let task = results.iter().find(|r| r.kind == "task").expect("task hit");
         assert_eq!(task.status.as_deref(), Some("done"));
         assert_eq!(
@@ -1841,7 +2141,13 @@ mod tests {
             })
         );
 
-        let results = search(&store, builtin(), "zanzibar", &filter).unwrap();
+        let results = search(
+            &mut rdm_extkit::test_support::StoreTasks(&mut store),
+            builtin(),
+            "zanzibar",
+            &filter,
+        )
+        .unwrap();
         let review = results
             .iter()
             .find(|r| r.kind == "review")

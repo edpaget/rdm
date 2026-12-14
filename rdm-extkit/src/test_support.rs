@@ -210,6 +210,9 @@ fn not_found(code: &str, message: String) -> ExtensionError {
 pub struct ItemsStub {
     pub items: Items,
     pub calls: Arc<Mutex<Vec<String>>>,
+    /// Offer only the `task.*` operations, so the stand-in can share a host
+    /// with the roadmaps extension itself.
+    pub tasks_only: bool,
 }
 
 impl ItemsStub {
@@ -221,9 +224,19 @@ impl ItemsStub {
             ItemsStub {
                 items,
                 calls: Arc::clone(&calls),
+                tasks_only: false,
             },
             calls,
         )
+    }
+
+    /// A stand-in for the tasks extension alone over `items`: it offers
+    /// only the `task.*` operations.
+    #[must_use]
+    pub fn tasks_only(items: Items) -> (ItemsStub, Arc<Mutex<Vec<String>>>) {
+        let (mut stub, calls) = ItemsStub::new(items);
+        stub.tasks_only = true;
+        (stub, calls)
     }
 
     /// The phase alone; a number is resolved against every phase of the
@@ -292,6 +305,7 @@ impl ItemsStub {
     /// needs-review and reviewed ones.
     fn task_list(&self, input: &Value) -> Result<Value, ExtensionError> {
         let active = input["active"].as_bool().unwrap_or(false);
+        let all = input["status"] == "all";
         Ok(Value::Array(
             self.items
                 .every_task()?
@@ -299,6 +313,8 @@ impl ItemsStub {
                 .filter(|task| {
                     if active {
                         matches!(task.status, "in-progress" | "needs-review" | "reviewed")
+                    } else if all {
+                        true
                     } else {
                         !matches!(task.status, "done" | "wont-fix")
                     }
@@ -373,9 +389,10 @@ fn stub_op(name: &str, properties: Value, mutates: bool) -> OperationSpec {
 
 impl Extension for ItemsStub {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let tasks_only = self.tasks_only;
         STUB.manifest(
             "0.1.0",
-            vec![
+            [
                 stub_op(
                     "phase.get",
                     json!({ "project": project(), "roadmap": string(), "stem": string() }),
@@ -389,7 +406,7 @@ impl Extension for ItemsStub {
                 stub_op("task.records", json!({ "project": project() }), false),
                 stub_op(
                     "task.list",
-                    json!({ "project": project(), "active": boolean() }),
+                    json!({ "project": project(), "active": boolean(), "status": string() }),
                     false,
                 ),
                 stub_op(
@@ -412,7 +429,10 @@ impl Extension for ItemsStub {
                     json!({ "project": project(), "slug": string(), "no_body": boolean() }),
                     false,
                 ),
-            ],
+            ]
+            .into_iter()
+            .filter(|op| !tasks_only || op.name.starts_with("task."))
+            .collect(),
         )
     }
 
@@ -436,5 +456,157 @@ impl Extension for ItemsStub {
             "roadmap.show" => self.roadmap_show(&raw),
             other => Err(STUB.unknown_operation(other)),
         }
+    }
+}
+
+/// A store that also answers the task item operations from its own typed
+/// view of the task kind, as a host with the tasks extension would — a
+/// stand-in for tests whose tasks are written to the store rather than
+/// listed in [`Items`]. It answers `task.get`, `task.records`, `task.list`
+/// (the non-terminal tasks, every one with `status: all`, or the active
+/// ones) and `task.stamp-review`; any other operation is the host's
+/// `host.unknown-operation`.
+pub struct StoreTasks<'a, S>(pub &'a mut S);
+
+impl<S: rdm_core::store::Store> StoreTasks<'_, S> {
+    fn core(err: rdm_core::error::Error) -> ExtensionError {
+        crate::Kit::new("tasks").core(err)
+    }
+
+    fn answer(&mut self, op: &str, input: &Value) -> Result<Value, ExtensionError> {
+        let project = input["project"].as_str().unwrap_or_default();
+        let slug = input["slug"].as_str().unwrap_or_default();
+        let record = |slug: &str, doc: &rdm_core::document::Document<rdm_core::model::Task>| {
+            let mut out = serde_json::to_value(rdm_core::json::task_to_json(slug, doc, None))
+                .expect("a task serialises");
+            if let Some(sha) = &doc.frontmatter.review_sha {
+                out["review_sha"] = json!(sha);
+            }
+            if let Some(branch) = &doc.frontmatter.review_branch {
+                out["review_branch"] = json!(branch);
+            }
+            out
+        };
+        match op {
+            "task.get" => rdm_core::io::load_task(&*self.0, project, slug)
+                .map(|doc| record(slug, &doc))
+                .map_err(Self::core),
+            "task.records" | "task.list" => {
+                let tasks = rdm_core::io::list_tasks(&*self.0, project).map_err(Self::core)?;
+                let active = input["active"].as_bool().unwrap_or(false);
+                let all = input["status"] == "all";
+                Ok(Value::Array(
+                    tasks
+                        .iter()
+                        .filter(|(_, doc)| {
+                            let status = doc.frontmatter.status;
+                            match (op, active) {
+                                ("task.records", _) => true,
+                                (_, false) if all => true,
+                                (_, true) => matches!(
+                                    status,
+                                    rdm_core::model::TaskStatus::InProgress
+                                        | rdm_core::model::TaskStatus::NeedsReview
+                                        | rdm_core::model::TaskStatus::Reviewed
+                                ),
+                                (_, false) => !status.is_terminal(),
+                            }
+                        })
+                        .map(|(slug, doc)| record(slug, doc))
+                        .collect(),
+                ))
+            }
+            "task.stamp-review" => {
+                let mut doc =
+                    rdm_core::io::load_task(&*self.0, project, slug).map_err(Self::core)?;
+                doc.frontmatter.status = rdm_core::model::TaskStatus::NeedsReview;
+                doc.frontmatter.completed = None;
+                doc.frontmatter.commit = None;
+                doc.frontmatter.review_sha = input["sha"].as_str().map(str::to_string);
+                doc.frontmatter.review_branch = input["branch"].as_str().map(str::to_string);
+                rdm_core::io::write_task(&mut *self.0, project, slug, &doc).map_err(Self::core)?;
+                Ok(record(slug, &doc))
+            }
+            other => Err(ExtensionError::new(
+                "host.unknown-operation",
+                format!("no registered extension offers operation `{other}`"),
+                ErrorClass::NotFound,
+            )),
+        }
+    }
+}
+
+impl<S: rdm_core::store::Store> crate::items::Calls for StoreTasks<'_, S> {
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        self.answer(op, &input)
+    }
+}
+
+impl<S: rdm_core::store::Store> rdm_core::store::Store for StoreTasks<'_, S> {
+    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
+        self.0.read(path)
+    }
+
+    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
+        self.0.exists(path)
+    }
+
+    fn list(
+        &self,
+        path: &rdm_core::store::RelPath,
+    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
+        self.0.list(path)
+    }
+
+    fn write(
+        &mut self,
+        path: &rdm_core::store::RelPath,
+        content: String,
+    ) -> rdm_core::kernel::Result<()> {
+        self.0.write(path, content)
+    }
+
+    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
+        self.0.delete(path)
+    }
+
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+        self.0.commit()
+    }
+
+    fn discard(&mut self) {
+        self.0.discard();
+    }
+
+    fn modified(
+        &self,
+        path: &rdm_core::store::RelPath,
+    ) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
+        self.0.modified(path)
+    }
+}
+
+impl<S: rdm_core::store::VersionedStore> rdm_core::store::VersionedStore for StoreTasks<'_, S> {
+    fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+        self.0.head_sha()
+    }
+
+    fn fetch_body_at(
+        &self,
+        path: &rdm_core::store::RelPath,
+        sha: &str,
+    ) -> rdm_core::kernel::Result<String> {
+        self.0.fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(
+        &self,
+        path: &rdm_core::store::RelPath,
+    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::Revision>> {
+        self.0.revisions_of(path)
+    }
+
+    fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        self.0.resolve_revision(rev)
     }
 }

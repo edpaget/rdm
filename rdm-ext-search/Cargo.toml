@@ -15,3 +15,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 nucleo-matcher = { workspace = true }
 chrono = { workspace = true }
+
+[dev-dependencies]
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }
+rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

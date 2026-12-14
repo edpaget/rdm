@@ -1,0 +1,49 @@
+//! A plan implementing a task reads that task only through the host's
+//! `task.get`: the task here exists only in the `test-support` stand-in,
+//! never in the store.
+
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::ReviewTarget;
+use rdm_core::store::MemoryStore;
+use rdm_ext_plans::ops::{CreatePlan, create_plan};
+use rdm_extkit::items::Hosted;
+use rdm_extkit::test_support::{Items, ItemsStub, Task};
+use rdm_host::{CallContext, ExtensionHost};
+
+fn plan_for(slug: &str) -> CreatePlan<'static> {
+    CreatePlan {
+        project: "demo",
+        slug: "the-plan",
+        title: "The plan",
+        implements: ReviewTarget::Item(ItemRef::Task {
+            slug: slug.to_string(),
+        }),
+        supersedes: None,
+        body: None,
+    }
+}
+
+#[test]
+fn a_plan_implements_a_task_only_the_host_knows() {
+    let (stub, calls) = ItemsStub::new(Items::tasks(vec![Task::new("hosted", "open")]));
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err = create_plan(&mut hosted, plan_for("gone")).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        rdm_ext_plans::Error::PlanImplementsMissing("task/gone".to_string()).to_string()
+    );
+    let doc = create_plan(&mut hosted, plan_for("hosted")).unwrap();
+    assert_eq!(doc.frontmatter.implements.label(), "task/hosted");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            r#"task.get {"project":"demo","slug":"gone"}"#,
+            r#"task.get {"project":"demo","slug":"hosted"}"#
+        ]
+    );
+}

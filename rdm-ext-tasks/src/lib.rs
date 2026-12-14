@@ -8,10 +8,22 @@
 //! write goes through the host, and returns the same `rdm_core::json`
 //! value the matching `rdm task … --format json` command prints.
 //!
-//! `task.get` has no command: it reads one task and nothing else (no
-//! implementing plans), for an extension that needs only the task itself —
-//! so a document elsewhere in the project that does not parse cannot fail
-//! the read.
+//! Three operations have no command; they are how every other extension
+//! reads and writes a task (through `rdm_extkit::items::PlanItems`), never
+//! through `rdm_core`:
+//!
+//! - `task.get` reads one task and nothing else (no implementing plans) —
+//!   so a document elsewhere in the project that does not parse cannot fail
+//!   the read — and answers its record ([`json::TaskRecordJson`]: the task
+//!   with its review stamp).
+//! - `task.records` answers every task of a project as a record, sorted by
+//!   slug, for the readers that need bodies and stamps (search, the
+//!   backlog report, the needs-review queue).
+//! - `task.stamp-review` sets a task `needs-review` stamped with a given
+//!   SHA and branch, what `rdm review restamp` writes.
+//!
+//! No tasks operation calls a `task.*` operation through the host: the
+//! extension reads its own kind directly.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other
@@ -19,7 +31,7 @@
 //! `ext-tasks` cargo feature.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::json;
+use rdm_core::json as core_json;
 use rdm_core::model::{Priority, TaskStatus, TaskStatusFilter};
 use rdm_core::ops::task::{CreateTask, TaskFilter};
 use rdm_extkit::Kit;
@@ -27,6 +39,8 @@ use rdm_extkit::schema::{project, string, strings};
 use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+pub mod json;
 
 /// The built-in `tasks` extension.
 #[derive(Debug, Default)]
@@ -108,6 +122,16 @@ fn task_schema() -> Value {
     })
 }
 
+/// A task's record (`task.get`, `task.records`): [`task_schema`] with the
+/// review stamp.
+fn record_schema() -> Value {
+    let mut schema = task_schema();
+    schema["properties"]["review_sha"] = string();
+    schema["properties"]["review_branch"] = string();
+    schema["properties"]["started_head"] = string();
+    schema
+}
+
 /// The keys every history entry (`task history --format json`) carries.
 fn history_schema() -> Value {
     json!({
@@ -183,7 +207,9 @@ fn operations() -> Vec<OperationSpec> {
         },
         OperationSpec {
             name: "task.get".to_string(),
-            summary: "Read one task alone, without the plans implementing it".to_string(),
+            summary:
+                "Read one task alone, with its review stamp, without the plans implementing it"
+                    .to_string(),
             input: json!({
                 "type": "object",
                 "required": ["project", "slug"],
@@ -193,8 +219,42 @@ fn operations() -> Vec<OperationSpec> {
                     "slug": { "type": "string", "minLength": 1 }
                 }
             }),
-            output: task_schema(),
+            output: record_schema(),
             mutates: false,
+            hints: hints(true, false),
+            renders: Vec::new(),
+        },
+        OperationSpec {
+            name: "task.records".to_string(),
+            summary: "Read every task of a project with its body and stamps, sorted by slug"
+                .to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project"],
+                "additionalProperties": false,
+                "properties": { "project": project() }
+            }),
+            output: json!({ "type": "array", "items": record_schema() }),
+            mutates: false,
+            hints: hints(false, false),
+            renders: Vec::new(),
+        },
+        OperationSpec {
+            name: "task.stamp-review".to_string(),
+            summary: "Set a task needs-review, stamped with a source SHA and branch".to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "slug", "sha"],
+                "additionalProperties": false,
+                "properties": {
+                    "project": project(),
+                    "slug": { "type": "string", "minLength": 1 },
+                    "sha": { "type": "string", "minLength": 1 },
+                    "branch": string()
+                }
+            }),
+            output: record_schema(),
+            mutates: true,
             hints: hints(true, false),
             renders: Vec::new(),
         },
@@ -339,6 +399,21 @@ struct ShowInput {
 struct TaskInput {
     project: String,
     slug: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectInput {
+    project: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StampInput {
+    project: String,
+    slug: String,
+    sha: String,
+    branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -511,7 +586,7 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
             .map_err(|e| KIT.core(e))?;
     }
     Ok(json!({
-        "task": KIT.output(json::task_to_json(&slug, &doc, None))?,
+        "task": KIT.output(core_json::task_to_json(&slug, &doc, None))?,
         "warnings": warnings,
     }))
 }
@@ -546,7 +621,7 @@ impl Extension for TasksExtension {
                 KIT.output(
                     filtered
                         .iter()
-                        .map(|(slug, doc)| json::task_summary_to_json(slug, doc))
+                        .map(|(slug, doc)| core_json::task_summary_to_json(slug, doc))
                         .collect::<Vec<_>>(),
                 )
             }
@@ -574,10 +649,10 @@ impl Extension for TasksExtension {
                 )
                 .map_err(|e| KIT.core(e))?;
                 KIT.output(
-                    json::task_to_json(&slug, &doc, at.as_deref()).with_plans(
+                    core_json::task_to_json(&slug, &doc, at.as_deref()).with_plans(
                         plans
                             .iter()
-                            .map(|(s, d)| json::plan_ref_to_json(s, d))
+                            .map(|(s, d)| core_json::plan_ref_to_json(s, d))
                             .collect(),
                     ),
                 )
@@ -586,7 +661,42 @@ impl Extension for TasksExtension {
                 let TaskInput { project, slug } = KIT.input(raw)?;
                 let doc =
                     rdm_core::io::load_task(&store, &project, &slug).map_err(|e| KIT.core(e))?;
-                KIT.output(json::task_to_json(&slug, &doc, None))
+                KIT.output(json::task_record_to_json(&slug, &doc))
+            }
+            "task.records" => {
+                let ProjectInput { project } = KIT.input(raw)?;
+                let tasks = rdm_core::io::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
+                KIT.output(
+                    tasks
+                        .iter()
+                        .map(|(slug, doc)| json::task_record_to_json(slug, doc))
+                        .collect::<Vec<_>>(),
+                )
+            }
+            "task.stamp-review" => {
+                use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
+                let StampInput {
+                    project,
+                    slug,
+                    sha,
+                    branch,
+                } = KIT.input(raw)?;
+                let doc = rdm_core::ops::task::update_task(
+                    &mut store,
+                    &project,
+                    &slug,
+                    Some(TaskStatus::NeedsReview),
+                    None,
+                    TagsUpdate::Keep,
+                    BodyUpdate::Keep,
+                    None,
+                    Some(sha),
+                    branch,
+                    None,
+                    TitleUpdate::Keep,
+                )
+                .map_err(|e| KIT.core(e))?;
+                KIT.output(json::task_record_to_json(&slug, &doc))
             }
             "task.history" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;
@@ -606,7 +716,7 @@ impl Extension for TasksExtension {
                 KIT.output(
                     history
                         .iter()
-                        .map(json::history_entry_to_json)
+                        .map(core_json::history_entry_to_json)
                         .collect::<Vec<_>>(),
                 )
             }
@@ -633,7 +743,7 @@ impl Extension for TasksExtension {
                     },
                 )
                 .map_err(|e| KIT.core(e))?;
-                KIT.output(json::task_to_json(&slug, &doc, None))
+                KIT.output(core_json::task_to_json(&slug, &doc, None))
             }
             "task.update" => update(raw, &mut store),
             "task.merge" => {
@@ -646,7 +756,7 @@ impl Extension for TasksExtension {
                     rdm_core::ops::task::merge_tasks(&mut store, &project, &survivor, &from)
                         .map_err(|e| KIT.core(e))?;
                 Ok(json!({
-                    "survivor": KIT.output(json::task_to_json(&survivor, &doc, None))?,
+                    "survivor": KIT.output(core_json::task_to_json(&survivor, &doc, None))?,
                     "closed": closed.len(),
                 }))
             }
@@ -672,7 +782,7 @@ impl Extension for TasksExtension {
                             &new_roadmap,
                         )
                         .map_err(|e| KIT.core(e))?;
-                        KIT.output(json::roadmap_to_json(&doc, &[], None))
+                        KIT.output(core_json::roadmap_to_json(&doc, &[], None))
                     }
                     (None, Some(existing)) => {
                         let (phase, task) = rdm_core::ops::task::consolidate_task_into_roadmap(
@@ -685,10 +795,10 @@ impl Extension for TasksExtension {
                         .map_err(|e| KIT.core(e))?;
                         let stem = rdm_core::model::phase_stem(phase.frontmatter.phase, &task_slug);
                         Ok(json!({
-                            "phase": KIT.output(json::phase_to_json(
+                            "phase": KIT.output(core_json::phase_to_json(
                                 &stem, &phase, &existing, None, None, None
                             ))?,
-                            "task": KIT.output(json::task_to_json(&task_slug, &task, None))?,
+                            "task": KIT.output(core_json::task_to_json(&task_slug, &task, None))?,
                         }))
                     }
                     _ => Err(KIT.invalid_input(
@@ -716,6 +826,9 @@ mod tests {
         for op in [
             "task.list",
             "task.show",
+            "task.get",
+            "task.records",
+            "task.stamp-review",
             "task.history",
             "task.create",
             "task.merge",

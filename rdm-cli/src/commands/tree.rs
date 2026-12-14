@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use rdm_core::tree;
+use rdm_extkit::items::TopLevel;
 
 use crate::OutputFormat;
 use crate::commands;
@@ -16,21 +17,21 @@ use crate::paths;
 pub fn run(
     root: &Path,
     repo_config: &rdm_core::config::Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
     project: Option<String>,
     active: bool,
 ) -> Result<()> {
-    let store = commands::make_store(root)?;
+    let mut store = commands::make_store(root)?;
     let project = paths::resolve_project(project, repo_config)?;
-    let tasks: Vec<tree::TaskLeaf> = rdm_core::io::list_tasks(&store, &project)
-        .context("failed to build tree")?
-        .into_iter()
-        .filter(|(_, doc)| !active || doc.frontmatter.status.is_active())
-        .map(|(slug, doc)| tree::TaskLeaf {
-            slug,
-            status: doc.frontmatter.status.to_string(),
-        })
-        .collect();
+    let mut host = crate::extensions::host(global_config);
+    let tasks = rdm_extkit::items::PlanItems::new(TopLevel::new(
+        &mut host,
+        &mut store,
+        rdm_host::CallContext::new(None),
+    ))
+    .task_leaves(&project, active)
+    .context("failed to build tree")?;
     let node = tree::build_tree(&store, &project, &tree::TreeFilter { active }, &tasks)
         .context("failed to build tree")?;
     match format {

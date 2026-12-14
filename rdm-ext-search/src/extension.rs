@@ -141,7 +141,7 @@ impl Extension for SearchExtension {
     }
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
-        let store = HostStore::new(host);
+        let mut store = HostStore::new(host);
         match op {
             "search.query" => {
                 let QueryInput {
@@ -169,9 +169,9 @@ impl Extension for SearchExtension {
                     tags: Some(tag),
                     min_score_ratio: Some(min_score_ratio.unwrap_or(DEFAULT_MIN_SCORE_RATIO)),
                 };
-                let results =
-                    crate::search::search(&store, store.host_ref().kinds(), &query, &filter)
-                        .map_err(|e| KIT.core(e))?;
+                let kinds = store.host_ref().kinds().clone();
+                let results = crate::search::search(&mut store, &kinds, &query, &filter)
+                    .map_err(|e| KIT.core(e))?;
                 let limit = usize::try_from(limit.unwrap_or(DEFAULT_LIMIT)).unwrap_or(usize::MAX);
                 KIT.output(
                     results
@@ -191,9 +191,9 @@ impl Extension for SearchExtension {
                     older_than_days: older_than.map_or(DEFAULT_STALE_THRESHOLD_DAYS, i64::from),
                     tag,
                 };
-                let report =
-                    crate::backlog::report(&store, store.host_ref().kinds(), &project, &opts)
-                        .map_err(|e| KIT.core(e))?;
+                let kinds = store.host_ref().kinds().clone();
+                let report = crate::backlog::report(&mut store, &kinds, &project, &opts)
+                    .map_err(|e| e.into_extension_error(KIT))?;
                 KIT.output(report)
             }
             "tag.list" => {

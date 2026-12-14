@@ -185,7 +185,7 @@ fn seed_corpus(body: &str) -> TempDir {
         .unwrap();
     }
     rdm_ext_plans::ops::create_plan(
-        &mut store,
+        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
         rdm_ext_plans::ops::CreatePlan {
             project: "demo",
             slug: "p",
@@ -320,7 +320,7 @@ async fn a_review_link_renders_as_an_item_link() {
     let dir = seed_corpus("Links:\n- [R0](rdm:review/REVIEW)\n- [R1](rdm:review/nope)\n");
     let mut store = FsStore::new(dir.path());
     let review = rdm_ext_reviews::ops::create_review(
-        &mut store,
+        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
         rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
@@ -447,7 +447,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         ),
     ] {
         rdm_ext_plans::ops::create_plan(
-            &mut store,
+            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
             rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
@@ -460,7 +460,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         .unwrap();
     }
     let review = rdm_ext_reviews::ops::create_review(
-        &mut store,
+        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
         rdm_ext_reviews::ops::CreateReview {
             project: "demo",
             author: "tester",
@@ -478,7 +478,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
         "Second: [t](rdm:task/t).",
     ] {
         rdm_ext_reviews::ops::add_comment(
-            &mut store,
+            &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &id,

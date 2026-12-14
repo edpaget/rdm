@@ -1097,16 +1097,18 @@ impl Extension for RoadmapsExtension {
             }
             "tree.show" => {
                 let TreeInput { project, active } = KIT.input(raw)?;
-                let tasks: Vec<rdm_core::tree::TaskLeaf> =
-                    rdm_core::io::list_tasks(&store, &project)
-                        .map_err(core)?
-                        .into_iter()
-                        .filter(|(_, doc)| !active || doc.frontmatter.status.is_active())
-                        .map(|(slug, doc)| rdm_core::tree::TaskLeaf {
-                            slug,
-                            status: doc.frontmatter.status.to_string(),
-                        })
-                        .collect();
+                // A missing project is this extension's to report, before
+                // any task is read.
+                if !rdm_core::store::Store::exists(
+                    &store,
+                    &rdm_core::paths::project_md_path(&project),
+                ) {
+                    return Err(core(rdm_core::error::Error::ProjectNotFound(project)));
+                }
+                // The task leaves come through the host's `task.list`,
+                // whoever serves tasks; a host without it lists none.
+                let tasks =
+                    rdm_extkit::items::PlanItems::new(&mut store).task_leaves(&project, active)?;
                 KIT.output(
                     rdm_core::tree::build_tree(
                         &store,

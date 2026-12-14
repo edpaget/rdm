@@ -16,6 +16,7 @@ pub fn run(
     command: BacklogCommand,
     store: &mut AppStore,
     repo_config: &Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
 ) -> Result<()> {
     match command {
@@ -29,9 +30,14 @@ pub fn run(
                 older_than_days: i64::from(older_than),
                 tag,
             };
-            let report =
-                backlog::report(store, rdm_core::builtin_kinds::builtin(), &project, &opts)
-                    .context("failed to build backlog report")?;
+            let mut host = crate::extensions::host(global_config);
+            let report = backlog::report(
+                &mut super::hosted(store, &mut host),
+                rdm_core::builtin_kinds::builtin(),
+                &project,
+                &opts,
+            )
+            .context("failed to build backlog report")?;
 
             match format {
                 OutputFormat::Json => {

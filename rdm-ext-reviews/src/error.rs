@@ -20,6 +20,10 @@ pub enum Error {
     /// An `rdm_core` error: a review, plan item or project that cannot be
     /// read or written, a source repository that fails.
     Core(rdm_core::error::Error),
+    /// An item operation another extension serves (`task.get`, …) failed
+    /// for a reason other than the item's absence: that operation's error,
+    /// whose message this one prints and whose code and class it keeps.
+    Host(ExtensionError),
     /// A review's `--implements` named a plan that does not exist.
     ReviewImplementsMissing(String),
     /// A review's `--implements` named a reference kind other than
@@ -338,6 +342,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::Host(err) => f.write_str(&err.message),
             Error::ReviewImplementsMissing(slug) => {
                 write!(
                     f,
@@ -725,6 +730,12 @@ impl std::error::Error for Error {
     }
 }
 
+impl From<ExtensionError> for Error {
+    fn from(err: ExtensionError) -> Self {
+        Error::Host(err)
+    }
+}
+
 impl From<rdm_core::error::Error> for Error {
     fn from(err: rdm_core::error::Error) -> Self {
         Error::Core(err)
@@ -752,6 +763,7 @@ impl Error {
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
+            Error::Host(err) => err.class,
             Error::ReviewImplementsMissing(..)
             | Error::ReviewTargetMissing(..)
             | Error::CommentNotFound { .. }
@@ -818,6 +830,7 @@ impl Error {
         let kit = Kit::new(crate::ReviewsExtension::NAME);
         match self {
             Error::Core(err) => kit.core(err),
+            Error::Host(err) => err,
             err => {
                 let debug = format!("{err:?}");
                 let variant: String = debug

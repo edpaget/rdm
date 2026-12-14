@@ -30,6 +30,7 @@ pub fn run(
     command: PlanCommand,
     store: &mut AppStore,
     repo_config: &Config,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
 ) -> Result<()> {
     match command {
@@ -52,9 +53,10 @@ pub fn run(
             // `--body` is authoritative; otherwise stdin is read to EOF, the
             // same contract `task create` carries.
             let body = resolve_body(body, no_edit)?;
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to create plan", |s| {
                 rdm_ext_plans::ops::create_plan(
-                    s,
+                    &mut super::hosted(s, &mut host),
                     rdm_ext_plans::ops::CreatePlan {
                         project: &project,
                         slug: &slug,

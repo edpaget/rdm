@@ -1426,7 +1426,7 @@ mod tests {
     ) -> String {
         let mut store = state.store();
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut store,
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "reviewer",
@@ -1441,7 +1441,7 @@ mod tests {
         let id = doc.frontmatter.id.clone();
         for (anchor, doc_scope, body) in comments {
             rdm_ext_reviews::ops::add_comment(
-                &mut store,
+                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
                 rdm_ext_reviews::ops::AddComment {
                     project: "demo",
                     review_id: &id,

@@ -18,6 +18,7 @@ use crate::{ItemKindArg, OutputFormat};
 #[allow(clippy::too_many_arguments)]
 pub fn run(
     root: &Path,
+    global_config: &rdm_core::config::GlobalConfig,
     format: OutputFormat,
     query: String,
     kinds: Vec<ItemKindArg>,
@@ -27,7 +28,7 @@ pub fn run(
     limit: usize,
     min_score_ratio: f64,
 ) -> Result<()> {
-    let store = commands::make_store(root)?;
+    let mut store = commands::make_store(root)?;
     let kinds: Vec<ItemKind> = kinds.into_iter().map(ItemKind::from).collect();
     let item_status = status
         .as_deref()
@@ -40,8 +41,14 @@ pub fn run(
         tags: Some(tags),
         min_score_ratio: Some(min_score_ratio),
     };
-    let results = search::search(&store, rdm_core::builtin_kinds::builtin(), &query, &filter)
-        .context("search failed")?;
+    let mut host = crate::extensions::host(global_config);
+    let results = search::search(
+        &mut commands::hosted(&mut store, &mut host),
+        rdm_core::builtin_kinds::builtin(),
+        &query,
+        &filter,
+    )
+    .context("search failed")?;
     let results: Vec<_> = results.into_iter().take(limit).collect();
 
     match format {

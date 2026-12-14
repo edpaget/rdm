@@ -713,7 +713,7 @@ mod tests {
     /// and through `referenced_by` on anything a plan body links to.
     fn seed_plan(store: &mut FsStore, slug: &str, title: &str, implements_task: &str, body: &str) {
         rdm_ext_plans::ops::create_plan(
-            store,
+            &mut crate::host::hosted(store, &mut crate::host::host()),
             rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
@@ -1052,7 +1052,7 @@ mod tests {
         seed_task(&mut store, "reviewed-task", "Reviewed task");
 
         let review = rdm_ext_reviews::ops::create_review(
-            &mut store,
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "demo",
                 author: "ed",
@@ -1068,7 +1068,7 @@ mod tests {
         .unwrap();
         let review_id = review.frontmatter.id.clone();
         rdm_ext_reviews::ops::add_comment(
-            &mut store,
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             rdm_ext_reviews::ops::AddComment {
                 project: "demo",
                 review_id: &review_id,

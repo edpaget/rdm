@@ -13,3 +13,6 @@ rdm-core = { path = "../rdm-core" }
 rdm-extkit = { path = "../rdm-extkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }

@@ -48,7 +48,7 @@ fn setup() -> MemoryStore {
 /// A draft review of `target`, by the extension's own `create_review`.
 fn start(store: &mut MemoryStore, target: ReviewTarget) -> String {
     create_review(
-        store,
+        &mut rdm_extkit::test_support::StoreTasks(store),
         CreateReview {
             project: PROJECT,
             author: "tester",
@@ -67,7 +67,7 @@ fn start(store: &mut MemoryStore, target: ReviewTarget) -> String {
 /// Adds an unanchored comment with `body` to draft review `id`.
 fn comment(store: &mut MemoryStore, id: &str, body: &str) {
     add_comment(
-        store,
+        &mut rdm_extkit::test_support::StoreTasks(store),
         AddComment {
             project: PROJECT,
             review_id: id,
@@ -219,7 +219,7 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
         .with_head(HEAD);
     let changes = MemoryChangeSource::new(source.clone());
     add_comment_with_anchor(
-        &mut store,
+        &mut rdm_extkit::test_support::StoreTasks(&mut store),
         Some(&changes),
         AddComment {
             project: PROJECT,
