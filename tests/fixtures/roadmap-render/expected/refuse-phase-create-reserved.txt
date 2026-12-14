@@ -2,4 +2,4 @@ $ rdm phase create roadmap --title X --roadmap alpha --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to create phase: 'roadmap' cannot be a phase slug: the phase's file would be the roadmap's own roadmap.md
+error: failed to create phase: 'roadmap' cannot be a phase slug: the phase's file would be the one roadmap/alpha is stored in, so choose another slug

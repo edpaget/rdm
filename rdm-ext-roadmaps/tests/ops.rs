@@ -661,8 +661,17 @@ fn a_new_phase_slug_that_is_reserved_legacy_shaped_shadowing_or_taken_is_refused
 
     let reserved = create_in_two_way(&mut store, "roadmap", None);
     assert!(
-        matches!(reserved, Err(Error::ReservedPhaseSlug(ref s)) if s == "roadmap"),
+        matches!(
+            reserved,
+            Err(Error::ReservedPhaseSlug { ref slug, ref document })
+                if slug == "roadmap" && document == "roadmap/two-way"
+        ),
         "{reserved:?}"
+    );
+    assert_eq!(
+        reserved.unwrap_err().to_string(),
+        "'roadmap' cannot be a phase slug: the phase's file would be the one roadmap/two-way is \
+         stored in, so choose another slug"
     );
     let legacy = create_in_two_way(&mut store, "phase-2-baz", None);
     assert!(
@@ -683,6 +692,30 @@ fn a_new_phase_slug_that_is_reserved_legacy_shaped_shadowing_or_taken_is_refused
         matches!(duplicate, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "bar"),
         "{duplicate:?}"
     );
+    assert_eq!(files_beneath(&store, &dir), before);
+}
+
+#[test]
+fn a_new_phase_slug_that_is_not_one_path_segment_is_refused() {
+    // Each would name a file other than `<slug>.md` directly in the
+    // roadmap's directory: nested beneath it, out of it, or not a path.
+    let mut store = setup_with_roadmap();
+    let dir = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let before = files_beneath(&store, &dir);
+    for slug in ["a/b", "/a", "a/", "../a", "a\\b"] {
+        let refused = create_in_two_way(&mut store, slug, None);
+        assert!(
+            matches!(refused, Err(Error::NestedPhaseSlug(ref s)) if s == slug),
+            "{slug}: {refused:?}"
+        );
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            format!(
+                "'{slug}' cannot be a phase slug: a phase's slug is the name of its file in the \
+                 roadmap's directory, so it must be a single path segment, with no `/` or `\\`"
+            )
+        );
+    }
     assert_eq!(files_beneath(&store, &dir), before);
 }
 

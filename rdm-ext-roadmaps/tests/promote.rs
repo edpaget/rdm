@@ -491,7 +491,11 @@ fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
     );
     let result = promote_task(&mut StoreItems::new(&mut store), PROJECT, "roadmap", "rm");
     assert!(
-        matches!(result, Err(Error::ReservedPhaseSlug(ref s)) if s == "roadmap"),
+        matches!(
+            result,
+            Err(Error::ReservedPhaseSlug { ref slug, ref document })
+                if slug == "roadmap" && document == "roadmap/rm"
+        ),
         "{result:?}"
     );
     assert!(store.exists(&rdm_core::paths::task_path(PROJECT, "roadmap")));

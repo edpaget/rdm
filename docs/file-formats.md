@@ -326,7 +326,7 @@ A phase identifier — in a command (`rdm phase show <id>`), a link (`rdm:phase/
 3. otherwise a legacy `phase-<n>-<slug>` identifier names the bare `<slug>.md` phase, whatever `<n>` is (the stripped number is ignored, since a legacy stem's number need not be the phase's current one), silently;
 4. otherwise the identifier passes through as a stem, which names no phase.
 
-The legacy alias runs one way: `core-valuation` never names a `phase-1-core-valuation.md` file. `roadmap` (and `phase-<n>-roadmap`) never names a phase, because `roadmap.md` is the roadmap's own document. A new phase's slug is therefore refused when it is `roadmap`, when it starts `phase-<n>-` (drop the prefix — the number is the `phase:` field), or when an existing `phase-<n>-<slug>` phase of the roadmap already claims it.
+The legacy alias runs one way: `core-valuation` never names a `phase-1-core-valuation.md` file. `roadmap` (and `phase-<n>-roadmap`) never names a phase, because `roadmap.md` is the roadmap's own document. A new phase's slug is therefore refused when it is `roadmap`, when it is not a single path segment (it holds a `/` or a `\`, so its file would not be `<slug>.md` directly in the roadmap's directory), when it starts `phase-<n>-` (drop the prefix — the number is the `phase:` field), or when an existing `phase-<n>-<slug>` phase of the roadmap already claims it.
 
 `rdm roadmap split` keeps every phase's file name: the phases that stay are renumbered in place, so references to them keep resolving, and the extracted phases move to the new roadmap under their own names, where a reference must name the new roadmap.
 

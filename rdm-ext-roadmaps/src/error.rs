@@ -51,9 +51,20 @@ pub enum Error {
     /// cannot be consolidated into a roadmap — a task can only be folded
     /// once.
     TaskAlreadyConsolidated(String),
-    /// A new phase's slug would make its file the roadmap's own
-    /// `roadmap.md` (the slug `roadmap`).
-    ReservedPhaseSlug(String),
+    /// A new phase's slug would make its file one another kind stores a
+    /// document in — the slug `roadmap`, whose file is the roadmap's own
+    /// `roadmap.md`.
+    ReservedPhaseSlug {
+        /// The refused slug.
+        slug: String,
+        /// The document stored in that file, as `<kind>/<id>`
+        /// (`roadmap/<roadmap>`).
+        document: String,
+    },
+    /// A new phase's slug is not a single path segment: holding a `/` (or a
+    /// `\`), it would not name a file directly in the roadmap's directory,
+    /// where the phase kind stores every phase.
+    NestedPhaseSlug(String),
     /// A new phase's slug is a phase number: its file would be unreachable
     /// by its own stem, which names the phase whose `phase:` field holds
     /// that number.
@@ -111,10 +122,15 @@ impl fmt::Display for Error {
                 f,
                 "conditional estimate refused for '{stem}': phase changed or difficulty/model is already set; read the phase again before estimating"
             ),
-            Error::ReservedPhaseSlug(slug) => write!(
+            Error::ReservedPhaseSlug { slug, document } => write!(
                 f,
-                "'{slug}' cannot be a phase slug: the phase's file would be the roadmap's own \
-                 roadmap.md"
+                "'{slug}' cannot be a phase slug: the phase's file would be the one {document} is \
+                 stored in, so choose another slug"
+            ),
+            Error::NestedPhaseSlug(slug) => write!(
+                f,
+                "'{slug}' cannot be a phase slug: a phase's slug is the name of its file in the \
+                 roadmap's directory, so it must be a single path segment, with no `/` or `\\`"
             ),
             Error::NumericPhaseSlug(slug) => write!(
                 f,
@@ -197,7 +213,8 @@ impl Error {
             Error::Host(err) => err.class,
             Error::ReservedRoadmapSlug(..)
             | Error::InvalidPhaseSelection(..)
-            | Error::ReservedPhaseSlug(..)
+            | Error::ReservedPhaseSlug { .. }
+            | Error::NestedPhaseSlug(..)
             | Error::NumericPhaseSlug(..)
             | Error::LegacyShapedPhaseSlug(..) => ErrorClass::InvalidInput,
             Error::CyclicDependency(..)
@@ -350,8 +367,16 @@ mod tests {
     fn the_new_phase_slug_refusals_are_distinct() {
         let cases = [
             (
-                Error::ReservedPhaseSlug("roadmap".to_string()),
+                Error::ReservedPhaseSlug {
+                    slug: "roadmap".to_string(),
+                    document: "roadmap/r".to_string(),
+                },
                 "roadmaps.reserved-phase-slug",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::NestedPhaseSlug("a/b".to_string()),
+                "roadmaps.nested-phase-slug",
                 ErrorClass::InvalidInput,
             ),
             (

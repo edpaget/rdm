@@ -978,6 +978,7 @@ fn phase_cases() -> Vec<Case> {
     ));
     for (name, slug) in [
         ("refuse-phase-create-reserved", "roadmap"),
+        ("refuse-phase-create-nested", "a/b"),
         ("refuse-phase-create-legacy-shaped", "phase-2-bar"),
         ("refuse-phase-create-number", "7"),
     ] {

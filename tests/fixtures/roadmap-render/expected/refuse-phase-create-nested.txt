@@ -1,0 +1,5 @@
+$ rdm phase create a/b --title X --roadmap alpha --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to create phase: 'a/b' cannot be a phase slug: a phase's slug is the name of its file in the roadmap's directory, so it must be a single path segment, with no `/` or `\`

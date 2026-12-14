@@ -41,8 +41,11 @@ pub fn phase_stem(slug: &str) -> String {
 ///
 /// # Errors
 ///
-/// [`Error::ReservedPhaseSlug`] when the phase's file would be the
-/// roadmap's own `roadmap.md`; when `slug` is in a form of the phase kind's
+/// [`Error::NestedPhaseSlug`] when `slug` is not a single path segment, so
+/// the phase's file would not be `<slug>.md` directly in the roadmap's
+/// directory; [`Error::ReservedPhaseSlug`] when the phase's file would be
+/// one another kind stores a document in — the roadmap's own `roadmap.md`,
+/// for the slug `roadmap`; when `slug` is in a form of the phase kind's
 /// `stem` alias, so the new file could not be named by its own stem:
 /// [`Error::NumericPhaseSlug`] for a phase number, which names the phase
 /// whose `phase:` field holds it, and [`Error::LegacyShapedPhaseSlug`] for
@@ -59,9 +62,25 @@ pub fn validate_new_phase_slug(
 ) -> Result<()> {
     use rdm_core::builtin_kinds::{ACTIVE, PHASE, builtin, legacy_phase_remainder};
     use rdm_core::kind::AliasForm;
-    let path = rdm_core::paths::phase_path(project, roadmap, &phase_stem(slug));
-    if !builtin().holds(PHASE, ACTIVE, &path) {
-        return Err(Error::ReservedPhaseSlug(slug.to_string()));
+    let stem = phase_stem(slug);
+    let at = builtin()
+        .path(
+            PHASE,
+            ACTIVE,
+            &[("project", project), ("roadmap", roadmap), ("stem", &stem)],
+        )
+        .and_then(|path| builtin().classify(path.as_str()));
+    match at {
+        Some(at) if at.kind() != PHASE => {
+            return Err(Error::ReservedPhaseSlug {
+                slug: slug.to_string(),
+                document: at.label(),
+            });
+        }
+        // The phase kind holds the file only when the stem it reads back
+        // is the slug itself: a leading `/` collapses away in the path.
+        Some(at) if at.layout() == ACTIVE && at.var("stem") == Some(stem.as_str()) => {}
+        _ => return Err(Error::NestedPhaseSlug(slug.to_string())),
     }
     let alias = builtin()
         .kind(PHASE)
@@ -174,8 +193,9 @@ pub struct CreatePhase<'a> {
 /// # Errors
 ///
 /// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
-/// what [`validate_new_phase_slug`] refuses (a `roadmap` slug, a number, a
-/// `phase-<n>-…` slug, or one an existing `phase-<n>-<slug>` phase claims),
+/// what [`validate_new_phase_slug`] refuses (a slug holding a `/`, a
+/// `roadmap` slug, a number, a `phase-<n>-…` slug, or one an existing
+/// `phase-<n>-<slug>` phase claims),
 /// [`CoreError::DuplicateSlug`] if a phase with the same stem already exists,
 /// [`CoreError::Io`] if file creation fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
