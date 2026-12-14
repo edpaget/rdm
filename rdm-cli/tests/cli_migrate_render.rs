@@ -8,9 +8,10 @@
 //! `implements`, written in every quoting style, with an entry already a
 //! link, one no link spells, an anchored entry, an alias, a multi-line and a
 //! single-line block scalar and a null field, beside an `rdm.toml` whose
-//! `min_rdm_version` is lower than the links floor. The goldens are written
-//! only by the ignored [`bless_migrate_render_goldens`] case, which runs the
-//! binary.
+//! `min_rdm_version` is lower than the links floor. A case may add one more
+//! roadmap: one that does not parse, or one whose `roadmap:` field
+//! disagrees with its directory. The goldens are written only by the
+//! ignored [`bless_migrate_render_goldens`] case, which runs the binary.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -166,6 +167,13 @@ const MALFORMED: (&str, &str) = (
     "---\nproject: test\nroadmap: broken\ntitle: [unclosed\n---\n",
 );
 
+/// A roadmap whose `roadmap:` field names another roadmap than its
+/// directory, with bare `phases` and `dependencies`.
+const MISNAMED: (&str, &str) = (
+    "projects/test/roadmaps/delta/roadmap.md",
+    "---\nproject: test\nroadmap: epsilon\ntitle: Delta\nphases:\n- phase-1-d\ndependencies:\n- alpha\n---\n",
+);
+
 /// One pinned case.
 struct Case {
     /// The golden's file stem.
@@ -173,8 +181,8 @@ struct Case {
     /// Each run of the binary in order, the last one pinned: the arguments
     /// after `rdm --root <root>`.
     runs: Vec<Vec<&'static str>>,
-    /// Whether the malformed roadmap is written too.
-    malformed: bool,
+    /// A plan file written beside [`FILES`] for this case.
+    extra: Option<(&'static str, &'static str)>,
     /// Whether every plan file and `rdm.toml` is read back after the runs.
     dump: bool,
 }
@@ -195,26 +203,34 @@ fn cases() -> Vec<Case> {
         cases.push(Case {
             name: name("dry-run"),
             runs: vec![run(true)],
-            malformed: false,
+            extra: None,
             dump: true,
         });
         cases.push(Case {
             name: name("run"),
             runs: vec![run(false)],
-            malformed: false,
+            extra: None,
             dump: true,
         });
         cases.push(Case {
             name: name("second-run"),
             runs: vec![run(false), run(false)],
-            malformed: false,
+            extra: None,
             dump: false,
         });
         cases.push(Case {
             name: name("malformed"),
             runs: vec![run(false)],
-            malformed: true,
+            extra: Some(MALFORMED),
             dump: false,
+        });
+        // A roadmap is reported and respelled by its directory, not its
+        // `roadmap:` field.
+        cases.push(Case {
+            name: name("misnamed"),
+            runs: vec![run(false)],
+            extra: Some(MISNAMED),
+            dump: true,
         });
     }
     cases
@@ -264,9 +280,7 @@ fn run(case: &Case) -> String {
     );
     fs::write(root.path().join("rdm.toml"), CONFIG).expect("write rdm.toml");
     let mut files: Vec<(&str, &str)> = FILES.to_vec();
-    if case.malformed {
-        files.push(MALFORMED);
-    }
+    files.extend(case.extra);
     for (path, text) in &files {
         let path = root.path().join(path);
         fs::create_dir_all(path.parent().expect("a file has a parent")).expect("create dir");

@@ -421,6 +421,20 @@ Review summary.
         );
     }
 
+    #[test]
+    fn a_roadmap_is_respelled_and_reported_by_its_directory_not_its_roadmap_field() {
+        let before = "---\nproject: p\nroadmap: other\ntitle: A\nphases:\n- phase-1-a\ndependencies:\n- beta\n---\n";
+        let after = "---\nproject: p\nroadmap: other\ntitle: A\nphases:\n- rdm:phase/alpha/phase-1-a\ndependencies:\n- rdm:roadmap/beta\n---\n";
+        let (store, migration) = migrated(vec![(ROADMAP, before)]);
+        assert_eq!(read(&store, ROADMAP), after);
+        let report: Vec<_> = migration
+            .documents
+            .iter()
+            .map(|doc| (doc.path.as_str(), doc.kind, doc.id.as_str()))
+            .collect();
+        assert_eq!(report, vec![(ROADMAP, "roadmap", "alpha")]);
+    }
+
     /// Each reference `migration` left as written, as (path, field, value,
     /// reason).
     fn skipped(migration: &LinkMigration) -> Vec<(&str, &str, &str, SkipReason)> {

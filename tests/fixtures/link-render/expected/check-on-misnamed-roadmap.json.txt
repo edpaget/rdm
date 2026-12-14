@@ -1,0 +1,24 @@
+$ rdm link check --on roadmap/delta --format json --project test
+status: 1
+--- stdout
+{
+  "on": "roadmap/delta",
+  "links_checked": 1,
+  "code_links_checked": 0,
+  "commit_links_checked": 0,
+  "dangling": [
+    {
+      "kind": "roadmap",
+      "roadmap": "delta",
+      "range_start": 6,
+      "range_end": 30,
+      "uri": "rdm:task/nope",
+      "target": "task/nope"
+    }
+  ],
+  "diagnostics": [],
+  "missing_at_rev": [],
+  "unresolved_commits": [],
+  "path_verification_skipped": "not inside a source-repo checkout"
+}
+--- stderr

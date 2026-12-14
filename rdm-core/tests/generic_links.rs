@@ -341,6 +341,22 @@ fn resolve_link_resolves_an_aliased_id() {
     ));
 }
 
+#[test]
+fn resolve_link_resolves_an_aliased_id_whose_container_document_is_missing() {
+    let kinds = registry();
+    // The widget's shelf directory holds no shelf document.
+    let store = store_with(&[("shelves/top/bolt.md", "---\nn: 7\n---\n")]);
+    for (id, exists) in [("7", true), ("bolt", true), ("8", false)] {
+        let target = DocRef::new("widget", format!("top/{id}"));
+        let link = Link::Doc(target.clone());
+        assert_eq!(
+            resolve_link(&kinds, &store, "p", None, &link).unwrap(),
+            Resolved::Item { target, exists },
+            "{id}"
+        );
+    }
+}
+
 /// A widget, two notes about it (one through a waypoint field, one through
 /// a hidden one), a remark linking it, and a memo following the waypoint
 /// note.

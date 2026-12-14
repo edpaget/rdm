@@ -1,0 +1,231 @@
+$ rdm migrate links --format json
+status: 0
+--- stdout
+{
+  "dry_run": false,
+  "documents": [
+    {
+      "path": "projects/other/roadmaps/solo/roadmap.md",
+      "project": "other",
+      "kind": "roadmap",
+      "id": "solo",
+      "fields": [
+        "phases"
+      ]
+    },
+    {
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "alpha",
+      "fields": [
+        "phases",
+        "dependencies"
+      ]
+    },
+    {
+      "path": "projects/test/roadmaps/delta/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "delta",
+      "fields": [
+        "phases",
+        "dependencies"
+      ]
+    },
+    {
+      "path": "projects/test/archive/roadmaps/old/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "old",
+      "fields": [
+        "phases",
+        "dependencies"
+      ]
+    },
+    {
+      "path": "projects/test/plans/plan-a.md",
+      "project": "test",
+      "kind": "plan",
+      "id": "plan-a",
+      "fields": [
+        "implements",
+        "supersedes"
+      ]
+    },
+    {
+      "path": "projects/test/reviews/2026-03-03-1000-aaaa.md",
+      "project": "test",
+      "kind": "review",
+      "id": "2026-03-03-1000-aaaa",
+      "fields": [
+        "implements"
+      ]
+    }
+  ],
+  "min_rdm_version": "0.24.2",
+  "skipped": [
+    {
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "alpha",
+      "field": "phases",
+      "value": "phase-6-f\nmore\n",
+      "reason": "multi-line-block"
+    },
+    {
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "alpha",
+      "field": "phases",
+      "value": "phase-7-g",
+      "reason": "anchored"
+    },
+    {
+      "path": "projects/test/roadmaps/beta/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "beta",
+      "field": "phases",
+      "value": "phase-1-x",
+      "reason": "anchored"
+    },
+    {
+      "path": "projects/test/roadmaps/beta/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "beta",
+      "field": "dependencies",
+      "value": "phase-1-x",
+      "reason": "alias"
+    }
+  ]
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+--- file projects/other/project.md
+---
+name: other
+title: Other
+---
+--- file projects/other/roadmaps/solo/roadmap.md
+---
+project: other
+roadmap: solo
+title: Solo
+phases:
+- rdm:phase/solo/phase-1-only
+---
+--- file projects/test/archive/roadmaps/old/roadmap.md
+---
+project: test
+roadmap: old
+title: Old
+phases: [rdm:phase/old/phase-1-old, "rdm:phase/old/phase-2-older"]
+dependencies:
+- rdm:roadmap/alpha
+---
+--- file projects/test/plans/plan-a.md
+---
+project: test
+plan: plan-a
+title: Plan A
+implements: rdm:phase/alpha/phase-1-a
+supersedes: 'rdm:plan/plan-0'
+status: draft
+created: 2026-03-01
+updated: 2026-03-01
+---
+
+Plan body naming phase/alpha/phase-1-a.
+--- file projects/test/plans/plan-b.md
+---
+project: test
+plan: plan-b
+title: Plan B
+implements: rdm:task/t
+supersedes: null
+status: draft
+created: 2026-03-02
+updated: 2026-03-02
+---
+--- file projects/test/project.md
+---
+name: test
+title: Test
+---
+--- file projects/test/reviews/2026-03-03-1000-aaaa.md
+---
+id: 2026-03-03-1000-aaaa
+author: fixture
+target:
+  kind: change
+  head: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+state: submitted
+verdict: comment
+created: 2026-03-03T10:00:00Z
+implements: "rdm:plan/plan-a"
+comments:
+- id: 1
+  status: open
+  document: phase/alpha/phase-1-a
+  body: A comment.
+---
+
+Review summary.
+--- file projects/test/roadmaps/alpha/roadmap.md
+---
+roadmap: alpha
+# a comment
+phases:
+- rdm:phase/alpha/phase-1-a
+- 'rdm:phase/alpha/phase-2-b'
+- "rdm:phase/alpha/phase-3-c"
+- rdm:phase/alpha/phase-4-d
+- a/b
+- |-
+  rdm:phase/alpha/phase-5-e
+- |
+  phase-6-f
+  more
+- &anchored phase-7-g
+owner_tool: 1.10
+dependencies: [rdm:roadmap/beta, 'rdm:roadmap/gamma']
+title: Alpha
+project: test
+---
+
+Body mentions phase-1-a and beta.
+--- file projects/test/roadmaps/beta/roadmap.md
+---
+project: test
+roadmap: beta
+title: Beta
+phases: &shared
+- phase-1-x
+dependencies: *shared
+---
+--- file projects/test/roadmaps/delta/roadmap.md
+---
+project: test
+roadmap: epsilon
+title: Delta
+phases:
+- rdm:phase/delta/phase-1-d
+dependencies:
+- rdm:roadmap/alpha
+---
+--- file projects/test/roadmaps/gamma/roadmap.md
+---
+project: test
+roadmap: gamma
+title: Gamma
+phases:
+- rdm:phase/gamma/phase-1-done
+dependencies:
+---
+--- file rdm.toml
+# kept
+min_rdm_version = "0.24.2"

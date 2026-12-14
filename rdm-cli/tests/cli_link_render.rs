@@ -9,9 +9,11 @@
 //! the temporary paths replaced by `<root>` and `<source>`. Every case runs
 //! from a directory outside any checkout unless it says otherwise. A case
 //! may add one plan file for its own run (a document its kind's typed view
-//! refuses), removed again after it. The
-//! goldens are written only by the ignored [`bless_link_render_goldens`]
-//! case, which runs the binary.
+//! refuses, a phase in a roadmap directory with no `roadmap.md`, or a
+//! roadmap whose `roadmap:` field disagrees with its directory), removed
+//! again after it, with any directory written for it. The goldens are
+//! written only by the ignored [`bless_link_render_goldens`] case, which
+//! runs the binary.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -302,6 +304,32 @@ For [stamped](rdm:task/stamped).
 ",
 );
 
+/// A phase whose roadmap directory holds no `roadmap.md`.
+const ORPHAN_PHASE: (&str, &str) = (
+    "roadmaps/orphan/phase-3-three.md",
+    "---
+phase: 3
+title: Three
+status: not-started
+---
+",
+);
+
+/// A roadmap whose `roadmap:` field names another roadmap than its
+/// directory; its body links a missing task.
+const MISNAMED_ROADMAP: (&str, &str) = (
+    "roadmaps/delta/roadmap.md",
+    "---
+project: test
+roadmap: epsilon
+title: Delta
+phases: []
+---
+
+Needs [nothing](rdm:task/nope).
+",
+);
+
 /// Where a case runs.
 #[derive(Clone, Copy)]
 enum Cwd {
@@ -321,7 +349,7 @@ struct Case {
     /// Where the case runs.
     cwd: Cwd,
     /// A plan file, relative to `projects/test/`, written for this case's
-    /// run only.
+    /// run only, with any directory it needs.
     extra: Option<(&'static str, &'static str)>,
 }
 
@@ -427,6 +455,31 @@ fn cases() -> Vec<Case> {
         ("backlinks-commit-unknown", "rdm:src@deadbeef0"),
     ] {
         cases.extend(both(name, &["backlinks", reference]));
+    }
+    // A roadmap is known by its directory: a numbered phase resolves with
+    // no `roadmap.md` beside it, and a roadmap is checked and labelled by
+    // its directory whatever its `roadmap:` field says.
+    for (name, args, extra) in [
+        (
+            "resolve-phase-number-no-roadmap",
+            &["link", "resolve", "rdm:phase/orphan/3"][..],
+            ORPHAN_PHASE,
+        ),
+        (
+            "check-project-misnamed-roadmap",
+            &["link", "check"][..],
+            MISNAMED_ROADMAP,
+        ),
+        (
+            "check-on-misnamed-roadmap",
+            &["link", "check", "--on", "roadmap/delta"][..],
+            MISNAMED_ROADMAP,
+        ),
+    ] {
+        for mut c in both(name, args) {
+            c.extra = Some(extra);
+            cases.push(c);
+        }
     }
     cases
 }
@@ -561,10 +614,20 @@ fn capture() -> Vec<(String, String)> {
             Cwd::Outside => outside.path(),
             Cwd::Source => source.path(),
         };
+        // The case's plan file, and the outermost directory written for it,
+        // if any: removing that directory removes the file too.
         let extra = case.extra.map(|(path, text)| {
             let path = project.join(path);
+            let created = path
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| !dir.exists())
+                .last()
+                .map(Path::to_path_buf);
+            fs::create_dir_all(path.parent().expect("a file has a parent"))
+                .expect("create the case's directory");
             fs::write(&path, text).expect("write the case's plan file");
-            path
+            (path, created)
         });
         let out = rdm(root.path(), config.path(), state.path())
             .args(&args)
@@ -572,8 +635,10 @@ fn capture() -> Vec<(String, String)> {
             .current_dir(cwd)
             .output()
             .expect("run rdm");
-        if let Some(path) = extra {
-            fs::remove_file(path).expect("remove the case's plan file");
+        match extra {
+            Some((_, Some(dir))) => fs::remove_dir_all(dir).expect("remove the case's directory"),
+            Some((path, None)) => fs::remove_file(path).expect("remove the case's plan file"),
+            None => {}
         }
         let status = out
             .status
