@@ -2005,6 +2005,117 @@ fn phase_cases() -> Vec<Case> {
         extra: reorg_references(),
         ..steps("phase-create-inserts", &inserts)
     });
+    // `phase split`: phase 2 of five; reviews and links of the source stay
+    // on it, and the new phase has none.
+    for format in ["human", "json"] {
+        let mut split: Vec<(Cwd, Vec<&str>)> = vec![
+            (
+                Cwd::Outside,
+                vec![
+                    "phase",
+                    "create",
+                    "five",
+                    "--title",
+                    "Five",
+                    "--roadmap",
+                    "alpha",
+                    "--no-edit",
+                ],
+            ),
+            (Cwd::Outside, vec!["commit", "-m", "five"]),
+        ];
+        split.extend(resolve_reorg_links().into_iter().map(|s| (Cwd::Outside, s)));
+        split.push((
+            Cwd::Outside,
+            vec![
+                "phase",
+                "split",
+                "2",
+                "--slug",
+                "two-b",
+                "--title",
+                "Two B",
+                "--body",
+                "Second half.",
+                "--no-edit",
+                "--roadmap",
+                "alpha",
+                "--format",
+                format,
+            ],
+        ));
+        split.push((Cwd::Outside, vec!["phase", "list", "--roadmap", "alpha"]));
+        split.push((
+            Cwd::Outside,
+            vec!["phase", "show", "two-b", "--roadmap", "alpha"],
+        ));
+        split.extend(resolve_reorg_links().into_iter().map(|s| (Cwd::Outside, s)));
+        split.push((
+            Cwd::Outside,
+            vec!["review", "list", "--on", "phase/alpha/phase-2-two"],
+        ));
+        split.push((
+            Cwd::Outside,
+            vec!["review", "list", "--on", "phase/alpha/two-b"],
+        ));
+        split.push((Cwd::Outside, vec!["link", "check"]));
+        split.push((Cwd::Outside, vec!["status"]));
+        split.push((Cwd::Outside, vec!["commit", "-m", "split"]));
+        split.push((
+            Cwd::Git,
+            vec!["show", "--name-status", "--format=%s", "HEAD"],
+        ));
+        let split: Vec<(Cwd, &[&str])> = split.iter().map(|(c, s)| (*c, s.as_slice())).collect();
+        cases.push(Case {
+            extra: reorg_references(),
+            ..steps_in(format!("phase-split.{format}"), &split)
+        });
+    }
+    cases.push(steps(
+        "phase-split-before",
+        &[
+            &[
+                "phase",
+                "split",
+                "2",
+                "--slug",
+                "two-a",
+                "--title",
+                "Two A",
+                "--body",
+                "First half.",
+                "--source-body",
+                "Second half.",
+                "--before",
+                "--no-edit",
+                "--roadmap",
+                "alpha",
+            ],
+            &["phase", "list", "--roadmap", "alpha"],
+            &["phase", "show", "two-a", "--roadmap", "alpha"],
+            &["phase", "show", "phase-2-two", "--roadmap", "alpha"],
+            &["status"],
+        ],
+    ));
+    for (name, stem, slug, source_body) in [
+        ("refuse-phase-split-done", "1", "one-b", None),
+        (
+            "refuse-phase-split-source-body-clobber",
+            "2",
+            "two-b",
+            Some(""),
+        ),
+        ("refuse-phase-split-reserved-slug", "2", "roadmap", None),
+    ] {
+        let mut run = vec![
+            "phase", "split", stem, "--slug", slug, "--title", "X", "--body", "Y",
+        ];
+        if let Some(source_body) = source_body {
+            run.extend_from_slice(&["--source-body", source_body]);
+        }
+        run.extend_from_slice(&["--no-edit", "--roadmap", "alpha"]);
+        cases.push(steps(name, &[&run, &["status"]]));
+    }
     cases
 }
 

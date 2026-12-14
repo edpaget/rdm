@@ -1,0 +1,65 @@
+$ rdm phase split 2 --slug two-a --title Two A --body First half. --source-body Second half. --before --no-edit --roadmap alpha --project test
+status: 0
+--- stdout
+Split phase 'phase-2-two' in roadmap 'alpha': created phase 'two-a' at 2
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Two A | not-started | - | - | two-a |
+| 3 | Two | in-progress | - | - | phase-2-two |
+| 4 | Three | not-started | moderate | large | phase-3-three |
+| 5 | Four | blocked | - | - | phase-4-four |
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase show two-a --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 2: Two A
+
+Stem: two-a
+Status: not-started
+Tags: parser
+
+First half.
+
+Prev: rdm phase show phase-1-one --roadmap alpha --project test
+Next: rdm phase show phase-2-two --roadmap alpha --project test
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase show phase-2-two --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 3: Two
+
+Stem: phase-2-two
+Status: in-progress
+Tags: parser
+Plans: plan-a (approved)
+
+Second half.
+
+Prev: rdm phase show two-a --roadmap alpha --project test
+Next: rdm phase show phase-3-three --roadmap alpha --project test
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  modified: projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  added:    projects/test/roadmaps/alpha/two-a.md
+  modified: rdm.toml
+
+6 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr

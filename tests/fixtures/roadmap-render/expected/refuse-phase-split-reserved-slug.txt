@@ -1,0 +1,10 @@
+$ rdm phase split 2 --slug roadmap --title X --body Y --no-edit --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to split phase: 'roadmap' cannot be a phase slug: the phase's file would be the one roadmap/alpha is stored in, so choose another slug
+$ rdm status
+status: 0
+--- stdout
+No uncommitted changes.
+--- stderr

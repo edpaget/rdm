@@ -109,6 +109,14 @@ pub enum Error {
         /// The roadmap.
         roadmap: String,
     },
+    /// `rdm phase split` named a phase that is `done` or `wont-fix`: a
+    /// finished phase is not divided.
+    SplitTerminalPhase {
+        /// The source phase's stem.
+        stem: String,
+        /// Its terminal status.
+        status: rdm_core::model::PhaseStatus,
+    },
     /// The kernel refused to relocate a document between layouts. A store
     /// failure is reported as [`Error::Core`] instead; archive and unarchive
     /// check that what they move exists first, so any other refusal is
@@ -195,6 +203,12 @@ impl fmt::Display for Error {
                 "position {to} is out of range: roadmap '{roadmap}' has {count} phase(s), so a \
                  position is 1..={count}; nothing was changed"
             ),
+            Error::SplitTerminalPhase { stem, status } => write!(
+                f,
+                "phase '{stem}' is {status} and cannot be split: reopen it first (rdm phase \
+                 update {stem} --status in-progress), or add the new phase beside it with rdm \
+                 phase create <slug> --number <n>; nothing was changed"
+            ),
             Error::Relocate(err) => fmt::Display::fmt(err, f),
             Error::TaskAlreadyConsolidated(slug) => {
                 write!(
@@ -274,7 +288,8 @@ impl Error {
             | Error::RoadmapHasIncompletePhases(..)
             | Error::StartHeadAlreadyRecorded { .. }
             | Error::PhaseEstimateConflict(..)
-            | Error::TaskAlreadyConsolidated(..) => ErrorClass::Conflict,
+            | Error::TaskAlreadyConsolidated(..)
+            | Error::SplitTerminalPhase { .. } => ErrorClass::Conflict,
             Error::Relocate(..) => ErrorClass::Internal,
         }
     }
@@ -488,6 +503,14 @@ mod tests {
                 },
                 "roadmaps.phase-position-out-of-range",
                 ErrorClass::InvalidInput,
+            ),
+            (
+                Error::SplitTerminalPhase {
+                    stem: "a".to_string(),
+                    status: rdm_core::model::PhaseStatus::Done,
+                },
+                "roadmaps.split-terminal-phase",
+                ErrorClass::Conflict,
             ),
         ];
         for (err, code, class) in cases {

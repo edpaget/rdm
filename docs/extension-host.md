@@ -666,7 +666,7 @@ rows, run on two copies of one seeded repo).
   `link.backlinks`, `rdm promote` → `roadmap.promote`, `rdm cost` →
   `cost.session`.
 
-### In scope (72)
+### In scope (73)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -690,6 +690,7 @@ rows, run on two copies of one seeded repo).
 | phase update | mutating, workspace | `phase.update` | roadmaps |
 | phase remove | mutating | `phase.remove` | roadmaps |
 | phase renumber | mutating | `phase.renumber` | roadmaps |
+| phase split | mutating, body from input | `phase.split` | roadmaps |
 | task create | mutating (+json), body from input | `task.create` (phase 1) | tasks |
 | task show | JSON read | `task.show` (phase 1) | tasks |
 | task history | JSON read | `task.history` (phase 1) | tasks |

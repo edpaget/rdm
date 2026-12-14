@@ -319,6 +319,20 @@ fn operations() -> Vec<OperationSpec> {
             hints: h(&["stem"]),
         },
         Op {
+            name: "phase.split",
+            summary: "Add a phase beside an existing one from given bodies, renumbering the \
+                      roadmap without renaming a file",
+            required: &["project", "roadmap", "stem", "slug", "title"],
+            properties: json!({
+                "project": project(), "roadmap": slug(), "stem": slug(), "slug": slug(),
+                "title": string(), "body": string(), "source_body": string(),
+                "before": boolean()
+            }),
+            output: phase_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&["stem"], Some("body")),
+        },
+        Op {
             name: "phase.next",
             summary: "The next actionable phase of a roadmap",
             required: &["project", "roadmap"],
@@ -557,6 +571,20 @@ struct PhaseRenumberInput {
     stem: Option<String>,
     to: Option<u32>,
     order: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseSplitInput {
+    project: String,
+    roadmap: String,
+    stem: String,
+    slug: String,
+    title: String,
+    body: Option<String>,
+    source_body: Option<String>,
+    #[serde(default)]
+    before: bool,
 }
 
 #[derive(Deserialize)]
@@ -1318,6 +1346,37 @@ impl Extension for RoadmapsExtension {
                 Ok(json!({ "removed": format!("phase/{roadmap}/{stem}") }))
             }
             "phase.renumber" => phase_renumber(raw, &mut store),
+            "phase.split" => {
+                let PhaseSplitInput {
+                    project,
+                    roadmap,
+                    stem,
+                    slug,
+                    title,
+                    body,
+                    source_body,
+                    before,
+                } = KIT.input(raw)?;
+                let source = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                    .map_err(core)?;
+                let source_body = BodyUpdate::from_args(source_body, false).map_err(core)?;
+                let doc = crate::ops::reorder::split_phase(
+                    &mut store,
+                    crate::ops::reorder::SplitPhase {
+                        project: &project,
+                        roadmap: &roadmap,
+                        source: &source,
+                        slug: &slug,
+                        title: &title,
+                        body: body.as_deref(),
+                        source_body,
+                        before,
+                    },
+                )
+                .map_err(core)?;
+                let stem = crate::ops::phase::phase_stem(&slug);
+                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+            }
             "phase.next" => {
                 let RoadmapInput { project, roadmap } = KIT.input(raw)?;
                 KIT.output(

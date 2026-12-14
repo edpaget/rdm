@@ -1,6 +1,8 @@
-//! Reorganizing a roadmap's phases in place: `renumber_phases` rewrites
-//! only `phase:` fields and the roadmap's `phases` list, so no phase file is
-//! renamed or deleted and every reference keeps naming the same phase.
+//! Reorganizing a roadmap's phases in place: `renumber_phases`, an
+//! inserting `create_phase` and `split_phase` rewrite only `phase:` fields
+//! and the roadmap's `phases` list (adding the new phase's file), so no
+//! phase file is renamed or deleted and every reference keeps naming the
+//! same phase.
 
 use std::collections::BTreeMap;
 
@@ -9,7 +11,7 @@ use rdm_core::error::Error as CoreError;
 use rdm_core::model::Phase;
 use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
-use rdm_ext_roadmaps::ops::reorder::{Renumber, renumber_phases};
+use rdm_ext_roadmaps::ops::reorder::{Renumber, SplitPhase, renumber_phases, split_phase};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
 };
@@ -502,4 +504,216 @@ fn a_refused_inserting_create_writes_nothing() {
         "{legacy:?}"
     );
     assert_eq!(files_beneath(&store, &project_dir()), before);
+}
+
+// -- `split_phase` --
+
+fn split_req<'a>(source: &'a str, slug: &'a str) -> SplitPhase<'a> {
+    SplitPhase {
+        project: PROJECT,
+        roadmap: ROADMAP,
+        source,
+        slug,
+        title: "New",
+        body: Some("Second half.\n"),
+        ..Default::default()
+    }
+}
+
+fn set_status(store: &mut MemoryStore, stem: &str, status: rdm_core::model::PhaseStatus) {
+    rdm_ext_roadmaps::ops::phase::update_phase(
+        store,
+        PROJECT,
+        ROADMAP,
+        stem,
+        Some(status),
+        rdm_core::ops::TagsUpdate::Keep,
+        rdm_core::ops::BodyUpdate::Keep,
+        None,
+        None,
+        None,
+        None,
+        rdm_core::ops::TitleUpdate::Keep,
+    )
+    .unwrap();
+    store.commit().unwrap();
+}
+
+#[test]
+fn splitting_phase_two_of_five_puts_the_new_phase_at_three() {
+    let mut store = five();
+    rdm_ext_roadmaps::ops::phase::set_phase_estimate(
+        &mut store,
+        PROJECT,
+        ROADMAP,
+        "b",
+        rdm_core::ops::DifficultyUpdate::Set(rdm_core::model::Difficulty::Hard),
+        rdm_core::ops::ModelTierUpdate::Keep,
+    )
+    .unwrap();
+    set_status(&mut store, "b", rdm_core::model::PhaseStatus::InProgress);
+    let before = files_beneath(&store, &project_dir());
+    let source_before = phase(&store, "b");
+
+    let doc = split_phase(&mut store, split_req("b", "b-two")).unwrap();
+
+    let expected = pairs(&[
+        ("a", 1),
+        ("b", 2),
+        ("b-two", 3),
+        ("c", 4),
+        ("d", 5),
+        ("e", 6),
+    ]);
+    assert_eq!(numbering(&store), expected);
+    assert_eq!(listed(&store), order(&["a", "b", "b-two", "c", "d", "e"]));
+    assert_eq!(doc.frontmatter.phase, 3);
+    let new = phase(&store, "b-two");
+    assert_eq!(new, doc);
+    assert_eq!(new.body, "Second half.\n");
+    assert_eq!(new.frontmatter.title, "New");
+    assert_eq!(
+        new.frontmatter.status,
+        rdm_core::model::PhaseStatus::NotStarted
+    );
+    assert_eq!(new.frontmatter.tags, source_before.frontmatter.tags);
+    assert_eq!(new.frontmatter.difficulty, None);
+    assert_eq!(new.frontmatter.model, None);
+    assert_eq!(phase(&store, "b"), source_before, "the source is untouched");
+
+    let after = files_beneath(&store, &project_dir());
+    let added: Vec<&String> = after.keys().filter(|p| !before.contains_key(*p)).collect();
+    assert_eq!(added, ["projects/fbm/roadmaps/r/b-two.md"]);
+    assert!(
+        before.keys().all(|p| after.contains_key(p)),
+        "no file is renamed or deleted"
+    );
+}
+
+#[test]
+fn a_split_can_replace_the_source_body_and_go_before_it() {
+    let mut store = five();
+    let fields = without_numbers(&store);
+    let doc = split_phase(
+        &mut store,
+        SplitPhase {
+            source_body: rdm_core::ops::BodyUpdate::Set("First half.\n".to_string()),
+            before: true,
+            ..split_req("b", "b-zero")
+        },
+    )
+    .unwrap();
+    assert_eq!(doc.frontmatter.phase, 2);
+    assert_eq!(
+        numbering(&store),
+        pairs(&[
+            ("a", 1),
+            ("b-zero", 2),
+            ("b", 3),
+            ("c", 4),
+            ("d", 5),
+            ("e", 6),
+        ])
+    );
+    let source = phase(&store, "b");
+    assert_eq!(source.body, "First half.\n");
+    let mut expected = fields["b"].clone();
+    expected.body = "First half.\n".to_string();
+    expected.frontmatter.phase = 3;
+    assert_eq!(source, expected, "only the source's body and number change");
+}
+
+#[test]
+fn splitting_a_done_or_wont_fix_phase_is_refused_unchanged() {
+    for status in [
+        rdm_core::model::PhaseStatus::Done,
+        rdm_core::model::PhaseStatus::WontFix,
+    ] {
+        let mut store = five();
+        set_status(&mut store, "b", status);
+        let before = files_beneath(&store, &project_dir());
+        let err = split_phase(&mut store, split_req("b", "b-two"));
+        assert!(
+            matches!(
+                err,
+                Err(Error::SplitTerminalPhase { ref stem, status: s }) if stem == "b" && s == status
+            ),
+            "{err:?}"
+        );
+        let message = err.unwrap_err().to_string();
+        assert!(message.contains("--status in-progress"), "{message}");
+        assert_eq!(files_beneath(&store, &project_dir()), before);
+    }
+}
+
+#[test]
+fn a_split_refuses_what_create_and_update_refuse_unchanged() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true), (3, "legacy", false)]);
+    let before = files_beneath(&store, &project_dir());
+    let reserved = split_phase(&mut store, split_req("b", "roadmap"));
+    assert!(
+        matches!(reserved, Err(Error::ReservedPhaseSlug { .. })),
+        "{reserved:?}"
+    );
+    let legacy_shaped = split_phase(&mut store, split_req("b", "phase-4-x"));
+    assert!(
+        matches!(legacy_shaped, Err(Error::LegacyShapedPhaseSlug(_))),
+        "{legacy_shaped:?}"
+    );
+    let shadowing = split_phase(&mut store, split_req("b", "legacy"));
+    assert!(
+        matches!(shadowing, Err(Error::PhaseSlugShadowsLegacyStem { .. })),
+        "{shadowing:?}"
+    );
+    let taken = split_phase(&mut store, split_req("b", "a"));
+    assert!(
+        matches!(taken, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "a"),
+        "{taken:?}"
+    );
+    let clobber = split_phase(
+        &mut store,
+        SplitPhase {
+            source_body: rdm_core::ops::BodyUpdate::Set(String::new()),
+            ..split_req("b", "b-two")
+        },
+    );
+    assert!(
+        matches!(clobber, Err(Error::Core(CoreError::BodyClobberRefused))),
+        "{clobber:?}"
+    );
+    let missing = split_phase(&mut store, split_req("zz", "b-two"));
+    assert!(
+        matches!(missing, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "zz"),
+        "{missing:?}"
+    );
+    assert_eq!(files_beneath(&store, &project_dir()), before);
+}
+
+#[test]
+fn phase_split_on_a_done_phase_is_a_conflict() {
+    let mut store = five();
+    set_status(&mut store, "a", rdm_core::model::PhaseStatus::Done);
+    let err = call(
+        &mut store,
+        "phase.split",
+        serde_json::json!({
+            "project": PROJECT, "roadmap": ROADMAP, "stem": "1", "slug": "a-two",
+            "title": "A two", "body": "More."
+        }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "roadmaps.split-terminal-phase", "{err:?}");
+    assert_eq!(err.class, rdm_host::ErrorClass::Conflict, "{err:?}");
+
+    let out = call(
+        &mut store,
+        "phase.split",
+        serde_json::json!({
+            "project": PROJECT, "roadmap": ROADMAP, "stem": "2", "slug": "b-two",
+            "title": "B two", "body": "More.", "before": true
+        }),
+    )
+    .unwrap();
+    assert_eq!(out["stem"], "b-two", "{out}");
+    assert_eq!(phase(&store, "b-two").frontmatter.phase, 2);
 }

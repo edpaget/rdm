@@ -263,9 +263,32 @@ write_rows! {
         "project": "fbm", "roadmap": "second-roadmap",
         "order": ["zeta", "5", "4", "3", "2", "alpha"]
     },
+    phase_split(staged): [
+        "phase", "split", "2", "--slug", "beta-two", "--title", "Beta two", "--body",
+        "The second half.", "--no-edit", "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.split" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "2", "slug": "beta-two",
+        "title": "Beta two", "body": "The second half."
+    },
+    phase_split_before_source_body(staged): [
+        "phase", "split", "zeta", "--slug", "zeta-zero", "--title", "Zeta zero", "--body",
+        "The first half.", "--source-body", "The rest.", "--before", "--no-edit", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.split" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "zeta", "slug": "zeta-zero",
+        "title": "Zeta zero", "body": "The first half.", "source_body": "The rest.",
+        "before": true
+    },
 }
 
 refusal_rows! {
+    phase_split_done: [
+        "phase", "split", "1", "--slug", "alpha-two", "--title", "Alpha two", "--body", "More.",
+        "--no-edit", "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.split" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "1", "slug": "alpha-two",
+        "title": "Alpha two", "body": "More."
+    },
     phase_renumber_order_missing: [
         "phase", "renumber", "--order", "1", "2", "--roadmap", "second-roadmap",
         "--project", "fbm"

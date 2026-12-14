@@ -1,0 +1,10 @@
+$ rdm phase split 2 --slug two-b --title X --body Y --source-body  --no-edit --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: refusing to clear the source phase's existing body; omit `--source-body` to keep it or pass `--source-body <text>` to replace it
+$ rdm status
+status: 0
+--- stdout
+No uncommitted changes.
+--- stderr

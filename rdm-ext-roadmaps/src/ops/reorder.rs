@@ -10,7 +10,8 @@
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::list_phases;
-use rdm_core::model::Phase;
+use rdm_core::model::{Phase, PhaseStatus};
+use rdm_core::ops::update::BodyUpdate;
 use rdm_core::store::Store;
 
 use crate::error::{Error, Result};
@@ -156,6 +157,145 @@ fn validate_order(current: &[String], order: &[String], roadmap: &str) -> Result
         });
     }
     Ok(())
+}
+
+/// A phase to add beside an existing one: what [`split_phase`] writes.
+///
+/// rdm never decides where to cut a phase's prose: the caller supplies the
+/// new phase's body and, optionally, the source's replacement body.
+#[derive(Debug, Clone)]
+pub struct SplitPhase<'a> {
+    /// Project the roadmap belongs to.
+    pub project: &'a str,
+    /// Roadmap holding the source phase.
+    pub roadmap: &'a str,
+    /// The source phase's resolved stem.
+    pub source: &'a str,
+    /// The new phase's slug, which is its stem; refused as
+    /// [`create_phase`](crate::ops::phase::create_phase) refuses it.
+    pub slug: &'a str,
+    /// The new phase's title.
+    pub title: &'a str,
+    /// The new phase's body, verbatim (`None` is empty).
+    pub body: Option<&'a str>,
+    /// What happens to the source's body: [`BodyUpdate::Keep`] leaves it.
+    pub source_body: BodyUpdate,
+    /// Insert the new phase ahead of the source instead of after it.
+    pub before: bool,
+}
+
+/// Written by hand: [`BodyUpdate`] has no default, and the source's body is
+/// kept unless the caller says otherwise.
+impl Default for SplitPhase<'_> {
+    fn default() -> Self {
+        SplitPhase {
+            project: "",
+            roadmap: "",
+            source: "",
+            slug: "",
+            title: "",
+            body: None,
+            source_body: BodyUpdate::Keep,
+            before: false,
+        }
+    }
+}
+
+/// Splits a phase: creates a new phase right after (or, with `before`,
+/// right ahead of) the source, and numbers the roadmap's phases `1..=N+1`
+/// in that order — the same numbering [`renumber_phases`] writes.
+///
+/// The new phase is `not-started`, inherits the source's tags, carries no
+/// estimate, stamp or completion, and has exactly the given body; the
+/// source keeps its body unless `source_body` replaces it. Only the new
+/// phase's file is added; the others change only in their `phase:` field
+/// (and the source's body when asked), so no file is renamed or deleted,
+/// and reviews and links of the source stay on the source. Every refusal is
+/// decided before the first write.
+///
+/// Returns the new phase.
+///
+/// # Errors
+///
+/// [`CoreError::RoadmapNotFound`] when the roadmap does not exist;
+/// [`CoreError::PhaseNotFound`] when `source` is not one of its phases;
+/// [`Error::SplitTerminalPhase`] when the source is `done` or `wont-fix`;
+/// what [`validate_new_phase_slug`](crate::ops::phase::validate_new_phase_slug)
+/// refuses for `slug`; [`CoreError::DuplicateSlug`] when a phase is already
+/// stored under it; [`CoreError::BodyClobberRefused`] when `source_body` is
+/// [`BodyUpdate::Set("")`](BodyUpdate::Set) over a non-empty body (use
+/// [`BodyUpdate::Clear`]); or a store or frontmatter error reading or
+/// writing a phase or the roadmap.
+pub fn split_phase(store: &mut impl Store, req: SplitPhase<'_>) -> Result<Document<Phase>> {
+    let SplitPhase {
+        project,
+        roadmap,
+        source,
+        slug,
+        title,
+        body,
+        source_body,
+        before,
+    } = req;
+    let phases = list_phases(store, project, roadmap)?;
+    let Some(at) = phases.iter().position(|(stem, _)| stem == source) else {
+        return Err(CoreError::PhaseNotFound(source.to_string()).into());
+    };
+    let source_doc = &phases[at].1;
+    let status = source_doc.frontmatter.status;
+    if matches!(status, PhaseStatus::Done | PhaseStatus::WontFix) {
+        return Err(Error::SplitTerminalPhase {
+            stem: source.to_string(),
+            status,
+        });
+    }
+    crate::ops::phase::validate_new_phase_slug(store, project, roadmap, slug)?;
+    let stem = crate::ops::phase::phase_stem(slug);
+    if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
+        return Err(CoreError::DuplicateSlug(stem).into());
+    }
+    let mut source_after = source_doc.clone();
+    source_body.apply(&mut source_after.body)?;
+
+    let mut order: Vec<String> = phases.iter().map(|(stem, _)| stem.clone()).collect();
+    order.insert(if before { at } else { at + 1 }, stem.clone());
+    let numbering = contiguous(order);
+    let number_of = |wanted: &str| {
+        numbering
+            .iter()
+            .find(|(stem, _)| stem == wanted)
+            .map(|(_, number)| *number)
+            .expect("the numbering holds every phase")
+    };
+
+    let doc = Document {
+        frontmatter: Phase {
+            phase: number_of(&stem),
+            title: title.to_string(),
+            status: PhaseStatus::NotStarted,
+            tags: source_doc.frontmatter.tags.clone(),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            difficulty: None,
+            model: None,
+            blocked_reason: None,
+            gate_override: None,
+        },
+        body: body.unwrap_or_default().to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_core::io::write_phase(store, project, roadmap, &stem, &doc)?;
+    if source_after.body != source_doc.body {
+        // Written once, already at its final number, so the numbering
+        // below leaves it alone.
+        source_after.frontmatter.phase = number_of(source);
+        rdm_core::io::write_phase(store, project, roadmap, source, &source_after)?;
+    }
+    apply_numbering(store, project, roadmap, &numbering)?;
+    Ok(doc)
 }
 
 #[cfg(test)]

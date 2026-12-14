@@ -1131,6 +1131,45 @@ pub(crate) enum PhaseCommand {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Split a phase: add a new phase right after it (or before it, with
+    /// `--before`) from the bodies you give, and number the roadmap's
+    /// phases 1..=N.
+    ///
+    /// rdm never decides where to cut the prose: `--body` is the new
+    /// phase's body and `--source-body`, if given, replaces the source's.
+    /// No file is renamed; reviews and links of the source stay on it. A
+    /// `done` or `wont-fix` phase cannot be split.
+    Split {
+        /// Stem or number of the phase to split.
+        stem: String,
+        /// The new phase's slug; its file is `<slug>.md` (refused as
+        /// `phase create` refuses it).
+        #[arg(long)]
+        slug: String,
+        /// The new phase's title.
+        #[arg(long)]
+        title: String,
+        /// The new phase's body. Accepts any text verbatim (backticks,
+        /// em-dashes, other Unicode/punctuation included) and always takes
+        /// precedence over stdin — stdin is never read once this is set.
+        #[arg(long)]
+        body: Option<String>,
+        /// A new body for the source phase (kept as it is when omitted).
+        #[arg(long)]
+        source_body: Option<String>,
+        /// Insert the new phase ahead of the source instead of after it.
+        #[arg(long)]
+        before: bool,
+        /// Roadmap the phase belongs to.
+        #[arg(long)]
+        roadmap: String,
+        /// Project the roadmap belongs to.
+        #[arg(long)]
+        project: Option<String>,
+        /// Suppress interactive editor for body content.
+        #[arg(long)]
+        no_edit: bool,
+    },
 }
 
 #[cfg(feature = "ext-plans")]

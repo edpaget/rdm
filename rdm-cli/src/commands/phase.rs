@@ -476,6 +476,68 @@ pub fn run(
             };
             print_phase_list(&phases, &roadmap, format)?;
         }
+        PhaseCommand::Split {
+            stem,
+            slug,
+            title,
+            body,
+            source_body,
+            before,
+            roadmap,
+            project,
+            no_edit,
+        } => {
+            let project = paths::resolve_project(project, repo_config)?;
+            let source = rdm_core::io::resolve_phase_stem(store, &project, &roadmap, &stem)
+                .context("failed to resolve phase")?;
+            let body = resolve_body(body, no_edit)?;
+            let source_body = BodyUpdate::from_args(source_body, false)?;
+            let doc = commit_mutation(store, "failed to split phase", |s| {
+                rdm_ext_roadmaps::ops::reorder::split_phase(
+                    s,
+                    rdm_ext_roadmaps::ops::reorder::SplitPhase {
+                        project: &project,
+                        roadmap: &roadmap,
+                        source: &source,
+                        slug: &slug,
+                        title: &title,
+                        body: body.as_deref(),
+                        source_body,
+                        before,
+                    },
+                )
+            })
+            .map_err(|err| {
+                // `split` has no `--clear-body`, so it names its own remedy.
+                if matches!(
+                    err.downcast_ref::<rdm_ext_roadmaps::Error>(),
+                    Some(rdm_ext_roadmaps::Error::Core(
+                        rdm_core::error::Error::BodyClobberRefused
+                    ))
+                ) {
+                    anyhow::anyhow!(
+                        "refusing to clear the source phase's existing body; omit \
+                         `--source-body` to keep it or pass `--source-body <text>` to replace it"
+                    )
+                } else {
+                    err
+                }
+            })?;
+            let new = rdm_ext_roadmaps::ops::phase::phase_stem(&slug);
+            match format {
+                OutputFormat::Json => {
+                    let j = json::phase_to_json(&new, &doc, &roadmap, None, None, None);
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&j).context("failed to serialize phase")?
+                    );
+                }
+                _ => println!(
+                    "Split phase '{source}' in roadmap '{roadmap}': created phase '{new}' at {}",
+                    doc.frontmatter.phase
+                ),
+            }
+        }
     }
     Ok(())
 }
