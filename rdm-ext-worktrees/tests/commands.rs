@@ -5,10 +5,10 @@
 mod support;
 
 use rdm_core::store::MemoryStore;
-use rdm_ext_worktrees::commands::{resolve_item, resolve_target};
+use rdm_ext_worktrees::commands::{ResolveError, resolve_item, resolve_target};
 use rdm_ext_worktrees::{PlanItems, TopLevel};
 use rdm_git::worktree::{ItemRef, WorktreeError};
-use support::{Items, Phase, Task, context, host};
+use support::{Items, Phase, Task, context, host, host_without_items, unreadable_error};
 
 /// One roadmap (`my-roadmap`) carrying phase number 2
 /// (`phase-2-do-thing`) and one task (`fix-bug`).
@@ -27,6 +27,7 @@ fn plan_fixture() -> Items {
             started_head: None,
         }],
         empty_roadmaps: Vec::new(),
+        unreadable: Vec::new(),
     }
 }
 
@@ -65,7 +66,7 @@ fn resolve_item_validates_roadmap() {
         );
         assert!(matches!(
             resolve_item(items, "proj", "no-such-roadmap"),
-            Err(WorktreeError::NotFound(_))
+            Err(ResolveError::Worktree(WorktreeError::NotFound(_)))
         ));
     });
 }
@@ -76,12 +77,12 @@ fn resolve_item_unknown_phase_is_not_found() {
         // Numeric identifier with no matching phase.
         assert!(matches!(
             resolve_item(items, "proj", "my-roadmap/99"),
-            Err(WorktreeError::NotFound(_))
+            Err(ResolveError::Worktree(WorktreeError::NotFound(_)))
         ));
         // A stem that names no phase.
         assert!(matches!(
             resolve_item(items, "proj", "my-roadmap/phase-9-nope"),
-            Err(WorktreeError::NotFound(_))
+            Err(ResolveError::Worktree(WorktreeError::NotFound(_)))
         ));
     });
 }
@@ -97,7 +98,7 @@ fn resolve_item_validates_task() {
         );
         assert!(matches!(
             resolve_item(items, "proj", "task/nope"),
-            Err(WorktreeError::NotFound(_))
+            Err(ResolveError::Worktree(WorktreeError::NotFound(_)))
         ));
     });
 }
@@ -124,4 +125,48 @@ fn resolve_target_passes_through_unparseable_and_tasks() {
             "my-roadmap/99"
         );
     });
+}
+
+#[test]
+fn resolve_item_reports_an_unreadable_item_with_its_own_error() {
+    let mut fixture = plan_fixture();
+    fixture.unreadable = vec!["task/fix-bug", "phase/my-roadmap/phase-2-do-thing"];
+    let (mut host, _) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    for (raw, label) in [
+        ("task/fix-bug", "task/fix-bug"),
+        ("my-roadmap/2", "phase/my-roadmap/phase-2-do-thing"),
+        (
+            "my-roadmap/phase-2-do-thing",
+            "phase/my-roadmap/phase-2-do-thing",
+        ),
+    ] {
+        let err = resolve_item(&mut items, "proj", raw).unwrap_err();
+        assert!(
+            matches!(&err, ResolveError::Lookup(lookup) if *lookup == unreadable_error(label)),
+            "{raw}: {err:?}"
+        );
+        assert_eq!(err.to_string(), format!("failed to parse {label}.md"));
+    }
+}
+
+#[test]
+fn resolve_item_without_the_item_operations_reports_them_missing_not_the_item() {
+    let mut host = host_without_items();
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    for (raw, op) in [
+        ("task/fix-bug", "task.get"),
+        ("my-roadmap/2", "phase.get"),
+        ("my-roadmap", "roadmap.get"),
+    ] {
+        let err = resolve_item(&mut items, "proj", raw).unwrap_err();
+        let ResolveError::Lookup(lookup) = &err else {
+            panic!("{raw}: {err:?}");
+        };
+        assert_eq!(lookup.code, "host.unknown-operation", "{raw}");
+        assert!(err.to_string().contains(&format!("`{op}`")), "{raw}: {err}");
+        assert!(!err.to_string().contains("not found"), "{raw}: {err}");
+    }
 }

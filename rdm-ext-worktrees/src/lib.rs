@@ -29,8 +29,10 @@
 //!   `rdm worktree …` and `rdm verify run`, which do not run through the
 //!   host for it (they read plan items through it).
 //!
-//! It reads plan items only through the host's `phase.show`, `task.show`
-//! and `roadmap.show` operations ([`items::PlanItems`]), never the store.
+//! It reads plan items only through the host's item operations
+//! ([`items::PlanItems`]): each item alone through `phase.get`, `task.get`
+//! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
+//! never the store.
 //! It depends on `rdm-host`, `rdm-core`, the shared `rdm-extkit`, and on
 //! `rdm-git` for the code-repository compositions behind the CLI's
 //! `rdm worktree` and `rdm verify run` (an operation reads git only through

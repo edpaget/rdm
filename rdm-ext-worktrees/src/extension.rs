@@ -25,7 +25,9 @@ use crate::status::{HostWorktrees, StatusRequest, worktree_status};
 ///   the item's worktree — which those writers call.
 ///
 /// Both read the repositories through the host's workspace ports, and plan
-/// items only through `phase.show`, `task.show` and `roadmap.show`.
+/// items only through the item operations (`phase.get`, `task.get`,
+/// `roadmap.get`, and `roadmap.show` for a roadmap's progress; see
+/// [`crate::items`]).
 #[derive(Debug, Default)]
 pub struct WorktreesExtension;
 

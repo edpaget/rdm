@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use rdm_core::config::{Config, GlobalConfig};
 use rdm_ext_worktrees::json::{WorktreeJson, prune_json};
 use rdm_ext_worktrees::{PlanItems, TopLevel, commands, display};
-use rdm_git::worktree::{PruneOptions, RemoveOptions, WorktreeError, WorktreeInfo};
+use rdm_git::worktree::{PruneOptions, RemoveOptions, WorktreeInfo};
 
 use crate::OutputFormat;
 use crate::WorktreeCommand;
@@ -16,7 +16,7 @@ use crate::paths;
 use crate::table;
 
 /// The plan items in the plan repo at `root`, read through the host's item
-/// operations (`phase.show`, `task.show`, `roadmap.show`).
+/// operations (see `rdm_ext_worktrees::items`).
 struct Items {
     host: rdm_host::ExtensionHost<'static>,
     store: crate::AppStore,
@@ -205,8 +205,9 @@ fn format_table(worktrees: &[WorktreeInfo]) -> String {
     table::build_table(["Item", "Branch", "Path", "Dirty"], rows)
 }
 
-/// Maps a [`WorktreeError`] to an anyhow error, preserving its actionable
-/// `Display` message.
-fn map_err(err: WorktreeError) -> anyhow::Error {
+/// Maps a worktree command's error (`rdm_git::worktree::WorktreeError`, or
+/// `rdm_ext_worktrees::commands::ResolveError` from `add`) to an anyhow
+/// error, preserving its actionable `Display` message.
+fn map_err(err: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("{err}")
 }

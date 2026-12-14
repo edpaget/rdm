@@ -1,9 +1,9 @@
 //! Shared fixtures for the worktrees extension's integration tests: an
 //! isolated `git`, a source repository nested in its own temp dir, and a
-//! stand-in for the extensions that serve plan items (`phase.show`,
-//! `task.show`, `roadmap.show`), answering from a fixed table and recording
-//! every call — so a test proves the worktrees extension reads items only
-//! through those operations.
+//! stand-in for the extensions that serve plan items (`phase.get`,
+//! `task.get`, `roadmap.get`, `roadmap.show`), answering from a fixed table
+//! and recording every call — so a test proves the worktrees extension
+//! reads items only through those operations.
 //!
 //! `git` here mirrors `rdm-git`'s and `rdm-cli`'s `git_test_support.rs`:
 //! every inherited variable that would redirect git is cleared and the
@@ -91,12 +91,28 @@ pub struct Task {
 }
 
 /// The plan items the stand-in answers for: every roadmap is the set of
-/// phases naming it, plus any roadmap listed with no phases.
+/// phases naming it, plus any roadmap listed with no phases. An item whose
+/// label (`phase/<roadmap>/<stem>`, `task/<slug>`, `roadmap/<slug>`) is
+/// `unreadable` exists but does not parse: reading it fails with
+/// [`unreadable_error`], and so does `roadmap.show` of a roadmap one of
+/// whose phases is unreadable.
 #[derive(Clone, Default)]
 pub struct Items {
     pub phases: Vec<Phase>,
     pub tasks: Vec<Task>,
     pub empty_roadmaps: Vec<&'static str>,
+    pub unreadable: Vec<&'static str>,
+}
+
+/// The error the stand-in fails an unreadable item's read with: what a
+/// document that does not parse reports (class `invalid-input`).
+#[must_use]
+pub fn unreadable_error(label: &str) -> ExtensionError {
+    ExtensionError::new(
+        "items-stub.frontmatter-parse",
+        format!("failed to parse {label}.md"),
+        ErrorClass::InvalidInput,
+    )
 }
 
 impl Items {
@@ -124,11 +140,20 @@ impl Items {
             ],
             tasks: vec![task("done-task", "done"), task("open-task", "open")],
             empty_roadmaps: vec!["empty"],
+            unreadable: Vec::new(),
         }
     }
 
     fn roadmap_exists(&self, slug: &str) -> bool {
         self.empty_roadmaps.contains(&slug) || self.phases.iter().any(|p| p.roadmap == slug)
+    }
+
+    /// Reading the item `label`: [`unreadable_error`] when it is unreadable.
+    fn read(&self, label: &str) -> Result<(), ExtensionError> {
+        if self.unreadable.contains(&label) {
+            return Err(unreadable_error(label));
+        }
+        Ok(())
     }
 }
 
@@ -139,15 +164,17 @@ fn not_found(code: &str, message: String) -> ExtensionError {
 }
 
 /// A stand-in for the roadmaps and tasks extensions: it offers
-/// `phase.show`, `task.show` and `roadmap.show` over [`Items`], and records
-/// each call as `<op> <input>`.
-pub struct ShowStub {
+/// `phase.get`, `task.get`, `roadmap.get` and `roadmap.show` over
+/// [`Items`], and records each call as `<op> <input>`.
+pub struct ItemsStub {
     pub items: Items,
     pub calls: Arc<Mutex<Vec<String>>>,
 }
 
-impl ShowStub {
-    fn phase_show(&self, input: &Value) -> Result<Value, ExtensionError> {
+impl ItemsStub {
+    /// The phase alone; a number is resolved against every phase of the
+    /// roadmap, as `phase.get` resolves one.
+    fn phase_get(&self, input: &Value) -> Result<Value, ExtensionError> {
         let roadmap = input["roadmap"].as_str().unwrap_or_default();
         let id = input["stem"].as_str().unwrap_or_default();
         if !self.items.roadmap_exists(roadmap) {
@@ -156,16 +183,24 @@ impl ShowStub {
                 format!("roadmap not found: {roadmap}"),
             ));
         }
-        let phase =
-            self.items.phases.iter().find(|p| {
-                p.roadmap == roadmap && (p.stem == id || id.parse::<u32>() == Ok(p.number))
-            });
+        let siblings = self.items.phases.iter().filter(|p| p.roadmap == roadmap);
+        let phase = if let Ok(number) = id.parse::<u32>() {
+            for sibling in siblings.clone() {
+                self.items
+                    .read(&format!("phase/{roadmap}/{}", sibling.stem))?;
+            }
+            siblings.clone().find(|p| p.number == number)
+        } else {
+            siblings.clone().find(|p| p.stem == id)
+        };
         let Some(phase) = phase else {
             return Err(not_found(
                 "roadmaps.phase-not-found",
                 format!("phase not found: {id}"),
             ));
         };
+        self.items
+            .read(&format!("phase/{roadmap}/{}", phase.stem))?;
         let mut out = json!({ "stem": phase.stem, "roadmap": roadmap, "status": phase.status });
         if let Some(head) = &phase.started_head {
             out["started_head"] = json!(head);
@@ -173,7 +208,7 @@ impl ShowStub {
         Ok(out)
     }
 
-    fn task_show(&self, input: &Value) -> Result<Value, ExtensionError> {
+    fn task_get(&self, input: &Value) -> Result<Value, ExtensionError> {
         let slug = input["slug"].as_str().unwrap_or_default();
         let Some(task) = self.items.tasks.iter().find(|t| t.slug == slug) else {
             return Err(not_found(
@@ -181,6 +216,7 @@ impl ShowStub {
                 format!("task not found: {slug}"),
             ));
         };
+        self.items.read(&format!("task/{slug}"))?;
         let mut out = json!({ "slug": slug, "status": task.status });
         if let Some(head) = &task.started_head {
             out["started_head"] = json!(head);
@@ -188,7 +224,8 @@ impl ShowStub {
         Ok(out)
     }
 
-    fn roadmap_show(&self, input: &Value) -> Result<Value, ExtensionError> {
+    /// The roadmap alone.
+    fn roadmap_get(&self, input: &Value) -> Result<Value, ExtensionError> {
         let slug = input["slug"].as_str().unwrap_or_default();
         if !self.items.roadmap_exists(slug) {
             return Err(not_found(
@@ -196,12 +233,23 @@ impl ShowStub {
                 format!("roadmap not found: {slug}"),
             ));
         }
+        self.items.read(&format!("roadmap/{slug}"))?;
+        Ok(json!({ "slug": slug }))
+    }
+
+    /// The roadmap with its phases, every one of which must be readable.
+    fn roadmap_show(&self, input: &Value) -> Result<Value, ExtensionError> {
+        self.roadmap_get(input)?;
+        let slug = input["slug"].as_str().unwrap_or_default();
         let phases: Vec<&Phase> = self
             .items
             .phases
             .iter()
             .filter(|p| p.roadmap == slug)
             .collect();
+        for phase in &phases {
+            self.items.read(&format!("phase/{slug}/{}", phase.stem))?;
+        }
         let done = phases
             .iter()
             .filter(|p| matches!(p.status, "done" | "wont-fix"))
@@ -215,7 +263,7 @@ impl ShowStub {
     }
 }
 
-fn show_op(name: &str, properties: Value) -> OperationSpec {
+fn stub_op(name: &str, properties: Value) -> OperationSpec {
     OperationSpec {
         name: name.to_string(),
         summary: format!("Stand-in {name}"),
@@ -227,20 +275,24 @@ fn show_op(name: &str, properties: Value) -> OperationSpec {
     }
 }
 
-impl Extension for ShowStub {
+impl Extension for ItemsStub {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         STUB.manifest(
             "0.1.0",
             vec![
-                show_op(
-                    "phase.show",
-                    json!({ "project": project(), "roadmap": string(), "stem": string(), "no_body": boolean() }),
+                stub_op(
+                    "phase.get",
+                    json!({ "project": project(), "roadmap": string(), "stem": string() }),
                 ),
-                show_op(
-                    "task.show",
-                    json!({ "project": project(), "slug": string(), "no_body": boolean() }),
+                stub_op(
+                    "task.get",
+                    json!({ "project": project(), "slug": string() }),
                 ),
-                show_op(
+                stub_op(
+                    "roadmap.get",
+                    json!({ "project": project(), "slug": string() }),
+                ),
+                stub_op(
                     "roadmap.show",
                     json!({ "project": project(), "slug": string(), "no_body": boolean() }),
                 ),
@@ -256,8 +308,9 @@ impl Extension for ShowStub {
     ) -> Result<Value, ExtensionError> {
         self.calls.lock().unwrap().push(format!("{op} {raw}"));
         match op {
-            "phase.show" => self.phase_show(&raw),
-            "task.show" => self.task_show(&raw),
+            "phase.get" => self.phase_get(&raw),
+            "task.get" => self.task_get(&raw),
+            "roadmap.get" => self.roadmap_get(&raw),
             "roadmap.show" => self.roadmap_show(&raw),
             other => Err(STUB.unknown_operation(other)),
         }
@@ -270,13 +323,23 @@ pub fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
         .extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()))
-        .extension(Box::new(ShowStub {
+        .extension(Box::new(ItemsStub {
             items,
             calls: Arc::clone(&calls),
         }))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     (host, calls)
+}
+
+/// A host over the worktrees extension alone: no extension offers the item
+/// operations, as in a build without the roadmaps and tasks extensions.
+pub fn host_without_items() -> ExtensionHost<'static> {
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host
 }
 
 /// A call context with an actor.

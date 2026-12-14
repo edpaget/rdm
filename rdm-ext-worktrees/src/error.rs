@@ -56,8 +56,8 @@ pub enum Error {
     /// A status write's worktree side refused (an unbindable source, an
     /// invalid `--start-commit`), with its message.
     Refused(String),
-    /// A plan-item operation (`phase.show`, `task.show`, `roadmap.show`)
-    /// failed; its error, passed on unchanged.
+    /// A plan-item operation (`phase.get`, `task.get`, `roadmap.get`,
+    /// `roadmap.show`) failed; its error, passed on unchanged.
     Lookup(ExtensionError),
 }
 

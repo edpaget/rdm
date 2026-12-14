@@ -17,6 +17,12 @@
 //! — the roadmap, or `{deleted}`, `{archived}`, `{unarchived}`, `{removed}`
 //! naming the document. Every read and write goes through a [`HostStore`].
 //!
+//! `roadmap.get` and `phase.get` have no command: each reads one document
+//! and nothing else (a roadmap without its phases; a phase without its
+//! neighbours or implementing plans), for an extension that needs only the
+//! item itself — so a document elsewhere in the project that does not
+//! parse cannot fail the read.
+//!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared `rdm-extkit`,
 //! and on no other extension crate. The `rdm` binary compiles it in behind
 //! its default `ext-roadmaps` cargo feature.
@@ -135,6 +141,15 @@ fn operations() -> Vec<OperationSpec> {
                 "project": project(), "slug": slug(), "no_body": boolean(), "at": slug()
             }),
             output: roadmap_schema(),
+            mutates: false,
+            hints: h(&["slug"]),
+        },
+        Op {
+            name: "roadmap.get",
+            summary: "Read one roadmap's own document, without reading its phases",
+            required: &["project", "slug"],
+            properties: json!({ "project": project(), "slug": slug() }),
+            output: object_with(&["kind", "slug", "ref", "project", "title"]),
             mutates: false,
             hints: h(&["slug"]),
         },
@@ -261,6 +276,15 @@ fn operations() -> Vec<OperationSpec> {
                 "project": project(), "roadmap": slug(), "stem": slug(),
                 "no_body": boolean(), "at": slug()
             }),
+            output: phase_schema(),
+            mutates: false,
+            hints: h(&["stem"]),
+        },
+        Op {
+            name: "phase.get",
+            summary: "Read one phase alone, without its neighbours or implementing plans",
+            required: &["project", "roadmap", "stem"],
+            properties: json!({ "project": project(), "roadmap": slug(), "stem": slug() }),
             output: phase_schema(),
             mutates: false,
             hints: h(&["stem"]),
@@ -530,6 +554,25 @@ fn roadmap_now(store: &HostStore<'_>, project: &str, slug: &str) -> Result<Value
     )
 }
 
+/// Roadmap `slug` as `roadmap.get` returns it: its own document, as
+/// `roadmap show` prints it without the fields read from its phases
+/// (`phases`, `total_phases`, `done_phases`, `progress`). Only `roadmap.md`
+/// is read.
+fn roadmap_alone(
+    store: &HostStore<'_>,
+    project: &str,
+    slug: &str,
+) -> Result<Value, ExtensionError> {
+    let doc = rdm_core::io::load_roadmap(store, project, slug).map_err(core)?;
+    let mut roadmap = KIT.output(json::roadmap_to_json(&doc, &[], None))?;
+    if let Some(fields) = roadmap.as_object_mut() {
+        for read_from_phases in ["phases", "total_phases", "done_phases", "progress"] {
+            fields.remove(read_from_phases);
+        }
+    }
+    Ok(roadmap)
+}
+
 /// The roadmaps `query` selects in `project`, as `roadmap list` prints them.
 fn summaries(
     store: &HostStore<'_>,
@@ -794,6 +837,10 @@ impl Extension for RoadmapsExtension {
                     .map_err(core)?,
                 )
             }
+            "roadmap.get" => {
+                let SlugInput { project, slug } = KIT.input(raw)?;
+                roadmap_alone(&store, &project, &slug)
+            }
             "roadmap.update" => {
                 let RoadmapUpdateInput {
                     project,
@@ -999,6 +1046,21 @@ impl Extension for RoadmapsExtension {
                     no_body,
                 )
                 .map_err(core)
+            }
+            "phase.get" => {
+                let PhaseInput {
+                    project,
+                    roadmap,
+                    stem,
+                } = KIT.input(raw)?;
+                // A number is resolved against the roadmap's phases; a stem
+                // reads the phase alone.
+                let stem =
+                    rdm_core::ops::phase::resolve_phase_stem(&store, &project, &roadmap, &stem)
+                        .map_err(core)?;
+                let doc =
+                    rdm_core::io::load_phase(&store, &project, &roadmap, &stem).map_err(core)?;
+                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
             }
             "phase.history" => {
                 let PhaseInput {

@@ -1,23 +1,26 @@
-//! The worktrees extension reaches plan items only through the host's
-//! `phase.show`, `task.show` and `roadmap.show` operations: every test runs
-//! over an **empty** store, with a stand-in answering those operations, so
-//! a direct store read would find nothing.
+//! The worktrees extension reaches plan items only through the host's item
+//! operations — `phase.get`, `task.get`, `roadmap.get`, and `roadmap.show`
+//! for a roadmap's progress: every test runs over an **empty** store, with
+//! a stand-in answering those operations, so a direct store read would find
+//! nothing.
 
 mod support;
 
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{PhaseStatus, ReviewTarget};
 use rdm_core::ops::status_write::{SourceBinding, SourceStamp, WorktreeStatus};
 use rdm_core::source::{LinkedWorktree, WorktreeRepo};
 use rdm_core::store::MemoryStore;
 use rdm_core::worktree::WorktreeObservation;
 use rdm_ext_worktrees::items::WorktreeItemError;
+use rdm_ext_worktrees::json::ItemStateJson;
 use rdm_ext_worktrees::status::{StatusRequest, WorktreePorts, worktree_status};
-use rdm_ext_worktrees::{PlanItems, TopLevel};
+use rdm_ext_worktrees::{Error, PlanItems, TopLevel};
 use rdm_host::{Ports, RepoPorts, Workspace};
 use serde_json::json;
-use support::{Items, Phase, Task, context, host};
+use support::{Items, Phase, Task, context, host, host_without_items, unreadable_error};
 
 fn phase(roadmap: &str, stem: &str) -> ItemRef {
     ItemRef::Phase {
@@ -93,8 +96,12 @@ fn resolve_worktree_item_resolves_a_phase_number_and_keeps_existing_items() {
     assert_eq!(items.resolve("proj", roadmap("rm")), Ok(roadmap("rm")));
     let calls = calls.lock().unwrap();
     assert!(
-        calls[0].starts_with("phase.show ") && calls[0].contains(r#""stem":"2""#),
-        "the number is resolved by phase.show: {calls:?}"
+        calls[0].starts_with("phase.get ") && calls[0].contains(r#""stem":"2""#),
+        "the number is resolved by phase.get: {calls:?}"
+    );
+    assert!(
+        calls[3].starts_with("roadmap.get "),
+        "a roadmap's existence is read from it alone: {calls:?}"
     );
 }
 
@@ -137,7 +144,7 @@ fn resolve_worktree_item_refusals_name_the_listing_command() {
 }
 
 #[test]
-fn the_recorded_started_head_and_a_phase_stem_come_from_the_show_operations() {
+fn the_recorded_started_head_and_a_phase_stem_come_from_the_item_operations() {
     let mut fixture = Items::standard();
     fixture.phases.push(Phase {
         roadmap: "rm",
@@ -155,15 +162,21 @@ fn the_recorded_started_head_and_a_phase_stem_come_from_the_show_operations() {
     let mut store = MemoryStore::new();
     let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
     assert_eq!(
-        items.started_head("proj", &phase("rm", "phase-3-begun")),
+        items
+            .started_head("proj", &phase("rm", "phase-3-begun"))
+            .unwrap(),
         Some("c".repeat(40))
     );
     assert_eq!(
-        items.started_head("proj", &task("begun")),
+        items.started_head("proj", &task("begun")).unwrap(),
         Some("d".repeat(40))
     );
-    assert_eq!(items.started_head("proj", &task("open-task")), None);
-    assert_eq!(items.started_head("proj", &task("gone")), None);
+    assert_eq!(
+        items.started_head("proj", &task("open-task")).unwrap(),
+        None
+    );
+    // An item that does not exist records nothing.
+    assert_eq!(items.started_head("proj", &task("gone")).unwrap(), None);
     assert_eq!(
         items.phase_stem("proj", "rm", "3").unwrap(),
         "phase-3-begun"
@@ -172,8 +185,133 @@ fn the_recorded_started_head_and_a_phase_stem_come_from_the_show_operations() {
         items.phase_stem("proj", "rm", "9").unwrap_err().to_string(),
         "phase not found: 9"
     );
-    assert!(items.roadmap_exists("proj", "empty"));
-    assert!(!items.roadmap_exists("proj", "gone"));
+    assert!(items.roadmap_exists("proj", "empty").unwrap());
+    assert!(!items.roadmap_exists("proj", "gone").unwrap());
+}
+
+#[test]
+fn a_sibling_phase_that_does_not_parse_leaves_the_item_itself_readable() {
+    let mut fixture = Items::standard();
+    fixture.phases[1].started_head = Some("c".repeat(40));
+    fixture.unreadable = vec!["phase/rm/phase-1-done"];
+    let (mut host, calls) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+
+    let open = phase("rm", "phase-2-open");
+    assert_eq!(items.resolve("proj", open.clone()), Ok(open.clone()));
+    assert_eq!(
+        items.started_head("proj", &open).unwrap(),
+        Some("c".repeat(40))
+    );
+    assert_eq!(
+        items.state("proj", &ReviewTarget::Item(open.clone())),
+        Some(ItemStateJson::Phase {
+            status: PhaseStatus::InProgress
+        })
+    );
+    assert_eq!(items.resolve("proj", roadmap("rm")), Ok(roadmap("rm")));
+    assert!(items.roadmap_exists("proj", "rm").unwrap());
+
+    // A roadmap's done-ness and progress are read from its phases, one of
+    // which does not parse: it is not done, and has no state to report.
+    assert!(!items.is_done("proj", &roadmap("rm")));
+    assert_eq!(
+        items.state("proj", &ReviewTarget::Item(roadmap("rm"))),
+        None
+    );
+    // A number is resolved against every phase of the roadmap: the
+    // failure is the unparseable phase's own.
+    assert_eq!(
+        items.resolve("proj", phase("rm", "2")),
+        Err(WorktreeItemError::Lookup(unreadable_error(
+            "phase/rm/phase-1-done"
+        )))
+    );
+    let calls = calls.lock().unwrap();
+    assert!(
+        calls
+            .iter()
+            .all(|c| !c.starts_with("phase.show ") && !c.starts_with("task.show ")),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn an_item_that_does_not_parse_is_a_failed_lookup_not_an_absent_item() {
+    let mut fixture = Items::standard();
+    fixture.unreadable = vec!["phase/rm/phase-2-open", "task/open-task", "roadmap/empty"];
+    let (mut host, _) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+
+    for (item, label) in [
+        (phase("rm", "phase-2-open"), "phase/rm/phase-2-open"),
+        (task("open-task"), "task/open-task"),
+        (roadmap("empty"), "roadmap/empty"),
+    ] {
+        let failed = items.resolve("proj", item.clone()).unwrap_err();
+        assert_eq!(
+            failed,
+            WorktreeItemError::Lookup(unreadable_error(label)),
+            "{label}"
+        );
+        assert_eq!(failed.to_string(), format!("failed to parse {label}.md"));
+        assert!(!items.is_done("proj", &item), "a read error never prunes");
+    }
+    for (item, label) in [
+        (phase("rm", "phase-2-open"), "phase/rm/phase-2-open"),
+        (task("open-task"), "task/open-task"),
+    ] {
+        assert!(
+            matches!(
+                items.started_head("proj", &item),
+                Err(Error::Lookup(err)) if err == unreadable_error(label)
+            ),
+            "{label}"
+        );
+    }
+    assert!(matches!(
+        items.roadmap_exists("proj", "empty"),
+        Err(Error::Lookup(err)) if err == unreadable_error("roadmap/empty")
+    ));
+}
+
+#[test]
+fn without_the_item_operations_every_read_reports_them_missing() {
+    let mut host = host_without_items();
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    let unknown = |err: &rdm_host::ExtensionError, op: &str| {
+        err.code == "host.unknown-operation" && err.message.contains(&format!("`{op}`"))
+    };
+
+    for (item, op) in [
+        (phase("rm", "2"), "phase.get"),
+        (phase("rm", "phase-2-open"), "phase.get"),
+        (task("open-task"), "task.get"),
+        (roadmap("rm"), "roadmap.get"),
+    ] {
+        let failed = items.resolve("proj", item.clone()).unwrap_err();
+        assert!(
+            matches!(&failed, WorktreeItemError::Lookup(err) if unknown(err, op)),
+            "{failed:?}"
+        );
+        assert!(!items.is_done("proj", &item));
+    }
+    for (item, op) in [
+        (phase("rm", "phase-2-open"), "phase.get"),
+        (task("open-task"), "task.get"),
+    ] {
+        assert!(
+            matches!(items.started_head("proj", &item), Err(Error::Lookup(err)) if unknown(&err, op)),
+            "{item:?}"
+        );
+    }
+    assert!(matches!(
+        items.roadmap_exists("proj", "rm"),
+        Err(Error::Lookup(err)) if unknown(&err, "roadmap.get")
+    ));
 }
 
 /// A source repository with one registered worktree for roadmap `rm` at
@@ -265,9 +403,62 @@ fn review_source_reads_started_head_through_the_host() {
     assert!(output.get("baseNote").is_none(), "{output}");
     let calls = calls.lock().unwrap();
     assert!(
-        calls.iter().all(|c| c.starts_with("phase.show ")),
+        calls.iter().all(|c| c.starts_with("phase.get ")),
         "{calls:?}"
     );
+}
+
+/// `review.source` on `on`, over a host whose source repository is
+/// [`ScriptedRepo`].
+fn review_source(
+    host: &mut rdm_host::ExtensionHost<'_>,
+    on: &str,
+) -> Result<serde_json::Value, rdm_host::ExtensionError> {
+    let mut store = MemoryStore::new();
+    let repo = ScriptedRepo;
+    let workspace = Workspace {
+        source: RepoPorts {
+            worktrees: Some(&repo),
+            ..RepoPorts::default()
+        },
+        ..Workspace::default()
+    };
+    let context = context();
+    host.call(
+        Ports::new(&mut store, &context).with_workspace(workspace),
+        "review.source",
+        json!({ "project": "proj", "on": on }),
+    )
+    .map(|outcome| outcome.output)
+    .map_err(rdm_host::ExtensionError::from)
+}
+
+#[test]
+fn review_source_keeps_started_head_beside_a_sibling_that_does_not_parse() {
+    let mut fixture = Items::standard();
+    fixture.phases[1].started_head = Some("c".repeat(40));
+    fixture.unreadable = vec!["phase/rm/phase-1-done"];
+    let (mut host, _) = host(fixture);
+    let output = review_source(&mut host, "phase/rm/phase-2-open").unwrap();
+    assert_eq!(output["base"], "c".repeat(40), "{output}");
+    assert!(output.get("baseNote").is_none(), "{output}");
+}
+
+#[test]
+fn review_source_fails_rather_than_widening_when_the_item_cannot_be_read() {
+    let mut fixture = Items::standard();
+    fixture.phases[1].started_head = Some("c".repeat(40));
+    fixture.unreadable = vec!["phase/rm/phase-2-open"];
+    let (mut host, _) = host(fixture);
+    assert_eq!(
+        review_source(&mut host, "phase/rm/phase-2-open").unwrap_err(),
+        unreadable_error("phase/rm/phase-2-open")
+    );
+
+    let mut host = host_without_items();
+    let err = review_source(&mut host, "phase/rm/phase-2-open").unwrap_err();
+    assert_eq!(err.code, "host.unknown-operation", "{err:?}");
+    assert!(err.message.contains("`phase.get`"), "{err:?}");
 }
 
 #[test]

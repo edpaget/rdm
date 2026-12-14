@@ -889,11 +889,15 @@ independently revertible. The operator has committed to the whole sequence
    needs-review warning, which stay in core. `rdm phase update`/`rdm task
    update` call the crate directly; `rdm review source` runs the
    `review.source` operation. The extension reaches roadmaps, phases and
-   tasks only through `phase.show`, `task.show` and `roadmap.show`
-   (`rdm_ext_worktrees::PlanItems`, a first instance of the
-   items-through-host-operations pattern), and git only through `rdm-git`
-   for the CLI's compositions and through the host's workspace ports in
-   an operation. What stays in `rdm-core` is the observation vocabulary
+   tasks only through host operations (`rdm_ext_worktrees::PlanItems`, a
+   first instance of the items-through-host-operations pattern): each
+   item alone through `phase.get`, `task.get` and `roadmap.get`, which
+   read the one document, so a sibling phase or a plan whose file does not
+   parse cannot fail a worktree command or widen a review's range, and a
+   roadmap's done-ness and progress through `roadmap.show`; only the
+   serving extension's `not-found` reads as the item's absence. It reaches
+   git only through `rdm-git` for the CLI's compositions and through the
+   host's workspace ports in an operation. What stays in `rdm-core` is the observation vocabulary
    (`worktree::{WorktreeCheck, WorktreeObservation}`), which the gates
    extension reads and the worktrees extension produces — neither may
    depend on the other — and `dispatch.verify` resolution (`rdm verify

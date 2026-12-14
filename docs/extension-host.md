@@ -583,9 +583,15 @@ status write, the `rdm worktree` compositions and `rdm verify run`.
 through the read-only `worktree.status` operation, and the gate receives
 its observation from them as data; `rdm review source` runs `review.source`,
 which moved here from the reviews extension. The extension reads
-roadmaps, phases and tasks only through `phase.show`, `task.show` and
-`roadmap.show`. `rdm worktree`, `rdm verify run` and `rdm review source`
-exist only with the `ext-worktrees` feature (which needs `git`).
+roadmaps, phases and tasks only through host operations: each item alone
+through `phase.get`, `task.get` and `roadmap.get`, so a sibling phase or
+a plan whose file does not parse cannot fail the read, and a roadmap's
+done-ness and progress through `roadmap.show`. Only the serving
+extension's own `not-found` means the item does not exist; any other
+failure (the item's own file does not parse, no extension offers the
+operation) is reported as it is. `rdm worktree`, `rdm verify run` and
+`rdm review source` exist only with the `ext-worktrees` feature (which
+needs `git`).
 
 ## First-party operations
 
@@ -710,7 +716,17 @@ observed?}`). And the `reviews` extension's `review.annotations`, which
 `link.backlinks` calls for the review comments anchored on a commit or a
 source path (input `{project, query}`, `query` being `{"commit": "<sha>"}`
 or `{"path": "<path>", "pinned"?: "<sha>"}`; output `{parts: [{document,
-part, target}]}`).
+part, target}]}`). And the item reads the worktrees extension makes:
+the `roadmaps` extension's `roadmap.get` (input `{project, slug}`; the
+roadmap as `roadmap.show` returns it without `phases`, `total_phases`,
+`done_phases` and `progress`, reading only `roadmap.md`) and `phase.get`
+(input `{project, roadmap, stem}`, `stem` a stem or a number; the phase
+as `phase.show` returns it without `prev_phase`, `next_phase`, `plans`
+and `estimate_snapshot`), and the `tasks` extension's `task.get` (input `{project,
+slug}`; the task without `plans`). Each reads the one document — a phase
+number is resolved against its roadmap's phases — so a document elsewhere
+that does not parse cannot fail it, and a missing item is the
+extension's `<ns>.<kind>-not-found` (class `not-found`).
 
 ### Excluded (33)
 

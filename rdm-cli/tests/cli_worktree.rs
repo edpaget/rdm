@@ -879,3 +879,208 @@ fn remove_json_prints_the_removed_worktree() {
         .success()
         .stdout("Removed worktree for task/fix-bug\n");
 }
+
+/// Frontmatter that does not parse as any document.
+const UNPARSEABLE: &str = "---\nphase: [unclosed\n---\n";
+
+/// Writes a plan into `plan`'s `demo` project whose file does not parse,
+/// and which names no item a worktree command reads.
+fn break_a_plan(plan: &TempDir) {
+    let plans = plan.path().join("projects/demo/plans");
+    fs::create_dir_all(&plans).unwrap();
+    fs::write(plans.join("broken.md"), UNPARSEABLE).unwrap();
+}
+
+/// Writes phase 2 of `my-roadmap` (`phase-2-broken`) and a plan, neither of
+/// which parses, beside the documents the tests read.
+fn break_a_sibling_phase_and_a_plan(plan: &TempDir) {
+    fs::write(
+        plan.path()
+            .join("projects/demo/roadmaps/my-roadmap/phase-2-broken.md"),
+        UNPARSEABLE,
+    )
+    .unwrap();
+    break_a_plan(plan);
+}
+
+/// `rdm` rooted at `plan`, run in `cwd`.
+fn rdm_at(plan: &TempDir, cwd: &Path) -> Command {
+    let mut cmd = rdm();
+    cmd.arg("--root").arg(plan.path()).current_dir(cwd);
+    cmd
+}
+
+/// The full HEAD SHA of the checkout at `dir`.
+fn head_of(dir: &Path) -> String {
+    String::from_utf8(git(dir, &["rev-parse", "HEAD"]).stdout)
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+/// Commits a new `file` in the checkout at `dir`.
+fn commit_file(dir: &Path, file: &str) {
+    fs::write(dir.join(file), format!("{file}\n")).unwrap();
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-q", "-m", file]);
+}
+
+/// `rdm verify run --item <item>` rooted at `plan` in `cwd`, running `pwd`.
+fn verify_item(plan: &TempDir, cwd: &Path, item: &str) -> assert_cmd::assert::Assert {
+    rdm_at(plan, cwd)
+        .env("RDM_DISPATCH_VERIFY", "pwd")
+        .args(["verify", "run", "--item", item, "--project", "demo"])
+        .assert()
+}
+
+#[test]
+fn worktree_commands_read_only_the_item_beside_a_malformed_sibling_phase_and_plan() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    rdm_at(&plan, project.path())
+        .args([
+            "task",
+            "update",
+            "fix-bug",
+            "--status",
+            "done",
+            "--no-edit",
+            "--project",
+            "demo",
+        ])
+        .assert()
+        .success();
+    break_a_sibling_phase_and_a_plan(&plan);
+
+    for item in ["my-roadmap/phase-1-foo", "my-roadmap"] {
+        worktree_cmd(&plan, &project)
+            .args(["add", item, "--project", "demo"])
+            .assert()
+            .success();
+    }
+    let task = worktree_json(
+        &plan,
+        project.path(),
+        &["add", "task/fix-bug", "--project", "demo"],
+    );
+    let wt = PathBuf::from(task["path"].as_str().unwrap());
+    let current = worktree_json(&plan, &wt, &["current", "--project", "demo"]);
+    assert_eq!(current["status"], "done");
+
+    verify_item(&plan, project.path(), "task/fix-bug").success();
+    verify_item(&plan, project.path(), "phase/my-roadmap/phase-1-foo").success();
+
+    // The done task is pruned; the roadmap, one of whose phases does not
+    // parse, is not done, and neither is its phase 1.
+    worktree_cmd(&plan, &project)
+        .args(["prune", "--project", "demo"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("task/fix-bug"));
+    worktree_cmd(&plan, &project)
+        .arg("list")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("task/fix-bug").not())
+        .stdout(predicate::str::contains("my-roadmap/phase-1-foo"));
+}
+
+#[test]
+fn a_malformed_plan_does_not_break_a_phase_addressed_by_number() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    break_a_plan(&plan);
+
+    let added = worktree_json(
+        &plan,
+        project.path(),
+        &["add", "my-roadmap/1", "--project", "demo"],
+    );
+    assert_eq!(added["stem"], "phase-1-foo");
+    worktree_cmd(&plan, &project)
+        .args(["add", "my-roadmap", "--project", "demo"])
+        .assert()
+        .success();
+    verify_item(&plan, project.path(), "my-roadmap/1").success();
+}
+
+#[test]
+fn review_source_keeps_the_items_started_head_beside_a_malformed_sibling_phase_and_plan() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    let added = worktree_json(
+        &plan,
+        project.path(),
+        &["add", "my-roadmap", "--project", "demo"],
+    );
+    let wt = PathBuf::from(added["path"].as_str().unwrap());
+    commit_file(&wt, "earlier.rs");
+    let started = head_of(&wt);
+    rdm_at(&plan, project.path())
+        .args([
+            "phase",
+            "update",
+            "1",
+            "--roadmap",
+            "my-roadmap",
+            "--status",
+            "in-progress",
+            "--start-commit",
+            &started,
+            "--no-edit",
+            "--project",
+            "demo",
+        ])
+        .assert()
+        .success();
+    commit_file(&wt, "parser.rs");
+    break_a_sibling_phase_and_a_plan(&plan);
+
+    let out = rdm_at(&plan, project.path())
+        .args([
+            "review",
+            "source",
+            "--on",
+            "phase/my-roadmap/phase-1-foo",
+            "--project",
+            "demo",
+        ])
+        .assert()
+        .success();
+    let source: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(source["base"], started.as_str(), "{source}");
+    assert!(source.get("baseNote").is_none(), "{source}");
+    assert_eq!(source["changedFiles"], serde_json::json!(["parser.rs"]));
+}
+
+#[test]
+fn an_item_that_does_not_parse_reports_its_own_error_not_not_found() {
+    let plan = init_plan_repo();
+    let project = init_project_repo();
+    break_a_sibling_phase_and_a_plan(&plan);
+    fs::write(
+        plan.path().join("projects/demo/tasks/broken-task.md"),
+        UNPARSEABLE,
+    )
+    .unwrap();
+
+    for (item, file) in [
+        ("my-roadmap/phase-2-broken", "phase-2-broken.md"),
+        // A number is resolved against every phase of its roadmap, one of
+        // which does not parse.
+        ("my-roadmap/1", "phase-2-broken.md"),
+        ("task/broken-task", "broken-task.md"),
+    ] {
+        worktree_cmd(&plan, &project)
+            .args(["add", item, "--project", "demo"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(file))
+            .stderr(predicate::str::contains("not found").not())
+            .stderr(predicate::str::contains("unknown item").not());
+        verify_item(&plan, project.path(), item)
+            .code(3)
+            .stderr(predicate::str::contains(file))
+            .stderr(predicate::str::contains("not found").not());
+    }
+}

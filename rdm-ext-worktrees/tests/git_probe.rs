@@ -92,6 +92,7 @@ fn prune_resolves_roadmap_and_task_arms() {
         ],
         tasks: vec![task("done-task", "done"), task("open-task", "open")],
         empty_roadmaps: Vec::new(),
+        unreadable: Vec::new(),
     });
     let mut store = MemoryStore::new();
     let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));

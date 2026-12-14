@@ -93,9 +93,10 @@ pub enum ItemStateJson {
 }
 
 impl ItemStateJson {
-    /// The state of `target` in what its show operation (`phase.show`,
-    /// `task.show` or `roadmap.show`) returned; `None` for a plan or change
-    /// target, or an answer without the fields.
+    /// The state of `target` in what its item operation returned (a
+    /// phase's or task's `status`, as `phase.get`/`task.get` or the show
+    /// operations carry it; a roadmap's counts, as `roadmap.show` does);
+    /// `None` for a plan or change target, or an answer without the fields.
     #[must_use]
     pub fn from_show(target: &ReviewTarget, shown: &Value) -> Option<ItemStateJson> {
         match target {

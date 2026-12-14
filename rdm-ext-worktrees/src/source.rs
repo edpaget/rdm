@@ -207,7 +207,8 @@ pub fn bind_source<'a>(
 /// `rdm_core::error::Error::InvalidReviewTargetRef` for an `on` that does
 /// not parse; the phase lookup's own error when a numbered phase does not
 /// resolve; [`Error::Refused`] ("review source requires an item") for a
-/// target that is not an item.
+/// target that is not an item; [`Error::Lookup`] when the item cannot be
+/// read for its `started_head` (see [`PlanItems::started_head`]).
 pub fn resolve_target<C: Calls>(
     items: &mut PlanItems<C>,
     project: &str,
@@ -230,7 +231,7 @@ pub fn resolve_target<C: Calls>(
             return Err(Error::Refused("review source requires an item".to_string()));
         }
     };
-    let started_head = items.started_head(project, &item);
+    let started_head = items.started_head(project, &item)?;
     Ok((item, started_head))
 }
 

@@ -5,16 +5,50 @@
 //! `<roadmap>/<phase>`, `task/<slug>`); every rule about which plan items
 //! exist and which are done is [`PlanItems`]'. These functions compose the
 //! two for the `rdm worktree` and `rdm verify run` commands. Their errors
-//! are `rdm-git`'s [`WorktreeError`], whose messages the commands print.
+//! are `rdm-git`'s [`WorktreeError`], whose messages the commands print,
+//! and — for those that resolve an item — [`ResolveError`], which adds an
+//! item operation's own failure.
 
+use std::fmt;
 use std::path::Path;
 
 use rdm_git::worktree::{
     self, CurrentWorktree, ItemRef, PruneOptions, PruneResult, RemoveOptions, Removed, Result,
     WorktreeError, WorktreeInfo,
 };
+use rdm_host::ExtensionError;
 
-use crate::items::{Calls, PlanItems, from_core, to_core};
+use crate::items::{Calls, PlanItems, WorktreeItemError, from_core, to_core};
+
+/// Why [`resolve_item`] (and so [`add`]) failed.
+#[derive(Debug)]
+pub enum ResolveError {
+    /// `rdm-git`'s error: the reference does not parse, the item does not
+    /// exist (as [`WorktreeError::NotFound`], naming the listing command),
+    /// or the worktree could not be added.
+    Worktree(WorktreeError),
+    /// The item could not be read for a reason other than its absence —
+    /// its document does not parse, or no extension offers the item
+    /// operation: that operation's error, whose message this one prints.
+    Lookup(ExtensionError),
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ResolveError::Worktree(err) => fmt::Display::fmt(err, f),
+            ResolveError::Lookup(err) => f.write_str(&err.message),
+        }
+    }
+}
+
+impl std::error::Error for ResolveError {}
+
+impl From<WorktreeError> for ResolveError {
+    fn from(err: WorktreeError) -> Self {
+        ResolveError::Worktree(err)
+    }
+}
 
 /// Canonicalizes an item reference against the plan items, validating that
 /// it exists before any git mutation. A numeric phase identifier is resolved
@@ -22,19 +56,24 @@ use crate::items::{Calls, PlanItems, from_core, to_core};
 ///
 /// # Errors
 ///
-/// [`WorktreeError::NotFound`] if `raw` is not a valid item reference, if
-/// the roadmap/phase number cannot be resolved, or if the referenced
-/// roadmap, phase or task does not exist in `project`.
+/// [`ResolveError::Worktree`] with [`WorktreeError::NotFound`] if `raw` is
+/// not a valid item reference, if the roadmap/phase number cannot be
+/// resolved, or if the referenced roadmap, phase or task does not exist in
+/// `project`; [`ResolveError::Lookup`] if the item cannot be read for any
+/// other reason.
 pub fn resolve_item<C: Calls>(
     items: &mut PlanItems<C>,
     project: &str,
     raw: &str,
-) -> Result<ItemRef> {
+) -> std::result::Result<ItemRef, ResolveError> {
     let item = ItemRef::parse(raw)?;
     let resolved = items
         .resolve(project, to_core(&item))
-        .map_err(|e| WorktreeError::NotFound(e.to_string()))?;
-    from_core(resolved)
+        .map_err(|e| match e {
+            WorktreeItemError::Lookup(err) => ResolveError::Lookup(err),
+            refusal => ResolveError::Worktree(WorktreeError::NotFound(refusal.to_string())),
+        })?;
+    Ok(from_core(resolved)?)
 }
 
 /// Best-effort canonicalization of a `remove` target.
@@ -105,7 +144,7 @@ pub fn add<C: Calls>(
     plan_root: &Path,
     raw_item: &str,
     base: Option<&str>,
-) -> Result<WorktreeInfo> {
+) -> std::result::Result<WorktreeInfo, ResolveError> {
     let item = resolve_item(items, project, raw_item)?;
     let repo = worktree::discover_distinct_project_repo(cwd, plan_root)?;
     // Default the base to the invoking checkout's current branch rather than
@@ -135,7 +174,12 @@ pub fn add<C: Calls>(
                 .unwrap_or(false)
             }),
     };
-    worktree::add(&repo, &item, &item.branch_name(), resolved_base.as_deref())
+    Ok(worktree::add(
+        &repo,
+        &item,
+        &item.branch_name(),
+        resolved_base.as_deref(),
+    )?)
 }
 
 /// `rdm worktree list`: the rdm worktrees of the project repo `cwd` is in.

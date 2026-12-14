@@ -173,8 +173,11 @@ fn op_list_includes_builtin_operations() {
         ("doc.tags", "kernel", false),
         ("task.list", "tasks", false),
         ("task.show", "tasks", false),
+        ("task.get", "tasks", false),
         ("task.history", "tasks", false),
         ("task.create", "tasks", true),
+        ("roadmap.get", "roadmaps", false),
+        ("phase.get", "roadmaps", false),
     ] {
         assert!(
             ops.contains(&(name.to_string(), extension.to_string(), mutates)),

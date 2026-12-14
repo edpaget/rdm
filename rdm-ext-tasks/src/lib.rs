@@ -8,6 +8,11 @@
 //! write goes through the host, and returns the same `rdm_core::json`
 //! value the matching `rdm task … --format json` command prints.
 //!
+//! `task.get` has no command: it reads one task and nothing else (no
+//! implementing plans), for an extension that needs only the task itself —
+//! so a document elsewhere in the project that does not parse cannot fail
+//! the read.
+//!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other
 //! extension crate. The `rdm` binary compiles it in behind its default
@@ -177,6 +182,23 @@ fn operations() -> Vec<OperationSpec> {
             renders: Vec::new(),
         },
         OperationSpec {
+            name: "task.get".to_string(),
+            summary: "Read one task alone, without the plans implementing it".to_string(),
+            input: json!({
+                "type": "object",
+                "required": ["project", "slug"],
+                "additionalProperties": false,
+                "properties": {
+                    "project": project(),
+                    "slug": { "type": "string", "minLength": 1 }
+                }
+            }),
+            output: task_schema(),
+            mutates: false,
+            hints: hints(true, false),
+            renders: Vec::new(),
+        },
+        OperationSpec {
             name: "task.history".to_string(),
             summary: "List every committed revision of a task, oldest first".to_string(),
             input: json!({
@@ -314,7 +336,7 @@ struct ShowInput {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HistoryInput {
+struct TaskInput {
     project: String,
     slug: String,
 }
@@ -573,8 +595,14 @@ impl Extension for TasksExtension {
                     ),
                 )
             }
+            "task.get" => {
+                let TaskInput { project, slug } = KIT.input(raw)?;
+                let doc =
+                    rdm_core::io::load_task(&store, &project, &slug).map_err(|e| KIT.core(e))?;
+                KIT.output(json::task_to_json(&slug, &doc, None))
+            }
             "task.history" => {
-                let HistoryInput { project, slug } = KIT.input(raw)?;
+                let TaskInput { project, slug } = KIT.input(raw)?;
                 let doc = ItemRef::Task { slug: slug.clone() }.doc_ref();
                 let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
                     store.host_ref().kinds(),

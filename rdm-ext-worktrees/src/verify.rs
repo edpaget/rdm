@@ -168,17 +168,21 @@ pub fn looks_like_malformed_roadmap_or_phase_ref(raw: &str) -> bool {
 /// a roadmap named `roadmap` exists: an ordinary `roadmap/<slug>` reference
 /// to a *different* roadmap must keep resolving as that roadmap even in a
 /// project that also happens to have one literally named `roadmap` — only an
-/// `identifier` that is actually a phase of it flips the reading.
+/// `identifier` that is actually a phase of it flips the reading. A lookup
+/// that fails leaves the ordinary reading, whose own resolution then
+/// reports any failure.
 fn roadmap_named_roadmap_has_phase<C: Calls>(
     items: &mut PlanItems<C>,
     project: &str,
     identifier: &str,
 ) -> bool {
     const LITERAL_ROADMAP_SLUG: &str = "roadmap";
-    items.roadmap_exists(project, LITERAL_ROADMAP_SLUG)
-        && items
-            .phase_stem(project, LITERAL_ROADMAP_SLUG, identifier)
-            .is_ok()
+    matches!(
+        items.roadmap_exists(project, LITERAL_ROADMAP_SLUG),
+        Ok(true)
+    ) && items
+        .phase_stem(project, LITERAL_ROADMAP_SLUG, identifier)
+        .is_ok()
 }
 
 /// Rewrites `raw` from the kind-prefixed reference grammar
@@ -331,7 +335,7 @@ pub fn item_worktree<C: Calls>(
             let prefix_names_existing_roadmap = raw
                 .split_once('/')
                 .map(|(prefix, _)| prefix)
-                .is_some_and(|prefix| items.roadmap_exists(project, prefix));
+                .is_some_and(|prefix| matches!(items.roadmap_exists(project, prefix), Ok(true)));
             return Err(
                 if looks_like_malformed_roadmap_or_phase_ref(raw) && !prefix_names_existing_roadmap
                 {
@@ -418,8 +422,8 @@ mod tests {
     use rdm_host::ExtensionError;
     use serde_json::{Value, json};
 
-    /// Plan items answered from a fixed table, as the host's `roadmap.show`
-    /// and `phase.show` would: each `(roadmap, number, stem)` is a phase,
+    /// Plan items answered from a fixed table, as the host's `roadmap.get`
+    /// and `phase.get` would: each `(roadmap, number, stem)` is a phase,
     /// and every roadmap named is one that exists.
     struct Fake(Vec<(&'static str, u32, &'static str)>);
 
@@ -433,13 +437,13 @@ mod tests {
                 )
             };
             match op {
-                "roadmap.show" => self
+                "roadmap.get" => self
                     .0
                     .iter()
                     .any(|(r, _, _)| input["slug"] == *r)
                     .then(|| json!({}))
                     .ok_or_else(missing),
-                "phase.show" => self
+                "phase.get" => self
                     .0
                     .iter()
                     .find(|(r, n, stem)| {
