@@ -10,7 +10,9 @@ use rdm_core::ops::{BodyUpdate, TagsUpdate};
 use rdm_core::store::Store;
 
 use crate::content_type::ResponseFormat;
-use crate::error::{error_response, json_rejection_response, validation_error};
+use crate::error::{
+    error_response, extension_error_response, json_rejection_response, validation_error,
+};
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
 use crate::templates::{PhaseDetailPage, phase_status_class, phase_status_options};
@@ -410,12 +412,27 @@ pub async fn update_phase(
     let gate = if crate::state::reviewed_gate_enabled(&state.plan_root, &project)
         .map_err(|e| error_response(e, format))?
     {
-        rdm_core::ops::ReviewedGate::enforcing(None)
+        rdm_ext_gates::ReviewedGate::enforcing(None)
     } else {
-        rdm_core::ops::ReviewedGate::disabled()
+        rdm_ext_gates::ReviewedGate::disabled()
     };
+    let item = ItemRef::Phase {
+        roadmap: roadmap.clone(),
+        stem: stem.clone(),
+    };
+    let gate_override = rdm_ext_gates::decide(
+        &store,
+        &project,
+        &item,
+        status == Some(PhaseStatus::Reviewed),
+        &gate,
+    )
+    .map_err(|e| match e {
+        rdm_ext_gates::Error::Core(e) => error_response(e, format),
+        e => extension_error_response(e.into_extension_error(), format),
+    })?;
     let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::phase::update_phase_gated(
+        rdm_core::ops::phase::update_phase_with_gate_override(
             s,
             &project,
             &roadmap,
@@ -428,7 +445,7 @@ pub async fn update_phase(
             None,
             None,
             rdm_core::ops::TitleUpdate::Keep,
-            &gate,
+            gate_override,
         )
     })
     .map_err(|e| error_response(e, format))?;

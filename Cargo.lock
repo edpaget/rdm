@@ -2219,6 +2219,7 @@ dependencies = [
  "rdm-core",
  "rdm-devtools",
  "rdm-ext-agent-config",
+ "rdm-ext-gates",
  "rdm-ext-links",
  "rdm-ext-models",
  "rdm-ext-plans",
@@ -2296,6 +2297,18 @@ dependencies = [
  "sha2",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "rdm-ext-gates"
+version = "0.25.0"
+dependencies = [
+ "chrono",
+ "rdm-core",
+ "rdm-extkit",
+ "rdm-host",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2466,8 +2479,10 @@ dependencies = [
  "percent-encoding",
  "pulldown-cmark",
  "rdm-core",
+ "rdm-ext-gates",
  "rdm-ext-search",
  "rdm-git",
+ "rdm-host",
  "rdm-store-fs",
  "rdm-store-git",
  "reqwest",

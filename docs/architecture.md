@@ -40,7 +40,7 @@ New interfaces — whether an editor integration or a WASM module — import and
 
 **In the kernel:** the generic document (`doc::Doc`) and the frontmatter reader and writer (`frontmatter`); the kind registry (`kind`), which says where each kind of document lives, how it is identified, its aliases, reference fields and parts; the `rdm:` link grammar over a registry (`link::parse_in`, `extract_links_in`); the edge table (`edge`); tags over documents of any kind (`tags`); the read-only source-repository port (`SourceRepo`), its history extension (`ChangeSource`), its linked-worktree extension (`WorktreeRepo`, `LinkedWorktree`) and its in-memory double (`source`); the `Store`/`VersionedStore` traits, `MemoryStore` and the staging overlay (`store`); the session identity and changeset journal (`session`); and the advisory lock (`lock`).
 
-**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree and review-source policy (`rdm_core::worktree`, including `RepoWorktreeProbe` over the `WorktreeRepo` port), gates, display and config all stay in `rdm-core`; agent-config has moved out, to the `rdm-ext-agent-config` crate, search and the backlog report to `rdm-ext-search`, and model policy, with the `[models]` config table it reads, to `rdm-ext-models` (core keeps that table only as an opaque value, so rewriting a config file keeps it).
+**Not in the kernel:** every kind rdm ships and every rule about it. Roadmaps, phases, tasks, plans, reviews and runs, their typed models and statuses, the static registration of those kinds (`rdm_core::builtin_kinds`), links over the builtin registry (`rdm_core::link::parse`), change reviews and their in-memory `ChangeSource` double `MemoryChangeSource`, the worktree and review-source policy (`rdm_core::worktree`, including `RepoWorktreeProbe` over the `WorktreeRepo` port, and the `WorktreeObservation` a probe's answer is kept as), display and config all stay in `rdm-core`, as does resolving whether the `reviewed` gate is enabled; agent-config has moved out, to the `rdm-ext-agent-config` crate, search and the backlog report to `rdm-ext-search`, model policy, with the `[models]` config table it reads, to `rdm-ext-models` (core keeps that table only as an opaque value, so rewriting a config file keeps it), and the `reviewed` transition gate to `rdm-ext-gates`.
 
 ```
 rdm-kernel            (no rdm dependency)
@@ -53,7 +53,7 @@ rdm-git           -> rdm-kernel
 rdm-store-git     -> rdm-kernel, rdm-git, rdm-store-fs
 rdm-transcript    (no rdm dependency)
 rdm-cli           -> rdm-core, rdm-host, each rdm-ext-* (feature `ext-*`) and the backends
-rdm-server        -> rdm-core, rdm-ext-search and the backends
+rdm-server        -> rdm-core, rdm-host, rdm-ext-search, rdm-ext-gates and the backends
 rdm-devtools      -> rdm-core, rdm-ext-runs, rdm-ext-models, rdm-transcript and the backends
 ```
 

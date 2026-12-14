@@ -388,7 +388,21 @@ pub fn run(
             } else {
                 None
             };
-            let gate = rdm_core::ops::ReviewedGate::for_update(
+            let title_update = TitleUpdate::from_args(title);
+            let difficulty_update = DifficultyUpdate::from_args(difficulty, clear_difficulty)?;
+            let model_update = ModelTierUpdate::from_args(model, clear_model)?;
+            let reason_update = ReasonUpdate::from_args(reason, clear_reason)?;
+            let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
+            // The gate decides before the single write, so a refusal leaves
+            // the file untouched and reads as the write's own failure.
+            let gate_override = commands::reviewed_gate_update(
+                store,
+                &project,
+                &rdm_core::item_ref::ItemRef::Phase {
+                    roadmap: roadmap.clone(),
+                    stem: stem.clone(),
+                },
+                status == Some(rdm_core::model::PhaseStatus::Reviewed),
                 gate_enabled,
                 prepared
                     .gate_probe
@@ -396,14 +410,10 @@ pub fn run(
                     .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
-            );
-            let title_update = TitleUpdate::from_args(title);
-            let difficulty_update = DifficultyUpdate::from_args(difficulty, clear_difficulty)?;
-            let model_update = ModelTierUpdate::from_args(model, clear_model)?;
-            let reason_update = ReasonUpdate::from_args(reason, clear_reason)?;
-            let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
+            )
+            .context("failed to update phase")?;
             let doc = commit_mutation(store, "failed to update phase", |s| {
-                let mut doc = rdm_core::ops::phase::update_phase_with_estimate_gated(
+                let mut doc = rdm_core::ops::phase::update_phase_with_estimate_and_gate_override(
                     s,
                     &project,
                     &roadmap,
@@ -418,7 +428,7 @@ pub fn run(
                     difficulty_update,
                     model_update,
                     title_update,
-                    &gate,
+                    gate_override,
                 )?;
                 if has_reason {
                     doc = rdm_core::ops::phase::set_phase_blocked_reason(

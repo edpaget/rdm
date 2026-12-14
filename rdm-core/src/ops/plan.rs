@@ -486,7 +486,7 @@ pub fn change_reviews_for_plan(
 /// someone decides it should count, rather than silently counting.
 ///
 /// This is the record precondition (b) of the `reviewed` transition gate —
-/// see [`crate::ops::gate::check_reviewed_gate`] — and its only caller. A
+/// see `rdm_ext_gates::check_reviewed_gate` — and its only caller. A
 /// *plan's* own status is derived independently, at submit time, from the
 /// verdict of the review targeting it ([`set_plan_status`]), so tightening
 /// this filter does not move any plan status.

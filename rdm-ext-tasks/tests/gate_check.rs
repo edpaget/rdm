@@ -1,0 +1,204 @@
+//! `task.update` reaches the `reviewed` gate through the host's
+//! `gate.check` operation, never through gate code linked into this crate:
+//! with a stand-in offering `gate.check`, the update hands it the item and
+//! stamps its decision; a refusal stages nothing; and with nothing offering
+//! `gate.check`, an enabled gate fails closed while a disabled one writes.
+
+use std::sync::{Arc, Mutex};
+
+use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+use rdm_ext_tasks::TasksExtension;
+use rdm_extkit::Kit;
+use rdm_extkit::schema::{object, object_with, string};
+use rdm_host::{
+    CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
+    OperationSpec, Ports,
+};
+use serde_json::{Value, json};
+
+const PROJECT: &str = "demo";
+const TASK: &str = "solo";
+
+const STUB: Kit = Kit::new("gate-stub");
+
+/// What the stand-in answers.
+enum Answer {
+    /// An override by `alice` for `hotfix`.
+    Overridden,
+    /// A refusal of class `refused`.
+    Refuse,
+}
+
+/// A stand-in for the gates extension: it offers `gate.check` alone,
+/// records each input it is called with, and answers as told.
+struct GateStub {
+    calls: Arc<Mutex<Vec<Value>>>,
+    answer: Answer,
+}
+
+impl Extension for GateStub {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        STUB.manifest(
+            "0.1.0",
+            vec![OperationSpec {
+                name: "gate.check".to_string(),
+                summary: "Evaluate the reviewed gate".to_string(),
+                input: object(
+                    &["project", "item"],
+                    json!({ "project": string(), "item": { "type": "object" }, "observed": { "type": "object" } }),
+                ),
+                output: object_with(&["decision"]),
+                mutates: false,
+                hints: rdm_extkit::hints(&[], None),
+                renders: Vec::new(),
+            }],
+        )
+    }
+
+    fn call(
+        &mut self,
+        _op: &str,
+        raw: Value,
+        _host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        self.calls.lock().unwrap().push(raw);
+        match self.answer {
+            Answer::Overridden => Ok(json!({
+                "decision": "overridden",
+                "override": { "reason": "hotfix", "actor": "alice", "at": "2026-09-13" }
+            })),
+            Answer::Refuse => Err(ExtensionError::new(
+                "gates.gate-no-approved-plan",
+                "refusing to mark task/solo reviewed",
+                ErrorClass::Refused,
+            )),
+        }
+    }
+}
+
+/// A host over `TasksExtension`, plus `stub` when given.
+fn host(stub: Option<GateStub>) -> ExtensionHost<'static> {
+    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(TasksExtension::new()));
+    if let Some(stub) = stub {
+        builder = builder.extension(Box::new(stub));
+    }
+    let host = builder.build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host
+}
+
+/// A project with one open task, committed; with the `reviewed` gate
+/// enabled when `gated`.
+fn seed(gated: bool) -> MemoryStore {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    rdm_core::ops::task::create_task(
+        &mut store,
+        rdm_core::ops::CreateTask {
+            project: PROJECT,
+            slug: TASK,
+            title: "Solo",
+            priority: rdm_core::model::Priority::Medium,
+            tags: None,
+            body: None,
+        },
+    )
+    .unwrap();
+    if gated {
+        store
+            .write(
+                &rdm_core::paths::config_path(),
+                "[gates]\nreviewed = true\n".to_string(),
+            )
+            .unwrap();
+    }
+    store.commit().unwrap();
+    store
+}
+
+fn task_path() -> RelPath {
+    rdm_core::paths::task_path(PROJECT, TASK)
+}
+
+/// Sets the task `reviewed` through `task.update`.
+fn update(host: &mut ExtensionHost<'_>, store: &mut MemoryStore) -> Result<Value, rdm_host::Error> {
+    let context = CallContext::new(Some("alice".to_string()));
+    host.call(
+        Ports::new(store, &context),
+        "task.update",
+        json!({ "project": PROJECT, "slug": TASK, "status": "reviewed" }),
+    )
+    .map(|outcome| outcome.output)
+}
+
+/// Asserts the task file is as committed and nothing is staged.
+fn assert_untouched(store: &mut MemoryStore) {
+    let before = store.read(&task_path()).unwrap();
+    let head = store.head_sha().unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.head_sha().unwrap(), head, "something was staged");
+    assert_eq!(store.read(&task_path()).unwrap(), before);
+    assert!(!before.contains("status: reviewed"), "{before}");
+}
+
+#[test]
+fn the_update_hands_the_gate_its_item_and_records_its_override() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut host = host(Some(GateStub {
+        calls: Arc::clone(&calls),
+        answer: Answer::Overridden,
+    }));
+    let mut store = seed(true);
+    let output = update(&mut host, &mut store).unwrap();
+    assert_eq!(output["task"]["status"], "reviewed", "{output}");
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0]["project"], PROJECT);
+    assert_eq!(calls[0]["item"], json!({ "kind": "task", "slug": TASK }));
+    let text = store.read(&task_path()).unwrap();
+    assert!(text.contains("status: reviewed"), "{text}");
+    assert!(
+        text.contains("gate_override:\n  reason: hotfix\n  actor: alice\n  at: 2026-09-13"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_gate_refusal_stages_nothing() {
+    let mut host = host(Some(GateStub {
+        calls: Arc::new(Mutex::new(Vec::new())),
+        answer: Answer::Refuse,
+    }));
+    let mut store = seed(true);
+    let err = ExtensionError::from(update(&mut host, &mut store).unwrap_err());
+    assert_eq!(
+        err.code, "gates.gate-no-approved-plan",
+        "passed on unchanged"
+    );
+    assert_eq!(err.class, ErrorClass::Refused);
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn an_enabled_gate_without_the_gates_extension_refuses() {
+    let mut host = host(None);
+    let mut store = seed(true);
+    let err = ExtensionError::from(update(&mut host, &mut store).unwrap_err());
+    assert_eq!(err.class, ErrorClass::Refused, "{err:?}");
+    assert!(
+        err.message.contains("no `gates` extension is registered"),
+        "{err:?}"
+    );
+    assert_untouched(&mut store);
+}
+
+#[test]
+fn a_disabled_gate_without_the_gates_extension_writes_reviewed() {
+    let mut host = host(None);
+    let mut store = seed(false);
+    update(&mut host, &mut store).unwrap();
+    let text = store.read(&task_path()).unwrap();
+    assert!(text.contains("status: reviewed"), "{text}");
+    assert!(!text.contains("gate_override"), "{text}");
+}

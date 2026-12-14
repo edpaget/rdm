@@ -4,9 +4,6 @@
 //! All functions take `&impl Store` or `&mut impl Store` and are
 //! usable with any [`Store`](crate::store::Store) implementation.
 
-/// The write-time `reviewed` transition gate: approved plan, approving change
-/// review, clean worktree.
-pub mod gate;
 /// Revision history of a phase or task: every committed revision, parsed.
 pub mod history;
 /// Shared timestamp-id generation and collision probing for id-keyed kinds
@@ -49,7 +46,6 @@ pub mod task;
 /// `ReasonUpdate`).
 pub mod update;
 
-pub use gate::{GateDecision, GateOverrideRequest, ReviewedGate, check_reviewed_gate};
 pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
 pub use phase::CreatePhase;
 pub use plan::CreatePlan;

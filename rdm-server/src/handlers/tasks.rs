@@ -11,7 +11,8 @@ use rdm_core::ops::{BodyUpdate, TagsUpdate};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
-    error_response, json_rejection_response, problem_detail_into_response, validation_error,
+    error_response, extension_error_response, json_rejection_response,
+    problem_detail_into_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -436,12 +437,26 @@ pub async fn update_task(
     let gate = if crate::state::reviewed_gate_enabled(&state.plan_root, &project)
         .map_err(|e| error_response(e, format))?
     {
-        rdm_core::ops::ReviewedGate::enforcing(None)
+        rdm_ext_gates::ReviewedGate::enforcing(None)
     } else {
-        rdm_core::ops::ReviewedGate::disabled()
+        rdm_ext_gates::ReviewedGate::disabled()
     };
+    let item = rdm_core::item_ref::ItemRef::Task {
+        slug: task_slug.clone(),
+    };
+    let gate_override = rdm_ext_gates::decide(
+        &store,
+        &project,
+        &item,
+        status == Some(TaskStatus::Reviewed),
+        &gate,
+    )
+    .map_err(|e| match e {
+        rdm_ext_gates::Error::Core(e) => error_response(e, format),
+        e => extension_error_response(e.into_extension_error(), format),
+    })?;
     let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::task::update_task_gated(
+        rdm_core::ops::task::update_task_with_gate_override(
             s,
             &project,
             &task_slug,
@@ -454,7 +469,7 @@ pub async fn update_task(
             None,
             None,
             rdm_core::ops::TitleUpdate::Keep,
-            &gate,
+            gate_override,
         )
     })
     .map_err(|e| error_response(e, format))?;

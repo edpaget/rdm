@@ -867,7 +867,7 @@ checkout to read, asking the cwd which worktree it is, and formatting output.
 | target pinning (`resolve_change_target`) and anchor derivation (`derive_change_anchor`) | `rdm-core/src/change.rs` |
 | a follow-up's target and its ancestry rule (`resolve_follow_up_target`) | `rdm-core/src/change.rs` |
 | a follow-up's stamped base and inherited plan (`create_review`, `followed_review_head`) | `rdm-core/src/ops/reviews.rs` |
-| the follow-up chain the `reviewed` gate walks | `rdm-core/src/ops/gate.rs` |
+| the follow-up chain the `reviewed` gate walks | `rdm-ext-gates/src/gate.rs` |
 | the default branch the merge base is taken against (`source_default_branch`) | `rdm-core/src/ops/reviews.rs` |
 | `--implements` parsing and single-approved-plan inference | `rdm-core/src/ops/plan.rs` |
 | the git implementation | `rdm-git/src/source.rs` |

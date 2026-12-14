@@ -10,8 +10,9 @@
 //! clash of names.
 //!
 //! A plan repo may require extensions (`[extensions.required]` in its
-//! `rdm.toml`); [`ensure_requirements`] refuses every command on it but
-//! `rdm ext` while one is unmet.
+//! `rdm.toml`, plus `gates` whenever it enables `gates.reviewed`);
+//! [`ensure_requirements`] refuses every command on it but `rdm ext` while
+//! one is unmet.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -27,8 +28,8 @@ use rdm_host::{
 /// `reviews` under `ext-reviews`, `roadmaps` under `ext-roadmaps`, `links`
 /// under `ext-links`, `runs` under `ext-runs`, `plans` under `ext-plans`,
 /// `search` under `ext-search`, `tasks` under the `ext-tasks` feature,
-/// `projects` under `ext-projects`, `models` under `ext-models` and
-/// `agent-config` under `ext-agent-config`.
+/// `projects` under `ext-projects`, `models` under `ext-models`,
+/// `agent-config` under `ext-agent-config` and `gates` under `ext-gates`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
     #[cfg(feature = "ext-tasks")]
@@ -51,6 +52,8 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
     #[cfg(feature = "ext-agent-config")]
     let builder = builder.extension(Box::new(rdm_ext_agent_config::AgentConfigExtension::new()));
+    #[cfg(feature = "ext-gates")]
+    let builder = builder.extension(Box::new(rdm_ext_gates::GatesExtension::new()));
     builder
 }
 
@@ -111,6 +114,8 @@ pub(crate) fn builtin_names() -> BTreeSet<&'static str> {
     names.insert(rdm_ext_reviews::ReviewsExtension::NAME);
     #[cfg(feature = "ext-agent-config")]
     names.insert(rdm_ext_agent_config::AgentConfigExtension::NAME);
+    #[cfg(feature = "ext-gates")]
+    names.insert(rdm_ext_gates::GatesExtension::NAME);
     names
 }
 
@@ -224,7 +229,24 @@ pub(crate) fn ensure_requirements_in(
     global: &GlobalConfig,
     host: &ExtensionHost<'_>,
 ) -> anyhow::Result<()> {
-    let required = rdm_core::root::required_extensions(root)?;
+    ensure_requirements_in_with_env(root, global, host, |k| std::env::var(k).ok())
+}
+
+/// [`ensure_requirements_in`] with the environment injected: the
+/// requirements the repo implies (`gates` when `gates.reviewed` is enabled)
+/// are resolved under `env`, and an unmet one the repo does not declare
+/// says why it is required.
+///
+/// # Errors
+///
+/// As [`ensure_requirements`].
+pub(crate) fn ensure_requirements_in_with_env(
+    root: &Path,
+    global: &GlobalConfig,
+    host: &ExtensionHost<'_>,
+    env: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<()> {
+    let required = rdm_core::root::required_extensions_with_env(root, &env)?;
     if required.is_empty() {
         return Ok(());
     }
@@ -232,9 +254,13 @@ pub(crate) fn ensure_requirements_in(
     if unmet.is_empty() {
         return Ok(());
     }
+    let implied = rdm_core::root::implied_requirements(root, &env);
     let mut message = format!("{REFUSAL_HEADING}:");
     for unmet in &unmet {
         message.push_str(&format!("\n  {}", describe_unmet(unmet, global, host)));
+        if implied.contains_key(&unmet.name) {
+            message.push_str(IMPLIED_BY_GATE);
+        }
     }
     let hints: Vec<String> = unmet
         .iter()
@@ -256,6 +282,9 @@ pub(crate) fn ensure_requirements_in(
 /// How the refusal of a repo with unmet required extensions begins.
 const REFUSAL_HEADING: &str = "this plan repo requires extensions this machine does not provide";
 
+/// Why an unmet requirement the repo does not declare is required.
+const IMPLIED_BY_GATE: &str = " — required because `gates.reviewed` is enabled for this repo";
+
 /// The command that trusts an executable as `name`.
 fn trust_command(name: &str) -> String {
     format!("rdm ext trust {name} --path <executable>")
@@ -264,6 +293,73 @@ fn trust_command(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A temp plan root whose `rdm.toml` is `toml`.
+    fn root_with(toml: &str) -> tempfile::TempDir {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("rdm.toml"), toml).unwrap();
+        dir
+    }
+
+    /// The kernel alone: what a build without `ext-gates` registers under
+    /// the name `gates`.
+    fn kernel_only() -> ExtensionHost<'static> {
+        ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build()
+    }
+
+    #[test]
+    fn a_gates_enabled_repo_is_refused_without_the_gates_extension() {
+        let global = GlobalConfig::default();
+        for toml in [
+            "[gates]\nreviewed = true\n",
+            "[projects.x.gates]\nreviewed = true\n",
+        ] {
+            let root = root_with(toml);
+            let err =
+                ensure_requirements_in_with_env(root.path(), &global, &kernel_only(), |_| None)
+                    .expect_err("a gates-enabled repo needs the gates extension")
+                    .to_string();
+            assert!(err.starts_with(REFUSAL_HEADING), "{toml}: {err}");
+            assert!(
+                err.contains("gates *"),
+                "{toml}: names the requirement: {err}"
+            );
+            assert!(
+                err.contains("`gates.reviewed`"),
+                "{toml}: says why it is required: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repo_with_the_gate_off_requires_nothing() {
+        let global = GlobalConfig::default();
+        for toml in ["", "[gates]\nreviewed = false\n"] {
+            let root = root_with(toml);
+            ensure_requirements_in_with_env(root.path(), &global, &kernel_only(), |_| None)
+                .unwrap_or_else(|err| panic!("{toml:?}: {err}"));
+        }
+    }
+
+    #[test]
+    fn the_injected_env_reaches_the_requirement_check() {
+        let global = GlobalConfig::default();
+        let root = root_with("[gates]\nreviewed = false\n");
+        let on = |k: &str| (k == "RDM_REVIEWED_GATE").then(|| "true".to_string());
+        let err = ensure_requirements_in_with_env(root.path(), &global, &kernel_only(), on)
+            .expect_err("the env turns the gate on, so the extension is required")
+            .to_string();
+        assert!(err.contains("gates *"), "{err}");
+    }
+
+    #[cfg(feature = "ext-gates")]
+    #[test]
+    fn a_gates_enabled_repo_opens_with_the_builtin() {
+        let global = GlobalConfig::default();
+        let root = root_with("[gates]\nreviewed = true\n");
+        ensure_requirements_in_with_env(root.path(), &global, &host(&global), |_| None).unwrap();
+        assert!(builtin_names().contains("gates"));
+    }
 
     #[cfg(feature = "ext-agent-config")]
     #[test]

@@ -6,7 +6,6 @@ use crate::builtin_kinds::{ACTIVE, TASK, builtin};
 use crate::document::{DeclaredKeys, Document};
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus, TaskStatusFilter};
-use crate::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
 use crate::ops::update::{BodyUpdate, GateOverrideUpdate, ReasonUpdate, TagsUpdate, TitleUpdate};
 use crate::store::Store;
 
@@ -268,30 +267,19 @@ pub fn update_task(
     )
 }
 
-/// [`update_task`], refusing a transition to [`TaskStatus::Reviewed`] unless
-/// the `reviewed` gate's preconditions hold.
+/// [`update_task`], applying the `reviewed` gate's decision in the same
+/// write.
 ///
 /// The task-side sibling of
-/// [`update_phase_gated`](crate::ops::phase::update_phase_gated); see it for
-/// why the ungated primitive stays unchecked and why exactly one store write
-/// happens per call.
+/// [`update_phase_with_gate_override`](crate::ops::phase::update_phase_with_gate_override);
+/// see it for what `gate_override` is, why the ungated primitive stays
+/// unchecked and why exactly one store write happens per call.
 ///
 /// # Errors
 ///
-/// Everything [`update_task`] returns, plus — only when `status` is
-/// `Some(`[`TaskStatus::Reviewed`]`)` and the gate is **enforcing** —
-/// [`Error::GateNoApprovedPlan`], [`Error::GateNoApprovedChangeReview`],
-/// [`Error::GateStaleChangeReview`], [`Error::GateFollowUpChain`],
-/// [`Error::GateWorktreeDirty`], [`Error::GateWorktreeUnobservable`] and
-/// [`Error::GateOverrideEmptyReason`].
-///
-/// Independently of that, [`Error::GateOverrideGateDisabled`] is returned
-/// whenever an override is supplied while the gate is **not** enforcing —
-/// a bypass of a gate that is not running is refused, never honored as a
-/// silent no-op. See
-/// [`crate::ops::gate::check_reviewed_gate`].
+/// Everything [`update_task`] returns.
 #[allow(clippy::too_many_arguments)]
-pub fn update_task_gated(
+pub fn update_task_with_gate_override(
     store: &mut impl Store,
     project: &str,
     slug: &str,
@@ -304,9 +292,8 @@ pub fn update_task_gated(
     review_branch: Option<String>,
     started_head: Option<String>,
     title: TitleUpdate,
-    gate: &ReviewedGate<'_>,
+    gate_override: GateOverrideUpdate,
 ) -> Result<Document<Task>> {
-    let gate_override = resolve_task_gate(store, project, slug, status, gate)?;
     update_task_inner(
         store,
         project,
@@ -324,30 +311,8 @@ pub fn update_task_gated(
     )
 }
 
-/// Runs the `reviewed` gate for a task write and maps the decision onto the
-/// [`GateOverrideUpdate`] the single write will apply.
-fn resolve_task_gate(
-    store: &mut impl Store,
-    project: &str,
-    slug: &str,
-    status: Option<TaskStatus>,
-    gate: &ReviewedGate<'_>,
-) -> Result<GateOverrideUpdate> {
-    if status != Some(TaskStatus::Reviewed) {
-        return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
-    }
-    let item = crate::item_ref::ItemRef::Task {
-        slug: slug.to_string(),
-    };
-    Ok(match check_reviewed_gate(&*store, project, &item, gate)? {
-        GateDecision::Overridden(o) => GateOverrideUpdate::Set(o),
-        GateDecision::Satisfied { .. } => GateOverrideUpdate::Clear,
-        GateDecision::NotApplicable => GateOverrideUpdate::ClearOnLeavingReviewed,
-    })
-}
-
-/// The shared body of [`update_task`] and [`update_task_gated`]: exactly one
-/// load and one write.
+/// The shared body of [`update_task`] and [`update_task_with_gate_override`]:
+/// exactly one load and one write.
 #[allow(clippy::too_many_arguments)]
 fn update_task_inner(
     store: &mut impl Store,

@@ -264,7 +264,7 @@ outcome must never be read as "nothing changed".
   `d.verify` dep sets. Since `agent-orchestrated-dispatch` phase 7 the runner is prose, so the
   binding is not a JS dep to grep: the enforcement that matters is core precondition (c)
   (`precondition_c_refuses_a_dirty_worktree_and_names_the_paths` and
-  `an_unobservable_worktree_refuses_rather_than_reading_as_clean` in `rdm-core/tests/gate.rs`),
+  `an_unobservable_worktree_refuses_rather_than_reading_as_clean` in `rdm-ext-gates/tests/gate.rs`),
   which refuses the terminal write on a dirty or unobservable worktree whatever the runner
   did. *(Historical: `scripts/verify-workflow-dispatch.sh` § 3-clean asserted the retired
   engine bound the probe.)*

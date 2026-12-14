@@ -6,7 +6,6 @@ use crate::builtin_kinds::{ACTIVE, PHASE, builtin};
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::model::{Phase, PhaseStatus};
-use crate::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
 use crate::ops::update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, ReasonUpdate, TagsUpdate,
     TitleUpdate,
@@ -280,38 +279,29 @@ pub fn update_phase(
     )
 }
 
-/// [`update_phase`], refusing a transition to [`PhaseStatus::Reviewed`] unless
-/// the `reviewed` gate's preconditions hold.
+/// [`update_phase`], applying the `reviewed` gate's decision in the same
+/// write.
 ///
-/// This is the entry point every surface that can receive a *user-supplied*
-/// status uses. [`update_phase`] itself stays unchecked on purpose: the
-/// restamp path and core's own consolidate/merge writes all write statuses that can never be `reviewed`,
-/// and must never acquire a gate failure mode. Keeping that ungated set from
-/// silently growing is a convention held by code review, not an automated
-/// check.
+/// `gate_override` is what the gate decided for this write (the `gates`
+/// extension's `decide` gives it): stamp an operator's override, clear a
+/// stale one, or clear it only when the phase leaves `reviewed`. Every
+/// surface that can receive a *user-supplied* status decides the gate first
+/// and writes through this entry. [`update_phase`] itself stays unchecked on
+/// purpose: the restamp path and core's own consolidate/merge writes all
+/// write statuses that can never be `reviewed`, and must never acquire a gate
+/// failure mode. Keeping that ungated set from silently growing is a
+/// convention held by code review, not an automated check.
 ///
-/// The gate is evaluated **before** the single load+write, so a refusal leaves
-/// the phase file untouched. Exactly one store write happens per call, whether
-/// the gate fires or not — a second write would journal the path twice and
-/// trip the store's content-digest optimistic-concurrency precondition
-/// (`docs/lost-update-evaluation.md`).
+/// The gate is decided **before** this call, so a refusal leaves the phase
+/// file untouched. Exactly one store write happens per call — a second write
+/// would journal the path twice and trip the store's content-digest
+/// optimistic-concurrency precondition (`docs/lost-update-evaluation.md`).
 ///
 /// # Errors
 ///
-/// Everything [`update_phase`] returns, plus — only when `status` is
-/// `Some(`[`PhaseStatus::Reviewed`]`)` and the gate is **enforcing** —
-/// [`Error::GateNoApprovedPlan`], [`Error::GateNoApprovedChangeReview`],
-/// [`Error::GateStaleChangeReview`], [`Error::GateFollowUpChain`],
-/// [`Error::GateWorktreeDirty`], [`Error::GateWorktreeUnobservable`] and
-/// [`Error::GateOverrideEmptyReason`].
-///
-/// Independently of that, [`Error::GateOverrideGateDisabled`] is returned
-/// whenever an override is supplied while the gate is **not** enforcing —
-/// a bypass of a gate that is not running is refused, never honored as a
-/// silent no-op. See
-/// [`crate::ops::gate::check_reviewed_gate`].
+/// Everything [`update_phase`] returns.
 #[allow(clippy::too_many_arguments)]
-pub fn update_phase_gated(
+pub fn update_phase_with_gate_override(
     store: &mut impl Store,
     project: &str,
     roadmap: &str,
@@ -324,9 +314,8 @@ pub fn update_phase_gated(
     review_branch: Option<String>,
     started_head: Option<String>,
     title: TitleUpdate,
-    gate: &ReviewedGate<'_>,
+    gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    let gate_override = resolve_phase_gate(store, project, roadmap, phase_stem, status, gate)?;
     update_phase_inner(
         store,
         project,
@@ -344,8 +333,8 @@ pub fn update_phase_gated(
     )
 }
 
-/// The shared body of [`update_phase`] and [`update_phase_gated`]: exactly one
-/// load and one write.
+/// The shared body of [`update_phase`] and [`update_phase_with_gate_override`]:
+/// exactly one load and one write.
 #[allow(clippy::too_many_arguments)]
 fn update_phase_inner(
     store: &mut impl Store,
@@ -382,37 +371,6 @@ fn update_phase_inner(
     )?;
     crate::io::write_phase(store, project, roadmap, phase_stem, &doc)?;
     Ok(doc)
-}
-
-/// Runs the `reviewed` gate for a phase write and maps the decision onto the
-/// [`GateOverrideUpdate`] the single write will apply.
-///
-/// Reborrows the store immutably (`&*store`) so the gate's plan/review reads
-/// observe the same staged state the write will land into.
-fn resolve_phase_gate(
-    store: &mut impl Store,
-    project: &str,
-    roadmap: &str,
-    phase_stem: &str,
-    status: Option<PhaseStatus>,
-    gate: &ReviewedGate<'_>,
-) -> Result<GateOverrideUpdate> {
-    if status != Some(PhaseStatus::Reviewed) {
-        return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
-    }
-    let item = crate::item_ref::ItemRef::Phase {
-        roadmap: roadmap.to_string(),
-        stem: phase_stem.to_string(),
-    };
-    Ok(match check_reviewed_gate(&*store, project, &item, gate)? {
-        GateDecision::Overridden(o) => GateOverrideUpdate::Set(o),
-        // A satisfied gate drops any override the item was carrying: the write
-        // is authorized by real records now, so a stale bypass must stop
-        // claiming otherwise.
-        GateDecision::Satisfied { .. } => GateOverrideUpdate::Clear,
-        // Gate disabled — behave exactly like the ungated primitive.
-        GateDecision::NotApplicable => GateOverrideUpdate::ClearOnLeavingReviewed,
-    })
 }
 
 /// Applies a status/tags/body/commit/review update to an already-loaded phase
@@ -556,31 +514,21 @@ pub fn update_phase_with_estimate(
     )
 }
 
-/// [`update_phase_with_estimate`], refusing a transition to
-/// [`PhaseStatus::Reviewed`] unless the `reviewed` gate's preconditions hold.
+/// [`update_phase_with_estimate`], applying the `reviewed` gate's decision in
+/// the same write.
 ///
-/// This is the entry point the CLI's `phase update` uses. See
-/// [`update_phase_gated`] for why the ungated primitive stays unchecked, and
+/// This is the entry point the CLI's `phase update` and the `phase.update`
+/// operation use. See [`update_phase_with_gate_override`] for what
+/// `gate_override` is and why the ungated primitive stays unchecked, and
 /// note that [`update_phase_with_estimate`] does **not** delegate to
 /// [`update_phase`] — both call [`apply_phase_update`] independently — so each
-/// needs its own gated sibling.
+/// needs its own sibling.
 ///
 /// # Errors
 ///
-/// Everything [`update_phase_with_estimate`] returns, plus — only when `status` is
-/// `Some(`[`PhaseStatus::Reviewed`]`)` and the gate is **enforcing** —
-/// [`Error::GateNoApprovedPlan`], [`Error::GateNoApprovedChangeReview`],
-/// [`Error::GateStaleChangeReview`], [`Error::GateFollowUpChain`],
-/// [`Error::GateWorktreeDirty`], [`Error::GateWorktreeUnobservable`] and
-/// [`Error::GateOverrideEmptyReason`].
-///
-/// Independently of that, [`Error::GateOverrideGateDisabled`] is returned
-/// whenever an override is supplied while the gate is **not** enforcing —
-/// a bypass of a gate that is not running is refused, never honored as a
-/// silent no-op. See
-/// [`crate::ops::gate::check_reviewed_gate`].
+/// Everything [`update_phase_with_estimate`] returns.
 #[allow(clippy::too_many_arguments)]
-pub fn update_phase_with_estimate_gated(
+pub fn update_phase_with_estimate_and_gate_override(
     store: &mut impl Store,
     project: &str,
     roadmap: &str,
@@ -595,9 +543,8 @@ pub fn update_phase_with_estimate_gated(
     difficulty: DifficultyUpdate,
     model: ModelTierUpdate,
     title: TitleUpdate,
-    gate: &ReviewedGate<'_>,
+    gate_override: GateOverrideUpdate,
 ) -> Result<Document<Phase>> {
-    let gate_override = resolve_phase_gate(store, project, roadmap, phase_stem, status, gate)?;
     update_phase_with_estimate_inner(
         store,
         project,
@@ -617,7 +564,8 @@ pub fn update_phase_with_estimate_gated(
     )
 }
 
-/// The shared body of [`update_phase_with_estimate`] and its gated sibling:
+/// The shared body of [`update_phase_with_estimate`] and
+/// [`update_phase_with_estimate_and_gate_override`]:
 /// exactly one load and one write.
 #[allow(clippy::too_many_arguments)]
 fn update_phase_with_estimate_inner(

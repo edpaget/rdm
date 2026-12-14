@@ -217,6 +217,10 @@ extension (`tasks.task-not-found`), an actionable message, and a status
 class (`invalid-input`, `not-found`, `conflict`, `refused`, `internal`). A
 host error converts into one with `?`, as `host.<variant>`
 (`host.reentrant`); a nested operation's own failure keeps its code.
+rdm-server maps the class to an HTTP status in one place
+(`ProblemDetail`'s `From<&ExtensionError>`): `invalid-input` 400,
+`not-found` 404, `conflict` and `refused` 409, `internal` 500 with no
+detail. The gates extension's refusals are its first user.
 
 ## Workspace ports
 
@@ -458,11 +462,14 @@ operation reads it through `Host::context()` and every subscriber through
 
 A key is `<namespace>.<name>`, both lowercase kebab-case, the namespace
 naming who reads it; any other key is refused with
-`ContextError::InvalidKey`. Values are JSON. `task.update` and
-`phase.update` read `gate.override`: the string reason of an operator's
-override of the `reviewed` gate (the commands' `--override-gate <reason>`),
-recorded against the context's actor. An override without status
-`reviewed`, or without an actor, is refused.
+`ContextError::InvalidKey`. Values are JSON. The `gates` extension reads
+`gate.override`: the string reason of an operator's override of the
+`reviewed` gate (the commands' `--override-gate <reason>`), recorded against
+the context's actor (`ReviewedGate::from_context`). `task.update` and
+`phase.update` refuse up front an override that is not a string, is given
+without status `reviewed`, or has no actor, then reach the gate through the
+`gate.check` operation, which reads the same context, and stamp its
+decision.
 
 ## Re-entry is refused
 
@@ -524,6 +531,7 @@ and registered in `rdm-cli/src/extensions.rs` under `#[cfg(feature = …)]`.
 | `rdm-ext-roadmaps` | `ext-roadmaps` | `roadmap.*`, `phase.*`, `tree.show` |
 | `rdm-ext-reviews` | `ext-reviews` | `review.*` |
 | `rdm-ext-agent-config` | `ext-agent-config` | (none) |
+| `rdm-ext-gates` | `ext-gates` | `gate.check` (`validate` on `phase`, `task`) |
 
 An operation body decodes its input, makes the same `rdm_core` calls the
 command's arm makes, and builds the same `rdm_core::json` value. Where an
@@ -546,6 +554,15 @@ family other extensions reach through the host rather than by linking it:
 `run.round` checks its step with `model.step`, and the `rdm agent-config`
 adapter asks `model.agents` which model-specific agents to render, so
 `ext-runs` and `ext-agent-config` each imply `ext-models`.
+
+Gates followed (`extract-review-workflow` phase 1), and are the first
+family with a `validate` subscription. `rdm-ext-gates` holds the `reviewed`
+transition gate: `phase.update` and `task.update` reach it through the
+read-only `gate.check` operation rather than by linking it, and its
+`validate` subscriber on `phase` and `task` checks any host-run changeset
+that moves an item into `reviewed`. `rdm phase update`/`rdm task update` and
+rdm-server call the crate directly. See
+[`docs/core-enforced-gates.md`](core-enforced-gates.md).
 
 ## First-party operations
 
@@ -661,6 +678,8 @@ agents the `[models]` policy dispatches through on the Claude host (what
 `rdm agent-config claude --skills`/`--agents` render), and `model.step`
 checks a dispatch step name and returns its canonical form (what
 `run.round` calls). Both are listed on the guide's `rdm op call` line.
+Likewise the `gates` extension's `gate.check`, which `phase.update` and
+`task.update` call to decide the `reviewed` gate.
 
 ### Excluded (33)
 
@@ -819,6 +838,15 @@ semantic version range, in its `rdm.toml` — and nothing else under
 acme = "^1.2"
 ```
 
+A repo that enables the `reviewed` gate (`gates.reviewed` resolving `true`
+for the repo or any project, under the env overrides — or an invalid
+override value) **implies** `gates = "*"`, merged under any declared range,
+which wins. A build without the `gates` extension therefore refuses such a
+repo, and the refusal says the requirement comes from `gates.reviewed`; `rdm
+ext list` and `rdm ext doctor` list it. See
+[`docs/core-enforced-gates.md`](core-enforced-gates.md) § "Fail closed: the
+implied `gates` requirement".
+
 A requirement is met when an extension of that name is registered at a
 version in the range: a built-in this build compiled in, or an executable
 trusted on this machine (`ExtensionHost::unmet_requirements`). While one is
@@ -845,7 +873,7 @@ version range string (`acme = { path = "…" }`), is refused with an error
 saying the path belongs in your own config via `rdm ext trust`; a malformed
 `[extensions]` table refuses every command but `rdm ext`, as an unmet
 requirement does, rather than being skipped. A repo that requires nothing
-takes none of this path: no extension host is built.
+(declared or implied) takes none of this path: no extension host is built.
 
 The check builds its own extension host, starting a trusted executable only
 when its manifest is not cached, and drops it before the command runs (a

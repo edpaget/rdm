@@ -211,7 +211,7 @@ Read any of these back with `rdm review show <id> --project rdm`, and the plan w
 **Accepted loss.** Deleting `scripts/verify-workflow-dispatch.sh` gave up its
 static-invariant net (greps over prose and templates) along with the engine it tested. Every
 *behavioral* protection it carried survives elsewhere — wrong-checkout selection and gate
-override in `rdm-core/tests/gate.rs` + `rdm-cli/tests/cli_gate.rs`,
+override in `rdm-ext-gates/tests/gate.rs` + `rdm-cli/tests/cli_gate.rs`,
 required review coverage in `rdm-cli/tests/workflow_review/coverage.rs`, persist-side
 anchor accounting in `rdm-cli/tests/workflow_review/driver.rs` and
 `rdm-cli/tests/workflow_review/persist.rs`, the verification gate in `rdm-cli/tests/cli_verify.rs`,

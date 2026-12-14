@@ -92,72 +92,6 @@ pub enum Error {
     /// `--base` was given on a review whose target is not a
     /// `change/<sha>`.
     ReviewBaseNotApplicable,
-    /// The `reviewed` transition gate refused: the item has no `approved`
-    /// implementation plan. Carries the item's label.
-    GateNoApprovedPlan(String),
-    /// The `reviewed` transition gate refused: the item has at least one
-    /// `approved` plan, but none of them is named by an approving `change/`
-    /// review's `implements`.
-    GateNoApprovedChangeReview {
-        /// Label of the item being transitioned.
-        item: String,
-        /// Every approved plan that was checked, as a `plan/<slug>` reference.
-        plans: Vec<String>,
-    },
-    /// The `reviewed` transition gate refused: the item's worktree has
-    /// uncommitted changes.
-    GateWorktreeDirty {
-        /// Absolute path of the dirty worktree.
-        path: String,
-        /// The uncommitted paths, already capped.
-        paths: Vec<String>,
-        /// How many further uncommitted paths the cap dropped.
-        truncated: usize,
-    },
-    /// The `reviewed` transition gate refused: the item's worktree could not
-    /// be observed at all. Fail-closed — an unobservable worktree is never a
-    /// clean one.
-    GateWorktreeUnobservable {
-        /// Label of the item being transitioned.
-        item: String,
-        /// What went wrong when probing the worktree.
-        cause: String,
-    },
-    /// The `reviewed` transition gate refused: an approving `change/` review
-    /// implementing the item's plan exists, but it was recorded against a
-    /// different HEAD than the observed checkout (or the checkout's HEAD
-    /// could not be read at all), so it cannot approve the code being
-    /// marked reviewed. Distinct from
-    /// [`Error::GateNoApprovedChangeReview`], which would tell the operator
-    /// to create a review that already exists.
-    GateStaleChangeReview {
-        /// Label of the item being transitioned.
-        item: String,
-        /// Id of the approving review whose head did not match.
-        review_id: String,
-        /// The head that review was recorded at.
-        reviewed_head: String,
-        /// The observed checkout's HEAD, or `None` when it could not be
-        /// read.
-        observed_head: Option<String>,
-    },
-    /// The `reviewed` transition gate refused: an approving `change/` review
-    /// implementing the item's plan passed the HEAD match, but it is a
-    /// follow-up (it carries `follows`) and its chain back to a review that
-    /// follows nothing is broken. A follow-up approves only the commits
-    /// since the review it follows, so it stands in for a full approval only
-    /// when every link behind it holds.
-    GateFollowUpChain {
-        /// Label of the item being transitioned.
-        item: String,
-        /// Id of the approving follow-up review the chain was walked from.
-        tip: String,
-        /// Id of the link the chain is broken at.
-        link: String,
-        /// What is wrong with that link. Boxed so this variant does not
-        /// widen every [`Result`] in the crate.
-        problem: Box<crate::ops::gate::FollowUpChainProblem>,
-    },
     /// `--follows` was given on a review whose target is not a
     /// `change/<sha>`; the payload is the target's label.
     ReviewFollowsNotApplicable(String),
@@ -199,14 +133,6 @@ pub enum Error {
         /// The shared head, as a full SHA.
         head: String,
     },
-    /// `--override-gate` was passed an empty or whitespace-only reason.
-    GateOverrideEmptyReason,
-    /// `--override-gate` was passed while the `reviewed` transition gate is
-    /// not enforcing, so there is nothing to bypass. Refused rather than
-    /// silently ignored: the whole point of the override is that a bypass is
-    /// an audited act, and honoring it as a no-op would discard the reason and
-    /// actor the operator supplied without telling them.
-    GateOverrideGateDisabled,
     /// A [`crate::worktree::WorktreeProbe`] bound to one item (via a review
     /// source selection) was asked about a different item. A caller bug, not
     /// a repository failure — deliberately distinct from [`Error::Git`], so
@@ -925,159 +851,6 @@ impl std::fmt::Display for Error {
                 f,
                 "--base only applies to a change review — pass --on change/<sha> to use it"
             ),
-            Error::GateNoApprovedPlan(item) => {
-                write!(
-                    f,
-                    "refusing to mark {item} reviewed: no approved implementation plan implements it — \
-                     write one with `rdm plan create <slug> --implements {item}`, then approve it with \
-                     `rdm review start --on plan/<slug>` and `rdm review submit <id> --verdict approve` \
-                     (or bypass the record checks with `--override-gate \"<reason>\"`)"
-                )
-            }
-            Error::GateNoApprovedChangeReview { item, plans } => {
-                write!(
-                    f,
-                    "refusing to mark {item} reviewed: no approving change review implements {} — \
-                     record one with `rdm review start --on change/HEAD --implements plan/{}`, then \
-                     `rdm review submit <id> --verdict approve` (or bypass the record checks with \
-                     `--override-gate \"<reason>\"`). Checked: {}",
-                    if plans.len() == 1 {
-                        format!("plan/{}", plans[0])
-                    } else {
-                        format!("any of its {} approved plans", plans.len())
-                    },
-                    plans.first().map_or("<slug>", String::as_str),
-                    plans
-                        .iter()
-                        .map(|p| format!("plan/{p}"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            }
-            Error::GateWorktreeDirty {
-                path,
-                paths,
-                truncated,
-            } => {
-                let more = if *truncated > 0 {
-                    format!(" …and {truncated} more")
-                } else {
-                    String::new()
-                };
-                write!(
-                    f,
-                    "refusing to mark this item reviewed: worktree {path} has uncommitted changes: {}{more} — \
-                     commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives \
-                     the plan and change-review records only.",
-                    paths.join(", ")
-                )
-            }
-            Error::GateWorktreeUnobservable { item, cause } => {
-                write!(
-                    f,
-                    "refusing to mark {item} reviewed: its worktree could not be inspected ({cause}) — \
-                     an unobservable worktree is never a clean one. Fix the repository (or run from the \
-                     project checkout), then retry. `--override-gate` does NOT bypass this check."
-                )
-            }
-            Error::GateStaleChangeReview {
-                item,
-                review_id,
-                reviewed_head,
-                observed_head,
-            } => {
-                let short = short_rev;
-                match observed_head {
-                    Some(observed) => write!(
-                        f,
-                        "refusing to mark {item} reviewed: the approving change review {review_id} \
-                         was recorded at HEAD {} but the checkout is at HEAD {} — re-review the \
-                         current HEAD with `rdm review start --on change/HEAD --implements \
-                         plan/<slug>` then `rdm review submit <id> --verdict approve`, or review \
-                         only the commits since that review with `rdm review start --on \
-                         change/HEAD --follows {review_id}` once that review is `addressed` (or \
-                         bypass the record checks with `--override-gate \"<reason>\"`)",
-                        short(reviewed_head),
-                        short(observed),
-                    ),
-                    None => write!(
-                        f,
-                        "refusing to mark {item} reviewed: the approving change review {review_id} \
-                         was recorded at HEAD {}, but the checkout's own HEAD could not be \
-                         observed, so no approval can be matched to it — re-review the current \
-                         HEAD with `rdm review start --on change/HEAD --implements plan/<slug>` \
-                         then `rdm review submit <id> --verdict approve`, or review only the \
-                         commits since that review with `rdm review start --on change/HEAD \
-                         --follows {review_id}` once that review is `addressed` (or bypass the \
-                         record checks with `--override-gate \"<reason>\"`)",
-                        short(reviewed_head),
-                    ),
-                }
-            }
-            Error::GateFollowUpChain {
-                item,
-                tip,
-                link,
-                problem,
-            } => {
-                use crate::ops::gate::FollowUpChainProblem as Problem;
-                let what = match problem.as_ref() {
-                    Problem::Cycle => {
-                        "it is already part of the chain, so the `follows` records form a cycle"
-                            .to_string()
-                    }
-                    Problem::Missing { follower } => {
-                        format!("review {follower} follows it, but no such review exists")
-                    }
-                    Problem::WrongPlan {
-                        expected,
-                        target,
-                        implements,
-                    } => format!(
-                        "it is not a change review implementing plan/{expected} (it reviews \
-                         {target} and implements {})",
-                        implements.as_deref().unwrap_or("no plan"),
-                    ),
-                    Problem::NotApproving { verdict } => match verdict {
-                        Some(verdict) => format!("its verdict is `{verdict}`, not `approve`"),
-                        None => "it has no verdict, not `approve`".to_string(),
-                    },
-                    Problem::NotAddressed { state } => {
-                        format!("it is `{state}`, not `addressed`")
-                    }
-                    Problem::Discontinuous {
-                        follower,
-                        follower_base,
-                        link_head,
-                    } => format!(
-                        "review {follower} follows it from {}, but it was recorded at HEAD {}",
-                        match follower_base {
-                            Some(base) => format!("base {}", short_rev(base)),
-                            None => "no recorded base".to_string(),
-                        },
-                        short_rev(link_head),
-                    ),
-                };
-                let full_review = "run a full review of the current HEAD with `rdm review start \
-                                   --on change/HEAD --implements plan/<slug>` (without \
-                                   `--follows`) then `rdm review submit <id> --verdict approve`";
-                let remedy = match problem.as_ref() {
-                    Problem::NotAddressed {
-                        state: ReviewState::Submitted,
-                    } => format!(
-                        "resolve its comments and close it with `rdm review update {link} \
-                         --state addressed`, then retry, or {full_review}"
-                    ),
-                    _ => full_review.to_string(),
-                };
-                write!(
-                    f,
-                    "refusing to mark {item} reviewed: the approving change review {tip} is a \
-                     follow-up, and its chain back to a full review is broken at review {link}: \
-                     {what} — {remedy} (or bypass the record checks with `--override-gate \
-                     \"<reason>\"`)"
-                )
-            }
             Error::ReviewFollowsNotApplicable(label) => {
                 write!(
                     f,
@@ -1120,15 +893,6 @@ impl std::fmt::Display for Error {
                     short_rev(head),
                 )
             }
-            Error::GateOverrideGateDisabled => {
-                write!(
-                    f,
-                    "--override-gate has nothing to bypass: the `reviewed` transition gate is not \
-                     enforcing in this plan repo, so the write needs no override and the reason and \
-                     actor would not be recorded — drop the flag, or enable the gate first with \
-                     `rdm config set gates.reviewed true`"
-                )
-            }
             Error::ReviewSourceItemMismatch { expected, found } => {
                 write!(
                     f,
@@ -1155,13 +919,6 @@ impl std::fmt::Display for Error {
                     "the registered checkout {path} is in detached-HEAD state; it was \
                      registered on branch '{expected}' — run `git switch {expected}` in it, or \
                      re-register the checkout with `rdm worktree add`"
-                )
-            }
-            Error::GateOverrideEmptyReason => {
-                write!(
-                    f,
-                    "--override-gate requires a non-empty reason — it is recorded on the item as the \
-                     audit trail for the bypass, e.g. --override-gate \"hotfix: plan filed retroactively\""
                 )
             }
             Error::PlanSupersedesMissing(slug) => {
@@ -1997,127 +1754,7 @@ mod tests {
     /// at once rather than per message.
     #[test]
     fn operator_facing_gate_and_review_source_messages_render_without_space_runs() {
-        use crate::ops::gate::FollowUpChainProblem as Problem;
-        let follow_up_chain = |problem: Problem| {
-            Error::GateFollowUpChain {
-                item: "task/fix-bug".to_string(),
-                tip: "r3".to_string(),
-                link: "r1".to_string(),
-                problem: Box::new(problem),
-            }
-            .to_string()
-        };
         let rendered: Vec<(&str, String)> = vec![
-            (
-                "GateNoApprovedPlan",
-                Error::GateNoApprovedPlan("task/fix-bug".to_string()).to_string(),
-            ),
-            (
-                "GateNoApprovedChangeReview",
-                Error::GateNoApprovedChangeReview {
-                    item: "task/fix-bug".to_string(),
-                    plans: vec!["plan/fix-bug".to_string()],
-                }
-                .to_string(),
-            ),
-            (
-                "GateWorktreeDirty",
-                Error::GateWorktreeDirty {
-                    path: "/wt/gates".to_string(),
-                    paths: vec!["oops.rs".to_string()],
-                    truncated: 2,
-                }
-                .to_string(),
-            ),
-            (
-                "GateWorktreeUnobservable",
-                Error::GateWorktreeUnobservable {
-                    item: "task/fix-bug".to_string(),
-                    cause: "no such repository".to_string(),
-                }
-                .to_string(),
-            ),
-            (
-                "GateStaleChangeReview (observed head)",
-                Error::GateStaleChangeReview {
-                    item: "task/fix-bug".to_string(),
-                    review_id: "r1".to_string(),
-                    reviewed_head: "a".repeat(40),
-                    observed_head: Some("b".repeat(40)),
-                }
-                .to_string(),
-            ),
-            (
-                "GateStaleChangeReview (unobserved head)",
-                Error::GateStaleChangeReview {
-                    item: "task/fix-bug".to_string(),
-                    review_id: "r1".to_string(),
-                    reviewed_head: "a".repeat(40),
-                    observed_head: None,
-                }
-                .to_string(),
-            ),
-            ("GateFollowUpChain (cycle)", follow_up_chain(Problem::Cycle)),
-            (
-                "GateFollowUpChain (missing)",
-                follow_up_chain(Problem::Missing {
-                    follower: "r2".to_string(),
-                }),
-            ),
-            (
-                "GateFollowUpChain (wrong plan)",
-                follow_up_chain(Problem::WrongPlan {
-                    expected: "fix-bug".to_string(),
-                    target: format!("change/{}", "a".repeat(40)),
-                    implements: Some("plan/other".to_string()),
-                }),
-            ),
-            (
-                "GateFollowUpChain (no plan)",
-                follow_up_chain(Problem::WrongPlan {
-                    expected: "fix-bug".to_string(),
-                    target: "task/fix-bug".to_string(),
-                    implements: None,
-                }),
-            ),
-            (
-                "GateFollowUpChain (verdict)",
-                follow_up_chain(Problem::NotApproving {
-                    verdict: Some(crate::model::Verdict::RequestChanges),
-                }),
-            ),
-            (
-                "GateFollowUpChain (no verdict)",
-                follow_up_chain(Problem::NotApproving { verdict: None }),
-            ),
-            (
-                "GateFollowUpChain (submitted)",
-                follow_up_chain(Problem::NotAddressed {
-                    state: crate::model::ReviewState::Submitted,
-                }),
-            ),
-            (
-                "GateFollowUpChain (dismissed)",
-                follow_up_chain(Problem::NotAddressed {
-                    state: crate::model::ReviewState::Dismissed,
-                }),
-            ),
-            (
-                "GateFollowUpChain (discontinuous)",
-                follow_up_chain(Problem::Discontinuous {
-                    follower: "r2".to_string(),
-                    follower_base: Some("c".repeat(40)),
-                    link_head: "a".repeat(40),
-                }),
-            ),
-            (
-                "GateFollowUpChain (no base)",
-                follow_up_chain(Problem::Discontinuous {
-                    follower: "r2".to_string(),
-                    follower_base: None,
-                    link_head: "a".repeat(40),
-                }),
-            ),
             (
                 "ReviewFollowsNotApplicable",
                 Error::ReviewFollowsNotApplicable("task/fix-bug".to_string()).to_string(),
@@ -2164,14 +1801,6 @@ mod tests {
                     head: "a".repeat(40),
                 }
                 .to_string(),
-            ),
-            (
-                "GateOverrideEmptyReason",
-                Error::GateOverrideEmptyReason.to_string(),
-            ),
-            (
-                "GateOverrideGateDisabled",
-                Error::GateOverrideGateDisabled.to_string(),
             ),
             (
                 "ReviewSourceItemMismatch",

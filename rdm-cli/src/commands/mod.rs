@@ -276,6 +276,76 @@ pub(crate) fn prepare_status_write<'a>(
     )
 }
 
+/// The `gate_override` update a `phase update`/`task update` write of
+/// `item` stamps, as the `reviewed` gate decides it.
+///
+/// `reviewed` says whether the write sets status `reviewed`; `enabled`
+/// whether the gate is enabled for `project`; `probe` is the worktree probe
+/// [`prepare_status_write`] built, observed once here only when the gate
+/// is enabled and the write lands on `reviewed`. The operator's
+/// `--override-gate` reason and its actor reach the gate as an operation
+/// would hand them: a `gate.override` entry in a call context of that
+/// actor.
+///
+/// This is the one place the CLI names `rdm_ext_gates`, as
+/// [`prepare_status_write`] is the one place that builds the gate's probe:
+/// a build without the `ext-gates` feature refuses an override (nothing is
+/// there to record it) and fails closed on an enabled gate — a path the
+/// requirement check already closes, since a repo that enables the gate
+/// requires the extension.
+///
+/// # Errors
+///
+/// The gate's refusal, as its own error; in a build without `ext-gates`,
+/// a refusal of the override or of the enabled gate.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reviewed_gate_update(
+    store: &AppStore,
+    project: &str,
+    item: &rdm_core::item_ref::ItemRef,
+    reviewed: bool,
+    enabled: bool,
+    probe: Option<&dyn rdm_core::worktree::WorktreeProbe>,
+    override_reason: Option<&str>,
+    actor: Option<&str>,
+) -> Result<rdm_core::ops::GateOverrideUpdate> {
+    #[cfg(feature = "ext-gates")]
+    {
+        let mut context = rdm_host::CallContext::new(actor.map(str::to_string));
+        if let Some(reason) = override_reason {
+            context = context.with_entry(
+                rdm_ext_gates::GATE_OVERRIDE,
+                serde_json::Value::String(reason.to_string()),
+            )?;
+        }
+        let observed = (enabled && reviewed)
+            .then(|| probe.map(|p| rdm_core::worktree::WorktreeObservation::observe(p, item)))
+            .flatten();
+        let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
+        Ok(rdm_ext_gates::decide(
+            store, project, item, reviewed, &gate,
+        )?)
+    }
+    #[cfg(not(feature = "ext-gates"))]
+    {
+        let _ = (store, item, probe, actor);
+        if override_reason.is_some() {
+            bail!(
+                "--override-gate has nothing to bypass: this rdm was built without the gates \
+                 extension"
+            );
+        }
+        if reviewed && enabled {
+            bail!(
+                "the `reviewed` gate is enabled for project `{project}` but this rdm was built \
+                 without the gates extension to enforce it — use an rdm built with the `gates` \
+                 extension"
+            );
+        }
+        Ok(rdm_core::ops::GateOverrideUpdate::ClearOnLeavingReviewed)
+    }
+}
+
 /// The source binding `args` asks for.
 pub(crate) fn source_binding(
     args: &crate::cli::ReviewSourceArgs,

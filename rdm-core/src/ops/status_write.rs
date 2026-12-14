@@ -446,36 +446,3 @@ pub fn prepare_status_write<'a>(
         gate_probe,
     })
 }
-
-/// A worktree probe that already observed its one item: the `reviewed`
-/// gate observes the worktree once per write, so its answer can be taken
-/// before the write — by a caller whose probe reads through the same handle
-/// the write needs.
-pub struct ObservedProbe {
-    answer:
-        std::cell::RefCell<Option<crate::error::Result<Option<crate::worktree::WorktreeCheck>>>>,
-}
-
-impl ObservedProbe {
-    /// `probe`'s answer for `item`, taken now.
-    #[must_use]
-    pub fn observe(probe: &dyn crate::worktree::WorktreeProbe, item: &ItemRef) -> ObservedProbe {
-        ObservedProbe {
-            answer: std::cell::RefCell::new(Some(probe.worktree_for(item))),
-        }
-    }
-}
-
-impl crate::worktree::WorktreeProbe for ObservedProbe {
-    /// The observed answer; asked again, an error.
-    fn worktree_for(
-        &self,
-        _item: &ItemRef,
-    ) -> crate::error::Result<Option<crate::worktree::WorktreeCheck>> {
-        self.answer.borrow_mut().take().unwrap_or_else(|| {
-            Err(Error::Git(
-                "the worktree was already observed for this write".to_string(),
-            ))
-        })
-    }
-}

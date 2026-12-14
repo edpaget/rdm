@@ -18,8 +18,8 @@
 //!    **follow-up** (it carries `follows`), it approves only the commits
 //!    since the review it follows, so it counts only if its whole chain
 //!    holds — see [Follow-up chains](#follow-up-chains);
-//! 3. **(c)** the item's worktree, if [`rdm worktree`](crate::worktree) knows
-//!    one, is clean.
+//! 3. **(c)** the item's worktree, if [`rdm worktree`](rdm_core::worktree)
+//!    knows one, is clean.
 //!
 //! # Follow-up chains
 //!
@@ -37,16 +37,15 @@
 //!    with no commit between them.
 //!
 //! The first violation is a
-//! [`Error::GateFollowUpChain`](crate::error::Error::GateFollowUpChain) naming
-//! the link, its [`FollowUpChainProblem`](crate::ops::gate::FollowUpChainProblem)
-//! and the tip. Only the followed links must be
+//! [`Error::GateFollowUpChain`] naming the link, its
+//! [`FollowUpChainProblem`] and the tip. Only the followed links must be
 //! `addressed`; the tip keeps the ordinary rule (`approve`, and `submitted`
 //! or `addressed`). A review that follows nothing is judged exactly as it
 //! was before follow-ups existed.
 //!
 //! Ancestry between a follow-up's head and the head it follows is proven once,
 //! when the follow-up is started
-//! ([`crate::change::resolve_follow_up_target`]), not here: the gate has no
+//! (`rdm_core::change::resolve_follow_up_target`), not here: the gate has no
 //! source-repository access, and ancestry between two fixed commits cannot
 //! change afterwards. What a *record* can get wrong is continuity, which is
 //! invariant 6.
@@ -60,14 +59,34 @@
 //!
 //! The gate is opt-in behind the repo-only `gates.reviewed` config key and
 //! defaults to `false`. See `docs/core-enforced-gates.md`.
+//!
+//! # Where the gate's inputs come from
+//!
+//! A [`ReviewedGate`] owns everything it is evaluated against: whether it is
+//! enforcing, the worktree observation the writer took before the write (a
+//! [`WorktreeObservation`], the probe's one answer as data), and the
+//! operator's override. [`ReviewedGate::from_context`] reads the override
+//! from an operation's [`CallContext`] — the `gate.override` entry and the
+//! context's actor — so every surface reaches the gate the same way.
+//! [`decide`] maps a write's gate decision onto the [`GateOverrideUpdate`]
+//! the writer stamps in its single write.
 
 use std::collections::HashSet;
 
+use rdm_core::error::Error as CoreError;
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{GateOverride, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::ops::GateOverrideUpdate;
+use rdm_core::store::Store;
+use rdm_core::worktree::WorktreeObservation;
+use rdm_host::CallContext;
+
 use crate::error::{Error, Result};
-use crate::item_ref::ItemRef;
-use crate::model::{GateOverride, Review, ReviewState, ReviewTarget, Verdict};
-use crate::store::Store;
-use crate::worktree::WorktreeProbe;
+
+/// The call-context entry carrying an operator's override of the
+/// `reviewed` gate: the reason, a string. The actor it is recorded against
+/// is the context's actor.
+pub const GATE_OVERRIDE: &str = "gate.override";
 
 /// What is wrong with one link of a follow-up review's chain.
 ///
@@ -126,9 +145,9 @@ pub enum FollowUpChainProblem {
 ///
 /// # Errors
 ///
-/// Returns whatever [`crate::io::load_review`] reports for a link other than
-/// [`Error::ReviewNotFound`] (which is the "missing link" problem): a link
-/// that cannot be read never counts as a link that holds.
+/// Returns whatever `rdm_core::io::load_review` reports for a link other
+/// than a missing review (which is the "missing link" problem): a link that
+/// cannot be read never counts as a link that holds.
 fn follow_up_chain_failure(
     store: &impl Store,
     project: &str,
@@ -159,13 +178,13 @@ fn follow_up_chain_failure(
         let missing = || FollowUpChainProblem::Missing {
             follower: follower_id.clone(),
         };
-        if !crate::paths::is_single_component(&link_id) {
+        if !rdm_core::paths::is_single_component(&link_id) {
             return broken(missing());
         }
-        let link = match crate::io::load_review(store, project, &link_id) {
+        let link = match rdm_core::io::load_review(store, project, &link_id) {
             Ok(doc) => doc.frontmatter,
-            Err(Error::ReviewNotFound(_)) => return broken(missing()),
-            Err(e) => return Err(e),
+            Err(CoreError::ReviewNotFound(_)) => return broken(missing()),
+            Err(e) => return Err(e.into()),
         };
         // 3. The link reviews a change and implements the tip's plan, so a
         //    chain cannot borrow another item's full review.
@@ -248,56 +267,56 @@ fn stale_chain_tip(rejected: &[StaleCandidate]) -> Option<&StaleCandidate> {
 }
 
 /// An operator's request to bypass the gate's record preconditions.
-#[derive(Debug, Clone, Copy)]
-pub struct GateOverrideRequest<'a> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateOverrideRequest {
     /// Why the gate is being bypassed. Empty or whitespace-only is rejected.
-    pub reason: &'a str,
+    pub reason: String,
     /// Who is bypassing it.
-    pub actor: &'a str,
+    pub actor: String,
 }
 
 /// The gate configuration one status write is evaluated against.
 ///
 /// Construct it with [`ReviewedGate::disabled`] (the default when
 /// `gates.reviewed` is unset) or [`ReviewedGate::enforcing`], optionally
-/// adding an operator bypass with [`ReviewedGate::with_override`].
-pub struct ReviewedGate<'a> {
+/// adding an operator bypass with [`ReviewedGate::with_override`] — or build
+/// all three from an operation's call context with
+/// [`ReviewedGate::from_context`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedGate {
     enabled: bool,
-    probe: Option<&'a dyn WorktreeProbe>,
-    over: Option<GateOverrideRequest<'a>>,
+    observed: Option<WorktreeObservation>,
+    over: Option<GateOverrideRequest>,
 }
 
-impl std::fmt::Debug for ReviewedGate<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReviewedGate")
-            .field("enabled", &self.enabled)
-            .field("has_probe", &self.probe.is_some())
-            .field("override", &self.over)
-            .finish()
-    }
-}
-
-impl<'a> ReviewedGate<'a> {
-    /// The gate one `phase update`/`task update` is evaluated against:
-    /// enforcing over `probe` when `enabled`, disabled otherwise, with an
-    /// operator override (`reason`, `actor`) attached either way — so core
-    /// can refuse an override of a disabled gate rather than drop it.
-    #[must_use]
-    pub fn for_update(
+impl ReviewedGate {
+    /// The gate one write is evaluated against, from an operation's call
+    /// context: enforcing over `observed` when `enabled`, disabled
+    /// otherwise, with the context's `gate.override` reason and actor
+    /// attached either way — so the gate can refuse an override of a
+    /// disabled gate rather than drop it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::GateOverrideNotAString`] when the `gate.override` entry is
+    /// not a string, and [`Error::GateOverrideNoActor`] when it is set but
+    /// the context has no actor to record it against.
+    pub fn from_context(
         enabled: bool,
-        probe: Option<&'a dyn WorktreeProbe>,
-        reason: Option<&'a str>,
-        actor: Option<&'a str>,
-    ) -> Self {
+        observed: Option<WorktreeObservation>,
+        context: &CallContext,
+    ) -> Result<Self> {
         let gate = if enabled {
-            Self::enforcing(probe)
+            Self::enforcing(observed)
         } else {
             Self::disabled()
         };
-        match (reason, actor) {
-            (Some(r), Some(a)) => gate.with_override(r, a),
-            _ => gate,
-        }
+        let Some(value) = context.get(GATE_OVERRIDE) else {
+            return Ok(gate);
+        };
+        let reason = value.as_str().ok_or(Error::GateOverrideNotAString)?;
+        let actor = context.actor().ok_or(Error::GateOverrideNoActor)?;
+        Ok(gate.with_override(reason, actor))
     }
 
     /// A gate that never fires — every `reviewed` write is
@@ -315,30 +334,35 @@ impl<'a> ReviewedGate<'a> {
     pub fn disabled() -> Self {
         Self {
             enabled: false,
-            probe: None,
+            observed: None,
             over: None,
         }
     }
 
     /// A gate that enforces all three preconditions.
     ///
-    /// `probe` is the worktree port precondition (c) reads through. `None`
-    /// means the caller has no worktree context at all (the HTTP server, a
-    /// unit test), which skips (c) — the same documented fail-open the
-    /// "if `rdm worktree` knows one" clause already carries.
+    /// `observed` is the writer's one observation of the item's worktree,
+    /// which precondition (c) and (b)'s HEAD match read. `None` means the
+    /// caller has no worktree context at all (the HTTP server, a `validate`
+    /// subscriber, a unit test), which skips (c) and the HEAD match — the
+    /// same documented fail-open the "if `rdm worktree` knows one" clause
+    /// already carries.
     #[must_use]
-    pub fn enforcing(probe: Option<&'a dyn WorktreeProbe>) -> Self {
+    pub fn enforcing(observed: Option<WorktreeObservation>) -> Self {
         Self {
             enabled: true,
-            probe,
+            observed,
             over: None,
         }
     }
 
     /// Attaches an operator bypass of preconditions (a) and (b).
     #[must_use]
-    pub fn with_override(mut self, reason: &'a str, actor: &'a str) -> Self {
-        self.over = Some(GateOverrideRequest { reason, actor });
+    pub fn with_override(mut self, reason: impl Into<String>, actor: impl Into<String>) -> Self {
+        self.over = Some(GateOverrideRequest {
+            reason: reason.into(),
+            actor: actor.into(),
+        });
         self
     }
 
@@ -346,6 +370,12 @@ impl<'a> ReviewedGate<'a> {
     #[must_use]
     pub fn has_override(&self) -> bool {
         self.over.is_some()
+    }
+
+    /// The operator bypass requested, if any.
+    #[must_use]
+    pub fn override_request(&self) -> Option<&GateOverrideRequest> {
+        self.over.as_ref()
     }
 
     /// Whether the gate is enforcing at all.
@@ -402,8 +432,9 @@ pub enum GateDecision {
 ///   recorded at a different HEAD than the observed checkout, or the observed
 ///   checkout's HEAD could not be read (which matches no approval). The
 ///   HEAD-matching rule applies to **every observed checkout**, dirty or
-///   clean, and is skipped only when nothing was observed: no probe was
-///   supplied, the probe errored, or rdm manages no worktree for the item.
+///   clean, and is skipped only when nothing was observed: no observation
+///   was supplied, the probe errored, or rdm manages no worktree for the
+///   item.
 ///   Decoupling it from cleanliness moves only which refusal is reported,
 ///   never which writes are accepted — every observed-but-not-clean checkout
 ///   already fails (c). When several approving reviews are stale, the one
@@ -414,12 +445,11 @@ pub enum GateDecision {
 ///   changes;
 /// - [`Error::GateWorktreeUnobservable`] when the worktree could not be
 ///   inspected at all (fail-closed). Every probe error becomes this,
-///   including [`Error::ReviewSourceItemMismatch`],
-///   [`Error::ReviewSourceBranchChanged`] and
-///   [`Error::ReviewSourceDetached`], whose text names the real
-///   condition in the `cause`. A probe `Err` short-circuits (b)'s HEAD
-///   comparison — nothing was observed — so it can never surface as a stale
-///   refusal;
+///   including the core `ReviewSourceItemMismatch`,
+///   `ReviewSourceBranchChanged` and `ReviewSourceDetached` errors, whose
+///   text names the real condition in the `cause`. A probe error
+///   short-circuits (b)'s HEAD comparison — nothing was observed — so it
+///   can never surface as a stale refusal;
 /// - [`Error::GateFollowUpChain`] when the only approving reviews that pass
 ///   the HEAD match are follow-ups whose chain is broken (see the
 ///   [module documentation](self#follow-up-chains)), naming the first such
@@ -428,15 +458,16 @@ pub enum GateDecision {
 ///   and it also fires when nothing was observed: a follow-up never
 ///   satisfies (b) without its chain on any surface. An override waives it
 ///   with the rest of (b);
-/// - anything [`crate::io::load_review`] returns for a chain link other than
+/// - anything `rdm_core::io::load_review` returns for a chain link other than
 ///   "not found" (a link that cannot be read fails closed);
-/// - anything [`crate::ops::plan::approved_plans_for`] or
-///   [`crate::ops::plan::approving_change_reviews_for_plan`] returns.
+/// - anything `rdm_core::ops::plan::approved_plans_for` or
+///   `rdm_core::ops::plan::approving_change_reviews_for_plan` returns, as
+///   [`Error::Core`].
 pub fn check_reviewed_gate(
     store: &impl Store,
     project: &str,
     item: &ItemRef,
-    gate: &ReviewedGate<'_>,
+    gate: &ReviewedGate,
 ) -> Result<GateDecision> {
     if !gate.enabled {
         // An override against a gate that is not enforcing is refused, not
@@ -454,7 +485,7 @@ pub fn check_reviewed_gate(
 
     // A malformed bypass is rejected before anything else: recording an empty
     // reason would leave an audit trail that explains nothing.
-    let over = match gate.over {
+    let over = match &gate.over {
         Some(req) if req.reason.trim().is_empty() => {
             return Err(Error::GateOverrideEmptyReason);
         }
@@ -462,13 +493,13 @@ pub fn check_reviewed_gate(
     };
 
     // Observe once so record selection and cleanliness inspect one checkout.
-    let observed = gate.probe.map(|probe| probe.worktree_for(item));
+    let observed = gate.observed.clone().map(WorktreeObservation::into_result);
     let satisfied = if over.is_some() {
         // (a) and (b) waived. (c) below still runs.
         None
     } else {
         // (a) an approved plan implements the item.
-        let approved = crate::ops::plan::approved_plans_for(store, project, item)?;
+        let approved = rdm_core::ops::plan::approved_plans_for(store, project, item)?;
         if approved.is_empty() {
             return Err(Error::GateNoApprovedPlan(item.label()));
         }
@@ -500,7 +531,7 @@ pub fn check_reviewed_gate(
         let mut chain_failure: Option<(String, String, FollowUpChainProblem)> = None;
         for (slug, _) in &approved {
             let reviews =
-                crate::ops::plan::approving_change_reviews_for_plan(store, project, slug)?;
+                rdm_core::ops::plan::approving_change_reviews_for_plan(store, project, slug)?;
             for (review_id, doc) in reviews {
                 let review = &doc.frontmatter;
                 let at_head = match &observed {
@@ -600,10 +631,10 @@ pub fn check_reviewed_gate(
                 });
             }
             // Fail-closed: an unobservable worktree is never a clean one.
-            Err(e) => {
+            Err(message) => {
                 return Err(Error::GateWorktreeUnobservable {
                     item: item.label(),
-                    cause: e.to_string(),
+                    cause: message,
                 });
             }
         }
@@ -611,12 +642,46 @@ pub fn check_reviewed_gate(
 
     Ok(match (over, satisfied) {
         (Some(req), _) => GateDecision::Overridden(GateOverride {
-            reason: req.reason.to_string(),
-            actor: req.actor.to_string(),
+            reason: req.reason.clone(),
+            actor: req.actor.clone(),
             at: chrono::Local::now().date_naive(),
         }),
         (None, Some((plan, review_id))) => GateDecision::Satisfied { plan, review_id },
         // Unreachable: `over` is None exactly when `satisfied` is Some.
         (None, None) => GateDecision::NotApplicable,
+    })
+}
+
+/// The [`GateOverrideUpdate`] one write of `item` stamps, from the gate's
+/// decision: `lands_on_reviewed` says whether the write sets status
+/// `reviewed`, the only transition the gate guards.
+///
+/// A write that does not land on `reviewed` is not gated and clears any
+/// override only as it leaves `reviewed`. Otherwise the gate runs
+/// ([`check_reviewed_gate`]): an override is stamped, a satisfied gate
+/// drops any override the item was carrying (the write is authorized by
+/// real records now, so a stale bypass must stop claiming otherwise), and a
+/// disabled gate behaves exactly like the ungated primitive.
+///
+/// Reads go through `store`, so the gate observes the same staged state the
+/// write will land into.
+///
+/// # Errors
+///
+/// Whatever [`check_reviewed_gate`] returns.
+pub fn decide(
+    store: &impl Store,
+    project: &str,
+    item: &ItemRef,
+    lands_on_reviewed: bool,
+    gate: &ReviewedGate,
+) -> Result<GateOverrideUpdate> {
+    if !lands_on_reviewed {
+        return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
+    }
+    Ok(match check_reviewed_gate(store, project, item, gate)? {
+        GateDecision::Overridden(o) => GateOverrideUpdate::Set(o),
+        GateDecision::Satisfied { .. } => GateOverrideUpdate::Clear,
+        GateDecision::NotApplicable => GateOverrideUpdate::ClearOnLeavingReviewed,
     })
 }

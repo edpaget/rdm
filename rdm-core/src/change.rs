@@ -527,7 +527,7 @@ pub fn resolve_change_target(
 ///
 /// This is the only place ancestry is checked. The `reviewed` gate has no
 /// source-repository access and re-checks only the recorded continuity (see
-/// [`crate::ops::gate`]), so a caller creating a follow-up must come through
+/// `rdm_ext_gates::check_reviewed_gate`), so a caller creating a follow-up must come through
 /// this function.
 ///
 /// Also returns the checkout's current branch, as [`resolve_change_target`]

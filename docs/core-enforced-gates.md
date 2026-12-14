@@ -1,10 +1,42 @@
 # Core-enforced gates
 
-Canonical for rdm's **write-time** gates: rules `rdm-core` enforces at the
-moment a status is written, rather than rules a prose instruction asks an agent
-to follow.
+Canonical for rdm's **write-time** gates: rules rdm enforces at the moment a
+status is written, rather than rules a prose instruction asks an agent to
+follow.
 
 Today there is exactly one: the **`reviewed` transition gate**.
+
+## Where the gate lives
+
+The gate is the built-in **`gates` extension**, the `rdm-ext-gates` crate. The
+`rdm` binary compiles it in behind its default `ext-gates` cargo feature. The
+crate holds the rule (`check_reviewed_gate`), the decision a write stamps
+(`decide`), the refusals (`rdm_ext_gates::Error`), and the `ReviewedGate` a
+write is evaluated against. Every surface reaches the same function, in one of
+three ways:
+
+- **The `gate.check` operation.** It is read-only. `phase.update` and
+  `task.update` call it through the host with the worktree observation they
+  took before the write, and stamp its decision in their single write. No
+  extension crate links another.
+- **A `validate` subscription on `phase` and `task`** (§ "The validate
+  backstop"). It is the fail-closed check for any changeset run through the
+  extension host that moves an existing phase or task into `reviewed`,
+  whoever wrote it.
+- **Direct calls by the adapters that do not run through the host.** `rdm
+  phase update`/`rdm task update` call `rdm_ext_gates::decide` (through
+  `commands::reviewed_gate_update`, the one place the CLI names the crate),
+  and so do rdm-server's `PATCH` handlers.
+
+The operator's override reaches the gate the same way on every surface: as the
+`gate.override` entry of an operation's call context, with the context's actor
+(`ReviewedGate::from_context`). The CLI builds that context from
+`--override-gate` and the resolved actor.
+
+Whether the gate is **enabled** stays resolved in `rdm-core` (§ "Opt-in:
+`gates.reviewed`"), because the check that refuses a build without the gate
+must run exactly when the extension is absent (§ "Fail closed: the implied
+`gates` requirement").
 
 ## Why this is in core
 
@@ -148,8 +180,8 @@ What the rules mean:
 `rdm review start --follows` refuses unless the followed review's head is an
 ancestor of the new head (`rdm_core::change::resolve_follow_up_target`). The
 gate has no source-repository access (`check_reviewed_gate` takes a `Store`
-and a `WorktreeProbe`), the server and a cwd outside a project repo run with
-no probe at all, and ancestry between two fixed commits cannot change
+and the writer's worktree observation), the server and a cwd outside a project
+repo run with no probe at all, and ancestry between two fixed commits cannot change
 afterwards. The gate checks what a *record* can get wrong, which is
 continuity. Re-proving ancestry at each evaluation would be a second read of
 a value that is already authoritative, and would hold on some surfaces only.
@@ -231,10 +263,15 @@ fallback.
 
 ### Fail-closed probe semantics for (c)
 
-Three distinct cases, and the distinction is load-bearing:
+The writer probes the item's worktree **once**, before its write, and hands
+the gate that answer as data: a `rdm_core::worktree::WorktreeObservation`
+(`none`, a `check`, or an `error` with the probe's message), which is also
+`gate.check`'s `observed` input. Three distinct cases, and the distinction is
+load-bearing:
 
-- **No probe supplied** (the HTTP server, a unit test) — (c) is skipped. A
-  request carries no project checkout to inspect.
+- **No observation supplied** (the HTTP server, the `validate` backstop, a
+  unit test) — (c) is skipped. A request carries no project checkout to
+  inspect.
 - **Probe returns `Ok(None)`** — rdm manages no worktree for this item. This is
   the "if `rdm worktree` knows one" escape clause. (c) is skipped.
 - **Probe returns `Err`, or returns output rdm cannot parse** —
@@ -258,14 +295,16 @@ it reads as a decision rather than an accident.
 
 A build without rdm-cli's optional `git` feature is the same case for the same
 reason: it cannot resolve a worktree at all, so (c) is never applicable there.
-`commands::build_gate_probe` is the single place that split is spelled out —
-`#[cfg(feature = "git")]` discovery on one side, an unconditional `None` on the
-other — so the `phase update` and `task update` arms stay feature-agnostic and
-the two builds cannot drift in *when* the gate enforces. That is the contract
-the `commands::GateProbe` alias documents, and the CI feature-matrix step
-(`cargo check -p rdm-cli --no-default-features …`) is what keeps it honest: the
+`commands::prepare_status_write` is the single place the CLI builds the probe,
+over the workspace `WorkspaceOwner` discovers (`rdm-cli/src/workspace.rs`,
+where the `#[cfg(feature = "git")]` split lives: without `git` there is no
+checkout to read), so the `phase update` and `task update`
+arms stay feature-agnostic and the two builds cannot drift in *when* the gate
+enforces. `commands::reviewed_gate_update` is likewise the one place that
+names `rdm_ext_gates`, behind the `ext-gates` feature. The CI feature-matrix
+step (`cargo check -p rdm-cli --no-default-features …`) keeps both honest: the
 default-feature `cargo clippy`/`cargo nextest run` gate cannot see a
-`git`-only call reached from a feature-agnostic call site.
+feature-only call reached from a feature-agnostic call site.
 
 ### Worktrees are per-roadmap
 
@@ -311,7 +350,9 @@ proved it, because the server-side copy silently lacked the
 now happens in exactly one place.
 
 A missing or malformed `rdm.toml` resolves to `false` rather than erroring: an
-unreadable config must never be the thing that *enables* a gate. An invalid
+unreadable config must never be the thing that *enables* a gate. (The
+`gates` extension resolves it the same way, from the same function, when
+`gate.check` or the `validate` backstop runs.) An invalid
 `RDM_REVIEWED_GATE` or `RDM_GATES_REVIEWED` still errors, on every surface —
 and because the gate is resolved on every update, not only on a `reviewed`
 write, it fails **every** phase/task update on the CLI (`phase update`,
@@ -345,6 +386,73 @@ Two consequences worth stating plainly:
   [change reviews](change-reviews.md) § "Follow-up reviews"), and the gate
   accepts it through its chain.
 
+## Fail closed: the implied `gates` requirement
+
+A gate that is enabled but enforced by nothing would let every `reviewed`
+write through. So **`gates.reviewed` resolving `true` anywhere in a plan repo
+implies the requirement `gates = "*"`**, merged into the repo's
+`[extensions.required]` table (`rdm_core::config::implied_requirements`,
+merged by `rdm_core::root::required_extensions`):
+
+- "Anywhere" is the repo-wide key or any `[projects.<p>]` table, under the
+  env overrides. `RDM_REVIEWED_GATE=true` over a config `false` requires the
+  extension; `RDM_REVIEWED_GATE=false` over a config `true` does not.
+- An **invalid** `RDM_REVIEWED_GATE`/`RDM_GATES_REVIEWED` value still implies
+  the requirement: an unreadable override must not drop it.
+- An `rdm.toml` that does not parse implies nothing, consistent with "an
+  unreadable config is never what enables a gate".
+- An explicitly declared `gates` range wins over the implied `*`.
+
+The existing requirement check then does the rest (`docs/extension-host.md`
+§ "Required extensions"): a build without the `gates` extension (built without
+`ext-gates`, with nothing trusted under the name) refuses **every** command on
+the repo but `rdm ext`, help, version and bare `rdm cost`. The refusal names
+`gates *` and adds `— required because `gates.reviewed` is enabled for this
+repo` when the repo does not declare it. `rdm ext list` and `rdm ext doctor`
+list the implied requirement.
+
+Inside an operation the same rule fails closed again: when no extension offers
+`gate.check`, `phase.update`/`task.update` refuse a `reviewed` write while the
+gate is enabled, and refuse a `gate.override` as having nothing to bypass.
+
+The escape hatch for a build that lacks the extension is
+`RDM_REVIEWED_GATE=false`: env wins, so the requirement is then not implied.
+
+One cost follows: in a repo with the gate enabled (rdm's own plan repo among
+them), every command builds the extension host for the requirement check,
+where a repo requiring nothing builds none.
+
+## The validate backstop
+
+The `gates` extension subscribes to `validate` on `phase` and `task`
+documents, with full detail. For every change in a host-run changeset that
+**modifies** an existing phase or task from a status other than `reviewed` to
+`reviewed`:
+
+- **Gate disabled.** A `gate.override` in the call context is refused
+  (`GateOverrideGateDisabled`'s text); otherwise the write is accepted.
+- **Gate enabled, override in the context.** The override must be a string
+  with a non-empty reason and an actor, and the new document's
+  `gate_override` must record that reason and actor; otherwise the changeset
+  is refused (`the reviewed gate's override for <item> is not recorded in
+  gate_override`).
+- **Gate enabled, no override.** Preconditions (a) and (b) must hold, with no
+  worktree observation — the server's documented surface.
+
+A subscriber sees only the operation, the context and the documents, so it
+cannot rebuild the writer's probe: the HEAD match and (c) are `gate.check`'s
+alone. The backstop is **never stricter than `gate.check`** on a write
+`gate.check` approved: an override decision is recorded by that same write; a
+satisfied decision found an approving review at the observed HEAD, and with no
+observation every approving candidate counts as at HEAD while the search
+continues past broken follow-ups; and a status update writes no plan or
+review. Created and deleted documents (create, archive, split, relocate) are
+not transitions, so they are never gated, as they never were.
+
+The backstop sees only writes made through the extension host — `rdm op
+call`, generated commands, nested calls. `rdm phase update`/`rdm task update`
+and rdm-server call the gate directly (§ "Where the gate lives").
+
 ## The operator override
 
 ```bash
@@ -359,7 +467,10 @@ rdm phase update <stem> --status reviewed --override-gate "<reason>" --roadmap <
   nothing is worse than none.
 - It requires `--status reviewed`. Passing it with any other status is
   **rejected**, not silently ignored — otherwise an operator records a bypass
-  on an item that was never gated.
+  on an item that was never gated. Through `phase.update`/`task.update` the
+  override is the `gate.override` call-context entry, checked first: a
+  non-string value, a status other than `reviewed`, or a context with no actor
+  is refused before anything else about the write.
 - It requires the gate to be **enforcing**. Passing it while `gates.reviewed`
   resolves to `false` (the shipped default) is likewise **rejected**
   (`GateOverrideGateDisabled`), for the same reason: there is nothing to
@@ -371,8 +482,9 @@ rdm phase update <stem> --status reviewed --override-gate "<reason>" --roadmap <
   a `gate_override` block on an item that was never gated — was rejected because
   the record would then mean "a bypass happened" on a write that bypassed
   nothing.
-- The reason, the actor (resolved exactly as a review's author is:
-  `RDM_REVIEW_AUTHOR` → `$USER`/`$USERNAME`) and the date are recorded in a
+- The reason, the actor (on the CLI resolved exactly as a review's author is:
+  `RDM_REVIEW_AUTHOR` → `$USER`/`$USERNAME`; through an operation, the call
+  context's actor) and the date are recorded in a
   `gate_override` frontmatter block, surfaced by `rdm phase show` /
   `rdm task show` in both text and JSON.
 - It is **cleared whenever the item leaves `reviewed`**, including through the
@@ -403,7 +515,7 @@ rather than an automated check:
   `task/retire-static-grep-harnesses` owns.
 
 The enforcement that survives is core's own refusal to honour an override
-that lacks a reason, plus `rdm-core/tests/gate.rs`'s
+that lacks a reason, plus `rdm-ext-gates/tests/gate.rs`'s
 `an_override_waives_a_and_b_but_never_c` /
 `an_empty_override_reason_is_refused` /
 `an_override_is_recorded_then_cleared_on_leaving_reviewed`.
@@ -435,31 +547,33 @@ test**. (The 8 "definitions" include `rdm-server`'s own `update_phase` /
 and a one-shot `clippy -D warnings` / `nextest` cliff across five crates.
 
 **Rejected.** Instead the three public signatures stay byte-identical and gain
-gated siblings:
+siblings that stamp the gate's decision:
 
-- `ops::phase::update_phase_gated`
-- `ops::phase::update_phase_with_estimate_gated`
-- `ops::task::update_task_gated`
+- `ops::phase::update_phase_with_gate_override`
+- `ops::phase::update_phase_with_estimate_and_gate_override`
+- `ops::task::update_task_with_gate_override`
 
-Each takes the same argument list plus a trailing `gate: &ReviewedGate<'_>`.
-Blast radius: **4 production call-site moves, 0 test edits** — confirmed by
-`cargo build --workspace` being green after the core change and *before* any
-caller was touched.
+Each takes the same argument list plus a trailing
+`gate_override: GateOverrideUpdate`: the decision `rdm_ext_gates::decide` (or
+`gate.check`) made for the write. (They were the `*_gated` entries, taking a
+`&ReviewedGate`, until the gate moved out of core into the `gates`
+extension.) Blast radius when introduced: **4 production call-site moves, 0
+test edits**.
 
 `update_phase_with_estimate` does **not** delegate to `update_phase` (both call
-`apply_phase_update` independently), so each needs its own gated sibling.
+`apply_phase_update` independently), so each needs its own sibling.
 
 ### Exactly one store write per call
 
-Each gated entry is a thin shell over a shared private `*_inner(…,
-gate_override: GateOverrideUpdate)`. A wrapper that called the ungated
+Each `*_with_gate_override` entry is a thin shell over a shared private
+`*_inner(…, gate_override: GateOverrideUpdate)`. A wrapper that called the ungated
 primitive and then wrote `gate_override` separately would journal the path
 twice and trip `rdm-store-fs`'s content-digest optimistic-concurrency
 precondition (`docs/lost-update-evaluation.md`). Single write is a hard
 requirement, not a style preference.
 
-The gate is evaluated **before** the load+write, so a refusal leaves the file
-untouched.
+The gate is decided **before** the load+write — `gate.check` is read-only and
+the writer stamps its decision — so a refusal leaves the file untouched.
 
 ### The ungated allowlist
 
@@ -476,9 +590,9 @@ static call-graph grep over `*.rs` source with planted-mutation self-tests. It
 was retired by the operator amendment to the `retire-static-grep-harnesses`
 plan (2026-09-23), which extended the grep-only-harness retirement to
 Rust-source greps as well as prose. The convention — every non-test call to an
-ungated primitive stays on the allowlist above, every user-facing status-write
-surface uses a `_gated` entry, and every gated wrapper's `# Errors` block
-enumerates every `Gate*` variant `rdm-core/src/error.rs` declares — is now held
+ungated primitive stays on the allowlist above, and every user-facing
+status-write surface decides the gate and writes through a
+`*_with_gate_override` entry — is now held
 by convention, the "Deliberately UNGATED" comments at each allowlisted call
 site, and code review, rather than by an automated check.
 
@@ -493,7 +607,7 @@ than inside a behavioral phase. The allowlist holds the boundary until then.
   which time the item's `reviewed` transition has already been gated.
 - **The primitives themselves are not gated.** They are deliberately
   unchecked; the allowlist harness, not a runtime check, is what bounds their
-  callers. `rdm-core/tests/gate.rs`'s
+  callers. `rdm-ext-gates/tests/gate.rs`'s
   `gated_entry_refuses_where_ungated_primitive_writes` asserts the split is
   intentional and visible rather than an oversight.
 - **The gate checks records and nothing else.** `rdm-land` marks a landed
@@ -501,28 +615,32 @@ than inside a behavioral phase. The allowlist holds the boundary until then.
 
 ## Coverage
 
-The gate is enforced on three surfaces, and each is covered where it can
+The gate is enforced on every surface, and each is covered where it can
 actually fail rather than only where its call site can be grepped:
 
 | Surface | Coverage |
 |---|---|
-| the rule itself | `rdm-core/tests/gate.rs` — every branch, the fixed order, and the fail-closed probe cases against `MemoryStore` + `MemoryWorktreeProbe` |
-| follow-up chains | `rdm-core/tests/gate.rs` — one negative per chain invariant (`a_review_that_follows_itself_terminates_and_is_refused` and `a_hand_written_cycle_terminates_and_is_refused` for 1; `a_follow_up_whose_followed_review_is_missing_is_refused` and `a_follows_id_that_can_name_no_review_file_is_a_missing_link` for 2; `a_chain_cannot_borrow_another_plans_full_review` and `a_followed_review_that_is_not_a_change_review_is_refused` for 3; `a_followed_review_that_did_not_approve_breaks_the_chain` for 4; `a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix` and `a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain` for 5; `a_follow_up_that_does_not_start_where_the_followed_review_ended_is_refused` for 6), the two- and three-link accepted chains, the middle-link and through-a-valid-middle cases, the fail-closed link read, the search rules (`a_full_approve_at_head_satisfies_the_gate_beside_a_broken_follow_up`, `a_chain_failure_at_head_is_reported_in_preference_to_a_stale_review`, `the_first_chain_failure_by_review_id_is_the_one_reported`), the no-probe cases, the override, and a task item |
-| stale selection | `rdm-core/tests/gate.rs` — `a_stale_refusal_names_the_follow_up_whatever_order_the_ids_sort_in` (both id orders), `a_stale_refusal_names_the_tip_of_a_three_link_chain`, `unrelated_stale_reviews_tie_break_by_review_id`, `stale_reviews_that_all_follow_each_other_still_name_one_deterministically` |
+| the rule itself | `rdm-ext-gates/tests/gate.rs` — every branch, the fixed order, and the fail-closed probe cases against `MemoryStore` + `MemoryWorktreeProbe`; the override read from a call context (`an_override_reaches_the_gate_through_the_call_context`, `an_override_without_an_actor_is_refused`, `a_non_string_override_is_refused`). The refusal codes and texts in `rdm-ext-gates/src/error.rs` |
+| follow-up chains | `rdm-ext-gates/tests/gate.rs` — one negative per chain invariant (`a_review_that_follows_itself_terminates_and_is_refused` and `a_hand_written_cycle_terminates_and_is_refused` for 1; `a_follow_up_whose_followed_review_is_missing_is_refused` and `a_follows_id_that_can_name_no_review_file_is_a_missing_link` for 2; `a_chain_cannot_borrow_another_plans_full_review` and `a_followed_review_that_is_not_a_change_review_is_refused` for 3; `a_followed_review_that_did_not_approve_breaks_the_chain` for 4; `a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix` and `a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain` for 5; `a_follow_up_that_does_not_start_where_the_followed_review_ended_is_refused` for 6), the two- and three-link accepted chains, the middle-link and through-a-valid-middle cases, the fail-closed link read, the search rules (`a_full_approve_at_head_satisfies_the_gate_beside_a_broken_follow_up`, `a_chain_failure_at_head_is_reported_in_preference_to_a_stale_review`, `the_first_chain_failure_by_review_id_is_the_one_reported`), the no-probe cases, the override, and a task item |
+| stale selection | `rdm-ext-gates/tests/gate.rs` — `a_stale_refusal_names_the_follow_up_whatever_order_the_ids_sort_in` (both id orders), `a_stale_refusal_names_the_tip_of_a_three_link_chain`, `unrelated_stale_reviews_tie_break_by_review_id`, `stale_reviews_that_all_follow_each_other_still_name_one_deterministically` |
 | starting a follow-up | `rdm-core/src/change.rs` tests (`resolve_follow_up_target_*`: ancestry, the reverse direction, no merge base, the empty range) and `rdm-core/tests/ops.rs` (`create_review_*follow*`: the stamped base, the inherited plan, each refusal) |
+| the `validate` backstop and `gate.check` | `rdm-ext-gates/tests/validate.rs` — an in-process host with a stand-in writer: a write into `reviewed` refused without records and accepted with them, an override recorded or not, an override of a disabled gate, writes that do not enter `reviewed`, and each `gate.check` decision |
+| `phase.update` / `task.update` | `rdm-ext-roadmaps/tests/gate_check.rs`, `rdm-ext-tasks/tests/gate_check.rs` — the update hands a stand-in `gate.check` its item and stamps its override, a refusal stages nothing, and without a `gates` extension an enabled gate refuses while a disabled one writes; the `op_parity` rows for both commands |
+| the implied requirement | `rdm-core` `config::tests::implied_requirements_*` and `root::tests::required_extensions_merges_the_implied_gates_requirement`; `rdm-cli` `extensions::tests::a_gates_enabled_repo_is_refused_without_the_gates_extension` (and the injected-env case); `rdm-cli/tests/cli_ext.rs::a_gates_enabled_repo_requires_the_gates_extension` |
 | `rdm-cli` | `rdm-cli/tests/cli_gate.rs` — the full ladder end to end through the real binary, against a temp plan repo and a real `rdm worktree add` worktree; the follow-up chain accepted and refused for a phase and a task, the three-link chain, and the stale refusal naming the follow-up. `rdm-cli/tests/cli_review_change.rs` — `review start --follows` and each of its refusals |
-| `rdm-server` | `rdm-server/tests/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link |
+| `rdm-server` | `rdm-server/tests/reviewed_gate.rs` — `PATCH` to `status: reviewed` refused **409** per precondition (the gates extension's errors, mapped by class: `problem::tests::from_extension_error_maps_each_class`) and allowed once the records exist, for phases and tasks; plus the opt-in and other-transitions-unaffected cases, and a follow-up over a `request-changes` full review refused **409** naming the link |
 | the worktree probe (`rdm_core::worktree::RepoWorktreeProbe` over `rdm-git`'s `GitWorktreeRepo`) | `rdm-git/src/worktree.rs` tests, against real git — the roadmap-over-stale-phase resolution (`probe_prefers_shared_roadmap_over_stale_phase`, `probe_falls_back_to_the_roadmap_worktree_for_a_phase`), the task branch (`probe_resolves_a_task_worktree`), dirty-path reporting (`probe_reports_a_dirty_worktree_with_its_paths`), benign misses (`probe_reports_no_worktree_rather_than_failing_on_a_miss`), and `status_porcelain_at` erroring outside a repo |
 
-The threading (the ungated allowlist and the `_gated`-entry boundary) was
+The threading (the ungated allowlist and the gated-entry boundary) was
 previously covered by `scripts/verify-reviewed-gate.sh` §§ A–C; that harness
 was retired (see "The ungated allowlist" above) and it is now held by code
-review rather than an automated check. The feature split
-(`commands::build_gate_probe` staying the one place that names `rdm_git::`)
-lost only its static single-call-site grep (§ D) — CI's feature-matrix step
-(`.github/workflows/ci.yml`'s `cargo check -p rdm-cli --no-default-features`
-and its sibling checks) still fails the build if an update arm calls
-`rdm_git::` without the feature guard.
+review rather than an automated check. The feature split (the probe built in
+one place, `commands::prepare_status_write`, and `rdm_ext_gates` named in one
+place, `commands::reviewed_gate_update`) lost only its static single-call-site
+grep (§ D) — CI's feature-matrix step (`.github/workflows/ci.yml`'s
+`cargo check -p rdm-cli --no-default-features` and its sibling checks) still
+fails the build if an update arm calls a feature-only crate without the
+feature guard.
 
 The `rdm-server` row exists because a static call-site grep cannot see a gate
 that is wired but not enforcing: a wrong config key, a wrong file, or an error

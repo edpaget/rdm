@@ -199,9 +199,10 @@ pub fn kebab(name: &str) -> String {
 }
 
 /// The status class of a core error, from one table: a missing thing is
-/// `not-found`; a duplicate, stale or state conflict is `conflict`; a gate
-/// refusal or refused write is `refused`; a parse or validation failure of
-/// what the caller passed is `invalid-input`; anything else `internal`.
+/// `not-found`; a duplicate, stale or state conflict is `conflict`; a
+/// refused write or a repo this rdm cannot serve is `refused`; a parse or
+/// validation failure of what the caller passed is `invalid-input`;
+/// anything else `internal`.
 #[must_use]
 pub fn class_of(err: &CoreError) -> ErrorClass {
     use CoreError as E;
@@ -243,14 +244,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::StaleWrite { .. }
         | E::ChangesetPathOverwritten { .. }
         | E::ChangesetDeletePathRecreated { .. } => ErrorClass::Conflict,
-        E::GateNoApprovedPlan(_)
-        | E::GateNoApprovedChangeReview { .. }
-        | E::GateWorktreeDirty { .. }
-        | E::GateWorktreeUnobservable { .. }
-        | E::GateStaleChangeReview { .. }
-        | E::GateFollowUpChain { .. }
-        | E::GateOverrideGateDisabled
-        | E::RepoRequiresNewerRdm { .. }
+        E::RepoRequiresNewerRdm { .. }
         | E::BodyClobberRefused
         | E::MinRdmVersionTooNew { .. }
         | E::WriteRefused { .. } => ErrorClass::Refused,
@@ -273,7 +267,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ReviewFollowsImplementsMismatch { .. }
         | E::ChangeFollowUpNotAncestor { .. }
         | E::ChangeFollowUpEmptyRange { .. }
-        | E::GateOverrideEmptyReason
         | E::ReviewSourceItemMismatch { .. }
         | E::ReviewSourceBranchChanged { .. }
         | E::ReviewSourceDetached { .. }
@@ -345,16 +338,22 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
 }
 
 /// The status-write environment over a host's workspace ports, the
-/// configuration a status write resolves, and the `gate.override` context
-/// entry — shared by `task.update` and `phase.update`.
+/// configuration a status write resolves, the `gate.override` context
+/// entry, and the `reviewed` gate reached through the host's `gate.check`
+/// operation — shared by `task.update` and `phase.update`.
 pub mod status {
     use std::path::{Path, PathBuf};
 
     use rdm_core::config::{Config, GlobalConfig};
+    use rdm_core::item_ref::ItemRef;
+    use rdm_core::model::GateOverride;
+    use rdm_core::ops::GateOverrideUpdate;
     use rdm_core::ops::status_write::StatusWriteEnv;
     use rdm_core::source::WorktreeRepo;
+    use rdm_core::worktree::WorktreeObservation;
     use rdm_host::{
-        ExtensionError, Host, HostChangeSource, HostStore, HostWorktreeRepo, RepoFacet, RepoRole,
+        ErrorClass, ExtensionError, Host, HostChangeSource, HostStore, HostWorktreeRepo, RepoFacet,
+        RepoRole,
     };
 
     use crate::Kit;
@@ -362,6 +361,12 @@ pub mod status {
     /// The context entry carrying an operator's override of the `reviewed`
     /// gate: the reason, a string.
     pub const GATE_OVERRIDE: &str = "gate.override";
+
+    /// The operation that evaluates the `reviewed` gate.
+    pub const GATE_CHECK: &str = "gate.check";
+
+    /// The extension that offers [`GATE_CHECK`].
+    const GATES: &str = rdm_core::config::GATES_EXTENSION;
 
     /// `rdm.toml` as the update commands read it: missing or unparsable is
     /// the default config.
@@ -413,40 +418,111 @@ pub mod status {
         .map_err(|e| kit.core(e))
     }
 
-    /// The `gate.override` reason in the call's context, with the actor
-    /// it is recorded against; `None` without one. `reviewed` says whether
-    /// the write sets status `reviewed`, the only transition the override
-    /// applies to.
+    /// Refuses a `gate.override` in the call's context that the write
+    /// cannot carry. `reviewed` says whether the write sets status
+    /// `reviewed`, the only transition the override applies to.
+    ///
+    /// Checked up front, before anything else about the write, so a
+    /// misplaced override is refused with the writer's own code. The gate
+    /// ([`reviewed_gate`]) reads the override itself.
     ///
     /// # Errors
     ///
-    /// An `invalid-input` error for an override without status `reviewed`,
-    /// an override that is not a string, or an override with no actor.
-    pub fn gate_override(
+    /// An `invalid-input` error for an override that is not a string, an
+    /// override without status `reviewed`, or an override with no actor.
+    pub fn refuse_override_unless_reviewed(
         kit: Kit,
         host: &dyn Host,
         reviewed: bool,
-    ) -> Result<Option<(String, String)>, ExtensionError> {
+    ) -> Result<(), ExtensionError> {
         let Some(value) = host.context().get(GATE_OVERRIDE) else {
-            return Ok(None);
+            return Ok(());
         };
-        let reason = value.as_str().ok_or_else(|| {
-            kit.invalid_input(format!(
+        if !value.is_string() {
+            return Err(kit.invalid_input(format!(
                 "the `{GATE_OVERRIDE}` context entry must be a string"
-            ))
-        })?;
+            )));
+        }
         if !reviewed {
             return Err(kit.invalid_input(format!(
                 "`{GATE_OVERRIDE}` can only be used with status reviewed — it bypasses the \
                  `reviewed` transition gate, and no other transition is gated"
             )));
         }
-        let actor = host.context().actor().ok_or_else(|| {
-            kit.invalid_input(format!(
+        if host.context().actor().is_none() {
+            return Err(kit.invalid_input(format!(
                 "`{GATE_OVERRIDE}` needs an actor in the call context"
-            ))
-        })?;
-        Ok(Some((reason.to_string(), actor.to_string())))
+            )));
+        }
+        Ok(())
+    }
+
+    /// The `gate_override` update a `reviewed` write of `item` stamps, as
+    /// the host's `gate.check` operation decides it.
+    ///
+    /// `observed` is the writer's one observation of the item's worktree,
+    /// taken before the write; `enabled` is whether the gate is enabled for
+    /// `project`. The decision maps onto the write: `not-applicable` clears
+    /// an override only as the item leaves `reviewed`, `satisfied` clears
+    /// it, and `overridden` stamps the override `gate.check` returns.
+    ///
+    /// It fails closed when no extension offers `gate.check`: an enabled
+    /// gate refuses the write, and a `gate.override` in the context is
+    /// refused as having nothing to bypass.
+    ///
+    /// # Errors
+    ///
+    /// The gate's own refusals (`gates.*`) and every other failure of the
+    /// call, unchanged; with no `gates` extension registered, a `refused`
+    /// error when `enabled`, else an `invalid-input` error for an override.
+    pub fn reviewed_gate(
+        kit: Kit,
+        store: &mut HostStore<'_>,
+        project: &str,
+        item: &ItemRef,
+        enabled: bool,
+        observed: Option<WorktreeObservation>,
+    ) -> Result<GateOverrideUpdate, ExtensionError> {
+        let mut input = serde_json::json!({ "project": project, "item": item });
+        if let Some(observed) = observed {
+            input["observed"] = serde_json::to_value(observed)
+                .map_err(|err| kit.internal("serialize", err.to_string()))?;
+        }
+        let output = match store.host().call(GATE_CHECK, input) {
+            Ok(output) => output,
+            Err(rdm_host::Error::UnknownOperation { .. }) => {
+                if enabled {
+                    return Err(ExtensionError::new(
+                        format!("{}.gate-unenforced", kit.ns()),
+                        format!(
+                            "the `reviewed` gate is enabled for project `{project}` but no \
+                             `{GATES}` extension is registered to enforce it — use an rdm built \
+                             with the `{GATES}` extension"
+                        ),
+                        ErrorClass::Refused,
+                    ));
+                }
+                if store.host_ref().context().get(GATE_OVERRIDE).is_some() {
+                    return Err(kit.invalid_input(format!(
+                        "`{GATE_OVERRIDE}` has nothing to bypass: no `{GATES}` extension is \
+                         registered"
+                    )));
+                }
+                return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
+            }
+            Err(err) => return Err(ExtensionError::from(err)),
+        };
+        let malformed = || kit.internal("gate-check", format!("{GATE_CHECK} returned {output}"));
+        match output["decision"].as_str() {
+            Some("not-applicable") => Ok(GateOverrideUpdate::ClearOnLeavingReviewed),
+            Some("satisfied") => Ok(GateOverrideUpdate::Clear),
+            Some("overridden") => {
+                serde_json::from_value::<GateOverride>(output["override"].clone())
+                    .map(GateOverrideUpdate::Set)
+                    .map_err(|_| malformed())
+            }
+            _ => Err(malformed()),
+        }
     }
 
     fn reason_or(host: &dyn Host, role: RepoRole, fallback: &str) -> String {
@@ -833,7 +909,7 @@ mod tests {
             ErrorClass::Conflict
         );
         assert_eq!(
-            class_of(&CoreError::GateNoApprovedPlan("x".to_string())),
+            class_of(&CoreError::BodyClobberRefused),
             ErrorClass::Refused
         );
         assert_eq!(class_of(&CoreError::EmptyTitle), ErrorClass::InvalidInput);

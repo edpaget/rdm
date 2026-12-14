@@ -1,8 +1,9 @@
 //! The read-only **worktree** port.
 //!
-//! The `reviewed` transition gate ([`crate::ops::gate`]) has to answer one
-//! question about the *source* repository — "is the worktree this item is
-//! being implemented in clean?" — without rdm-core depending on git. This is
+//! The `reviewed` transition gate (the `gates` extension, `rdm-ext-gates`)
+//! has to answer one question about the *source* repository — "is the
+//! worktree this item is being implemented in clean?" — without rdm-core
+//! depending on git. This is
 //! exactly the separation [`SourceRepo`](crate::source::SourceRepo) /
 //! [`MemorySourceRepo`](crate::source::MemorySourceRepo) already keep for a
 //! `change/<sha>` review's anchors, and this port is shaped verbatim on it.
@@ -15,8 +16,9 @@
 //! [`RepoWorktreeProbe`] is the production implementation: it holds the
 //! review-source policy and asks every git question through the kernel's
 //! read-only [`WorktreeRepo`] port, which `rdm-git`'s `GitWorktreeRepo`
-//! implements. [`MemoryWorktreeProbe`] is the in-memory double
-//! [`crate::ops::gate`] is unit-tested against.
+//! implements. [`MemoryWorktreeProbe`] is the in-memory double the gate is
+//! unit-tested against. [`WorktreeObservation`] is one probe answer kept as
+//! data, the form the gate receives it in.
 //!
 //! [`parse_porcelain`] is the pure `git status --porcelain` reader both
 //! implementations share, and core owns its semantics outright: it is
@@ -42,7 +44,7 @@ use crate::store::Store;
 pub const WORKTREE_PATH_CAP: usize = 20;
 
 /// What a [`WorktreeProbe`] reports about one item's worktree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeCheck {
     /// Absolute path of the worktree, as the refusal should name it.
     pub path: String,
@@ -89,6 +91,76 @@ impl WorktreeCheck {
     #[must_use]
     pub fn is_clean(&self) -> bool {
         self.observable && self.dirty.is_empty()
+    }
+}
+
+/// A [`WorktreeProbe`]'s one answer about one item, kept as data.
+///
+/// The `reviewed` gate observes an item's worktree once per write. A writer
+/// whose probe is bound to an explicit source checkout takes that answer
+/// before the write and hands it to the gate as this value, so the gate
+/// never needs the probe itself — and a gate reached through the extension
+/// host receives it as JSON, tagged by `kind`:
+/// `{"kind": "none"}`, `{"kind": "check", …}` or
+/// `{"kind": "error", "message": …}`.
+///
+/// ```
+/// use rdm_core::item_ref::ItemRef;
+/// use rdm_core::worktree::{MemoryWorktreeProbe, WorktreeObservation};
+///
+/// let item = ItemRef::Task { slug: "fix".to_string() };
+/// let clean = MemoryWorktreeProbe::new().with_worktree(&item, "/wt/fix", &[]);
+/// let seen = WorktreeObservation::observe(&clean, &item);
+/// assert!(seen.clone().into_result().unwrap().unwrap().is_clean());
+///
+/// let json = serde_json::to_value(&seen).unwrap();
+/// assert_eq!(json["kind"], "check");
+/// let back: WorktreeObservation = serde_json::from_value(json).unwrap();
+/// assert_eq!(back, seen);
+///
+/// let none = WorktreeObservation::observe(&MemoryWorktreeProbe::new(), &item);
+/// assert_eq!(none, WorktreeObservation::None);
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum WorktreeObservation {
+    /// rdm manages no worktree for the item: the probe's benign miss.
+    None,
+    /// The worktree the probe found, and what it saw there.
+    Check(WorktreeCheck),
+    /// The probe failed; the error's text.
+    Error {
+        /// What went wrong, as the probe's error displays.
+        message: String,
+    },
+}
+
+impl WorktreeObservation {
+    /// `probe`'s answer for `item`, taken now with one probe call. An
+    /// error is kept as its text.
+    #[must_use]
+    pub fn observe(probe: &dyn WorktreeProbe, item: &ItemRef) -> Self {
+        match probe.worktree_for(item) {
+            Ok(None) => Self::None,
+            Ok(Some(check)) => Self::Check(check),
+            Err(err) => Self::Error {
+                message: err.to_string(),
+            },
+        }
+    }
+
+    /// The answer in the shape [`WorktreeProbe::worktree_for`] gives it,
+    /// with an error as its text.
+    ///
+    /// # Errors
+    ///
+    /// The probe error's text, for [`WorktreeObservation::Error`].
+    pub fn into_result(self) -> std::result::Result<Option<WorktreeCheck>, String> {
+        match self {
+            Self::None => Ok(None),
+            Self::Check(check) => Ok(Some(check)),
+            Self::Error { message } => Err(message),
+        }
     }
 }
 

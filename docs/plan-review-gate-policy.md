@@ -62,7 +62,7 @@ from ever completing.
    exhausted; that outcome was expressible in the existing vocabulary, and a
    `planned` rung would not have changed what an observer learned from it.
 
-3. **The `reviewed` gate makes the rung unnecessary.** `rdm-core/tests/gate.rs`
+3. **The `reviewed` gate makes the rung unnecessary.** `rdm-ext-gates/tests/gate.rs`
    demonstrates that an item with no approved plan *cannot reach `reviewed` at
    all* once `gates.reviewed` is on. Implementation-without-plan is blocked at
    the exit, transitively, so there is nothing left for an intermediate status

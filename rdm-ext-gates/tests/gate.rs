@@ -1,20 +1,179 @@
-//! Core-level coverage of the write-time `reviewed` transition gate.
+//! Coverage of the write-time `reviewed` transition gate.
 //!
 //! Everything here runs against [`MemoryStore`] plus
 //! [`MemoryWorktreeProbe`] — no git, no filesystem — which is the whole point
 //! of pushing the worktree question behind a port: the three preconditions,
 //! their fixed evaluation order, and the fail-closed branches are all
 //! exercisable as pure logic.
+//!
+//! A test describes the gate as a [`Gate`]: enforcing over a probe, or
+//! disabled, with an optional override. Each evaluation observes the probe
+//! once, as a writer does before its write, and hands the gate that
+//! [`WorktreeObservation`]. The gated writes are [`decide`] plus core's
+//! `*_with_gate_override` write, the pair every surface runs.
 
 use chrono::{NaiveDate, Utc};
 use rdm_core::document::Document;
-use rdm_core::error::Error;
+use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
-use rdm_core::ops::gate::{GateDecision, ReviewedGate, check_reviewed_gate};
 use rdm_core::ops::{BodyUpdate, TagsUpdate, TitleUpdate};
-use rdm_core::store::MemoryStore;
-use rdm_core::worktree::MemoryWorktreeProbe;
+use rdm_core::store::{MemoryStore, Store};
+use rdm_core::worktree::{MemoryWorktreeProbe, WorktreeObservation, WorktreeProbe};
+use rdm_ext_gates::{Error, GateDecision, ReviewedGate, decide};
+use rdm_host::CallContext;
+use serde_json::json;
+
+/// The gate a test evaluates a write against.
+struct Gate<'a> {
+    enabled: bool,
+    probe: Option<&'a dyn WorktreeProbe>,
+    over: Option<(&'a str, &'a str)>,
+}
+
+impl<'a> Gate<'a> {
+    /// A gate enforcing over `probe`, observed at each evaluation.
+    fn enforcing(probe: Option<&'a dyn WorktreeProbe>) -> Self {
+        Gate {
+            enabled: true,
+            probe,
+            over: None,
+        }
+    }
+
+    /// A gate that is not enforcing.
+    fn disabled() -> Self {
+        Gate {
+            enabled: false,
+            probe: None,
+            over: None,
+        }
+    }
+
+    /// The gate with an operator override of `reason` by `actor`.
+    fn with_override(mut self, reason: &'a str, actor: &'a str) -> Self {
+        self.over = Some((reason, actor));
+        self
+    }
+
+    /// The [`ReviewedGate`] one write of `item` is evaluated against: the
+    /// probe observed once, now.
+    fn on(&self, item: &ItemRef) -> ReviewedGate {
+        let observed = self
+            .probe
+            .map(|probe| WorktreeObservation::observe(probe, item));
+        let gate = if self.enabled {
+            ReviewedGate::enforcing(observed)
+        } else {
+            ReviewedGate::disabled()
+        };
+        match self.over {
+            Some((reason, actor)) => gate.with_override(reason, actor),
+            None => gate,
+        }
+    }
+}
+
+/// [`rdm_ext_gates::check_reviewed_gate`] for `item` under `gate`.
+fn check_reviewed_gate(
+    store: &impl Store,
+    project: &str,
+    item: &ItemRef,
+    gate: &Gate<'_>,
+) -> rdm_ext_gates::Result<GateDecision> {
+    rdm_ext_gates::check_reviewed_gate(store, project, item, &gate.on(item))
+}
+
+/// A phase status write under `gate`: the gate's decision, then core's one
+/// write stamping it.
+#[allow(clippy::too_many_arguments)]
+fn update_phase_gated(
+    store: &mut impl Store,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+    status: Option<PhaseStatus>,
+    tags: TagsUpdate,
+    body: BodyUpdate,
+    commit: Option<String>,
+    review_sha: Option<String>,
+    review_branch: Option<String>,
+    started_head: Option<String>,
+    title: TitleUpdate,
+    gate: &Gate<'_>,
+) -> rdm_ext_gates::Result<Document<Phase>> {
+    let item = ItemRef::Phase {
+        roadmap: roadmap.to_string(),
+        stem: stem.to_string(),
+    };
+    let update = decide(
+        &*store,
+        project,
+        &item,
+        status == Some(PhaseStatus::Reviewed),
+        &gate.on(&item),
+    )?;
+    Ok(rdm_core::ops::phase::update_phase_with_gate_override(
+        store,
+        project,
+        roadmap,
+        stem,
+        status,
+        tags,
+        body,
+        commit,
+        review_sha,
+        review_branch,
+        started_head,
+        title,
+        update,
+    )?)
+}
+
+/// A task status write under `gate`: the gate's decision, then core's one
+/// write stamping it.
+#[allow(clippy::too_many_arguments)]
+fn update_task_gated(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    status: Option<TaskStatus>,
+    priority: Option<Priority>,
+    tags: TagsUpdate,
+    body: BodyUpdate,
+    commit: Option<String>,
+    review_sha: Option<String>,
+    review_branch: Option<String>,
+    started_head: Option<String>,
+    title: TitleUpdate,
+    gate: &Gate<'_>,
+) -> rdm_ext_gates::Result<Document<Task>> {
+    let item = ItemRef::Task {
+        slug: slug.to_string(),
+    };
+    let update = decide(
+        &*store,
+        project,
+        &item,
+        status == Some(TaskStatus::Reviewed),
+        &gate.on(&item),
+    )?;
+    Ok(rdm_core::ops::task::update_task_with_gate_override(
+        store,
+        project,
+        slug,
+        status,
+        priority,
+        tags,
+        body,
+        commit,
+        review_sha,
+        review_branch,
+        started_head,
+        title,
+        update,
+    )?)
+}
 
 const PROJECT: &str = "demo";
 const ROADMAP: &str = "gates";
@@ -184,7 +343,7 @@ fn add_change_review(
 #[test]
 fn a_disabled_gate_never_fires() {
     let store = seed();
-    let d = check_reviewed_gate(&store, PROJECT, &phase_item(), &ReviewedGate::disabled()).unwrap();
+    let d = check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::disabled()).unwrap();
     assert_eq!(d, GateDecision::NotApplicable);
 }
 
@@ -200,7 +359,7 @@ fn a_disabled_gate_refuses_an_override_rather_than_dropping_it() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::disabled().with_override("operator: hotfix", "alice"),
+        &Gate::disabled().with_override("operator: hotfix", "alice"),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateOverrideGateDisabled), "{err:?}");
@@ -223,7 +382,7 @@ fn a_disabled_gate_refuses_an_override_before_validating_its_reason() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::disabled().with_override("   ", "alice"),
+        &Gate::disabled().with_override("   ", "alice"),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateOverrideGateDisabled), "{err:?}");
@@ -233,13 +392,8 @@ fn a_disabled_gate_refuses_an_override_before_validating_its_reason() {
 fn precondition_a_refuses_with_no_approved_plan() {
     let mut store = seed();
     // No plan at all.
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(ref i) if i == "phase/gates/phase-1-enforce"));
     let msg = err.to_string();
     assert!(
@@ -253,13 +407,8 @@ fn precondition_a_refuses_with_no_approved_plan() {
 
     // A plan that is merely a draft does not satisfy (a).
     add_plan(&mut store, "draft-plan", &phase_item(), PlanStatus::Draft);
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
 
     // Nor does a superseded one — (a) fails first, so the operator is told to
@@ -270,13 +419,8 @@ fn precondition_a_refuses_with_no_approved_plan() {
         &phase_item(),
         PlanStatus::Superseded,
     );
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
 }
 
@@ -287,13 +431,8 @@ fn precondition_b_refuses_with_no_approving_change_review_and_lists_every_plan()
     add_plan(&mut store, "plan-two", &phase_item(), PlanStatus::Approved);
 
     // No change review at all.
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     let Error::GateNoApprovedChangeReview { ref plans, .. } = err else {
         panic!("expected GateNoApprovedChangeReview, got {err:?}");
     };
@@ -317,12 +456,7 @@ fn precondition_b_refuses_with_no_approving_change_review_and_lists_every_plan()
         ReviewState::Submitted,
     );
     assert!(matches!(
-        check_reviewed_gate(
-            &store,
-            PROJECT,
-            &phase_item(),
-            &ReviewedGate::enforcing(None)
-        ),
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)),
         Err(Error::GateNoApprovedChangeReview { .. })
     ));
 
@@ -335,12 +469,7 @@ fn precondition_b_refuses_with_no_approving_change_review_and_lists_every_plan()
         ReviewState::Draft,
     );
     assert!(matches!(
-        check_reviewed_gate(
-            &store,
-            PROJECT,
-            &phase_item(),
-            &ReviewedGate::enforcing(None)
-        ),
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)),
         Err(Error::GateNoApprovedChangeReview { .. })
     ));
 
@@ -354,12 +483,7 @@ fn precondition_b_refuses_with_no_approving_change_review_and_lists_every_plan()
         ReviewState::Submitted,
     );
     assert!(matches!(
-        check_reviewed_gate(
-            &store,
-            PROJECT,
-            &phase_item(),
-            &ReviewedGate::enforcing(None)
-        ),
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)),
         Err(Error::GateNoApprovedChangeReview { .. })
     ));
 }
@@ -375,13 +499,7 @@ fn an_addressed_review_submitted_with_approve_still_counts() {
         Some(Verdict::Approve),
         ReviewState::Addressed,
     );
-    let d = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap();
+    let d = check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap();
     assert!(matches!(d, GateDecision::Satisfied { ref plan, .. } if plan == "plan-one"));
 }
 
@@ -406,7 +524,7 @@ fn precondition_c_refuses_a_dirty_worktree_and_names_the_paths() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     let Error::GateWorktreeDirty {
@@ -448,7 +566,7 @@ fn precondition_c_is_skipped_when_no_worktree_is_known() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap();
     assert!(matches!(d, GateDecision::Satisfied { .. }));
@@ -470,7 +588,7 @@ fn an_unobservable_worktree_refuses_rather_than_reading_as_clean() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
@@ -489,7 +607,7 @@ fn the_evaluation_order_is_fixed_a_then_b_then_c() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
@@ -503,7 +621,7 @@ fn the_evaluation_order_is_fixed_a_then_b_then_c() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
@@ -530,7 +648,7 @@ fn all_three_preconditions_holding_yields_satisfied() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap();
     assert_eq!(
@@ -557,7 +675,7 @@ fn the_gate_reads_through_the_same_store_the_write_goes_through() {
         ReviewState::Submitted,
     );
     // Nothing committed; the reads still see it.
-    let doc = rdm_core::ops::phase::update_phase_gated(
+    let doc = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -570,7 +688,7 @@ fn the_gate_reads_through_the_same_store_the_write_goes_through() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap();
     assert_eq!(doc.frontmatter.status, PhaseStatus::Reviewed);
@@ -585,7 +703,7 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
     let mut store = seed();
 
     // The gated phase entry refuses: no records exist.
-    let err = rdm_core::ops::phase::update_phase_gated(
+    let err = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -598,7 +716,7 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
@@ -626,7 +744,7 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
     assert_eq!(doc.frontmatter.status, PhaseStatus::Reviewed);
 
     // Same for tasks.
-    let err = rdm_core::ops::task::update_task_gated(
+    let err = update_task_gated(
         &mut store,
         PROJECT,
         "solo",
@@ -639,7 +757,7 @@ fn gated_entry_refuses_where_ungated_primitive_writes() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
@@ -672,7 +790,7 @@ fn the_gate_only_fires_on_a_transition_to_reviewed() {
         PhaseStatus::Blocked,
         PhaseStatus::WontFix,
     ] {
-        rdm_core::ops::phase::update_phase_gated(
+        update_phase_gated(
             &mut store,
             PROJECT,
             ROADMAP,
@@ -685,7 +803,7 @@ fn the_gate_only_fires_on_a_transition_to_reviewed() {
             None,
             None,
             TitleUpdate::Keep,
-            &ReviewedGate::enforcing(None),
+            &Gate::enforcing(None),
         )
         .unwrap_or_else(|e| panic!("{status} must not be gated, got {e}"));
     }
@@ -712,7 +830,7 @@ fn rewriting_reviewed_onto_an_already_reviewed_item_re_evaluates_the_gate() {
         TitleUpdate::Keep,
     )
     .unwrap();
-    let err = rdm_core::ops::phase::update_phase_gated(
+    let err = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -725,7 +843,7 @@ fn rewriting_reviewed_onto_an_already_reviewed_item_re_evaluates_the_gate() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
@@ -746,7 +864,7 @@ fn an_override_waives_a_and_b_but_never_c() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
+        &Gate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
     )
     .unwrap();
     let GateDecision::Overridden(o) = d else {
@@ -761,7 +879,7 @@ fn an_override_waives_a_and_b_but_never_c() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
+        &Gate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
     )
     .unwrap_err();
     assert!(
@@ -778,7 +896,7 @@ fn an_empty_override_reason_is_refused() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(None).with_override(reason, "alice"),
+            &Gate::enforcing(None).with_override(reason, "alice"),
         )
         .unwrap_err();
         assert!(matches!(err, Error::GateOverrideEmptyReason), "got {err:?}");
@@ -788,7 +906,7 @@ fn an_empty_override_reason_is_refused() {
 #[test]
 fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
     let mut store = seed();
-    let doc = rdm_core::ops::phase::update_phase_gated(
+    let doc = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -801,7 +919,7 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None).with_override("operator: hotfix", "alice"),
+        &Gate::enforcing(None).with_override("operator: hotfix", "alice"),
     )
     .unwrap();
     let o = doc.frontmatter.gate_override.as_ref().expect("recorded");
@@ -809,7 +927,7 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
     assert_eq!(o.actor, "alice");
 
     // Leaving `reviewed` drops it...
-    let doc = rdm_core::ops::phase::update_phase_gated(
+    let doc = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -822,14 +940,14 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap();
     assert!(doc.frontmatter.gate_override.is_none());
 
     // ...so a later bare `reviewed` write is refused again: a stale override
     // can never authorize a second transition.
-    let err = rdm_core::ops::phase::update_phase_gated(
+    let err = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -842,7 +960,7 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
@@ -851,7 +969,7 @@ fn an_override_is_recorded_then_cleared_on_leaving_reviewed() {
 #[test]
 fn a_satisfied_gate_clears_a_previously_recorded_override() {
     let mut store = seed();
-    rdm_core::ops::phase::update_phase_gated(
+    update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -864,7 +982,7 @@ fn a_satisfied_gate_clears_a_previously_recorded_override() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None).with_override("operator: hotfix", "alice"),
+        &Gate::enforcing(None).with_override("operator: hotfix", "alice"),
     )
     .unwrap();
     // Now the real records land; re-writing `reviewed` is authorized on its
@@ -877,7 +995,7 @@ fn a_satisfied_gate_clears_a_previously_recorded_override() {
         Some(Verdict::Approve),
         ReviewState::Submitted,
     );
-    let doc = rdm_core::ops::phase::update_phase_gated(
+    let doc = update_phase_gated(
         &mut store,
         PROJECT,
         ROADMAP,
@@ -890,7 +1008,7 @@ fn a_satisfied_gate_clears_a_previously_recorded_override() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None),
+        &Gate::enforcing(None),
     )
     .unwrap();
     assert!(doc.frontmatter.gate_override.is_none());
@@ -904,12 +1022,12 @@ fn a_task_override_is_recorded_and_a_status_none_update_preserves_it() {
         &store,
         PROJECT,
         &item,
-        &ReviewedGate::enforcing(None).with_override("hotfix", "bob"),
+        &Gate::enforcing(None).with_override("hotfix", "bob"),
     )
     .unwrap();
     assert!(matches!(d, GateDecision::Overridden(_)));
 
-    let doc = rdm_core::ops::task::update_task_gated(
+    let doc = update_task_gated(
         &mut store,
         PROJECT,
         "solo",
@@ -922,7 +1040,7 @@ fn a_task_override_is_recorded_and_a_status_none_update_preserves_it() {
         None,
         None,
         TitleUpdate::Keep,
-        &ReviewedGate::enforcing(None).with_override("hotfix", "bob"),
+        &Gate::enforcing(None).with_override("hotfix", "bob"),
     )
     .unwrap();
     assert_eq!(doc.frontmatter.gate_override.as_ref().unwrap().actor, "bob");
@@ -983,22 +1101,12 @@ fn a_plan_implementing_a_different_item_does_not_satisfy_the_gate() {
         Some(Verdict::Approve),
         ReviewState::Submitted,
     );
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)));
     // ...while the task itself passes.
-    let d = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &task_item("solo"),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap();
+    let d =
+        check_reviewed_gate(&store, PROJECT, &task_item("solo"), &Gate::enforcing(None)).unwrap();
     assert!(matches!(d, GateDecision::Satisfied { .. }));
 }
 
@@ -1017,7 +1125,7 @@ fn gate_rejects_stale_head_and_accepts_matching_later_review() {
     let probe = MemoryWorktreeProbe::new()
         .with_worktree(&item, "/shared", &[])
         .with_head(&item, &"b".repeat(40));
-    let gate = ReviewedGate::enforcing(Some(&probe));
+    let gate = Gate::enforcing(Some(&probe));
     assert!(check_reviewed_gate(&store, PROJECT, &item, &gate).is_err());
     add_change_review(
         &mut store,
@@ -1055,13 +1163,8 @@ fn a_dismissed_approving_change_review_does_not_satisfy_precondition_b() {
         Some(Verdict::Approve),
         ReviewState::Dismissed,
     );
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
     assert!(
         matches!(err, Error::GateNoApprovedChangeReview { .. }),
         "a dismissed approval must read as absent, got {err:?}"
@@ -1080,13 +1183,7 @@ fn a_dismissed_approving_change_review_does_not_satisfy_precondition_b() {
         Some(Verdict::Approve),
         ReviewState::Addressed,
     );
-    let d = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap();
+    let d = check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap();
     assert!(
         matches!(d, GateDecision::Satisfied { ref review_id, .. } if review_id == "2026-09-13-1001-bbbb")
     );
@@ -1112,12 +1209,7 @@ fn a_dismissed_request_changes_review_stays_excluded_too() {
         ReviewState::Draft,
     );
     assert!(matches!(
-        check_reviewed_gate(
-            &store,
-            PROJECT,
-            &phase_item(),
-            &ReviewedGate::enforcing(None)
-        ),
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)),
         Err(Error::GateNoApprovedChangeReview { .. })
     ));
 }
@@ -1151,7 +1243,7 @@ fn a_stale_approving_change_review_is_refused_as_stale_not_absent() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     let Error::GateStaleChangeReview {
@@ -1197,7 +1289,7 @@ fn a_dirty_worktree_with_a_stale_review_still_reports_the_stale_refusal() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
@@ -1219,7 +1311,7 @@ fn an_observed_checkout_with_no_readable_head_cannot_match_an_approval() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&probe)),
+            &Gate::enforcing(Some(&probe)),
         )
         .unwrap_err();
         let Error::GateStaleChangeReview {
@@ -1253,7 +1345,7 @@ fn the_decoupling_never_swallows_precondition_c() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&clean))
+            &Gate::enforcing(Some(&clean))
         )
         .unwrap(),
         GateDecision::Satisfied { .. }
@@ -1266,7 +1358,7 @@ fn the_decoupling_never_swallows_precondition_c() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&dirty)),
+        &Gate::enforcing(Some(&dirty)),
     )
     .unwrap_err();
     assert!(
@@ -1288,7 +1380,7 @@ fn an_override_never_produces_a_stale_refusal() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
+            &Gate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
         )
         .unwrap(),
         GateDecision::Overridden(_)
@@ -1300,7 +1392,7 @@ fn an_override_never_produces_a_stale_refusal() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
+        &Gate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
     )
     .unwrap_err();
     assert!(
@@ -1320,7 +1412,7 @@ fn a_probe_error_never_surfaces_as_a_stale_refusal() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
@@ -1364,7 +1456,7 @@ fn a_fresh_approval_wins_over_a_stale_one_across_plans() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap();
     assert!(
@@ -1388,13 +1480,8 @@ fn a_task_stale_approval_reports_the_same_refusal() {
     let probe = MemoryWorktreeProbe::new()
         .with_worktree(&item, "/wt/solo", &[])
         .with_head(&item, &"c".repeat(40));
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &item,
-        &ReviewedGate::enforcing(Some(&probe)),
-    )
-    .unwrap_err();
+    let err =
+        check_reviewed_gate(&store, PROJECT, &item, &Gate::enforcing(Some(&probe))).unwrap_err();
     let Error::GateStaleChangeReview { ref item, .. } = err else {
         panic!("expected GateStaleChangeReview, got {err:?}");
     };
@@ -1468,25 +1555,20 @@ fn probe_at(head: char) -> MemoryWorktreeProbe {
 }
 
 /// Runs the gate for the phase against a checkout at `head`.
-fn gate_at(store: &MemoryStore, head: char) -> rdm_core::error::Result<GateDecision> {
+fn gate_at(store: &MemoryStore, head: char) -> rdm_ext_gates::Result<GateDecision> {
     let probe = probe_at(head);
     check_reviewed_gate(
         store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
 }
 
 /// Unwraps a [`Error::GateFollowUpChain`] into `(tip, link, problem)`.
 fn chain_refusal(
-    result: rdm_core::error::Result<GateDecision>,
-) -> (
-    String,
-    String,
-    rdm_core::ops::gate::FollowUpChainProblem,
-    String,
-) {
+    result: rdm_ext_gates::Result<GateDecision>,
+) -> (String, String, rdm_ext_gates::FollowUpChainProblem, String) {
     let err = result.expect_err("the gate must refuse");
     let message = err.to_string();
     match err {
@@ -1497,7 +1579,7 @@ fn chain_refusal(
     }
 }
 
-use rdm_core::ops::gate::FollowUpChainProblem as Problem;
+use rdm_ext_gates::FollowUpChainProblem as Problem;
 
 const ROOT: &str = "2026-09-13-1000-root";
 const MIDDLE: &str = "2026-09-13-1100-midl";
@@ -1921,11 +2003,11 @@ fn a_chain_link_that_cannot_be_read_fails_closed_with_the_store_error() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&probe)),
+        &Gate::enforcing(Some(&probe)),
     )
     .unwrap_err();
     assert!(
-        matches!(err, Error::Io(_)),
+        matches!(err, Error::Core(CoreError::Io(_))),
         "a link that cannot be read must surface as its own error, never as a satisfied gate \
          or a chain problem: {err:?}"
     );
@@ -1999,12 +2081,7 @@ fn with_no_probe_a_follow_up_still_needs_its_chain() {
     put(&mut store, root);
     put(&mut store, link(TIP, 'b', Some('a'), Some(ROOT)));
     let unobserved = |store: &MemoryStore| {
-        check_reviewed_gate(
-            store,
-            PROJECT,
-            &phase_item(),
-            &ReviewedGate::enforcing(None),
-        )
+        check_reviewed_gate(store, PROJECT, &phase_item(), &Gate::enforcing(None))
     };
     let (tip, broken, problem, _) = chain_refusal(unobserved(&store));
     assert_eq!(tip, TIP);
@@ -2023,7 +2100,7 @@ fn with_no_probe_a_follow_up_still_needs_its_chain() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&no_worktree)),
+            &Gate::enforcing(Some(&no_worktree)),
         ),
         Err(Error::GateFollowUpChain { .. })
     ));
@@ -2044,13 +2121,8 @@ fn with_no_probe_a_follow_up_over_a_valid_chain_satisfies_the_gate() {
             Some("2026-09-13-1300-root"),
         ),
     );
-    let decision = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &ReviewedGate::enforcing(None),
-    )
-    .unwrap();
+    let decision =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap();
     assert!(
         matches!(decision, GateDecision::Satisfied { ref review_id, .. } if review_id == "2026-09-13-1200-tipp"),
         "{decision:?}"
@@ -2069,7 +2141,7 @@ fn an_override_waives_a_chain_failure_but_never_a_dirty_worktree() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&clean)),
+            &Gate::enforcing(Some(&clean)),
         ),
         Err(Error::GateFollowUpChain { .. })
     ));
@@ -2078,7 +2150,7 @@ fn an_override_waives_a_chain_failure_but_never_a_dirty_worktree() {
             &store,
             PROJECT,
             &phase_item(),
-            &ReviewedGate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
+            &Gate::enforcing(Some(&clean)).with_override("hotfix", "alice"),
         )
         .unwrap(),
         GateDecision::Overridden(_)
@@ -2090,7 +2162,7 @@ fn an_override_waives_a_chain_failure_but_never_a_dirty_worktree() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
+        &Gate::enforcing(Some(&dirty)).with_override("hotfix", "alice"),
     )
     .unwrap_err();
     assert!(
@@ -2109,7 +2181,7 @@ fn a_dirty_worktree_still_refuses_behind_a_valid_chain() {
         &store,
         PROJECT,
         &phase_item(),
-        &ReviewedGate::enforcing(Some(&dirty)),
+        &Gate::enforcing(Some(&dirty)),
     )
     .unwrap_err();
     assert!(
@@ -2128,7 +2200,7 @@ fn a_task_chain_gets_the_same_two_outcomes() {
     let probe = MemoryWorktreeProbe::new()
         .with_worktree(&item, "/wt/solo", &[])
         .with_head(&item, &sha('b'));
-    let gate = ReviewedGate::enforcing(Some(&probe));
+    let gate = Gate::enforcing(Some(&probe));
     assert!(matches!(
         check_reviewed_gate(&store, PROJECT, &item, &gate).unwrap(),
         GateDecision::Satisfied { ref review_id, .. } if review_id == TIP
@@ -2154,7 +2226,7 @@ fn the_gated_phase_write_refuses_a_broken_chain_and_accepts_a_valid_one() {
     amend(&mut store, ROOT, |r| r.state = ReviewState::Submitted);
     let probe = probe_at('b');
     let write = |store: &mut MemoryStore| {
-        rdm_core::ops::phase::update_phase_gated(
+        update_phase_gated(
             store,
             PROJECT,
             ROADMAP,
@@ -2167,7 +2239,7 @@ fn the_gated_phase_write_refuses_a_broken_chain_and_accepts_a_valid_one() {
             None,
             None,
             TitleUpdate::Keep,
-            &ReviewedGate::enforcing(Some(&probe)),
+            &Gate::enforcing(Some(&probe)),
         )
     };
     let err = write(&mut store).unwrap_err();
@@ -2188,7 +2260,7 @@ fn the_gated_phase_write_refuses_a_broken_chain_and_accepts_a_valid_one() {
 // ---------------------------------------------------------------------------
 
 /// Unwraps a [`Error::GateStaleChangeReview`] into `(review_id, message)`.
-fn stale_refusal(result: rdm_core::error::Result<GateDecision>) -> (String, String) {
+fn stale_refusal(result: rdm_ext_gates::Result<GateDecision>) -> (String, String) {
     let err = result.expect_err("the gate must refuse");
     let message = err.to_string();
     match err {
@@ -2306,4 +2378,85 @@ fn a_stale_follow_up_is_never_reported_as_a_chain_failure() {
     });
     let (named, _) = stale_refusal(gate_at(&store, 'c'));
     assert_eq!(named, TIP);
+}
+
+// ---------------------------------------------------------------------------
+// The override reaches the gate through an operation's call context
+// ---------------------------------------------------------------------------
+
+/// A call context of `actor` carrying `gate.override = value`.
+fn override_context(actor: Option<&str>, value: serde_json::Value) -> CallContext {
+    CallContext::new(actor.map(str::to_string))
+        .with_entry(rdm_ext_gates::GATE_OVERRIDE, value)
+        .unwrap()
+}
+
+#[test]
+fn an_override_reaches_the_gate_through_the_call_context() {
+    let mut store = seed();
+    let item = phase_item();
+    let context = override_context(Some("alice"), json!("hotfix"));
+    let gate = ReviewedGate::from_context(true, None, &context).unwrap();
+    let update = decide(&store, PROJECT, &item, true, &gate).unwrap();
+    assert!(
+        matches!(update, rdm_core::ops::GateOverrideUpdate::Set(_)),
+        "{update:?}"
+    );
+    let doc = rdm_core::ops::phase::update_phase_with_gate_override(
+        &mut store,
+        PROJECT,
+        ROADMAP,
+        STEM,
+        Some(PhaseStatus::Reviewed),
+        TagsUpdate::Keep,
+        BodyUpdate::Keep,
+        None,
+        None,
+        None,
+        None,
+        TitleUpdate::Keep,
+        update,
+    )
+    .unwrap();
+    assert_eq!(
+        doc.frontmatter.gate_override,
+        Some(GateOverride {
+            reason: "hotfix".to_string(),
+            actor: "alice".to_string(),
+            at: chrono::Local::now().date_naive(),
+        })
+    );
+}
+
+#[test]
+fn an_override_without_an_actor_is_refused() {
+    let context = override_context(None, json!("hotfix"));
+    let err = ReviewedGate::from_context(true, None, &context).unwrap_err();
+    assert!(matches!(err, Error::GateOverrideNoActor), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "`gate.override` needs an actor in the call context"
+    );
+}
+
+#[test]
+fn a_non_string_override_is_refused() {
+    let context = override_context(Some("alice"), json!(true));
+    let err = ReviewedGate::from_context(true, None, &context).unwrap_err();
+    assert!(matches!(err, Error::GateOverrideNotAString), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "the `gate.override` context entry must be a string"
+    );
+}
+
+#[test]
+fn a_context_without_an_override_reaches_the_gate_unbypassed() {
+    let store = seed();
+    let gate =
+        ReviewedGate::from_context(true, None, &CallContext::new(Some("alice".into()))).unwrap();
+    assert!(!gate.has_override());
+    let err =
+        rdm_ext_gates::check_reviewed_gate(&store, PROJECT, &phase_item(), &gate).unwrap_err();
+    assert!(matches!(err, Error::GateNoApprovedPlan(_)), "{err:?}");
 }

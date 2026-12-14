@@ -954,6 +954,50 @@ pub fn parse_reviewed_gate_env(value: &str) -> Result<bool> {
 /// The name of the repo-level config file at a plan root.
 pub const REPO_CONFIG_FILE: &str = "rdm.toml";
 
+/// The name of the extension that enforces the `reviewed` transition gate:
+/// the built-in `gates` extension (`rdm-ext-gates`).
+pub const GATES_EXTENSION: &str = "gates";
+
+/// The extensions a plan repo's `rdm.toml` requires without naming them:
+/// [`GATES_EXTENSION`] at any version (`*`) whenever the `reviewed` gate is
+/// enabled anywhere in the repo.
+///
+/// The gate is enabled when [`resolve_reviewed_gate`] resolves `true` for
+/// the repo as a whole or for any `[projects.<name>]` table, with `env` as
+/// the environment. A gate that is on but enforced by nothing would let
+/// every `reviewed` write through, so the requirement makes a build without
+/// the extension refuse the repo instead. It fails closed: an invalid
+/// `RDM_REVIEWED_GATE`/`RDM_GATES_REVIEWED` value requires the extension
+/// too. TOML that does not parse into a [`Config`] implies nothing, as
+/// [`reviewed_gate_enabled_at`] reads it as the default config: an
+/// unreadable config is never the thing that enables a gate.
+///
+/// ```
+/// use rdm_core::config::{GATES_EXTENSION, implied_requirements};
+///
+/// let none = |_: &str| None;
+/// let implied = implied_requirements("[gates]\nreviewed = true\n", none);
+/// assert!(implied.contains_key(GATES_EXTENSION));
+/// assert!(implied_requirements("", none).is_empty());
+/// ```
+#[must_use]
+pub fn implied_requirements(
+    rdm_toml: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, semver::VersionReq> {
+    let Ok(config) = Config::from_toml(rdm_toml) else {
+        return BTreeMap::new();
+    };
+    let enabled =
+        |project: Option<&str>| resolve_reviewed_gate(project, &config, &env).unwrap_or(true);
+    let gated = enabled(None) || config.projects.keys().any(|p| enabled(Some(p)));
+    if gated {
+        BTreeMap::from([(GATES_EXTENSION.to_string(), semver::VersionReq::STAR)])
+    } else {
+        BTreeMap::new()
+    }
+}
+
 /// Resolves whether the core-enforced `reviewed` transition gate is enforcing
 /// for `project`.
 ///
@@ -3469,6 +3513,59 @@ reviewed = true
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn implied_requirements_follow_the_repo_wide_key() {
+        let none = |_: &str| None;
+        let implied = implied_requirements("[gates]\nreviewed = true\n", none);
+        assert_eq!(
+            implied.get(GATES_EXTENSION),
+            Some(&semver::VersionReq::STAR),
+            "{implied:?}"
+        );
+        assert!(implied_requirements("[gates]\nreviewed = false\n", none).is_empty());
+        assert!(implied_requirements("default_format = \"json\"\n", none).is_empty());
+    }
+
+    #[test]
+    fn implied_requirements_follow_a_project_scoped_key() {
+        let none = |_: &str| None;
+        let implied = implied_requirements("[projects.x.gates]\nreviewed = true\n", none);
+        assert!(implied.contains_key(GATES_EXTENSION), "{implied:?}");
+        assert!(implied_requirements("[projects.x.gates]\nreviewed = false\n", none).is_empty());
+    }
+
+    #[test]
+    fn implied_requirements_follow_the_env_override_both_ways() {
+        let on = |k: &str| (k == "RDM_REVIEWED_GATE").then(|| "true".to_string());
+        let off = |k: &str| (k == "RDM_REVIEWED_GATE").then(|| "false".to_string());
+        assert!(
+            implied_requirements("[gates]\nreviewed = false\n", on).contains_key(GATES_EXTENSION),
+            "env true over config false requires the extension"
+        );
+        assert!(
+            implied_requirements("[gates]\nreviewed = true\n", off).is_empty(),
+            "env false over config true requires nothing"
+        );
+    }
+
+    #[test]
+    fn an_invalid_gate_env_value_still_requires_gates() {
+        for key in ["RDM_REVIEWED_GATE", "RDM_GATES_REVIEWED"] {
+            let typo = |k: &str| (k == key).then(|| "ture".to_string());
+            assert!(
+                implied_requirements("", typo).contains_key(GATES_EXTENSION),
+                "{key}: an unreadable override must not drop the requirement"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_rdm_toml_implies_nothing() {
+        let none = |_: &str| None;
+        assert!(implied_requirements("[gates\nreviewed = true\n", none).is_empty());
+        assert!(implied_requirements("default_format = \"bogus\"\n", none).is_empty());
     }
 
     #[test]

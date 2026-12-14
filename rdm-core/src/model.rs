@@ -2298,7 +2298,7 @@ pub struct Review {
     /// file still loads and re-serializes unchanged.
     ///
     /// The `reviewed` gate accepts an approving follow-up only through its
-    /// chain — see [`crate::ops::gate::check_reviewed_gate`].
+    /// chain — see `rdm_ext_gates::check_reviewed_gate`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<String>,
     /// The inline comments attached to this review.

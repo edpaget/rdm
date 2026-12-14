@@ -26,7 +26,8 @@ use rdm_core::model::{Difficulty, ModelTier, Priority, RoadmapSort};
 use rdm_core::ops::phase::{CreatePhase, PhaseFilter};
 use rdm_core::ops::roadmap::{CreateRoadmap, RoadmapQuery};
 use rdm_core::ops::{
-    BodyUpdate, DifficultyUpdate, ModelTierUpdate, PriorityUpdate, TagsUpdate, TitleUpdate,
+    BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, PriorityUpdate, TagsUpdate,
+    TitleUpdate,
 };
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
@@ -601,11 +602,8 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     if commit.is_some() && !matches!(status_value, Some(s) if s.is_terminal()) {
         return Err(KIT.invalid_input("commit can only be used with status done or wont-fix"));
     }
-    let override_gate = status::gate_override(
-        KIT,
-        store.host_ref(),
-        status_value == Some(PhaseStatus::Reviewed),
-    )?;
+    let reviewed = status_value == Some(PhaseStatus::Reviewed);
+    status::refuse_override_unless_reviewed(KIT, store.host_ref(), reviewed)?;
     let difficulty = KIT.parse::<Difficulty>(difficulty)?;
     let stem =
         rdm_core::ops::phase::resolve_phase_stem(store, &project, &roadmap, &stem).map_err(core)?;
@@ -677,12 +675,12 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let gate_enabled = status::gate_enabled(KIT, store, &project)?;
     // The probe reads the workspace through the host the write needs too,
     // so the gate's one observation is taken now, before the write.
-    let observed = (gate_enabled && status_value == Some(PhaseStatus::Reviewed))
+    let observed = (gate_enabled && reviewed)
         .then(|| {
             prepared
                 .gate_probe
                 .as_ref()
-                .map(|probe| rdm_core::ops::status_write::ObservedProbe::observe(probe, &item))
+                .map(|probe| rdm_core::worktree::WorktreeObservation::observe(probe, &item))
         })
         .flatten();
     let review_sha = prepared.review_sha;
@@ -690,21 +688,19 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let started_head = prepared.started_head;
     let warnings: Vec<String> = prepared.warning.into_iter().collect();
     drop(env);
-    let gate = rdm_core::ops::ReviewedGate::for_update(
-        gate_enabled,
-        observed
-            .as_ref()
-            .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
-        override_gate.as_ref().map(|(r, _)| r.as_str()),
-        override_gate.as_ref().map(|(_, a)| a.as_str()),
-    );
+    // The gate decides before the single write, from the same staged state.
+    let gate_override = if reviewed {
+        status::reviewed_gate(KIT, store, &project, &item, gate_enabled, observed)?
+    } else {
+        GateOverrideUpdate::ClearOnLeavingReviewed
+    };
     let title = TitleUpdate::from_args(title);
     let difficulty = DifficultyUpdate::from_args(difficulty, clear_difficulty).map_err(core)?;
     let model =
         ModelTierUpdate::from_args(KIT.parse::<ModelTier>(model)?, clear_model).map_err(core)?;
     let reason_update = ReasonUpdate::from_args(reason, clear_reason).map_err(core)?;
     let has_reason = !matches!(reason_update, ReasonUpdate::Keep);
-    let mut doc = rdm_core::ops::phase::update_phase_with_estimate_gated(
+    let mut doc = rdm_core::ops::phase::update_phase_with_estimate_and_gate_override(
         store,
         &project,
         &roadmap,
@@ -719,7 +715,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
         difficulty,
         model,
         title,
-        &gate,
+        gate_override,
     )
     .map_err(core)?;
     if has_reason {

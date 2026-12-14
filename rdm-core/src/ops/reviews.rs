@@ -297,7 +297,7 @@ pub fn followed_review_head(
 /// earlier change review: its base is that review's head and it implements
 /// the same plan. Only structure is judged here — the followed review's
 /// verdict and state are recorded as they are and judged later, by the
-/// `reviewed` gate ([`crate::ops::gate::check_reviewed_gate`]).
+/// `reviewed` gate (`rdm_ext_gates::check_reviewed_gate`).
 ///
 /// The review id is generated from the current UTC time plus a short
 /// collision-resistant suffix (e.g. `2026-07-01-1430-a1b2`) and is unique

@@ -99,22 +99,11 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            // The `reviewed` transition gate refused: the request named a
-            // legal transition, but a precondition of it does not hold yet.
-            // 409 Conflict rather than 400 — nothing about the request is
-            // malformed; the plan repo's state is what forbids it, and the
-            // detail names the record that would fix it.
-            Error::GateNoApprovedPlan(_)
-            | Error::GateNoApprovedChangeReview { .. }
-            | Error::GateStaleChangeReview { .. }
-            // An approving follow-up review whose chain is broken: the
-            // detail names the link to fix.
-            | Error::GateFollowUpChain { .. }
-            | Error::GateWorktreeDirty { .. }
-            | Error::GateWorktreeUnobservable { .. }
-            // A write a `pre-write` rule refused: also well-formed, and
-            // refused by a rule over the plan repo's state.
-            | Error::WriteRefused { .. }
+            // A write a `pre-write` rule refused: well-formed, and refused
+            // by a rule over the plan repo's state. (The `reviewed` gate's
+            // refusals are the gates extension's errors, mapped by class in
+            // `From<&ExtensionError>`.)
+            Error::WriteRefused { .. }
             // Conflict-shaped for the same reason: the request is
             // well-formed, but the repository/probe state contradicts it.
             | Error::ReviewSourceItemMismatch { .. }
@@ -126,9 +115,7 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::GateOverrideEmptyReason
-            | Error::GateOverrideGateDisabled
-            | Error::PlanImplementsInvalidKind(_)
+            Error::PlanImplementsInvalidKind(_)
             | Error::PlanSupersedesInvalidKind(_)
             | Error::PlanSupersedesSelf(_)
             | Error::ReviewImplementsInvalidKind(_)
@@ -534,9 +521,68 @@ impl From<&Error> for ProblemDetail {
     }
 }
 
+/// The server's one mapping from an extension host error class to an HTTP
+/// status (`docs/principles.md` §5): an extension's errors reach the server
+/// as [`rdm_host::ExtensionError`]s, never as the extension's own error
+/// enum, so nothing here is specific to one extension.
+///
+/// | class | status |
+/// |---|---|
+/// | `invalid-input` | 400 Bad Request |
+/// | `not-found` | 404 Not Found |
+/// | `conflict` | 409 Conflict |
+/// | `refused` | 409 Conflict |
+/// | `internal` | 500 Internal Server Error, with no detail |
+///
+/// `refused` is 409 for the reason the core mapping gives a refused write
+/// 409: the request is well-formed, and the plan repo's state forbids it.
+/// Every other class carries the error's message as its detail.
+impl From<&rdm_host::ExtensionError> for ProblemDetail {
+    fn from(err: &rdm_host::ExtensionError) -> Self {
+        use rdm_host::ErrorClass;
+        let (status, title) = match err.class {
+            ErrorClass::InvalidInput => (400, "Bad Request"),
+            ErrorClass::NotFound => (404, "Not Found"),
+            ErrorClass::Conflict | ErrorClass::Refused => (409, "Conflict"),
+            ErrorClass::Internal => (500, "Internal Server Error"),
+        };
+        ProblemDetail {
+            problem_type: "about:blank".to_string(),
+            title: title.to_string(),
+            status,
+            detail: (err.class != ErrorClass::Internal).then(|| err.message.clone()),
+            instance: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn from_extension_error_maps_each_class() {
+        use rdm_host::{ErrorClass, ExtensionError};
+        for (class, status, title) in [
+            (ErrorClass::InvalidInput, 400, "Bad Request"),
+            (ErrorClass::NotFound, 404, "Not Found"),
+            (ErrorClass::Conflict, 409, "Conflict"),
+            (ErrorClass::Refused, 409, "Conflict"),
+            (ErrorClass::Internal, 500, "Internal Server Error"),
+        ] {
+            let err = ExtensionError::new("demo.thing", "what went wrong", class);
+            let pd = ProblemDetail::from(&err);
+            assert_eq!(pd.status, status, "{class:?}");
+            assert_eq!(pd.title, title, "{class:?}");
+            assert_eq!(pd.problem_type, "about:blank");
+            assert_eq!(pd.instance, None);
+            if class == ErrorClass::Internal {
+                assert_eq!(pd.detail, None, "an internal error leaks no detail");
+            } else {
+                assert_eq!(pd.detail.as_deref(), Some("what went wrong"), "{class:?}");
+            }
+        }
+    }
 
     #[test]
     fn problem_detail_serializes_to_rfc9457() {

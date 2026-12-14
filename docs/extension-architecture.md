@@ -783,6 +783,27 @@ independently revertible. The operator has committed to the whole sequence
    rather than "not found"; and a roadmap whose `roadmap:` field disagrees
    with its directory is labelled, walked and migrated by its directory,
    its identity everywhere else.
+   *Gates have moved* (phase 1 of `extract-review-workflow`): the
+   `reviewed` transition gate — its rule, its refusals and the
+   `ReviewedGate` a write is evaluated against — lives in `rdm-ext-gates`,
+   compiled in by the default `ext-gates` feature. The operator's override
+   reaches it as the `gate.override` call-context entry and the context's
+   actor (`ReviewedGate::from_context`). `phase.update` and `task.update`
+   take the worktree observation once before the write (the probe's answer
+   as data, `rdm_core::worktree::WorktreeObservation`), call the read-only
+   `gate.check` operation with it, and stamp its decision in their single
+   write through core's `*_with_gate_override` entries; no extension crate
+   links another. A `validate` subscription on `phase` and `task` is the
+   fail-closed backstop for any host-run changeset that moves an item into
+   `reviewed`: it checks preconditions (a) and (b) without an observation,
+   and that a context override is recorded in `gate_override`.
+   `rdm phase update`/`rdm task update` and rdm-server call the crate
+   directly; the server maps its errors by their extension error class
+   (`refused` to 409), with no gate-specific arm. Whether the gate is
+   enabled stays resolved in core, and enabling it implies the requirement
+   `gates = "*"`, so a build without the extension refuses the repo. The
+   gate still reads plans and reviews through `rdm_core`; it calls
+   `plan.*`/`review.*` through the host once those families move.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

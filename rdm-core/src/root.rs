@@ -243,11 +243,13 @@ pub fn ensure_supported_repo(plan_root: &Path) -> Result<()> {
 }
 
 /// The extensions a plan repo requires: the `[extensions.required]` table
-/// of `<plan_root>/rdm.toml`, by name, each with its version range.
+/// of `<plan_root>/rdm.toml`, by name, each with its version range, merged
+/// with the requirements the repo implies
+/// ([`implied_requirements`](crate::config::implied_requirements)) under the
+/// process environment.
 ///
-/// Applies [`required_extensions`](crate::config::required_extensions). A
-/// missing or unreadable file requires nothing, as in
-/// [`ensure_supported_repo`].
+/// [`required_extensions_with_env`] with `std::env::var`. A missing or
+/// unreadable file requires nothing, as in [`ensure_supported_repo`].
 ///
 /// # Errors
 ///
@@ -255,10 +257,49 @@ pub fn ensure_supported_repo(plan_root: &Path) -> Result<()> {
 /// [`Error::InvalidConfigValue`] as
 /// [`required_extensions`](crate::config::required_extensions) does.
 pub fn required_extensions(plan_root: &Path) -> Result<BTreeMap<String, semver::VersionReq>> {
-    match std::fs::read_to_string(plan_root.join("rdm.toml")) {
-        Ok(contents) => crate::config::required_extensions(&contents),
-        Err(_) => Ok(BTreeMap::new()),
+    required_extensions_with_env(plan_root, |k| std::env::var(k).ok())
+}
+
+/// [`required_extensions`] with the environment injected: the
+/// `[extensions.required]` table merged with the requirements the repo
+/// implies under `env`. An explicitly declared range wins over an implied
+/// one.
+///
+/// # Errors
+///
+/// As [`required_extensions`].
+pub fn required_extensions_with_env(
+    plan_root: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<BTreeMap<String, semver::VersionReq>> {
+    let Ok(contents) = std::fs::read_to_string(plan_root.join("rdm.toml")) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut required = crate::config::required_extensions(&contents)?;
+    for (name, range) in crate::config::implied_requirements(&contents, env) {
+        required.entry(name).or_insert(range);
     }
+    Ok(required)
+}
+
+/// The requirements `<plan_root>/rdm.toml` implies under `env` (see
+/// [`implied_requirements`](crate::config::implied_requirements)) that its
+/// `[extensions.required]` table does not declare: the ones a refusal must
+/// explain, since the repo never names them. A missing or unreadable file
+/// implies nothing.
+#[must_use]
+pub fn implied_requirements(
+    plan_root: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, semver::VersionReq> {
+    let Ok(contents) = std::fs::read_to_string(plan_root.join("rdm.toml")) else {
+        return BTreeMap::new();
+    };
+    let declared = crate::config::required_extensions(&contents).unwrap_or_default();
+    crate::config::implied_requirements(&contents, env)
+        .into_iter()
+        .filter(|(name, _)| !declared.contains_key(name))
+        .collect()
 }
 
 #[cfg(test)]
@@ -334,6 +375,50 @@ mod tests {
             required_extensions(dir.path()),
             Err(Error::RepoExtensionKeyNotAllowed { .. })
         ));
+    }
+
+    #[test]
+    fn required_extensions_merges_the_implied_gates_requirement() {
+        let none = |_: &str| None;
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("rdm.toml"),
+            "[gates]\nreviewed = true\n\n[extensions.required]\nacme = \"^1\"\n",
+        )
+        .unwrap();
+        let required = required_extensions_with_env(dir.path(), none).unwrap();
+        assert_eq!(required.keys().collect::<Vec<_>>(), ["acme", "gates"]);
+        assert_eq!(required["gates"], semver::VersionReq::STAR);
+        assert_eq!(
+            implied_requirements(dir.path(), none)
+                .keys()
+                .collect::<Vec<_>>(),
+            ["gates"]
+        );
+
+        std::fs::write(
+            dir.path().join("rdm.toml"),
+            "[gates]\nreviewed = true\n\n[extensions.required]\ngates = \"^0.25\"\n",
+        )
+        .unwrap();
+        let required = required_extensions_with_env(dir.path(), none).unwrap();
+        assert_eq!(
+            required["gates"],
+            semver::VersionReq::parse("^0.25").unwrap(),
+            "an explicitly declared range wins"
+        );
+        assert!(
+            implied_requirements(dir.path(), none).is_empty(),
+            "a declared requirement is not reported as implied"
+        );
+
+        let off = |k: &str| (k == "RDM_REVIEWED_GATE").then(|| "false".to_string());
+        std::fs::write(dir.path().join("rdm.toml"), "[gates]\nreviewed = true\n").unwrap();
+        assert!(
+            required_extensions_with_env(dir.path(), off)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]

@@ -32,6 +32,13 @@ pub fn error_response(err: rdm_core::error::Error, format: ResponseFormat) -> Re
     problem_response(ProblemDetail::from(&err), format)
 }
 
+/// Returns an extension's error in the appropriate format (JSON Problem
+/// Details or HTML error page), its HTTP status from the error's class as
+/// [`ProblemDetail`]'s `From<&ExtensionError>` maps it.
+pub fn extension_error_response(err: rdm_host::ExtensionError, format: ResponseFormat) -> Response {
+    problem_response(ProblemDetail::from(&err), format)
+}
+
 /// Returns `pd` in the negotiated format: Problem Details JSON, or the HTML
 /// error page carrying the same status, title and detail.
 pub(crate) fn problem_response(pd: ProblemDetail, format: ResponseFormat) -> Response {

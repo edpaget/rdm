@@ -252,7 +252,13 @@ pub fn run(
             } else {
                 None
             };
-            let gate = rdm_core::ops::ReviewedGate::for_update(
+            // The gate decides before the single write, so a refusal leaves
+            // the file untouched and reads as the write's own failure.
+            let gate_override = commands::reviewed_gate_update(
+                store,
+                &project,
+                &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+                status == Some(rdm_core::model::TaskStatus::Reviewed),
                 gate_enabled,
                 prepared
                     .gate_probe
@@ -260,9 +266,10 @@ pub fn run(
                     .map(|p| p as &dyn rdm_core::worktree::WorktreeProbe),
                 override_gate.as_deref(),
                 gate_actor.as_deref(),
-            );
+            )
+            .context("failed to update task")?;
             let doc = commit_mutation(store, "failed to update task", |s| {
-                let mut doc = rdm_core::ops::task::update_task_gated(
+                let mut doc = rdm_core::ops::task::update_task_with_gate_override(
                     s,
                     &project,
                     &slug,
@@ -275,7 +282,7 @@ pub fn run(
                     review_branch,
                     started_head,
                     title,
-                    &gate,
+                    gate_override,
                 )?;
                 if has_reason {
                     doc = rdm_core::ops::task::set_task_close_reason(

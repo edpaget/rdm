@@ -546,13 +546,13 @@ async fn a_project_scoped_gate_refuses_only_that_projects_task_reviewed_write() 
 /// the 500 bucket. Asserted directly against the conversion.
 #[test]
 fn a_stale_change_review_refusal_is_a_409_with_a_detail() {
-    let err = rdm_core::error::Error::GateStaleChangeReview {
+    let err = rdm_ext_gates::Error::GateStaleChangeReview {
         item: "phase/auth/phase-1-design".to_string(),
         review_id: "2026-09-13-reviewer-1".to_string(),
         reviewed_head: "a".repeat(40),
         observed_head: Some("b".repeat(40)),
     };
-    let p = rdm_server::problem::ProblemDetail::from(&err);
+    let p = rdm_server::problem::ProblemDetail::from(&err.into_extension_error());
     assert_eq!(p.status, 409, "a stale approval is conflict-shaped");
     assert_eq!(p.title, "Conflict");
     let d = p.detail.expect("a refusal must carry a detail");
@@ -721,7 +721,7 @@ async fn a_follow_up_over_a_request_changes_root_is_a_409_naming_the_link() {
 /// carry: an unmapped variant would silently land in the 500 bucket.
 #[test]
 fn a_follow_up_chain_refusal_is_a_409_with_a_detail() {
-    use rdm_core::ops::gate::FollowUpChainProblem as Problem;
+    use rdm_ext_gates::FollowUpChainProblem as Problem;
     for problem in [
         Problem::Cycle,
         Problem::Missing {
@@ -744,12 +744,13 @@ fn a_follow_up_chain_refusal_is_a_409_with_a_detail() {
             link_head: "a".repeat(40),
         },
     ] {
-        let err = rdm_core::error::Error::GateFollowUpChain {
+        let err = rdm_ext_gates::Error::GateFollowUpChain {
             item: "phase/auth/phase-1-design".to_string(),
             tip: "2026-09-13-1100-tipp".to_string(),
             link: "2026-09-13-1000-root".to_string(),
             problem: Box::new(problem),
-        };
+        }
+        .into_extension_error();
         let p = rdm_server::problem::ProblemDetail::from(&err);
         assert_eq!(p.status, 409, "{err:?} must be conflict-shaped");
         assert_eq!(p.title, "Conflict");
