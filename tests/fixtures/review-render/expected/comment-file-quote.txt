@@ -1,0 +1,80 @@
+$ rdm review comment 2026-01-10-1200-cccc --path src/lib.rs --quote fn four_renamed() {} --body Rename it back. --no-edit --project test
+status: 0
+--- stdout
+Added comment 1 to review '2026-01-10-1200-cccc'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1200-cccc --format json --project test
+status: 0
+--- stdout
+{
+  "id": "2026-01-10-1200-cccc",
+  "author": "tester",
+  "target": {
+    "kind": "change",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  },
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+  "state": "draft",
+  "created": "2026-01-10T12:00:00Z",
+  "change_branch": "main",
+  "anchors_degraded": 0,
+  "body": "",
+  "comments": [
+    {
+      "id": 1,
+      "status": "open",
+      "closed": false,
+      "anchor": {
+        "anchor_type": "file-quote",
+        "path": "src/lib.rs",
+        "quote": "fn four_renamed() {}",
+        "occurrence": 1,
+        "start_line": 4,
+        "end_line": 4
+      },
+      "body": "Rename it back.",
+      "resolution": {
+        "state": "resolved",
+        "quote": "fn four_renamed() {}",
+        "range_start": 38,
+        "range_end": 58,
+        "body": "original",
+        "current": null
+      },
+      "source_link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+      "target": {
+        "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+        "level": "range",
+        "unverified": false
+      }
+    }
+  ]
+}
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)
+$ rdm review show 2026-01-10-1200-cccc --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1200-cccc
+
+Target: change/e86de0e6534c180068b653769108876d01138b9d
+State: draft
+Author: tester
+Created: 2026-01-10 12:00:00 UTC
+Base: c0185beaf7f2634ee59a72bea3433c7d19ebe351
+Branch: main
+
+Comments:
+
+Comment 1 — open (resolved)
+  > fn four_renamed() {}
+Rename it back.
+Source: rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

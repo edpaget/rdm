@@ -1,0 +1,5 @@
+$ rdm review delete 2026-01-11-1000-dddd --project test
+status: 1
+--- stdout
+--- stderr
+error: review '2026-01-11-1000-dddd' has been submitted and is part of the record — pass --force to delete it anyway

@@ -1,0 +1,70 @@
+$ rdm review comment 2026-01-10-1200-cccc --path src/lib.rs --quote fn seven() {} --on-anchor-failure whole-document --body Falls back. --no-edit --project test
+status: 0
+--- stdout
+{"review_id":"2026-01-10-1200-cccc","comment_id":1,"anchored":false,"anchor_state":"quote-not-found","intended_path":"src/lib.rs"}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+warning: anchor refused (quote "fn seven() {}" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment); stored whole-document
+$ rdm review show 2026-01-10-1200-cccc --format json --project test
+status: 0
+--- stdout
+{
+  "id": "2026-01-10-1200-cccc",
+  "author": "tester",
+  "target": {
+    "kind": "change",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  },
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+  "state": "draft",
+  "created": "2026-01-10T12:00:00Z",
+  "change_branch": "main",
+  "anchors_degraded": 1,
+  "body": "",
+  "comments": [
+    {
+      "id": 1,
+      "status": "open",
+      "closed": false,
+      "anchor_state": "quote-not-found",
+      "intended_path": "src/lib.rs",
+      "body": "Falls back.",
+      "resolution": {
+        "state": "unresolved",
+        "current": null
+      },
+      "target": {
+        "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d",
+        "level": "file",
+        "reason": "quote-not-found",
+        "unverified": false
+      }
+    }
+  ]
+}
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)
+$ rdm review show 2026-01-10-1200-cccc --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1200-cccc
+
+Target: change/e86de0e6534c180068b653769108876d01138b9d
+State: draft
+Author: tester
+Created: 2026-01-10 12:00:00 UTC
+Base: c0185beaf7f2634ee59a72bea3433c7d19ebe351
+Branch: main
+Anchors degraded: 1
+
+Comments:
+
+Comment 1 — open (unresolved)
+Falls back.
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

@@ -1,0 +1,5 @@
+$ rdm review comment 2026-01-10-1200-cccc --line 2 --body x --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to add comment: --line only applies to a review of a plan-repo document — change/e86de0e6534c180068b653769108876d01138b9d is a change review, whose comments anchor with --path/--quote

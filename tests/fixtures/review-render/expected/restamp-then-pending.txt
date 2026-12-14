@@ -1,0 +1,30 @@
+$ rdm review restamp --project test
+status: 0
+--- stdout
+restamped phase alpha/phase-1-one -> e86de0e6534c180068b653769108876d01138b9d
+restamped task fix-it -> e86de0e6534c180068b653769108876d01138b9d
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review pending --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "branch": "main",
+    "identifier": "alpha/phase-1-one",
+    "kind": "phase",
+    "project": "test",
+    "review_sha": "e86de0e6534c180068b653769108876d01138b9d",
+    "title": "One"
+  },
+  {
+    "branch": "main",
+    "identifier": "fix-it",
+    "kind": "task",
+    "project": "test",
+    "review_sha": "e86de0e6534c180068b653769108876d01138b9d",
+    "title": "Fix it"
+  }
+]
+--- stderr

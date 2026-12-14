@@ -1,0 +1,5 @@
+$ rdm review show 2026-01-01-0000-zzzz --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to load review: review not found: 2026-01-01-0000-zzzz

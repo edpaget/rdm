@@ -1,0 +1,6 @@
+$ rdm review start --on task/fix-it --author tester --no-edit --project test
+status: 0
+--- stdout
+Started review '<started>' on task/fix-it (draft)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)

@@ -1,0 +1,5 @@
+$ rdm review update 2026-01-11-1000-dddd --state addressed --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update review: review '2026-01-11-1000-dddd' has 2 open comment(s) — resolve them (addressed or wont-fix) before marking the review addressed

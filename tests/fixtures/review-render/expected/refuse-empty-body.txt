@@ -1,0 +1,5 @@
+$ rdm review comment 2026-01-10-1000-aaaa --body    --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: comment body must not be empty — pass --body <text>

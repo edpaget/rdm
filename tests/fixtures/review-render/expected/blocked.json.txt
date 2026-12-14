@@ -1,0 +1,12 @@
+$ rdm review blocked --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "identifier": "alpha/phase-2-two",
+    "project": "test",
+    "reason": "Waiting on the vendor.",
+    "title": "Two"
+  }
+]
+--- stderr

@@ -1,0 +1,6 @@
+$ rdm review start --on change/e86de0e6534c180068b653769108876d01138b9d --base c0185beaf7f2634ee59a72bea3433c7d19ebe351 --implements plan/plan-a --author tester --no-edit --project test
+status: 0
+--- stdout
+Started review '<started>' on change/e86de0e6534c180068b653769108876d01138b9d (draft)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)

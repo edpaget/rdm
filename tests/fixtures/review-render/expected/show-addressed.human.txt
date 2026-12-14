@@ -1,0 +1,22 @@
+$ rdm review show 2026-01-09-1000-ffff --format human --project test
+status: 0
+--- stdout
+# Review 2026-01-09-1000-ffff
+
+Target: task/other
+State: addressed
+Author: someone-else
+Created: 2026-01-09 10:00:00 UTC
+Verdict: approve
+Submitted: 2026-01-09 10:05:00 UTC
+
+Fine.
+
+Comments:
+
+Comment 1 — addressed (unresolved)
+Tidy the wording.
+Reply: Done.
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

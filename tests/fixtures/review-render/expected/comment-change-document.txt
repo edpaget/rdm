@@ -1,0 +1,68 @@
+$ rdm review comment 2026-01-10-1200-cccc --document task/fix-it --body The task, too. --no-edit --project test
+status: 0
+--- stdout
+Added comment 1 to review '2026-01-10-1200-cccc'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-10-1200-cccc --format json --project test
+status: 0
+--- stdout
+{
+  "id": "2026-01-10-1200-cccc",
+  "author": "tester",
+  "target": {
+    "kind": "change",
+    "head": "e86de0e6534c180068b653769108876d01138b9d",
+    "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+  },
+  "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+  "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+  "state": "draft",
+  "created": "2026-01-10T12:00:00Z",
+  "change_branch": "main",
+  "anchors_degraded": 0,
+  "body": "",
+  "comments": [
+    {
+      "id": 1,
+      "status": "open",
+      "closed": false,
+      "anchor_state": "whole-document",
+      "document": "rdm:task/fix-it",
+      "body": "The task, too.",
+      "resolution": {
+        "state": "unresolved",
+        "current": null
+      },
+      "target": {
+        "link": "rdm:task/fix-it",
+        "level": "plan-item",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ]
+}
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)
+$ rdm review show 2026-01-10-1200-cccc --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1200-cccc
+
+Target: change/e86de0e6534c180068b653769108876d01138b9d
+State: draft
+Author: tester
+Created: 2026-01-10 12:00:00 UTC
+Base: c0185beaf7f2634ee59a72bea3433c7d19ebe351
+Branch: main
+
+Comments:
+
+Comment 1 — open (unresolved) [document: task/fix-it]
+The task, too.
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

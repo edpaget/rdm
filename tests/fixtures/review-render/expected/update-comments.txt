@@ -1,0 +1,111 @@
+$ rdm review update 2026-01-11-1000-dddd --comment 2 --status addressed --reply Added. --project test
+status: 0
+--- stdout
+Updated review '2026-01-11-1000-dddd' → state: submitted
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review update 2026-01-11-1000-dddd --comment 1 --status addressed --applied-commit e86de0e6534c180068b653769108876d01138b9d --format json --project test
+status: 0
+--- stdout
+{
+  "id": "2026-01-11-1000-dddd",
+  "author": "tester",
+  "target": {
+    "kind": "task",
+    "slug": "fix-it",
+    "ref": "task/fix-it",
+    "item_ref": "task/fix-it"
+  },
+  "state": "submitted",
+  "verdict": "request-changes",
+  "created": "2026-01-11T10:00:00Z",
+  "submitted": "2026-01-11T10:05:00Z",
+  "anchors_degraded": 0,
+  "body": "Needs work.\n",
+  "comments": [
+    {
+      "id": 1,
+      "status": "addressed",
+      "closed": true,
+      "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
+      "applied_commit_repo": "source",
+      "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+      "anchor": {
+        "anchor_type": "text-quote",
+        "quote": "Fix the bug",
+        "prefix": "",
+        "suffix": " in the lexer."
+      },
+      "body": "Which bug?",
+      "resolution": {
+        "state": "resolved",
+        "quote": "Fix the bug",
+        "range_start": 0,
+        "range_end": 11,
+        "body": "current",
+        "current": {
+          "range_start": 0,
+          "range_end": 11
+        }
+      },
+      "target": {
+        "link": "rdm:task/fix-it",
+        "level": "plan-item",
+        "unverified": false
+      }
+    },
+    {
+      "id": 2,
+      "status": "addressed",
+      "closed": true,
+      "anchor_state": "whole-document",
+      "body": "Add a test.",
+      "reply": "Added.",
+      "resolution": {
+        "state": "unresolved",
+        "current": null
+      },
+      "target": {
+        "link": "rdm:task/fix-it",
+        "level": "plan-item",
+        "reason": "whole-document",
+        "unverified": false
+      }
+    }
+  ]
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review update 2026-01-11-1000-dddd --state addressed --project test
+status: 0
+--- stdout
+Updated review '2026-01-11-1000-dddd' → state: addressed
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm review show 2026-01-11-1000-dddd --project test
+status: 0
+--- stdout
+# Review 2026-01-11-1000-dddd
+
+Target: task/fix-it
+State: addressed
+Author: tester
+Created: 2026-01-11 10:00:00 UTC
+Verdict: request-changes
+Submitted: 2026-01-11 10:05:00 UTC
+
+Needs work.
+
+Comments:
+
+Comment 1 — addressed (resolved)
+  > Fix the bug
+Which bug?
+Applied commit: e86de0e6534c180068b653769108876d01138b9d (source repo)
+
+Comment 2 — addressed (unresolved)
+Add a test.
+Reply: Added.
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

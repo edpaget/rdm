@@ -1,0 +1,8 @@
+$ rdm review comment 2026-01-10-1000-aaaa --quote drops tokens --body x --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to add comment: quote "drops tokens" occurs 2 times in the current document — pass --occurrence <n> (1-based) or --near-line <line> to pick one:
+  1: …xer.  The lexer [drops tokens]. The lexer drop…
+  2: …kens. The lexer [drops tokens] again. …
+

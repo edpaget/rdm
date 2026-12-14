@@ -1,0 +1,5 @@
+$ rdm review update 2026-01-10-1000-aaaa --state addressed --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update review: review '2026-01-10-1000-aaaa' cannot move from draft to addressed

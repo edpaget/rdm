@@ -1,0 +1,64 @@
+$ rdm review comment 2026-01-10-1000-aaaa --quote not in the body --on-anchor-failure whole-document --body Falls back. --no-edit --project test
+status: 0
+--- stdout
+{"review_id":"2026-01-10-1000-aaaa","comment_id":1,"anchored":false,"anchor_state":"quote-not-found"}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+warning: anchor refused (quote "not in the body" not found in the current document — check the exact text (including punctuation and whitespace), or omit --quote for a whole-document comment); stored whole-document
+$ rdm review show 2026-01-10-1000-aaaa --format json --project test
+status: 0
+--- stdout
+{
+  "id": "2026-01-10-1000-aaaa",
+  "author": "tester",
+  "target": {
+    "kind": "task",
+    "slug": "fix-it",
+    "ref": "task/fix-it",
+    "item_ref": "task/fix-it"
+  },
+  "state": "draft",
+  "created": "2026-01-10T10:00:00Z",
+  "anchors_degraded": 1,
+  "body": "",
+  "comments": [
+    {
+      "id": 1,
+      "status": "open",
+      "closed": false,
+      "anchor_state": "quote-not-found",
+      "body": "Falls back.",
+      "resolution": {
+        "state": "unresolved",
+        "current": null
+      },
+      "target": {
+        "link": "rdm:task/fix-it",
+        "level": "plan-item",
+        "reason": "quote-not-found",
+        "unverified": false
+      }
+    }
+  ]
+}
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)
+$ rdm review show 2026-01-10-1000-aaaa --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1000-aaaa
+
+Target: task/fix-it
+State: draft
+Author: tester
+Created: 2026-01-10 10:00:00 UTC
+Anchors degraded: 1
+
+Comments:
+
+Comment 1 — open (unresolved)
+Falls back.
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

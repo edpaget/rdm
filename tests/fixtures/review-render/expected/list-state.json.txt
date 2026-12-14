@@ -1,0 +1,140 @@
+$ rdm review list --state submitted --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "id": "2026-01-11-1100-eeee",
+    "author": "tester",
+    "target": {
+      "kind": "change",
+      "head": "e86de0e6534c180068b653769108876d01138b9d",
+      "base": "c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+      "ref": "change/e86de0e6534c180068b653769108876d01138b9d"
+    },
+    "head_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+    "base_link": "rdm:src@c0185beaf7f2634ee59a72bea3433c7d19ebe351",
+    "state": "submitted",
+    "verdict": "comment",
+    "created": "2026-01-11T11:00:00Z",
+    "submitted": "2026-01-11T11:05:00Z",
+    "change_branch": "main",
+    "anchors_degraded": 0,
+    "body": "The change.\n",
+    "comments": [
+      {
+        "id": 1,
+        "status": "open",
+        "closed": false,
+        "anchor": {
+          "anchor_type": "file-quote",
+          "path": "src/lib.rs",
+          "quote": "fn four_renamed() {}",
+          "occurrence": 1,
+          "start_line": 4,
+          "end_line": 4
+        },
+        "body": "Rename it back.",
+        "resolution": {
+          "state": "resolved",
+          "quote": "fn four_renamed() {}",
+          "range_start": 38,
+          "range_end": 58,
+          "body": "original",
+          "current": null
+        },
+        "source_link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+        "target": {
+          "link": "rdm:src/src/lib.rs@e86de0e6534c180068b653769108876d01138b9d#L4",
+          "level": "range",
+          "unverified": false
+        }
+      },
+      {
+        "id": 2,
+        "status": "addressed",
+        "closed": true,
+        "applied_commit": "e86de0e6534c180068b653769108876d01138b9d",
+        "applied_commit_repo": "source",
+        "applied_commit_link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+        "anchor_state": "whole-document",
+        "body": "Looks right otherwise.",
+        "resolution": {
+          "state": "unresolved",
+          "current": null
+        },
+        "target": {
+          "link": "rdm:src@e86de0e6534c180068b653769108876d01138b9d",
+          "level": "commit",
+          "reason": "whole-document",
+          "unverified": false
+        }
+      }
+    ]
+  },
+  {
+    "id": "2026-01-11-1000-dddd",
+    "author": "tester",
+    "target": {
+      "kind": "task",
+      "slug": "fix-it",
+      "ref": "task/fix-it",
+      "item_ref": "task/fix-it"
+    },
+    "state": "submitted",
+    "verdict": "request-changes",
+    "created": "2026-01-11T10:00:00Z",
+    "submitted": "2026-01-11T10:05:00Z",
+    "anchors_degraded": 0,
+    "body": "Needs work.\n",
+    "comments": [
+      {
+        "id": 1,
+        "status": "open",
+        "closed": false,
+        "anchor": {
+          "anchor_type": "text-quote",
+          "quote": "Fix the bug",
+          "prefix": "",
+          "suffix": " in the lexer."
+        },
+        "body": "Which bug?",
+        "resolution": {
+          "state": "resolved",
+          "quote": "Fix the bug",
+          "range_start": 0,
+          "range_end": 11,
+          "body": "current",
+          "current": {
+            "range_start": 0,
+            "range_end": 11
+          }
+        },
+        "target": {
+          "link": "rdm:task/fix-it",
+          "level": "plan-item",
+          "unverified": false
+        }
+      },
+      {
+        "id": 2,
+        "status": "open",
+        "closed": false,
+        "anchor_state": "whole-document",
+        "body": "Add a test.",
+        "resolution": {
+          "state": "unresolved",
+          "current": null
+        },
+        "target": {
+          "link": "rdm:task/fix-it",
+          "level": "plan-item",
+          "reason": "whole-document",
+          "unverified": false
+        }
+      }
+    ]
+  }
+]
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

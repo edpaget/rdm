@@ -1,0 +1,12 @@
+$ rdm review show 2026-01-10-1000-aaaa --format markdown --project test
+status: 0
+--- stdout
+# Review 2026-01-10-1000-aaaa
+
+- **Target:** task/fix-it
+- **State:** draft
+- **Author:** tester
+- **Created:** 2026-01-10 10:00:00 UTC
+--- stderr
+
+  (14 uncommitted change(s) — run `rdm status` for details)

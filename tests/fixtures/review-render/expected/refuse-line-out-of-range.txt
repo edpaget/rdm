@@ -1,0 +1,5 @@
+$ rdm review comment 2026-01-10-1000-aaaa --line 40 --body x --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to add comment: line 40 out of range — the current document has 4 line(s); number its lines with `show --numbered`, or omit --line for a whole-document comment

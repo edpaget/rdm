@@ -1,0 +1,6 @@
+$ rdm review submit 2026-01-10-1000-aaaa --verdict comment --body Just a summary. --no-edit --project test
+status: 0
+--- stdout
+Submitted review '2026-01-10-1000-aaaa' with verdict comment
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
