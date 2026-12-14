@@ -164,7 +164,9 @@ pub struct CreatePhase<'a> {
     pub slug: &'a str,
     /// Human-readable title.
     pub title: &'a str,
-    /// Explicit phase number. `None` auto-assigns the next number.
+    /// Explicit phase number. `None` auto-assigns the next number. A
+    /// number an existing phase holds inserts the new phase there: every
+    /// phase numbered at or above it moves up one.
     pub number: Option<u32>,
     /// Markdown body below the frontmatter. `None` yields an empty body.
     pub body: Option<&'a str>,
@@ -189,6 +191,13 @@ pub struct CreatePhase<'a> {
 /// behaviorally identical to a plain create). The difficulty→tier auto-derive
 /// follows the rule documented on [`set_phase_estimate`].
 ///
+/// A new phase is appended to the roadmap's `phases` list — unless `number`
+/// is one an existing phase already holds. Then the new phase is inserted
+/// there: it takes `number`, every phase numbered at or above it moves up
+/// one (the phases below are not rewritten), and the `phases` list is
+/// rewritten to mirror the phase files in number order. Only `phase:`
+/// fields and that list change; no file is renamed.
+///
 /// # Errors
 ///
 /// Returns [`CoreError::RoadmapNotFound`] if the roadmap doesn't exist,
@@ -196,6 +205,8 @@ pub struct CreatePhase<'a> {
 /// `roadmap` slug, a number, a `phase-<n>-…` slug, or one an existing
 /// `phase-<n>-<slug>` phase claims),
 /// [`CoreError::DuplicateSlug`] if a phase with the same stem already exists,
+/// [`Error::PhasePositionOutOfRange`] if inserting would move a phase
+/// numbered `u32::MAX`, a phase of the roadmap that cannot be read,
 /// [`CoreError::Io`] if file creation fails, or
 /// [`CoreError::FrontmatterParse`] if frontmatter serialization fails.
 ///
@@ -222,21 +233,29 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
     }
     validate_new_phase_slug(store, project, roadmap, slug)?;
 
+    let stem = phase_stem(slug);
+    let existing = list_phases(store, project, roadmap)?;
     let number = match phase_number {
         Some(n) => n,
-        None => {
-            let existing = list_phases(store, project, roadmap)?;
-            existing
-                .last()
-                .map(|(_, doc)| doc.frontmatter.phase + 1)
-                .unwrap_or(1)
-        }
+        None => existing
+            .last()
+            .map(|(_, doc)| doc.frontmatter.phase + 1)
+            .unwrap_or(1),
     };
 
-    let stem = phase_stem(slug);
     if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
     }
+    // An occupied number is an insertion: the new phase takes it and every
+    // phase numbered at or above it moves up one, decided before any write.
+    let insertion = if existing
+        .iter()
+        .any(|(_, doc)| doc.frontmatter.phase == number)
+    {
+        Some(inserted_numbering(&existing, &stem, number, roadmap)?)
+    } else {
+        None
+    };
 
     let mut doc = Document {
         frontmatter: Phase {
@@ -260,12 +279,58 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
     apply_phase_estimate(&mut doc, difficulty, model);
     rdm_core::io::write_phase(store, project, roadmap, &stem, &doc)?;
 
-    // Update roadmap's phases list
-    let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
-    roadmap_doc.frontmatter.phases.push(stem);
-    rdm_core::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
+    match insertion {
+        Some(numbering) => {
+            crate::ops::reorder::apply_numbering(store, project, roadmap, &numbering)?;
+        }
+        None => {
+            // Update roadmap's phases list
+            let mut roadmap_doc = rdm_core::io::load_roadmap(store, project, roadmap)?;
+            roadmap_doc.frontmatter.phases.push(stem);
+            rdm_core::io::write_roadmap(store, project, roadmap, &roadmap_doc)?;
+        }
+    }
 
     Ok(doc)
+}
+
+/// The numbering of `existing` with a new phase `stem` inserted at the
+/// occupied `number`: the phases below `number` keep theirs, `stem` takes
+/// `number` just ahead of the first phase it displaces, and every phase at
+/// or above `number` moves up one.
+///
+/// # Errors
+///
+/// [`Error::PhasePositionOutOfRange`] when a phase that would move up
+/// already holds `u32::MAX`.
+fn inserted_numbering(
+    existing: &[(String, Document<Phase>)],
+    stem: &str,
+    number: u32,
+    roadmap: &str,
+) -> Result<Vec<(String, u32)>> {
+    let mut numbering = Vec::with_capacity(existing.len() + 1);
+    let mut placed = false;
+    for (other, doc) in existing {
+        let current = doc.frontmatter.phase;
+        if current < number {
+            numbering.push((other.clone(), current));
+            continue;
+        }
+        if !placed {
+            numbering.push((stem.to_string(), number));
+            placed = true;
+        }
+        let shifted = current
+            .checked_add(1)
+            .ok_or_else(|| Error::PhasePositionOutOfRange {
+                to: number,
+                count: existing.len(),
+                roadmap: roadmap.to_string(),
+            })?;
+        numbering.push((other.clone(), shifted));
+    }
+    Ok(numbering)
 }
 
 /// Updates a phase's status, tags, body, and/or commit SHA.

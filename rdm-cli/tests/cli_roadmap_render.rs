@@ -1973,6 +1973,38 @@ fn phase_cases() -> Vec<Case> {
             &["status"],
         ],
     ));
+    // `phase create --number` on an occupied number inserts there.
+    let mut inserts = resolve_reorg_links();
+    inserts.push(vec![
+        "phase",
+        "create",
+        "mid",
+        "--title",
+        "Mid",
+        "--number",
+        "2",
+        "--roadmap",
+        "alpha",
+        "--no-edit",
+    ]);
+    inserts.push(vec!["phase", "list", "--roadmap", "alpha"]);
+    inserts.push(vec![
+        "roadmap",
+        "show",
+        "alpha",
+        "--format",
+        "json",
+        "--no-body",
+    ]);
+    inserts.extend(resolve_reorg_links());
+    inserts.push(vec!["link", "check"]);
+    inserts.push(vec!["review", "list", "--on", "phase/alpha/phase-2-two"]);
+    inserts.push(vec!["status"]);
+    let inserts: Vec<&[&str]> = inserts.iter().map(Vec::as_slice).collect();
+    cases.push(Case {
+        extra: reorg_references(),
+        ..steps("phase-create-inserts", &inserts)
+    });
     cases
 }
 

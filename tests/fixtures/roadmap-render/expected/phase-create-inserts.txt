@@ -1,0 +1,166 @@
+$ rdm link resolve rdm:phase/alpha/phase-2-two --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/alpha/phase-3-three --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/phase-1-legacy --project test
+status: 0
+--- stdout
+rdm:phase/mixed/phase-1-legacy -> projects/test/roadmaps/mixed/phase-1-legacy.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/bare --project test
+status: 0
+--- stdout
+rdm:phase/mixed/bare -> projects/test/roadmaps/mixed/bare.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/phase-5-bare --project test
+status: 0
+--- stdout
+rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
+--- stderr
+$ rdm phase create mid --title Mid --number 2 --roadmap alpha --no-edit --project test
+status: 0
+--- stdout
+Created phase 'mid' in roadmap 'alpha'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Mid | not-started | - | - | mid |
+| 3 | Two | in-progress | - | - | phase-2-two |
+| 4 | Three | not-started | moderate | large | phase-3-three |
+| 5 | Four | blocked | - | - | phase-4-four |
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm roadmap show alpha --format json --no-body --project test
+status: 0
+--- stdout
+{
+  "kind": "roadmap",
+  "project": "test",
+  "slug": "alpha",
+  "ref": "alpha",
+  "review_ref": "roadmap/alpha",
+  "title": "Alpha",
+  "total_phases": 5,
+  "done_phases": 1,
+  "progress": "1/5 done",
+  "phases": [
+    {
+      "number": 1,
+      "stem": "phase-1-one",
+      "ref": "alpha/phase-1-one",
+      "review_ref": "phase/alpha/phase-1-one",
+      "title": "One",
+      "status": "done"
+    },
+    {
+      "number": 2,
+      "stem": "mid",
+      "ref": "alpha/mid",
+      "review_ref": "phase/alpha/mid",
+      "title": "Mid",
+      "status": "not-started"
+    },
+    {
+      "number": 3,
+      "stem": "phase-2-two",
+      "ref": "alpha/phase-2-two",
+      "review_ref": "phase/alpha/phase-2-two",
+      "title": "Two",
+      "status": "in-progress",
+      "tags": [
+        "parser"
+      ]
+    },
+    {
+      "number": 4,
+      "stem": "phase-3-three",
+      "ref": "alpha/phase-3-three",
+      "review_ref": "phase/alpha/phase-3-three",
+      "title": "Three",
+      "status": "not-started",
+      "difficulty": "moderate",
+      "model": "large"
+    },
+    {
+      "number": 5,
+      "stem": "phase-4-four",
+      "ref": "alpha/phase-4-four",
+      "review_ref": "phase/alpha/phase-4-four",
+      "title": "Four",
+      "status": "blocked"
+    }
+  ],
+  "priority": "high",
+  "tags": [
+    "core"
+  ],
+  "body": ""
+}
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm link resolve rdm:phase/alpha/phase-2-two --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/alpha/phase-3-three --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/phase-1-legacy --project test
+status: 0
+--- stdout
+rdm:phase/mixed/phase-1-legacy -> projects/test/roadmaps/mixed/phase-1-legacy.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/bare --project test
+status: 0
+--- stdout
+rdm:phase/mixed/bare -> projects/test/roadmaps/mixed/bare.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/mixed/phase-5-bare --project test
+status: 0
+--- stdout
+rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
+--- stderr
+$ rdm link check --project test
+status: 0
+--- stdout
+project: all links resolve cleanly (5 link(s) checked, 0 code link(s)).
+note: path verification skipped: not inside a source-repo checkout
+--- stderr
+$ rdm review list --on phase/alpha/phase-2-two --project test
+status: 0
+--- stdout
+| Id | Target | State | Verdict | Author | Comments |
+|---|---|---|---|---|---|
+| 2026-01-11-1100-bbbb | phase/alpha/phase-2-two | submitted | request-changes | tester | 0/0 open |
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  added:    projects/test/roadmaps/alpha/mid.md
+  modified: projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  modified: rdm.toml
+
+6 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr

@@ -931,7 +931,9 @@ pub(crate) enum PhaseCommand {
         /// Project the roadmap belongs to.
         #[arg(long)]
         project: Option<String>,
-        /// Explicit phase number (auto-assigned if omitted).
+        /// Explicit phase number (auto-assigned if omitted). A number a
+        /// phase already holds inserts the new phase there, moving that
+        /// phase and every later one up by one.
         #[arg(long)]
         number: Option<u32>,
         /// Comma-separated tags.

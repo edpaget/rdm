@@ -399,3 +399,107 @@ fn phase_renumber_takes_a_stem_with_a_position_or_a_whole_order() {
     .unwrap_err();
     assert_eq!(err.code, "roadmaps.phase-order-missing-stem", "{err:?}");
 }
+
+// -- Inserting `create_phase` --
+
+fn create(
+    store: &mut MemoryStore,
+    slug: &str,
+    number: Option<u32>,
+) -> Result<Document<Phase>, Error> {
+    rdm_ext_roadmaps::ops::phase::create_phase(
+        store,
+        rdm_ext_roadmaps::ops::phase::CreatePhase {
+            project: PROJECT,
+            roadmap: ROADMAP,
+            slug,
+            title: slug,
+            number,
+            ..Default::default()
+        },
+    )
+}
+
+#[test]
+fn creating_on_an_occupied_number_inserts_there_and_shifts_later_phases() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true), (3, "c", false)]);
+    let before = files_beneath(&store, &project_dir());
+    let fields = without_numbers(&store);
+
+    let doc = create(&mut store, "mid", Some(2)).unwrap();
+
+    assert_eq!(doc.frontmatter.phase, 2);
+    let expected = pairs(&[("a", 1), ("mid", 2), ("b", 3), ("phase-3-c", 4)]);
+    assert_eq!(numbering(&store), expected);
+    assert_eq!(listed(&store), order(&["a", "mid", "b", "phase-3-c"]));
+    let after = files_beneath(&store, &project_dir());
+    let added: Vec<&String> = after.keys().filter(|p| !before.contains_key(*p)).collect();
+    assert_eq!(added, ["projects/fbm/roadmaps/r/mid.md"]);
+    assert!(
+        before.keys().all(|p| after.contains_key(p)),
+        "no file is renamed or deleted"
+    );
+    let mut fields_after = without_numbers(&store);
+    fields_after.remove("mid");
+    assert_eq!(fields_after, fields, "only `phase:` changes");
+    assert_eq!(
+        before.get("projects/fbm/roadmaps/r/a.md"),
+        after.get("projects/fbm/roadmaps/r/a.md"),
+        "a phase below the number is not rewritten"
+    );
+}
+
+#[test]
+fn an_inserting_create_shifts_only_the_phases_at_or_above_its_number() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true), (5, "c", true)]);
+    let before = files_beneath(&store, &project_dir());
+
+    create(&mut store, "new", Some(5)).unwrap();
+
+    assert_eq!(
+        numbering(&store),
+        pairs(&[("a", 1), ("b", 2), ("new", 5), ("c", 6)])
+    );
+    let after = files_beneath(&store, &project_dir());
+    for unchanged in [
+        "projects/fbm/roadmaps/r/a.md",
+        "projects/fbm/roadmaps/r/b.md",
+    ] {
+        assert_eq!(before.get(unchanged), after.get(unchanged), "{unchanged}");
+    }
+}
+
+#[test]
+fn creating_on_an_unoccupied_number_appends() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true), (3, "c", true)]);
+    let before = files_beneath(&store, &project_dir());
+    create(&mut store, "d", Some(5)).unwrap();
+    assert_eq!(
+        numbering(&store),
+        pairs(&[("a", 1), ("b", 2), ("c", 3), ("d", 5)])
+    );
+    assert_eq!(listed(&store), order(&["a", "b", "c", "d"]));
+    let after = files_beneath(&store, &project_dir());
+    for (path, text) in &before {
+        if !path.ends_with("roadmap.md") {
+            assert_eq!(after.get(path), Some(text), "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_refused_inserting_create_writes_nothing() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true)]);
+    let before = files_beneath(&store, &project_dir());
+    let taken = create(&mut store, "b", Some(1));
+    assert!(
+        matches!(taken, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "b"),
+        "{taken:?}"
+    );
+    let legacy = create(&mut store, "phase-1-x", Some(1));
+    assert!(
+        matches!(legacy, Err(Error::LegacyShapedPhaseSlug(_))),
+        "{legacy:?}"
+    );
+    assert_eq!(files_beneath(&store, &project_dir()), before);
+}
