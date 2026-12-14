@@ -82,7 +82,8 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("plan not found: {slug}")),
                 instance: None,
             },
-            Error::PlanImplementsMissing(_)
+            Error::DocumentNotFound(_)
+            | Error::PlanImplementsMissing(_)
             | Error::PlanSupersedesMissing(_)
             | Error::ReviewImplementsMissing(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),

@@ -367,12 +367,29 @@ fn decoded_target(href: &str) -> String {
 fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
     let store = FsStore::new(f.plan.path());
     let source = rdm_git::GitSourceRepo::new(f.src.path());
-    let target = rdm_core::ops::links::parse_backlink_target(&store, PROJECT, reference).unwrap();
-    rdm_core::ops::links::code_annotations(&store, &source, PROJECT, &target)
-        .unwrap()
-        .iter()
-        .map(|a| serde_json::to_value(rdm_core::json::code_annotation_to_json(a)).unwrap())
-        .collect()
+    let target = rdm_core::ops::links::parse_backlink_target(
+        rdm_core::builtin_kinds::builtin(),
+        reference,
+        |item| {
+            Ok(
+                rdm_core::ops::reviews::parse_review_target_ref(&store, PROJECT, item)?
+                    .document()?
+                    .doc_ref(),
+            )
+        },
+    )
+    .unwrap();
+    rdm_core::ops::links::code_annotations(
+        rdm_core::builtin_kinds::builtin(),
+        &store,
+        &source,
+        PROJECT,
+        &target,
+    )
+    .unwrap()
+    .iter()
+    .map(|a| serde_json::to_value(rdm_core::json::code_annotation_to_json(a)).unwrap())
+    .collect()
 }
 
 /// AC2: the annotation list is served from phase 4's contract. The whole

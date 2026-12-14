@@ -1644,6 +1644,101 @@ pub fn review_commit_refs(review: &Review) -> Vec<ReviewCommitRef> {
         .collect()
 }
 
+/// The review kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook:
+/// [`review_commit_refs`] of the review stored at `path` as `text`, each a
+/// [`FieldCommit`](crate::kind_links::FieldCommit) on the comment carrying
+/// it, or on the review itself.
+///
+/// # Errors
+///
+/// What loading the review would raise when its text does not parse.
+pub(crate) fn review_field_commits(
+    path: &crate::store::RelPath,
+    text: &str,
+) -> Result<Vec<crate::kind_links::FieldCommit>> {
+    let review = crate::io::parse_stored::<Review>(path, text)?.frontmatter;
+    Ok(review_commit_refs(&review)
+        .into_iter()
+        .map(|found| crate::kind_links::FieldCommit {
+            field: found.field,
+            part: found.comment,
+            rev: found.rev,
+        })
+        .collect())
+}
+
+/// The review kind's [`Annotations`](crate::kind_links::Annotations) hook:
+/// the comments of the `change/<sha>` review stored at `path` as `text`
+/// whose coarsest true target
+/// ([`comment_target`](crate::comment_target::comment_target)) is the
+/// queried location — for a commit query, the commit-level comments of a
+/// review whose head is that commit; for a path query, the range- and
+/// file-level comments on that path of a review whose head is the pinned
+/// revision, when there is one. A plan-document review targets its item,
+/// never a code location, so it annotates nothing.
+///
+/// # Errors
+///
+/// What loading the review would raise when its text does not parse.
+pub(crate) fn review_annotations(
+    path: &crate::store::RelPath,
+    text: &str,
+    source: &dyn crate::source::SourceRepo,
+    query: &crate::kind_links::AnnotationQuery,
+) -> Result<Vec<(u32, crate::comment_target::CommentTarget)>> {
+    use crate::comment_target::TargetLevel;
+    use crate::kind_links::AnnotationQuery;
+
+    let review = crate::io::parse_stored::<Review>(path, text)?.frontmatter;
+    let ReviewTarget::Change { head, .. } = &review.target else {
+        return Ok(Vec::new());
+    };
+    let source = crate::ops::links::ByRef(source);
+    let mut out = Vec::new();
+    match query {
+        AnnotationQuery::Commit { rev } => {
+            if !crate::ops::links::revs_match(head, rev) {
+                return Ok(out);
+            }
+            for comment in &review.comments {
+                let target = crate::comment_target::comment_target(&source, &review, comment);
+                if target.level == TargetLevel::Commit {
+                    out.push((comment.id, target));
+                }
+            }
+        }
+        AnnotationQuery::Path { path, pinned } => {
+            if pinned
+                .as_deref()
+                .is_some_and(|pinned| !head.eq_ignore_ascii_case(pinned))
+            {
+                return Ok(out);
+            }
+            for comment in &review.comments {
+                // Pre-filter before touching the repository, so git calls
+                // stay proportional to matches rather than to the project's
+                // size.
+                let quotes_path = matches!(
+                    &comment.anchor,
+                    Some(Anchor::FileQuote { path: p, .. }) if p == path
+                );
+                if !quotes_path && comment.intended_path.as_deref() != Some(path) {
+                    continue;
+                }
+                let target = crate::comment_target::comment_target(&source, &review, comment);
+                let on_path = matches!(
+                    &target.link,
+                    crate::link::Link::Code { path: p, .. } if p == path
+                );
+                if matches!(target.level, TargetLevel::Range | TargetLevel::File) && on_path {
+                    out.push((comment.id, target));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Everything a read surface shows about a review's comments, from one pass
 /// of [`resolve_review`].
 ///

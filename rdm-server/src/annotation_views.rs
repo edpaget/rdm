@@ -450,11 +450,20 @@ mod tests {
             .with_head(HEAD)
             .with_rev(HEAD, HEAD)
             .with_file(HEAD, "src/lib.rs", "fn one() {}\nfn two() {}\n");
-        let target =
-            rdm_core::ops::links::parse_backlink_target(&store, "demo", "rdm:src/src/lib.rs")
-                .unwrap();
-        let annotations =
-            rdm_core::ops::links::code_annotations(&store, &source, "demo", &target).unwrap();
+        let target = rdm_core::ops::links::parse_backlink_target(
+            rdm_core::builtin_kinds::builtin(),
+            "rdm:src/src/lib.rs",
+            |_| unreachable!("a source path is not a document"),
+        )
+        .unwrap();
+        let annotations = rdm_core::ops::links::code_annotations(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            &source,
+            "demo",
+            &target,
+        )
+        .unwrap();
         assert_eq!(annotations.len(), 3, "{annotations:?}");
 
         let views = annotation_page(&store, "demo", &annotations).unwrap();

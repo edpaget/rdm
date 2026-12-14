@@ -37,6 +37,10 @@ pub mod io;
 pub mod item_ref;
 /// Serializable JSON output types for CLI and API consumers.
 pub mod json;
+/// The pieces of link checking and backlinks a kind supplies as code: its
+/// structural commit references, its parts' code anchors, and its
+/// not-found error.
+pub mod kind_links;
 /// The `rdm:` link scheme: the kernel's grammar, re-exported, plus parsing
 /// and extraction over the builtin kind registry.
 pub mod link;

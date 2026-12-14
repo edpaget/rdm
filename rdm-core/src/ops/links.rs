@@ -9,18 +9,25 @@
 //! [edge table](crate::edge::EdgeTable) ([`project_edges`] is the whole
 //! table); `rdm link check` ([`check_project`]) still walks bodies, since
 //! it reports the links that do not parse.
+//!
+//! Every operation runs over the [`KindRegistry`] it is given and names no
+//! kind: a kind's own pieces arrive through its registration — its parts,
+//! its reference keys, its commit role, its reference fields' backlink
+//! roles (see [`crate::kind`]) — and through the hooks registered beside it
+//! in [`crate::kind_links`] (structural commit references, code anchors, its
+//! not-found error).
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::builtin_kinds::{IMPLEMENTS, PHASE, PLAN, REVIEW, ROADMAP, TASK};
 use crate::comment_target::TargetLevel;
 use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
-use crate::item_ref::ItemRef;
-use crate::kind::{DocRef, KindRegistry, SRC};
+use crate::kernel::Doc;
+use crate::kind::{Backlink, DocRef, Found, Kind, KindRegistry, SRC};
+use crate::kind_links::{AnnotationQuery, link_hooks};
 use crate::link::Link;
-use crate::model::{Anchor, Project, ReviewTarget};
+use crate::model::Project;
 use crate::source::{
     Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
 };
@@ -70,9 +77,8 @@ pub enum Resolved {
     },
     /// A link that could not be resolved for a reason other than "the
     /// target doesn't exist" (that case is [`Resolved::Item`] with
-    /// `exists: false`): a document reference whose kind the
-    /// [builtin registry](crate::builtin_kinds::builtin) does not know, so
-    /// it has no path to look for.
+    /// `exists: false`): a document reference whose kind the registry
+    /// resolved against does not register, so it has no path to look for.
     Broken {
         /// Why resolution could not proceed.
         reason: String,
@@ -423,15 +429,14 @@ pub struct CodeAnnotation {
 }
 
 /// Resolves a document reference (`rdm:roadmap/...`, `rdm:phase/...`,
-/// `rdm:task/...`, `rdm:plan/...`, or any other kind the
-/// [builtin registry](crate::builtin_kinds::builtin) knows) against the
-/// store.
+/// `rdm:task/...`, `rdm:plan/...`, or any other kind `kinds` registers)
+/// against the store.
 ///
 /// Existence is a direct [`Store::exists`] check of the path
-/// [`item_ref_path`] gives — except that a phase whose `stem` is a bare
-/// number is first resolved against the roadmap's real phase stems via
-/// [`crate::ops::phase::resolve_phase_stem`] (the same list-and-match those
-/// callers use), matching `rdm phase show`/`update`'s own lookup convention.
+/// [`item_ref_path`] gives — except that an ID value written in the form of
+/// one of its kind's aliases (a phase's bare number) is first resolved to
+/// the value it stands for ([`KindRegistry::resolve_alias`]), matching
+/// `rdm phase show`/`update`'s own lookup convention.
 ///
 /// A target that does not exist — including a *renamed* target: this store
 /// has no redirect/alias mechanism, so a rename is indistinguishable from a
@@ -439,22 +444,25 @@ pub struct CodeAnnotation {
 /// error. This is a deliberate, permanent contract: a dangling link is
 /// normal (the author renamed or deleted the thing it pointed at), not
 /// exceptional, so callers that want to warn about it inspect `exists`
-/// themselves rather than handling an `Err`. A reference to a kind the
-/// builtin registry does not know resolves to [`Resolved::Broken`].
+/// themselves rather than handling an `Err`. A reference to a kind `kinds`
+/// does not register resolves to [`Resolved::Broken`].
 ///
 /// # Errors
 ///
-/// Returns an error only for a genuine store failure while resolving a
-/// numeric phase identifier — e.g. [`crate::error::Error::Io`] if the
-/// roadmap's phase directory cannot be listed, or
-/// [`crate::error::Error::FrontmatterParse`]/
-/// [`crate::error::Error::FrontmatterMissing`] if a phase file along the way
-/// has invalid frontmatter — or [`crate::error::Error::InvalidPath`] when
-/// the reference's ID makes no valid path. An unresolvable roadmap or phase
-/// number itself is *not* one of these errors — it folds into
-/// `exists: false` per the contract above.
-pub fn resolve_item_link(store: &impl Store, project: &str, target: &DocRef) -> Result<Resolved> {
-    let path = match item_ref_path(store, project, target) {
+/// Returns an error only for a genuine store failure while resolving an
+/// aliased ID value — e.g. [`crate::error::Error::Io`] if a directory
+/// cannot be listed, or the error loading a document along the way would
+/// raise when its kind's typed view refuses it — or
+/// [`crate::error::Error::InvalidPath`] when the reference's ID makes no
+/// valid path. An alias that matches no document is *not* one of these
+/// errors — it folds into `exists: false` per the contract above.
+pub fn resolve_item_link(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    target: &DocRef,
+) -> Result<Resolved> {
+    let path = match item_ref_path(kinds, store, project, target) {
         Ok(path) => path,
         Err(err @ Error::UnregisteredKind(_)) => {
             return Ok(Resolved::Broken {
@@ -463,49 +471,73 @@ pub fn resolve_item_link(store: &impl Store, project: &str, target: &DocRef) -> 
         }
         Err(err) => return Err(err),
     };
-    let exists = match ItemRef::from_doc_ref(target) {
-        Some(ItemRef::Phase { roadmap, stem }) => {
-            let (_, found) = resolve_phase_stem_lenient(store, project, &roadmap, &stem)?;
-            found && store.exists(&path)
-        }
-        _ => store.exists(&path),
-    };
+    let (_, found) = resolve_aliases(kinds, store, project, target)?;
     Ok(Resolved::Item {
         target: target.clone(),
-        exists,
+        exists: found && store.exists(&path),
     })
 }
 
-/// Resolves a possibly-numeric phase stem to the roadmap's canonical stem,
-/// via [`crate::ops::phase::resolve_phase_stem`], folding an unknown roadmap
-/// or an unmatched phase number into "not found" (`found: false`, `stem`
-/// returned as given) rather than propagating them as errors — the same
-/// leniency [`resolve_item_link`] has always applied. Any other error (a
-/// genuine store failure, e.g. `Io` or a `FrontmatterParse`) is propagated.
+/// `doc` with each ID value written in the form of one of its kind's
+/// aliases resolved, through [`KindRegistry::resolve_alias`] in the kind's
+/// primary layout, to the value it stands for, and whether every such value
+/// resolved. A value that resolves to nothing is kept as written, so the
+/// reference simply names no document — the leniency [`resolve_item_link`]
+/// has always applied. A reference whose kind is not registered, or whose
+/// ID does not match its kind's ID template, is returned unchanged.
 ///
-/// Shared by [`resolve_item_link`] (existence check) and [`item_ref_path`]
-/// (path lookup) so numeric-phase-stem normalization and its error-folding
-/// policy live in exactly one place.
+/// Shared by [`resolve_item_link`] (existence), [`item_ref_path`] (path
+/// lookup), backlinks' reference normalization and [`load_document_body`]
+/// so alias resolution lives in one place.
 ///
 /// # Errors
 ///
-/// Propagates any [`crate::ops::phase::resolve_phase_stem`] error other than
-/// [`crate::error::Error::RoadmapNotFound`]/[`crate::error::Error::PhaseNotFound`].
-fn resolve_phase_stem_lenient(
+/// Propagates [`KindRegistry::resolve_alias`]'s errors: a store failure, or
+/// a document of the kind its typed view refuses.
+fn resolve_aliases(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
-    roadmap: &str,
-    stem: &str,
-) -> Result<(String, bool)> {
-    match crate::ops::phase::resolve_phase_stem(store, project, roadmap, stem) {
-        Ok(resolved_stem) => Ok((resolved_stem, true)),
-        // Unknown roadmap, or a phase number that doesn't match any phase in
-        // it — both are "doesn't exist", not a store failure.
-        Err(crate::error::Error::RoadmapNotFound(_) | crate::error::Error::PhaseNotFound(_)) => {
-            Ok((stem.to_string(), false))
+    doc: &DocRef,
+) -> Result<(DocRef, bool)> {
+    let Some(kind) = kinds.kind(doc.kind()) else {
+        return Ok((doc.clone(), true));
+    };
+    let Some(mut bindings) = kind.bind_id(doc.id()) else {
+        return Ok((doc.clone(), true));
+    };
+    let Some(layout) = kind.layouts().first() else {
+        return Ok((doc.clone(), true));
+    };
+    let mut found = true;
+    for index in 0..bindings.len() {
+        let (var, value) = bindings[index].clone();
+        if kind.alias_for(var, &value).is_none() {
+            continue;
         }
-        Err(e) => Err(e),
+        let resolved = {
+            let mut bound: Vec<(&str, &str)> = vec![("project", project)];
+            bound.extend(
+                bindings
+                    .iter()
+                    .filter(|(other, _)| *other != var)
+                    .map(|(other, value)| (*other, value.as_str())),
+            );
+            kinds.resolve_alias(store, kind.name(), layout.name, &bound, var, &value)?
+        };
+        match resolved {
+            Some(resolved) => bindings[index].1 = resolved,
+            None => found = false,
+        }
     }
+    let pairs: Vec<(&str, &str)> = bindings
+        .iter()
+        .map(|(var, value)| (*var, value.as_str()))
+        .collect();
+    let id = kind
+        .render_id(&pairs)
+        .unwrap_or_else(|| doc.id().to_string());
+    Ok((DocRef::new(kind.name(), id), found))
 }
 
 /// Computes the plan-repo-relative path a [`DocRef`] names — the single
@@ -517,42 +549,35 @@ fn resolve_phase_stem_lenient(
 /// [`Resolved::Item`](crate::ops::links::Resolved::Item) doesn't carry one — see
 /// that type's doc comment).
 ///
-/// A phase resolves a numeric stem against the roadmap's phases first (via
-/// [`resolve_phase_stem_lenient`]); every other kind is the path of its
-/// kind's first-declared layout in the
-/// [builtin registry](crate::builtin_kinds::builtin) (see
+/// An aliased ID value (a phase's bare number) is resolved first (see
+/// [`resolve_item_link`]); the path is then that of the kind's
+/// first-declared layout in `kinds` (see
 /// [`crate::kind::KindRegistry::doc_path`]).
 ///
 /// This does not check whether the resulting path exists — see
-/// [`resolve_item_link`] for that. A dangling roadmap or unmatched numeric
-/// phase stem is never an error: resolution falls back to the stem exactly
-/// as written, mirroring `resolve_item_link`'s never-errors-on-dangling
-/// contract, so the returned path may not correspond to any real file.
+/// [`resolve_item_link`] for that. An alias that matches no document is
+/// never an error: resolution falls back to the value exactly as written,
+/// mirroring `resolve_item_link`'s never-errors-on-dangling contract, so the
+/// returned path may not correspond to any real file.
 ///
 /// # Errors
 ///
-/// Propagates any [`crate::ops::phase::resolve_phase_stem`] error other than
-/// `RoadmapNotFound`/`PhaseNotFound` (e.g. `Io`, `FrontmatterParse`) when
-/// `target` is a phase with a numeric stem.
-///
-/// Returns [`crate::error::Error::UnregisteredKind`] when `target` names a
-/// kind the builtin registry does not know, and
+/// Propagates a store failure or a refused document met while resolving an
+/// aliased ID value. Returns [`crate::error::Error::UnregisteredKind`] when
+/// `target` names a kind `kinds` does not register, and
 /// [`crate::error::Error::InvalidPath`] when its ID makes no valid path.
 pub fn item_ref_path(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     target: &DocRef,
 ) -> Result<crate::store::RelPath> {
-    let registry = crate::builtin_kinds::builtin();
-    if registry.kind(target.kind()).is_none() {
+    if kinds.kind(target.kind()).is_none() {
         return Err(Error::UnregisteredKind(target.label()));
     }
-    if let Some(ItemRef::Phase { roadmap, stem }) = ItemRef::from_doc_ref(target) {
-        let (resolved_stem, _found) = resolve_phase_stem_lenient(store, project, &roadmap, &stem)?;
-        return Ok(crate::paths::phase_path(project, &roadmap, &resolved_stem));
-    }
-    registry
-        .doc_path(target, project)
+    let (resolved, _) = resolve_aliases(kinds, store, project, target)?;
+    kinds
+        .doc_path(&resolved, project)
         .ok_or_else(|| Error::InvalidPath(target.label()))
 }
 
@@ -712,13 +737,14 @@ pub fn resolve_commit_link(project: &Project, rev: &str) -> Result<Resolved> {
 /// way (same errors), then delegates to [`resolve_commit_link`], which does
 /// not fail today.
 pub fn resolve_link(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     containing_commit: Option<&str>,
     link: &Link,
 ) -> Result<Resolved> {
     match link {
-        Link::Doc(target) => resolve_item_link(store, project, target),
+        Link::Doc(target) => resolve_item_link(kinds, store, project, target),
         Link::Code { path, rev, lines } => {
             let project_doc = crate::io::load_project(store, project)?;
             resolve_code_link(
@@ -736,80 +762,68 @@ pub fn resolve_link(
     }
 }
 
-/// Scans every roadmap, phase, task, plan, and review body (and review
-/// comment) in `project` for references to `target`, returning one
-/// [`BacklinkEntry`] per occurrence.
+/// Scans every document of every kind `kinds` registers in `project` (and
+/// each part of one, such as a review's comments) for references to
+/// `target`, returning one [`BacklinkEntry`] per occurrence.
 ///
 /// The two target kinds search different things:
 ///
-/// - [`BacklinkTarget::Item`]: `rdm:` item links in every body, plus the
-///   structural `implements` references (plans and change reviews naming
-///   `target`, plus one transitive hop through a plan).
+/// - [`BacklinkTarget::Item`]: `rdm:` item links in every body and part,
+///   plus the entries of every reference field whose kind declares it
+///   [listed in backlinks](crate::kind::Backlink) (a plan's or a change
+///   review's `implements`), plus one transitive hop through a waypoint
+///   field's referrer (a plan) — see [`item_backlinks`].
 /// - [`BacklinkTarget::Commit`]: `rdm:src@<sha>` commit links in every body
-///   ([`BacklinkRef::Body`]), plus every `change/<sha>` review's `head` and
-///   `base` and every review comment's source-repository `applied_commit`
-///   naming that commit ([`BacklinkRef::Field`], derived by
-///   [`crate::ops::reviews::review_commit_refs`]). Revisions match
-///   case-insensitively when the shorter is a prefix of the longer; this
-///   function reads no repository, so an abbreviation cannot be expanded,
-///   and an ambiguous abbreviation can match references to more than one
-///   commit — pass the full SHA to disambiguate. An `applied_commit` that
-///   lives in the plan repo is never matched, whatever the review's kind.
-///   `rdm backlinks` answers a commit with [`code_annotations`] instead,
-///   which resolves the SHA in the source repository first and also lists
-///   the commit-level review comments on it.
+///   ([`BacklinkRef::Body`]), plus each structural source-commit reference
+///   a kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook reports — a
+///   `change/<sha>` review's `head` and `base` and a review comment's
+///   source-repository `applied_commit` ([`BacklinkRef::Field`]). Revisions
+///   match case-insensitively when the shorter is a prefix of the longer;
+///   this function reads no repository, so an abbreviation cannot be
+///   expanded, and an ambiguous abbreviation can match references to more
+///   than one commit — pass the full SHA to disambiguate. `rdm backlinks`
+///   answers a commit with [`code_annotations`] instead, which resolves the
+///   SHA in the source repository first and also lists the commit-level
+///   review comments on it.
 ///
 /// A [`BacklinkTarget::Code`] (a source path) is not answered here: it
 /// needs the source repository, so it goes to [`code_annotations`].
 ///
-/// This is a full body scan over the whole project (`O(n)` in the number of
-/// documents and their size) — no index is built or maintained. Fine at the
-/// scale the phase body scopes this feature to; not optimized here, since
-/// nothing in the phase requires it.
+/// The same target referenced twice in one document produces two distinct
+/// entries with different byte ranges — occurrences are never
+/// deduplicated. A document whose own target is dangling is scanned like
+/// any other; a dangling reference is never an error.
 ///
-/// The same target referenced twice in one document (e.g. two links to the
-/// same task in one phase body) produces two distinct entries with
-/// different byte ranges — occurrences are never deduplicated. A review
-/// whose own target has been renamed or deleted is scanned like any other
-/// review; per [`resolve_item_link`]'s contract, a dangling reference is
-/// never an error, so an orphaned review's comments are still scanned
-/// without failing the whole call.
+/// Results are sorted by [`ReferringDoc`]'s order (document kind, then the
+/// document's own identity), then by byte offset within the same document,
+/// so output is deterministic.
 ///
-/// Results are sorted by [`ReferringDoc`]'s derived order (document kind, then
-/// the document's own identity), then by byte offset within the same
-/// document, so output is deterministic across repeated calls even though
-/// the underlying listing order is not otherwise guaranteed.
-///
-/// A phase reference whose `stem` is a bare number is normalized to the
-/// roadmap's canonical stem before matching (via [`normalize_item_ref`]) —
-/// both `target` itself and every item link found in a scanned body — so a
-/// link written as `rdm:phase/auth/1` and a caller-supplied
-/// `rdm:phase/auth/phase-1-design` target are treated as the same reference,
-/// exactly as [`resolve_item_link`] already treats the two forms as
-/// equivalent for existence checks.
+/// An aliased ID value (a phase's bare number) is resolved before matching
+/// — both `target` itself and every item link found — so a link written as
+/// `rdm:phase/auth/1` and a caller-supplied `rdm:phase/auth/phase-1-design`
+/// target are the same reference, exactly as [`resolve_item_link`] treats
+/// the two forms.
 ///
 /// # Errors
 ///
 /// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, [`crate::error::Error::RoadmapNotFound`] if a roadmap disappears
-/// between listing and reading its phases, [`crate::error::Error::Io`] if a
-/// directory cannot be listed or a file cannot be read, or
-/// [`crate::error::Error::FrontmatterMissing`]/
-/// [`crate::error::Error::FrontmatterParse`] if any scanned document has
-/// invalid frontmatter — including while normalizing a numeric phase stem
-/// found in a link (see [`normalize_item_ref`]).
+/// exist, [`crate::error::Error::Io`] if a directory cannot be listed or a
+/// file cannot be read, or the error loading a document would raise when
+/// its kind's typed view refuses it — including while resolving an aliased
+/// ID value found in a link.
 ///
 /// Returns [`crate::error::Error::InvalidBacklinkTarget`] for a
 /// [`BacklinkTarget::Code`]: a source path is answered by
 /// [`code_annotations`], which reads the source repository.
 pub fn backlinks(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<BacklinkEntry>> {
     let mut entries = match target {
-        BacklinkTarget::Item(item) => item_backlinks(store, project, item)?,
-        BacklinkTarget::Commit { rev } => commit_backlinks(store, project, rev)?,
+        BacklinkTarget::Item(item) => item_backlinks(kinds, store, project, item)?,
+        BacklinkTarget::Commit { rev } => commit_backlinks(kinds, store, project, rev)?,
         BacklinkTarget::Code { .. } => {
             return Err(Error::InvalidBacklinkTarget {
                 reference: target.label(),
@@ -826,8 +840,7 @@ pub fn backlinks(
     Ok(entries)
 }
 
-/// Every edge of project `project`'s documents, over the
-/// [builtin registry](crate::builtin_kinds::builtin): the whole
+/// Every edge of project `project`'s documents, over `kinds`: the whole
 /// [`EdgeTable`] for an [`EdgeFilter`](crate::edge::EdgeFilter) to read.
 ///
 /// # Errors
@@ -835,13 +848,9 @@ pub fn backlinks(
 /// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
 /// exist, or whatever [`EdgeTable::build`] returns — a store failure, or a
 /// document its kind's typed view refuses.
-pub fn project_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
+pub fn project_edges(kinds: &KindRegistry, store: &impl Store, project: &str) -> Result<EdgeTable> {
     ensure_project(store, project)?;
-    Ok(EdgeTable::build(
-        crate::builtin_kinds::builtin(),
-        store,
-        project,
-    )?)
+    Ok(EdgeTable::build(kinds, store, project)?)
 }
 
 /// [`crate::error::Error::ProjectNotFound`] unless `project` has a
@@ -869,30 +878,94 @@ pub(crate) fn revs_match(a: &str, b: &str) -> bool {
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Commit`]: body commit links and
-/// change-review structural commit references whose revision
-/// [`revs_match`]es `rev`. Unsorted — [`backlinks`] sorts.
-fn commit_backlinks(store: &impl Store, project: &str, rev: &str) -> Result<Vec<BacklinkEntry>> {
-    Ok(commit_refs(store, project, rev)?
+/// structural commit references whose revision [`revs_match`]es `rev`.
+/// Unsorted — [`backlinks`] sorts.
+fn commit_backlinks(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    rev: &str,
+) -> Result<Vec<BacklinkEntry>> {
+    Ok(commit_refs(kinds, store, project, rev)?
         .into_iter()
         .map(|(entry, _found)| entry)
         .collect())
 }
 
+/// The documents of `kind` in `project`, in its primary layout, in ID
+/// order, each with its stored text, checked with the kind's view check.
+///
+/// # Errors
+///
+/// What [`KindRegistry::enumerate`] or [`Store::read`] returns, or the
+/// error a view check refuses a document with.
+fn documents_of(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    kind: &Kind,
+    bound: &[(&str, &str)],
+) -> Result<Vec<(Found, String)>> {
+    let Some(layout) = kind.layouts().first() else {
+        return Ok(Vec::new());
+    };
+    let mut found = kinds.enumerate(store, kind.name(), Some(layout.name), bound)?;
+    found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
+    let mut out = Vec::with_capacity(found.len());
+    for doc in found {
+        let text = store.read(&doc.path)?;
+        if let Some(check) = kind.view_check() {
+            check(&doc.path, &text).map_err(crate::kernel::Error::ViewRefused)?;
+        }
+        out.push((doc, text));
+    }
+    Ok(out)
+}
+
+/// Every structural source-commit reference in `project`, each with the
+/// document (or part) carrying it: each kind's
+/// [`CommitRefs`](crate::kind_links::CommitRefs) hook over its documents,
+/// kinds in registration order, documents in ID order.
+///
+/// # Errors
+///
+/// As [`documents_of`], or what a hook returns.
+fn field_commits(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+) -> Result<Vec<(ReferringDoc, crate::kind_links::FieldCommit)>> {
+    let mut out = Vec::new();
+    for kind in kinds.kinds() {
+        let Some(hook) = link_hooks(kind.name()).and_then(|hooks| hooks.commit_refs) else {
+            continue;
+        };
+        for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
+            for commit in hook(&found.path, &text)? {
+                if let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), commit.part) {
+                    out.push((document, commit));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The scan behind [`commit_backlinks`], also yielding each match's
-/// revision exactly as it was written (a body link) or stored (a review
-/// field), which [`code_annotations`] carries into its link.
+/// revision exactly as it was written (a body link) or stored (a field),
+/// which [`code_annotations`] carries into its link.
 ///
 /// Body links come from the [edge table](crate::edge): `src` edges under
-/// [`LINKS_TO`] — a document's body or a review comment's — whose commit
+/// [`LINKS_TO`] — a document's body or a part's — whose commit
 /// [`revs_match`]es `rev`. An undeclared frontmatter `rdm:src@…` value is
 /// an edge too, but not a backlink.
 fn commit_refs(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     rev: &str,
 ) -> Result<Vec<(BacklinkEntry, String)>> {
     let mut entries = Vec::new();
-    let table = referring_edges(store, project)?;
+    let table = project_edges(kinds, store, project)?;
     for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
         let Link::Commit { rev: found } = &edge.target else {
             continue;
@@ -900,7 +973,7 @@ fn commit_refs(
         if !revs_match(found, rev) {
             continue;
         }
-        let Some((document, byte_range)) = body_link(edge) else {
+        let Some((document, byte_range)) = body_link(kinds, edge) else {
             continue;
         };
         entries.push((
@@ -911,36 +984,35 @@ fn commit_refs(
             found.clone(),
         ));
     }
-    for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
-        for commit_ref in crate::ops::reviews::review_commit_refs(&doc.frontmatter) {
-            if revs_match(&commit_ref.rev, rev) {
-                entries.push((
-                    BacklinkEntry {
-                        document: builtin_referring("review", id.clone(), commit_ref.comment),
-                        reference: BacklinkRef::Field {
-                            field: commit_ref.field,
-                            via: None,
-                        },
+    for (document, commit) in field_commits(kinds, store, project)? {
+        if revs_match(&commit.rev, rev) {
+            entries.push((
+                BacklinkEntry {
+                    document,
+                    reference: BacklinkRef::Field {
+                        field: commit.field,
+                        via: None,
                     },
-                    commit_ref.rev,
-                ));
-            }
+                },
+                commit.rev,
+            ));
         }
     }
     Ok(entries)
 }
 
 /// The referring document and byte range of an edge written in a markdown
-/// body — a document's ([`Locator::Body`]) or a review comment's
-/// ([`Locator::Part`]) — or `None` for a frontmatter edge, or one whose
-/// source no [`ReferringDoc`] names.
-fn body_link(edge: &Edge) -> Option<(ReferringDoc, Range<usize>)> {
+/// body — a document's ([`Locator::Body`]) or a part's ([`Locator::Part`])
+/// — or `None` for a frontmatter edge, or one whose source `kinds` does not
+/// register.
+fn body_link(kinds: &KindRegistry, edge: &Edge) -> Option<(ReferringDoc, Range<usize>)> {
     match &edge.locator {
-        Locator::Body { byte_range } => {
-            Some((referring_doc(&edge.source, None)?, byte_range.clone()))
-        }
+        Locator::Body { byte_range } => Some((
+            ReferringDoc::new(kinds, &edge.source, None)?,
+            byte_range.clone(),
+        )),
         Locator::Part { number, byte_range } => Some((
-            referring_doc(&edge.source, Some(*number))?,
+            ReferringDoc::new(kinds, &edge.source, Some(*number))?,
             byte_range.clone(),
         )),
         Locator::Field { .. } => None,
@@ -1013,6 +1085,7 @@ fn body_link(edge: &Edge) -> Option<(ReferringDoc, Range<usize>)> {
 /// - Any error `source` itself returns (the repository is unreadable), and
 ///   the store errors [`backlinks`] documents.
 pub fn code_annotations(
+    kinds: &KindRegistry,
     store: &impl Store,
     source: &impl SourceRepo,
     project: &str,
@@ -1027,9 +1100,9 @@ pub fn code_annotations(
                         .to_string(),
             });
         }
-        BacklinkTarget::Commit { rev } => commit_annotations(store, source, project, rev)?,
+        BacklinkTarget::Commit { rev } => commit_annotations(kinds, store, source, project, rev)?,
         BacklinkTarget::Code { path, rev, lines } => {
-            path_annotations(store, source, project, path, rev.as_deref(), *lines)?
+            path_annotations(kinds, store, source, project, path, rev.as_deref(), *lines)?
         }
     };
     entries.sort_by(|a, b| {
@@ -1052,13 +1125,14 @@ fn resolve_source_rev(source: &impl SourceRepo, rev: &str) -> Result<String> {
 
 /// [`code_annotations`] for a [`BacklinkTarget::Commit`]. Unsorted.
 fn commit_annotations(
+    kinds: &KindRegistry,
     store: &impl Store,
     source: &impl SourceRepo,
     project: &str,
     rev: &str,
 ) -> Result<Vec<CodeAnnotation>> {
     let full = resolve_source_rev(source, rev)?;
-    let mut out: Vec<CodeAnnotation> = commit_refs(store, project, &full)?
+    let mut out: Vec<CodeAnnotation> = commit_refs(kinds, store, project, &full)?
         .into_iter()
         .map(|(entry, found)| CodeAnnotation {
             document: entry.document,
@@ -1069,42 +1143,59 @@ fn commit_annotations(
             unverified: false,
         })
         .collect();
-    for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
-        let review = &doc.frontmatter;
-        let ReviewTarget::Change { head, .. } = &review.target else {
+    out.extend(part_annotations(
+        kinds,
+        store,
+        source,
+        project,
+        &AnnotationQuery::Commit { rev: full },
+    )?);
+    Ok(out)
+}
+
+/// Every part anchored on the code location `query` names: each kind's
+/// [`Annotations`](crate::kind_links::Annotations) hook over its
+/// documents, kinds in registration order, documents in ID order, each part
+/// as a [`BacklinkRef::Anchor`] annotation.
+///
+/// # Errors
+///
+/// As [`documents_of`], or what a hook returns.
+fn part_annotations(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    source: &impl SourceRepo,
+    project: &str,
+    query: &AnnotationQuery,
+) -> Result<Vec<CodeAnnotation>> {
+    let mut out = Vec::new();
+    for kind in kinds.kinds() {
+        let Some(hook) = link_hooks(kind.name()).and_then(|hooks| hooks.annotations) else {
             continue;
         };
-        if !revs_match(head, &full) {
-            continue;
-        }
-        for comment in &review.comments {
-            let target = crate::comment_target::comment_target(source, review, comment);
-            if target.level == TargetLevel::Commit {
-                out.push(anchor_annotation(&id, comment.id, target));
+        for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
+            for (part, target) in hook(&found.path, &text, source, query)? {
+                let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), Some(part))
+                else {
+                    continue;
+                };
+                out.push(CodeAnnotation {
+                    document,
+                    reference: BacklinkRef::Anchor,
+                    link: target.link,
+                    level: target.level,
+                    reason: target.reason,
+                    unverified: target.unverified,
+                });
             }
         }
     }
     Ok(out)
 }
 
-/// A review comment's anchor as a [`CodeAnnotation`].
-fn anchor_annotation(
-    id: &str,
-    comment: u32,
-    target: crate::comment_target::CommentTarget,
-) -> CodeAnnotation {
-    CodeAnnotation {
-        document: builtin_referring("review", id.to_string(), Some(comment)),
-        reference: BacklinkRef::Anchor,
-        link: target.link,
-        level: target.level,
-        reason: target.reason,
-        unverified: target.unverified,
-    }
-}
-
 /// [`code_annotations`] for a [`BacklinkTarget::Code`]. Unsorted.
 fn path_annotations(
+    kinds: &KindRegistry,
     store: &impl Store,
     source: &impl SourceRepo,
     project: &str,
@@ -1121,7 +1212,7 @@ fn path_annotations(
     // value.
     let mut resolved_revs: HashMap<String, Option<String>> = HashMap::new();
     let mut stamped: HashMap<DocRef, Option<String>> = HashMap::new();
-    let table = referring_edges(store, project)?;
+    let table = project_edges(kinds, store, project)?;
     for edge in table.read(&EdgeFilter::new().rel(LINKS_TO).target_kind(SRC)) {
         let Link::Code {
             path: found,
@@ -1134,7 +1225,7 @@ fn path_annotations(
         if crate::change::normalize_source_path(found).ok().as_deref() != Some(path) {
             continue;
         }
-        let Some((document, range)) = body_link(edge) else {
+        let Some((document, range)) = body_link(kinds, edge) else {
             continue;
         };
         let found_lines = *found_lines;
@@ -1143,7 +1234,7 @@ fn path_annotations(
             None => match stamped.get(&edge.source) {
                 Some(commit) => commit.clone(),
                 None => {
-                    let commit = stamped_commit(store, project, &edge.source)?;
+                    let commit = stamped_commit(kinds, store, project, &edge.source)?;
                     stamped.insert(edge.source.clone(), commit.clone());
                     commit
                 }
@@ -1188,39 +1279,17 @@ fn path_annotations(
         });
     }
 
-    // Comments: range- and file-level anchors of change reviews on this path.
-    for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
-        let review = &doc.frontmatter;
-        // A plan-document review targets its item, never a code location.
-        let ReviewTarget::Change { head, .. } = &review.target else {
-            continue;
-        };
-        if pinned
-            .as_deref()
-            .is_some_and(|pinned| !head.eq_ignore_ascii_case(pinned))
-        {
-            continue;
-        }
-        for comment in &review.comments {
-            // Pre-filter before touching the repository, so git calls stay
-            // proportional to matches rather than to the project's size.
-            let quotes_path = matches!(
-                &comment.anchor,
-                Some(Anchor::FileQuote { path: p, .. }) if p == path
-            );
-            if !quotes_path && comment.intended_path.as_deref() != Some(path) {
-                continue;
-            }
-            let target = crate::comment_target::comment_target(source, review, comment);
-            let on_path = matches!(
-                &target.link,
-                Link::Code { path: p, .. } if p == path
-            );
-            if matches!(target.level, TargetLevel::Range | TargetLevel::File) && on_path {
-                out.push(anchor_annotation(&id, comment.id, target));
-            }
-        }
-    }
+    // Parts: range- and file-level anchors on this path.
+    out.extend(part_annotations(
+        kinds,
+        store,
+        source,
+        project,
+        &AnnotationQuery::Path {
+            path: path.to_string(),
+            pinned: pinned.clone(),
+        },
+    )?);
 
     if let Some(query) = lines {
         let query = inclusive_lines(query);
@@ -1287,13 +1356,14 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 ///
 /// An optional `rdm:` prefix is stripped first. A remainder of `src`, or
 /// one starting with `src@` or `src/`, names the source repository and is
-/// parsed with [`crate::link::parse`]: a commit link (`src@<sha>`,
+/// parsed with the link grammar over `kinds`: a commit link (`src@<sha>`,
 /// abbreviated or full) becomes [`BacklinkTarget::Commit`], and a code link
 /// (`src/<path>[@<rev>][#L<a>[-L<b>]]`) becomes [`BacklinkTarget::Code`]
 /// with its path normalized by [`crate::change::normalize_source_path`].
-/// Anything else is an item reference, parsed by
-/// [`crate::ops::reviews::parse_review_target_ref`] (so a phase may be named
-/// by number) and wrapped in [`BacklinkTarget::Item`].
+/// Anything else is a document reference, parsed by `item` — the caller's
+/// input parser (rdm's adapters pass
+/// [`crate::ops::reviews::parse_review_target_ref`], so a phase may be
+/// named by number) — and wrapped in [`BacklinkTarget::Item`].
 ///
 /// # Errors
 ///
@@ -1301,26 +1371,19 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// source-repository reference that fails to parse — e.g. `src@main`, whose
 /// message carries the commit grammar's rev hint — or whose path does not
 /// normalize (`..`, an absolute path, an `@`/`#` in the path), or whose
-/// revision after `@` is empty. Otherwise returns whatever
-/// [`crate::ops::reviews::parse_review_target_ref`] returns
-/// ([`crate::error::Error::InvalidReviewTargetRef`], or a phase-number
-/// resolution error), or [`crate::error::Error::ChangeTargetHasNoDocument`]
-/// for a `change/<sha>` reference: a change names source-repository
-/// commits, not a plan-repo document, so it can never be the destination of
-/// an `rdm:` link or an `implements` field — name the commit with
-/// `src@<sha>` instead.
+/// revision after `@` is empty. Otherwise returns whatever `item` returns.
 pub fn parse_backlink_target(
-    store: &impl Store,
-    project: &str,
+    kinds: &KindRegistry,
     reference: &str,
+    item: impl FnOnce(&str) -> Result<DocRef>,
 ) -> Result<BacklinkTarget> {
     let rest = reference.strip_prefix("rdm:").unwrap_or(reference);
-    if rest == "src" || rest.starts_with("src@") || rest.starts_with("src/") {
+    if rest == SRC || rest.starts_with("src@") || rest.starts_with("src/") {
         let invalid = |reason: String| Error::InvalidBacklinkTarget {
             reference: reference.to_string(),
             reason,
         };
-        return match crate::link::parse(&format!("rdm:{rest}")) {
+        return match crate::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
             Ok(Link::Commit { rev }) => Ok(BacklinkTarget::Commit { rev }),
             Ok(Link::Code { path, rev, lines }) => {
                 if rev.as_deref() == Some("") {
@@ -1337,97 +1400,111 @@ pub fn parse_backlink_target(
             Err(e) => Err(invalid(e.to_string())),
         };
     }
-    let target = crate::ops::reviews::parse_review_target_ref(store, project, rest)?;
-    Ok(BacklinkTarget::Item(target.document()?.doc_ref()))
+    Ok(BacklinkTarget::Item(item(rest)?))
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
 /// [edge table](crate::edge). Unsorted — [`backlinks`] sorts.
 ///
-/// Every edge under [`LINKS_TO`] (a body link, a document's or a review
-/// comment's) or [`IMPLEMENTS`] (a plan's or a change review's
-/// `implements`) whose target [normalizes](normalize_item_ref) to `target`
-/// is one entry. Roadmap `phases`/`dependencies`, a plan's `supersedes`, a
-/// review comment's `document` and an undeclared frontmatter link are
-/// edges, but not backlinks.
+/// Every edge whose target [resolves](resolve_aliases) to `target` is one
+/// entry when it is a body link — a document's or a part's, under
+/// [`LINKS_TO`] — or the entry of a reference field its kind lists in
+/// backlinks ([`Backlink::Waypoint`] or [`Backlink::Onward`]: a plan's or a
+/// change review's `implements`). A [`Backlink::Hidden`] field's entry (a
+/// roadmap's `phases`/`dependencies`, a plan's `supersedes`), a part's
+/// frontmatter reference and an undeclared frontmatter link are edges, but
+/// not backlinks.
 ///
 /// On top of the direct references, exactly one transitive hop: for each
-/// plan implementing `target`, the change reviews implementing that plan,
-/// tagged with `via`, so the chain is legible rather than looking direct.
+/// document whose waypoint field names `target`, the documents whose onward
+/// field names that document, tagged with `via`, so the chain is legible
+/// rather than looking direct — for rdm's kinds, the change reviews
+/// implementing a plan that implements `target`.
 ///
 /// **Depth is fixed at one hop and will stay that way.** Following a second
-/// level (a plan superseding a plan, say) would make backlink output depend
-/// on chain length and could revisit a document; one hop is enough to answer
-/// the question this exists for — "what code reviews cover this phase?" —
-/// and is trivially loop-free.
+/// level would make backlink output depend on chain length and could
+/// revisit a document; one hop is enough to answer the question this exists
+/// for — "what code reviews cover this phase?" — and is trivially
+/// loop-free.
 ///
-/// Two approved plans implementing the same phase, or a plan that supersedes
-/// another, can both surface the same review; a frontmatter reference is
-/// emitted once per `(document, field, via)` triple and duplicates are
-/// dropped, so ordering stays deterministic.
+/// A frontmatter reference is emitted once per `(document, field, via)`
+/// triple and duplicates are dropped, so ordering stays deterministic.
 fn item_backlinks(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     target: &DocRef,
 ) -> Result<Vec<BacklinkEntry>> {
-    // Normalize the caller's target the same way `resolve_item_link` would,
-    // so a caller passing a bare-number phase stem matches links written
-    // with the canonical stem, and vice versa — see `normalize_item_ref`.
-    let target = normalize_item_ref(store, project, target)?;
-    let table = referring_edges(store, project)?;
+    // Resolve the caller's target the same way `resolve_item_link` would,
+    // so a caller passing an aliased ID value matches links written with
+    // the canonical one, and vice versa.
+    let (target, _) = resolve_aliases(kinds, store, project, target)?;
+    let table = project_edges(kinds, store, project)?;
     let mut entries = Vec::new();
-    let push_field = |document: ReferringDoc, via: Option<DocRef>, out: &mut Vec<BacklinkEntry>| {
+    let push_field = |document: ReferringDoc,
+                      field: &'static str,
+                      via: Option<DocRef>,
+                      out: &mut Vec<BacklinkEntry>| {
         let entry = BacklinkEntry {
             document,
-            reference: BacklinkRef::Field {
-                field: IMPLEMENTS,
-                via,
-            },
+            reference: BacklinkRef::Field { field, via },
         };
         if !out.contains(&entry) {
             out.push(entry);
         }
     };
 
-    let mut plan_refs: Vec<DocRef> = Vec::new();
-    let direct = EdgeFilter::new()
-        .rel(LINKS_TO)
-        .rel(IMPLEMENTS)
-        .target_kind(target.kind());
-    for edge in table.read(&direct) {
+    let mut waypoints: Vec<DocRef> = Vec::new();
+    for edge in table.read(&EdgeFilter::new().target_kind(target.kind())) {
         let Link::Doc(found) = &edge.target else {
             continue;
         };
-        if normalize_item_ref(store, project, found)? != target {
-            continue;
-        }
-        if let Some((document, byte_range)) = body_link(edge) {
+        if let Some((document, byte_range)) = body_link(kinds, edge) {
+            if edge.rel != LINKS_TO || resolve_aliases(kinds, store, project, found)?.0 != target {
+                continue;
+            }
             entries.push(BacklinkEntry {
                 document,
                 reference: BacklinkRef::Body { byte_range },
             });
-        } else if let Some(document) = referring_doc(&edge.source, edge.part()) {
-            if edge.source.kind() == PLAN && !plan_refs.contains(&edge.source) {
-                plan_refs.push(edge.source.clone());
-            }
-            push_field(document, None, &mut entries);
+            continue;
         }
+        let Some(reference) = listed_field(kinds, edge) else {
+            continue;
+        };
+        if resolve_aliases(kinds, store, project, found)?.0 != target {
+            continue;
+        }
+        let Some(document) = ReferringDoc::new(kinds, &edge.source, edge.part()) else {
+            continue;
+        };
+        if reference.backlinks == Backlink::Waypoint && !waypoints.contains(&edge.source) {
+            waypoints.push(edge.source.clone());
+        }
+        push_field(document, reference.field, None, &mut entries);
     }
 
-    // One hop: target → plan → change review.
-    if !plan_refs.is_empty() {
-        let through_plans = EdgeFilter::new()
-            .rel(IMPLEMENTS)
-            .source_kind(REVIEW)
-            .target_kind(PLAN);
-        for edge in table.read(&through_plans) {
-            let Link::Doc(plan) = &edge.target else {
+    // One hop: target → waypoint → onward referrer.
+    if !waypoints.is_empty() {
+        for edge in table.edges() {
+            let Link::Doc(waypoint) = &edge.target else {
                 continue;
             };
-            if let Some(plan_ref) = plan_refs.iter().find(|p| *p == plan)
-                && let Some(document) = referring_doc(&edge.source, None)
+            let Some(reference) = listed_field(kinds, edge) else {
+                continue;
+            };
+            if reference.backlinks != Backlink::Onward {
+                continue;
+            }
+            if let Some(waypoint) = waypoints.iter().find(|w| *w == waypoint)
+                && let Some(document) = ReferringDoc::new(kinds, &edge.source, None)
             {
-                push_field(document, Some(plan_ref.clone()), &mut entries);
+                push_field(
+                    document,
+                    reference.field,
+                    Some(waypoint.clone()),
+                    &mut entries,
+                );
             }
         }
     }
@@ -1435,66 +1512,112 @@ fn item_backlinks(
     Ok(entries)
 }
 
-/// The kinds a [`ReferringDoc`] can name, whose documents [`backlinks`]
-/// and [`code_annotations`] read. Run records are not among them, so a run
-/// neither appears in nor can break a backlinks answer.
-const REFERRING_KINDS: [&str; 5] = [ROADMAP, PHASE, TASK, PLAN, REVIEW];
+/// The reference field a frontmatter edge is an entry of, when its source's
+/// kind declares the field and lists it in backlinks; `None` for a body
+/// link, an undeclared frontmatter link, a part's frontmatter value and a
+/// [`Backlink::Hidden`] field's entry.
+fn listed_field(kinds: &KindRegistry, edge: &Edge) -> Option<&'static crate::kind::ReferenceField> {
+    let Locator::Field { path, part: None } = &edge.locator else {
+        return None;
+    };
+    let field = path.field()?;
+    let reference = kinds.kind(edge.source.kind())?.reference(field)?;
+    (reference.rel == edge.rel && reference.backlinks != Backlink::Hidden).then_some(reference)
+}
 
-/// The edges of `project`'s [`REFERRING_KINDS`] documents.
+/// The source commit stamped on `doc` — the revision a code link in its
+/// body without an `@rev` resolves at — read through its kind's
+/// [`commit`](crate::kind::Roles::commit) role; `None` for a kind with no
+/// such role, or a document whose field is absent.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, or whatever [`EdgeTable::build_for`] returns.
-fn referring_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
-    ensure_project(store, project)?;
-    Ok(EdgeTable::build_for(
-        crate::builtin_kinds::builtin(),
-        store,
-        project,
-        &REFERRING_KINDS,
-    )?)
-}
-
-/// The [`ReferringDoc`] an edge from `doc` is reported under: the document,
-/// or its part `part`; `None` for a document of a kind the
-/// [builtin registry](crate::builtin_kinds::builtin) does not register.
-fn referring_doc(doc: &DocRef, part: Option<u32>) -> Option<ReferringDoc> {
-    ReferringDoc::new(crate::builtin_kinds::builtin(), doc, part)
-}
-
-/// [`referring_doc`] for a document of a builtin kind.
-fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> ReferringDoc {
-    referring_doc(&DocRef::new(kind, id), part).expect("a builtin kind's document")
-}
-
-/// The commit stamped on the phase or task `doc` — the revision a code link
-/// in its body without an `@rev` resolves at — or `None` for any other
-/// kind, which stamps none.
-///
-/// # Errors
-///
-/// Returns what [`crate::io::load_phase`] or [`crate::io::load_task`]
-/// returns.
-fn stamped_commit(store: &impl Store, project: &str, doc: &DocRef) -> Result<Option<String>> {
-    match ItemRef::from_doc_ref(doc) {
-        Some(ItemRef::Phase { roadmap, stem }) => {
-            Ok(crate::io::load_phase(store, project, &roadmap, &stem)?
-                .frontmatter
-                .commit)
-        }
-        Some(ItemRef::Task { slug }) => Ok(crate::io::load_task(store, project, &slug)?
-            .frontmatter
-            .commit),
-        _ => Ok(None),
+/// Returns the error loading the document would raise: its kind's
+/// [`missing`](crate::kind_links::missing) error when it does not exist, a
+/// store failure, or what its kind's typed view refuses it with.
+fn stamped_commit(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    doc: &DocRef,
+) -> Result<Option<String>> {
+    let Some(kind) = kinds.kind(doc.kind()) else {
+        return Ok(None);
+    };
+    if kind.roles().commit.is_none() {
+        return Ok(None);
     }
+    let (_, read) = read_document(kinds, store, project, doc)?;
+    Ok(commit_of(kind, &read))
 }
 
-/// Walks every roadmap, phase, task, plan, and review body (and review comment) in
-/// `project`, invoking `f` once per document with its [`ReferringDoc`] identity,
-/// its markdown body, and (for a phase or task) its stamped `commit` — the
-/// `containing_commit` [`resolve_link`] needs to resolve a code link's
-/// revision precedence.
+/// The value of `kind`'s [`commit`](crate::kind::Roles::commit) field in
+/// `doc`, when the kind has the role and the document the field.
+fn commit_of(kind: &Kind, doc: &Doc) -> Option<String> {
+    let field = kind.roles().commit?;
+    let entry = doc.entry(field)?;
+    crate::kernel::frontmatter::from_frontmatter::<std::collections::BTreeMap<String, Option<String>>>(entry)
+        .ok()?
+        .remove(field)
+        .flatten()
+}
+
+/// Reads the stored document `doc` of `project`, checked with its kind's
+/// view check and parsed: its path and its [`Doc`].
+///
+/// # Errors
+///
+/// Returns [`crate::error::Error::UnregisteredKind`] for a kind `kinds`
+/// does not register, [`crate::error::Error::InvalidPath`] for an ID that
+/// makes no path, the kind's [`missing`](crate::kind_links::missing) error
+/// when the document does not exist, a store failure, or what the kind's
+/// typed view refuses it with.
+fn read_document(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    doc: &DocRef,
+) -> Result<(crate::store::RelPath, Doc)> {
+    let kind = kinds
+        .kind(doc.kind())
+        .ok_or_else(|| Error::UnregisteredKind(doc.label()))?;
+    let path = kinds
+        .doc_path(doc, project)
+        .ok_or_else(|| Error::InvalidPath(doc.label()))?;
+    if !store.exists(&path) {
+        return Err(crate::kind_links::missing(doc));
+    }
+    let text = store.read(&path)?;
+    let read = parse_checked(kind, &path, &text)?;
+    Ok((path, read))
+}
+
+/// `text`, stored at `path`, checked with `kind`'s view check and parsed.
+fn parse_checked(kind: &Kind, path: &crate::store::RelPath, text: &str) -> Result<Doc> {
+    if let Some(check) = kind.view_check() {
+        check(path, text).map_err(crate::kernel::Error::ViewRefused)?;
+    }
+    Doc::parse(text).map_err(|err| match err {
+        crate::kernel::Error::FrontmatterParse(problem) => {
+            Error::FrontmatterParse(problem.in_document(path.as_str()))
+        }
+        other => other.into(),
+    })
+}
+
+/// Walks every document of every kind `kinds` registers in `project`, and
+/// every part of one, invoking `f` once per document and once per part with
+/// its [`ReferringDoc`] identity, its markdown body, and its stamped
+/// commit (see [`stamped_commit`]) — the `containing_commit`
+/// [`resolve_link`] needs to resolve a code link's revision precedence.
+///
+/// Kinds are walked in registration order, each in its primary layout and
+/// in its [document order](KindRegistry::ordered). A contained kind (a
+/// phase, contained by its roadmap — see [`KindRegistry::container_of`]) is
+/// walked right after each of its container's documents, over those whose
+/// leading ID values are the container's; a contained document whose
+/// container does not exist is not walked. Every document is checked with
+/// its kind's view check before any of its kind's documents is visited.
 ///
 /// Its only caller is [`check_project`], which resolves every link it finds
 /// and reports the ones that do not parse — diagnostics, which are not
@@ -1504,110 +1627,91 @@ fn stamped_commit(store: &impl Store, project: &str, doc: &DocRef) -> Result<Opt
 /// # Errors
 ///
 /// Returns [`crate::error::Error::ProjectNotFound`] if the project doesn't
-/// exist, [`crate::error::Error::RoadmapNotFound`] if a roadmap disappears
-/// between listing and reading its phases, [`crate::error::Error::Io`] if a
-/// directory cannot be listed or a file cannot be read,
-/// [`crate::error::Error::FrontmatterMissing`]/
-/// [`crate::error::Error::FrontmatterParse`] if any scanned document has
-/// invalid frontmatter, or whatever error `f` itself returns.
-fn walk_project_bodies<F>(store: &impl Store, project: &str, mut f: F) -> Result<()>
+/// exist, [`crate::error::Error::Io`] if a directory cannot be listed or a
+/// file cannot be read, the error loading a document would raise when its
+/// kind's typed view refuses it, or whatever error `f` itself returns.
+fn walk_project_bodies<F>(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    mut f: F,
+) -> Result<()>
 where
     F: FnMut(ReferringDoc, &str, Option<&str>) -> Result<()>,
 {
-    for roadmap_doc in crate::ops::roadmap::list_roadmaps(store, project, None, None)? {
-        let roadmap = roadmap_doc.frontmatter.roadmap.clone();
-        f(
-            builtin_referring("roadmap", roadmap.clone(), None),
-            &roadmap_doc.body,
-            None,
-        )?;
-
-        for (stem, phase_doc) in crate::ops::phase::list_phases(store, project, &roadmap)? {
-            let commit = phase_doc.frontmatter.commit.clone();
-            f(
-                builtin_referring("phase", format!("{roadmap}/{stem}"), None),
-                &phase_doc.body,
-                commit.as_deref(),
-            )?;
+    ensure_project(store, project)?;
+    let bound = [("project", project)];
+    for kind in kinds.kinds() {
+        if kinds.container_of(kind.name()).is_none() {
+            walk_kind(kinds, store, kind, &bound, &mut f)?;
         }
     }
-
-    for (slug, task_doc) in crate::ops::task::list_tasks(store, project)? {
-        let commit = task_doc.frontmatter.commit.clone();
-        f(
-            builtin_referring("task", slug, None),
-            &task_doc.body,
-            commit.as_deref(),
-        )?;
-    }
-
-    // Plans are visited after tasks and before reviews so `ReferringDoc`'s
-    // `Ord` (roadmap < phase < task < plan < review) matches visit order.
-    for (slug, plan_doc) in crate::ops::plan::list_plans(store, project)? {
-        f(builtin_referring("plan", slug, None), &plan_doc.body, None)?;
-    }
-
-    for (id, review_doc) in crate::ops::reviews::list_reviews(store, project)? {
-        f(
-            builtin_referring("review", id.clone(), None),
-            &review_doc.body,
-            None,
-        )?;
-        for comment in &review_doc.frontmatter.comments {
-            f(
-                builtin_referring("review", id.clone(), Some(comment.id)),
-                &comment.body,
-                None,
-            )?;
-        }
-    }
-
     Ok(())
 }
 
-/// Normalizes a [`DocRef`] the same way [`resolve_item_link`] resolves one
-/// before checking existence: a phase reference whose `stem` is a bare
-/// number is resolved to the roadmap's real phase stem via
-/// [`crate::ops::phase::resolve_phase_stem`]. Every other reference, and a
-/// phase whose `stem` is already non-numeric, passes through unchanged.
-///
-/// This is what lets [`backlinks`] treat `rdm:phase/auth/1` and
-/// `rdm:phase/auth/phase-1-design` as the same target — the two forms
-/// [`resolve_item_link`] already treats as equivalent — regardless of which
-/// form a link in a document body used or which form the caller's target
-/// used.
-///
-/// An unresolvable roadmap or phase number folds to the input unchanged
-/// (mirroring [`resolve_item_link`]'s `exists: false` contract): the
-/// unresolved numeric stem simply will not equal any canonical stem, so it
-/// drops out of the match rather than erroring.
-///
-/// # Errors
-///
-/// Returns an error only for a genuine store failure while resolving a
-/// numeric phase identifier, per
-/// [`crate::ops::phase::resolve_phase_stem`] — e.g.
-/// [`crate::error::Error::Io`] or
-/// [`crate::error::Error::FrontmatterParse`]/
-/// [`crate::error::Error::FrontmatterMissing`].
-fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result<DocRef> {
-    let Some(ItemRef::Phase { roadmap, stem }) = ItemRef::from_doc_ref(doc) else {
-        return Ok(doc.clone());
+/// [`walk_project_bodies`] over the documents of `kind` agreeing with
+/// `bound`, and the kinds it contains.
+fn walk_kind<F>(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    kind: &Kind,
+    bound: &[(&str, &str)],
+    f: &mut F,
+) -> Result<()>
+where
+    F: FnMut(ReferringDoc, &str, Option<&str>) -> Result<()>,
+{
+    let Some(layout) = kind.layouts().first() else {
+        return Ok(());
     };
-    match crate::ops::phase::resolve_phase_stem(store, project, &roadmap, &stem) {
-        Ok(resolved_stem) => Ok(ItemRef::Phase {
-            roadmap,
-            stem: resolved_stem,
-        }
-        .doc_ref()),
-        // Unknown roadmap, or a phase number that doesn't match any
-        // phase in it — leave the reference as-is; it simply won't
-        // equal a canonical stem, per this function's contract.
-        Err(crate::error::Error::RoadmapNotFound(_) | crate::error::Error::PhaseNotFound(_)) => {
-            Ok(doc.clone())
-        }
-        Err(e) => Err(e),
+    let mut read = Vec::new();
+    for found in kinds.enumerate(store, kind.name(), Some(layout.name), bound)? {
+        let text = store.read(&found.path)?;
+        let doc = parse_checked(kind, &found.path, &text)?;
+        read.push((found, doc));
     }
+    let contained: Vec<&Kind> = kinds
+        .kinds()
+        .filter(|other| kinds.container_of(other.name()).map(Kind::name) == Some(kind.name()))
+        .collect();
+    for (found, doc) in kinds.ordered(kind.name(), read) {
+        let doc_ref = found.at.doc_ref();
+        let commit = commit_of(kind, &doc);
+        if let Some(document) = ReferringDoc::new(kinds, &doc_ref, None) {
+            f(document, doc.body(), commit.as_deref())?;
+        }
+        if let Some(parts) = kind.parts() {
+            for (number, body) in crate::edge::part_bodies(parts, &doc)? {
+                if let Some(document) = ReferringDoc::new(kinds, &doc_ref, Some(number)) {
+                    f(document, &body, commit.as_deref())?;
+                }
+            }
+        }
+        if contained.is_empty() {
+            continue;
+        }
+        let mut inner: Vec<(&str, &str)> = vec![("project", bound_project(bound))];
+        inner.extend(
+            found
+                .at
+                .bindings()
+                .iter()
+                .filter(|(var, _)| *var != "project")
+                .map(|(var, value)| (*var, value.as_str())),
+        );
+        for child in &contained {
+            walk_kind(kinds, store, child, &inner, f)?;
+        }
+    }
+    Ok(())
+}
+
+/// The project `bound` binds.
+fn bound_project<'a>(bound: &[(&str, &'a str)]) -> &'a str {
+    bound
+        .iter()
+        .find(|(var, _)| *var == "project")
+        .map_or("", |(_, value)| *value)
 }
 
 // ---------------------------------------------------------------------------
@@ -1656,7 +1760,7 @@ pub struct CodeLinkFinding {
 /// document — the commit counterpart of [`CodeLinkFinding`], carried forward
 /// so [`verify_source_links`] can verify the commit exists. Covers both
 /// links written in a body and a change review's structural commit
-/// references (see [`crate::ops::reviews::review_commit_refs`]).
+/// references (see [`crate::kind_links::CommitRefs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLinkFinding {
     /// The document the link was found in.
@@ -1819,7 +1923,7 @@ pub fn verify_links_in_environment(
 }
 
 /// A [`SourceRepo`] trait object as a sized [`SourceRepo`].
-struct ByRef<'a>(&'a dyn SourceRepo);
+pub(crate) struct ByRef<'a>(pub(crate) &'a dyn SourceRepo);
 
 impl SourceRepo for ByRef<'_> {
     fn rev_parse(&self, rev: &str) -> rdm_kernel::Result<Option<String>> {
@@ -1851,12 +1955,17 @@ impl SourceRepo for ByRef<'_> {
 /// # Errors
 ///
 /// As [`item_ref_path`].
-pub fn item_path_for(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
+pub fn item_path_for(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    link: &Link,
+) -> Result<Option<String>> {
     let target = match link {
         Link::Doc(target) => target,
         Link::Code { .. } | Link::Commit { .. } => return Ok(None),
     };
-    let path = item_ref_path(store, project, target)?;
+    let path = item_ref_path(kinds, store, project, target)?;
     Ok(Some(path.as_str().to_string()))
 }
 
@@ -1935,6 +2044,7 @@ pub fn verify_source_links(
 /// failure (a dangling item target is never one of these — see
 /// [`resolve_item_link`]'s contract).
 fn check_body(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     doc_ref: &ReferringDoc,
@@ -1942,7 +2052,7 @@ fn check_body(
     containing_commit: Option<&str>,
     report: &mut LinkCheckReport,
 ) -> Result<()> {
-    let (links, diagnostics) = crate::link::extract_links(body);
+    let (links, diagnostics) = crate::kernel::link::extract_links_in(kinds, body);
 
     for diagnostic in diagnostics {
         report.diagnostics.push(CheckDiagnostic {
@@ -1952,7 +2062,7 @@ fn check_body(
     }
 
     for (range, link) in links {
-        let resolved = resolve_link(store, project, containing_commit, &link)?;
+        let resolved = resolve_link(kinds, store, project, containing_commit, &link)?;
         report.links_checked += 1;
         match (&link, resolved) {
             (Link::Doc(target), Resolved::Item { exists: false, .. }) => {
@@ -1980,8 +2090,8 @@ fn check_body(
                 });
             }
             // A resolved item link that exists needs no further action; a
-            // `Resolved::Broken` names a kind the builtin registry does not
-            // know, which no link parsed against it can.
+            // `Resolved::Broken` names a kind `kinds` does not register,
+            // which no link parsed against it can.
             _ => {}
         }
     }
@@ -1989,72 +2099,44 @@ fn check_body(
     Ok(())
 }
 
-/// Loads the body (and, for a phase or task, the stamped `commit` used to
-/// resolve a code link's revision) of the document `target` refers to.
+/// Loads the body of the document `target` refers to, with its stamped
+/// commit (see [`stamped_commit`]) — the revision a code link in it
+/// without an `@rev` resolves at.
 ///
-/// Shared by [`check_document`] and `rdm-cli`'s `link list` command, which
-/// both need "the one document an [`ItemRef`] names" rather than a whole
-/// project scan.
+/// Shared by [`check_document`] and [`document_links`], which both need
+/// "the one document a [`DocRef`] names" rather than a whole project scan.
+/// An aliased ID value (a phase's bare number) is resolved first, so the
+/// returned [`ReferringDoc`] names the document by its canonical ID.
 ///
 /// # Errors
 ///
-/// Returns [`crate::error::Error::RoadmapNotFound`],
+/// Returns the not-found error of `target`'s kind
+/// ([`crate::kind_links::missing`]: [`crate::error::Error::RoadmapNotFound`],
 /// [`crate::error::Error::PhaseNotFound`],
-/// [`crate::error::Error::TaskNotFound`], or
-/// [`crate::error::Error::PlanNotFound`] if the target doesn't exist,
-/// [`crate::error::Error::Io`] on a read failure, or
-/// [`crate::error::Error::FrontmatterMissing`]/
-/// [`crate::error::Error::FrontmatterParse`] if its frontmatter is invalid —
-/// including while resolving a numeric phase stem via
-/// [`crate::ops::phase::resolve_phase_stem`].
-///
-/// A `change/<sha>` review target has no plan-repo body: a caller holding a
-/// [`ReviewTarget`] narrows it with [`ReviewTarget::document`] first.
+/// [`crate::error::Error::TaskNotFound`],
+/// [`crate::error::Error::PlanNotFound`], …) if the target doesn't exist or
+/// its aliased ID value matches no document,
+/// [`crate::error::Error::UnregisteredKind`] for a kind `kinds` does not
+/// register, [`crate::error::Error::Io`] on a read failure, or the error
+/// loading it would raise when its kind's typed view refuses it.
 pub fn load_document_body(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
 ) -> Result<(ReferringDoc, String, Option<String>)> {
-    match target {
-        ItemRef::Roadmap { roadmap } => {
-            let doc = crate::io::load_roadmap(store, project, roadmap)?;
-            Ok((
-                builtin_referring("roadmap", roadmap.clone(), None),
-                doc.body,
-                None,
-            ))
-        }
-        ItemRef::Phase { roadmap, stem } => {
-            let resolved_stem =
-                crate::ops::phase::resolve_phase_stem(store, project, roadmap, stem)?;
-            let doc = crate::io::load_phase(store, project, roadmap, &resolved_stem)?;
-            let commit = doc.frontmatter.commit.clone();
-            Ok((
-                builtin_referring("phase", format!("{roadmap}/{resolved_stem}"), None),
-                doc.body,
-                commit,
-            ))
-        }
-        ItemRef::Task { slug } => {
-            let doc = crate::io::load_task(store, project, slug)?;
-            let commit = doc.frontmatter.commit.clone();
-            Ok((
-                builtin_referring("task", slug.clone(), None),
-                doc.body,
-                commit,
-            ))
-        }
-        ItemRef::Plan { slug } => {
-            let doc = crate::io::load_plan(store, project, slug)?;
-            // A plan stamps no completing commit, so code links inside a plan
-            // body have no containing-commit fallback revision.
-            Ok((
-                builtin_referring("plan", slug.clone(), None),
-                doc.body,
-                None,
-            ))
-        }
+    let kind = kinds
+        .kind(target.kind())
+        .ok_or_else(|| Error::UnregisteredKind(target.label()))?;
+    let (resolved, found) = resolve_aliases(kinds, store, project, target)?;
+    if !found {
+        return Err(crate::kind_links::missing(target));
     }
+    let (_, read) = read_document(kinds, store, project, &resolved)?;
+    let document = ReferringDoc::new(kinds, &resolved, None)
+        .ok_or_else(|| Error::InvalidPath(resolved.label()))?;
+    let commit = commit_of(kind, &read);
+    Ok((document, read.body().to_string(), commit))
 }
 
 /// The outgoing links of the document `target` refers to, as
@@ -2068,38 +2150,45 @@ pub fn load_document_body(
 ///
 /// As [`load_document_body`].
 pub fn document_links(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
 ) -> Result<(ReferringDoc, Vec<Edge>, Option<String>)> {
-    let (document, body, containing_commit) = load_document_body(store, project, target)?;
-    let edges = crate::edge::body_edges(crate::builtin_kinds::builtin(), document.doc(), &body);
+    let (document, body, containing_commit) = load_document_body(kinds, store, project, target)?;
+    let edges = crate::edge::body_edges(kinds, document.doc(), &body);
     Ok((document, edges, containing_commit))
 }
 
-/// Checks every roadmap, phase, task, plan, and review body in `project`
-/// for broken `rdm:` links: dangling item references, and (as a worklist
-/// for a checkout-aware caller) every code and commit link found — see
-/// [`LinkCheckReport`].
+/// Checks every document of every kind `kinds` registers in `project`, and
+/// each part of one, for broken `rdm:` links: dangling item references, and
+/// (as a worklist for a checkout-aware caller) every code and commit link
+/// found — see [`LinkCheckReport`]. Documents are checked in
+/// [`walk_project_bodies`]'s order.
 ///
-/// Each review's structural source-commit references (a `change/<sha>`
-/// review's `head` and `base`, and any review comment's source-repository
-/// `applied_commit`, via [`crate::ops::reviews::review_commit_refs`]) are
-/// checked too: each is
-/// resolved as an `rdm:src@<sha>` link with no `containing_commit`
-/// fallback (a review stamps no commit), counted in `links_checked`, and
-/// pushed to `commit_links` as a [`BacklinkRef::Field`] finding.
+/// Each structural source-commit reference a kind's
+/// [`CommitRefs`](crate::kind_links::CommitRefs) hook reports (a
+/// `change/<sha>` review's `head` and `base`, and a review comment's
+/// source-repository `applied_commit`) is checked too, after the walk:
+/// each is resolved as an `rdm:src@<sha>` link with no `containing_commit`
+/// fallback, counted in `links_checked`, and pushed to `commit_links` as a
+/// [`BacklinkRef::Field`] finding.
 ///
 /// # Errors
 ///
 /// Same as [`walk_project_bodies`]/[`resolve_link`]: propagates
-/// [`crate::error::Error::ProjectNotFound`], `RoadmapNotFound`, `Io`,
-/// `FrontmatterMissing`/`FrontmatterParse`, or (via a `Code` link)
-/// `ProjectNotFound` while loading the project's `source` config.
-pub fn check_project(store: &impl Store, project: &str) -> Result<LinkCheckReport> {
+/// [`crate::error::Error::ProjectNotFound`], `Io`, the error a document's
+/// typed view refuses it with, or (via a `Code` link) `ProjectNotFound`
+/// while loading the project's `source` config.
+pub fn check_project(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+) -> Result<LinkCheckReport> {
     let mut report = LinkCheckReport::default();
-    walk_project_bodies(store, project, |doc_ref, body, containing_commit| {
+    walk_project_bodies(kinds, store, project, |doc_ref, body, containing_commit| {
         check_body(
+            kinds,
             store,
             project,
             &doc_ref,
@@ -2108,70 +2197,50 @@ pub fn check_project(store: &impl Store, project: &str) -> Result<LinkCheckRepor
             &mut report,
         )
     })?;
-    check_review_commit_refs(store, project, &mut report)?;
+    for (document, commit) in field_commits(kinds, store, project)? {
+        let link = Link::Commit { rev: commit.rev };
+        // A structural reference has no `containing_commit` fallback.
+        let resolved = resolve_link(kinds, store, project, None, &link)?;
+        report.links_checked += 1;
+        if let Resolved::Commit { rev, .. } = resolved {
+            report.commit_links.push(CommitLinkFinding {
+                document,
+                reference: BacklinkRef::Field {
+                    field: commit.field,
+                    via: None,
+                },
+                uri: link.to_string(),
+                rev,
+            });
+        }
+    }
     Ok(report)
 }
 
-/// Folds every change review's structural commit references into `report`
-/// as [`BacklinkRef::Field`] commit-link findings — see [`check_project`].
-///
-/// # Errors
-///
-/// Propagates [`crate::ops::reviews::list_reviews`] and [`resolve_link`]
-/// failures (`ProjectNotFound`, `Io`, `FrontmatterMissing`/
-/// `FrontmatterParse`).
-fn check_review_commit_refs(
-    store: &impl Store,
-    project: &str,
-    report: &mut LinkCheckReport,
-) -> Result<()> {
-    for (id, doc) in crate::ops::reviews::list_reviews(store, project)? {
-        for commit_ref in crate::ops::reviews::review_commit_refs(&doc.frontmatter) {
-            let link = commit_ref.link();
-            // A review stamps no commit: no `containing_commit` fallback.
-            let resolved = resolve_link(store, project, None, &link)?;
-            report.links_checked += 1;
-            if let Resolved::Commit { rev, .. } = resolved {
-                report.commit_links.push(CommitLinkFinding {
-                    document: builtin_referring("review", id.clone(), commit_ref.comment),
-                    reference: BacklinkRef::Field {
-                        field: commit_ref.field,
-                        via: None,
-                    },
-                    uri: link.to_string(),
-                    rev,
-                });
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Checks one document (a roadmap, phase, or task — see [`load_document_body`])
-/// for broken `rdm:` links, scoped to just that document's own body.
+/// Checks one document for broken `rdm:` links, scoped to just that
+/// document's own body (see [`load_document_body`]).
 ///
 /// A roadmap target checks only the roadmap's own body, not its phases —
 /// scope it to a specific phase with `phase/<roadmap>/<stem-or-number>` to
-/// check that instead.
-///
-/// A review's structural commit references are checked only by
-/// [`check_project`]: a review cannot be named as the `target` here, and a
-/// `change/<sha>` target has no document (see [`load_document_body`]).
+/// check that instead. Structural commit references are checked only by
+/// [`check_project`].
 ///
 /// # Errors
 ///
-/// Same as [`load_document_body`]/[`resolve_link`]: propagates
-/// `RoadmapNotFound`/`PhaseNotFound`/`TaskNotFound` if the target doesn't
-/// exist, `Io`, `FrontmatterMissing`/`FrontmatterParse`, or `ProjectNotFound`
-/// while loading the project's `source` config for a code link.
+/// Same as [`load_document_body`]/[`resolve_link`]: propagates the
+/// target kind's not-found error if the target doesn't exist, `Io`, the
+/// error its typed view refuses it with, or `ProjectNotFound` while loading
+/// the project's `source` config for a code link.
 pub fn check_document(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
-    target: &ItemRef,
+    target: &DocRef,
 ) -> Result<LinkCheckReport> {
     let mut report = LinkCheckReport::default();
-    let (doc_ref, body, containing_commit) = load_document_body(store, project, target)?;
+    let (doc_ref, body, containing_commit) = load_document_body(kinds, store, project, target)?;
     check_body(
+        kinds,
         store,
         project,
         &doc_ref,
@@ -2185,7 +2254,101 @@ pub fn check_document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::builtin_kinds::builtin;
     use crate::comment_target::TargetReason;
+    use crate::item_ref::ItemRef;
+    use crate::model::{Anchor, ReviewTarget};
+
+    // The operations over the builtin registry, in the shape these tests
+    // were written against.
+
+    fn resolve_item_link(store: &impl Store, project: &str, target: &DocRef) -> Result<Resolved> {
+        super::resolve_item_link(builtin(), store, project, target)
+    }
+
+    fn resolve_link(
+        store: &impl Store,
+        project: &str,
+        containing_commit: Option<&str>,
+        link: &Link,
+    ) -> Result<Resolved> {
+        super::resolve_link(builtin(), store, project, containing_commit, link)
+    }
+
+    fn item_ref_path(
+        store: &impl Store,
+        project: &str,
+        target: &DocRef,
+    ) -> Result<crate::store::RelPath> {
+        super::item_ref_path(builtin(), store, project, target)
+    }
+
+    fn backlinks(
+        store: &impl Store,
+        project: &str,
+        target: &BacklinkTarget,
+    ) -> Result<Vec<BacklinkEntry>> {
+        super::backlinks(builtin(), store, project, target)
+    }
+
+    fn code_annotations(
+        store: &impl Store,
+        source: &impl SourceRepo,
+        project: &str,
+        target: &BacklinkTarget,
+    ) -> Result<Vec<CodeAnnotation>> {
+        super::code_annotations(builtin(), store, source, project, target)
+    }
+
+    /// [`super::parse_backlink_target`] with the review-target parser the
+    /// adapters pass.
+    fn parse_backlink_target(
+        store: &impl Store,
+        project: &str,
+        reference: &str,
+    ) -> Result<BacklinkTarget> {
+        super::parse_backlink_target(builtin(), reference, |item| {
+            Ok(
+                crate::ops::reviews::parse_review_target_ref(store, project, item)?
+                    .document()?
+                    .doc_ref(),
+            )
+        })
+    }
+
+    fn check_project(store: &impl Store, project: &str) -> Result<LinkCheckReport> {
+        super::check_project(builtin(), store, project)
+    }
+
+    fn check_document(
+        store: &impl Store,
+        project: &str,
+        target: &ItemRef,
+    ) -> Result<LinkCheckReport> {
+        super::check_document(builtin(), store, project, &target.doc_ref())
+    }
+
+    fn load_document_body(
+        store: &impl Store,
+        project: &str,
+        target: &ItemRef,
+    ) -> Result<(ReferringDoc, String, Option<String>)> {
+        super::load_document_body(builtin(), store, project, &target.doc_ref())
+    }
+
+    fn project_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
+        super::project_edges(builtin(), store, project)
+    }
+
+    /// The referring document of builtin kind `kind`, or its part `part`.
+    fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> ReferringDoc {
+        ReferringDoc::new(builtin(), &DocRef::new(kind, id), part).unwrap()
+    }
+
+    /// The alias resolution backlinks apply to a target.
+    fn normalize_item_ref(store: &impl Store, project: &str, doc: &DocRef) -> Result<DocRef> {
+        Ok(resolve_aliases(builtin(), store, project, doc)?.0)
+    }
     use crate::document::Document;
     use crate::model::{
         AnchorState, CommentDoc, CommentDocKind, Priority, Review, ReviewComment,

@@ -1689,7 +1689,8 @@ const EDGE_RUN_ID: &str = "2026-01-01-0000-abcd";
 ///   supersedes `q`, body links `rdm:task/t`);
 /// - a review on `task/t` whose summary links `rdm:phase/auth/1`, comment 1
 ///   links `rdm:phase/auth/phase-1-design` and comment 2 links `rdm:task/t`;
-/// - a run record whose body links `rdm:task/t`.
+/// - a run record whose body links `rdm:task/t`: a run is a registered kind
+///   like the others, so it is a backlink.
 ///
 /// Returns the repo and the review's id.
 fn edge_corpus_repo() -> (TempDir, String) {
@@ -1816,7 +1817,9 @@ fn edge_corpus_repo() -> (TempDir, String) {
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::write(
         runs.join(format!("{EDGE_RUN_ID}.md")),
-        format!("---\nid: {EDGE_RUN_ID}\n---\nFor [t](rdm:task/t).\n"),
+        format!(
+            "---\nid: {EDGE_RUN_ID}\nproject: demo\ndriver: dispatch-phase\ntask: t\nstatus: closed\nstarted: 2026-01-01T00:00:00Z\n---\nFor [t](rdm:task/t).\n"
+        ),
     )
     .unwrap();
     (plan, review)
@@ -1875,9 +1878,10 @@ fn backlinks_list_every_referring_document_as_before() {
                 {"kind": "plan", "slug": "q", "field": "implements"},
                 {"kind": "review", "id": review, "comment": 2,
                  "range_start": 8, "range_end": 23},
+                {"kind": "run", "run": EDGE_RUN_ID, "range_start": 4, "range_end": 19},
             ]),
             format!(
-                "task/t: 6 backlink(s)\n  roadmap/auth\n  phase/auth/phase-1-design\n  phase/auth/phase-1-design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n"
+                "task/t: 7 backlink(s)\n  roadmap/auth\n  phase/auth/phase-1-design\n  phase/auth/phase-1-design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n  run/{EDGE_RUN_ID}\n"
             ),
         ),
         (

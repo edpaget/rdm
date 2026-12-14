@@ -212,6 +212,7 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::PhaseNotFound(_)
         | E::TaskNotFound(_)
         | E::PlanNotFound(_)
+        | E::DocumentNotFound(_)
         | E::PlanImplementsMissing(_)
         | E::PlanSupersedesMissing(_)
         | E::ReviewImplementsMissing(_)

@@ -715,6 +715,34 @@ impl Kind {
         Some(bindings)
     }
 
+    /// The ID `bindings` give the kind's ID template, or `None` when it
+    /// leaves one of the template's variables unbound.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{shelf}/{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/shelves/{shelf}/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// }).unwrap();
+    /// let widget = registry.kind("widget").unwrap();
+    /// assert_eq!(widget.render_id(&[("shelf", "top"), ("widget", "bolt")]).as_deref(), Some("top/bolt"));
+    /// assert_eq!(widget.render_id(&[("shelf", "top")]), None);
+    /// ```
+    #[must_use]
+    pub fn render_id(&self, bindings: &[(&str, &str)]) -> Option<String> {
+        self.id.render(bindings)
+    }
+
     /// The parsed template of layout `name`.
     fn layout(&self, name: &str) -> Option<&Template> {
         self.layouts

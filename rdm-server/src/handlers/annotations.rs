@@ -76,8 +76,18 @@ pub async fn get_annotations(
         ));
     };
     let store = state.store();
-    let target = rdm_core::ops::links::parse_backlink_target(&store, &project, &raw)
-        .map_err(|e| error_response(e, format))?;
+    let target = rdm_core::ops::links::parse_backlink_target(
+        rdm_core::builtin_kinds::builtin(),
+        &raw,
+        |item| {
+            Ok(
+                rdm_core::ops::reviews::parse_review_target_ref(&store, &project, item)?
+                    .document()?
+                    .doc_ref(),
+            )
+        },
+    )
+    .map_err(|e| error_response(e, format))?;
     let outcome = crate::source_repo::code_annotations_for_project(&store, &project, &target)
         .map_err(|e| error_response(e, format))?;
     let (annotations, source_note) = match outcome {

@@ -1,11 +1,17 @@
 //! Link checking, backlinks and resolution over a registry holding only
 //! made-up kinds: nothing here names a kind rdm itself stores.
 
+use rdm_core::error::Error;
 use rdm_core::kind::{
     Alias, AliasForm, Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField,
     Roles,
 };
-use rdm_core::ops::links::ReferringDoc;
+use rdm_core::link::Link;
+use rdm_core::ops::links::{
+    BacklinkRef, BacklinkTarget, ReferringDoc, Resolved, backlinks, check_document, check_project,
+    resolve_link,
+};
+use rdm_core::store::{MemoryStore, RelPath, Store};
 
 const NO_ROLES: Roles = Roles {
     title: None,
@@ -15,7 +21,7 @@ const NO_ROLES: Roles = Roles {
     commit: None,
 };
 
-/// Shelves, numbered by their `n` field.
+/// Shelves.
 const SHELF: KindSpec = KindSpec {
     name: "shelf",
     id: "{shelf}",
@@ -174,4 +180,228 @@ fn referring_docs_order_by_registration_then_bindings_then_part() {
             "memo/a",
         ]
     );
+}
+
+/// A store holding project `p` and `files`, relative to `projects/p/`.
+fn store_with(files: &[(&str, &str)]) -> MemoryStore {
+    let mut store = MemoryStore::new();
+    let mut put = |path: &str, text: &str| {
+        store
+            .write(&RelPath::new(path).unwrap(), text.to_string())
+            .unwrap();
+    };
+    put("projects/p/project.md", "---\nname: p\ntitle: P\n---\n");
+    for (path, text) in files {
+        put(&format!("projects/p/{path}"), text);
+    }
+    store
+}
+
+/// The labels of the documents a report's dangling links are in, in order.
+fn dangling_in(report: &rdm_core::ops::links::LinkCheckReport) -> Vec<String> {
+    report.dangling.iter().map(|d| d.document.label()).collect()
+}
+
+#[test]
+fn check_project_walks_contained_documents_after_their_container_in_alias_order() {
+    let kinds = registry();
+    let dangling = "[x](rdm:memo/gone)";
+    let store = store_with(&[
+        (
+            "shelves/top/shelf.md",
+            &format!("---\nt: 1\n---\n{dangling}\n"),
+        ),
+        (
+            "shelves/top/a.md",
+            &format!("---\nn: 10\n---\n{dangling}\n"),
+        ),
+        ("shelves/top/b.md", &format!("---\nn: 2\n---\n{dangling}\n")),
+        (
+            "shelves/low/shelf.md",
+            &format!("---\nt: 1\n---\n{dangling}\n"),
+        ),
+        ("shelves/low/c.md", &format!("---\nn: 1\n---\n{dangling}\n")),
+        // A widget whose shelf has no shelf document is not walked.
+        (
+            "shelves/none/d.md",
+            &format!("---\nn: 1\n---\n{dangling}\n"),
+        ),
+        ("memos/m.md", &format!("---\nt: 1\n---\n{dangling}\n")),
+    ]);
+    let report = check_project(&kinds, &store, "p").unwrap();
+    assert_eq!(
+        dangling_in(&report),
+        [
+            "shelf/low",
+            "widget/low/c",
+            "shelf/top",
+            "widget/top/b",
+            "widget/top/a",
+            "memo/m",
+        ]
+    );
+}
+
+#[test]
+fn check_project_checks_every_part_body() {
+    let kinds = registry();
+    let store = store_with(&[(
+        "notes/n1.md",
+        "---\nremarks:\n- n: 2\n  text: See [x](rdm:memo/gone).\n- n: 1\n  text: And [y](rdm:bad/link).\n---\nBody [z](rdm:memo/also-gone).\n",
+    )]);
+    let report = check_project(&kinds, &store, "p").unwrap();
+    assert_eq!(dangling_in(&report), ["note/n1", "note/n1#remark-2"]);
+    let diagnostics: Vec<String> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.document.label())
+        .collect();
+    assert_eq!(diagnostics, ["note/n1#remark-1"]);
+}
+
+#[test]
+fn a_floating_code_link_resolves_at_the_commit_role() {
+    let kinds = registry();
+    let store = store_with(&[
+        ("shelves/top/shelf.md", "---\nt: 1\n---\n"),
+        (
+            "shelves/top/bolt.md",
+            "---\nn: 1\nstamp: abc1234\n---\n[a](rdm:src/a.rs) [b](rdm:src/b.rs@def5678)\n",
+        ),
+        ("memos/m.md", "---\nt: 1\n---\n[a](rdm:src/a.rs)\n"),
+    ]);
+    let report = check_document(&kinds, &store, "p", &DocRef::new("widget", "top/bolt")).unwrap();
+    let revs: Vec<Option<&str>> = report
+        .code_links
+        .iter()
+        .map(|link| link.rev.as_deref())
+        .collect();
+    assert_eq!(revs, [Some("abc1234"), Some("def5678")]);
+    // A kind with no commit role resolves a floating link at no revision.
+    let report = check_document(&kinds, &store, "p", &DocRef::new("memo", "m")).unwrap();
+    assert_eq!(report.code_links[0].rev, None);
+}
+
+#[test]
+fn resolve_link_resolves_an_aliased_id() {
+    let kinds = registry();
+    let store = store_with(&[
+        ("shelves/top/shelf.md", "---\nt: 1\n---\n"),
+        ("shelves/top/bolt.md", "---\nn: 7\n---\n"),
+    ]);
+    let resolve = |id: &str| {
+        let link = Link::Doc(DocRef::new("widget", format!("top/{id}")));
+        resolve_link(&kinds, &store, "p", None, &link).unwrap()
+    };
+    for (id, exists) in [("7", true), ("bolt", true), ("8", false), ("nut", false)] {
+        assert_eq!(
+            resolve(id),
+            Resolved::Item {
+                target: DocRef::new("widget", format!("top/{id}")),
+                exists,
+            },
+            "{id}"
+        );
+    }
+    // An unregistered kind is broken, not missing.
+    let gadget = Link::Doc(DocRef::new("gadget", "g"));
+    assert!(matches!(
+        resolve_link(&kinds, &store, "p", None, &gadget).unwrap(),
+        Resolved::Broken { .. }
+    ));
+}
+
+/// A widget, two notes about it (one through a waypoint field, one through
+/// a hidden one), a remark linking it, and a memo following the waypoint
+/// note.
+fn backlink_store() -> MemoryStore {
+    store_with(&[
+        ("shelves/top/shelf.md", "---\nt: 1\n---\n"),
+        ("shelves/top/bolt.md", "---\nn: 3\n---\n"),
+        (
+            "notes/n1.md",
+            "---\nabout: widget/top/bolt\nremarks:\n- n: 1\n  text: On [it](rdm:widget/top/3).\n---\n",
+        ),
+        ("notes/n2.md", "---\nsee: widget/top/bolt\n---\n"),
+        ("memos/m1.md", "---\nfollows: note/n1\n---\n"),
+        ("memos/m2.md", "---\nfollows: rdm:note/n2\n---\n"),
+    ])
+}
+
+#[test]
+fn backlinks_list_waypoint_and_onward_fields_and_the_hop() {
+    let kinds = registry();
+    let store = backlink_store();
+    let target = BacklinkTarget::Item(DocRef::new("widget", "top/3"));
+    let entries = backlinks(&kinds, &store, "p", &target).unwrap();
+    let found: Vec<(String, Option<String>)> = entries
+        .iter()
+        .map(|entry| {
+            let via = match &entry.reference {
+                BacklinkRef::Field { field, via } => Some(format!(
+                    "{field}{}",
+                    via.as_ref()
+                        .map(|doc| format!(" via {doc}"))
+                        .unwrap_or_default()
+                )),
+                _ => None,
+            };
+            (entry.document.label(), via)
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("note/n1".to_string(), Some("about".to_string())),
+            ("note/n1#remark-1".to_string(), None),
+            (
+                "memo/m1".to_string(),
+                Some("follows via note/n1".to_string())
+            ),
+        ]
+    );
+    // The waypoint note itself lists the memo following it, directly.
+    let note = BacklinkTarget::Item(DocRef::new("note", "n1"));
+    let entries = backlinks(&kinds, &store, "p", &note).unwrap();
+    let labels: Vec<String> = entries.iter().map(|e| e.document.label()).collect();
+    assert_eq!(labels, ["memo/m1"]);
+}
+
+#[test]
+fn backlinks_ignore_a_hidden_reference_field() {
+    let kinds = registry();
+    let store = backlink_store();
+    let target = BacklinkTarget::Item(DocRef::new("widget", "top/bolt"));
+    let entries = backlinks(&kinds, &store, "p", &target).unwrap();
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.document.doc() != &DocRef::new("note", "n2")),
+        "{entries:?}"
+    );
+    // A memo following the note that refers only through a hidden field is
+    // not reached either.
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry.document.doc() != &DocRef::new("memo", "m2")),
+        "{entries:?}"
+    );
+}
+
+#[test]
+fn check_document_of_a_missing_document_without_a_hook_is_document_not_found() {
+    let kinds = registry();
+    let store = store_with(&[("shelves/top/shelf.md", "---\nt: 1\n---\n")]);
+    for doc in [
+        DocRef::new("memo", "nope"),
+        DocRef::new("widget", "top/nope"),
+        DocRef::new("widget", "top/9"),
+    ] {
+        let err = check_document(&kinds, &store, "p", &doc).unwrap_err();
+        assert!(
+            matches!(&err, Error::DocumentNotFound(label) if *label == doc.label()),
+            "{doc}: {err:?}"
+        );
+    }
 }

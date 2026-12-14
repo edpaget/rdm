@@ -373,7 +373,8 @@ async fn a_review_link_renders_as_an_item_link() {
 /// supersedes `q`, links `rdm:task/t`); a review on `task/t` whose summary
 /// links `rdm:phase/auth/1` and whose comments 1 and 2 link
 /// `rdm:phase/auth/phase-1-design` and `rdm:task/t`; and a run record
-/// linking `rdm:task/t`. Returns the repo and the review id.
+/// linking `rdm:task/t`, a backlink with no page. Returns the repo and the
+/// review id.
 fn seed_edge_corpus() -> (TempDir, String) {
     use rdm_core::ops;
     let dir = TempDir::new().unwrap();
@@ -503,7 +504,7 @@ fn seed_edge_corpus() -> (TempDir, String) {
     std::fs::create_dir_all(&runs).unwrap();
     std::fs::write(
         runs.join("2026-01-01-0000-abcd.md"),
-        "---\nid: 2026-01-01-0000-abcd\n---\nFor [t](rdm:task/t).\n",
+        "---\nid: 2026-01-01-0000-abcd\nproject: demo\ndriver: dispatch-phase\ntask: t\nstatus: closed\nstarted: 2026-01-01T00:00:00Z\n---\nFor [t](rdm:task/t).\n",
     )
     .unwrap();
     (dir, id)
@@ -584,7 +585,10 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                 {"kind": "plan", "slug": "q", "field": "implements"},
                 {"kind": "review", "id": id, "comment": 2,
                  "range_start": 8, "range_end": 23},
+                {"kind": "run", "run": "2026-01-01-0000-abcd",
+                 "range_start": 4, "range_end": 19},
             ]),
+            // A run has no page to link to.
             json!([
                 {"href": "/projects/demo/roadmaps/auth", "title": "auth"},
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-1-design", "title": "Phase 1: design"},

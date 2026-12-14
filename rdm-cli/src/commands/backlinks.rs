@@ -11,6 +11,7 @@
 //! source checkout (found the way `rdm review --on change/…` finds it).
 
 use anyhow::{Context, Result};
+use rdm_core::builtin_kinds::builtin;
 use rdm_core::config::Config;
 use rdm_core::ops::links::BacklinkTarget;
 use rdm_core::{display, json};
@@ -35,7 +36,14 @@ pub fn run(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let target = match rdm_core::ops::links::parse_backlink_target(store, &project, &reference) {
+    let parsed = rdm_core::ops::links::parse_backlink_target(builtin(), &reference, |item| {
+        Ok(
+            rdm_core::ops::reviews::parse_review_target_ref(store, &project, item)?
+                .document()?
+                .doc_ref(),
+        )
+    });
+    let target = match parsed {
         Ok(target) => target,
         // A `change/<sha>` reference is well formed; it names no document
         // whose backlinks could be found.
@@ -47,7 +55,7 @@ pub fn run(
     if !matches!(target, BacklinkTarget::Item(_)) {
         return run_code(store, &project, format, &target);
     }
-    let entries = rdm_core::ops::links::backlinks(store, &project, &target)
+    let entries = rdm_core::ops::links::backlinks(builtin(), store, &project, &target)
         .context("failed to find backlinks")?;
     let label = target.label();
 
@@ -77,8 +85,9 @@ fn run_code(
     target: &BacklinkTarget,
 ) -> Result<()> {
     let source = crate::source_repo::discover_source_repo(store, project)?;
-    let annotations = rdm_core::ops::links::code_annotations(store, &source, project, target)
-        .context("failed to find code annotations")?;
+    let annotations =
+        rdm_core::ops::links::code_annotations(builtin(), store, &source, project, target)
+            .context("failed to find code annotations")?;
     match format {
         OutputFormat::Json => {
             let arr: Vec<_> = annotations

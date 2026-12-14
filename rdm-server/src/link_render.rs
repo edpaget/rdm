@@ -123,14 +123,20 @@ pub fn resolve_body_links(
                     cached.clone()
                 } else {
                     let resolved = rdm_core::ops::links::resolve_link(
+                        rdm_core::builtin_kinds::builtin(),
                         store,
                         project,
                         containing_commit,
                         &link,
                     )?;
-                    let item_path = rdm_core::ops::links::item_ref_path(store, project, target)
-                        .ok()
-                        .map(|p| p.to_string());
+                    let item_path = rdm_core::ops::links::item_ref_path(
+                        rdm_core::builtin_kinds::builtin(),
+                        store,
+                        project,
+                        target,
+                    )
+                    .ok()
+                    .map(|p| p.to_string());
                     let action = classify_item(store, project, &resolved);
                     let entry = (item_path, resolved, action);
                     item_cache.insert(key, entry.clone());
@@ -138,14 +144,24 @@ pub fn resolve_body_links(
                 }
             }
             Link::Code { .. } => {
-                let resolved =
-                    rdm_core::ops::links::resolve_link(store, project, containing_commit, &link)?;
+                let resolved = rdm_core::ops::links::resolve_link(
+                    rdm_core::builtin_kinds::builtin(),
+                    store,
+                    project,
+                    containing_commit,
+                    &link,
+                )?;
                 let action = classify_code(project, &resolved);
                 (None, resolved, action)
             }
             Link::Commit { .. } => {
-                let resolved =
-                    rdm_core::ops::links::resolve_link(store, project, containing_commit, &link)?;
+                let resolved = rdm_core::ops::links::resolve_link(
+                    rdm_core::builtin_kinds::builtin(),
+                    store,
+                    project,
+                    containing_commit,
+                    &link,
+                )?;
                 let action = classify_commit(project, &resolved);
                 (None, resolved, action)
             }
@@ -365,7 +381,13 @@ pub fn annotations_links(body_links: &[BodyLink]) -> Vec<crate::hal::HalLink> {
 /// Propagates `rdm_core::ops::links::resolve_link` failures (a project
 /// that fails to load).
 pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
-    let resolved = rdm_core::ops::links::resolve_link(store, project, None, link)?;
+    let resolved = rdm_core::ops::links::resolve_link(
+        rdm_core::builtin_kinds::builtin(),
+        store,
+        project,
+        None,
+        link,
+    )?;
     Ok(match resolved {
         Resolved::Code { web_url, .. } | Resolved::Commit { web_url, .. } => {
             navigable_web_url(web_url.as_deref())
@@ -456,6 +478,7 @@ pub fn backlink_views(
     target: &ItemRef,
 ) -> Result<(Vec<crate::hal::HalLink>, Vec<serde_json::Value>)> {
     let entries = rdm_core::ops::links::backlinks(
+        rdm_core::builtin_kinds::builtin(),
         store,
         project,
         &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
@@ -496,6 +519,7 @@ pub fn referenced_by(
     target: &ItemRef,
 ) -> Result<Vec<ReferencedByEntry>> {
     let entries = rdm_core::ops::links::backlinks(
+        rdm_core::builtin_kinds::builtin(),
         store,
         project,
         &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),

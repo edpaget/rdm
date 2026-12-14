@@ -315,6 +315,47 @@ pub fn document_edges(registry: &KindRegistry, source: &DocRef, text: &str) -> R
     Ok(edges)
 }
 
+/// The body of each part of `doc`, in file order, with its number: each
+/// item of `parts`' list field whose `number` reads as a `u32`, with the
+/// markdown its `body` key holds. A part with no body is left out.
+///
+/// It reads parts exactly as [`document_edges`] does.
+///
+/// # Errors
+///
+/// Returns [`Error::FrontmatterParse`] if the document's frontmatter is not
+/// YAML.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::Doc;
+/// use rdm_kernel::edge::part_bodies;
+/// use rdm_kernel::kind::Parts;
+///
+/// let parts = Parts { field: "notes", name: "note", number: "n", body: "text" };
+/// let doc = Doc::parse("---\nnotes:\n- n: 2\n  text: Second.\n- n: x\n  text: Skipped.\n- n: 1\n---\n").unwrap();
+/// assert_eq!(part_bodies(&parts, &doc).unwrap(), [(2, "Second.".to_string())]);
+/// ```
+pub fn part_bodies(parts: &Parts, doc: &crate::doc::Doc) -> Result<Vec<(u32, String)>> {
+    let yaml = frontmatter::write_entries(doc.entries()).map_err(Error::FrontmatterParse)?;
+    let scalars = frontmatter::scalars(&yaml).map_err(Error::FrontmatterParse)?;
+    let numbers = part_numbers(Some(parts), &scalars);
+    Ok(scalars
+        .into_iter()
+        .filter_map(|scalar| match scalar.path.segments() {
+            [
+                PathSegment::Key(field),
+                PathSegment::Index(index),
+                PathSegment::Key(key),
+            ] if *field == parts.field && *key == parts.body => numbers
+                .get(index)
+                .map(|number| (*number, scalar.value.clone())),
+            _ => None,
+        })
+        .collect())
+}
+
 /// The number of each item of `parts`' list field that is a part, by its
 /// index: the item's `number` value, when it reads as a `u32`.
 fn part_numbers(parts: Option<&Parts>, scalars: &[frontmatter::Scalar]) -> HashMap<usize, u32> {

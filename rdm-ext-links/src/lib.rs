@@ -153,6 +153,11 @@ impl Extension for LinksExtension {
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
         let core = |e| KIT.core(e);
+        // The link grammar and every link operation read the host's kind
+        // registry; only the `on`/`reference` input is still parsed as a
+        // review target, which names its accepted forms and errors.
+        let kinds = store.host_ref().kinds().clone();
+        let kinds = &kinds;
         match op {
             "link.check" => {
                 let CheckInput { project, on } = KIT.input(raw)?;
@@ -165,10 +170,16 @@ impl Extension for LinksExtension {
                     Some(t) => t
                         .document()
                         .and_then(|item| {
-                            rdm_core::ops::links::check_document(&store, &project, item)
+                            rdm_core::ops::links::check_document(
+                                kinds,
+                                &store,
+                                &project,
+                                &item.doc_ref(),
+                            )
                         })
                         .map_err(core)?,
-                    None => rdm_core::ops::links::check_project(&store, &project).map_err(core)?,
+                    None => rdm_core::ops::links::check_project(kinds, &store, &project)
+                        .map_err(core)?,
                 };
                 let source = rdm_core::io::load_project(&store, &project)
                     .ok()
@@ -216,20 +227,29 @@ impl Extension for LinksExtension {
                     .map_err(core)?;
                 let (_doc_ref, edges, containing_commit) = target
                     .document()
-                    .and_then(|item| rdm_core::ops::links::document_links(&store, &project, item))
+                    .and_then(|item| {
+                        rdm_core::ops::links::document_links(
+                            kinds,
+                            &store,
+                            &project,
+                            &item.doc_ref(),
+                        )
+                    })
                     .map_err(core)?;
                 let mut out = Vec::with_capacity(edges.len());
                 for edge in &edges {
                     let link = &edge.target;
                     let resolved = rdm_core::ops::links::resolve_link(
+                        kinds,
                         &store,
                         &project,
                         containing_commit.as_deref(),
                         link,
                     )
                     .map_err(core)?;
-                    let item_path = rdm_core::ops::links::item_path_for(&store, &project, link)
-                        .map_err(core)?;
+                    let item_path =
+                        rdm_core::ops::links::item_path_for(kinds, &store, &project, link)
+                            .map_err(core)?;
                     out.push(json::outgoing_link_to_json(
                         &link.to_string(),
                         json::resolved_to_json(&resolved, item_path.as_deref()),
@@ -239,23 +259,32 @@ impl Extension for LinksExtension {
             }
             "link.resolve" => {
                 let ResolveInput { project, uri } = KIT.input(raw)?;
-                let link = rdm_core::link::parse(&uri).map_err(|e| {
+                let link = rdm_core::link::parse_in(kinds, &uri).map_err(|e| {
                     KIT.invalid_input(format!("'{uri}' is not a valid rdm: link: {e}"))
                 })?;
-                let resolved = rdm_core::ops::links::resolve_link(&store, &project, None, &link)
+                let resolved =
+                    rdm_core::ops::links::resolve_link(kinds, &store, &project, None, &link)
+                        .map_err(core)?;
+                let item_path = rdm_core::ops::links::item_path_for(kinds, &store, &project, &link)
                     .map_err(core)?;
-                let item_path =
-                    rdm_core::ops::links::item_path_for(&store, &project, &link).map_err(core)?;
                 KIT.output(json::resolved_to_json(&resolved, item_path.as_deref()))
             }
             "link.backlinks" => {
                 let BacklinksInput { project, reference } = KIT.input(raw)?;
                 let target =
-                    rdm_core::ops::links::parse_backlink_target(&store, &project, &reference)
-                        .map_err(core)?;
+                    rdm_core::ops::links::parse_backlink_target(kinds, &reference, |item| {
+                        Ok(
+                            rdm_core::ops::reviews::parse_review_target_ref(
+                                &store, &project, item,
+                            )?
+                            .document()?
+                            .doc_ref(),
+                        )
+                    })
+                    .map_err(core)?;
                 if matches!(target, BacklinkTarget::Item(_)) {
-                    let entries =
-                        rdm_core::ops::links::backlinks(&store, &project, &target).map_err(core)?;
+                    let entries = rdm_core::ops::links::backlinks(kinds, &store, &project, &target)
+                        .map_err(core)?;
                     return KIT.output(
                         entries
                             .iter()
@@ -264,9 +293,10 @@ impl Extension for LinksExtension {
                     );
                 }
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let annotations =
-                    rdm_core::ops::links::code_annotations(&store, &source, &project, &target)
-                        .map_err(core)?;
+                let annotations = rdm_core::ops::links::code_annotations(
+                    kinds, &store, &source, &project, &target,
+                )
+                .map_err(core)?;
                 KIT.output(
                     annotations
                         .iter()

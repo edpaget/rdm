@@ -49,6 +49,10 @@ pub enum Error {
     TaskMergeNoSources,
     /// The specified implementation plan was not found.
     PlanNotFound(String),
+    /// The document a reference names was not found, for a kind with no
+    /// not-found error of its own (see [`crate::kind_links::missing`]).
+    /// Carries the reference's label, `<kind>/<id>`.
+    DocumentNotFound(String),
     /// A plan with the requested slug already exists.
     PlanExists(String),
     /// The phase or task a plan would implement does not exist.
@@ -854,6 +858,7 @@ impl std::fmt::Display for Error {
                     "plan not found: {slug} — list existing plans with `rdm plan list`"
                 )
             }
+            Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
             Error::PlanExists(slug) => {
                 write!(
                     f,

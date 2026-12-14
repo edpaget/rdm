@@ -15,11 +15,13 @@
 use std::sync::LazyLock;
 
 use crate::document::DeclaredKeys;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernel::error::ViewError;
+use crate::kind::DocRef;
 use crate::kind::{
     Alias, AliasForm, Backlink, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
 };
+use crate::kind_links::LinkHooks;
 use crate::model::{Phase, Plan, Review, Roadmap, Run, Task};
 use crate::store::RelPath;
 
@@ -254,6 +256,77 @@ static RUN_KIND: KindSpec = KindSpec {
     view_check: Some(view_check::<Run>),
     parts: None,
 };
+
+/// The link hooks of the builtin kinds (see [`crate::kind_links`]), read
+/// through [`crate::kind_links::link_hooks`].
+pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
+    (
+        ROADMAP,
+        LinkHooks {
+            commit_refs: None,
+            annotations: None,
+            missing: Some(roadmap_missing),
+        },
+    ),
+    (
+        PHASE,
+        LinkHooks {
+            commit_refs: None,
+            annotations: None,
+            missing: Some(phase_missing),
+        },
+    ),
+    (
+        TASK,
+        LinkHooks {
+            commit_refs: None,
+            annotations: None,
+            missing: Some(task_missing),
+        },
+    ),
+    (
+        PLAN,
+        LinkHooks {
+            commit_refs: None,
+            annotations: None,
+            missing: Some(plan_missing),
+        },
+    ),
+    (
+        REVIEW,
+        LinkHooks {
+            commit_refs: Some(crate::ops::reviews::review_field_commits),
+            annotations: Some(crate::ops::reviews::review_annotations),
+            missing: Some(review_missing),
+        },
+    ),
+];
+
+/// A missing roadmap: what [`crate::io::load_roadmap`] raises.
+fn roadmap_missing(doc: &DocRef) -> Error {
+    Error::RoadmapNotFound(doc.id().to_string())
+}
+
+/// A missing phase: what [`crate::io::load_phase`] raises, naming its stem.
+fn phase_missing(doc: &DocRef) -> Error {
+    let stem = doc.id().rsplit_once('/').map_or(doc.id(), |(_, stem)| stem);
+    Error::PhaseNotFound(stem.to_string())
+}
+
+/// A missing task: what [`crate::io::load_task`] raises.
+fn task_missing(doc: &DocRef) -> Error {
+    Error::TaskNotFound(doc.id().to_string())
+}
+
+/// A missing plan: what [`crate::io::load_plan`] raises.
+fn plan_missing(doc: &DocRef) -> Error {
+    Error::PlanNotFound(doc.id().to_string())
+}
+
+/// A missing review: what [`crate::io::load_review`] raises.
+fn review_missing(doc: &DocRef) -> Error {
+    Error::ReviewNotFound(doc.id().to_string())
+}
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
     let mut registry = KindRegistry::new();
