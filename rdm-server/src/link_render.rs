@@ -521,9 +521,21 @@ pub(crate) fn doc_ref_view(
     project: &str,
     doc: &ReferringDoc,
 ) -> Option<ReferencedByEntry> {
-    match doc {
-        ReferringDoc::Roadmap { roadmap } => {
-            let d = rdm_core::io::load_roadmap(store, project, roadmap).ok()?;
+    match doc.doc().kind() {
+        "review" => review_ref_view(store, project, doc),
+        _ => item_ref_view(store, project, doc),
+    }
+}
+
+/// [`doc_ref_view`] for a roadmap, phase, task or plan.
+fn item_ref_view(
+    store: &impl Store,
+    project: &str,
+    doc: &ReferringDoc,
+) -> Option<ReferencedByEntry> {
+    match ItemRef::from_doc_ref(doc.doc())? {
+        ItemRef::Roadmap { roadmap } => {
+            let d = rdm_core::io::load_roadmap(store, project, &roadmap).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,
@@ -535,8 +547,8 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Roadmap".to_string(),
             })
         }
-        ReferringDoc::Phase { roadmap, stem } => {
-            let d = rdm_core::io::load_phase(store, project, roadmap, stem).ok()?;
+        ItemRef::Phase { roadmap, stem } => {
+            let d = rdm_core::io::load_phase(store, project, &roadmap, &stem).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,
@@ -549,8 +561,8 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Phase".to_string(),
             })
         }
-        ReferringDoc::Task { slug } => {
-            let d = rdm_core::io::load_task(store, project, slug).ok()?;
+        ItemRef::Task { slug } => {
+            let d = rdm_core::io::load_task(store, project, &slug).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,
@@ -560,8 +572,8 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Task".to_string(),
             })
         }
-        ReferringDoc::Plan { slug } => {
-            let d = rdm_core::io::load_plan(store, project, slug).ok()?;
+        ItemRef::Plan { slug } => {
+            let d = rdm_core::io::load_plan(store, project, &slug).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,
@@ -571,36 +583,44 @@ pub(crate) fn doc_ref_view(
                 kind_label: "Plan".to_string(),
             })
         }
-        ReferringDoc::Review { id, comment } => {
-            let d = rdm_core::io::load_review(store, project, id).ok()?;
-            // Reviews render inline on their *target*'s detail page (see
-            // `review_views::cross_link`), never at a standalone HTML
-            // route -- `/projects/{project}/reviews/{id}` is JSON-only
-            // (`handlers::reviews::get_review`). Point at the page the
-            // review actually appears on, anchored to the comment or the
-            // review's own summary. A change review has no document of its
-            // own: it renders on the page of the item its plan implements
-            // (`review_views::implemented_item`), falling back to the
-            // project page when no plan resolves.
-            let page_target = match &d.frontmatter.target {
-                rdm_core::model::ReviewTarget::Change { .. } => {
-                    crate::review_views::implemented_item(store, project, &d.frontmatter)
-                        .unwrap_or_else(|| d.frontmatter.target.clone())
-                }
-                other => other.clone(),
-            };
-            let mut href = crate::review_views::target_detail_href(project, &page_target);
-            match comment {
-                Some(c) => href.push_str(&format!("#comment-{id}-c{c}")),
-                None => href.push_str(&format!("#review-{id}")),
-            }
-            Some(ReferencedByEntry {
-                href,
-                title: format!("Review by {}", d.frontmatter.author),
-                kind_label: "Review".to_string(),
-            })
-        }
     }
+}
+
+/// [`doc_ref_view`] for a review, or one of its comments.
+fn review_ref_view(
+    store: &impl Store,
+    project: &str,
+    doc: &ReferringDoc,
+) -> Option<ReferencedByEntry> {
+    let id = doc.doc().id();
+    let comment = doc.part();
+    let d = rdm_core::io::load_review(store, project, id).ok()?;
+    // Reviews render inline on their *target*'s detail page (see
+    // `review_views::cross_link`), never at a standalone HTML
+    // route -- `/projects/{project}/reviews/{id}` is JSON-only
+    // (`handlers::reviews::get_review`). Point at the page the
+    // review actually appears on, anchored to the comment or the
+    // review's own summary. A change review has no document of its
+    // own: it renders on the page of the item its plan implements
+    // (`review_views::implemented_item`), falling back to the
+    // project page when no plan resolves.
+    let page_target = match &d.frontmatter.target {
+        rdm_core::model::ReviewTarget::Change { .. } => {
+            crate::review_views::implemented_item(store, project, &d.frontmatter)
+                .unwrap_or_else(|| d.frontmatter.target.clone())
+        }
+        other => other.clone(),
+    };
+    let mut href = crate::review_views::target_detail_href(project, &page_target);
+    match comment {
+        Some(c) => href.push_str(&format!("#comment-{id}-c{c}")),
+        None => href.push_str(&format!("#review-{id}")),
+    }
+    Some(ReferencedByEntry {
+        href,
+        title: format!("Review by {}", d.frontmatter.author),
+        kind_label: "Review".to_string(),
+    })
 }
 
 #[cfg(test)]

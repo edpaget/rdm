@@ -2374,6 +2374,20 @@ pub fn verify_resolve_to_json(resolved: Option<&ResolvedValue<String>>) -> Verif
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The referring document of builtin kind `kind`, or its part `part`.
+    fn referring(
+        kind: &str,
+        id: impl Into<String>,
+        part: Option<u32>,
+    ) -> crate::ops::links::ReferringDoc {
+        crate::ops::links::ReferringDoc::new(
+            crate::builtin_kinds::builtin(),
+            &crate::kind::DocRef::new(kind, id),
+            part,
+        )
+        .unwrap()
+    }
     use crate::model::{PhaseStatus, Priority, TaskStatus};
     use chrono::NaiveDate;
 
@@ -3285,9 +3299,7 @@ mod tests {
             dangling: Vec::new(),
             code_links: Vec::new(),
             diagnostics: vec![CheckDiagnostic {
-                document: ReferringDoc::Task {
-                    slug: "malformed".to_string(),
-                },
+                document: referring("task", "malformed".to_string(), None),
                 diagnostic: crate::link::LinkDiagnostic {
                     range: 5..20,
                     uri: "rdm:foo/bar".to_string(),
@@ -3329,9 +3341,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: ReferringDoc::Task {
-                slug: "landed".to_string(),
-            },
+            document: referring("task", "landed".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Body { byte_range: 3..30 },
             uri: "rdm:src@a1b2c3d".to_string(),
             rev: "a1b2c3d".to_string(),
@@ -3360,10 +3370,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: ReferringDoc::Review {
-                id: "2026-07-01-1430-a1b2".to_string(),
-                comment: None,
-            },
+            document: referring("review", "2026-07-01-1430-a1b2".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Field {
                 field: "base",
                 via: None,
@@ -3415,10 +3422,7 @@ mod tests {
         reason: Option<crate::comment_target::TargetReason>,
     ) -> crate::ops::links::CodeAnnotation {
         crate::ops::links::CodeAnnotation {
-            document: ReferringDoc::Review {
-                id: "r1".to_string(),
-                comment: Some(2),
-            },
+            document: referring("review", "r1".to_string(), Some(2)),
             reference: crate::ops::links::BacklinkRef::Anchor,
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),
@@ -3507,9 +3511,7 @@ mod tests {
     #[test]
     fn code_annotation_to_json_marks_a_body_entry_with_its_range() {
         let body = crate::ops::links::CodeAnnotation {
-            document: ReferringDoc::Task {
-                slug: "t".to_string(),
-            },
+            document: referring("task", "t".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Body { byte_range: 4..30 },
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),

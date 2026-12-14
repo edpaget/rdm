@@ -18,7 +18,7 @@ use crate::comment_target::TargetLevel;
 use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
 use crate::item_ref::ItemRef;
-use crate::kind::{DocRef, SRC};
+use crate::kind::{DocRef, KindRegistry, SRC};
 use crate::link::Link;
 use crate::model::{Anchor, Project, ReviewTarget};
 use crate::source::{
@@ -146,47 +146,155 @@ impl BacklinkTarget {
 
 /// A document that references a [`BacklinkTarget`], found by
 /// [`crate::ops::links::backlinks`] or
-/// [`crate::ops::links::code_annotations`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum ReferringDoc {
-    /// A roadmap body.
-    Roadmap {
-        /// Roadmap slug.
-        roadmap: String,
-    },
-    /// A phase body.
-    Phase {
-        /// Roadmap the phase belongs to.
-        roadmap: String,
-        /// Phase file stem.
-        stem: String,
-    },
-    /// A task body.
-    Task {
-        /// Task slug.
-        slug: String,
-    },
-    /// An implementation-plan body.
-    Plan {
-        /// Plan slug.
-        slug: String,
-    },
-    /// A review's whole-document summary, or one of its comments.
-    Review {
-        /// Review id.
-        id: String,
-        /// Ordinal id of the comment the reference is in, or `None` for the
-        /// review's own summary body.
-        comment: Option<u32>,
-    },
+/// [`crate::ops::links::code_annotations`], or the document a `link check`
+/// finding is in: a document, or one numbered part of it (a review's
+/// comment).
+///
+/// It is spelled from the kind registry it was built over
+/// ([`ReferringDoc::new`]): in JSON as `kind`, then each of the kind's ID
+/// variables under its [reference key](crate::kind::Roles::ref_keys) (a
+/// task's `slug`, a phase's `roadmap` and `stem`, a review's `id`), then,
+/// for a kind with parts, the part's number under the
+/// [part name](crate::kind::Parts::name) (`comment`), `null` for the
+/// document itself. Referring documents order by their kind's registration
+/// order, then their ID values in template order, then their part.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::kind::DocRef;
+/// use rdm_core::ops::links::ReferringDoc;
+///
+/// let doc = DocRef::new("phase", "auth/phase-1-core");
+/// let phase = ReferringDoc::new(builtin(), &doc, None).unwrap();
+/// assert_eq!(phase.label(), "phase/auth/phase-1-core");
+/// assert_eq!(
+///     serde_json::to_value(&phase).unwrap(),
+///     serde_json::json!({"kind": "phase", "roadmap": "auth", "stem": "phase-1-core"})
+/// );
+/// let comment = ReferringDoc::new(builtin(), &DocRef::new("review", "r1"), Some(2)).unwrap();
+/// assert_eq!(comment.label(), "review/r1#comment-2");
+/// assert_eq!(comment.binding("id"), Some("r1"));
+/// assert!(ReferringDoc::new(builtin(), &DocRef::new("nope", "x"), None).is_none());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferringDoc {
+    /// The document.
+    doc: DocRef,
+    /// The part of it, if one.
+    part: Option<u32>,
+    /// The kind's place in its registry's registration order.
+    index: usize,
+    /// Each ID variable's value under its reference key, in template order.
+    bindings: Vec<(&'static str, String)>,
+    /// The kind's part name, when the kind has parts.
+    part_name: Option<&'static str>,
+}
+
+impl ReferringDoc {
+    /// The referring document `doc`, or its part `part`, as `kinds`
+    /// registers its kind; `None` when its kind is not registered or its ID
+    /// does not match the kind's ID template.
+    #[must_use]
+    pub fn new(kinds: &KindRegistry, doc: &DocRef, part: Option<u32>) -> Option<ReferringDoc> {
+        let (index, kind) = kinds
+            .kinds()
+            .enumerate()
+            .find(|(_, kind)| kind.name() == doc.kind())?;
+        let roles = kind.roles();
+        let bindings = kind
+            .bind_id(doc.id())?
+            .into_iter()
+            .enumerate()
+            .map(|(i, (var, value))| (roles.ref_key(i, var), value))
+            .collect();
+        Some(ReferringDoc {
+            doc: doc.clone(),
+            part,
+            index,
+            bindings,
+            part_name: kind.parts().map(|parts| parts.name),
+        })
+    }
+
+    /// The document.
+    #[must_use]
+    pub fn doc(&self) -> &DocRef {
+        &self.doc
+    }
+
+    /// The number of the part the reference is in, or `None` for the
+    /// document itself.
+    #[must_use]
+    pub fn part(&self) -> Option<u32> {
+        self.part
+    }
+
+    /// The value of the ID variable spelled under reference key `key`.
+    #[must_use]
+    pub fn binding(&self, key: &str) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The label `<kind>/<id>`, then `#<part name>-<n>` for a part.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match (self.part, self.part_name) {
+            (Some(n), Some(name)) => format!("{}#{name}-{n}", self.doc.label()),
+            _ => self.doc.label(),
+        }
+    }
+}
+
+impl PartialOrd for ReferringDoc {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ReferringDoc {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let values = |doc: &ReferringDoc| {
+            doc.bindings
+                .iter()
+                .map(|(_, value)| value.clone())
+                .collect::<Vec<_>>()
+        };
+        self.index
+            .cmp(&other.index)
+            .then_with(|| self.doc.kind().cmp(other.doc.kind()))
+            .then_with(|| values(self).cmp(&values(other)))
+            .then_with(|| self.part.cmp(&other.part))
+    }
+}
+
+impl Serialize for ReferringDoc {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("kind", self.doc.kind())?;
+        for (key, value) in &self.bindings {
+            map.serialize_entry(key, value)?;
+        }
+        if let Some(name) = self.part_name {
+            map.serialize_entry(name, &self.part)?;
+        }
+        map.end()
+    }
 }
 
 /// One reference to a target found while scanning a project for backlinks.
 ///
-/// Ordered (via [`ReferringDoc`]'s derived [`Ord`]) by document kind (roadmap <
-/// phase < task < plan < review), then by the document's own identity (slug/id,
-/// and comment index within a review), then — as a tiebreaker within the
+/// Ordered (via [`ReferringDoc`]'s [`Ord`]) by document kind, in
+/// registration order (roadmap < phase < task < plan < review), then by the
+/// document's own identity (slug/id, and comment index within a review), then — as a tiebreaker within the
 /// very same document — body links by their byte offset, and frontmatter
 /// references after them by field name, so output is deterministic across
 /// runs.
@@ -808,10 +916,7 @@ fn commit_refs(
             if revs_match(&commit_ref.rev, rev) {
                 entries.push((
                     BacklinkEntry {
-                        document: ReferringDoc::Review {
-                            id: id.clone(),
-                            comment: commit_ref.comment,
-                        },
+                        document: builtin_referring("review", id.clone(), commit_ref.comment),
                         reference: BacklinkRef::Field {
                             field: commit_ref.field,
                             via: None,
@@ -989,10 +1094,7 @@ fn anchor_annotation(
     target: crate::comment_target::CommentTarget,
 ) -> CodeAnnotation {
     CodeAnnotation {
-        document: ReferringDoc::Review {
-            id: id.to_string(),
-            comment: Some(comment),
-        },
+        document: builtin_referring("review", id.to_string(), Some(comment)),
         reference: BacklinkRef::Anchor,
         link: target.link,
         level: target.level,
@@ -1354,22 +1456,16 @@ fn referring_edges(store: &impl Store, project: &str) -> Result<EdgeTable> {
     )?)
 }
 
-/// The [`ReferringDoc`] an edge from `doc` is reported under: a review's
-/// summary (`part` `None`) or comment `part`, or the roadmap, phase, task or
-/// plan; `None` for any other kind.
+/// The [`ReferringDoc`] an edge from `doc` is reported under: the document,
+/// or its part `part`; `None` for a document of a kind the
+/// [builtin registry](crate::builtin_kinds::builtin) does not register.
 fn referring_doc(doc: &DocRef, part: Option<u32>) -> Option<ReferringDoc> {
-    if doc.kind() == REVIEW {
-        return Some(ReferringDoc::Review {
-            id: doc.id().to_string(),
-            comment: part,
-        });
-    }
-    Some(match ItemRef::from_doc_ref(doc)? {
-        ItemRef::Roadmap { roadmap } => ReferringDoc::Roadmap { roadmap },
-        ItemRef::Phase { roadmap, stem } => ReferringDoc::Phase { roadmap, stem },
-        ItemRef::Task { slug } => ReferringDoc::Task { slug },
-        ItemRef::Plan { slug } => ReferringDoc::Plan { slug },
-    })
+    ReferringDoc::new(crate::builtin_kinds::builtin(), doc, part)
+}
+
+/// [`referring_doc`] for a document of a builtin kind.
+fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> ReferringDoc {
+    referring_doc(&DocRef::new(kind, id), part).expect("a builtin kind's document")
 }
 
 /// The commit stamped on the phase or task `doc` — the revision a code link
@@ -1421,9 +1517,7 @@ where
     for roadmap_doc in crate::ops::roadmap::list_roadmaps(store, project, None, None)? {
         let roadmap = roadmap_doc.frontmatter.roadmap.clone();
         f(
-            ReferringDoc::Roadmap {
-                roadmap: roadmap.clone(),
-            },
+            builtin_referring("roadmap", roadmap.clone(), None),
             &roadmap_doc.body,
             None,
         )?;
@@ -1431,10 +1525,7 @@ where
         for (stem, phase_doc) in crate::ops::phase::list_phases(store, project, &roadmap)? {
             let commit = phase_doc.frontmatter.commit.clone();
             f(
-                ReferringDoc::Phase {
-                    roadmap: roadmap.clone(),
-                    stem,
-                },
+                builtin_referring("phase", format!("{roadmap}/{stem}"), None),
                 &phase_doc.body,
                 commit.as_deref(),
             )?;
@@ -1444,33 +1535,27 @@ where
     for (slug, task_doc) in crate::ops::task::list_tasks(store, project)? {
         let commit = task_doc.frontmatter.commit.clone();
         f(
-            ReferringDoc::Task { slug },
+            builtin_referring("task", slug, None),
             &task_doc.body,
             commit.as_deref(),
         )?;
     }
 
-    // Plans are visited after tasks and before reviews so `ReferringDoc`'s derived
+    // Plans are visited after tasks and before reviews so `ReferringDoc`'s
     // `Ord` (roadmap < phase < task < plan < review) matches visit order.
     for (slug, plan_doc) in crate::ops::plan::list_plans(store, project)? {
-        f(ReferringDoc::Plan { slug }, &plan_doc.body, None)?;
+        f(builtin_referring("plan", slug, None), &plan_doc.body, None)?;
     }
 
     for (id, review_doc) in crate::ops::reviews::list_reviews(store, project)? {
         f(
-            ReferringDoc::Review {
-                id: id.clone(),
-                comment: None,
-            },
+            builtin_referring("review", id.clone(), None),
             &review_doc.body,
             None,
         )?;
         for comment in &review_doc.frontmatter.comments {
             f(
-                ReferringDoc::Review {
-                    id: id.clone(),
-                    comment: Some(comment.id),
-                },
+                builtin_referring("review", id.clone(), Some(comment.id)),
                 &comment.body,
                 None,
             )?;
@@ -1794,6 +1879,8 @@ pub fn item_path_for(store: &impl Store, project: &str, link: &Link) -> Result<O
 /// # Examples
 ///
 /// ```
+/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::kind::DocRef;
 /// use rdm_core::ops::links::{
 ///     CodeLinkFinding, LinkCheckReport, ReferringDoc, verify_source_links,
 /// };
@@ -1803,7 +1890,7 @@ pub fn item_path_for(store: &impl Store, project: &str, link: &Link) -> Result<O
 ///     .with_rev("main", &"a".repeat(40))
 ///     .with_file("main", "src/lib.rs", "fn main() {}\n");
 /// let link = |path: &str| CodeLinkFinding {
-///     document: ReferringDoc::Task { slug: "t".to_string() },
+///     document: ReferringDoc::new(builtin(), &DocRef::new("task", "t"), None).unwrap(),
 ///     byte_range: 0..1,
 ///     path: path.to_string(),
 ///     rev: None,
@@ -1932,9 +2019,7 @@ pub fn load_document_body(
         ItemRef::Roadmap { roadmap } => {
             let doc = crate::io::load_roadmap(store, project, roadmap)?;
             Ok((
-                ReferringDoc::Roadmap {
-                    roadmap: roadmap.clone(),
-                },
+                builtin_referring("roadmap", roadmap.clone(), None),
                 doc.body,
                 None,
             ))
@@ -1945,10 +2030,7 @@ pub fn load_document_body(
             let doc = crate::io::load_phase(store, project, roadmap, &resolved_stem)?;
             let commit = doc.frontmatter.commit.clone();
             Ok((
-                ReferringDoc::Phase {
-                    roadmap: roadmap.clone(),
-                    stem: resolved_stem,
-                },
+                builtin_referring("phase", format!("{roadmap}/{resolved_stem}"), None),
                 doc.body,
                 commit,
             ))
@@ -1956,13 +2038,21 @@ pub fn load_document_body(
         ItemRef::Task { slug } => {
             let doc = crate::io::load_task(store, project, slug)?;
             let commit = doc.frontmatter.commit.clone();
-            Ok((ReferringDoc::Task { slug: slug.clone() }, doc.body, commit))
+            Ok((
+                builtin_referring("task", slug.clone(), None),
+                doc.body,
+                commit,
+            ))
         }
         ItemRef::Plan { slug } => {
             let doc = crate::io::load_plan(store, project, slug)?;
             // A plan stamps no completing commit, so code links inside a plan
             // body have no containing-commit fallback revision.
-            Ok((ReferringDoc::Plan { slug: slug.clone() }, doc.body, None))
+            Ok((
+                builtin_referring("plan", slug.clone(), None),
+                doc.body,
+                None,
+            ))
         }
     }
 }
@@ -1983,21 +2073,7 @@ pub fn document_links(
     target: &ItemRef,
 ) -> Result<(ReferringDoc, Vec<Edge>, Option<String>)> {
     let (document, body, containing_commit) = load_document_body(store, project, target)?;
-    let source = match &document {
-        ReferringDoc::Roadmap { roadmap } => ItemRef::Roadmap {
-            roadmap: roadmap.clone(),
-        },
-        ReferringDoc::Phase { roadmap, stem } => ItemRef::Phase {
-            roadmap: roadmap.clone(),
-            stem: stem.clone(),
-        },
-        ReferringDoc::Task { slug } => ItemRef::Task { slug: slug.clone() },
-        ReferringDoc::Plan { slug } => ItemRef::Plan { slug: slug.clone() },
-        // `load_document_body` names only the four item kinds.
-        ReferringDoc::Review { .. } => target.clone(),
-    }
-    .doc_ref();
-    let edges = crate::edge::body_edges(crate::builtin_kinds::builtin(), &source, &body);
+    let edges = crate::edge::body_edges(crate::builtin_kinds::builtin(), document.doc(), &body);
     Ok((document, edges, containing_commit))
 }
 
@@ -2057,10 +2133,7 @@ fn check_review_commit_refs(
             report.links_checked += 1;
             if let Resolved::Commit { rev, .. } = resolved {
                 report.commit_links.push(CommitLinkFinding {
-                    document: ReferringDoc::Review {
-                        id: id.clone(),
-                        comment: commit_ref.comment,
-                    },
+                    document: builtin_referring("review", id.clone(), commit_ref.comment),
                     reference: BacklinkRef::Field {
                         field: commit_ref.field,
                         via: None,
@@ -2477,10 +2550,9 @@ Summary.
             let (kind, id) = target.split_once('/').unwrap();
             let found = backlinks(&store, "p", &BacklinkTarget::Item(doc(kind, id))).unwrap();
             assert!(
-                found.iter().all(|e| e.document
-                    != ReferringDoc::Task {
-                        slug: "fix-it".to_string()
-                    }),
+                found
+                    .iter()
+                    .all(|e| e.document != builtin_referring("task", "fix-it".to_string(), None)),
                 "{target}: {found:?}"
             );
         }
@@ -3414,20 +3486,10 @@ Summary.
         assert_eq!(
             docs,
             vec![
-                &ReferringDoc::Roadmap {
-                    roadmap: "auth".to_string()
-                },
-                &ReferringDoc::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "phase-1-design".to_string(),
-                },
-                &ReferringDoc::Task {
-                    slug: "other-task".to_string()
-                },
-                &ReferringDoc::Review {
-                    id: "2026-07-01-1430-a1b2".to_string(),
-                    comment: Some(1),
-                },
+                &builtin_referring("roadmap", "auth".to_string(), None),
+                &builtin_referring("phase", "auth/phase-1-design", None),
+                &builtin_referring("task", "other-task".to_string(), None),
+                &builtin_referring("review", "2026-07-01-1430-a1b2".to_string(), Some(1)),
             ]
         );
 
@@ -3537,10 +3599,7 @@ Summary.
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            ReferringDoc::Review {
-                id: "2026-07-01-0800-cccc".to_string(),
-                comment: Some(3),
-            }
+            builtin_referring("review", "2026-07-01-0800-cccc".to_string(), Some(3))
         );
     }
 
@@ -3605,10 +3664,7 @@ Summary.
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            ReferringDoc::Review {
-                id: "2026-07-01-0900-dddd".to_string(),
-                comment: None,
-            }
+            builtin_referring("review", "2026-07-01-0900-dddd".to_string(), None)
         );
     }
 
@@ -3666,9 +3722,7 @@ Summary.
         assert_eq!(entries.len(), 1);
         assert_eq!(
             entries[0].document,
-            ReferringDoc::Task {
-                slug: "references-by-number".to_string(),
-            }
+            builtin_referring("task", "references-by-number".to_string(), None)
         );
 
         // And the reverse: querying with the bare-number form still finds
@@ -3692,12 +3746,16 @@ Summary.
         let entries = backlinks_to_item(&store, "demo", &numeric_target).unwrap();
         assert_eq!(entries.len(), 2);
         let docs: Vec<&ReferringDoc> = entries.iter().map(|e| &e.document).collect();
-        assert!(docs.contains(&&ReferringDoc::Task {
-            slug: "references-by-number".to_string(),
-        }));
-        assert!(docs.contains(&&ReferringDoc::Task {
-            slug: "references-by-stem".to_string(),
-        }));
+        assert!(docs.contains(&&builtin_referring(
+            "task",
+            "references-by-number".to_string(),
+            None
+        )));
+        assert!(docs.contains(&&builtin_referring(
+            "task",
+            "references-by-stem".to_string(),
+            None
+        )));
     }
 
     #[test]
@@ -3866,9 +3924,7 @@ Summary.
         assert_eq!(
             entries,
             vec![BacklinkEntry {
-                document: ReferringDoc::Plan {
-                    slug: "plan-one".to_string()
-                },
+                document: builtin_referring("plan", "plan-one".to_string(), None),
                 reference: BacklinkRef::Field {
                     field: "implements",
                     via: None
@@ -3919,7 +3975,7 @@ Summary.
         .unwrap();
         let review_entries: Vec<_> = entries
             .iter()
-            .filter(|e| matches!(e.document, ReferringDoc::Review { .. }))
+            .filter(|e| e.document.doc().kind() == "review")
             .collect();
         assert_eq!(
             review_entries.len(),
@@ -3963,10 +4019,7 @@ Summary.
         assert_eq!(
             entries,
             vec![BacklinkEntry {
-                document: ReferringDoc::Review {
-                    id: "2026-07-01-1200-aaaa".to_string(),
-                    comment: None,
-                },
+                document: builtin_referring("review", "2026-07-01-1200-aaaa".to_string(), None),
                 reference: BacklinkRef::Field {
                     field: "implements",
                     via: None
@@ -4012,7 +4065,7 @@ Summary.
         .unwrap();
         let reviews = entries
             .iter()
-            .filter(|e| matches!(e.document, ReferringDoc::Review { .. }))
+            .filter(|e| e.document.doc().kind() == "review")
             .count();
         assert_eq!(
             reviews, 1,
@@ -4168,9 +4221,7 @@ Summary.
         assert_eq!(finding.rev, "a1b2c3d");
         assert_eq!(
             finding.document,
-            ReferringDoc::Task {
-                slug: "has-commit".to_string()
-            }
+            builtin_referring("task", "has-commit".to_string(), None)
         );
         assert!(report.code_links.is_empty());
         assert!(report.dangling.is_empty());
@@ -4280,10 +4331,7 @@ Summary.
     }
 
     fn review_doc(id: &str, comment: Option<u32>) -> ReferringDoc {
-        ReferringDoc::Review {
-            id: id.to_string(),
-            comment,
-        }
+        builtin_referring("review", id.to_string(), comment)
     }
 
     #[test]
@@ -4342,7 +4390,7 @@ Summary.
             report
                 .commit_links
                 .iter()
-                .all(|f| !matches!(&f.document, ReferringDoc::Review { id, .. } if id == "2026-07-01-1431-task")),
+                .all(|f| f.document.doc() != &DocRef::new("review", "2026-07-01-1431-task")),
             "{:?}",
             report.commit_links
         );
@@ -4449,9 +4497,7 @@ Summary.
         assert_eq!(entries.len(), 2, "{entries:?}");
         assert_eq!(
             entries[0].document,
-            ReferringDoc::Task {
-                slug: "abbrev".to_string()
-            }
+            builtin_referring("task", "abbrev".to_string(), None)
         );
         assert!(matches!(entries[0].reference, BacklinkRef::Body { .. }));
         assert_eq!(entries[1].reference, field_ref("applied_commit"));
@@ -4489,9 +4535,7 @@ Summary.
         assert_eq!(
             docs,
             vec![
-                &ReferringDoc::Task {
-                    slug: "landed".to_string()
-                },
+                &builtin_referring("task", "landed".to_string(), None),
                 &review_doc("2026-07-01-1432-body", Some(1)),
             ]
         );
@@ -4510,7 +4554,7 @@ Summary.
         assert!(
             entries
                 .iter()
-                .all(|e| !matches!(&e.document, ReferringDoc::Review { id, .. } if id == "2026-07-01-1431-task")),
+                .all(|e| e.document.doc() != &DocRef::new("review", "2026-07-01-1431-task")),
             "{entries:?}"
         );
     }
@@ -4742,16 +4786,11 @@ Summary.
     }
 
     fn phase_doc() -> ReferringDoc {
-        ReferringDoc::Phase {
-            roadmap: "auth".to_string(),
-            stem: "phase-1-design".to_string(),
-        }
+        builtin_referring("phase", "auth/phase-1-design", None)
     }
 
     fn floating_doc() -> ReferringDoc {
-        ReferringDoc::Task {
-            slug: "floating".to_string(),
-        }
+        builtin_referring("task", "floating".to_string(), None)
     }
 
     /// `(document, level, link)` of each entry, for compact assertions.
@@ -4889,10 +4928,8 @@ Summary.
         let entries = code_annotations(&store, &code_source(), "demo", &commit_target(H2)).unwrap();
         let comments: Vec<Option<u32>> = entries
             .iter()
-            .filter_map(|e| match &e.document {
-                ReferringDoc::Review { comment, .. } => Some(*comment),
-                _ => None,
-            })
+            .filter(|e| e.document.doc().kind() == "review")
+            .map(|e| e.document.part())
             .collect();
         assert_eq!(comments, vec![None, Some(2)], "{entries:?}");
         assert!(
@@ -5146,9 +5183,7 @@ Summary.
     }
 
     fn task_doc(slug: &str) -> ReferringDoc {
-        ReferringDoc::Task {
-            slug: slug.to_string(),
-        }
+        builtin_referring("task", slug.to_string(), None)
     }
 
     // --- verify_source_links: link check's verification over the port ---
@@ -5431,9 +5466,7 @@ Summary.
         let dangling = &report.dangling[0];
         assert_eq!(
             dangling.document,
-            ReferringDoc::Task {
-                slug: "has-dangling".to_string()
-            }
+            builtin_referring("task", "has-dangling".to_string(), None)
         );
         assert_eq!(dangling.uri, "rdm:task/does-not-exist");
         assert_eq!(
@@ -5569,10 +5602,7 @@ Summary.
         assert_eq!(report.dangling.len(), 1);
         assert_eq!(
             report.dangling[0].document,
-            ReferringDoc::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            }
+            builtin_referring("phase", "auth/phase-1-design", None)
         );
     }
 
@@ -5696,10 +5726,7 @@ Summary.
         .unwrap();
         assert_eq!(
             doc_ref,
-            ReferringDoc::Phase {
-                roadmap: "auth".to_string(),
-                stem: "phase-1-design".to_string(),
-            }
+            builtin_referring("phase", "auth/phase-1-design", None)
         );
         assert_eq!(body.trim(), "Phase body.");
     }

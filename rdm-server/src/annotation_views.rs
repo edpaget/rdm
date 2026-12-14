@@ -228,10 +228,8 @@ fn provenance(document: &ReferringDoc, reference: &BacklinkRef) -> String {
     match reference {
         BacklinkRef::Body { .. } => "linked in body".to_string(),
         BacklinkRef::Field { field, .. } => format!("[{field}]"),
-        BacklinkRef::Anchor => match document {
-            ReferringDoc::Review {
-                comment: Some(n), ..
-            } => format!("comment {n}"),
+        BacklinkRef::Anchor => match (document.doc().kind(), document.part()) {
+            ("review", Some(n)) => format!("comment {n}"),
             _ => "anchor".to_string(),
         },
     }
@@ -240,19 +238,15 @@ fn provenance(document: &ReferringDoc, reference: &BacklinkRef) -> String {
 /// The stored `intended_path` of the review comment `document` names, when
 /// it is one and it has one.
 fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> Option<String> {
-    let ReferringDoc::Review {
-        id,
-        comment: Some(n),
-    } = document
-    else {
+    let (true, Some(n)) = (document.doc().kind() == "review", document.part()) else {
         return None;
     };
-    let review = rdm_core::io::load_review(store, project, id).ok()?;
+    let review = rdm_core::io::load_review(store, project, document.doc().id()).ok()?;
     review
         .frontmatter
         .comments
         .into_iter()
-        .find(|c| c.id == *n)?
+        .find(|c| c.id == n)?
         .intended_path
 }
 
