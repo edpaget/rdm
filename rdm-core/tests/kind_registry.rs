@@ -136,8 +136,7 @@ fn a_new_kind_can_declare_a_field_alias() {
     let mut widget = WIDGET;
     widget.aliases = &[Alias {
         var: "widget",
-        form: AliasForm::U32,
-        field: "n",
+        form: AliasForm::U32 { field: "n" },
     }];
     let registry = with(widget);
     let mut store = MemoryStore::new();

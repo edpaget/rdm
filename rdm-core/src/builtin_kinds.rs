@@ -154,8 +154,7 @@ static PHASE_KIND: KindSpec = KindSpec {
     ],
     aliases: &[Alias {
         var: "stem",
-        form: AliasForm::U32,
-        field: "phase",
+        form: AliasForm::U32 { field: "phase" },
     }],
     roles: Roles {
         title: Some("title"),
@@ -1204,8 +1203,8 @@ mod tests {
         let phase = builtin().kind(PHASE).unwrap();
         for value in ["1", "+2", "0"] {
             assert_eq!(
-                phase.alias_for("stem", value).map(|a| a.field),
-                Some("phase"),
+                phase.alias_for("stem", value).map(|a| a.form),
+                Some(AliasForm::U32 { field: "phase" }),
                 "{value}"
             );
         }

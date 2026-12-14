@@ -645,15 +645,20 @@ pub struct WireLayout {
     pub template: String,
 }
 
-/// An alias. Its `form` is `u32`, the one form there is.
+/// An alias: `{var, form: "u32", field}` or `{var, form:
+/// "numbered-prefix", prefix}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAlias {
     /// The ID variable.
     pub var: String,
-    /// The spellings it accepts: `u32`.
+    /// The spellings it accepts: `u32` or `numbered-prefix`.
     pub form: String,
-    /// The frontmatter field.
-    pub field: String,
+    /// The frontmatter field of a `u32` alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    /// The prefix of a `numbered-prefix` alias.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<String>,
 }
 
 /// Presentation roles.
@@ -779,12 +784,22 @@ impl WireKind {
             aliases: spec
                 .aliases
                 .iter()
-                .map(|alias| WireAlias {
-                    var: alias.var.to_string(),
-                    form: match alias.form {
-                        AliasForm::U32 => "u32".to_string(),
-                    },
-                    field: alias.field.to_string(),
+                .map(|alias| {
+                    let var = alias.var.to_string();
+                    match alias.form {
+                        AliasForm::U32 { field } => WireAlias {
+                            var,
+                            form: "u32".to_string(),
+                            field: Some(field.to_string()),
+                            prefix: None,
+                        },
+                        AliasForm::NumberedPrefix { prefix } => WireAlias {
+                            var,
+                            form: "numbered-prefix".to_string(),
+                            field: None,
+                            prefix: Some(prefix.to_string()),
+                        },
+                    }
                 })
                 .collect(),
             roles: WireRoles {
@@ -828,21 +843,33 @@ impl WireKind {
     ///
     /// # Errors
     ///
-    /// When an alias form is not `u32`, or a reference field's backlinks
-    /// role is not `hidden`, `waypoint` or `onward`.
+    /// When an alias form is not `u32` or `numbered-prefix`, a `u32` alias
+    /// has no `field` or a `numbered-prefix` one no `prefix`, or a reference
+    /// field's backlinks role is not `hidden`, `waypoint` or `onward`.
     pub fn decode(self) -> Result<KindSpec, DecodeError> {
         let aliases = self
             .aliases
             .into_iter()
             .map(|alias| {
                 let form = match alias.form.as_str() {
-                    "u32" => AliasForm::U32,
+                    "u32" => AliasForm::U32 {
+                        field: intern(alias.field.as_deref().ok_or_else(|| {
+                            format!("alias on `{}`: form `u32` needs a `field`", alias.var)
+                        })?),
+                    },
+                    "numbered-prefix" => AliasForm::NumberedPrefix {
+                        prefix: intern(alias.prefix.as_deref().ok_or_else(|| {
+                            format!(
+                                "alias on `{}`: form `numbered-prefix` needs a `prefix`",
+                                alias.var
+                            )
+                        })?),
+                    },
                     other => return Err(format!("unknown alias form `{other}`")),
                 };
                 Ok(Alias {
                     var: intern(&alias.var),
                     form,
-                    field: intern(&alias.field),
                 })
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;

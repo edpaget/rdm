@@ -250,11 +250,16 @@ fn the_registry_round_trips() {
                     template: "projects/{project}/archive/{shelf}/{widget}.md",
                 },
             ],
-            aliases: &[Alias {
-                var: "widget",
-                form: AliasForm::U32,
-                field: "number",
-            }],
+            aliases: &[
+                Alias {
+                    var: "widget",
+                    form: AliasForm::U32 { field: "number" },
+                },
+                Alias {
+                    var: "widget",
+                    form: AliasForm::NumberedPrefix { prefix: "w-" },
+                },
+            ],
             roles: Roles::default(),
             references: &[ReferenceField {
                 field: "shelf_ref",
@@ -374,6 +379,62 @@ fn a_0_1_2_kind_decodes_with_default_link_declarations() {
     assert_eq!(spec.references[0].backlinks, Backlink::Hidden);
     assert!(!spec.references[0].link_floor);
     assert_eq!(spec.parts.unwrap().name, "notes");
+}
+
+#[test]
+fn both_alias_forms_round_trip_and_a_missing_member_is_refused() {
+    let spec = KindSpec {
+        name: "widget",
+        id: "{widget}",
+        layouts: &[Layout {
+            name: "active",
+            template: "projects/{project}/widgets/{widget}.md",
+        }],
+        aliases: &[
+            Alias {
+                var: "widget",
+                form: AliasForm::U32 { field: "n" },
+            },
+            Alias {
+                var: "widget",
+                form: AliasForm::NumberedPrefix { prefix: "w-" },
+            },
+        ],
+        roles: Roles::default(),
+        references: &[],
+        view_check: None,
+        parts: None,
+    };
+    let wire = WireKind::encode(&spec);
+    let value = serde_json::to_value(&wire).unwrap();
+    assert_eq!(
+        value["aliases"],
+        json!([
+            {"var": "widget", "form": "u32", "field": "n"},
+            {"var": "widget", "form": "numbered-prefix", "prefix": "w-"},
+        ])
+    );
+    assert_eq!(through_json(&wire).decode().unwrap().aliases, spec.aliases);
+
+    for (index, member, refusal) in [
+        (0, "field", "alias on `widget`: form `u32` needs a `field`"),
+        (
+            1,
+            "prefix",
+            "alias on `widget`: form `numbered-prefix` needs a `prefix`",
+        ),
+    ] {
+        let mut bad = value.clone();
+        bad["aliases"][index]
+            .as_object_mut()
+            .unwrap()
+            .remove(member);
+        let refused = serde_json::from_value::<WireKind>(bad)
+            .unwrap()
+            .decode()
+            .unwrap_err();
+        assert_eq!(refused, refusal);
+    }
 }
 
 fn kernel_errors() -> Vec<rdm_kernel::Error> {

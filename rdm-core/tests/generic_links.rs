@@ -47,8 +47,7 @@ const WIDGET: KindSpec = KindSpec {
     }],
     aliases: &[Alias {
         var: "widget",
-        form: AliasForm::U32,
-        field: "n",
+        form: AliasForm::U32 { field: "n" },
     }],
     roles: Roles {
         commit: Some("stamp"),

@@ -141,32 +141,82 @@ pub struct Layout {
     pub template: &'static str,
 }
 
-/// A frontmatter field whose value can stand in for an ID variable.
+/// A spelling that can stand in for an ID variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Alias {
     /// The ID variable the alias stands in for.
     pub var: &'static str,
-    /// Which spellings are alias values rather than values of `var`.
+    /// Which spellings are alias values rather than values of `var`, and
+    /// what each stands for.
     pub form: AliasForm,
-    /// The frontmatter field holding each document's alias value.
-    pub field: &'static str,
 }
 
-/// The spellings an [`Alias`] accepts.
+/// The spellings an [`Alias`] accepts, and what each stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AliasForm {
-    /// Text `str::parse::<u32>` accepts; it matches a field holding that
-    /// number.
-    U32,
+    /// Text `str::parse::<u32>` accepts; stands for the document whose
+    /// frontmatter `field` holds that number.
+    U32 {
+        /// The frontmatter field holding each document's number.
+        field: &'static str,
+    },
+    /// `<prefix><digits>-<rest>`, one or more ASCII digits and a non-empty
+    /// `rest`; stands for the document stored under the value itself, else
+    /// the one stored under `rest`, else for itself. The digits are ignored.
+    NumberedPrefix {
+        /// The literal text before the digits.
+        prefix: &'static str,
+    },
 }
 
 impl AliasForm {
-    /// The number `value` spells in this form, or `None` when `value` is not
-    /// in this form.
-    fn number(self, value: &str) -> Option<u32> {
+    /// Whether `value` is spelled in this form.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::AliasForm;
+    ///
+    /// let number = AliasForm::U32 { field: "n" };
+    /// assert!(number.matches("7"));
+    /// assert!(!number.matches("w-7-bolt"));
+    /// let prefixed = AliasForm::NumberedPrefix { prefix: "w-" };
+    /// assert!(prefixed.matches("w-7-bolt"));
+    /// assert!(!prefixed.matches("w-7-"));
+    /// ```
+    #[must_use]
+    pub fn matches(&self, value: &str) -> bool {
         match self {
-            AliasForm::U32 => value.parse::<u32>().ok(),
+            AliasForm::U32 { .. } => value.parse::<u32>().is_ok(),
+            AliasForm::NumberedPrefix { .. } => self.remainder(value).is_some(),
         }
+    }
+
+    /// `rest` for a `NumberedPrefix` value, `None` for a value not in that
+    /// form and for every `U32` form: the one parser of the prefixed shape.
+    /// The prefix is stripped once, never repeatedly.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::AliasForm;
+    ///
+    /// let prefixed = AliasForm::NumberedPrefix { prefix: "w-" };
+    /// assert_eq!(prefixed.remainder("w-1-w-2-bolt"), Some("w-2-bolt"));
+    /// assert_eq!(prefixed.remainder("bolt"), None);
+    /// ```
+    #[must_use]
+    pub fn remainder<'a>(&self, value: &'a str) -> Option<&'a str> {
+        let AliasForm::NumberedPrefix { prefix } = self else {
+            return None;
+        };
+        let after = value.strip_prefix(prefix)?;
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let rest = after[digits..].strip_prefix('-')?;
+        (!rest.is_empty()).then_some(rest)
     }
 }
 
@@ -622,13 +672,15 @@ impl Kind {
         self.spec.references.iter().find(|r| r.field == field)
     }
 
-    /// The alias declared on ID variable `var`, when `value` is in its form.
+    /// The first alias declared on ID variable `var` whose form `value` is
+    /// spelled in ([`AliasForm::matches`]), or `None` when `value` is in no
+    /// alias form and stands for itself.
     #[must_use]
     pub fn alias_for(&self, var: &str, value: &str) -> Option<&'static Alias> {
         self.spec
             .aliases
             .iter()
-            .find(|alias| alias.var == var && alias.form.number(value).is_some())
+            .find(|alias| alias.var == var && alias.form.matches(value))
     }
 
     /// The kind's ID template, as declared.
@@ -1081,9 +1133,10 @@ impl KindRegistry {
     }
 
     /// `found`, documents of kind `kind` each with its parsed text, in the
-    /// kind's document order: by the value of its first numeric (`U32`)
-    /// alias field, a document without one first, then in the order given;
-    /// in the order given when the kind declares no numeric alias.
+    /// kind's document order: by the value of the field of its first
+    /// numeric ([`AliasForm::U32`]) alias, a document without one first,
+    /// then in the order given; in the order given when the kind declares no
+    /// numeric alias. Other alias forms play no part.
     ///
     /// # Examples
     ///
@@ -1097,7 +1150,7 @@ impl KindRegistry {
     ///     name: "widget",
     ///     id: "{widget}",
     ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
-    ///     aliases: &[Alias { var: "widget", form: AliasForm::U32, field: "n" }],
+    ///     aliases: &[Alias { var: "widget", form: AliasForm::U32 { field: "n" } }],
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
@@ -1125,14 +1178,14 @@ impl KindRegistry {
     /// ```
     #[must_use]
     pub fn ordered(&self, kind: &str, mut found: Vec<(Found, Doc)>) -> Vec<(Found, Doc)> {
-        let alias = self.kind(kind).and_then(|kind| {
-            kind.spec
-                .aliases
-                .iter()
-                .find(|alias| alias.form == AliasForm::U32)
+        let field = self.kind(kind).and_then(|kind| {
+            kind.spec.aliases.iter().find_map(|alias| match alias.form {
+                AliasForm::U32 { field } => Some(field),
+                AliasForm::NumberedPrefix { .. } => None,
+            })
         });
-        if let Some(alias) = alias {
-            found.sort_by_key(|(_, doc)| alias_number(doc, alias.field));
+        if let Some(field) = field {
+            found.sort_by_key(|(_, doc)| alias_number(doc, field));
         }
         found
     }
@@ -1345,6 +1398,51 @@ impl KindRegistry {
         self.locate_segments(&segments)
     }
 
+    /// Whether `path` is where a document of `kind` in `layout` is stored:
+    /// [`classify`](Self::classify) assigns it to that kind and layout. A
+    /// path another kind's more specific layout claims is not held, even
+    /// when `kind`'s template would render it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::store::RelPath;
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// }).unwrap();
+    /// // A more specific layout in the same directory.
+    /// registry.register(KindSpec {
+    ///     name: "gadget",
+    ///     id: "{gadget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/gadget-{gadget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// }).unwrap();
+    ///
+    /// let path = |p| RelPath::new(p).unwrap();
+    /// assert!(registry.holds("widget", "active", &path("projects/p/widgets/a.md")));
+    /// assert!(!registry.holds("widget", "active", &path("projects/p/widgets/gadget-a.md")));
+    /// assert!(registry.holds("gadget", "active", &path("projects/p/widgets/gadget-a.md")));
+    /// ```
+    #[must_use]
+    pub fn holds(&self, kind: &str, layout: &str, path: &RelPath) -> bool {
+        self.classify(path.as_str())
+            .is_some_and(|at| at.kind == kind && at.layout == layout)
+    }
+
     /// A human label for a plan-repo path: `<kind>/<id>` when the path sits
     /// in one of this registry's layouts, the path itself otherwise.
     ///
@@ -1489,21 +1587,33 @@ impl KindRegistry {
     /// The value of ID variable `var` that `value` stands for among the
     /// documents of `kind` in `layout` agreeing with `bound`.
     ///
-    /// When the kind declares no alias on `var` whose form `value` has,
-    /// `value` stands for itself and is returned unchanged without reading
-    /// the store. Otherwise every such document is read, checked with the
-    /// kind's [`view_check`](KindSpec::view_check) and parsed, and the first,
-    /// in [`enumerate`](Self::enumerate) order, whose alias field holds the
-    /// value gives the answer; `None` when no document does. A document
-    /// without the field, or whose field holds something else, does not
-    /// match.
+    /// When the kind declares no alias on `var` whose form `value` has
+    /// ([`Kind::alias_for`]), `value` stands for itself and is returned
+    /// unchanged without reading the store.
+    ///
+    /// For an [`AliasForm::U32`] value every such document is read, checked
+    /// with the kind's [`view_check`](KindSpec::view_check) and parsed, and
+    /// the first, in [`enumerate`](Self::enumerate) order, whose alias field
+    /// holds the value gives the answer; `None` when no document does. A
+    /// document without the field, or whose field holds something else,
+    /// does not match.
+    ///
+    /// For an [`AliasForm::NumberedPrefix`] value, `<prefix><digits>-<rest>`,
+    /// no document is read and the answer is never `None`: the value itself
+    /// when a document of the kind is stored under it in `layout`, else
+    /// `rest` when one is stored under that, else the value itself. "Stored
+    /// under" means the path exists and the kind holds it
+    /// ([`holds`](Self::holds)), so another kind's file is never the answer.
+    /// The prefix is stripped from the value once; a value outside the form
+    /// is never extended with one, so the alias runs one way only.
     ///
     /// # Errors
     ///
     /// Returns what [`enumerate`](Self::enumerate) or [`Store::read`]
     /// returns, the first error the view check returns for any of the
     /// documents, or [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`]
-    /// naming the document whose frontmatter does not parse.
+    /// naming the document whose frontmatter does not parse. A
+    /// `NumberedPrefix` value never fails.
     ///
     /// # Examples
     ///
@@ -1516,7 +1626,10 @@ impl KindRegistry {
     ///     name: "widget",
     ///     id: "{widget}",
     ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
-    ///     aliases: &[Alias { var: "widget", form: AliasForm::U32, field: "n" }],
+    ///     aliases: &[
+    ///         Alias { var: "widget", form: AliasForm::U32 { field: "n" } },
+    ///         Alias { var: "widget", form: AliasForm::NumberedPrefix { prefix: "w-" } },
+    ///     ],
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
@@ -1530,6 +1643,8 @@ impl KindRegistry {
     /// assert_eq!(resolve("7").unwrap().as_deref(), Some("bolt"));
     /// assert_eq!(resolve("8").unwrap(), None);
     /// assert_eq!(resolve("nut").unwrap().as_deref(), Some("nut"));
+    /// assert_eq!(resolve("w-3-bolt").unwrap().as_deref(), Some("bolt"));
+    /// assert_eq!(resolve("w-3-nut").unwrap().as_deref(), Some("w-3-nut"));
     /// ```
     pub fn resolve_alias(
         &self,
@@ -1546,7 +1661,24 @@ impl KindRegistry {
         let Some(alias) = found_kind.alias_for(var, value) else {
             return Ok(Some(value.to_string()));
         };
-        let wanted = alias.form.number(value);
+        let field = match alias.form {
+            AliasForm::U32 { field } => field,
+            AliasForm::NumberedPrefix { .. } => {
+                let stored = |candidate: &str| {
+                    let mut bindings: Vec<(&str, &str)> = bound.to_vec();
+                    bindings.push((var, candidate));
+                    self.path(kind, layout, &bindings)
+                        .is_some_and(|path| store.exists(&path) && self.holds(kind, layout, &path))
+                };
+                let rest = alias.form.remainder(value);
+                let answer = match rest {
+                    Some(rest) if !stored(value) && stored(rest) => rest,
+                    _ => value,
+                };
+                return Ok(Some(answer.to_string()));
+            }
+        };
+        let wanted = value.parse::<u32>().ok();
         let mut resolved = None;
         // Every document is checked, not only those before the first
         // match, so a malformed one fails the lookup wherever it sorts.
@@ -1564,7 +1696,7 @@ impl KindRegistry {
             if resolved.is_some() {
                 continue;
             }
-            let held = alias_number(&doc, alias.field);
+            let held = alias_number(&doc, field);
             if held.is_some() && held == wanted {
                 resolved = found.at.var(var).map(str::to_string);
             }
@@ -1898,8 +2030,7 @@ mod tests {
         let mut aliased = widget();
         aliased.aliases = &[Alias {
             var: "shelf",
-            form: AliasForm::U32,
-            field: "n",
+            form: AliasForm::U32 { field: "n" },
         }];
         assert_eq!(
             registry.register(aliased),
@@ -2061,11 +2192,17 @@ mod tests {
     #[test]
     fn ordered_sorts_a_numerically_aliased_kind_by_its_alias_field() {
         let mut aliased = widget();
-        aliased.aliases = &[Alias {
-            var: "widget",
-            form: AliasForm::U32,
-            field: "n",
-        }];
+        // A prefix alias declared first plays no part in the order.
+        aliased.aliases = &[
+            Alias {
+                var: "widget",
+                form: AliasForm::NumberedPrefix { prefix: "w-" },
+            },
+            Alias {
+                var: "widget",
+                form: AliasForm::U32 { field: "n" },
+            },
+        ];
         let registry = registry_with(&[aliased, spec("gadget", "{gadget}", GADGET_LAYOUTS)]);
         let mut store = MemoryStore::new();
         for (path, n) in [
@@ -2510,10 +2647,129 @@ mod tests {
         let mut spec = widget();
         spec.aliases = &[Alias {
             var: "widget",
-            form: AliasForm::U32,
-            field: "n",
+            form: AliasForm::U32 { field: "n" },
         }];
         spec
+    }
+
+    const PREFIX: AliasForm = AliasForm::NumberedPrefix { prefix: "w-" };
+
+    /// A widget with both alias forms on its one variable.
+    fn prefixed_widget() -> KindSpec {
+        let mut spec = widget();
+        spec.aliases = &[
+            Alias {
+                var: "widget",
+                form: AliasForm::U32 { field: "n" },
+            },
+            Alias {
+                var: "widget",
+                form: PREFIX,
+            },
+        ];
+        spec
+    }
+
+    /// A kind whose more specific layout sits in the widget directory.
+    fn gadget_among_widgets() -> KindSpec {
+        spec(
+            "gadget",
+            "{gadget}",
+            &[Layout {
+                name: "active",
+                template: "projects/{project}/widgets/gadget-{gadget}.md",
+            }],
+        )
+    }
+
+    #[test]
+    fn a_form_matches_its_own_spellings_and_strips_the_prefix_once() {
+        let number = AliasForm::U32 { field: "n" };
+        assert!(number.matches("7"));
+        assert!(!number.matches("w-1-foo"));
+        assert_eq!(number.remainder("7"), None);
+        assert!(PREFIX.matches("w-1-foo"));
+        assert!(PREFIX.matches("w-12-a-b"));
+        for value in ["w-1-", "w-x-foo", "w--foo", "w-1", "foo", "7", "x-1-foo"] {
+            assert!(!PREFIX.matches(value), "{value}");
+            assert_eq!(PREFIX.remainder(value), None, "{value}");
+        }
+        assert_eq!(PREFIX.remainder("w-1-foo"), Some("foo"));
+        assert_eq!(PREFIX.remainder("w-1-w-2-foo"), Some("w-2-foo"));
+    }
+
+    #[test]
+    fn alias_for_picks_the_form_a_value_is_spelled_in() {
+        let registry = registry_with(&[prefixed_widget()]);
+        let kind = registry.kind("widget").unwrap();
+        let form = |value: &str| kind.alias_for("widget", value).map(|alias| alias.form);
+        assert_eq!(form("7"), Some(AliasForm::U32 { field: "n" }));
+        assert_eq!(form("w-1-foo"), Some(PREFIX));
+        for value in ["w-1-", "w-x-foo", "w--foo", "foo"] {
+            assert_eq!(form(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_prefixed_value_stands_for_itself_then_its_remainder_then_itself() {
+        let registry = registry_with(&[prefixed_widget(), gadget_among_widgets()]);
+        let mut store = MemoryStore::new();
+        put(&mut store, "projects/p/widgets/foo.md", "---\nn: 3\n---\n");
+        put(
+            &mut store,
+            "projects/p/widgets/w-1-bar.md",
+            "---\nn: 1\n---\n",
+        );
+        put(&mut store, "projects/p/widgets/bar.md", "---\nn: 2\n---\n");
+        put(
+            &mut store,
+            "projects/p/widgets/w-4-baz.md",
+            "---\nn: 4\n---\n",
+        );
+        put(&mut store, "projects/p/widgets/gadget-x.md", "---\n---\n");
+        let bound = [("project", "p")];
+        let resolve = |value: &str| {
+            registry
+                .resolve_alias(&store, "widget", "active", &bound, "widget", value)
+                .unwrap()
+        };
+        // The remainder, whatever the stripped number.
+        assert_eq!(resolve("w-1-foo").as_deref(), Some("foo"));
+        assert_eq!(resolve("w-9-foo").as_deref(), Some("foo"));
+        // An exact match wins over the remainder.
+        assert_eq!(resolve("w-1-bar").as_deref(), Some("w-1-bar"));
+        // Neither stored: a pass-through, never `None`.
+        assert_eq!(resolve("w-5-nope").as_deref(), Some("w-5-nope"));
+        // Another kind's file is never the answer.
+        assert_eq!(resolve("w-1-gadget-x").as_deref(), Some("w-1-gadget-x"));
+        // One way only: a value in no form is never extended with a prefix.
+        assert_eq!(resolve("baz").as_deref(), Some("baz"));
+        // The number alias still reads the field.
+        assert_eq!(resolve("3").as_deref(), Some("foo"));
+        // The archive layout holds none of them.
+        assert_eq!(
+            registry
+                .resolve_alias(&store, "widget", "archive", &bound, "widget", "w-1-foo")
+                .unwrap()
+                .as_deref(),
+            Some("w-1-foo")
+        );
+    }
+
+    #[test]
+    fn holds_is_classify_agreeing_on_kind_and_layout() {
+        let registry = registry_with(&[widget(), gadget_among_widgets()]);
+        let path = |p: &str| RelPath::new(p).unwrap();
+        assert!(registry.holds("widget", "active", &path("projects/p/widgets/a.md")));
+        assert!(!registry.holds("widget", "archive", &path("projects/p/widgets/a.md")));
+        assert!(registry.holds(
+            "widget",
+            "archive",
+            &path("projects/p/archive/widgets/a.md")
+        ));
+        assert!(!registry.holds("widget", "active", &path("projects/p/widgets/gadget-a.md")));
+        assert!(registry.holds("gadget", "active", &path("projects/p/widgets/gadget-a.md")));
+        assert!(!registry.holds("widget", "active", &path("elsewhere/a.md")));
     }
 
     #[test]
