@@ -697,11 +697,12 @@ cross: in the child no kind has one.
             "type": "array",
             "items": {
               "type": "object",
-              "required": ["var", "form", "field"],
+              "required": ["var", "form"],
               "properties": {
                 "var": { "type": "string" },
-                "form": { "const": "u32" },
-                "field": { "type": "string" }
+                "form": { "enum": ["u32", "numbered-prefix"] },
+                "field": { "type": "string", "description": "form u32: the frontmatter field the number is matched against" },
+                "prefix": { "type": "string", "description": "form numbered-prefix: the prefix, before `<digits>-`, stripped to find a bare stem" }
               }
             }
           },

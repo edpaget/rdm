@@ -147,8 +147,13 @@ frontmatter must look like, and which fields are references.
   is the status, and whether the kind is searchable at all (run records are
   not). These are declared on the kind.
 - **Kinds need aliases.** `phase/<roadmap>/<stem-or-number>` accepts a number
-  today. The kind declares an alias template; the kernel resolves it to the
-  canonical ID before anything else sees it.
+  and a legacy `phase-<n>-<slug>` stem. The kind declares each as an alias
+  form — `u32` (the number, matched against a frontmatter field) and
+  `numbered-prefix` (a stem whose `<prefix><digits>-` is stripped to find a
+  bare file, the exact stem winning) — and the kernel resolves it to the
+  canonical ID before anything else sees it. Whether a path is where a
+  document of a kind is stored is the registry's `holds`, so `roadmap.md`
+  beside the phases is never taken for one.
 
 ### Field contributions
 
@@ -517,7 +522,12 @@ independently revertible. The operator has committed to the whole sequence
    file at `{stem}.md`, and the phase number is a field alias (the
    frontmatter `phase:` read as a `u32`), not a file-name template, because
    any `.md` beside `roadmap.md` is a phase and a number lookup matches the
-   frontmatter, not the name. Reference fields (with relation and relative
+   frontmatter, not the name. A second alias form, `NumberedPrefix {
+   prefix: "phase-" }`, lets a legacy `phase-<n>-<slug>` identifier name a
+   bare `<slug>.md` phase (exact stem first, then the remainder, else the
+   identifier passes through), and `KindRegistry::holds(kind, layout, path)`
+   — the path classifies as that kind in that layout — keeps `roadmap.md`
+   from ever resolving as a phase. Reference fields (with relation and relative
    template) and presentation roles are declared but nothing reads them yet:
    phase 3 resolves bare entries through the relative templates and phase 4
    extracts edges by relation. A per-kind `view_check`, the typed parse,

@@ -104,6 +104,7 @@ Every persistent item — roadmaps, phases, tasks, projects — is stored as a m
 - **`Document<T>` is a typed view of a `Doc`.** It is parsed from one (`Document::parse`, `Document::from_doc`) and rendered into one (`Document::to_doc`, `Document::render`); the entries `T` does not declare ride along in `Document::unknown`.
 - **No derived index exists.** rdm no longer generates `INDEX.md` at all — the `rdm index` command and the per-mutation regeneration it superseded have both been removed (see [`docs/index-removal.md`](index-removal.md)). `rdm list --format markdown` produces a browsable snapshot on demand instead.
 - **File layout is declared per kind.** `projects/<name>/roadmaps/<slug>/roadmap.md`, `projects/<name>/tasks/<slug>.md` — the path encodes the hierarchy. Each kind's layouts are declared in the kind registry, `rdm_kernel::kind` (re-exported as `rdm_core::kind`), with today's kinds registered in `rdm_core::builtin_kinds`; core functions resolve, enumerate and classify paths through it, and consumers never construct paths manually.
+- **Identity never encodes order.** A document's stem is its identity; a phase's number lives only in its `phase:` field, and nothing derives a number from a stem (the phase kind's legacy alias strips a `phase-<n>-` prefix only to find a bare file).
 
 ### Why
 

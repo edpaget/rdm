@@ -13,7 +13,7 @@ through it.
 | Form | Names | Example |
 |------|-------|---------|
 | `rdm:roadmap/<slug>` | a roadmap | `rdm:roadmap/auth` |
-| `rdm:phase/<roadmap-slug>/<stem-or-number>` | a phase | `rdm:phase/auth/phase-1-design` |
+| `rdm:phase/<roadmap-slug>/<stem-or-number>` | a phase (a legacy `phase-<n>-<slug>` also names a bare `<slug>` phase; `roadmap` never names one) | `rdm:phase/auth/design` |
 | `rdm:task/<slug>` | a task | `rdm:task/fix-login` |
 | `rdm:plan/<slug>` | an implementation plan | `rdm:plan/impl-auth-v2` |
 | `rdm:review/<id>` | a review | `rdm:review/2026-01-01-1200-ab12` |
@@ -29,6 +29,17 @@ others one). A kind registered after startup is linkable through
 shape is refused with `LinkParseError::InvalidDocRef`, naming the expected
 shape (`expected phase/<roadmap>/<stem>`), and an unknown kind with
 `LinkParseError::UnknownKind`, naming every registered kind.
+
+A phase link's last segment is a stem or a number. A number names the phase
+whose `phase:` field is that number. A stem names the phase stored under it;
+failing that, a legacy `phase-<n>-<slug>` stem names the bare `<slug>.md`
+phase, whatever `<n>` is, so a link written before a phase's file lost its
+number prefix keeps resolving. The alias runs one way — `design` never names
+a `phase-1-design.md` file — and `roadmap` (or `phase-<n>-roadmap`) never
+names a phase, because `roadmap.md` is the roadmap's own document: `rdm link
+check` reports such a link broken. See
+[`file-formats.md` § Phase Files](file-formats.md#phase-files) for the full
+resolution order.
 
 The roadmap, phase, task and plan forms share their identifiers with
 `rdm review --on`. Reviews and runs are linkable but are not review targets:

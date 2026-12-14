@@ -13,8 +13,8 @@ my-plans/
         ├── roadmaps/
         │   └── <roadmap-slug>/
         │       ├── roadmap.md         # roadmap metadata and phase ordering
-        │       ├── phase-1-<slug>.md
-        │       ├── phase-2-<slug>.md
+        │       ├── <slug>.md          # a phase; its number is its `phase:` field
+        │       ├── phase-1-<slug>.md  # a phase as older rdm named it (still read)
         │       └── ...
         ├── tasks/
         │   ├── <task-slug>.md
@@ -315,9 +315,20 @@ rdm writes both lists as links. It still reads bare stems and slugs (`- phase-1-
 
 ## Phase Files
 
-Located at `projects/<project>/roadmaps/<roadmap>/phase-<N>-<slug>.md`. Created by `rdm phase create`.
+Located at `projects/<project>/roadmaps/<roadmap>/<stem>.md`. Created by `rdm phase create`.
 
-The filename encodes the phase number and slug: `phase-1-core-valuation.md`.
+A phase's identity is its file's stem; its number lives only in its `phase:` field. `rdm phase create core-valuation` (and `rdm promote`, `rdm promote --into` and rdm-server's `POST …/phases`) writes `core-valuation.md` with `phase:` set to the assigned number. Older rdm wrote `phase-<n>-<slug>.md`, putting the number in the name too: such files keep their names forever — there is no migration — and a roadmap holding both kinds of file is fully supported. Any `.md` file in the roadmap directory other than `roadmap.md` is a phase.
+
+A phase identifier — in a command (`rdm phase show <id>`), a link (`rdm:phase/<roadmap>/<id>`) or a review target (`phase/<roadmap>/<id>`) — resolves in this order:
+
+1. a number names the phase whose `phase:` field is that number;
+2. otherwise an exact stem names the phase stored under it;
+3. otherwise a legacy `phase-<n>-<slug>` identifier names the bare `<slug>.md` phase, whatever `<n>` is (the stripped number is ignored, since a legacy stem's number need not be the phase's current one), silently;
+4. otherwise the identifier passes through as a stem, which names no phase.
+
+The legacy alias runs one way: `core-valuation` never names a `phase-1-core-valuation.md` file. `roadmap` (and `phase-<n>-roadmap`) never names a phase, because `roadmap.md` is the roadmap's own document. A new phase's slug is therefore refused when it is `roadmap`, when it starts `phase-<n>-` (drop the prefix — the number is the `phase:` field), or when an existing `phase-<n>-<slug>` phase of the roadmap already claims it.
+
+`rdm roadmap split` keeps every phase's file name: the phases that stay are renumbered in place, so references to them keep resolving, and the extracted phases move to the new roadmap under their own names, where a reference must name the new roadmap.
 
 For the complete specification of phase body grammar and the acceptance-criteria rubric, see [`docs/authoring-grammar.md`](authoring-grammar.md).
 
