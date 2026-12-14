@@ -1,7 +1,8 @@
 //! Relocating a document between its kind's layouts: both the write at the
 //! target and the delete at the source are staged in the store's open
 //! changeset, and one flush lands them; a document already in the target
-//! layout, and every refusal, stage nothing.
+//! layout, and every refusal, stage nothing. A store failure partway can
+//! leave the target write staged, for the caller to discard.
 
 use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::relocate::{RelocateError, Relocation, plan, relocate};
@@ -193,6 +194,49 @@ fn a_missing_document_is_refused() {
         matches!(&err, RelocateError::NotFound { doc } if doc == "widget/b"),
         "{err:?}"
     );
+}
+
+/// A [`Counting`] store whose every delete fails.
+struct DeleteFails(Counting);
+
+impl Store for DeleteFails {
+    fn read(&self, path: &RelPath) -> rdm_kernel::Result<String> {
+        self.0.read(path)
+    }
+    fn exists(&self, path: &RelPath) -> bool {
+        self.0.exists(path)
+    }
+    fn list(&self, path: &RelPath) -> rdm_kernel::Result<Vec<DirEntry>> {
+        self.0.list(path)
+    }
+    fn write(&mut self, path: &RelPath, content: String) -> rdm_kernel::Result<()> {
+        self.0.write(path, content)
+    }
+    fn delete(&mut self, path: &RelPath) -> rdm_kernel::Result<()> {
+        Err(rdm_kernel::Error::Io(std::io::Error::other(format!(
+            "{path}: deletes fail here"
+        ))))
+    }
+    fn commit(&mut self) -> rdm_kernel::Result<()> {
+        self.0.commit()
+    }
+    fn discard(&mut self) {
+        self.0.discard();
+    }
+}
+
+#[test]
+fn a_failed_delete_leaves_the_target_write_staged_for_the_caller_to_discard() {
+    let mut store = DeleteFails(seeded());
+    let err = relocate(&registry(), &mut store, "p", &widget(), "archive").unwrap_err();
+    assert!(matches!(&err, RelocateError::Store(_)), "{err:?}");
+    assert_eq!(store.read(&path(ARCHIVE)).unwrap(), TEXT);
+    assert_eq!(store.read(&path(ACTIVE)).unwrap(), TEXT);
+    assert_eq!(store.0.commits, 0);
+
+    store.discard();
+    assert_eq!(store.read(&path(ACTIVE)).unwrap(), TEXT);
+    assert!(!store.exists(&path(ARCHIVE)));
 }
 
 #[test]

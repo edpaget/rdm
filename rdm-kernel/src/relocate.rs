@@ -1,11 +1,13 @@
 //! Moving a document between its kind's layouts — an active roadmap to the
 //! archive, say — as one staged change.
 //!
-//! [`relocate`] reads the document where it is now, stages its bytes at the
+//! [`relocate`](crate::relocate::relocate) reads the document where it is
+//! now, stages its bytes at the
 //! target layout's path and stages the delete of the old path, in the
 //! store's open changeset. It never commits or discards, so the move lands
 //! with the caller's one flush, beside whatever else the caller staged.
-//! [`plan`] names the move without staging it; the extension host plans
+//! [`plan`](crate::relocate::plan) names the move without staging it; the
+//! extension host plans
 //! through it and stages each half through its own write admission.
 
 use std::fmt;
@@ -23,7 +25,10 @@ pub struct Relocation {
     pub to: RelPath,
 }
 
-/// Why a relocation was refused. Nothing is staged when it is.
+/// Why a relocation failed. Nothing is staged on a refusal
+/// ([`InvalidDocRef`](Self::InvalidDocRef), [`UnknownLayout`](Self::UnknownLayout),
+/// [`NotFound`](Self::NotFound)); a [`Store`](Self::Store) failure can leave
+/// part of the move staged — see [`relocate`].
 #[derive(Debug)]
 pub enum RelocateError {
     /// The reference names no registered kind, or its ID does not fit the
@@ -44,7 +49,8 @@ pub enum RelocateError {
         /// The reference, `<kind>/<id>`.
         doc: String,
     },
-    /// The store failed.
+    /// The store failed. Whatever was staged before the failure stays
+    /// staged.
     Store(crate::Error),
 }
 
@@ -124,7 +130,11 @@ pub fn plan(
 /// # Errors
 ///
 /// As [`plan`], with nothing staged; [`RelocateError::Store`] when the
-/// store fails to read, write or delete.
+/// store fails to read, write or delete. A failed read or write stages
+/// nothing, but a failed delete leaves the target write staged, the
+/// document then present at both paths: the caller must discard the
+/// changeset rather than flush it. The store has no way to unstage one
+/// write, so `relocate` does not try.
 ///
 /// # Examples
 ///
