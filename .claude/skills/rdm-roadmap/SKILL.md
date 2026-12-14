@@ -62,7 +62,7 @@ Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
    EOF
    ```
 
-   Pass a bare slug like `hook-commit-bug` — rdm prepends `phase-<number>-` automatically. Do **not** include `phase-N-` in the slug; you'll get a doubled prefix like `phase-1-phase-1-hook-commit-bug`.
+   The slug is the phase's file name (`<slug>.md`) and its stem; the number is only its `phase:` field. A slug of `roadmap`, a number, or one starting `phase-<n>-` is refused. Existing `phase-<n>-<slug>` stems keep resolving, and a legacy-spelled identifier also finds a bare `<slug>` phase.
 6. **Land the batch**: `./target/debug/rdm commit -m "feat(plan): add <roadmap> roadmap"` — one commit for the roadmap and all its phases.
 7. **Verify** the roadmap looks correct: `./target/debug/rdm roadmap show <slug> --project rdm`
 
@@ -72,6 +72,11 @@ Create an rdm roadmap with phases for the topic described in `$ARGUMENTS`.
 - Each phase should be independently deliverable and testable
 - Include Context, Approach, and Acceptance Criteria in every phase body
 - Order phases so each builds on the previous one
+- To add a phase mid-sequence, create it with `--number <n>` (later phases
+  shift up); to reorder, `./target/debug/rdm phase renumber <stem> --to <n>` or
+  `./target/debug/rdm phase renumber --order <stem>...`; to divide an oversized phase found
+  by plan review, `./target/debug/rdm phase split <stem> --slug <new> --title "..." --body "..."`.
+  None renames a file or breaks a link.
 - Use clear, descriptive slugs (e.g., `add-caching`, `migrate-auth`)
 - Tag the roadmap and phases so related work is findable. Use lowercase
   kebab-case (`auth`, `tech-debt`); prefer existing tags — check with

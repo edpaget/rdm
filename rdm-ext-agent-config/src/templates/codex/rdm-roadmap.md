@@ -24,7 +24,7 @@ Create through the CLI, with meaningful tags on the roadmap and each phase:
 "${RDM_BIN:-rdm}" phase create <bare-slug> --number 1 --roadmap <slug> --title "Title" --body "Work and acceptance criteria" --tags <topic> --no-edit {proj_flag}
 ```
 
-Use bare phase slugs: rdm adds `phase-N-`. On update, `--body` replaces the whole body and stdin is ignored; `--tags` replaces all tags, so preserve existing ones. Never edit plan files directly. Validate any `rdm:` links with `rdm link check --on <ref>`, using the same binary and project.
+A phase slug is its file name (`<slug>.md`); its number is only the `phase:` field, so never prefix `phase-N-`. Insert mid-sequence with `phase create --number <n>`, reorder with `phase renumber <stem> --to <n>` or `--order <stem>...`, and divide an oversized phase with `phase split <stem> --slug <new> --title "..." --body "..."`; none renames a file. On update, `--body` replaces the whole body and stdin is ignored; `--tags` replaces all tags, so preserve existing ones. Never edit plan files directly. Validate any `rdm:` links with `rdm link check --on <ref>`, using the same binary and project.
 
 Inspect `"${RDM_BIN:-rdm}" status`, then `"${RDM_BIN:-rdm}" commit -m "docs(plan): describe roadmap changes"`. These commands take no project flag and commit only this session's changes. Do not use `--all` to work around a missing session identity.
 

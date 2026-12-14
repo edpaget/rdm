@@ -132,7 +132,20 @@ rdm task create <slug> --title "Title" --body "Description." --tags bug --no-edi
 rdm task update <slug> --add-tag bug --remove-tag ui --no-edit {proj_flag}  # edit tags in place; others kept
 ```
 
-For `phase create`, pass a bare slug like `hook-commit-bug` — rdm prepends `phase-<number>-` automatically. Do **not** include `phase-N-` in the slug; you'll get a doubled prefix like `phase-1-phase-1-hook-commit-bug`.
+For `phase create`, the slug is the phase's file name (`<slug>.md`) and its stem; the number is only its `phase:` field. A slug of `roadmap`, a number, or one starting `phase-<n>-` is refused. Existing `phase-<n>-<slug>` stems keep resolving, and a legacy-spelled identifier such as `phase-2-hook-commit-bug` also finds a bare `hook-commit-bug` phase.
+
+### Reorganizing phases
+
+None of these renames a file or breaks a link or review target; numbers shift, stems never do:
+
+```bash
+rdm phase create <slug> --title "Title" --number <n> --no-edit --roadmap <slug> {proj_flag}  # inserts at <n>, shifting later phases
+rdm phase renumber <stem-or-number> --to <n> --roadmap <slug> {proj_flag}  # move one phase
+rdm phase renumber --order <stem> <stem> ... --roadmap <slug> {proj_flag}  # set the whole order: every phase once
+rdm phase split <stem-or-number> --slug <new> --title "Title" --body "New phase body." [--source-body "Rest of the source."] [--before] --no-edit --roadmap <slug> {proj_flag}
+```
+
+`phase split` refuses a `done` or `wont-fix` phase. To divide an oversized phase, split it rather than removing and recreating phases.
 
 `--tags` is comma-separated. Pass `--tags ""` (or omit it) for no tags. On `update`, `--tags` replaces the existing list. To change individual tags on `update`, use `--add-tag <tag>` and `--remove-tag <tag>` instead (each repeatable and comma-separated; not combinable with `--tags`): they apply to the item's current list, removals first, and leave every tag they don't name — a reserved tag such as `depends-unlanded` included — in place. Removing the last tag leaves the item with none. rdm normalizes every tag list it writes: elements are trimmed, empty ones dropped and duplicates removed.
 
