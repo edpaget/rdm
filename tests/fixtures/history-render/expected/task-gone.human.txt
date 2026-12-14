@@ -1,0 +1,6 @@
+$ rdm task history gone --project test --format human
+status: 0
+--- stdout
+42ed1bae  2026-02-04 10:00  open          -          archive both roadmaps
+45eb18b9  2026-02-07 10:00  (removed)  unarchive returned
+--- stderr

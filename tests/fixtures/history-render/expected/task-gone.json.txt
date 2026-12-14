@@ -1,0 +1,26 @@
+$ rdm task history gone --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "committed_at": "2026-02-04T10:00:00Z",
+    "summary": "archive both roadmaps",
+    "state": "parsed",
+    "frontmatter": {
+      "project": "test",
+      "title": "gone",
+      "status": "open",
+      "priority": "medium",
+      "created": "2026-02-01"
+    },
+    "body": "The gone task.\n"
+  },
+  {
+    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
+    "committed_at": "2026-02-07T10:00:00Z",
+    "summary": "unarchive returned",
+    "state": "removed"
+  }
+]
+--- stderr

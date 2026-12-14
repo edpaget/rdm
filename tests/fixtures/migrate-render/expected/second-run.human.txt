@@ -1,0 +1,9 @@
+$ rdm migrate links --format human
+status: 0
+--- stdout
+No bare references to migrate; 4 left as written:
+  projects/test/roadmaps/alpha/roadmap.md phases: "phase-6-f\nmore\n" (multi-line block scalar — edit by hand)
+  projects/test/roadmaps/alpha/roadmap.md phases: "phase-7-g" (anchored — edit by hand)
+  projects/test/roadmaps/beta/roadmap.md phases: "phase-1-x" (anchored — edit by hand)
+  projects/test/roadmaps/beta/roadmap.md dependencies: "phase-1-x" (aliased — edit by hand)
+--- stderr

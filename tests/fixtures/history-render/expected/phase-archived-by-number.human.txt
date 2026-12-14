@@ -1,0 +1,8 @@
+$ rdm phase history 1 --roadmap moved --project test --format human
+status: 0
+--- stdout
+ef517123  2026-02-01 10:00  not-started   -          seed
+a4542c82  2026-02-02 10:00  in-progress   moderate   start work
+42ed1bae  2026-02-04 10:00  in-progress   moderate   archive both roadmaps
+4fb32278  2026-02-05 10:00  done          hard       finish
+--- stderr

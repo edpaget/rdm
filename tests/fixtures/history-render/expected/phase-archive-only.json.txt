@@ -1,0 +1,30 @@
+$ rdm phase history phase-2-late --roadmap moved --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "committed_at": "2026-01-15T10:00:00Z",
+    "summary": "backdated",
+    "state": "parsed",
+    "frontmatter": {
+      "phase": 2,
+      "title": "late",
+      "status": "in-progress"
+    },
+    "body": "The late phase.\n"
+  },
+  {
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "summary": "finish",
+    "state": "parsed",
+    "frontmatter": {
+      "phase": 2,
+      "title": "late",
+      "status": "not-started"
+    },
+    "body": "The late phase.\n"
+  }
+]
+--- stderr

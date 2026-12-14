@@ -1,0 +1,9 @@
+$ rdm task history widget --project test --format human
+status: 0
+--- stdout
+ef517123  2026-02-01 10:00  open          -          seed
+a4542c82  2026-02-02 10:00  in-progress   -          start work
+e1b199a4  2026-02-03 10:00  (unparseable)  an old format
+4fb32278  2026-02-05 10:00  done          -          finish
+49a64c8e  2026-01-15 10:00  done          -          backdated
+--- stderr

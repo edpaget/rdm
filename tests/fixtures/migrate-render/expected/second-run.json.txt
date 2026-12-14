@@ -1,0 +1,47 @@
+$ rdm migrate links --format json
+status: 0
+--- stdout
+{
+  "dry_run": false,
+  "documents": [],
+  "min_rdm_version": null,
+  "skipped": [
+    {
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "alpha",
+      "field": "phases",
+      "value": "phase-6-f\nmore\n",
+      "reason": "multi-line-block"
+    },
+    {
+      "path": "projects/test/roadmaps/alpha/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "alpha",
+      "field": "phases",
+      "value": "phase-7-g",
+      "reason": "anchored"
+    },
+    {
+      "path": "projects/test/roadmaps/beta/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "beta",
+      "field": "phases",
+      "value": "phase-1-x",
+      "reason": "anchored"
+    },
+    {
+      "path": "projects/test/roadmaps/beta/roadmap.md",
+      "project": "test",
+      "kind": "roadmap",
+      "id": "beta",
+      "field": "dependencies",
+      "value": "phase-1-x",
+      "reason": "alias"
+    }
+  ]
+}
+--- stderr

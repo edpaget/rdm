@@ -1,0 +1,72 @@
+$ rdm task history widget --project test --format json
+status: 0
+--- stdout
+[
+  {
+    "sha": "ef51712333477804355685d2f7775f1c6571330f",
+    "committed_at": "2026-02-01T10:00:00Z",
+    "summary": "seed",
+    "state": "parsed",
+    "frontmatter": {
+      "project": "test",
+      "title": "widget",
+      "status": "open",
+      "priority": "medium",
+      "created": "2026-02-01"
+    },
+    "body": "The widget task.\n"
+  },
+  {
+    "sha": "a4542c8264f30fa0dfacddfb2cad56c2caa5a2e8",
+    "committed_at": "2026-02-02T10:00:00Z",
+    "summary": "start work",
+    "state": "parsed",
+    "frontmatter": {
+      "project": "test",
+      "title": "widget",
+      "status": "in-progress",
+      "priority": "medium",
+      "created": "2026-02-01"
+    },
+    "body": "The widget task.\n"
+  },
+  {
+    "sha": "e1b199a4cb1a1c883664f600ee4e97cfc52046f0",
+    "committed_at": "2026-02-03T10:00:00Z",
+    "summary": "an old format",
+    "state": "unparseable",
+    "error": "failed to parse frontmatter in projects/test/tasks/widget.md at e1b199a4cb1a1c883664f600ee4e97cfc52046f0: unknown variant `sideways`, expected one of open, in-progress, needs-review, reviewed, done, blocked, wont-fix at line 4, column 9"
+  },
+  {
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "summary": "finish",
+    "state": "parsed",
+    "frontmatter": {
+      "project": "test",
+      "title": "widget",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-02-01"
+    },
+    "body": "The widget task.\n"
+  },
+  {
+    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "committed_at": "2026-01-15T10:00:00Z",
+    "summary": "backdated",
+    "state": "parsed",
+    "frontmatter": {
+      "project": "test",
+      "title": "widget",
+      "status": "done",
+      "priority": "medium",
+      "created": "2026-02-01",
+      "tags": [
+        "late"
+      ]
+    },
+    "body": "The widget task.\n"
+  }
+]
+--- stderr
