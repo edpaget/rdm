@@ -1,0 +1,35 @@
+(in <source>) $ rdm worktree add task/other --project test
+status: 0
+--- stdout
+<source>__worktrees/task-other
+--- stderr
+(in <source>) $ rdm task update other --start-commit <source-head> --no-edit --project test
+status: 0
+--- stdout
+Updated task 'other' → status: open, priority: low
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show other --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "other",
+  "ref": "task/other",
+  "review_ref": "task/other",
+  "project": "test",
+  "title": "Other",
+  "status": "open",
+  "priority": "low",
+  "created": "2026-01-03",
+  "started_head": "<source-head>",
+  "body": "Another task.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+(in <source>) $ rdm task update other --start-commit <source-head> --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update task: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses

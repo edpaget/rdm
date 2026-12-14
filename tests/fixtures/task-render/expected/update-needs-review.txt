@@ -1,0 +1,36 @@
+(in <source>) $ rdm task update fix-it --status needs-review --no-edit --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: needs-review, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+warning: task 'fix-it' is now needs-review, but HEAD has no commits beyond 'main' — there may be nothing to review. Confirm this task's work was committed before finalizing.
+$ rdm task show fix-it --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "fix-it",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "project": "test",
+  "title": "Fix it",
+  "status": "needs-review",
+  "priority": "high",
+  "created": "2026-01-02",
+  "tags": [
+    "bug",
+    "lexer"
+  ],
+  "plans": [
+    {
+      "slug": "plan-a",
+      "title": "Plan A",
+      "status": "approved"
+    }
+  ],
+  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

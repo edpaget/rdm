@@ -1,0 +1,21 @@
+$ rdm task show dropped --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "dropped",
+  "ref": "task/dropped",
+  "review_ref": "task/dropped",
+  "project": "test",
+  "title": "Dropped",
+  "status": "wont-fix",
+  "priority": "low",
+  "created": "2026-01-01",
+  "tags": [
+    "cleanup"
+  ],
+  "completed": "2026-01-06",
+  "close_reason": "no longer needed",
+  "body": "Not worth it.\n"
+}
+--- stderr

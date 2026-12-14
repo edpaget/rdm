@@ -1,0 +1,43 @@
+$ rdm task create new-task --title New task --priority high --tags bug,ui --body The new task. --no-edit --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "new-task",
+  "ref": "task/new-task",
+  "review_ref": "task/new-task",
+  "project": "test",
+  "title": "New task",
+  "status": "open",
+  "priority": "high",
+  "created": "<today>",
+  "tags": [
+    "bug",
+    "ui"
+  ],
+  "body": "The new task."
+}
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show new-task --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "new-task",
+  "ref": "task/new-task",
+  "review_ref": "task/new-task",
+  "project": "test",
+  "title": "New task",
+  "status": "open",
+  "priority": "high",
+  "created": "<today>",
+  "tags": [
+    "bug",
+    "ui"
+  ],
+  "body": "The new task.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

@@ -1,0 +1,37 @@
+$ rdm task update fix-it --status done --commit c3c3c3c3 --no-edit --format human --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: done, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "fix-it",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "project": "test",
+  "title": "Fix it",
+  "status": "done",
+  "priority": "high",
+  "created": "2026-01-02",
+  "tags": [
+    "bug",
+    "lexer"
+  ],
+  "completed": "<today>",
+  "commit": "c3c3c3c3",
+  "plans": [
+    {
+      "slug": "plan-a",
+      "title": "Plan A",
+      "status": "approved"
+    }
+  ],
+  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

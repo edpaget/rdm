@@ -1,0 +1,18 @@
+$ rdm task show finished --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "finished",
+  "ref": "task/finished",
+  "review_ref": "task/finished",
+  "project": "test",
+  "title": "Finished",
+  "status": "done",
+  "priority": "critical",
+  "created": "2026-01-01",
+  "completed": "2026-01-05",
+  "commit": "b2b2b2b2",
+  "body": "All done.\n"
+}
+--- stderr

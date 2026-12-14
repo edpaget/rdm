@@ -1,0 +1,49 @@
+$ rdm task list --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "slug": "dup",
+    "ref": "task/dup",
+    "review_ref": "task/dup",
+    "title": "Duplicate of fix it",
+    "status": "open",
+    "priority": "medium",
+    "created": "2026-01-04",
+    "tags": [
+      "bug"
+    ]
+  },
+  {
+    "slug": "fix-it",
+    "ref": "task/fix-it",
+    "review_ref": "task/fix-it",
+    "title": "Fix it",
+    "status": "in-progress",
+    "priority": "high",
+    "created": "2026-01-02",
+    "tags": [
+      "bug",
+      "lexer"
+    ]
+  },
+  {
+    "slug": "other",
+    "ref": "task/other",
+    "review_ref": "task/other",
+    "title": "Other",
+    "status": "open",
+    "priority": "low",
+    "created": "2026-01-03"
+  },
+  {
+    "slug": "reviewing",
+    "ref": "task/reviewing",
+    "review_ref": "task/reviewing",
+    "title": "Reviewing",
+    "status": "needs-review",
+    "priority": "medium",
+    "created": "2026-01-04"
+  }
+]
+--- stderr

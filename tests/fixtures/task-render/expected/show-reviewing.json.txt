@@ -1,0 +1,16 @@
+$ rdm task show reviewing --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "reviewing",
+  "ref": "task/reviewing",
+  "review_ref": "task/reviewing",
+  "project": "test",
+  "title": "Reviewing",
+  "status": "needs-review",
+  "priority": "medium",
+  "created": "2026-01-04",
+  "body": "Awaiting review.\n"
+}
+--- stderr

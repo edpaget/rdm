@@ -1,0 +1,27 @@
+$ rdm task update dropped --status open --clear-reason --no-edit --project test
+status: 0
+--- stdout
+Updated task 'dropped' → status: open, priority: low
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show dropped --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "dropped",
+  "ref": "task/dropped",
+  "review_ref": "task/dropped",
+  "project": "test",
+  "title": "Dropped",
+  "status": "open",
+  "priority": "low",
+  "created": "2026-01-01",
+  "tags": [
+    "cleanup"
+  ],
+  "body": "Not worth it.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

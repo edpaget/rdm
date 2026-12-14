@@ -1,0 +1,5 @@
+$ rdm task create fix-it --title Again --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to create task: 'fix-it' already exists — choose a different name

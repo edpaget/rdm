@@ -1,0 +1,5 @@
+$ rdm task update fix-it --title   --no-edit --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to update task: title cannot be empty or whitespace-only — pass a non-empty --title (omit --title to leave the existing title unchanged)

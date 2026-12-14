@@ -1,0 +1,82 @@
+$ rdm tree --format json --project test
+status: 0
+--- stdout
+{
+  "name": "test",
+  "kind": "project",
+  "children": [
+    {
+      "name": "alpha",
+      "kind": "roadmap",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha",
+      "children": [
+        {
+          "name": "phase-1-one",
+          "kind": "phase",
+          "status": "done",
+          "ref": "alpha/phase-1-one",
+          "review_ref": "phase/alpha/phase-1-one",
+          "children": []
+        },
+        {
+          "name": "phase-2-two",
+          "kind": "phase",
+          "status": "in-progress",
+          "ref": "alpha/phase-2-two",
+          "review_ref": "phase/alpha/phase-2-two",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "dropped",
+      "kind": "task",
+      "status": "wont-fix",
+      "ref": "task/dropped",
+      "review_ref": "task/dropped",
+      "children": []
+    },
+    {
+      "name": "dup",
+      "kind": "task",
+      "status": "open",
+      "ref": "task/dup",
+      "review_ref": "task/dup",
+      "children": []
+    },
+    {
+      "name": "finished",
+      "kind": "task",
+      "status": "done",
+      "ref": "task/finished",
+      "review_ref": "task/finished",
+      "children": []
+    },
+    {
+      "name": "fix-it",
+      "kind": "task",
+      "status": "in-progress",
+      "ref": "task/fix-it",
+      "review_ref": "task/fix-it",
+      "children": []
+    },
+    {
+      "name": "other",
+      "kind": "task",
+      "status": "open",
+      "ref": "task/other",
+      "review_ref": "task/other",
+      "children": []
+    },
+    {
+      "name": "reviewing",
+      "kind": "task",
+      "status": "needs-review",
+      "ref": "task/reviewing",
+      "review_ref": "task/reviewing",
+      "children": []
+    }
+  ]
+}
+--- stderr

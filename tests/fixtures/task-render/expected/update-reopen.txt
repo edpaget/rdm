@@ -1,0 +1,24 @@
+$ rdm task update finished --status open --no-edit --project test
+status: 0
+--- stdout
+Updated task 'finished' → status: open, priority: critical
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show finished --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "finished",
+  "ref": "task/finished",
+  "review_ref": "task/finished",
+  "project": "test",
+  "title": "Finished",
+  "status": "open",
+  "priority": "critical",
+  "created": "2026-01-01",
+  "body": "All done.\n"
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

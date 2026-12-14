@@ -1,0 +1,52 @@
+$ rdm promote other --into alpha --no-edit --format json --project test
+status: 0
+--- stdout
+Consolidated task 'other' → roadmap 'alpha' as phase 'phase-3-other' (task status: done)
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Two | in-progress | - | - | phase-2-two |
+| 3 | Other | not-started | - | - | phase-3-other |
+--- stderr
+
+  (4 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase show 3 --roadmap alpha --project test
+status: 0
+--- stdout
+# Phase 3: Other
+
+Stem: phase-3-other
+Status: not-started
+
+Consolidated from task `other`.
+
+Another task.
+
+Prev: rdm phase show phase-2-two --roadmap alpha --project test
+--- stderr
+
+  (4 uncommitted change(s) — run `rdm status` for details)
+$ rdm task show other --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "other",
+  "ref": "task/other",
+  "review_ref": "task/other",
+  "project": "test",
+  "title": "Other",
+  "status": "done",
+  "priority": "low",
+  "created": "2026-01-03",
+  "completed": "<today>",
+  "body": "Another task.\n\n\nConsolidated into roadmap `alpha` as `phase-3-other`.\n"
+}
+--- stderr
+
+  (4 uncommitted change(s) — run `rdm status` for details)

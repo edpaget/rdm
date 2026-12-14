@@ -1,0 +1,35 @@
+$ rdm task update other --body A rewritten task. --no-edit --project test
+status: 0
+--- stdout
+Updated task 'other' → status: open, priority: low
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show other --at <fixture> --format markdown --project test
+status: 0
+--- stdout
+# Other
+
+- **Slug:** other
+- **Revision:** <fixture>
+- **Status:** open
+- **Priority:** low
+- **Created:** 2026-01-03
+
+Another task.
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)
+$ rdm task show other --format markdown --project test
+status: 0
+--- stdout
+# Other
+
+- **Slug:** other
+- **Status:** open
+- **Priority:** low
+- **Created:** 2026-01-03
+
+A rewritten task.
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

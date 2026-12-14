@@ -1,0 +1,22 @@
+$ rdm task update other --status wont-fix --reason superseded elsewhere --no-edit --project test
+status: 0
+--- stdout
+Updated task 'other' → status: wont-fix, priority: low
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show other --project test
+status: 0
+--- stdout
+# Other
+
+Slug: other
+Status: wont-fix
+Priority: low
+Created: 2026-01-03
+Completed: <today>
+Close reason: superseded elsewhere
+
+Another task.
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

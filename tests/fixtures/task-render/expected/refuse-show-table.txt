@@ -1,0 +1,5 @@
+$ rdm task show fix-it --format table --project test
+status: 1
+--- stdout
+--- stderr
+error: --format table is not supported for 'task show'; use --format human, --format json, --format markdown, or omit --format

@@ -1,0 +1,5 @@
+$ rdm task list --status blocked --format json --project test
+status: 0
+--- stdout
+[]
+--- stderr

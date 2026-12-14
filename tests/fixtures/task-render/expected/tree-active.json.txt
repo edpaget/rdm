@@ -1,0 +1,42 @@
+$ rdm tree --active --format json --project test
+status: 0
+--- stdout
+{
+  "name": "test",
+  "kind": "project",
+  "children": [
+    {
+      "name": "alpha",
+      "kind": "roadmap",
+      "ref": "alpha",
+      "review_ref": "roadmap/alpha",
+      "children": [
+        {
+          "name": "phase-2-two",
+          "kind": "phase",
+          "status": "in-progress",
+          "ref": "alpha/phase-2-two",
+          "review_ref": "phase/alpha/phase-2-two",
+          "children": []
+        }
+      ]
+    },
+    {
+      "name": "fix-it",
+      "kind": "task",
+      "status": "in-progress",
+      "ref": "task/fix-it",
+      "review_ref": "task/fix-it",
+      "children": []
+    },
+    {
+      "name": "reviewing",
+      "kind": "task",
+      "status": "needs-review",
+      "ref": "task/reviewing",
+      "review_ref": "task/reviewing",
+      "children": []
+    }
+  ]
+}
+--- stderr

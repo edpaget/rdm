@@ -1,0 +1,12 @@
+$ rdm task show reviewing --format human --project test
+status: 0
+--- stdout
+# Reviewing
+
+Slug: reviewing
+Status: needs-review
+Priority: medium
+Created: 2026-01-04
+
+Awaiting review.
+--- stderr

@@ -1,0 +1,35 @@
+$ rdm task update fix-it --clear-body --no-edit --project test
+status: 0
+--- stdout
+Updated task 'fix-it' → status: in-progress, priority: high
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm task show fix-it --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "task",
+  "slug": "fix-it",
+  "ref": "task/fix-it",
+  "review_ref": "task/fix-it",
+  "project": "test",
+  "title": "Fix it",
+  "status": "in-progress",
+  "priority": "high",
+  "created": "2026-01-02",
+  "tags": [
+    "bug",
+    "lexer"
+  ],
+  "plans": [
+    {
+      "slug": "plan-a",
+      "title": "Plan A",
+      "status": "approved"
+    }
+  ],
+  "body": ""
+}
+--- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

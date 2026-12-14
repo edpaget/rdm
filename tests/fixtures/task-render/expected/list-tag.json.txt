@@ -1,0 +1,31 @@
+$ rdm task list --status all --tag bug --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "slug": "dup",
+    "ref": "task/dup",
+    "review_ref": "task/dup",
+    "title": "Duplicate of fix it",
+    "status": "open",
+    "priority": "medium",
+    "created": "2026-01-04",
+    "tags": [
+      "bug"
+    ]
+  },
+  {
+    "slug": "fix-it",
+    "ref": "task/fix-it",
+    "review_ref": "task/fix-it",
+    "title": "Fix it",
+    "status": "in-progress",
+    "priority": "high",
+    "created": "2026-01-02",
+    "tags": [
+      "bug",
+      "lexer"
+    ]
+  }
+]
+--- stderr

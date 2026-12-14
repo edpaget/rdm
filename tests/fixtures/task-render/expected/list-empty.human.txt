@@ -1,0 +1,5 @@
+$ rdm task list --status blocked --format human --project test
+status: 0
+--- stdout
+No tasks found.
+--- stderr

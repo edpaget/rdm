@@ -1,0 +1,8 @@
+$ rdm task list --status all --tag bug --format human --project test
+status: 0
+--- stdout
+| Slug | Title | Status | Priority | Tags |
+|---|---|---|---|---|
+| dup | Duplicate of fix it | open | medium | bug |
+| fix-it | Fix it | in-progress | high | bug, lexer |
+--- stderr

@@ -1,0 +1,37 @@
+$ rdm promote other --roadmap-slug other-roadmap --format json --project test
+status: 0
+--- stdout
+Promoted task 'other' → roadmap 'other-roadmap'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm roadmap show other-roadmap --project test
+status: 0
+--- stdout
+# Other
+
+Project: test  Slug: other-roadmap
+Progress: 0/1 phases done
+
+| # | Phase | Status |
+|---|---|---|
+| 1 | Other | not-started |
+
+Promoted from task `other` (priority: low, created: 2026-01-03)
+
+Hint: rdm phase show <stem> --roadmap other-roadmap --project test
+--- stderr
+
+  (4 uncommitted change(s) — run `rdm status` for details)
+$ rdm task list --status all --project test
+status: 0
+--- stdout
+| Slug | Title | Status | Priority | Tags |
+|---|---|---|---|---|
+| dropped | Dropped | wont-fix | low | cleanup |
+| dup | Duplicate of fix it | open | medium | bug |
+| finished | Finished | done | critical |  |
+| fix-it | Fix it | in-progress | high | bug, lexer |
+| reviewing | Reviewing | needs-review | medium |  |
+--- stderr
+
+  (4 uncommitted change(s) — run `rdm status` for details)
