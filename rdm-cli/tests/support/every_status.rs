@@ -4,7 +4,8 @@
 //! Project `acme`; roadmap `busy` has one phase per phase status (slug = the
 //! status), roadmap `idle` one not-started phase, and there is one task per
 //! task status (`task-<status>`). Which of them are "active work" is read
-//! from rdm-core's `is_active`, never from a list copied here.
+//! from rdm-core's `PhaseStatus::is_active` and the tasks extension's
+//! `rdm_ext_tasks::ops::is_active`, never from a list copied here.
 //!
 //! Included with `#[path = "support/every_status.rs"] mod every_status;`.
 
@@ -182,11 +183,11 @@ pub fn active_phase_stems() -> Vec<String> {
         .collect()
 }
 
-/// The slugs of the fixture's active tasks, per rdm-core.
+/// The slugs of the fixture's active tasks, per the tasks extension.
 pub fn active_task_slugs() -> Vec<String> {
     TASK_STATUSES
         .iter()
-        .filter(|s| s.is_active())
+        .filter(|s| rdm_ext_tasks::ops::is_active(**s))
         .map(|s| format!("task-{s}"))
         .collect()
 }

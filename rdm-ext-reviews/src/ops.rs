@@ -173,9 +173,9 @@ fn validate_comment_doc(
 
 /// Request describing a new review to create.
 ///
-/// There is no [`Default`] impl: unlike [`CreateTask`](rdm_core::ops::CreateTask),
-/// the `target` has no sensible default, so every field is supplied
-/// explicitly.
+/// There is no [`Default`] impl: unlike the tasks extension's
+/// `rdm_ext_tasks::ops::CreateTask`, the `target` has no sensible default,
+/// so every field is supplied explicitly.
 #[derive(Debug, Clone)]
 pub struct CreateReview<'a> {
     /// Project the review belongs to.
@@ -1264,8 +1264,8 @@ pub fn update_review(
 ///
 /// Each populated field narrows the result set independently; a review is
 /// kept only if it satisfies all populated criteria. The default value (all
-/// fields `None`, `open_comments` `false`) keeps every review. Mirrors
-/// [`TaskFilter`](rdm_core::ops::task::TaskFilter).
+/// fields `None`, `open_comments` `false`) keeps every review. Mirrors the
+/// tasks extension's `rdm_ext_tasks::ops::TaskFilter`.
 #[derive(Debug, Clone, Default)]
 pub struct ReviewFilter {
     /// Target criterion: keep only reviews of exactly this target.

@@ -1,8 +1,7 @@
 use anyhow::{Context, Result, bail};
 use rdm_core::config::{Config, GlobalConfig};
-use rdm_core::display;
-use rdm_core::json;
 use rdm_core::ops::{BodyUpdate, ReasonUpdate, TagsUpdate, TitleUpdate};
+use rdm_ext_tasks::{display, json};
 
 use super::{commit_mutation, map_body_clobber, maybe_print_uncommitted_hint, resolve_body};
 use crate::commands;
@@ -35,9 +34,9 @@ pub fn run(
             let title = title.as_deref().unwrap_or(&slug);
             let body = resolve_body(body, no_edit)?;
             let doc = commit_mutation(store, "failed to create task", |s| {
-                rdm_core::ops::task::create_task(
+                rdm_ext_tasks::ops::create_task(
                     s,
-                    rdm_core::ops::task::CreateTask {
+                    rdm_ext_tasks::ops::CreateTask {
                         project: &project,
                         slug: &slug,
                         title,
@@ -116,7 +115,7 @@ pub fn run(
                     .context("failed to load task")?,
             };
             if numbered {
-                print!("{}", display::render_numbered_body(&doc.body));
+                print!("{}", rdm_core::display::render_numbered_body(&doc.body));
                 return Ok(());
             }
             if no_body {
@@ -146,7 +145,7 @@ pub fn run(
                     let j = json::task_to_json(&slug, &doc, revision).with_plans(
                         plans
                             .iter()
-                            .map(|(s, d)| json::plan_ref_to_json(s, d))
+                            .map(|(s, d)| rdm_core::json::plan_ref_to_json(s, d))
                             .collect(),
                     );
                     println!(
@@ -220,9 +219,8 @@ pub fn run(
             let reviewed = status == Some(rdm_core::model::TaskStatus::Reviewed);
             // A task that cannot be read records nothing here; the write
             // below reports why.
-            let recorded_started_head = rdm_core::io::load_task(store, &project, &slug)
-                .ok()
-                .and_then(|doc| doc.frontmatter.started_head);
+            let recorded_started_head =
+                rdm_ext_tasks::ops::recorded_started_head(store, &project, &slug);
             let rdm_extkit::status::PreparedWrite {
                 prepared,
                 gate_enabled,
@@ -268,7 +266,7 @@ pub fn run(
             )
             .context("failed to update task")?;
             let doc = commit_mutation(store, "failed to update task", |s| {
-                let mut doc = rdm_core::ops::task::update_task_with_gate_override(
+                let mut doc = rdm_ext_tasks::ops::update_task_with_gate_override(
                     s,
                     &project,
                     &slug,
@@ -284,14 +282,14 @@ pub fn run(
                     gate_override,
                 )?;
                 if has_reason {
-                    doc = rdm_core::ops::task::set_task_close_reason(
+                    doc = rdm_ext_tasks::ops::set_task_close_reason(
                         s,
                         &project,
                         &slug,
                         reason_update,
                     )?;
                 }
-                Ok::<_, rdm_core::error::Error>(doc)
+                Ok::<_, rdm_ext_tasks::Error>(doc)
             })
             .map_err(map_body_clobber)?;
             println!(
@@ -310,7 +308,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let (_survivor_doc, closed) = commit_mutation(store, "failed to merge tasks", |s| {
-                rdm_core::ops::task::merge_tasks(s, &project, &survivor, &from)
+                rdm_ext_tasks::ops::merge_tasks(s, &project, &survivor, &from)
             })?;
             // Report the count actually folded this call (deduped, minus any
             // already-superseded sources skipped as a no-op), not the raw input.
@@ -334,9 +332,9 @@ pub fn run(
             let all_tasks =
                 rdm_core::io::list_tasks(store, &project).context("failed to list tasks")?;
 
-            let filtered = rdm_core::ops::task::filter_tasks(
+            let filtered = rdm_ext_tasks::ops::filter_tasks(
                 all_tasks,
-                &rdm_core::ops::task::TaskFilter {
+                &rdm_ext_tasks::ops::TaskFilter {
                     status,
                     priority,
                     tags,

@@ -34,17 +34,6 @@ pub enum Error {
     PhaseNotFound(String),
     /// The specified task was not found.
     TaskNotFound(String),
-    /// The task is already in a terminal status ([`TaskStatus::Done`] or
-    /// [`TaskStatus::WontFix`](crate::model::TaskStatus::WontFix)) and cannot
-    /// be consolidated into a roadmap — a task can only be folded once.
-    ///
-    /// [`TaskStatus::Done`]: crate::model::TaskStatus::Done
-    TaskAlreadyConsolidated(String),
-    /// A task merge named the survivor as one of its own sources — a task
-    /// cannot be merged into itself. Carries the offending slug.
-    TaskMergeIntoSelf(String),
-    /// A task merge was requested with no source tasks to fold in.
-    TaskMergeNoSources,
     /// The specified implementation plan was not found.
     PlanNotFound(String),
     /// The document a reference names was not found, for a kind with no
@@ -403,24 +392,6 @@ impl std::fmt::Display for Error {
             }
             Error::TaskNotFound(name) => {
                 write!(f, "task not found: {name}")
-            }
-            Error::TaskAlreadyConsolidated(slug) => {
-                write!(
-                    f,
-                    "task '{slug}' is already terminal and cannot be consolidated into a roadmap"
-                )
-            }
-            Error::TaskMergeIntoSelf(slug) => {
-                write!(
-                    f,
-                    "cannot merge task '{slug}' into itself — remove it from --from"
-                )
-            }
-            Error::TaskMergeNoSources => {
-                write!(
-                    f,
-                    "no source tasks to merge — pass at least one --from <slug>"
-                )
             }
             Error::PlanNotFound(slug) => {
                 write!(

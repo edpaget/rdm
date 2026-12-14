@@ -229,7 +229,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
-        | E::TaskAlreadyConsolidated(_)
         | E::CyclicDependency(_)
         | E::RoadmapHasIncompletePhases(_)
         | E::StartHeadAlreadyRecorded { .. }
@@ -242,8 +241,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::MinRdmVersionTooNew { .. }
         | E::WriteRefused { .. } => ErrorClass::Refused,
         E::InvalidChangeRevisionInput(_)
-        | E::TaskMergeIntoSelf(_)
-        | E::TaskMergeNoSources
         | E::InvalidReviewTargetRef(_)
         | E::InvalidBacklinkTarget { .. }
         | E::ChangeTargetHasNoDocument(_)

@@ -246,10 +246,11 @@ pub fn update_roadmap(
 
 /// Criteria for filtering a list of roadmaps.
 ///
-/// Mirrors [`crate::ops::task::TaskFilter`]: loading and filtering stay
-/// separable, so [`list_roadmaps`] never applies tag filtering itself and
-/// callers can filter before paying for any per-roadmap phase I/O. The
-/// default value (all fields empty) keeps every roadmap.
+/// Mirrors the tasks extension's `rdm_ext_tasks::ops::TaskFilter`: loading
+/// and filtering stay separable, so [`list_roadmaps`] never applies tag
+/// filtering itself and callers can filter before paying for any
+/// per-roadmap phase I/O. The default value (all fields empty) keeps every
+/// roadmap.
 #[derive(Debug, Clone, Default)]
 pub struct RoadmapFilter {
     /// Tag criterion. Empty keeps roadmaps regardless of tags; otherwise a

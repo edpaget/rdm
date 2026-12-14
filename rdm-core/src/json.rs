@@ -11,7 +11,7 @@ use crate::document::Document;
 use crate::item_ref::{ItemKind, ItemRef};
 use crate::model::{
     Difficulty, GateOverride, ModelTier, Phase, PhaseStatus, Plan, PlanStatus, Priority, Project,
-    ReviewTarget, Roadmap, Task, TaskStatus,
+    ReviewTarget, Roadmap,
 };
 use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 
@@ -145,77 +145,6 @@ impl PhaseJson {
     }
 }
 
-/// Full task detail with body.
-#[derive(Debug, Clone, Serialize)]
-pub struct TaskJson {
-    /// The item kind — always [`ItemKind::Task`] (`"task"`).
-    pub kind: ItemKind,
-    /// Task slug.
-    pub slug: String,
-    /// The item reference (`task/<slug>`) — the grammar `rdm worktree`
-    /// accepts.
-    #[serde(rename = "ref")]
-    pub item_ref: String,
-    /// The review-target reference (`task/<slug>`) — the form
-    /// `rdm review --on` accepts.
-    pub review_ref: String,
-    /// Project the task belongs to.
-    pub project: String,
-    /// Human-readable title.
-    pub title: String,
-    /// Current status.
-    pub status: TaskStatus,
-    /// Priority level.
-    pub priority: Priority,
-    /// Creation date.
-    pub created: NaiveDate,
-    /// Tags for categorization.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
-    /// Date the task was completed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub completed: Option<NaiveDate>,
-    /// Git commit SHA that completed this task.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    /// The commit the task's worktree was at when the task's own work
-    /// began, recorded by an explicit `--start-commit`. Write-once; see
-    /// [`crate::model::Task::started_head`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub started_head: Option<String>,
-    /// Reason the task was closed (a retire/supersede note), if any.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub close_reason: Option<String>,
-    /// An operator's recorded bypass of the `reviewed` transition gate, if
-    /// one authorized this task's current status. Omitted when absent.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gate_override: Option<GateOverride>,
-    /// Implementation plans that implement this task. Omitted entirely when
-    /// empty, so a task with no plan serializes exactly as it did before
-    /// plans existed.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub plans: Vec<PlanRefJson>,
-    /// Markdown body content.
-    pub body: String,
-    /// Git revision the body was read from (only set when this view was
-    /// requested at a specific historical SHA).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub revision: Option<String>,
-}
-
-impl TaskJson {
-    /// Attaches the plans implementing this task.
-    ///
-    /// A builder rather than a `task_to_json` parameter so every existing
-    /// caller stays untouched and the common no-plan case keeps the exact
-    /// bytes it had.
-    #[must_use]
-    pub fn with_plans(mut self, plans: Vec<PlanRefJson>) -> Self {
-        self.plans = plans;
-        self
-    }
-}
-
 /// A back-reference to a plan, embedded in the phase or task it implements.
 #[derive(Debug, Clone, Serialize)]
 pub struct PlanRefJson {
@@ -288,31 +217,6 @@ pub struct PhaseSummaryJson {
     pub model: Option<ModelTier>,
 }
 
-/// Task summary for list output.
-#[derive(Debug, Clone, Serialize)]
-pub struct TaskSummaryJson {
-    /// Task slug.
-    pub slug: String,
-    /// The item reference (`task/<slug>`) — the grammar `rdm worktree`
-    /// accepts.
-    #[serde(rename = "ref")]
-    pub item_ref: String,
-    /// The review-target reference (`task/<slug>`) — the form
-    /// `rdm review --on` accepts.
-    pub review_ref: String,
-    /// Human-readable title.
-    pub title: String,
-    /// Current status.
-    pub status: TaskStatus,
-    /// Priority level.
-    pub priority: Priority,
-    /// Creation date.
-    pub created: NaiveDate,
-    /// Tags for categorization.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tags: Option<Vec<String>>,
-}
-
 // ---------------------------------------------------------------------------
 // Project types
 // ---------------------------------------------------------------------------
@@ -368,8 +272,19 @@ pub struct InfoJson {
 // Conversion helpers
 // ---------------------------------------------------------------------------
 
-/// The `(ref, review_ref)` pair of a roadmap, phase, or task target.
-fn refs(target: &ReviewTarget) -> (String, String) {
+/// The `(ref, review_ref)` pair of a roadmap, phase, or task target: its
+/// item reference (the grammar `rdm worktree` accepts) and its review-target
+/// label (the form `rdm review --on` accepts).
+///
+/// Public so the tasks extension's JSON (`rdm_ext_tasks::json`) spells a
+/// task's pair exactly as the roadmap and phase JSON here spell theirs.
+///
+/// # Panics
+///
+/// Panics if `target` is not a roadmap, phase or task item, which has no
+/// item reference.
+#[must_use]
+pub fn refs(target: &ReviewTarget) -> (String, String) {
     (
         target
             .item_ref()
@@ -482,37 +397,6 @@ pub fn phase_to_json(
     }
 }
 
-/// Build a [`TaskJson`] from a task document and slug.
-///
-/// When `revision` is `Some`, the resulting JSON surfaces the historical
-/// SHA in the `revision` field.
-pub fn task_to_json(slug: &str, doc: &Document<Task>, revision: Option<&str>) -> TaskJson {
-    let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Task {
-        slug: slug.to_string(),
-    }));
-    TaskJson {
-        kind: ItemKind::Task,
-        slug: slug.to_string(),
-        item_ref,
-        review_ref,
-        project: fm.project.clone(),
-        title: fm.title.clone(),
-        status: fm.status,
-        priority: fm.priority,
-        created: fm.created,
-        tags: fm.tags.clone(),
-        completed: fm.completed,
-        commit: fm.commit.clone(),
-        started_head: fm.started_head.clone(),
-        close_reason: fm.close_reason.clone(),
-        gate_override: fm.gate_override.clone(),
-        plans: Vec::new(),
-        body: doc.body.clone(),
-        revision: revision.map(String::from),
-    }
-}
-
 /// Build a [`RoadmapSummaryJson`] from a roadmap document and its phases.
 pub fn roadmap_summary_to_json(
     doc: &Document<Roadmap>,
@@ -554,24 +438,6 @@ pub fn phase_summary_to_json(roadmap: &str, stem: &str, doc: &Document<Phase>) -
         tags: fm.tags.clone(),
         difficulty: fm.difficulty,
         model: fm.model,
-    }
-}
-
-/// Build a [`TaskSummaryJson`] from a task document and slug.
-pub fn task_summary_to_json(slug: &str, doc: &Document<Task>) -> TaskSummaryJson {
-    let fm = &doc.frontmatter;
-    let (item_ref, review_ref) = refs(&ReviewTarget::Item(ItemRef::Task {
-        slug: slug.to_string(),
-    }));
-    TaskSummaryJson {
-        slug: slug.to_string(),
-        item_ref,
-        review_ref,
-        title: fm.title.clone(),
-        status: fm.status,
-        priority: fm.priority,
-        created: fm.created,
-        tags: fm.tags.clone(),
     }
 }
 
@@ -1423,7 +1289,7 @@ mod tests {
         )
         .unwrap()
     }
-    use crate::model::{PhaseStatus, Priority, TaskStatus};
+    use crate::model::PhaseStatus;
     use chrono::NaiveDate;
 
     fn make_phase_doc(num: u32, title: &str, status: PhaseStatus) -> Document<Phase> {
@@ -1462,28 +1328,6 @@ mod tests {
                 dependencies: None,
                 priority: None,
                 tags: None,
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        }
-    }
-
-    fn make_task_doc(slug: &str, project: &str) -> Document<Task> {
-        Document {
-            frontmatter: Task {
-                project: project.to_string(),
-                title: format!("Task {slug}"),
-                status: TaskStatus::Open,
-                priority: Priority::Medium,
-                created: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-                tags: None,
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
             },
             body: String::new(),
             unknown: crate::document::UnknownKeys::default(),
@@ -1550,57 +1394,6 @@ mod tests {
     }
 
     #[test]
-    fn task_to_json_fields() {
-        let doc = make_task_doc("fix-bug", "acme");
-        let json = task_to_json("fix-bug", &doc, None);
-        assert_eq!(json.slug, "fix-bug");
-        assert_eq!(json.project, "acme");
-        assert_eq!(json.status, TaskStatus::Open);
-    }
-
-    #[test]
-    fn task_to_json_carries_close_reason() {
-        let mut doc = make_task_doc("dup", "acme");
-        doc.frontmatter.status = TaskStatus::WontFix;
-        doc.frontmatter.close_reason = Some("superseded by task/survivor".to_string());
-        let json = task_to_json("dup", &doc, None);
-        assert_eq!(
-            json.close_reason.as_deref(),
-            Some("superseded by task/survivor")
-        );
-        let serialized = serde_json::to_string(&json).unwrap();
-        assert!(serialized.contains("\"close_reason\":\"superseded by task/survivor\""));
-    }
-
-    #[test]
-    fn close_reason_skipped_when_none() {
-        let doc = make_task_doc("t", "p");
-        let json = task_to_json("t", &doc, None);
-        assert!(json.close_reason.is_none());
-        let serialized = serde_json::to_string(&json).unwrap();
-        assert!(!serialized.contains("close_reason"));
-    }
-
-    #[test]
-    fn task_to_json_carries_started_head() {
-        let mut doc = make_task_doc("t", "p");
-        doc.frontmatter.started_head = Some("deadbeef".to_string());
-        let json = task_to_json("t", &doc, None);
-        assert_eq!(json.started_head.as_deref(), Some("deadbeef"));
-        let serialized = serde_json::to_string(&json).unwrap();
-        assert!(serialized.contains("\"started_head\":\"deadbeef\""));
-    }
-
-    #[test]
-    fn started_head_skipped_when_none() {
-        let doc = make_task_doc("t", "p");
-        let json = task_to_json("t", &doc, None);
-        assert!(json.started_head.is_none());
-        let serialized = serde_json::to_string(&json).unwrap();
-        assert!(!serialized.contains("started_head"));
-    }
-
-    #[test]
     fn phase_to_json_carries_started_head() {
         let mut doc = make_phase_doc(1, "Setup", PhaseStatus::InProgress);
         doc.frontmatter.started_head = Some("cafef00d".to_string());
@@ -1621,11 +1414,6 @@ mod tests {
 
     #[test]
     fn optional_fields_skipped_when_none() {
-        let doc = make_task_doc("t", "p");
-        let json = task_to_json("t", &doc, None);
-        let serialized = serde_json::to_string(&json).unwrap();
-        assert!(!serialized.contains("tags"));
-
         let phase_doc = make_phase_doc(1, "X", PhaseStatus::NotStarted);
         let pj = phase_to_json("phase-1-x", &phase_doc, "rm", None, None, None);
         let serialized = serde_json::to_string(&pj).unwrap();
@@ -1699,15 +1487,6 @@ mod tests {
         let pj = phase_to_json("phase-1-setup", &phase_doc, "alpha", None, None, None);
         assert_eq!(pj.item_ref, "alpha/phase-1-setup");
         assert_eq!(pj.review_ref, "phase/alpha/phase-1-setup");
-
-        let task_doc = make_task_doc("fix-bug", "acme");
-        let tj = task_to_json("fix-bug", &task_doc, None);
-        assert_eq!(
-            (tj.item_ref.as_str(), tj.review_ref.as_str()),
-            ("task/fix-bug", "task/fix-bug")
-        );
-        let tsj = task_summary_to_json("fix-bug", &task_doc);
-        assert_eq!(tsj.item_ref, "task/fix-bug");
 
         let value = serde_json::to_value(&rj).unwrap();
         assert_eq!(value["ref"], "alpha");

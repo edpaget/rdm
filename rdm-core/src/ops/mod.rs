@@ -31,8 +31,6 @@ pub mod status_write;
 /// Tag inventory: tags in use across a project's roadmaps and tasks, with
 /// counts.
 pub mod tag;
-/// Task operations: create, update, list, promote.
-pub mod task;
 /// Request types for the `update` operations (`BodyUpdate` / `TitleUpdate` /
 /// `TagsUpdate` / `PriorityUpdate` / `DifficultyUpdate` / `ModelTierUpdate` /
 /// `ReasonUpdate`).
@@ -41,7 +39,6 @@ pub mod update;
 pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
 pub use phase::CreatePhase;
 pub use roadmap::CreateRoadmap;
-pub use task::CreateTask;
 pub use update::{
     BodyUpdate, DifficultyUpdate, GateOverrideUpdate, ModelTierUpdate, PriorityUpdate,
     ReasonUpdate, TagsUpdate, TitleUpdate,

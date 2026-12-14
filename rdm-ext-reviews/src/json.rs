@@ -385,8 +385,8 @@ impl ReviewJson {
     ///
     /// A builder rather than a [`review_to_json`] parameter so every
     /// existing caller stays untouched and a review with nothing skipped
-    /// keeps the exact bytes it had — the same pattern
-    /// [`TaskJson::with_plans`](rdm_core::json::TaskJson::with_plans) uses.
+    /// keeps the exact bytes it had — the same pattern the tasks
+    /// extension's `rdm_ext_tasks::json::TaskJson::with_plans` uses.
     #[must_use]
     pub fn with_source_note(mut self, note: Option<String>) -> Self {
         self.source_verification_skipped = note;

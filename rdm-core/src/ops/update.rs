@@ -190,7 +190,10 @@ impl TagsUpdate {
     /// Applies this update to a document's optional `tags` in place. Every
     /// written list is normalized with [`normalize_tags`], and a list that ends
     /// up empty is stored as `None`, matching the historical behavior.
-    pub(crate) fn apply(self, tags: &mut Option<Vec<String>>) {
+    ///
+    /// Public so the tasks extension (`rdm_ext_tasks::ops`) applies a task's
+    /// tag update exactly as the phase and roadmap writes here do.
+    pub fn apply(self, tags: &mut Option<Vec<String>>) {
         match self {
             TagsUpdate::Keep => {}
             TagsUpdate::Clear => *tags = None,
@@ -361,8 +364,12 @@ impl ReasonUpdate {
         }
     }
 
-    /// Applies this update to a phase's optional `blocked_reason` in place.
-    pub(crate) fn apply(self, reason: &mut Option<String>) {
+    /// Applies this update to a phase's optional `blocked_reason` (or a
+    /// task's `close_reason`) in place.
+    ///
+    /// Public so the tasks extension (`rdm_ext_tasks::ops`) applies a task's
+    /// close reason exactly as the phase write here applies a blocked reason.
+    pub fn apply(self, reason: &mut Option<String>) {
         match self {
             ReasonUpdate::Keep => {}
             ReasonUpdate::Set(r) => *reason = Some(r),
@@ -408,7 +415,10 @@ impl GateOverrideUpdate {
     /// `status_changed` is `false` for a `status: None` update, which
     /// preserves the existing override just as it preserves every other
     /// status-coupled field.
-    pub(crate) fn apply(
+    ///
+    /// Public so the tasks extension (`rdm_ext_tasks::ops`) stamps a task's
+    /// override in the same lockstep the phase write here does.
+    pub fn apply(
         self,
         slot: &mut Option<GateOverride>,
         status_changed: bool,

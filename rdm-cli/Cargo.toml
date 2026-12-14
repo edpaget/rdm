@@ -80,6 +80,9 @@ assert_cmd = "2"
 # Repository-only test tooling (the workflow test binding); path-only, so it is
 # stripped on publish.
 rdm-devtools = { path = "../rdm-devtools" }
+# The tasks extension's `is_active`, which the `--active` fixtures
+# (`tests/support/every_status.rs`) read.
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 predicates = "3"
 # Golden JSON redaction (`tests/golden_json`).
 regex = "1"

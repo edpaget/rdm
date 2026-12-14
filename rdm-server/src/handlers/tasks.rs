@@ -12,7 +12,7 @@ use rdm_core::ops::{BodyUpdate, TagsUpdate};
 use crate::content_type::ResponseFormat;
 use crate::error::{
     error_response, extension_error_response, json_rejection_response,
-    problem_detail_into_response, validation_error,
+    problem_detail_into_response, task_error_response, validation_error,
 };
 use crate::extract::{hal_created_response, hal_response, see_other_response};
 use crate::state::AppState;
@@ -353,10 +353,10 @@ pub async fn create_task(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::task::create_task(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_tasks::ops::create_task(
             s,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: &project,
                 slug: &req.slug,
                 title: &req.title,
@@ -366,7 +366,7 @@ pub async fn create_task(
             },
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| task_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -455,8 +455,8 @@ pub async fn update_task(
         rdm_ext_gates::Error::Core(e) => error_response(e, format),
         e => extension_error_response(e.into_extension_error(), format),
     })?;
-    let doc = rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::task::update_task_with_gate_override(
+    let doc = rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_tasks::ops::update_task_with_gate_override(
             s,
             &project,
             &task_slug,
@@ -472,7 +472,7 @@ pub async fn update_task(
             gate_override,
         )
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| task_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -512,10 +512,10 @@ pub async fn promote_task(
 ) -> Result<Response, Response> {
     let axum::Json(req) = payload.map_err(json_rejection_response)?;
     let mut store = state.store();
-    rdm_core::ops::mutate(&mut store, |s| {
-        rdm_core::ops::task::promote_task(s, &project, &task_slug, &req.roadmap_slug)
+    rdm_core::ops::mutate_with(&mut store, |s| {
+        rdm_ext_tasks::ops::promote_task(s, &project, &task_slug, &req.roadmap_slug)
     })
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| task_error_response(e, format))?;
     // One shared post-mutate helper for all 22 handler mutation
     // sites — the policy lives in `AppState`, and no handler ever
     // touches a commit primitive itself.
@@ -559,9 +559,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::task::create_task(
+        rdm_ext_tasks::ops::create_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: "demo",
                 slug: "bug-fix",
                 title: "Fix the Bug",
@@ -571,9 +571,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        rdm_ext_tasks::ops::create_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: "demo",
                 slug: "feature",
                 title: "New Feature",
@@ -1287,9 +1287,9 @@ mod tests {
         let mut store = rdm_store_fs::FsStore::new(dir.path());
         rdm_core::ops::init::init(&mut store).unwrap();
         rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
-        rdm_core::ops::task::create_task(
+        rdm_ext_tasks::ops::create_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: "demo",
                 slug: "open-task",
                 title: "Open Task",
@@ -1298,9 +1298,9 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        rdm_ext_tasks::ops::create_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: "demo",
                 slug: "done-task",
                 title: "Done Task",
@@ -1309,7 +1309,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::update_task(
+        rdm_ext_tasks::ops::update_task(
             &mut store,
             "demo",
             "done-task",
@@ -1324,9 +1324,9 @@ mod tests {
             rdm_core::ops::TitleUpdate::Keep,
         )
         .unwrap();
-        rdm_core::ops::task::create_task(
+        rdm_ext_tasks::ops::create_task(
             &mut store,
-            rdm_core::ops::task::CreateTask {
+            rdm_ext_tasks::ops::CreateTask {
                 project: "demo",
                 slug: "wontfix-task",
                 title: "Wont Fix Task",
@@ -1335,7 +1335,7 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::ops::task::update_task(
+        rdm_ext_tasks::ops::update_task(
             &mut store,
             "demo",
             "wontfix-task",
@@ -1863,7 +1863,7 @@ mod tests {
     async fn get_task_json_includes_link_relations() {
         let (_dir, state) = setup();
         let mut store = state.store();
-        rdm_core::ops::task::update_task(
+        rdm_ext_tasks::ops::update_task(
             &mut store,
             "demo",
             "bug-fix",

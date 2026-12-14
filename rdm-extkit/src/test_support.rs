@@ -477,8 +477,40 @@ impl<S: rdm_core::store::Store> StoreTasks<'_, S> {
         let project = input["project"].as_str().unwrap_or_default();
         let slug = input["slug"].as_str().unwrap_or_default();
         let record = |slug: &str, doc: &rdm_core::document::Document<rdm_core::model::Task>| {
-            let mut out = serde_json::to_value(rdm_core::json::task_to_json(slug, doc, None))
-                .expect("a task serialises");
+            // The keys `task.get` answers (`rdm_ext_tasks::json::TaskRecordJson`),
+            // built here because this crate does not depend on the tasks
+            // extension.
+            let fm = &doc.frontmatter;
+            let mut out = json!({
+                "kind": "task",
+                "slug": slug,
+                "ref": format!("task/{slug}"),
+                "review_ref": format!("task/{slug}"),
+                "project": fm.project,
+                "title": fm.title,
+                "status": fm.status.to_string(),
+                "priority": fm.priority.to_string(),
+                "created": fm.created.to_string(),
+                "body": doc.body,
+            });
+            if let Some(tags) = &fm.tags {
+                out["tags"] = json!(tags);
+            }
+            if let Some(completed) = &fm.completed {
+                out["completed"] = json!(completed.to_string());
+            }
+            if let Some(commit) = &fm.commit {
+                out["commit"] = json!(commit);
+            }
+            if let Some(head) = &fm.started_head {
+                out["started_head"] = json!(head);
+            }
+            if let Some(reason) = &fm.close_reason {
+                out["close_reason"] = json!(reason);
+            }
+            if let Some(o) = &fm.gate_override {
+                out["gate_override"] = serde_json::to_value(o).expect("a gate override serialises");
+            }
             if let Some(sha) = &doc.frontmatter.review_sha {
                 out["review_sha"] = json!(sha);
             }

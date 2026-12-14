@@ -42,7 +42,7 @@ pub fn run(
                 bail!("--body and --no-edit only apply to --into; omit them with --roadmap-slug");
             }
             let doc = commands::commit_mutation(&mut store, "failed to promote task", |s| {
-                rdm_core::ops::task::promote_task(s, &project, &task_slug, &new_roadmap)
+                rdm_ext_tasks::ops::promote_task(s, &project, &task_slug, &new_roadmap)
             })?;
             println!(
                 "Promoted task '{task_slug}' → roadmap '{}'",
@@ -53,7 +53,7 @@ pub fn run(
             let body_override = commands::resolve_body(body, no_edit)?;
             let (phase_doc, task_doc) =
                 commands::commit_mutation(&mut store, "failed to consolidate task", |s| {
-                    rdm_core::ops::task::consolidate_task_into_roadmap(
+                    rdm_ext_tasks::ops::consolidate_task_into_roadmap(
                         s,
                         &project,
                         &task_slug,

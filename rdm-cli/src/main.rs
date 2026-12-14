@@ -211,6 +211,7 @@ fn run() -> Result<()> {
             )?;
         }
 
+        #[cfg(feature = "ext-tasks")]
         Command::Task { command } => {
             let mut store = commands::make_store(&root)?;
             commands::task::run(
@@ -238,6 +239,7 @@ fn run() -> Result<()> {
             commands::run::run(command, &mut store, &repo_config, &global_config, format)?;
         }
 
+        #[cfg(feature = "ext-tasks")]
         Command::Promote {
             task_slug,
             roadmap_slug,

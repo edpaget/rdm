@@ -180,34 +180,11 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::TaskAlreadyConsolidated(slug) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
-                detail: Some(format!(
-                    "task '{slug}' is already terminal and cannot be consolidated into a roadmap"
-                )),
-                instance: None,
-            },
             Error::CyclicDependency(msg) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Conflict".to_string(),
                 status: 409,
                 detail: Some(format!("cyclic dependency: {msg}")),
-                instance: None,
-            },
-            Error::TaskMergeIntoSelf(slug) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some(format!("cannot merge task '{slug}' into itself")),
-                instance: None,
-            },
-            Error::TaskMergeNoSources => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Bad Request".to_string(),
-                status: 400,
-                detail: Some("no source tasks to merge".to_string()),
                 instance: None,
             },
             Error::AlreadyInitialized => ProblemDetail {
@@ -565,6 +542,32 @@ mod tests {
         assert_eq!(pd.status, 422);
         assert_eq!(pd.title, "Unprocessable Content");
         assert_eq!(pd.detail, Some(err.to_string()));
+    }
+
+    /// The tasks extension's refusals reach the server by class, with the
+    /// statuses they had as core errors: 409 for consolidating a terminal
+    /// task, 400 for a self-merge or a merge with no sources.
+    #[test]
+    fn task_refusals_keep_their_statuses() {
+        for (err, status, title) in [
+            (
+                rdm_ext_tasks::Error::TaskAlreadyConsolidated("fix".to_string()),
+                409,
+                "Conflict",
+            ),
+            (
+                rdm_ext_tasks::Error::TaskMergeIntoSelf("fix".to_string()),
+                400,
+                "Bad Request",
+            ),
+            (rdm_ext_tasks::Error::TaskMergeNoSources, 400, "Bad Request"),
+        ] {
+            let message = err.to_string();
+            let pd = ProblemDetail::from(&err.into_extension_error());
+            assert_eq!(pd.status, status, "{message}");
+            assert_eq!(pd.title, title, "{message}");
+            assert_eq!(pd.detail.as_deref(), Some(message.as_str()));
+        }
     }
 
     #[test]

@@ -14,13 +14,15 @@ use rdm_core::item_ref::ItemKind;
 use rdm_core::model::PlanStatus;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::RunDriver;
+#[cfg(feature = "ext-tasks")]
+use rdm_core::model::TaskStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
-use rdm_core::model::{
-    Difficulty, ModelTier, PhaseStatus, Priority, RoadmapSort, TaskStatus, TaskStatusFilter,
-};
+use rdm_core::model::{Difficulty, ModelTier, PhaseStatus, Priority, RoadmapSort};
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
+#[cfg(feature = "ext-tasks")]
+use rdm_ext_tasks::ops::TaskStatusFilter;
 
 #[derive(Parser)]
 #[command(
@@ -119,6 +121,7 @@ pub(crate) enum Command {
         command: PhaseCommand,
     },
     /// Manage tasks.
+    #[cfg(feature = "ext-tasks")]
     Task {
         #[command(subcommand)]
         command: TaskCommand,
@@ -149,6 +152,7 @@ pub(crate) enum Command {
         command: RunCommand,
     },
     /// Promote a task to a new roadmap, or consolidate it into an existing one.
+    #[cfg(feature = "ext-tasks")]
     Promote {
         /// Task slug to promote.
         task_slug: String,
@@ -695,8 +699,9 @@ impl Command {
             }
             | Command::Phase {
                 command: PhaseCommand::Show { numbered, .. },
-            }
-            | Command::Task {
+            } => *numbered,
+            #[cfg(feature = "ext-tasks")]
+            Command::Task {
                 command: TaskCommand::Show { numbered, .. },
             } => *numbered,
             #[cfg(feature = "ext-plans")]
@@ -1332,6 +1337,7 @@ impl From<RunEndArg> for rdm_ext_runs::ops::RunEnd {
     }
 }
 
+#[cfg(feature = "ext-tasks")]
 #[derive(Subcommand)]
 pub(crate) enum TaskCommand {
     /// Create a new task.

@@ -18,9 +18,9 @@ const UNPARSEABLE: &str = "---\nstatus: [unclosed\n---\n";
 fn seed() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
-    rdm_core::ops::task::create_task(
+    rdm_ext_tasks::ops::create_task(
         &mut store,
-        rdm_core::ops::CreateTask {
+        rdm_ext_tasks::ops::CreateTask {
             project: PROJECT,
             slug: "solo",
             title: "Solo",

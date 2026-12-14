@@ -565,7 +565,11 @@ pub fn write_roadmap(
 /// Returns [`Error::LinksFloorConfigParse`] if `rdm.toml` is not valid
 /// TOML, [`Error::InvalidConfigValue`] if its `min_rdm_version` is
 /// malformed, or [`Error::Io`] if reading or writing it fails.
-pub(crate) fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
+///
+/// Public so the tasks extension's `promote_task` (`rdm_ext_tasks::ops`),
+/// which writes a link-spelled roadmap directly, raises the floor exactly
+/// as [`write_roadmap`] does.
+pub fn ensure_links_min_rdm_version(store: &mut impl Store) -> Result<()> {
     if let Some(raised) = links_floor_raise(store)? {
         store.write(&crate::paths::config_path(), raised)?;
     }

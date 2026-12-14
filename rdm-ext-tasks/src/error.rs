@@ -1,0 +1,198 @@
+//! The tasks extension's errors: the refusals of consolidating and merging
+//! tasks, plus every `rdm_core` error the task logic passes on.
+//!
+//! [`Error::Core`] is transparent: it prints as the core error prints and
+//! hands on the core error's own source, so an error chain reads exactly as
+//! it did when the task logic lived in `rdm-core`. Every refusal's text is
+//! the text it had there, byte for byte, and
+//! [`Error::into_extension_error`] gives it the code (`tasks.<variant>`)
+//! and class it had as a core error.
+
+use std::fmt;
+
+use rdm_extkit::{Kit, kebab};
+use rdm_host::{ErrorClass, ExtensionError};
+
+/// Errors the task logic returns.
+#[derive(Debug)]
+pub enum Error {
+    /// An `rdm_core` error: a task, roadmap, phase or project that cannot be
+    /// read or written.
+    Core(rdm_core::error::Error),
+    /// The task is already in a terminal status (`done` or `wont-fix`) and
+    /// cannot be consolidated into a roadmap — a task can only be folded
+    /// once.
+    TaskAlreadyConsolidated(String),
+    /// A task merge named the survivor as one of its own sources — a task
+    /// cannot be merged into itself. Carries the offending slug.
+    TaskMergeIntoSelf(String),
+    /// A task merge was requested with no source tasks to fold in.
+    TaskMergeNoSources,
+}
+
+/// A `Result` whose error is the tasks extension's [`Error`].
+pub type Result<T> = std::result::Result<T, Error>;
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::TaskAlreadyConsolidated(slug) => {
+                write!(
+                    f,
+                    "task '{slug}' is already terminal and cannot be consolidated into a roadmap"
+                )
+            }
+            Error::TaskMergeIntoSelf(slug) => {
+                write!(
+                    f,
+                    "cannot merge task '{slug}' into itself — remove it from --from"
+                )
+            }
+            Error::TaskMergeNoSources => {
+                write!(
+                    f,
+                    "no source tasks to merge — pass at least one --from <slug>"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            // Transparent: the core error's own source, not the core error,
+            // so a chain does not print its message twice.
+            Error::Core(err) => std::error::Error::source(err),
+            _ => None,
+        }
+    }
+}
+
+impl From<rdm_core::error::Error> for Error {
+    fn from(err: rdm_core::error::Error) -> Self {
+        Error::Core(err)
+    }
+}
+
+impl From<rdm_core::kernel::Error> for Error {
+    fn from(err: rdm_core::kernel::Error) -> Self {
+        Error::Core(err.into())
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(err: std::io::Error) -> Self {
+        Error::Core(err.into())
+    }
+}
+
+impl Error {
+    /// The class this error had as an `rdm_core` error, from the one table
+    /// `rdm_extkit::class_of` keeps for core errors: a state conflict is
+    /// `conflict`, a validation failure of what the caller passed
+    /// `invalid-input`.
+    #[must_use]
+    pub fn class(&self) -> ErrorClass {
+        match self {
+            Error::Core(err) => rdm_extkit::class_of(err),
+            Error::TaskAlreadyConsolidated(..) => ErrorClass::Conflict,
+            Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
+        }
+    }
+
+    /// The error as the tasks extension reports it from an operation.
+    ///
+    /// A core error goes through the `tasks` kit's core mapping. A task
+    /// refusal keeps its message and gets the code `tasks.<variant in
+    /// kebab-case>` (`tasks.task-merge-into-self`) and its
+    /// [`class`](Self::class), so every `task.*` error code and class is the
+    /// one it had when the logic lived in `rdm-core`.
+    #[must_use]
+    pub fn into_extension_error(self) -> ExtensionError {
+        let kit = Kit::new(crate::TasksExtension::NAME);
+        match self {
+            Error::Core(err) => kit.core(err),
+            err => {
+                let debug = format!("{err:?}");
+                let variant: String = debug
+                    .chars()
+                    .take_while(char::is_ascii_alphanumeric)
+                    .collect();
+                let class = err.class();
+                ExtensionError::new(
+                    format!("{}.{}", kit.ns(), kebab(&variant)),
+                    err.to_string(),
+                    class,
+                )
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_core_error_prints_and_chains_as_the_core_error_does() {
+        let core = rdm_core::error::Error::TaskNotFound("x".to_string());
+        let message = core.to_string();
+        let err = Error::from(core);
+        assert_eq!(err.to_string(), message);
+        assert!(std::error::Error::source(&err).is_none());
+
+        let core = rdm_core::error::Error::Io(std::io::Error::other("disk"));
+        let err = Error::from(core);
+        let source =
+            std::error::Error::source(&err).expect("Error::Core passes the source through");
+        assert_eq!(source.to_string(), "disk");
+    }
+
+    /// Every refusal that moved here from `rdm_core::error::Error` keeps the
+    /// text and the class `rdm_extkit::class_of` gave it there, and the code
+    /// `tasks.<variant>` the `tasks` kit gave it.
+    #[test]
+    fn every_moved_refusal_keeps_its_text_code_and_class() {
+        let cases = [
+            (
+                Error::TaskAlreadyConsolidated("x".to_string()),
+                "task 'x' is already terminal and cannot be consolidated into a roadmap",
+                "tasks.task-already-consolidated",
+                ErrorClass::Conflict,
+            ),
+            (
+                Error::TaskMergeIntoSelf("x".to_string()),
+                "cannot merge task 'x' into itself — remove it from --from",
+                "tasks.task-merge-into-self",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::TaskMergeNoSources,
+                "no source tasks to merge — pass at least one --from <slug>",
+                "tasks.task-merge-no-sources",
+                ErrorClass::InvalidInput,
+            ),
+        ];
+        for (err, message, code, class) in cases {
+            assert_eq!(err.to_string(), message, "{code}");
+            assert_eq!(err.class(), class, "{code}");
+            let ext = err.into_extension_error();
+            assert_eq!(ext.code, code);
+            assert_eq!(ext.class, class, "{code}");
+            assert_eq!(ext.message, message, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_core_error_keeps_the_kits_code_and_class() {
+        let err = Error::from(rdm_core::error::Error::TaskNotFound("x".to_string()));
+        let got = err.into_extension_error();
+        let expected =
+            Kit::new("tasks").core(rdm_core::error::Error::TaskNotFound("x".to_string()));
+        assert_eq!(got.code, expected.code);
+        assert_eq!(got.class, expected.class);
+        assert_eq!(got.message, expected.message);
+    }
+}

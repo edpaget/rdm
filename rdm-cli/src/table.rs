@@ -1,12 +1,14 @@
 use rdm_core::display::RoadmapWithPhases;
 use rdm_core::document::Document;
+use rdm_core::model::Phase;
 #[cfg(feature = "ext-plans")]
 use rdm_core::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::Run;
-use rdm_core::model::{Phase, Task};
+#[cfg(feature = "ext-tasks")]
+use rdm_core::model::Task;
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;
@@ -84,6 +86,7 @@ pub fn format_phase_table(phases: &[(String, Document<Phase>)]) -> String {
 /// A trailing `Tags` column is appended after `Priority` only when at least
 /// one listed task carries a non-empty tag list; untagged rows render an
 /// empty cell.
+#[cfg(feature = "ext-tasks")]
 pub fn format_task_table(tasks: &[(String, Document<Task>)]) -> String {
     if tasks.is_empty() {
         return "No tasks found.\n".to_string();
@@ -263,6 +266,7 @@ mod tests {
         Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict,
     };
 
+    #[cfg(feature = "ext-tasks")]
     fn task_doc(slug: &str, tags: Option<Vec<String>>) -> (String, Document<Task>) {
         use rdm_core::model::{Priority, TaskStatus};
         let doc = Document {
@@ -305,6 +309,7 @@ mod tests {
         (doc, Vec::new())
     }
 
+    #[cfg(feature = "ext-tasks")]
     #[test]
     fn task_table_appends_tags_column_only_when_tagged() {
         let untagged = vec![task_doc("plain", None)];
@@ -335,6 +340,7 @@ mod tests {
         assert!(out.contains("bug, ui"), "missing joined tags in:\n{out}");
     }
 
+    #[cfg(feature = "ext-tasks")]
     #[test]
     fn tags_column_omitted_for_empty_tag_lists() {
         let tasks = vec![task_doc("empty", Some(vec![]))];

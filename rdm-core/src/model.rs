@@ -144,8 +144,8 @@ impl PhaseStatus {
     /// `NeedsReview`, or `Reviewed`.
     ///
     /// These are the phases someone has started and not yet landed — the
-    /// set `rdm tree --active` and `rdm phase list --active` show. Mirrored
-    /// by [`TaskStatus::is_active`].
+    /// set `rdm tree --active` and `rdm phase list --active` show. The tasks
+    /// extension's `rdm_ext_tasks::ops::is_active` mirrors it for tasks.
     #[must_use]
     pub fn is_active(&self) -> bool {
         matches!(
@@ -233,20 +233,6 @@ impl TaskStatus {
             | TaskStatus::Reviewed
             | TaskStatus::Done => None,
         }
-    }
-
-    /// Returns `true` for the "active work" group: `InProgress`,
-    /// `NeedsReview`, or `Reviewed`.
-    ///
-    /// These are the tasks someone has started and not yet landed — the set
-    /// `rdm tree --active` and `rdm task list --active` show. Mirrors
-    /// [`PhaseStatus::is_active`].
-    #[must_use]
-    pub fn is_active(&self) -> bool {
-        matches!(
-            self,
-            TaskStatus::InProgress | TaskStatus::NeedsReview | TaskStatus::Reviewed
-        )
     }
 }
 
@@ -478,18 +464,6 @@ impl FromStr for Effort {
     }
 }
 
-/// Filter value for task list status filtering.
-///
-/// Wraps the special `"all"` keyword alongside real [`TaskStatus`] values,
-/// giving clap proper validation without a raw `String`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskStatusFilter {
-    /// Show tasks of all statuses.
-    All,
-    /// Show tasks matching this specific status.
-    Status(TaskStatus),
-}
-
 impl fmt::Display for Priority {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -515,26 +489,6 @@ impl FromStr for Priority {
                 other,
                 "low, medium, high, or critical",
             )),
-        }
-    }
-}
-
-impl fmt::Display for TaskStatusFilter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TaskStatusFilter::All => write!(f, "all"),
-            TaskStatusFilter::Status(s) => write!(f, "{s}"),
-        }
-    }
-}
-
-impl FromStr for TaskStatusFilter {
-    type Err = ParseError;
-
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match s {
-            "all" => Ok(TaskStatusFilter::All),
-            other => other.parse::<TaskStatus>().map(TaskStatusFilter::Status),
         }
     }
 }
@@ -743,8 +697,8 @@ pub struct Task {
     /// The commit the task's worktree was at when the task's own work
     /// began. Write-once, mirroring [`Phase::started_head`] exactly: set
     /// only by an explicit commit SHA passed to
-    /// [`crate::ops::task::update_task`]'s `started_head` argument (the
-    /// CLI's `task update --start-commit <sha>`), never by a status
+    /// the tasks extension's `update_task` as its `started_head` argument
+    /// (the CLI's `task update --start-commit <sha>`), never by a status
     /// transition, and a second write against a task that already has a
     /// recorded value is rejected with
     /// [`crate::error::Error::StartHeadAlreadyRecorded`].
@@ -3283,26 +3237,6 @@ comments: []
     }
 
     #[test]
-    fn task_status_is_active_is_the_started_unlanded_group() {
-        let active = [
-            TaskStatus::InProgress,
-            TaskStatus::NeedsReview,
-            TaskStatus::Reviewed,
-        ];
-        for s in [
-            TaskStatus::Open,
-            TaskStatus::InProgress,
-            TaskStatus::NeedsReview,
-            TaskStatus::Reviewed,
-            TaskStatus::Done,
-            TaskStatus::Blocked,
-            TaskStatus::WontFix,
-        ] {
-            assert_eq!(s.is_active(), active.contains(&s), "{s}");
-        }
-    }
-
-    #[test]
     fn review_target_item_ref_per_kind() {
         let rm = ReviewTarget::Item(ItemRef::Roadmap {
             roadmap: "alpha".into(),
@@ -3514,25 +3448,6 @@ comments: []
         assert_eq!(yaml.trim(), "hard");
         let yaml = crate::frontmatter::to_string(&ModelTier::Large).unwrap();
         assert_eq!(yaml.trim(), "large");
-    }
-
-    #[test]
-    fn task_status_filter_all() {
-        let f: TaskStatusFilter = "all".parse().unwrap();
-        assert_eq!(f, TaskStatusFilter::All);
-        assert_eq!(f.to_string(), "all");
-    }
-
-    #[test]
-    fn task_status_filter_specific() {
-        let f: TaskStatusFilter = "done".parse().unwrap();
-        assert_eq!(f, TaskStatusFilter::Status(TaskStatus::Done));
-        assert_eq!(f.to_string(), "done");
-    }
-
-    #[test]
-    fn task_status_filter_invalid() {
-        assert!("invalid".parse::<TaskStatusFilter>().is_err());
     }
 
     #[test]

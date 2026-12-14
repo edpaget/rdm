@@ -32,6 +32,7 @@ pub mod phase;
 #[cfg(feature = "ext-plans")]
 pub mod plan;
 pub mod project;
+#[cfg(feature = "ext-tasks")]
 pub mod promote;
 pub mod roadmap;
 #[cfg(feature = "ext-runs")]
@@ -40,6 +41,7 @@ pub mod run;
 pub mod search;
 pub mod session;
 pub mod tag;
+#[cfg(feature = "ext-tasks")]
 pub mod task;
 pub mod tree;
 
@@ -193,6 +195,15 @@ pub fn map_body_clobber(err: anyhow::Error) -> anyhow::Error {
         || matches!(
             err.downcast_ref::<rdm_ext_plans::Error>(),
             Some(rdm_ext_plans::Error::Core(
+                rdm_core::error::Error::BodyClobberRefused
+            ))
+        );
+    // `task update`'s refusal arrives wrapped by the tasks extension.
+    #[cfg(feature = "ext-tasks")]
+    let refused = refused
+        || matches!(
+            err.downcast_ref::<rdm_ext_tasks::Error>(),
+            Some(rdm_ext_tasks::Error::Core(
                 rdm_core::error::Error::BodyClobberRefused
             ))
         );
