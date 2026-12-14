@@ -821,6 +821,25 @@ pub fn remove_phase(
     Ok(())
 }
 
+/// The `started_head` recorded on phase `phase_stem` of `roadmap`, if any:
+/// what a status write passes to `rdm_extkit::status::prepare_write` as the
+/// recorded value. Both `rdm phase update` and the `phase.update` host
+/// operation read it here.
+///
+/// A phase that cannot be read records nothing here; the write that follows
+/// reports why.
+#[must_use]
+pub fn recorded_started_head(
+    store: &impl Store,
+    project: &str,
+    roadmap: &str,
+    phase_stem: &str,
+) -> Option<String> {
+    crate::io::load_phase(store, project, roadmap, phase_stem)
+        .ok()
+        .and_then(|doc| doc.frontmatter.started_head)
+}
+
 /// Resolves a phase identifier to a file stem.
 ///
 /// If `identifier` parses as a `u32`, looks up the phase by number: every
@@ -1089,5 +1108,63 @@ mod tests {
             "{frontmatter}"
         );
         assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+    }
+
+    #[test]
+    fn recorded_started_head_reads_the_phase_and_is_none_when_it_cannot() {
+        let mut store = MemoryStore::new();
+        crate::ops::init::init(&mut store).unwrap();
+        crate::ops::project::create_project(&mut store, "acme", "Acme").unwrap();
+        crate::ops::roadmap::create_roadmap(
+            &mut store,
+            crate::ops::roadmap::CreateRoadmap {
+                project: "acme",
+                slug: "r",
+                title: "R",
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        create_phase(
+            &mut store,
+            CreatePhase {
+                project: "acme",
+                roadmap: "r",
+                slug: "a",
+                title: "A",
+                number: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_started_head(&store, "acme", "r", "phase-1-a"),
+            None
+        );
+
+        let head = "c".repeat(40);
+        update_phase(
+            &mut store,
+            "acme",
+            "r",
+            "phase-1-a",
+            None,
+            TagsUpdate::Keep,
+            BodyUpdate::Keep,
+            None,
+            None,
+            None,
+            Some(head.clone()),
+            TitleUpdate::Keep,
+        )
+        .unwrap();
+        assert_eq!(
+            recorded_started_head(&store, "acme", "r", "phase-1-a"),
+            Some(head)
+        );
+        assert_eq!(
+            recorded_started_head(&store, "acme", "r", "phase-9-x"),
+            None
+        );
     }
 }

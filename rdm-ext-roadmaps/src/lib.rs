@@ -705,11 +705,8 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     };
     rdm_core::ops::status_write::check_source_binding(&request)
         .map_err(|err| status::write_refusal(KIT, err))?;
-    // A phase that cannot be read records nothing here; the write below
-    // reports why.
-    let recorded_started_head = rdm_core::io::load_phase(store, &project, &roadmap, &stem)
-        .ok()
-        .and_then(|doc| doc.frontmatter.started_head);
+    let recorded_started_head =
+        rdm_core::ops::phase::recorded_started_head(store, &project, &roadmap, &stem);
     let gate_enabled = status::gate_enabled(KIT, store, &project);
     let status::PreparedWrite {
         prepared,
