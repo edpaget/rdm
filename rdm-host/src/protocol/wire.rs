@@ -646,17 +646,20 @@ pub struct WireLayout {
 }
 
 /// An alias: `{var, form: "u32", field}` or `{var, form:
-/// "numbered-prefix", prefix}`.
+/// "numbered-prefix", prefix}`. The `numbered-prefix` form is protocol
+/// 0.1.4's; a 0.1.3 peer knows only `u32`, with `field` required, so it
+/// cannot decode a registry declaring the other form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireAlias {
     /// The ID variable.
     pub var: String,
     /// The spellings it accepts: `u32` or `numbered-prefix`.
     pub form: String,
-    /// The frontmatter field of a `u32` alias.
+    /// The frontmatter field of a `u32` alias; required for that form
+    /// only, and absent from the other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
-    /// The prefix of a `numbered-prefix` alias.
+    /// The prefix of a `numbered-prefix` alias (protocol 0.1.4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefix: Option<String>,
 }

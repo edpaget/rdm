@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.3`.** It is the host API version,
+**Protocol version: `0.1.4`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -31,6 +31,18 @@ kind registry the host sends (**Registry** below): a part's `name`, the
 `ref_keys` and `commit` roles, and each reference field's `backlinks` and
 `link_floor`. Each has a default an older peer's kind decodes to (a part's
 `name` defaults to its list field), so the change is additive.
+
+`0.1.4` adds a second alias form to the registry, `numbered-prefix`, with
+its `prefix`; a `u32` alias still carries its `field`, which only that form
+requires, and is encoded as before. The phase kind declares one on `stem`
+(`"prefix": "phase-"`), so a legacy `phase-<n>-<slug>` stem names the bare
+`<slug>` phase. A `0.1.3` registry decodes unchanged, but the change is
+not additive for a child that decodes `host/kinds` against the `0.1.3`
+schema (`form` only `u32`, `field` required): it fails to decode the phase
+kind. The version stays within `0.1` because no rdm release has shipped
+the protocol, so no released extension decodes a `0.1.3` registry. An
+extension that resolves legacy phase stems through the registry should
+require `"^0.1.4"`, since an older host sends no `numbered-prefix` alias.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -1083,7 +1095,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.3"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.4"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}
