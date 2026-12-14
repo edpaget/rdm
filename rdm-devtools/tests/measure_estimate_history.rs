@@ -12,7 +12,7 @@ use rdm_core::model::{
     PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
 };
 use rdm_core::ops::{
-    self, BodyUpdate, CreatePhase, CreatePlan, CreateRoadmap, CreateTask, TagsUpdate, TitleUpdate,
+    self, BodyUpdate, CreatePhase, CreateRoadmap, CreateTask, TagsUpdate, TitleUpdate,
 };
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -22,6 +22,7 @@ use rdm_devtools::measure::estimate_history::prompt::{
     EstimatorPrompt, NodeEstimatorPrompt, default_estimator_lib,
 };
 use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
+use rdm_ext_plans::ops::CreatePlan;
 use rdm_ext_runs::ops::CreateRun;
 use rdm_store_git::GitStore;
 use serde_json::Value;
@@ -123,7 +124,7 @@ fn plan_repo() -> tempfile::TempDir {
         roadmap: "r".to_owned(),
         stem: bouncy.clone(),
     };
-    ops::plan::create_plan(
+    rdm_ext_plans::ops::create_plan(
         &mut store,
         CreatePlan {
             project: "p",

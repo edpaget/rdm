@@ -230,6 +230,7 @@ fn run() -> Result<()> {
 
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
 
+        #[cfg(feature = "ext-plans")]
         Command::Plan { command } => {
             let mut store = commands::make_store(&root)?;
             commands::plan::run(command, &mut store, &repo_config, format)?;

@@ -2430,12 +2430,41 @@ fn a_malformed_sibling_phase_fails_a_number_lookup_naming_that_file() {
 
 const TASK_TEXT: &str =
     "---\nproject: fbm\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n---\n";
+/// Writes draft plan `slug` of `project`, implementing task `task`, as the
+/// plan kind's typed view: the plan operations live in the plans
+/// extension, outside rdm-core.
+fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, task: &str) {
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
+    rdm_core::io::write_plan(
+        store,
+        project,
+        slug,
+        &Document {
+            frontmatter: rdm_core::model::Plan {
+                project: project.to_string(),
+                plan: slug.to_string(),
+                title: title.to_string(),
+                implements: rdm_core::item_ref::ItemRef::Task {
+                    slug: task.to_string(),
+                },
+                supersedes: None,
+                status: rdm_core::model::PlanStatus::Draft,
+                created: day,
+                updated: day,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        },
+    )
+    .unwrap();
+}
+
 const PLAN_TEXT: &str = "---\nproject: fbm\nplan: x\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n";
 const REVIEW_TEXT: &str = "---\nid: r\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments: []\n---\n";
 
 #[test]
 fn listing_skips_what_is_not_a_document_of_the_kind() {
-    use rdm_core::ops::{phase, plan, roadmap, task};
+    use rdm_core::ops::{phase, roadmap, task};
 
     let mut store = setup_with_roadmap();
     let p = "projects/fbm";
@@ -2478,12 +2507,12 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         .map(|(slug, _)| slug)
         .collect();
     assert_eq!(listed, expected, "task::list_tasks");
-    let listed: Vec<String> = plan::list_plans(&store, "fbm")
+    let listed: Vec<String> = rdm_core::io::list_plans(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(slug, _)| slug)
         .collect();
-    assert_eq!(listed, expected, "plan::list_plans");
+    assert_eq!(listed, expected, "io::list_plans");
     let listed: Vec<String> = rdm_core::io::list_reviews(&store, "fbm")
         .unwrap()
         .into_iter()
@@ -2542,7 +2571,7 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
 
 #[test]
 fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
-    use rdm_core::ops::{plan, project, task};
+    use rdm_core::ops::{project, task};
 
     // Before the kind registry, listing these failed: the lister stripped
     // every `.md` off `x.md.md` and then could not load task `x`.
@@ -2558,20 +2587,10 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
         },
     )
     .unwrap();
-    plan::create_plan(
-        &mut store,
-        rdm_core::ops::CreatePlan {
-            project: "p",
-            slug: "y.md",
-            title: "Y",
-            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
-                slug: "x.md".to_string(),
-            }),
-            supersedes: None,
-            body: None,
-        },
-    )
-    .unwrap();
+    // A plan is written as its kind's typed view: the plan operations live
+    // in the plans extension, outside rdm-core, whose
+    // `create_plan_keeps_a_slug_ending_in_md` covers `create_plan`.
+    write_plan(&mut store, "p", "y.md", "Y", "x.md");
 
     let tasks: Vec<(String, String)> = task::list_tasks(&store, "p")
         .unwrap()
@@ -2587,7 +2606,7 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
         "X"
     );
 
-    let plans: Vec<(String, String)> = plan::list_plans(&store, "p")
+    let plans: Vec<(String, String)> = rdm_core::io::list_plans(&store, "p")
         .unwrap()
         .into_iter()
         .map(|(slug, doc)| (slug, doc.frontmatter.title))
@@ -2606,7 +2625,7 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
 fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     use chrono::{TimeZone, Utc};
     use rdm_core::conflict::{ConflictItem, ConflictItemKind, classify_path};
-    use rdm_core::ops::{phase, plan, project, roadmap, task};
+    use rdm_core::ops::{phase, project, roadmap, task};
     use rdm_core::paths::describe_path;
     use rdm_core::store::{DirEntryKind, RelPath};
 
@@ -2646,20 +2665,7 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         },
     )
     .unwrap();
-    plan::create_plan(
-        &mut store,
-        rdm_core::ops::CreatePlan {
-            project: "p",
-            slug: "fix-it-plan",
-            title: "Plan",
-            implements: ReviewTarget::from(rdm_core::item_ref::ItemRef::Task {
-                slug: "fix-it".to_string(),
-            }),
-            supersedes: None,
-            body: None,
-        },
-    )
-    .unwrap();
+    write_plan(&mut store, "p", "fix-it-plan", "Plan", "fix-it");
     // A review is written as its kind's typed view: the review operations
     // live in the reviews extension, outside rdm-core.
     let review_id = "2026-09-24-1529-c3d4".to_string();

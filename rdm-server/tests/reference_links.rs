@@ -184,9 +184,9 @@ fn seed_corpus(body: &str) -> TempDir {
         )
         .unwrap();
     }
-    rdm_core::ops::plan::create_plan(
+    rdm_ext_plans::ops::create_plan(
         &mut store,
-        rdm_core::ops::plan::CreatePlan {
+        rdm_ext_plans::ops::CreatePlan {
             project: "demo",
             slug: "p",
             title: "P",
@@ -446,9 +446,9 @@ fn seed_edge_corpus() -> (TempDir, String) {
             "Covers [t](rdm:task/t).",
         ),
     ] {
-        ops::plan::create_plan(
+        rdm_ext_plans::ops::create_plan(
             &mut store,
-            ops::plan::CreatePlan {
+            rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
                 title: slug,

@@ -71,7 +71,7 @@ Each refusal names the missing record **and** the command that would create it.
 
 (a) → (b) → (c), always, so the first failure reported is the most specific one
 the operator can act on. Reporting (c) before (a) would tell someone to clean a
-worktree when the real problem is that no plan exists. `ops::plan::create_plan`
+worktree when the real problem is that no plan exists. `rdm_ext_plans::ops::create_plan`
 documents its own fixed order for the same reason.
 
 A `superseded` plan is not `approved`, so (a) fails first and the operator is

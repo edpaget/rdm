@@ -401,7 +401,7 @@ pub(crate) mod every_kind_support {
 
     use crate::document::{Document, UnknownKeys};
     use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
-    use crate::ops::{CreatePhase, CreatePlan, CreateRoadmap, CreateTask, ReasonUpdate};
+    use crate::ops::{CreatePhase, CreateRoadmap, CreateTask, ReasonUpdate};
     use crate::store::{MemoryStore, Store};
 
     use super::{ACTIVE, RUN, builtin};
@@ -414,12 +414,47 @@ pub(crate) mod every_kind_support {
         pub(crate) run: String,
     }
 
+    /// Writes draft plan `slug` of `project` as the plan kind's typed view,
+    /// dated 2026-09-24: the plan operations live in the plans extension,
+    /// outside this crate.
+    pub(crate) fn write_plan(
+        store: &mut MemoryStore,
+        project: &str,
+        slug: &str,
+        title: &str,
+        implements: crate::item_ref::ItemRef,
+        supersedes: Option<crate::item_ref::ItemRef>,
+        body: &str,
+    ) {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
+        crate::io::write_plan(
+            store,
+            project,
+            slug,
+            &Document {
+                frontmatter: crate::model::Plan {
+                    project: project.to_string(),
+                    plan: slug.to_string(),
+                    title: title.to_string(),
+                    implements,
+                    supersedes,
+                    status: crate::model::PlanStatus::Draft,
+                    created: day,
+                    updated: day,
+                },
+                body: body.to_string(),
+                unknown: crate::document::UnknownKeys::default(),
+            },
+        )
+        .unwrap();
+    }
+
     /// A store holding project `p`; roadmap `live` with phase
     /// `phase-1-first`; roadmap `old`, with the same phase, archived; task
     /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
     /// a run with an ended unit.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
-        use crate::ops::{phase, plan, project, roadmap, task};
+        use crate::ops::{phase, project, roadmap, task};
 
         let mut store = MemoryStore::new();
         project::create_project(&mut store, "p", "P").unwrap();
@@ -476,20 +511,19 @@ pub(crate) mod every_kind_support {
             ReasonUpdate::Set("done\nhere".to_string()),
         )
         .unwrap();
-        plan::create_plan(
+        // A plan is written as its kind's typed view: the plan operations
+        // live in the plans extension, outside this crate.
+        write_plan(
             &mut store,
-            CreatePlan {
-                project: "p",
-                slug: "fix-it-plan",
-                title: "Plan",
-                implements: ReviewTarget::from(crate::item_ref::ItemRef::Task {
-                    slug: "fix-it".to_string(),
-                }),
-                supersedes: None,
-                body: Some("## Approach\n\nSteps.\n"),
+            "p",
+            "fix-it-plan",
+            "Plan",
+            crate::item_ref::ItemRef::Task {
+                slug: "fix-it".to_string(),
             },
-        )
-        .unwrap();
+            None,
+            "## Approach\n\nSteps.\n",
+        );
         // A review is written as its kind's typed view: the review
         // operations live in the reviews extension, outside this crate.
         let review_id = "2026-09-24-1529-c3d4".to_string();
@@ -779,7 +813,7 @@ mod tests {
 
     #[test]
     fn every_document_rdm_writes_is_enumerated_through_a_registered_kind() {
-        use crate::ops::{phase, plan, roadmap, task};
+        use crate::ops::{phase, roadmap, task};
 
         let (store, ids_written) = store_with_every_kind();
         let p = [("project", "p")];
@@ -846,7 +880,10 @@ mod tests {
             ["phase-1-first"]
         );
         assert_eq!(ids(task::list_tasks(&store, "p").unwrap()), ["fix-it"]);
-        assert_eq!(ids(plan::list_plans(&store, "p").unwrap()), ["fix-it-plan"]);
+        assert_eq!(
+            ids(crate::io::list_plans(&store, "p").unwrap()),
+            ["fix-it-plan"]
+        );
         assert_eq!(
             ids(crate::io::list_reviews(&store, "p").unwrap()),
             [ids_written.review]

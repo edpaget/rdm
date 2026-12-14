@@ -6,10 +6,9 @@
 
 use anyhow::{Context, Result, bail};
 use rdm_core::config::Config;
-use rdm_core::display;
-use rdm_core::json;
 use rdm_core::model::ReviewTarget;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
+use rdm_ext_plans::{display, json};
 
 use super::{commit_mutation, map_body_clobber, maybe_print_uncommitted_hint, resolve_body};
 use crate::paths;
@@ -54,9 +53,9 @@ pub fn run(
             // same contract `task create` carries.
             let body = resolve_body(body, no_edit)?;
             let doc = commit_mutation(store, "failed to create plan", |s| {
-                rdm_core::ops::plan::create_plan(
+                rdm_ext_plans::ops::create_plan(
                     s,
-                    rdm_core::ops::plan::CreatePlan {
+                    rdm_ext_plans::ops::CreatePlan {
                         project: &project,
                         slug: &slug,
                         title: &title,
@@ -92,7 +91,7 @@ pub fn run(
                     .context("failed to load plan")?,
             };
             if numbered {
-                print!("{}", display::render_numbered_body(&doc.body));
+                print!("{}", rdm_core::display::render_numbered_body(&doc.body));
                 return Ok(());
             }
             if no_body {
@@ -100,7 +99,7 @@ pub fn run(
             }
             // Under `--at <sha>` only the body is historical: the reviews and
             // change reviews below are always the current state.
-            let reviews = rdm_core::ops::plan::reviews_on_plan(store, &project, &slug)
+            let reviews = rdm_ext_plans::ops::reviews_on_plan(store, &project, &slug)
                 .context("failed to list reviews for the plan")?;
             // Reviews *on* the plan document and `change/` reviews of the
             // code written against it are kept as two distinct lists — see
@@ -157,13 +156,12 @@ pub fn run(
                 Some(raw) => Some(parse_item_ref(raw, "--implements")?),
                 None => None,
             };
-            let all =
-                rdm_core::ops::plan::list_plans(store, &project).context("failed to list plans")?;
-            let filtered = rdm_core::ops::plan::filter_plans(
+            let all = rdm_core::io::list_plans(store, &project).context("failed to list plans")?;
+            let filtered = rdm_ext_plans::ops::filter_plans(
                 store,
                 &project,
                 all,
-                &rdm_core::ops::plan::PlanFilter { implements, status },
+                &rdm_ext_plans::ops::PlanFilter { implements, status },
             )
             .context("failed to filter plans")?;
 
@@ -200,7 +198,7 @@ pub fn run(
             // is left untouched. A title-only update can't hang on an open pipe.
             let body = BodyUpdate::from_args(body, clear_body)?;
             let doc = commit_mutation(store, "failed to update plan", |s| {
-                rdm_core::ops::plan::update_plan(s, &project, &slug, title, body)
+                rdm_ext_plans::ops::update_plan(s, &project, &slug, title, body)
             })
             .map_err(map_body_clobber)?;
             println!(
@@ -220,7 +218,7 @@ pub fn run(
             }
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to delete plan", |s| {
-                rdm_core::ops::plan::delete_plan(s, &project, &slug)
+                rdm_ext_plans::ops::delete_plan(s, &project, &slug)
             })?;
             println!("Deleted plan '{slug}' from project '{project}'");
         }

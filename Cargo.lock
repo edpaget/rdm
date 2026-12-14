@@ -2268,6 +2268,7 @@ dependencies = [
  "minijinja",
  "rdm-core",
  "rdm-ext-models",
+ "rdm-ext-plans",
  "rdm-ext-reviews",
  "rdm-ext-runs",
  "rdm-host",
@@ -2341,6 +2342,7 @@ dependencies = [
 name = "rdm-ext-plans"
 version = "0.25.0"
 dependencies = [
+ "chrono",
  "rdm-core",
  "rdm-extkit",
  "rdm-host",
@@ -2483,6 +2485,7 @@ dependencies = [
  "pulldown-cmark",
  "rdm-core",
  "rdm-ext-gates",
+ "rdm-ext-plans",
  "rdm-ext-reviews",
  "rdm-ext-search",
  "rdm-git",

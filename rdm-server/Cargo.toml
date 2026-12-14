@@ -42,6 +42,9 @@ pulldown-cmark = { workspace = true }
 git = ["dep:rdm-store-git", "dep:rdm-git"]
 
 [dev-dependencies]
+# Tests seed plans through the plans extension; the server serves no plan
+# routes, so it has no normal dependency on it.
+rdm-ext-plans = { path = "../rdm-ext-plans" }
 tower = { workspace = true }
 tempfile = { workspace = true }
 reqwest = { workspace = true }

@@ -51,13 +51,6 @@ pub enum Error {
     /// not-found error of its own (see [`crate::kind_links::missing`]).
     /// Carries the reference's label, `<kind>/<id>`.
     DocumentNotFound(String),
-    /// A plan with the requested slug already exists.
-    PlanExists(String),
-    /// The phase or task a plan would implement does not exist.
-    PlanImplementsMissing(String),
-    /// A plan's `implements` named a reference kind that cannot be
-    /// implemented (only a phase or a task can be).
-    PlanImplementsInvalidKind(String),
     /// A [`crate::worktree::WorktreeProbe`] bound to one item (via a review
     /// source selection) was asked about a different item. A caller bug, not
     /// a repository failure — deliberately distinct from [`Error::Git`], so
@@ -90,13 +83,6 @@ pub enum Error {
         /// The branch it was registered on.
         expected: String,
     },
-    /// The plan a new plan would supersede does not exist.
-    PlanSupersedesMissing(String),
-    /// A plan's `supersedes` named a reference kind that is not a plan
-    /// (only `plan/<slug>` can be superseded).
-    PlanSupersedesInvalidKind(String),
-    /// A plan named itself in its own `supersedes` field.
-    PlanSupersedesSelf(String),
     /// The specified review was not found.
     ReviewNotFound(String),
     /// A review target reference did not match `roadmap/<slug>`,
@@ -475,24 +461,6 @@ impl std::fmt::Display for Error {
                 )
             }
             Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
-            Error::PlanExists(slug) => {
-                write!(
-                    f,
-                    "plan '{slug}' already exists — choose a different slug, or supersede it with `rdm plan create <new-slug> --supersedes plan/{slug}`"
-                )
-            }
-            Error::PlanImplementsMissing(msg) => {
-                write!(
-                    f,
-                    "plan target not found: {msg} — pass --implements with an existing phase or task"
-                )
-            }
-            Error::PlanImplementsInvalidKind(label) => {
-                write!(
-                    f,
-                    "'{label}' cannot be implemented by a plan — pass --implements phase/<roadmap>/<stem-or-number> or --implements task/<slug>"
-                )
-            }
             Error::ReviewSourceItemMismatch { expected, found } => {
                 write!(
                     f,
@@ -519,24 +487,6 @@ impl std::fmt::Display for Error {
                     "the registered checkout {path} is in detached-HEAD state; it was \
                      registered on branch '{expected}' — run `git switch {expected}` in it, or \
                      re-register the checkout with `rdm worktree add`"
-                )
-            }
-            Error::PlanSupersedesMissing(slug) => {
-                write!(
-                    f,
-                    "superseded plan not found: {slug} — pass --supersedes plan/<slug> naming an existing plan"
-                )
-            }
-            Error::PlanSupersedesInvalidKind(label) => {
-                write!(
-                    f,
-                    "'{label}' is not a plan and cannot be superseded — pass --supersedes plan/<slug> naming an existing plan"
-                )
-            }
-            Error::PlanSupersedesSelf(slug) => {
-                write!(
-                    f,
-                    "plan '{slug}' cannot supersede itself — drop --supersedes, or name a different plan"
                 )
             }
             Error::ReviewNotFound(id) => {

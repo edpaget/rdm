@@ -214,8 +214,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::TaskNotFound(_)
         | E::PlanNotFound(_)
         | E::DocumentNotFound(_)
-        | E::PlanImplementsMissing(_)
-        | E::PlanSupersedesMissing(_)
         | E::ReviewNotFound(_)
         | E::SourceRevisionNotFound { .. }
         | E::SourcePathNotFound { .. }
@@ -225,7 +223,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ExtensionNotTrusted { .. } => ErrorClass::NotFound,
         E::AlreadyInitialized
         | E::DuplicateSlug(_)
-        | E::PlanExists(_)
         | E::TaskAlreadyConsolidated(_)
         | E::CyclicDependency(_)
         | E::RoadmapHasIncompletePhases(_)
@@ -241,9 +238,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         E::InvalidChangeRevisionInput(_)
         | E::TaskMergeIntoSelf(_)
         | E::TaskMergeNoSources
-        | E::PlanImplementsInvalidKind(_)
-        | E::PlanSupersedesInvalidKind(_)
-        | E::PlanSupersedesSelf(_)
         | E::ReviewSourceItemMismatch { .. }
         | E::ReviewSourceBranchChanged { .. }
         | E::ReviewSourceDetached { .. }

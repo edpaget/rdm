@@ -49,5 +49,6 @@ tempfile = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
+rdm-ext-plans = { path = "../rdm-ext-plans" }
 minijinja = { workspace = true }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }

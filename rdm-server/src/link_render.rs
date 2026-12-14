@@ -711,9 +711,9 @@ mod tests {
     /// rendering module reaches today through any body that links to a plan
     /// and through `referenced_by` on anything a plan body links to.
     fn seed_plan(store: &mut FsStore, slug: &str, title: &str, implements_task: &str, body: &str) {
-        rdm_core::ops::plan::create_plan(
+        rdm_ext_plans::ops::create_plan(
             store,
-            rdm_core::ops::plan::CreatePlan {
+            rdm_ext_plans::ops::CreatePlan {
                 project: "demo",
                 slug,
                 title,

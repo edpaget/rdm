@@ -23,7 +23,7 @@ Everything is read through rdm-core, never by parsing plan-repo files:
   task_history}` (also `rdm phase history` / `rdm task history`) give every
   committed revision of an item, parsed: the status, difficulty and body at
   each step. Archived roadmaps' phases join their live and archive paths.
-- `ops::plan::plans_implementing`, `io::list_reviews` and
+- `io::plans_implementing`, `io::list_reviews` and
   `rdm_ext_runs::ops::list_runs` give plans, review verdicts and comments, and run
   units.
 - With `--with-tokens`, `rdm_ext_runs::cost_report::cost_report` joins each roadmap's run

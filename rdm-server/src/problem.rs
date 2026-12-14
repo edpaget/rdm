@@ -70,11 +70,8 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("review not found: {id}")),
                 instance: None,
             },
-            // Plans are a CLI-only document kind for now — rdm-server exposes
-            // no plan routes, so these can only surface via a shared code
-            // path. Map them to the same shapes their task/roadmap siblings
-            // use: not-found for a missing document, 409 for a slug clash,
-            // 400 for a rejected reference.
+            // rdm-server exposes no plan routes; a plan it reads (a link
+            // target, a review's plan) can still be missing.
             Error::PlanNotFound(slug) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),
@@ -82,19 +79,10 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("plan not found: {slug}")),
                 instance: None,
             },
-            Error::DocumentNotFound(_)
-            | Error::PlanImplementsMissing(_)
-            | Error::PlanSupersedesMissing(_) => ProblemDetail {
+            Error::DocumentNotFound(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),
                 status: 404,
-                detail: Some(err.to_string()),
-                instance: None,
-            },
-            Error::PlanExists(_) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Conflict".to_string(),
-                status: 409,
                 detail: Some(err.to_string()),
                 instance: None,
             },
@@ -114,13 +102,10 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::PlanImplementsInvalidKind(_)
-            | Error::PlanSupersedesInvalidKind(_)
-            | Error::PlanSupersedesSelf(_)
             // Change-review usage errors raised by core's shared code (the
             // reviews extension's own refusals are mapped by class, in
             // `From<&ExtensionError>`).
-            | Error::ChangeTargetHasNoDocument(_)
+            Error::ChangeTargetHasNoDocument(_)
             | Error::ChangePathNotInRevision { .. }
             | Error::ChangePathNotLinkable { .. }
             | Error::InvalidChangeRevisionInput(_) => ProblemDetail {

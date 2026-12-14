@@ -21,9 +21,6 @@ pub mod migrate;
 pub mod next;
 /// Phase operations: list, create, update, remove, resolve.
 pub mod phase;
-/// Implementation-plan operations: create, list, update, delete, and the
-/// review-derived status flips.
-pub mod plan;
 /// Project operations: create, list.
 pub mod project;
 /// Roadmap operations: create, update, delete, list, archive, split, dependencies.
@@ -43,7 +40,6 @@ pub mod update;
 
 pub use links::{backlinks, build_web_url, resolve_code_link, resolve_item_link, resolve_link};
 pub use phase::CreatePhase;
-pub use plan::CreatePlan;
 pub use roadmap::CreateRoadmap;
 pub use task::CreateTask;
 pub use update::{

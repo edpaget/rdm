@@ -160,8 +160,9 @@ fn count<I: Iterator>(it: I) -> u32 {
 mod tests {
     use super::*;
     use rdm_core::model::{Priority, RunDriver, RunTarget};
-    use rdm_core::ops::{self, CreatePlan, CreateRoadmap, CreateTask};
+    use rdm_core::ops::{self, CreateRoadmap, CreateTask};
     use rdm_core::store::MemoryStore;
+    use rdm_ext_plans::ops::CreatePlan;
     use rdm_ext_runs::ops::CreateRun;
 
     /// A store with project `p`, roadmap `r` and tasks `chore` and `other`.
@@ -269,7 +270,7 @@ mod tests {
     #[test]
     fn document_reviews_do_not_count_once_the_item_has_a_plan() {
         let mut s = store();
-        ops::plan::create_plan(
+        rdm_ext_plans::ops::create_plan(
             &mut s,
             CreatePlan {
                 project: "p",
@@ -292,7 +293,7 @@ mod tests {
     fn superseded_plans_are_counted() {
         let mut s = store();
         let plan = |s: &mut MemoryStore, slug: &str, supersedes: Option<&str>| {
-            ops::plan::create_plan(
+            rdm_ext_plans::ops::create_plan(
                 s,
                 CreatePlan {
                     project: "p",

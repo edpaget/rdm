@@ -1,10 +1,12 @@
 use rdm_core::display::RoadmapWithPhases;
 use rdm_core::document::Document;
+#[cfg(feature = "ext-plans")]
+use rdm_core::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::Run;
-use rdm_core::model::{Phase, Plan, Task};
+use rdm_core::model::{Phase, Task};
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;
@@ -110,6 +112,7 @@ pub fn format_task_table(tasks: &[(String, Document<Task>)]) -> String {
 }
 
 /// Renders implementation plans as a table.
+#[cfg(feature = "ext-plans")]
 pub fn format_plan_table(plans: &[(String, Document<Plan>)]) -> String {
     if plans.is_empty() {
         return "No plans found.\n".to_string();

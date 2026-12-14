@@ -2490,7 +2490,8 @@ Summary.
     /// `live`'s `phases` and `next`'s `dependencies` respelled bare, and a
     /// link to `task/fix-it` appended to every body.
     fn store_with_every_reference() -> (MemoryStore, String, String) {
-        use crate::ops::{phase, plan, roadmap};
+        use crate::builtin_kinds::every_kind_support::write_plan;
+        use crate::ops::{phase, roadmap};
         let (mut store, ids) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
         roadmap::create_roadmap(
             &mut store,
@@ -2517,18 +2518,23 @@ Summary.
         )
         .unwrap();
         roadmap::add_dependency(&mut store, "p", "next", "live").unwrap();
-        plan::create_plan(
+        // `second-plan` supersedes `fix-it-plan`, which is marked so.
+        let mut first = crate::io::load_plan(&store, "p", "fix-it-plan").unwrap();
+        first.frontmatter.status = crate::model::PlanStatus::Superseded;
+        crate::io::write_plan(&mut store, "p", "fix-it-plan", &first).unwrap();
+        write_plan(
             &mut store,
-            crate::ops::CreatePlan {
-                project: "p",
-                slug: "second-plan",
-                title: "Second plan",
-                implements: "task/fix-it".parse().unwrap(),
-                supersedes: Some("plan/fix-it-plan".parse().unwrap()),
-                body: Some("Again.\n"),
+            "p",
+            "second-plan",
+            "Second plan",
+            crate::item_ref::ItemRef::Task {
+                slug: "fix-it".to_string(),
             },
-        )
-        .unwrap();
+            Some(crate::item_ref::ItemRef::Plan {
+                slug: "fix-it-plan".to_string(),
+            }),
+            "Again.\n",
+        );
         store
             .write(
                 &crate::store::RelPath::new("projects/p/reviews/2026-07-01-1430-c0de.md").unwrap(),
@@ -4038,20 +4044,17 @@ Summary.
             },
         )
         .unwrap();
-        crate::ops::plan::create_plan(
+        crate::builtin_kinds::every_kind_support::write_plan(
             store,
-            crate::ops::plan::CreatePlan {
-                project: "demo",
-                slug: "plan-one",
-                title: "Plan one",
-                implements: ReviewTarget::from(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: None,
-                body: Some("Plan body."),
+            "demo",
+            "plan-one",
+            "Plan one",
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
             },
-        )
-        .unwrap();
+            None,
+            "Plan body.",
+        );
     }
 
     fn write_change_review(store: &mut MemoryStore, id: &str, implements: Option<ItemRef>) {
@@ -4118,22 +4121,19 @@ Summary.
         );
         // A second-level chain: a review implementing a plan that
         // implements... a plan. Never followed.
-        crate::ops::plan::create_plan(
+        crate::builtin_kinds::every_kind_support::write_plan(
             &mut store,
-            crate::ops::plan::CreatePlan {
-                project: "demo",
-                slug: "plan-two",
-                title: "Plan two",
-                implements: ReviewTarget::from(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: Some(ReviewTarget::from(ItemRef::Plan {
-                    slug: "plan-one".to_string(),
-                })),
-                body: Some("Plan body."),
+            "demo",
+            "plan-two",
+            "Plan two",
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
             },
-        )
-        .unwrap();
+            Some(ItemRef::Plan {
+                slug: "plan-one".to_string(),
+            }),
+            "Plan body.",
+        );
 
         let entries = backlinks_to_item(
             &store,
@@ -4204,20 +4204,17 @@ Summary.
         seed_implements_chain(&mut store);
         // A second plan implementing the SAME task; the review implements
         // only the first, so it must still appear exactly once.
-        crate::ops::plan::create_plan(
+        crate::builtin_kinds::every_kind_support::write_plan(
             &mut store,
-            crate::ops::plan::CreatePlan {
-                project: "demo",
-                slug: "plan-two",
-                title: "Plan two",
-                implements: ReviewTarget::from(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                supersedes: None,
-                body: Some("Plan body."),
+            "demo",
+            "plan-two",
+            "Plan two",
+            ItemRef::Task {
+                slug: "fix-login".to_string(),
             },
-        )
-        .unwrap();
+            None,
+            "Plan body.",
+        );
         write_change_review(
             &mut store,
             "2026-07-01-1200-aaaa",

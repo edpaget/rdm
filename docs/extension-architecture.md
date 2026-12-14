@@ -803,9 +803,11 @@ independently revertible. The operator has committed to the whole sequence
    (`refused` to 409), with no gate-specific arm. Whether the gate is
    enabled stays resolved in core, and enabling it implies the requirement
    `gates = "*"`, so a build without the extension refuses the repo. The
-   gate reads plans through `rdm_core`, and review records through the
-   `review` kind's typed view, which stays in core with the kind's
-   declaration; it calls `plan.*` through the host once plans move.
+   gate reads plans and review records through the `plan` and `review`
+   kinds' typed views (`rdm_core::io::{plans_implementing,
+   change_reviews_for_plan}`), which stay in core with the kinds'
+   declarations; its approval allowlist (precondition (b): an `approve`
+   verdict on a `submitted` or `addressed` change review) is its own.
    *Reviews have moved* (phase 2 of `extract-review-workflow`): review
    logic lives in `rdm-ext-reviews`, compiled in by the default
    `ext-reviews` feature — the review operations, comment anchoring,
@@ -839,6 +841,34 @@ independently revertible. The operator has committed to the whole sequence
    values inside comments are not link strings. The review code still
    reaches roadmaps, phases, tasks and plans through `rdm_core`; routing
    those reads through host operations waits until those families move.
+   *Plans have moved* (phase 3 of `extract-review-workflow`): plan logic
+   lives in `rdm-ext-plans`, compiled in by the default `ext-plans`
+   feature — creation with its supersede flip, list filtering, the `plan
+   show` assembly (`reviews` and `change_reviews`), update and delete,
+   their refusals (its own error enum, each with the `plans.<variant>`
+   code and class it had in core), and the plan JSON and human output.
+   `rdm plan …` and the `plan.*` operations call that crate; `rdm plan`
+   exists only with the feature. What stays in `rdm-core` is the `plan`
+   kind's declaration and typed view (`builtin_kinds::PLAN`,
+   `model::{Plan, PlanStatus}`, `io::{load_plan, load_plan_at,
+   write_plan}`) and three readers of it with no policy:
+   `io::list_plans`; `io::plans_implementing`, the back-reference `phase
+   show` and `task show` list (phases and tasks have not moved, and may
+   not depend on an extension); and `io::change_reviews_for_plan`, the
+   back-reference over the review kind's `implements` that `plan show` and
+   the gate read. The numeric-phase folding they share is the phase rule
+   `ops::phase::canonical_item_ref`; the `plans` rows of phase and task
+   output stay with those kinds. As with `run` and `review`, these move
+   when extensions can contribute kinds. Two plan writes left with their
+   only callers: review-start `--implements` parsing and single-approved-
+   plan inference, and the verdict-derived plan status
+   (`set_plan_status`, with its superseded-is-terminal rule), are in
+   `rdm-ext-reviews`, which writes the plan through its typed view; the
+   approval allowlist is private to `rdm-ext-gates`. No extension crate
+   depends on another. Follow-up: once `rdm review` runs through a host,
+   inference reads `plan.list`, the verdict-derived status is written by
+   a `plan.*` operation (moving `set_plan_status` back to the plans
+   extension), and the gate's plan reads go through the host too.
 8. **Split the server and the UI.** `rdm-server` becomes the generic HTTP
    adapter; the first-party pages become a web extension.
 

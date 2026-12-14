@@ -29,6 +29,7 @@ pub mod model;
 pub mod next;
 pub mod op;
 pub mod phase;
+#[cfg(feature = "ext-plans")]
 pub mod plan;
 pub mod project;
 pub mod promote;
@@ -182,9 +183,20 @@ pub fn resolve_review_body(body_flag: Option<String>, no_edit: bool) -> Result<O
 /// Map a [`rdm_core::error::Error::BodyClobberRefused`] into an actionable
 /// CLI error message that points at `--clear-body`.
 pub fn map_body_clobber(err: anyhow::Error) -> anyhow::Error {
-    if let Some(rdm_core::error::Error::BodyClobberRefused) =
-        err.downcast_ref::<rdm_core::error::Error>()
-    {
+    let refused = matches!(
+        err.downcast_ref::<rdm_core::error::Error>(),
+        Some(rdm_core::error::Error::BodyClobberRefused)
+    );
+    // `plan update`'s refusal arrives wrapped by the plans extension.
+    #[cfg(feature = "ext-plans")]
+    let refused = refused
+        || matches!(
+            err.downcast_ref::<rdm_ext_plans::Error>(),
+            Some(rdm_ext_plans::Error::Core(
+                rdm_core::error::Error::BodyClobberRefused
+            ))
+        );
+    if refused {
         return anyhow::anyhow!(
             "refusing to clear an existing body; pass `--clear-body` to confirm or `--body <text>` to replace it"
         );

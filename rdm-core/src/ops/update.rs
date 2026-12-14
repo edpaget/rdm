@@ -105,7 +105,7 @@ impl TitleUpdate {
     /// Returns [`Error::EmptyTitle`] when [`Set`](TitleUpdate::Set) carries an
     /// empty or whitespace-only string — titles are required and cannot be
     /// cleared.
-    pub(crate) fn apply(self, title: &mut String) -> Result<()> {
+    pub fn apply(self, title: &mut String) -> Result<()> {
         match self {
             TitleUpdate::Keep => {}
             TitleUpdate::Set(new) => {

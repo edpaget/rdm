@@ -10,13 +10,14 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 #[cfg(feature = "ext-search")]
 use rdm_core::item_ref::ItemKind;
+#[cfg(feature = "ext-plans")]
+use rdm_core::model::PlanStatus;
 #[cfg(feature = "ext-runs")]
 use rdm_core::model::RunDriver;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
 use rdm_core::model::{
-    Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, RoadmapSort, TaskStatus,
-    TaskStatusFilter,
+    Difficulty, ModelTier, PhaseStatus, Priority, RoadmapSort, TaskStatus, TaskStatusFilter,
 };
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
@@ -135,6 +136,7 @@ pub(crate) enum Command {
         command: ExtCommand,
     },
     /// Manage implementation plans.
+    #[cfg(feature = "ext-plans")]
     Plan {
         #[command(subcommand)]
         command: PlanCommand,
@@ -696,8 +698,9 @@ impl Command {
             }
             | Command::Task {
                 command: TaskCommand::Show { numbered, .. },
-            }
-            | Command::Plan {
+            } => *numbered,
+            #[cfg(feature = "ext-plans")]
+            Command::Plan {
                 command: PlanCommand::Show { numbered, .. },
             } => *numbered,
             _ => false,
@@ -1078,6 +1081,7 @@ pub(crate) enum PhaseCommand {
     },
 }
 
+#[cfg(feature = "ext-plans")]
 #[derive(Subcommand)]
 pub(crate) enum PlanCommand {
     /// Create a new implementation plan.
