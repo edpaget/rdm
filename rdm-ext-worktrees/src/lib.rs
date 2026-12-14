@@ -30,7 +30,8 @@
 //!   host for it (they read plan items through it).
 //!
 //! It reads plan items only through the host's item operations
-//! ([`items::PlanItems`]): each item alone through `phase.get`, `task.get`
+//! (the shared `rdm_extkit::items::PlanItems`, re-exported as
+//! [`items::PlanItems`]): each item alone through `phase.get`, `task.get`
 //! and `roadmap.get`, and a roadmap's progress through `roadmap.show` —
 //! never the store.
 //! It depends on `rdm-host`, `rdm-core`, the shared `rdm-extkit`, and on

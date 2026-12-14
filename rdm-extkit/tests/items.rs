@@ -1,0 +1,402 @@
+//! `rdm_extkit::items` reaches plan items only through the host's item
+//! operations: every test runs over an **empty** store, with the
+//! `test-support` stand-in answering those operations from a fixed table,
+//! so a direct store read would find nothing. The stand-in's call log shows
+//! which operation each question issued.
+//!
+//! [`Hosted`] joins each call to the caller's open mutation: a call never
+//! commits or discards the caller's store.
+
+use std::sync::{Arc, Mutex};
+
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
+use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
+use rdm_host::{
+    CallContext, Extension, ExtensionError, ExtensionHost, Host, HostStore, Manifest, OperationSpec,
+};
+use serde_json::{Value, json};
+
+fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
+    let (stub, calls) = ItemsStub::new(items);
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .extension(Box::new(Writer))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    (host, calls)
+}
+
+fn bare_host() -> ExtensionHost<'static> {
+    ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build()
+}
+
+fn context() -> CallContext {
+    CallContext::new(Some("tester".to_string()))
+}
+
+fn phase(roadmap: &str, stem: &str) -> ItemRef {
+    ItemRef::Phase {
+        roadmap: roadmap.to_string(),
+        stem: stem.to_string(),
+    }
+}
+
+fn task(slug: &str) -> ItemRef {
+    ItemRef::Task {
+        slug: slug.to_string(),
+    }
+}
+
+fn roadmap(slug: &str) -> ItemRef {
+    ItemRef::Roadmap {
+        roadmap: slug.to_string(),
+    }
+}
+
+/// The operation each logged call named, in order.
+fn ops(calls: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|call| call.split(' ').next().unwrap_or_default().to_string())
+        .collect()
+}
+
+/// A task with a body, tags and stamps, as only the stand-in knows it.
+fn stamped() -> Task {
+    Task {
+        title: "Stamped",
+        priority: "high",
+        created: "2026-01-02",
+        tags: vec!["bug"],
+        body: "The lexer drops a token.\n",
+        review_sha: Some("a".repeat(40)),
+        review_branch: Some("task/stamped".to_string()),
+        started_head: Some("b".repeat(40)),
+        ..Task::new("stamped", "needs-review")
+    }
+}
+
+#[test]
+fn item_is_done_answers_each_arm_with_one_call_each() {
+    let (mut host, calls) = host(Items::standard());
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    assert!(items.is_done("proj", &phase("rm", "phase-1-done")));
+    assert!(!items.is_done("proj", &phase("rm", "phase-2-open")));
+    assert!(items.is_done("proj", &task("done-task")));
+    assert!(!items.is_done("proj", &task("open-task")));
+    assert!(items.is_done("proj", &roadmap("finished")));
+    assert!(!items.is_done("proj", &roadmap("rm")));
+    assert!(!items.is_done("proj", &roadmap("empty")));
+    assert!(!items.is_done("proj", &task("gone")));
+    assert_eq!(
+        ops(&calls),
+        [
+            "phase.get",
+            "phase.get",
+            "task.get",
+            "task.get",
+            "roadmap.show",
+            "roadmap.show",
+            "roadmap.show",
+            "task.get"
+        ]
+    );
+}
+
+#[test]
+fn started_head_phase_stem_and_roadmap_existence_each_read_one_item() {
+    let mut fixture = Items::standard();
+    fixture.phases.push(Phase {
+        roadmap: "rm",
+        number: 3,
+        stem: "phase-3-begun",
+        status: "in-progress",
+        started_head: Some("c".repeat(40)),
+    });
+    let (mut host, calls) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    assert_eq!(
+        items
+            .started_head("proj", &phase("rm", "phase-3-begun"))
+            .unwrap(),
+        Some("c".repeat(40))
+    );
+    assert_eq!(items.started_head("proj", &task("gone")).unwrap(), None);
+    assert_eq!(
+        items.phase_stem("proj", "rm", "3").unwrap(),
+        "phase-3-begun"
+    );
+    let missing = items.phase_stem("proj", "rm", "9").unwrap_err();
+    assert_eq!(missing.code, "roadmaps.phase-not-found");
+    assert_eq!(missing.to_string(), "phase not found: 9");
+    assert!(items.roadmap_exists("proj", "empty").unwrap());
+    assert!(!items.roadmap_exists("proj", "gone").unwrap());
+    assert_eq!(
+        ops(&calls),
+        [
+            "phase.get",
+            "task.get",
+            "phase.get",
+            "phase.get",
+            "roadmap.get",
+            "roadmap.get"
+        ]
+    );
+}
+
+#[test]
+fn a_task_is_read_through_task_get_with_its_stamps() {
+    let (mut host, calls) = host(Items::tasks(vec![stamped()]));
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    let record = items.task("proj", "stamped").unwrap().unwrap();
+    assert_eq!(
+        record,
+        TaskRecord {
+            slug: "stamped".to_string(),
+            title: "Stamped".to_string(),
+            status: TaskStatus::NeedsReview,
+            priority: Priority::High,
+            created: "2026-01-02".parse().unwrap(),
+            tags: Some(vec!["bug".to_string()]),
+            body: "The lexer drops a token.\n".to_string(),
+            started_head: Some("b".repeat(40)),
+            review_sha: Some("a".repeat(40)),
+            review_branch: Some("task/stamped".to_string()),
+            close_reason: None,
+            completed: None,
+            commit: None,
+        }
+    );
+    assert_eq!(items.task("proj", "gone").unwrap(), None);
+    assert!(items.task_exists("proj", "stamped").unwrap());
+    assert!(!items.task_exists("proj", "gone").unwrap());
+    assert_eq!(
+        ops(&calls),
+        ["task.get", "task.get", "task.get", "task.get"]
+    );
+    assert_eq!(
+        calls.lock().unwrap()[0],
+        r#"task.get {"project":"proj","slug":"stamped"}"#
+    );
+}
+
+#[test]
+fn a_projects_tasks_are_read_in_one_call() {
+    let (mut host, calls) = host(Items::tasks(vec![
+        Task::new("b-open", "open"),
+        stamped(),
+        Task::new("a-done", "done"),
+    ]));
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    let slugs: Vec<String> = items
+        .tasks("proj")
+        .unwrap()
+        .into_iter()
+        .map(|record| record.slug)
+        .collect();
+    assert_eq!(slugs, ["a-done", "b-open", "stamped"]);
+    let listed: Vec<Value> = items.task_list("proj", false).unwrap();
+    assert_eq!(
+        listed.iter().map(|t| t["slug"].clone()).collect::<Vec<_>>(),
+        [json!("b-open"), json!("stamped")]
+    );
+    let active: Vec<Value> = items.task_list("proj", true).unwrap();
+    assert_eq!(
+        active.iter().map(|t| t["slug"].clone()).collect::<Vec<_>>(),
+        [json!("stamped")]
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [
+            r#"task.records {"project":"proj"}"#,
+            r#"task.list {"project":"proj"}"#,
+            r#"task.list {"active":true,"project":"proj"}"#,
+        ]
+    );
+}
+
+#[test]
+fn a_review_stamp_is_written_through_task_stamp_review() {
+    let (mut host, calls) = host(Items::tasks(vec![Task::new("t", "in-progress")]));
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    items
+        .stamp_review("proj", "t", &"c".repeat(40), Some("task/t"))
+        .unwrap();
+    items
+        .stamp_review("proj", "t", &"d".repeat(40), None)
+        .unwrap();
+    let missing = items
+        .stamp_review("proj", "gone", &"d".repeat(40), None)
+        .unwrap_err();
+    assert!(is_absent(&missing));
+    let log = calls.lock().unwrap();
+    assert_eq!(
+        log[0],
+        format!(
+            r#"task.stamp-review {{"branch":"task/t","project":"proj","sha":"{}","slug":"t"}}"#,
+            "c".repeat(40)
+        )
+    );
+    assert_eq!(
+        log[1],
+        format!(
+            r#"task.stamp-review {{"project":"proj","sha":"{}","slug":"t"}}"#,
+            "d".repeat(40)
+        )
+    );
+}
+
+#[test]
+fn a_missing_task_is_absent_but_a_missing_operation_is_a_failure() {
+    let mut host = bare_host();
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    for err in [
+        items.task_exists("proj", "t").unwrap_err(),
+        items.task("proj", "t").unwrap_err(),
+        items.tasks("proj").unwrap_err(),
+        items.task_list("proj", false).unwrap_err(),
+        items.started_head("proj", &task("t")).unwrap_err(),
+    ] {
+        assert_eq!(err.code, "host.unknown-operation", "{err:?}");
+        assert!(!is_absent(&err));
+    }
+    assert!(!items.is_done("proj", &task("t")));
+}
+
+#[test]
+fn a_task_that_does_not_parse_fails_the_read_and_the_listing() {
+    let mut fixture = Items::tasks(vec![Task::new("bad", "open"), Task::new("ok", "open")]);
+    fixture.unreadable = vec!["task/bad"];
+    let (mut host, _) = host(fixture);
+    let mut store = MemoryStore::new();
+    let mut items = PlanItems::new(TopLevel::new(&mut host, &mut store, context()));
+    assert!(items.task("proj", "ok").unwrap().is_some());
+    let err = items.task_exists("proj", "bad").unwrap_err();
+    assert_eq!(err.code, "items-stub.frontmatter-parse");
+    assert_eq!(
+        items.tasks("proj").unwrap_err().code,
+        "items-stub.frontmatter-parse"
+    );
+}
+
+/// A mutating operation, `note.write`, that writes `{path, content}`
+/// through the host's store.
+struct Writer;
+
+const WRITER: rdm_extkit::Kit = rdm_extkit::Kit::new("writer");
+
+impl Extension for Writer {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        WRITER.manifest(
+            "0.1.0",
+            vec![OperationSpec {
+                name: "note.write".to_string(),
+                summary: "Write a file".to_string(),
+                input: json!({
+                    "type": "object",
+                    "properties": {
+                        "project": { "type": "string" },
+                        "path": { "type": "string" },
+                        "content": { "type": "string" }
+                    }
+                }),
+                output: json!({}),
+                mutates: true,
+                hints: rdm_extkit::hints(&[], None),
+                renders: Vec::new(),
+            }],
+        )
+    }
+
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        let mut store = HostStore::new(host);
+        match op {
+            "note.write" => {
+                let path = RelPath::new(raw["path"].as_str().unwrap_or_default())
+                    .map_err(|e| WRITER.invalid_input(e.to_string()))?;
+                store
+                    .write(
+                        &path,
+                        raw["content"].as_str().unwrap_or_default().to_string(),
+                    )
+                    .map_err(ExtensionError::from)?;
+                Ok(json!({}))
+            }
+            other => Err(WRITER.unknown_operation(other)),
+        }
+    }
+}
+
+fn path(name: &str) -> RelPath {
+    RelPath::new(name).unwrap()
+}
+
+#[test]
+fn a_failed_read_through_hosted_keeps_what_the_caller_staged() {
+    let (mut host, _) = host(Items::standard());
+    let mut store = MemoryStore::new();
+    store.write(&path("notes/a.txt"), "a".to_string()).unwrap();
+    {
+        let mut hosted = Hosted::new(&mut store, &mut host, context());
+        // `task.get` answers not-found, on which the host discards.
+        let mut items = PlanItems::new(&mut hosted);
+        assert!(!items.task_exists("proj", "gone").unwrap());
+        assert!(hosted.exists(&path("notes/a.txt")));
+    }
+    assert_eq!(store.read(&path("notes/a.txt")).unwrap(), "a");
+    store.commit().unwrap();
+    store.discard();
+    assert_eq!(store.read(&path("notes/a.txt")).unwrap(), "a");
+}
+
+#[test]
+fn a_mutating_call_through_hosted_is_staged_with_the_callers_writes() {
+    let (mut host, _) = host(Items::standard());
+    let mut store = MemoryStore::new();
+    store.write(&path("notes/a.txt"), "a".to_string()).unwrap();
+    {
+        let mut hosted = Hosted::new(&mut store, &mut host, context());
+        hosted
+            .call(
+                "note.write",
+                json!({ "path": "notes/b.txt", "content": "b" }),
+            )
+            .unwrap();
+        // The caller reads the call's write before anything is flushed.
+        assert_eq!(hosted.read(&path("notes/b.txt")).unwrap(), "b");
+    }
+    // Neither write was flushed by the call: discarding drops both.
+    let mut discarded = store.clone();
+    discarded.discard();
+    assert!(!discarded.exists(&path("notes/a.txt")));
+    assert!(!discarded.exists(&path("notes/b.txt")));
+    // The caller's one commit flushes both.
+    store.commit().unwrap();
+    store.discard();
+    assert_eq!(store.read(&path("notes/a.txt")).unwrap(), "a");
+    assert_eq!(store.read(&path("notes/b.txt")).unwrap(), "b");
+}
+
+#[test]
+fn a_hosted_store_is_the_callers_store() {
+    let mut host = bare_host();
+    let mut store = MemoryStore::new();
+    {
+        let mut hosted = Hosted::new(&mut store, &mut host, context());
+        hosted.write(&path("notes/c.txt"), "c".to_string()).unwrap();
+        hosted.commit().unwrap();
+    }
+    store.discard();
+    assert_eq!(store.read(&path("notes/c.txt")).unwrap(), "c");
+}

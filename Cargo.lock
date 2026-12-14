@@ -2441,7 +2441,9 @@ dependencies = [
 name = "rdm-extkit"
 version = "0.25.0"
 dependencies = [
+ "chrono",
  "rdm-core",
+ "rdm-extkit",
  "rdm-host",
  "serde",
  "serde_json",

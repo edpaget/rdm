@@ -1,0 +1,582 @@
+//! How an extension reaches plan items it does not own: only through the
+//! host's item operations, never by reading the store, so whichever
+//! extensions serve roadmaps, phases and tasks answer for them.
+//!
+//! [`Calls`] is one way to make an operation call: from inside an
+//! operation, through its [`HostStore`]; from outside one, as a top-level
+//! call ([`TopLevel`]), or — for a direct caller that also writes, such as
+//! an `rdm` command — joined to the caller's open mutation ([`Hosted`]).
+//! [`PlanItems`] answers the questions an extension asks of an item — does
+//! it exist (resolving a phase number to its stem), is it done, what
+//! `started_head` did it record, what does a task say — each with one item
+//! operation.
+//!
+//! Each question reads the item alone — `phase.get`, `task.get`,
+//! `roadmap.get` — so a document elsewhere in the project that does not
+//! parse (a sibling phase, a plan) cannot fail it. Only a roadmap's
+//! done-ness and progress read more: its own phases, through
+//! `roadmap.show`. A phase number is resolved against its roadmap's phases.
+//! A project's tasks are read in one call: `task.records` (every task with
+//! its body and stamps) or `task.list` (the filtered summaries).
+//!
+//! An item that does not exist is the serving extension's own `not-found`
+//! error ([`is_absent`]). Every other failure — the item's document does
+//! not parse, no extension offers the operation — is passed on as the
+//! operation reported it, never read as the item's absence.
+//!
+//! A function that reads or writes an item it does not own takes
+//! `store: &mut S where S: Store + Calls` (`VersionedStore + Calls` when it
+//! needs history) and reads through `PlanItems::new(&mut *store)` before its
+//! first write: inside an operation `S` is the operation's [`HostStore`];
+//! a direct caller hands it a [`Hosted`].
+
+use chrono::NaiveDate;
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
+use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// One way to call a host operation.
+pub trait Calls {
+    /// Runs operation `op` on `input`, returning its output.
+    ///
+    /// # Errors
+    ///
+    /// The operation's failure, as an operation reports it.
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError>;
+}
+
+impl<T: Calls + ?Sized> Calls for &mut T {
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        (**self).call(op, input)
+    }
+}
+
+/// A nested call, from inside an operation.
+impl Calls for HostStore<'_> {
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        self.host().call(op, input).map_err(ExtensionError::from)
+    }
+}
+
+/// Top-level calls on a host over a store, each one call of its own with
+/// no workspace attached: how a caller outside any operation, with nothing
+/// staged, reads items.
+pub struct TopLevel<'a, 'k, S> {
+    host: &'a mut ExtensionHost<'k>,
+    store: &'a mut S,
+    context: CallContext,
+}
+
+impl<'a, 'k, S> TopLevel<'a, 'k, S> {
+    /// Calls on `host` over `store`, each under `context`.
+    pub fn new(
+        host: &'a mut ExtensionHost<'k>,
+        store: &'a mut S,
+        context: CallContext,
+    ) -> TopLevel<'a, 'k, S> {
+        TopLevel {
+            host,
+            store,
+            context,
+        }
+    }
+}
+
+impl<S: VersionedStore> Calls for TopLevel<'_, '_, S> {
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        self.host
+            .call(Ports::new(&mut *self.store, &self.context), op, input)
+            .map(|outcome| outcome.output)
+            .map_err(ExtensionError::from)
+    }
+}
+
+/// A store that is also a host: how a direct caller (an `rdm` command, an
+/// rdm-server handler) hands a function both the store it writes and the
+/// host it reads items through.
+///
+/// It is the store by delegation. Each operation call is a top-level call
+/// over the same store, *joined* to the caller's open mutation: the call
+/// never commits or discards the store itself. So a read-only call that
+/// fails (an item `not-found`, on which the host discards) cannot drop
+/// writes the caller already staged, and a mutating call's writes stay
+/// staged with the caller's, flushed by the caller's own commit.
+pub struct Hosted<'a, 'k, S> {
+    store: &'a mut S,
+    host: &'a mut ExtensionHost<'k>,
+    context: CallContext,
+}
+
+impl<'a, 'k, S: VersionedStore> Hosted<'a, 'k, S> {
+    /// `store`, with item operations called on `host` under `context`.
+    pub fn new(
+        store: &'a mut S,
+        host: &'a mut ExtensionHost<'k>,
+        context: CallContext,
+    ) -> Hosted<'a, 'k, S> {
+        Hosted {
+            store,
+            host,
+            context,
+        }
+    }
+}
+
+impl<S: VersionedStore> Calls for Hosted<'_, '_, S> {
+    fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
+        let mut joined = Joined(&mut *self.store);
+        self.host
+            .call(Ports::new(&mut joined, &self.context), op, input)
+            .map(|outcome| outcome.output)
+            .map_err(ExtensionError::from)
+    }
+}
+
+impl<S: Store> Store for Hosted<'_, '_, S> {
+    fn read(&self, path: &RelPath) -> rdm_core::kernel::Result<String> {
+        self.store.read(path)
+    }
+
+    fn exists(&self, path: &RelPath) -> bool {
+        self.store.exists(path)
+    }
+
+    fn list(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<DirEntry>> {
+        self.store.list(path)
+    }
+
+    fn write(&mut self, path: &RelPath, content: String) -> rdm_core::kernel::Result<()> {
+        self.store.write(path, content)
+    }
+
+    fn delete(&mut self, path: &RelPath) -> rdm_core::kernel::Result<()> {
+        self.store.delete(path)
+    }
+
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+        self.store.commit()
+    }
+
+    fn discard(&mut self) {
+        self.store.discard();
+    }
+
+    fn modified(&self, path: &RelPath) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
+        self.store.modified(path)
+    }
+}
+
+impl<S: VersionedStore> VersionedStore for Hosted<'_, '_, S> {
+    fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+        self.store.head_sha()
+    }
+
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_core::kernel::Result<String> {
+        self.store.fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<Revision>> {
+        self.store.revisions_of(path)
+    }
+
+    fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        self.store.resolve_revision(rev)
+    }
+}
+
+/// The caller's store as a [`Hosted`] call sees it: everything delegated
+/// but `commit` and `discard`, which the caller owns.
+struct Joined<'s, S>(&'s mut S);
+
+impl<S: Store> Store for Joined<'_, S> {
+    fn read(&self, path: &RelPath) -> rdm_core::kernel::Result<String> {
+        self.0.read(path)
+    }
+
+    fn exists(&self, path: &RelPath) -> bool {
+        self.0.exists(path)
+    }
+
+    fn list(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<DirEntry>> {
+        self.0.list(path)
+    }
+
+    fn write(&mut self, path: &RelPath, content: String) -> rdm_core::kernel::Result<()> {
+        self.0.write(path, content)
+    }
+
+    fn delete(&mut self, path: &RelPath) -> rdm_core::kernel::Result<()> {
+        self.0.delete(path)
+    }
+
+    /// The caller commits its whole mutation itself.
+    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
+        Ok(())
+    }
+
+    /// The caller decides what becomes of its staged writes.
+    fn discard(&mut self) {}
+
+    fn modified(&self, path: &RelPath) -> rdm_core::kernel::Result<Option<std::time::SystemTime>> {
+        self.0.modified(path)
+    }
+}
+
+impl<S: VersionedStore> VersionedStore for Joined<'_, S> {
+    fn head_sha(&self) -> rdm_core::kernel::Result<String> {
+        self.0.head_sha()
+    }
+
+    fn fetch_body_at(&self, path: &RelPath, sha: &str) -> rdm_core::kernel::Result<String> {
+        self.0.fetch_body_at(path, sha)
+    }
+
+    fn revisions_of(&self, path: &RelPath) -> rdm_core::kernel::Result<Vec<Revision>> {
+        self.0.revisions_of(path)
+    }
+
+    fn resolve_revision(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        self.0.resolve_revision(rev)
+    }
+}
+
+/// Whether `identifier` is in the form of the `phase` kind's `stem` alias
+/// (a phase number), so it names a phase only once resolved to a stem.
+#[must_use]
+pub fn is_stem_alias(identifier: &str) -> bool {
+    rdm_core::builtin_kinds::builtin()
+        .kind(rdm_core::builtin_kinds::PHASE)
+        .and_then(|kind| kind.alias_for("stem", identifier))
+        .is_some()
+}
+
+/// Whether `err` is the serving extension's report that the item it was
+/// asked for does not exist: class `not-found`, raised by the extension
+/// (`roadmaps.phase-not-found`, `tasks.task-not-found`, …) rather than by
+/// the host. The host's own `not-found` — no registered extension offers
+/// the operation (`host.unknown-operation`) — says nothing about the item,
+/// so it is a failure like any other.
+#[must_use]
+pub fn is_absent(err: &ExtensionError) -> bool {
+    err.class == ErrorClass::NotFound && !err.code.starts_with("host.")
+}
+
+/// Whether `err` is the host's report that no registered extension offers
+/// the operation (`host.unknown-operation`): a build or host without the
+/// extension serving the item.
+#[must_use]
+pub fn is_unoffered(err: &ExtensionError) -> bool {
+    err.code == "host.unknown-operation"
+}
+
+/// One task as `task.get` and `task.records` report it: what the task's
+/// document says, stamps included.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TaskRecord {
+    /// The task's slug.
+    pub slug: String,
+    /// Its title.
+    pub title: String,
+    /// Its status.
+    pub status: TaskStatus,
+    /// Its priority.
+    pub priority: Priority,
+    /// When it was created.
+    pub created: NaiveDate,
+    /// Its tags, if any.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    /// Its body.
+    #[serde(default)]
+    pub body: String,
+    /// The commit its worktree was at when its own work began, if recorded.
+    #[serde(default)]
+    pub started_head: Option<String>,
+    /// The source HEAD stamped when it entered `needs-review`.
+    #[serde(default)]
+    pub review_sha: Option<String>,
+    /// The branch stamped when it entered `needs-review`.
+    #[serde(default)]
+    pub review_branch: Option<String>,
+    /// Why it was closed, if recorded.
+    #[serde(default)]
+    pub close_reason: Option<String>,
+    /// When it was completed.
+    #[serde(default)]
+    pub completed: Option<NaiveDate>,
+    /// The commit that completed it.
+    #[serde(default)]
+    pub commit: Option<String>,
+}
+
+/// An item operation's output that is not the shape its caller reads.
+fn malformed(op: &str, err: &serde_json::Error) -> ExtensionError {
+    ExtensionError::new(
+        "host.invalid-output",
+        format!("`{op}` answered in a shape this caller cannot read: {err}"),
+        ErrorClass::Internal,
+    )
+}
+
+/// Plan items as the host's item operations report them.
+pub struct PlanItems<C> {
+    calls: C,
+}
+
+impl<C: Calls> PlanItems<C> {
+    /// Items read through `calls`.
+    pub fn new(calls: C) -> PlanItems<C> {
+        PlanItems { calls }
+    }
+
+    /// `item` in `project` read alone — `phase.get`, `task.get` or
+    /// `roadmap.get` — reading no other document but, for a phase number,
+    /// its roadmap's phases; `None` for a plan.
+    pub fn get(&mut self, project: &str, item: &ItemRef) -> Option<Result<Value, ExtensionError>> {
+        let (op, input) = match item {
+            ItemRef::Phase { roadmap, stem } => (
+                "phase.get",
+                json!({ "project": project, "roadmap": roadmap, "stem": stem }),
+            ),
+            ItemRef::Task { slug } => ("task.get", json!({ "project": project, "slug": slug })),
+            ItemRef::Roadmap { roadmap } => (
+                "roadmap.get",
+                json!({ "project": project, "slug": roadmap }),
+            ),
+            ItemRef::Plan { .. } => return None,
+        };
+        Some(self.calls.call(op, input))
+    }
+
+    /// What `item`'s state is read from: a phase or task alone (as
+    /// [`get`](Self::get) reads it), a roadmap with its own phases
+    /// (`roadmap.show`, without its body), whose statuses its done-ness and
+    /// progress are; `None` for a plan.
+    pub fn with_state(
+        &mut self,
+        project: &str,
+        item: &ItemRef,
+    ) -> Option<Result<Value, ExtensionError>> {
+        match item {
+            ItemRef::Roadmap { roadmap } => Some(self.calls.call(
+                "roadmap.show",
+                json!({ "project": project, "slug": roadmap, "no_body": true }),
+            )),
+            other => self.get(project, other),
+        }
+    }
+
+    /// Whether `item` is already `done`: a phase or task whose status is
+    /// `done`, a roadmap with phases every one of which is terminal. A
+    /// phase or task is read alone; a roadmap with its own phases, so one
+    /// of them that does not parse leaves it not done. An item that does
+    /// not exist or cannot be read, and a plan, is not done.
+    pub fn is_done(&mut self, project: &str, item: &ItemRef) -> bool {
+        let Some(Ok(read)) = self.with_state(project, item) else {
+            return false;
+        };
+        match item {
+            ItemRef::Phase { .. } | ItemRef::Task { .. } => read["status"] == "done",
+            ItemRef::Roadmap { .. } => {
+                let total = read["total_phases"].as_u64().unwrap_or(0);
+                total > 0 && read["done_phases"].as_u64() == Some(total)
+            }
+            ItemRef::Plan { .. } => false,
+        }
+    }
+
+    /// The `started_head` the phase or task `item` recorded, read from the
+    /// item alone: `None` when it recorded none, when it does not exist (it
+    /// records nothing), and for any other kind of item.
+    ///
+    /// # Errors
+    ///
+    /// The item operation's error when the item cannot be read for any
+    /// other reason — its document does not parse, no extension offers the
+    /// operation — so a failed read never passes for "no `started_head`".
+    pub fn started_head(
+        &mut self,
+        project: &str,
+        item: &ItemRef,
+    ) -> Result<Option<String>, ExtensionError> {
+        if !matches!(item, ItemRef::Phase { .. } | ItemRef::Task { .. }) {
+            return Ok(None);
+        }
+        match self.get(project, item) {
+            Some(Ok(read)) => Ok(read["started_head"].as_str().map(str::to_string)),
+            Some(Err(err)) if !is_absent(&err) => Err(err),
+            Some(Err(_)) | None => Ok(None),
+        }
+    }
+
+    /// The stem of the phase `identifier` (a stem or a number) names in
+    /// `roadmap`, which must exist.
+    ///
+    /// # Errors
+    ///
+    /// `phase.get`'s error when it does not, or cannot be read.
+    pub fn phase_stem(
+        &mut self,
+        project: &str,
+        roadmap: &str,
+        identifier: &str,
+    ) -> Result<String, ExtensionError> {
+        let item = ItemRef::Phase {
+            roadmap: roadmap.to_string(),
+            stem: identifier.to_string(),
+        };
+        let read = self.get(project, &item).expect("a phase is read")?;
+        Ok(read["stem"].as_str().unwrap_or(identifier).to_string())
+    }
+
+    /// Whether the roadmap `slug` exists in `project`, reading its own
+    /// document alone.
+    ///
+    /// # Errors
+    ///
+    /// `roadmap.get`'s error when it fails for any reason but the
+    /// roadmap's absence.
+    pub fn roadmap_exists(&mut self, project: &str, slug: &str) -> Result<bool, ExtensionError> {
+        let item = ItemRef::Roadmap {
+            roadmap: slug.to_string(),
+        };
+        match self.get(project, &item).expect("a roadmap is read") {
+            Ok(_) => Ok(true),
+            Err(err) if is_absent(&err) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The task `slug` in `project`, read alone through `task.get`; `None`
+    /// when it does not exist.
+    ///
+    /// # Errors
+    ///
+    /// `task.get`'s error when it fails for any reason but the task's
+    /// absence.
+    pub fn task(
+        &mut self,
+        project: &str,
+        slug: &str,
+    ) -> Result<Option<TaskRecord>, ExtensionError> {
+        let item = ItemRef::Task {
+            slug: slug.to_string(),
+        };
+        match self.get(project, &item).expect("a task is read") {
+            Ok(read) => serde_json::from_value(read)
+                .map(Some)
+                .map_err(|err| malformed("task.get", &err)),
+            Err(err) if is_absent(&err) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Whether the task `slug` exists in `project`, read alone.
+    ///
+    /// # Errors
+    ///
+    /// `task.get`'s error when it fails for any reason but the task's
+    /// absence.
+    pub fn task_exists(&mut self, project: &str, slug: &str) -> Result<bool, ExtensionError> {
+        let item = ItemRef::Task {
+            slug: slug.to_string(),
+        };
+        match self.get(project, &item).expect("a task is read") {
+            Ok(_) => Ok(true),
+            Err(err) if is_absent(&err) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Every task in `project`, with its body and stamps, sorted by slug
+    /// (`task.records`).
+    ///
+    /// # Errors
+    ///
+    /// `task.records`' error.
+    pub fn tasks(&mut self, project: &str) -> Result<Vec<TaskRecord>, ExtensionError> {
+        let read = self
+            .calls
+            .call("task.records", json!({ "project": project }))?;
+        serde_json::from_value(read).map_err(|err| malformed("task.records", &err))
+    }
+
+    /// The task summaries `task.list` lists in `project`: the non-terminal
+    /// ones, or with `active` only the in-progress, needs-review and
+    /// reviewed ones.
+    ///
+    /// # Errors
+    ///
+    /// `task.list`'s error.
+    pub fn task_list(&mut self, project: &str, active: bool) -> Result<Vec<Value>, ExtensionError> {
+        let mut input = json!({ "project": project });
+        if active {
+            input["active"] = json!(true);
+        }
+        let read = self.calls.call("task.list", input)?;
+        serde_json::from_value(read).map_err(|err| malformed("task.list", &err))
+    }
+
+    /// Sets the task `slug` in `project` to `needs-review`, stamped with
+    /// `sha` and `branch` (`task.stamp-review`).
+    ///
+    /// # Errors
+    ///
+    /// `task.stamp-review`'s error.
+    pub fn stamp_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        sha: &str,
+        branch: Option<&str>,
+    ) -> Result<(), ExtensionError> {
+        let mut input = json!({ "project": project, "slug": slug, "sha": sha });
+        if let Some(branch) = branch {
+            input["branch"] = json!(branch);
+        }
+        self.calls.call("task.stamp-review", input).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_phase_number_is_the_stem_alias_and_a_stem_is_not() {
+        assert!(is_stem_alias("2"));
+        assert!(!is_stem_alias("phase-2-ship"));
+    }
+
+    #[test]
+    fn only_the_serving_extensions_not_found_is_the_items_absence() {
+        let error = |code: &str, class| ExtensionError::new(code, "message", class);
+        assert!(is_absent(&error(
+            "roadmaps.phase-not-found",
+            ErrorClass::NotFound
+        )));
+        assert!(is_absent(&error(
+            "tasks.task-not-found",
+            ErrorClass::NotFound
+        )));
+        assert!(!is_absent(&error(
+            "host.unknown-operation",
+            ErrorClass::NotFound
+        )));
+        assert!(!is_absent(&error(
+            "roadmaps.frontmatter-parse",
+            ErrorClass::InvalidInput
+        )));
+        assert!(is_unoffered(&error(
+            "host.unknown-operation",
+            ErrorClass::NotFound
+        )));
+        assert!(!is_unoffered(&error(
+            "tasks.task-not-found",
+            ErrorClass::NotFound
+        )));
+    }
+}

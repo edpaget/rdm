@@ -11,10 +11,19 @@
 //! operation specs are written in.
 //! This crate holds them once.
 //!
+//! It also holds how an extension reaches plan items it does not own —
+//! only through the host's item operations ([`items`]) — and, behind the
+//! `test-support` feature, a stand-in item extension for proving it
+//! (`test_support`).
+//!
 //! It is a library, not an extension: it implements no [`rdm_host::Extension`]
 //! and is not named `rdm-ext-*`. Extension crates may depend on it; it never
 //! depends on an extension crate, so extension crates still never depend on
 //! each other.
+
+pub mod items;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 
 use std::collections::BTreeMap;
 use std::str::FromStr;

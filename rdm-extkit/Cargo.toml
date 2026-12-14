@@ -10,5 +10,14 @@ description = "The glue rdm's built-in extensions share: input decoding, output 
 [dependencies]
 rdm-host = { path = "../rdm-host" }
 rdm-core = { path = "../rdm-core" }
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[features]
+# The stand-in item extension (`rdm_extkit::test_support`), for tests that
+# prove an extension reads plan items only through the host.
+test-support = []
+
+[dev-dependencies]
+rdm-extkit = { path = ".", features = ["test-support"] }

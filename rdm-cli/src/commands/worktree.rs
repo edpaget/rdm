@@ -117,7 +117,7 @@ pub fn run(
                     let state = target.as_ref().and_then(|t| {
                         let project = paths::resolve_project(project, repo_config).ok()?;
                         let mut items = Items::open(root, global_config).ok()?;
-                        items.plan_items().state(&project, t)
+                        rdm_ext_worktrees::items::state(&mut items.plan_items(), &project, t)
                     });
                     WorktreeJson {
                         rdm_managed: Some(c.rdm_managed),

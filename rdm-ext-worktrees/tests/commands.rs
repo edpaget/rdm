@@ -21,11 +21,7 @@ fn plan_fixture() -> Items {
             status: "not-started",
             started_head: None,
         }],
-        tasks: vec![Task {
-            slug: "fix-bug",
-            status: "open",
-            started_head: None,
-        }],
+        tasks: vec![Task::new("fix-bug", "open")],
         empty_roadmaps: Vec::new(),
         unreadable: Vec::new(),
     }

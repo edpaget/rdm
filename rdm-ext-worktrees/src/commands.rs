@@ -18,7 +18,7 @@ use rdm_git::worktree::{
 };
 use rdm_host::ExtensionError;
 
-use crate::items::{Calls, PlanItems, WorktreeItemError, from_core, to_core};
+use crate::items::{Calls, PlanItems, WorktreeItemError, from_core, resolve, to_core};
 
 /// Why [`resolve_item`] (and so [`add`]) failed.
 #[derive(Debug)]
@@ -67,12 +67,10 @@ pub fn resolve_item<C: Calls>(
     raw: &str,
 ) -> std::result::Result<ItemRef, ResolveError> {
     let item = ItemRef::parse(raw)?;
-    let resolved = items
-        .resolve(project, to_core(&item))
-        .map_err(|e| match e {
-            WorktreeItemError::Lookup(err) => ResolveError::Lookup(err),
-            refusal => ResolveError::Worktree(WorktreeError::NotFound(refusal.to_string())),
-        })?;
+    let resolved = resolve(items, project, to_core(&item)).map_err(|e| match e {
+        WorktreeItemError::Lookup(err) => ResolveError::Lookup(err),
+        refusal => ResolveError::Worktree(WorktreeError::NotFound(refusal.to_string())),
+    })?;
     Ok(from_core(resolved)?)
 }
 

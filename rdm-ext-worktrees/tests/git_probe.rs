@@ -77,11 +77,7 @@ fn prune_resolves_roadmap_and_task_arms() {
         status,
         started_head: None,
     };
-    let task = |slug, status| Task {
-        slug,
-        status,
-        started_head: None,
-    };
+    let task = Task::new;
     // `my-roadmap` has one done and one open phase → not done;
     // `done-roadmap`'s only phase is done → done.
     let (mut host, _) = host(Items {

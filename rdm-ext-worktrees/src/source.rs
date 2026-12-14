@@ -220,7 +220,9 @@ pub fn resolve_target<C: Calls>(
     let item = match target {
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
             let stem = if crate::items::is_stem_alias(&stem) {
-                items.phase_stem(project, &roadmap, &stem)?
+                items
+                    .phase_stem(project, &roadmap, &stem)
+                    .map_err(Error::Lookup)?
             } else {
                 stem
             };
@@ -231,7 +233,7 @@ pub fn resolve_target<C: Calls>(
             return Err(Error::Refused("review source requires an item".to_string()));
         }
     };
-    let started_head = items.started_head(project, &item)?;
+    let started_head = items.started_head(project, &item).map_err(Error::Lookup)?;
     Ok((item, started_head))
 }
 
