@@ -1,0 +1,55 @@
+$ rdm phase renumber phase-4-four --to 1 --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | Four | blocked | - | - | phase-4-four |
+| 2 | One | done | - | - | phase-1-one |
+| 3 | Two | in-progress | - | - | phase-2-two |
+| 4 | Three | not-started | moderate | large | phase-3-three |
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | Four | blocked | - | - | phase-4-four |
+| 2 | One | done | - | - | phase-1-one |
+| 3 | Two | in-progress | - | - | phase-2-two |
+| 4 | Three | not-started | moderate | large | phase-3-three |
+--- stderr
+
+  (6 uncommitted change(s) — run `rdm status` for details)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  modified: projects/test/roadmaps/alpha/phase-1-one.md
+  modified: projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  modified: rdm.toml
+
+6 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr
+$ rdm commit -m reorganize
+status: 0
+--- stdout
+Committed 6 file(s).
+  commit: <commit>
+  changeset: cli-roadmap-render-test
+--- stderr
+$ git show --name-status --format=%s HEAD
+status: 0
+--- stdout
+reorganize
+
+M	projects/test/roadmaps/alpha/phase-1-one.md
+M	projects/test/roadmaps/alpha/phase-2-two.md
+M	projects/test/roadmaps/alpha/phase-3-three.md
+M	projects/test/roadmaps/alpha/phase-4-four.md
+M	projects/test/roadmaps/alpha/roadmap.md
+M	rdm.toml
+--- stderr

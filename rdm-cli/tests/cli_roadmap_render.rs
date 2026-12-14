@@ -365,6 +365,105 @@ A phase under its bare file name.
     ),
 ];
 
+/// A task linking phases of `alpha` and of [`MIXED`] by stem — bare,
+/// exact legacy, and a legacy alias of the bare `bare.md` — and submitted
+/// reviews of `alpha`'s phases 2 and 3, relative to `projects/`; only the
+/// cases that reorganize phases under them write them, beside [`MIXED`]
+/// (see [`reorg_references`]).
+const REORG_REFERENCES: &[(&str, &str)] = &[
+    (
+        "test/tasks/reorg-refers.md",
+        "---
+project: test
+title: Reorg refers
+status: open
+priority: medium
+created: 2026-01-02
+---
+
+See [two](rdm:phase/alpha/phase-2-two), [three](rdm:phase/alpha/phase-3-three),
+[legacy](rdm:phase/mixed/phase-1-legacy), [bare](rdm:phase/mixed/bare) and
+[alias](rdm:phase/mixed/phase-5-bare).
+",
+    ),
+    (
+        "test/reviews/2026-01-11-1000-aaaa.md",
+        "---
+id: 2026-01-11-1000-aaaa
+author: tester
+target:
+  kind: phase
+  roadmap: alpha
+  stem: phase-3-three
+state: submitted
+verdict: comment
+created: 2026-01-11T10:00:00Z
+submitted: 2026-01-11T10:05:00Z
+comments: []
+---
+
+Looks fine.
+",
+    ),
+    (
+        "test/reviews/2026-01-11-1100-bbbb.md",
+        "---
+id: 2026-01-11-1100-bbbb
+author: tester
+target:
+  kind: phase
+  roadmap: alpha
+  stem: phase-2-two
+state: submitted
+verdict: request-changes
+created: 2026-01-11T11:00:00Z
+submitted: 2026-01-11T11:05:00Z
+comments: []
+---
+
+Split this one.
+",
+    ),
+];
+
+/// [`MIXED`] and [`REORG_REFERENCES`] together.
+fn reorg_references() -> &'static [(&'static str, &'static str)] {
+    Box::leak([MIXED, REORG_REFERENCES].concat().into_boxed_slice())
+}
+
+/// `link resolve` of every stem-spelled link [`REORG_REFERENCES`]'s task
+/// holds.
+const REORG_LINKS: &[&str] = &[
+    "rdm:phase/alpha/phase-2-two",
+    "rdm:phase/alpha/phase-3-three",
+    "rdm:phase/mixed/phase-1-legacy",
+    "rdm:phase/mixed/bare",
+    "rdm:phase/mixed/phase-5-bare",
+];
+
+/// `link resolve` steps for each of [`REORG_LINKS`].
+fn resolve_reorg_links() -> Vec<Vec<&'static str>> {
+    REORG_LINKS
+        .iter()
+        .map(|link| vec!["link", "resolve", link])
+        .collect()
+}
+
+/// `case` steps around a reorganizing command: it, then the roadmap's
+/// phases, `status`, a commit and the commit's changed paths.
+fn reorganized(name: &str, run: &[&str], roadmap: &str) -> Case {
+    steps_in(
+        name,
+        &[
+            (Cwd::Outside, run),
+            (Cwd::Outside, &["phase", "list", "--roadmap", roadmap]),
+            (Cwd::Outside, &["status"]),
+            (Cwd::Outside, &["commit", "-m", "reorganize"]),
+            (Cwd::Git, &["show", "--name-status", "--format=%s", "HEAD"]),
+        ],
+    )
+}
+
 /// An archived roadmap holding a legacy `phase-1-a.md` beside a bare
 /// `b.md` (phase 2), relative to `projects/`.
 const OLDMIX: &[(&str, &str)] = &[
@@ -1772,6 +1871,107 @@ fn phase_cases() -> Vec<Case> {
     cases.push(case(
         "refuse-phase-remove-missing",
         &["phase", "remove", "9", "--roadmap", "alpha"],
+    ));
+    // `phase renumber`: only `phase:` fields and the `phases` list change.
+    for format in ["human", "json"] {
+        cases.push(reorganized(
+            &format!("phase-renumber-later.{format}"),
+            &[
+                "phase",
+                "renumber",
+                "1",
+                "--to",
+                "3",
+                "--roadmap",
+                "alpha",
+                "--format",
+                format,
+            ],
+            "alpha",
+        ));
+    }
+    cases.push(reorganized(
+        "phase-renumber-earlier",
+        &[
+            "phase",
+            "renumber",
+            "phase-4-four",
+            "--to",
+            "1",
+            "--roadmap",
+            "alpha",
+        ],
+        "alpha",
+    ));
+    cases.push(reorganized(
+        "phase-renumber-order",
+        &[
+            "phase",
+            "renumber",
+            "--order",
+            "4",
+            "3",
+            "2",
+            "1",
+            "--roadmap",
+            "alpha",
+        ],
+        "alpha",
+    ));
+    // Every stem-spelled link and review target names the same phase
+    // before and after.
+    let mut keeps = resolve_reorg_links();
+    keeps.push(vec![
+        "phase",
+        "renumber",
+        "1",
+        "--to",
+        "4",
+        "--roadmap",
+        "alpha",
+    ]);
+    keeps.push(vec![
+        "phase",
+        "renumber",
+        "bare",
+        "--to",
+        "1",
+        "--roadmap",
+        "mixed",
+    ]);
+    keeps.extend(resolve_reorg_links());
+    keeps.push(vec!["link", "check"]);
+    keeps.push(vec!["review", "list", "--on", "phase/alpha/phase-3-three"]);
+    keeps.push(vec!["phase", "list", "--roadmap", "alpha"]);
+    keeps.push(vec!["phase", "list", "--roadmap", "mixed"]);
+    keeps.push(vec!["status"]);
+    let keeps: Vec<&[&str]> = keeps.iter().map(Vec::as_slice).collect();
+    cases.push(Case {
+        extra: reorg_references(),
+        ..steps("phase-renumber-keeps-references", &keeps)
+    });
+    for (name, order) in [
+        ("refuse-phase-renumber-order-missing", &["1", "2", "3"][..]),
+        (
+            "refuse-phase-renumber-order-unknown",
+            &["1", "2", "3", "4", "nope"][..],
+        ),
+        (
+            "refuse-phase-renumber-order-duplicate",
+            &["1", "2", "2", "3", "4"][..],
+        ),
+    ] {
+        let mut run = vec!["phase", "renumber", "--order"];
+        run.extend_from_slice(order);
+        run.extend_from_slice(&["--roadmap", "alpha"]);
+        cases.push(steps(name, &[&run, &["status"]]));
+    }
+    cases.push(steps(
+        "refuse-phase-renumber-out-of-range",
+        &[
+            &["phase", "renumber", "2", "--to", "5", "--roadmap", "alpha"],
+            &["status"],
+        ],
     ));
     cases
 }

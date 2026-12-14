@@ -1,0 +1,10 @@
+$ rdm phase renumber --order 1 2 2 3 4 --roadmap alpha --project test
+status: 1
+--- stdout
+--- stderr
+error: failed to renumber phases: phase order lists 'phase-2-two' more than once; nothing was changed
+$ rdm status
+status: 0
+--- stdout
+No uncommitted changes.
+--- stderr

@@ -118,24 +118,7 @@ pub fn run(
                     .context("failed to list phases")?,
                 &rdm_ext_roadmaps::ops::phase::PhaseFilter { active },
             );
-            match format {
-                OutputFormat::Human => print!("{}", display::format_phase_list(&phases)),
-                OutputFormat::Table => print!("{}", table::format_phase_table(&phases)),
-                OutputFormat::Markdown => {
-                    print!("{}", display::format_phase_list_md(&phases))
-                }
-                OutputFormat::Json => {
-                    let summaries: Vec<_> = phases
-                        .iter()
-                        .map(|(stem, doc)| json::phase_summary_to_json(&roadmap, stem, doc))
-                        .collect();
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&summaries)
-                            .context("failed to serialize phases")?
-                    );
-                }
-            }
+            print_phase_list(&phases, &roadmap, format)?;
             maybe_print_uncommitted_hint(store);
         }
         PhaseCommand::History {
@@ -457,6 +440,65 @@ pub fn run(
                 rdm_ext_roadmaps::ops::phase::remove_phase(s, &project, &roadmap, &stem)
             })?;
             println!("Removed phase '{stem}' from roadmap '{roadmap}'");
+        }
+        PhaseCommand::Renumber {
+            stem,
+            to,
+            order,
+            roadmap,
+            project,
+        } => {
+            use rdm_ext_roadmaps::ops::reorder::{Renumber, renumber_phases};
+            let project = paths::resolve_project(project, repo_config)?;
+            // Every identifier names the phase holding it now, before any
+            // number changes.
+            let resolve = |store: &AppStore, id: &str| {
+                rdm_core::io::resolve_phase_stem(store, &project, &roadmap, id)
+                    .context("failed to resolve phase")
+            };
+            let phases = match (stem, to, order) {
+                (Some(stem), Some(to), None) => {
+                    let stem = resolve(store, &stem)?;
+                    commit_mutation(store, "failed to renumber phases", |s| {
+                        renumber_phases(s, &project, &roadmap, Renumber::To { stem: &stem, to })
+                    })?
+                }
+                (None, None, Some(order)) => {
+                    let order = order
+                        .iter()
+                        .map(|id| resolve(store, id))
+                        .collect::<Result<Vec<_>>>()?;
+                    commit_mutation(store, "failed to renumber phases", |s| {
+                        renumber_phases(s, &project, &roadmap, Renumber::Order(&order))
+                    })?
+                }
+                _ => bail!("pass a phase with --to, or --order"),
+            };
+            print_phase_list(&phases, &roadmap, format)?;
+        }
+    }
+    Ok(())
+}
+
+/// Prints `phases` as `phase list` prints them in `format`.
+fn print_phase_list(
+    phases: &[(String, rdm_core::document::Document<rdm_core::model::Phase>)],
+    roadmap: &str,
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human => print!("{}", display::format_phase_list(phases)),
+        OutputFormat::Table => print!("{}", table::format_phase_table(phases)),
+        OutputFormat::Markdown => print!("{}", display::format_phase_list_md(phases)),
+        OutputFormat::Json => {
+            let summaries: Vec<_> = phases
+                .iter()
+                .map(|(stem, doc)| json::phase_summary_to_json(roadmap, stem, doc))
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summaries).context("failed to serialize phases")?
+            );
         }
     }
     Ok(())

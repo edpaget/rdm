@@ -80,6 +80,35 @@ pub enum Error {
         /// The existing phase's legacy stem.
         stem: String,
     },
+    /// A phase order (`rdm phase renumber --order`) names a stem that is
+    /// not a phase of the roadmap.
+    PhaseOrderUnknownStem {
+        /// The stem named.
+        stem: String,
+        /// The roadmap being renumbered.
+        roadmap: String,
+    },
+    /// A phase order names one stem more than once.
+    PhaseOrderDuplicateStem(String),
+    /// A phase order leaves out a phase of the roadmap: it must name every
+    /// phase exactly once.
+    PhaseOrderMissingStem {
+        /// The stem left out.
+        stem: String,
+        /// The roadmap being renumbered.
+        roadmap: String,
+    },
+    /// A phase position (`rdm phase renumber --to`, or the number an
+    /// inserting `rdm phase create --number` would shift a phase to) is not
+    /// one of the roadmap's positions.
+    PhasePositionOutOfRange {
+        /// The position asked for.
+        to: u32,
+        /// How many phases the roadmap has.
+        count: usize,
+        /// The roadmap.
+        roadmap: String,
+    },
     /// The kernel refused to relocate a document between layouts. A store
     /// failure is reported as [`Error::Core`] instead; archive and unarchive
     /// check that what they move exists first, so any other refusal is
@@ -146,6 +175,25 @@ impl fmt::Display for Error {
                 f,
                 "phase slug '{slug}' is already claimed by the existing phase '{stem}' in this \
                  roadmap"
+            ),
+            Error::PhaseOrderUnknownStem { stem, roadmap } => write!(
+                f,
+                "phase order names '{stem}', which is not a phase of roadmap '{roadmap}'; \
+                 nothing was changed"
+            ),
+            Error::PhaseOrderDuplicateStem(stem) => write!(
+                f,
+                "phase order lists '{stem}' more than once; nothing was changed"
+            ),
+            Error::PhaseOrderMissingStem { stem, roadmap } => write!(
+                f,
+                "phase order leaves out '{stem}': it must name every phase of roadmap \
+                 '{roadmap}' exactly once; nothing was changed"
+            ),
+            Error::PhasePositionOutOfRange { to, count, roadmap } => write!(
+                f,
+                "position {to} is out of range: roadmap '{roadmap}' has {count} phase(s), so a \
+                 position is 1..={count}; nothing was changed"
             ),
             Error::Relocate(err) => fmt::Display::fmt(err, f),
             Error::TaskAlreadyConsolidated(slug) => {
@@ -216,7 +264,11 @@ impl Error {
             | Error::ReservedPhaseSlug { .. }
             | Error::NestedPhaseSlug(..)
             | Error::NumericPhaseSlug(..)
-            | Error::LegacyShapedPhaseSlug(..) => ErrorClass::InvalidInput,
+            | Error::LegacyShapedPhaseSlug(..)
+            | Error::PhaseOrderUnknownStem { .. }
+            | Error::PhaseOrderDuplicateStem(..)
+            | Error::PhaseOrderMissingStem { .. }
+            | Error::PhasePositionOutOfRange { .. } => ErrorClass::InvalidInput,
             Error::CyclicDependency(..)
             | Error::PhaseSlugShadowsLegacyStem { .. }
             | Error::RoadmapHasIncompletePhases(..)
@@ -396,6 +448,46 @@ mod tests {
                 },
                 "roadmaps.phase-slug-shadows-legacy-stem",
                 ErrorClass::Conflict,
+            ),
+        ];
+        for (err, code, class) in cases {
+            let ext = err.into_extension_error();
+            assert_eq!((ext.code.as_str(), ext.class), (code, class));
+        }
+    }
+
+    #[test]
+    fn the_reorganizing_refusals_are_distinct() {
+        let cases = [
+            (
+                Error::PhaseOrderUnknownStem {
+                    stem: "nope".to_string(),
+                    roadmap: "r".to_string(),
+                },
+                "roadmaps.phase-order-unknown-stem",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::PhaseOrderDuplicateStem("a".to_string()),
+                "roadmaps.phase-order-duplicate-stem",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::PhaseOrderMissingStem {
+                    stem: "b".to_string(),
+                    roadmap: "r".to_string(),
+                },
+                "roadmaps.phase-order-missing-stem",
+                ErrorClass::InvalidInput,
+            ),
+            (
+                Error::PhasePositionOutOfRange {
+                    to: 9,
+                    count: 3,
+                    roadmap: "r".to_string(),
+                },
+                "roadmaps.phase-position-out-of-range",
+                ErrorClass::InvalidInput,
             ),
         ];
         for (err, code, class) in cases {

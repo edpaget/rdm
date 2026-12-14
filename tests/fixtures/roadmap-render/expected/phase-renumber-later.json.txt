@@ -1,0 +1,86 @@
+$ rdm phase renumber 1 --to 3 --roadmap alpha --format json --project test
+status: 0
+--- stdout
+[
+  {
+    "number": 1,
+    "stem": "phase-2-two",
+    "ref": "alpha/phase-2-two",
+    "review_ref": "phase/alpha/phase-2-two",
+    "title": "Two",
+    "status": "in-progress",
+    "tags": [
+      "parser"
+    ]
+  },
+  {
+    "number": 2,
+    "stem": "phase-3-three",
+    "ref": "alpha/phase-3-three",
+    "review_ref": "phase/alpha/phase-3-three",
+    "title": "Three",
+    "status": "not-started",
+    "difficulty": "moderate",
+    "model": "large"
+  },
+  {
+    "number": 3,
+    "stem": "phase-1-one",
+    "ref": "alpha/phase-1-one",
+    "review_ref": "phase/alpha/phase-1-one",
+    "title": "One",
+    "status": "done"
+  },
+  {
+    "number": 4,
+    "stem": "phase-4-four",
+    "ref": "alpha/phase-4-four",
+    "review_ref": "phase/alpha/phase-4-four",
+    "title": "Four",
+    "status": "blocked"
+  }
+]
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | Two | in-progress | - | - | phase-2-two |
+| 2 | Three | not-started | moderate | large | phase-3-three |
+| 3 | One | done | - | - | phase-1-one |
+| 4 | Four | blocked | - | - | phase-4-four |
+--- stderr
+
+  (5 uncommitted change(s) — run `rdm status` for details)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  modified: projects/test/roadmaps/alpha/phase-1-one.md
+  modified: projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  modified: rdm.toml
+
+5 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr
+$ rdm commit -m reorganize
+status: 0
+--- stdout
+Committed 5 file(s).
+  commit: <commit>
+  changeset: cli-roadmap-render-test
+--- stderr
+$ git show --name-status --format=%s HEAD
+status: 0
+--- stdout
+reorganize
+
+M	projects/test/roadmaps/alpha/phase-1-one.md
+M	projects/test/roadmaps/alpha/phase-2-two.md
+M	projects/test/roadmaps/alpha/phase-3-three.md
+M	projects/test/roadmaps/alpha/roadmap.md
+M	rdm.toml
+--- stderr

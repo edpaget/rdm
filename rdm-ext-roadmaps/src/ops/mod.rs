@@ -7,6 +7,8 @@
 pub mod next;
 /// Phase operations: list filter, create, update, remove, resolve, stems.
 pub mod phase;
+/// Reorganizing a roadmap's phases in place: renumber.
+pub mod reorder;
 /// Roadmap operations: create, update, delete, list, archive, split,
 /// dependencies.
 pub mod roadmap;

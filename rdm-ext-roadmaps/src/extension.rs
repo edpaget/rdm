@@ -306,6 +306,19 @@ fn operations() -> Vec<OperationSpec> {
             hints: h(&["stem"]),
         },
         Op {
+            name: "phase.renumber",
+            summary: "Reorder a roadmap's phases without renaming a file: move one, or set the \
+                      whole order",
+            required: &["project", "roadmap"],
+            properties: json!({
+                "project": project(), "roadmap": slug(), "stem": slug(), "to": integer(1),
+                "order": { "type": "array", "items": slug(), "minItems": 1 }
+            }),
+            output: array_of(phase_summary_schema()),
+            mutates: true,
+            hints: h(&["stem"]),
+        },
+        Op {
             name: "phase.next",
             summary: "The next actionable phase of a roadmap",
             required: &["project", "roadmap"],
@@ -534,6 +547,16 @@ struct PhaseShowInput {
     #[serde(default)]
     no_body: bool,
     at: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhaseRenumberInput {
+    project: String,
+    roadmap: String,
+    stem: Option<String>,
+    to: Option<u32>,
+    order: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -771,6 +794,45 @@ fn updated(
         "phase": KIT.output(json::phase_to_json(stem, doc, roadmap, None, None, None))?,
         "warnings": warnings,
     }))
+}
+
+/// `phase.renumber`: what `rdm phase renumber` writes — `stem` moved `to` a
+/// position, or the whole `order` — returning the phases in their new
+/// order. Every identifier is resolved (a number names its current holder)
+/// before anything is written.
+fn phase_renumber(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError> {
+    use crate::ops::reorder::{Renumber, renumber_phases};
+    let PhaseRenumberInput {
+        project,
+        roadmap,
+        stem,
+        to,
+        order,
+    } = KIT.input(raw)?;
+    let resolve = |store: &HostStore<'_>, id: &str| {
+        rdm_core::io::resolve_phase_stem(store, &project, &roadmap, id).map_err(core)
+    };
+    let phases = match (stem, to, order) {
+        (Some(stem), Some(to), None) => {
+            let stem = resolve(store, &stem)?;
+            renumber_phases(store, &project, &roadmap, Renumber::To { stem: &stem, to })
+        }
+        (None, None, Some(order)) => {
+            let order = order
+                .iter()
+                .map(|id| resolve(store, id))
+                .collect::<Result<Vec<_>, _>>()?;
+            renumber_phases(store, &project, &roadmap, Renumber::Order(&order))
+        }
+        _ => return Err(KIT.invalid_input("pass stem with to, or order")),
+    }
+    .map_err(core)?;
+    KIT.output(
+        phases
+            .iter()
+            .map(|(stem, doc)| json::phase_summary_to_json(&roadmap, stem, doc))
+            .collect::<Vec<_>>(),
+    )
 }
 
 /// `phase.update`: what `rdm phase update` writes, with the stamp, source
@@ -1255,6 +1317,7 @@ impl Extension for RoadmapsExtension {
                     .map_err(core)?;
                 Ok(json!({ "removed": format!("phase/{roadmap}/{stem}") }))
             }
+            "phase.renumber" => phase_renumber(raw, &mut store),
             "phase.next" => {
                 let RoadmapInput { project, roadmap } = KIT.input(raw)?;
                 KIT.output(

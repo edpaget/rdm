@@ -1101,6 +1101,34 @@ pub(crate) enum PhaseCommand {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Reorder a roadmap's phases, numbering them 1..=N: move one phase
+    /// with `<stem> --to <n>`, or set the whole order with `--order`.
+    ///
+    /// Only each phase's `phase:` field and the roadmap's `phases` list
+    /// change; no file is renamed, so every link and review target keeps
+    /// naming the same phase.
+    Renumber {
+        /// Phase stem or number to move (with --to).
+        #[arg(
+            required_unless_present = "order",
+            conflicts_with = "order",
+            requires = "to"
+        )]
+        stem: Option<String>,
+        /// New 1-based position for the phase.
+        #[arg(long, requires = "stem")]
+        to: Option<u32>,
+        /// The whole order: every phase of the roadmap exactly once (stems
+        /// or numbers, space- or comma-separated).
+        #[arg(long, num_args = 1.., value_delimiter = ',')]
+        order: Option<Vec<String>>,
+        /// Roadmap whose phases to reorder.
+        #[arg(long)]
+        roadmap: String,
+        /// Project the roadmap belongs to.
+        #[arg(long)]
+        project: Option<String>,
+    },
 }
 
 #[cfg(feature = "ext-plans")]

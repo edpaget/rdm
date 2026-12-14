@@ -251,6 +251,27 @@ write_rows! {
     phase_remove(staged): [
         "phase", "remove", "6", "--roadmap", "second-roadmap", "--project", "fbm"
     ] => "phase.remove" { "project": "fbm", "roadmap": "second-roadmap", "stem": "6" },
+    phase_renumber_to(staged): [
+        "phase", "renumber", "6", "--to", "2", "--roadmap", "second-roadmap", "--project", "fbm"
+    ] => "phase.renumber" {
+        "project": "fbm", "roadmap": "second-roadmap", "stem": "6", "to": 2
+    },
+    phase_renumber_order(staged): [
+        "phase", "renumber", "--order", "zeta", "5", "4", "3", "2", "alpha", "--roadmap",
+        "second-roadmap", "--project", "fbm"
+    ] => "phase.renumber" {
+        "project": "fbm", "roadmap": "second-roadmap",
+        "order": ["zeta", "5", "4", "3", "2", "alpha"]
+    },
+}
+
+refusal_rows! {
+    phase_renumber_order_missing: [
+        "phase", "renumber", "--order", "1", "2", "--roadmap", "second-roadmap",
+        "--project", "fbm"
+    ] => "phase.renumber" {
+        "project": "fbm", "roadmap": "second-roadmap", "order": ["1", "2"]
+    },
 }
 
 write_rows! {

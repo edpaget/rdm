@@ -1,0 +1,401 @@
+//! Reorganizing a roadmap's phases in place: `renumber_phases` rewrites
+//! only `phase:` fields and the roadmap's `phases` list, so no phase file is
+//! renamed or deleted and every reference keeps naming the same phase.
+
+use std::collections::BTreeMap;
+
+use rdm_core::document::Document;
+use rdm_core::error::Error as CoreError;
+use rdm_core::model::Phase;
+use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store, VersionedStore};
+use rdm_ext_roadmaps::Error;
+use rdm_ext_roadmaps::ops::reorder::{Renumber, renumber_phases};
+use rdm_extkit::test_support::seed::{
+    SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
+};
+
+const PROJECT: &str = "fbm";
+const ROADMAP: &str = "r";
+
+/// Every file beneath `dir`, path to contents.
+fn files_beneath(store: &MemoryStore, dir: &RelPath) -> BTreeMap<String, String> {
+    let mut files = BTreeMap::new();
+    for entry in store.list(dir).unwrap() {
+        let path = dir.join(&entry.name).unwrap();
+        match entry.kind {
+            DirEntryKind::File => {
+                files.insert(path.as_str().to_string(), store.read(&path).unwrap());
+            }
+            DirEntryKind::Dir => files.extend(files_beneath(store, &path)),
+        }
+    }
+    files
+}
+
+fn project_dir() -> RelPath {
+    RelPath::new(&format!("projects/{PROJECT}")).unwrap()
+}
+
+/// A committed project with roadmap `r` holding `phases`: each `(number,
+/// slug, bare)`, stored under `<slug>` when `bare`, else under the legacy
+/// `phase-<number>-<slug>`.
+fn seeded(phases: &[(u32, &str, bool)]) -> MemoryStore {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "FBM").unwrap();
+    seed_roadmap(
+        &mut store,
+        SeedRoadmap {
+            project: PROJECT,
+            slug: ROADMAP,
+            title: "R",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for &(number, slug, bare) in phases {
+        let req = SeedPhase {
+            project: PROJECT,
+            roadmap: ROADMAP,
+            slug,
+            title: slug,
+            number: Some(number),
+            body: Some("Body.\n"),
+            tags: Some(vec!["t".to_string()]),
+            ..Default::default()
+        };
+        if bare {
+            seed_bare_phase(&mut store, req).unwrap();
+        } else {
+            seed_phase(&mut store, req).unwrap();
+        }
+    }
+    store.commit().unwrap();
+    store
+}
+
+/// Five bare phases `a`..`e`, numbered 1..=5.
+fn five() -> MemoryStore {
+    seeded(&[
+        (1, "a", true),
+        (2, "b", true),
+        (3, "c", true),
+        (4, "d", true),
+        (5, "e", true),
+    ])
+}
+
+/// The roadmap's phases as `(stem, number)`, in number order.
+fn numbering(store: &MemoryStore) -> Vec<(String, u32)> {
+    rdm_core::io::list_phases(store, PROJECT, ROADMAP)
+        .unwrap()
+        .into_iter()
+        .map(|(stem, doc)| (stem, doc.frontmatter.phase))
+        .collect()
+}
+
+/// The roadmap's `phases` list.
+fn listed(store: &MemoryStore) -> Vec<String> {
+    rdm_core::io::load_roadmap(store, PROJECT, ROADMAP)
+        .unwrap()
+        .frontmatter
+        .phases
+}
+
+fn pairs(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+    expected.iter().map(|(s, n)| (s.to_string(), *n)).collect()
+}
+
+fn phase(store: &MemoryStore, stem: &str) -> Document<Phase> {
+    rdm_core::io::load_phase(store, PROJECT, ROADMAP, stem).unwrap()
+}
+
+/// Every phase's document with its number blanked: what must not change.
+fn without_numbers(store: &MemoryStore) -> BTreeMap<String, Document<Phase>> {
+    rdm_core::io::list_phases(store, PROJECT, ROADMAP)
+        .unwrap()
+        .into_iter()
+        .map(|(stem, mut doc)| {
+            doc.frontmatter.phase = 0;
+            (stem, doc)
+        })
+        .collect()
+}
+
+fn renumber(store: &mut MemoryStore, how: Renumber<'_>) -> Result<Vec<(String, u32)>, Error> {
+    renumber_phases(store, PROJECT, ROADMAP, how).map(|phases| {
+        phases
+            .into_iter()
+            .map(|(stem, doc)| (stem, doc.frontmatter.phase))
+            .collect()
+    })
+}
+
+fn order(stems: &[&str]) -> Vec<String> {
+    stems.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn renumber_moves_a_phase_later_and_earlier_and_renames_no_file() {
+    for (stem, to, expected) in [
+        ("b", 4, [("a", 1), ("c", 2), ("d", 3), ("b", 4), ("e", 5)]),
+        ("d", 1, [("d", 1), ("a", 2), ("b", 3), ("c", 4), ("e", 5)]),
+    ] {
+        let mut store = five();
+        let before = files_beneath(&store, &project_dir());
+        let fields = without_numbers(&store);
+
+        let out = renumber(&mut store, Renumber::To { stem, to }).unwrap();
+
+        let expected = pairs(&expected);
+        assert_eq!(out, expected);
+        assert_eq!(numbering(&store), expected);
+        assert_eq!(
+            listed(&store),
+            expected.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>()
+        );
+        let after = files_beneath(&store, &project_dir());
+        assert_eq!(
+            before.keys().collect::<Vec<_>>(),
+            after.keys().collect::<Vec<_>>(),
+            "no file is added, renamed or deleted"
+        );
+        assert_eq!(without_numbers(&store), fields, "only `phase:` changes");
+    }
+}
+
+#[test]
+fn renumber_rewrites_only_the_phases_whose_number_changes() {
+    let mut store = five();
+    let before = files_beneath(&store, &project_dir());
+    renumber(&mut store, Renumber::To { stem: "b", to: 3 }).unwrap();
+    let after = files_beneath(&store, &project_dir());
+    let changed: Vec<&str> = before
+        .keys()
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            "projects/fbm/roadmaps/r/b.md",
+            "projects/fbm/roadmaps/r/c.md",
+            "projects/fbm/roadmaps/r/roadmap.md",
+        ]
+    );
+}
+
+#[test]
+fn renumber_by_order_sets_the_whole_order() {
+    let mut store = five();
+    let out = renumber(
+        &mut store,
+        Renumber::Order(&order(&["e", "d", "c", "b", "a"])),
+    )
+    .unwrap();
+    let expected = pairs(&[("e", 1), ("d", 2), ("c", 3), ("b", 4), ("a", 5)]);
+    assert_eq!(out, expected);
+    assert_eq!(numbering(&store), expected);
+    assert_eq!(listed(&store), order(&["e", "d", "c", "b", "a"]));
+}
+
+#[test]
+fn renumber_closes_a_gap() {
+    let mut store = seeded(&[(1, "a", true), (2, "b", true), (5, "c", true)]);
+    renumber(&mut store, Renumber::Order(&order(&["a", "b", "c"]))).unwrap();
+    assert_eq!(numbering(&store), pairs(&[("a", 1), ("b", 2), ("c", 3)]));
+}
+
+#[test]
+fn a_mixed_roadmap_renumbers_by_legacy_alias_and_bare_identifiers() {
+    let mut store = seeded(&[(1, "legacy", false), (3, "bare", true), (4, "x", false)]);
+    let before = files_beneath(&store, &project_dir());
+    // Callers resolve identifiers first: a legacy stem, a legacy-spelled
+    // alias of a bare phase, and a number each name their phase.
+    let resolve = |store: &MemoryStore, id: &str| {
+        rdm_core::io::resolve_phase_stem(store, PROJECT, ROADMAP, id).unwrap()
+    };
+    let ids: Vec<String> = ["4", "phase-9-bare", "phase-1-legacy"]
+        .iter()
+        .map(|id| resolve(&store, id))
+        .collect();
+    assert_eq!(ids, ["phase-4-x", "bare", "phase-1-legacy"]);
+
+    renumber(&mut store, Renumber::Order(&ids)).unwrap();
+
+    assert_eq!(
+        numbering(&store),
+        pairs(&[("phase-4-x", 1), ("bare", 2), ("phase-1-legacy", 3)])
+    );
+    let after = files_beneath(&store, &project_dir());
+    assert_eq!(
+        before.keys().collect::<Vec<_>>(),
+        after.keys().collect::<Vec<_>>()
+    );
+    // Stems stay stable; numbers name whichever phase holds them now.
+    assert_eq!(resolve(&store, "phase-1-legacy"), "phase-1-legacy");
+    assert_eq!(resolve(&store, "1"), "phase-4-x");
+    assert_eq!(resolve(&store, "phase-1-bare"), "bare");
+    assert_eq!(phase(&store, "phase-1-legacy").frontmatter.phase, 3);
+}
+
+#[test]
+fn a_renumber_that_changes_nothing_stages_nothing() {
+    let mut store = five();
+    let head = store.head_sha().unwrap();
+    renumber(&mut store, Renumber::To { stem: "c", to: 3 }).unwrap();
+    renumber(
+        &mut store,
+        Renumber::Order(&order(&["a", "b", "c", "d", "e"])),
+    )
+    .unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.head_sha().unwrap(), head, "something was staged");
+}
+
+#[test]
+fn an_order_naming_an_unknown_duplicate_or_missing_stem_is_refused_unchanged() {
+    let mut store = five();
+    let before = files_beneath(&store, &project_dir());
+    let unknown = renumber(
+        &mut store,
+        Renumber::Order(&order(&["a", "b", "zz", "c", "d", "e"])),
+    );
+    assert!(
+        matches!(
+            unknown,
+            Err(Error::PhaseOrderUnknownStem { ref stem, ref roadmap })
+                if stem == "zz" && roadmap == ROADMAP
+        ),
+        "{unknown:?}"
+    );
+    let duplicate = renumber(
+        &mut store,
+        Renumber::Order(&order(&["a", "b", "b", "c", "d", "e"])),
+    );
+    assert!(
+        matches!(duplicate, Err(Error::PhaseOrderDuplicateStem(ref s)) if s == "b"),
+        "{duplicate:?}"
+    );
+    let missing = renumber(&mut store, Renumber::Order(&order(&["a", "b", "d", "e"])));
+    assert!(
+        matches!(
+            missing,
+            Err(Error::PhaseOrderMissingStem { ref stem, ref roadmap })
+                if stem == "c" && roadmap == ROADMAP
+        ),
+        "{missing:?}"
+    );
+    assert!(
+        missing.unwrap_err().to_string().contains("'c'"),
+        "the message names the stem"
+    );
+    assert_eq!(files_beneath(&store, &project_dir()), before);
+}
+
+#[test]
+fn a_position_outside_the_roadmap_is_refused_unchanged() {
+    let mut store = five();
+    let before = files_beneath(&store, &project_dir());
+    for to in [0, 6] {
+        let err = renumber(&mut store, Renumber::To { stem: "b", to });
+        assert!(
+            matches!(
+                err,
+                Err(Error::PhasePositionOutOfRange { to: t, count: 5, ref roadmap })
+                    if t == to && roadmap == ROADMAP
+            ),
+            "{err:?}"
+        );
+    }
+    let missing = renumber(&mut store, Renumber::To { stem: "zz", to: 1 });
+    assert!(
+        matches!(missing, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "zz"),
+        "{missing:?}"
+    );
+    assert_eq!(files_beneath(&store, &project_dir()), before);
+}
+
+#[test]
+fn renumbering_a_missing_roadmap_is_roadmap_not_found() {
+    let mut store = five();
+    let err = renumber_phases(
+        &mut store,
+        PROJECT,
+        "nope",
+        Renumber::To { stem: "a", to: 1 },
+    );
+    assert!(
+        matches!(err, Err(Error::Core(CoreError::RoadmapNotFound(_)))),
+        "{err:?}"
+    );
+}
+
+// -- The operations, through an extension host --
+
+fn host() -> rdm_host::ExtensionHost<'static> {
+    let host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host
+}
+
+fn call(
+    store: &mut MemoryStore,
+    op: &str,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, rdm_host::ExtensionError> {
+    let context = rdm_host::CallContext::new(None);
+    host()
+        .call(rdm_host::Ports::new(store, &context), op, input)
+        .map(|outcome| outcome.output)
+        .map_err(rdm_host::ExtensionError::from)
+}
+
+#[test]
+fn phase_renumber_takes_a_stem_with_a_position_or_a_whole_order() {
+    let mut store = five();
+    for input in [
+        serde_json::json!({ "project": PROJECT, "roadmap": ROADMAP, "stem": "b" }),
+        serde_json::json!({ "project": PROJECT, "roadmap": ROADMAP, "to": 2 }),
+        serde_json::json!({ "project": PROJECT, "roadmap": ROADMAP }),
+        serde_json::json!({
+            "project": PROJECT, "roadmap": ROADMAP, "stem": "b", "to": 2,
+            "order": ["a", "b", "c", "d", "e"]
+        }),
+    ] {
+        let err = call(&mut store, "phase.renumber", input.clone()).unwrap_err();
+        assert_eq!(
+            err.class,
+            rdm_host::ErrorClass::InvalidInput,
+            "{input}: {err:?}"
+        );
+    }
+    let head = store.head_sha().unwrap();
+    store.commit().unwrap();
+    assert_eq!(store.head_sha().unwrap(), head, "a refusal stages nothing");
+
+    let out = call(
+        &mut store,
+        "phase.renumber",
+        serde_json::json!({ "project": PROJECT, "roadmap": ROADMAP, "stem": "5", "to": 1 }),
+    )
+    .unwrap();
+    let stems: Vec<&str> = out
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["stem"].as_str().unwrap())
+        .collect();
+    assert_eq!(stems, ["e", "a", "b", "c", "d"]);
+    assert_eq!(out[0]["number"], 1);
+
+    let err = call(
+        &mut store,
+        "phase.renumber",
+        serde_json::json!({ "project": PROJECT, "roadmap": ROADMAP, "order": ["1", "2"] }),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "roadmaps.phase-order-missing-stem", "{err:?}");
+}
