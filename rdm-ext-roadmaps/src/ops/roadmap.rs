@@ -618,18 +618,25 @@ fn move_roadmap(
 
 /// Splits a roadmap by extracting selected phases into a new roadmap.
 ///
-/// The selected phases are moved to the target roadmap and renumbered
-/// starting from 1. Remaining phases in the source roadmap are also
-/// renumbered from 1. If `depends_on` is `Some`, a dependency from the
-/// target roadmap on the specified slug is added.
+/// The selected phases are moved to the target roadmap and numbered from 1
+/// in their order; the phases that stay behind are renumbered from 1 in
+/// place. Every phase keeps its file name (its stem), so references and
+/// reviews pointing at a phase that stays behind keep resolving, and a
+/// phase whose number does not change is not written at all. An extracted
+/// phase's identifier changes from `phase/<source>/<stem>` to
+/// `phase/<target>/<stem>`: a reference to it under the source roadmap is
+/// not rewritten and no longer resolves. If `depends_on` is `Some`, a
+/// dependency from the target roadmap on the specified slug is added.
 ///
 /// # Errors
 ///
 /// Returns [`CoreError::RoadmapNotFound`] if the source roadmap doesn't exist,
-/// [`CoreError::DuplicateSlug`] if the target roadmap already exists,
-/// [`Error::InvalidPhaseSelection`] if any phase stem is not in the source
-/// roadmap or if all phases would be extracted (leaving the source empty),
-/// or [`CoreError::Io`] on file I/O failures.
+/// [`CoreError::DuplicateSlug`] if the target roadmap already exists (so the
+/// target is always a new roadmap, and no extracted phase can land on an
+/// existing file), [`Error::InvalidPhaseSelection`] if any phase stem is not
+/// in the source roadmap or if all phases would be extracted (leaving the
+/// source empty), [`CoreError::PhaseNotFound`] or a frontmatter error if a
+/// listed phase cannot be loaded, or [`CoreError::Io`] on file I/O failures.
 ///
 /// Writing the roadmaps also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
@@ -690,15 +697,15 @@ pub fn split_roadmap(
         }
     }
 
-    // Build target roadmap phases: renumber from 1.
-    let target_phase_stems = renumber_phases(store, project, source_slug, target_slug, &extracted)?;
+    // Move the extracted phases, numbered from 1, under their own stems.
+    renumber_group(store, project, source_slug, target_slug, &extracted)?;
 
-    // Renumber remaining source phases from 1.
-    let new_source_stems = renumber_phases(store, project, source_slug, source_slug, &remaining)?;
+    // Renumber the remaining source phases from 1, in place.
+    renumber_group(store, project, source_slug, source_slug, &remaining)?;
 
     // Update source roadmap phases list
     let mut updated_source = source_doc;
-    updated_source.frontmatter.phases = new_source_stems;
+    updated_source.frontmatter.phases = remaining;
     rdm_core::io::write_roadmap(store, project, source_slug, &updated_source)?;
 
     // Create target roadmap
@@ -707,7 +714,7 @@ pub fn split_roadmap(
             project: project.to_string(),
             roadmap: target_slug.to_string(),
             title: target_title.to_string(),
-            phases: target_phase_stems,
+            phases: extracted,
             dependencies: None,
             priority: None,
             tags: None,
@@ -728,48 +735,36 @@ pub fn split_roadmap(
 
 // -- Private helpers --
 
-/// Renumbers `old_stems` from 1 and writes them under `dst_slug`, returning the
-/// new stems in order.
+/// Gives each of `stems`, one group of `src_slug`'s phases in order, the
+/// number `i + 1` under its unchanged stem in `dst_slug`.
 ///
-/// Each phase is loaded from `src_slug`, given the new number `i + 1`, and
-/// written to `dst_slug` with a `phase-{n}-{suffix}` stem (the suffix is
-/// preserved from the old stem). The old file is deleted unless it was just
-/// overwritten in place (same roadmap and unchanged stem).
-fn renumber_phases(
+/// Moving a group (`src_slug != dst_slug`), each phase is written to
+/// `dst_slug` and its source file deleted. Renumbering a group in place, a
+/// phase is rewritten only when its number changes, so one whose number
+/// stays is not touched at all. Nothing guards against an existing file in
+/// `dst_slug`: [`split_roadmap`], the only caller, refuses a target roadmap
+/// that exists, so a moved group always lands in a new roadmap.
+fn renumber_group(
     store: &mut impl Store,
     project: &str,
     src_slug: &str,
     dst_slug: &str,
-    old_stems: &[String],
-) -> Result<Vec<String>> {
-    let mut new_stems = Vec::new();
-    for (i, old_stem) in old_stems.iter().enumerate() {
-        let new_number = (i + 1) as u32;
-        let phase_doc = rdm_core::io::load_phase(store, project, src_slug, old_stem)?;
-
-        // Derive the slug suffix (everything after "phase-N-").
-        let slug_suffix = old_stem.splitn(3, '-').nth(2).unwrap_or(old_stem);
-        let new_stem = format!("phase-{new_number}-{slug_suffix}");
-
-        let new_phase_doc = Document {
-            frontmatter: Phase {
-                phase: new_number,
-                ..phase_doc.frontmatter
-            },
-            body: phase_doc.body,
-            unknown: phase_doc.unknown,
-        };
-
-        rdm_core::io::write_phase(store, project, dst_slug, &new_stem, &new_phase_doc)?;
-        // Delete the old file unless we just overwrote it in place.
-        if src_slug != dst_slug || new_stem != *old_stem {
-            let old_path = rdm_core::paths::phase_path(project, src_slug, old_stem);
-            store.delete(&old_path)?;
+    stems: &[String],
+) -> Result<()> {
+    for (i, stem) in stems.iter().enumerate() {
+        let number = u32::try_from(i + 1).expect("a roadmap holds fewer than u32::MAX phases");
+        let mut doc = rdm_core::io::load_phase(store, project, src_slug, stem)?;
+        let moving = src_slug != dst_slug;
+        if !moving && doc.frontmatter.phase == number {
+            continue;
         }
-
-        new_stems.push(new_stem);
+        doc.frontmatter.phase = number;
+        rdm_core::io::write_phase(store, project, dst_slug, stem, &doc)?;
+        if moving {
+            store.delete(&rdm_core::paths::phase_path(project, src_slug, stem))?;
+        }
     }
-    Ok(new_stems)
+    Ok(())
 }
 
 /// Recursively copies all files from `src` to `dst` in the store.
@@ -1230,7 +1225,8 @@ mod tests {
             add_unknown_keys(&mut store, &path);
         }
 
-        // `b` moves to the new roadmap as phase 1; `c` stays, as phase 2.
+        // `b` moves to the new roadmap as phase 1; `c` stays, as phase 2,
+        // both under their own stems.
         split_roadmap(
             &mut store,
             "acme",
@@ -1244,19 +1240,19 @@ mod tests {
 
         let moved = stored_frontmatter(
             &store,
-            &rdm_core::paths::phase_path("acme", "dst-map", "phase-1-b"),
+            &rdm_core::paths::phase_path("acme", "dst-map", "phase-2-b"),
         );
         assert!(moved.starts_with("phase: 1\n"), "{moved}");
         assert!(moved.ends_with(BLOCK), "{moved}");
         let stayed = stored_frontmatter(
             &store,
-            &rdm_core::paths::phase_path("acme", "src-map", "phase-2-c"),
+            &rdm_core::paths::phase_path("acme", "src-map", "phase-3-c"),
         );
         assert!(stayed.starts_with("phase: 2\n"), "{stayed}");
         assert!(stayed.ends_with(BLOCK), "{stayed}");
         let source = stored_frontmatter(&store, &rdm_core::paths::roadmap_path("acme", "src-map"));
         assert!(
-            source.contains("- rdm:phase/src-map/phase-2-c\n"),
+            source.contains("- rdm:phase/src-map/phase-3-c\n"),
             "{source}"
         );
         assert!(source.ends_with(BLOCK), "{source}");

@@ -871,6 +871,10 @@ pub(crate) enum RoadmapCommand {
         force: bool,
     },
     /// Split a roadmap by extracting phases into a new roadmap.
+    ///
+    /// Phases keep their file names; references to the phases that stay
+    /// behind are unaffected, and an extracted phase is then named under the
+    /// new roadmap.
     Split {
         /// Source roadmap slug.
         slug: String,

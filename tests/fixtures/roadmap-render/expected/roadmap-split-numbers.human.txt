@@ -19,8 +19,8 @@ status: 0
 --- stdout
 | # | Phase | Status | Difficulty | Model | Stem |
 |---|---|---|---|---|---|
-| 1 | Three | not-started | moderate | large | phase-1-three |
-| 2 | Four | blocked | - | - | phase-2-four |
+| 1 | Three | not-started | moderate | large | phase-3-three |
+| 2 | Four | blocked | - | - | phase-4-four |
 --- stderr
 
   (7 uncommitted change(s) — run `rdm status` for details)
@@ -40,9 +40,9 @@ status: 0
   "phases": [
     {
       "number": 1,
-      "stem": "phase-1-three",
-      "ref": "delta/phase-1-three",
-      "review_ref": "phase/delta/phase-1-three",
+      "stem": "phase-3-three",
+      "ref": "delta/phase-3-three",
+      "review_ref": "phase/delta/phase-3-three",
       "title": "Three",
       "status": "not-started",
       "difficulty": "moderate",
@@ -50,9 +50,9 @@ status: 0
     },
     {
       "number": 2,
-      "stem": "phase-2-four",
-      "ref": "delta/phase-2-four",
-      "review_ref": "phase/delta/phase-2-four",
+      "stem": "phase-4-four",
+      "ref": "delta/phase-4-four",
+      "review_ref": "phase/delta/phase-4-four",
       "title": "Four",
       "status": "blocked"
     }
@@ -72,8 +72,8 @@ Uncommitted changes:
   deleted:  projects/test/roadmaps/alpha/phase-3-three.md
   deleted:  projects/test/roadmaps/alpha/phase-4-four.md
   modified: projects/test/roadmaps/alpha/roadmap.md
-  added:    projects/test/roadmaps/delta/phase-1-three.md
-  added:    projects/test/roadmaps/delta/phase-2-four.md
+  added:    projects/test/roadmaps/delta/phase-3-three.md
+  added:    projects/test/roadmaps/delta/phase-4-four.md
   added:    projects/test/roadmaps/delta/roadmap.md
   modified: rdm.toml
 

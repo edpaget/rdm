@@ -1,0 +1,62 @@
+$ rdm roadmap split alpha --phases 2 --into delta --title Delta --project test
+status: 0
+--- stdout
+Split 1 phase(s) from 'alpha' into new roadmap 'delta'
+--- stderr
+  (staged in this session's changeset — run `rdm commit` to persist)
+$ rdm status
+status: 0
+--- stdout
+Uncommitted changes:
+  deleted:  projects/test/roadmaps/alpha/phase-2-two.md
+  modified: projects/test/roadmaps/alpha/phase-3-three.md
+  modified: projects/test/roadmaps/alpha/phase-4-four.md
+  modified: projects/test/roadmaps/alpha/roadmap.md
+  added:    projects/test/roadmaps/delta/phase-2-two.md
+  added:    projects/test/roadmaps/delta/roadmap.md
+  modified: rdm.toml
+
+7 file(s) changed. Run `rdm commit` to persist or `rdm discard --force` to reset.
+--- stderr
+$ rdm link resolve rdm:phase/alpha/phase-3-three --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-3-three -> projects/test/roadmaps/alpha/phase-3-three.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/delta/phase-2-two --project test
+status: 0
+--- stdout
+rdm:phase/delta/phase-2-two -> projects/test/roadmaps/delta/phase-2-two.md (exists)
+--- stderr
+$ rdm link resolve rdm:phase/alpha/phase-2-two --project test
+status: 0
+--- stdout
+rdm:phase/alpha/phase-2-two -> projects/test/roadmaps/alpha/phase-2-two.md (missing)
+--- stderr
+$ rdm link check --project test
+status: 1
+--- stdout
+dangling link in task/refers: rdm:phase/alpha/phase-2-two -> phase/alpha/phase-2-two does not exist
+1 problem(s) found.
+note: path verification skipped: not inside a source-repo checkout
+--- stderr
+$ rdm review list --on phase/alpha/phase-3-three --project test
+status: 0
+--- stdout
+| Id | Target | State | Verdict | Author | Comments |
+|---|---|---|---|---|---|
+| 2026-01-11-1000-aaaa | phase/alpha/phase-3-three | submitted | comment | tester | 0/0 open |
+--- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)
+$ rdm phase list --roadmap alpha --project test
+status: 0
+--- stdout
+| # | Phase | Status | Difficulty | Model | Stem |
+|---|---|---|---|---|---|
+| 1 | One | done | - | - | phase-1-one |
+| 2 | Three | not-started | moderate | large | phase-3-three |
+| 3 | Four | blocked | - | - | phase-4-four |
+--- stderr
+
+  (7 uncommitted change(s) — run `rdm status` for details)

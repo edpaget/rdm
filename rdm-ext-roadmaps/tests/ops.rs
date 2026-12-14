@@ -3432,7 +3432,7 @@ fn split_roadmap_basic() {
     assert_eq!(target.frontmatter.title, "Big Roadmap V2");
     assert_eq!(
         target.frontmatter.phases,
-        vec!["phase-1-test", "phase-2-deploy"]
+        vec!["phase-3-test", "phase-4-deploy"]
     );
 
     // Source should have remaining 2 phases
@@ -3447,7 +3447,8 @@ fn split_roadmap_basic() {
 fn split_roadmap_renumbers_source() {
     let mut store = setup_with_four_phases();
 
-    // Extract phase 1 (design), leaving phases 2,3,4 which should renumber to 1,2,3
+    // Extract phase 1 (design), leaving phases 2,3,4 which renumber to
+    // 1,2,3 under their own stems
     rdm_ext_roadmaps::ops::roadmap::split_roadmap(
         &mut store,
         "fbm",
@@ -3462,18 +3463,18 @@ fn split_roadmap_renumbers_source() {
     let source = rdm_core::io::load_roadmap(&store, "fbm", "big-rm").unwrap();
     assert_eq!(
         source.frontmatter.phases,
-        vec!["phase-1-impl", "phase-2-test", "phase-3-deploy"]
+        vec!["phase-2-impl", "phase-3-test", "phase-4-deploy"]
     );
 
     // Verify phase files have correct numbers
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-1-impl").unwrap();
+    let p1 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-2-impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-2-test").unwrap();
+    let p2 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-3-test").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
 
-    let p3 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-3-deploy").unwrap();
+    let p3 = rdm_core::io::load_phase(&store, "fbm", "big-rm", "phase-4-deploy").unwrap();
     assert_eq!(p3.frontmatter.phase, 3);
 }
 
@@ -3495,14 +3496,14 @@ fn split_roadmap_renumbers_target() {
 
     assert_eq!(
         target.frontmatter.phases,
-        vec!["phase-1-impl", "phase-2-deploy"]
+        vec!["phase-2-impl", "phase-4-deploy"]
     );
 
-    let p1 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-1-impl").unwrap();
+    let p1 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-2-impl").unwrap();
     assert_eq!(p1.frontmatter.phase, 1);
     assert_eq!(p1.frontmatter.title, "Implementation");
 
-    let p2 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-2-deploy").unwrap();
+    let p2 = rdm_core::io::load_phase(&store, "fbm", "new-rm", "phase-4-deploy").unwrap();
     assert_eq!(p2.frontmatter.phase, 2);
     assert_eq!(p2.frontmatter.title, "Deployment");
 }
@@ -3526,6 +3527,155 @@ fn split_roadmap_with_dependency() {
         target.frontmatter.dependencies,
         Some(vec!["big-rm".to_string()])
     );
+}
+
+/// Every file beneath `dir` in `store`, at any depth, by path, with its
+/// text.
+fn files_beneath(
+    store: &MemoryStore,
+    dir: &rdm_core::store::RelPath,
+) -> std::collections::BTreeMap<String, String> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in store.list(dir).unwrap() {
+        let path = dir.join(&entry.name).unwrap();
+        match entry.kind {
+            rdm_core::store::DirEntryKind::File => {
+                files.insert(path.as_str().to_string(), store.read(&path).unwrap());
+            }
+            rdm_core::store::DirEntryKind::Dir => files.extend(files_beneath(store, &path)),
+        }
+    }
+    files
+}
+
+#[test]
+fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() {
+    use rdm_extkit::test_support::seed::{
+        SeedPhase, SeedRoadmap, seed_bare_phase, seed_phase, seed_roadmap,
+    };
+    let mut store = setup_with_project();
+    seed_roadmap(
+        &mut store,
+        SeedRoadmap {
+            project: "fbm",
+            slug: "src",
+            title: "Source",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for (number, slug, bare) in [
+        (1, "a", false),
+        (2, "b-c-d", true),
+        (3, "e", false),
+        (4, "f", true),
+    ] {
+        let req = SeedPhase {
+            project: "fbm",
+            roadmap: "src",
+            slug,
+            title: slug,
+            number: Some(number),
+            ..Default::default()
+        };
+        if bare {
+            seed_bare_phase(&mut store, req).unwrap();
+        } else {
+            seed_phase(&mut store, req).unwrap();
+        }
+    }
+    let projects = rdm_core::store::RelPath::new("projects/fbm").unwrap();
+    let before = files_beneath(&store, &projects);
+
+    rdm_ext_roadmaps::ops::roadmap::split_roadmap(
+        &mut store,
+        "fbm",
+        "src",
+        "t",
+        "Target",
+        &["b-c-d".to_string(), "f".to_string()],
+        None,
+    )
+    .unwrap();
+
+    let after = files_beneath(&store, &projects);
+    let changed: Vec<&str> = before
+        .keys()
+        .chain(after.keys())
+        .filter(|path| before.get(*path) != after.get(*path))
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        changed,
+        [
+            "projects/fbm/roadmaps/src/b-c-d.md",
+            "projects/fbm/roadmaps/src/f.md",
+            "projects/fbm/roadmaps/src/phase-3-e.md",
+            "projects/fbm/roadmaps/src/roadmap.md",
+            "projects/fbm/roadmaps/t/b-c-d.md",
+            "projects/fbm/roadmaps/t/f.md",
+            "projects/fbm/roadmaps/t/roadmap.md",
+        ]
+    );
+    // The source keeps its two phases under their own names, the unchanged
+    // one untouched; the extracted ones move under theirs.
+    for (path, present) in [
+        ("projects/fbm/roadmaps/src/phase-1-a.md", true),
+        ("projects/fbm/roadmaps/src/phase-3-e.md", true),
+        ("projects/fbm/roadmaps/src/b-c-d.md", false),
+        ("projects/fbm/roadmaps/src/f.md", false),
+        ("projects/fbm/roadmaps/t/b-c-d.md", true),
+        ("projects/fbm/roadmaps/t/f.md", true),
+    ] {
+        assert_eq!(after.contains_key(path), present, "{path}");
+    }
+    let number = |roadmap: &str, stem: &str| {
+        rdm_core::io::load_phase(&store, "fbm", roadmap, stem)
+            .unwrap()
+            .frontmatter
+            .phase
+    };
+    assert_eq!(number("src", "phase-1-a"), 1);
+    assert_eq!(number("src", "phase-3-e"), 2);
+    assert_eq!(number("t", "b-c-d"), 1);
+    assert_eq!(number("t", "f"), 2);
+    let phases = |roadmap: &str| {
+        rdm_core::io::load_roadmap(&store, "fbm", roadmap)
+            .unwrap()
+            .frontmatter
+            .phases
+    };
+    assert_eq!(phases("src"), ["phase-1-a", "phase-3-e"]);
+    assert_eq!(phases("t"), ["b-c-d", "f"]);
+
+    // Numbers are positional, stems are stable.
+    let resolve =
+        |identifier: &str| rdm_core::io::resolve_phase_stem(&store, "fbm", "src", identifier);
+    assert_eq!(resolve("phase-3-e").unwrap(), "phase-3-e");
+    assert_eq!(resolve("2").unwrap(), "phase-3-e");
+    assert!(matches!(resolve("3"), Err(CoreError::PhaseNotFound(_))));
+
+    // An extracted phase is named under its new roadmap; the old
+    // reference is not rewritten and no longer resolves.
+    let exists = |id: &str| {
+        let target = rdm_core::kind::DocRef::new("phase", id);
+        match rdm_core::ops::links::resolve_item_link(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "fbm",
+            &target,
+        )
+        .unwrap()
+        {
+            rdm_core::ops::links::Resolved::Item { exists, .. } => exists,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!exists("src/b-c-d"));
+    assert!(exists("t/b-c-d"));
+    assert!(exists("src/phase-3-e"));
 }
 
 #[test]

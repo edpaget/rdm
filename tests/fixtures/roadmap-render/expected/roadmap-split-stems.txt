@@ -10,24 +10,24 @@ status: 0
 | # | Phase | Status | Difficulty | Model | Stem |
 |---|---|---|---|---|---|
 | 1 | One | done | - | - | phase-1-one |
-| 2 | Three | not-started | moderate | large | phase-2-three |
+| 2 | Three | not-started | moderate | large | phase-3-three |
 --- stderr
 
-  (9 uncommitted change(s) — run `rdm status` for details)
+  (8 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap delta --project test
 status: 0
 --- stdout
 | # | Phase | Status | Difficulty | Model | Stem |
 |---|---|---|---|---|---|
-| 1 | Two | in-progress | - | - | phase-1-two |
-| 2 | Four | blocked | - | - | phase-2-four |
+| 1 | Two | in-progress | - | - | phase-2-two |
+| 2 | Four | blocked | - | - | phase-4-four |
 --- stderr
 
-  (9 uncommitted change(s) — run `rdm status` for details)
+  (8 uncommitted change(s) — run `rdm status` for details)
 $ rdm roadmap deps --project test
 status: 0
 --- stdout
 beta → alpha
 --- stderr
 
-  (9 uncommitted change(s) — run `rdm status` for details)
+  (8 uncommitted change(s) — run `rdm status` for details)

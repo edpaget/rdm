@@ -442,10 +442,11 @@ fn removal_undepend_and_split_work_on_a_bare_spelled_roadmap() {
         "--project",
         "test",
     ]);
-    assert_eq!(alpha_phases(&repo), ["phase-1-second"]);
+    // Both phases keep their stems: the one left is renumbered in place.
+    assert_eq!(alpha_phases(&repo), ["phase-2-second"]);
     let gamma = repo.read("projects/test/roadmaps/gamma/roadmap.md");
     assert!(
-        gamma.contains("- rdm:phase/gamma/phase-1-third\n"),
+        gamma.contains("- rdm:phase/gamma/phase-3-third\n"),
         "{gamma}"
     );
     assert!(gamma.contains("- rdm:roadmap/alpha\n"), "{gamma}");
@@ -474,29 +475,30 @@ fn split_of_a_mixed_spelled_roadmap_keeps_frontmatter_phase_order() {
     ]);
 
     // The extracted phases follow alpha's `phases` order, not the order
-    // they were named in, and are renumbered from 1.
+    // they were named in, and are renumbered from 1 under their own stems.
     assert_eq!(
         frontmatter_phases(&repo.read("projects/test/roadmaps/gamma/roadmap.md")),
         [
             "rdm:phase/gamma/phase-1-first",
-            "rdm:phase/gamma/phase-2-third"
+            "rdm:phase/gamma/phase-3-third"
         ]
     );
     assert_eq!(
         phases_of(&repo, "gamma"),
         [
             (1, "phase-1-first".to_string(), "first".to_string()),
-            (2, "phase-2-third".to_string(), "third".to_string()),
+            (2, "phase-3-third".to_string(), "third".to_string()),
         ]
     );
-    // The bare middle entry stays behind, renumbered and re-spelled.
+    // The bare middle entry stays behind, renumbered in place and
+    // re-spelled.
     assert_eq!(
         frontmatter_phases(&repo.read(ALPHA)),
-        ["rdm:phase/alpha/phase-1-second"]
+        ["rdm:phase/alpha/phase-2-second"]
     );
     assert_eq!(
         phases_of(&repo, "alpha"),
-        [(1, "phase-1-second".to_string(), "second".to_string())]
+        [(1, "phase-2-second".to_string(), "second".to_string())]
     );
 }
 

@@ -284,6 +284,44 @@ Broken.
     ),
 ];
 
+/// A task linking two of `alpha`'s phases and a submitted review of one of
+/// them, relative to `projects/`; only the case that splits under them
+/// writes them.
+const REFERENCES: &[(&str, &str)] = &[
+    (
+        "test/tasks/refers.md",
+        "---
+project: test
+title: Refers
+status: open
+priority: medium
+created: 2026-01-02
+---
+
+See [three](rdm:phase/alpha/phase-3-three) and [two](rdm:phase/alpha/phase-2-two).
+",
+    ),
+    (
+        "test/reviews/2026-01-11-1000-aaaa.md",
+        "---
+id: 2026-01-11-1000-aaaa
+author: tester
+target:
+  kind: phase
+  roadmap: alpha
+  stem: phase-3-three
+state: submitted
+verdict: comment
+created: 2026-01-11T10:00:00Z
+submitted: 2026-01-11T10:05:00Z
+comments: []
+---
+
+Looks fine.
+",
+    ),
+];
+
 /// Where a step runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cwd {
@@ -667,6 +705,27 @@ fn roadmap_cases() -> Vec<Case> {
             &["roadmap", "deps"],
         ],
     ));
+    // References to a phase that stays behind survive a split; one to an
+    // extracted phase is not rewritten.
+    cases.push(Case {
+        extra: REFERENCES,
+        ..steps(
+            "roadmap-split-keeps-references",
+            &[
+                &[
+                    "roadmap", "split", "alpha", "--phases", "2", "--into", "delta", "--title",
+                    "Delta",
+                ],
+                &["status"],
+                &["link", "resolve", "rdm:phase/alpha/phase-3-three"],
+                &["link", "resolve", "rdm:phase/delta/phase-2-two"],
+                &["link", "resolve", "rdm:phase/alpha/phase-2-two"],
+                &["link", "check"],
+                &["review", "list", "--on", "phase/alpha/phase-3-three"],
+                &["phase", "list", "--roadmap", "alpha"],
+            ],
+        )
+    });
     cases.push(case(
         "refuse-roadmap-split-all",
         &[
