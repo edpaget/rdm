@@ -587,7 +587,7 @@ fn outdented(entry: &str, indent: usize) -> String {
 
 /// How a [`ReferenceScalar`] is written in the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReferenceStyle {
+pub(crate) enum ReferenceStyle {
     /// Bare, with no quotes.
     Plain,
     /// In single quotes.
@@ -600,7 +600,7 @@ pub enum ReferenceStyle {
 
 /// Why respelling a [`ReferenceScalar`] in place would change more than it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sharing {
+pub(crate) enum Sharing {
     /// It defines an anchor, or is an item of a list that does: an alias of
     /// it elsewhere in the file reads whatever it is written as.
     Anchored,
@@ -612,7 +612,7 @@ pub enum Sharing {
 /// One scalar of a top-level reference field, as [`reference_scalars`]
 /// finds it in the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReferenceScalar {
+pub(crate) struct ReferenceScalar {
     /// The top-level key the scalar is the value of, or an item of.
     pub field: String,
     /// The scalar's value, as the reader reads it. An alias reads as the
@@ -669,7 +669,7 @@ struct TopCollection {
 /// a scalar or an alias, and each scalar or alias item directly in a key
 /// whose value is a list, block or flow. A collection nested in such a list
 /// is passed over, and so is a scalar the reader reads as null (see
-/// [`reads_as_null`]): it names nothing.
+/// [`reads_as_null`]), or an alias of one: it names nothing.
 ///
 /// Each place is a byte range of `text` as it was given, so the scalar can
 /// be respelled in the file without touching a byte around it. A scalar
@@ -680,7 +680,7 @@ struct TopCollection {
 /// # Errors
 ///
 /// Returns a [`FrontmatterError`] if `text` is not YAML.
-pub fn reference_scalars(
+pub(crate) fn reference_scalars(
     text: &str,
     fields: &[&str],
 ) -> Result<Vec<ReferenceScalar>, FrontmatterError> {
@@ -726,7 +726,13 @@ pub fn reference_scalars(
             Event::Scalar(value, style, anchor, tag) => {
                 let value = value.to_string();
                 if anchor != 0 {
-                    anchors.insert(anchor, vec![value.clone()]);
+                    // An alias of a null reads as null: it names nothing.
+                    let named = if reads_as_null(&value, style, tag.as_deref()) {
+                        Vec::new()
+                    } else {
+                        vec![value.clone()]
+                    };
+                    anchors.insert(anchor, named);
                 }
                 if let Some(items) = open.last_mut().and_then(|open| open.items.as_mut()) {
                     items.push(value.clone());

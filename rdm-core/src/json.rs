@@ -2261,7 +2261,7 @@ impl MigrateLinksJson {
                 .map(|doc| MigratedDocumentJson {
                     path: doc.path.as_str().to_string(),
                     project: doc.project.clone(),
-                    kind: doc.kind.as_str(),
+                    kind: doc.kind,
                     id: doc.id.clone(),
                     fields: doc.fields.iter().map(|f| f.to_string()).collect(),
                 })
@@ -2273,7 +2273,7 @@ impl MigrateLinksJson {
                 .map(|skip| SkippedReferenceJson {
                     path: skip.path.as_str().to_string(),
                     project: skip.project.clone(),
-                    kind: skip.kind.as_str(),
+                    kind: skip.kind,
                     id: skip.id.clone(),
                     field: skip.field,
                     value: skip.value.clone(),

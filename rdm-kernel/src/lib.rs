@@ -37,6 +37,9 @@ pub mod link;
 pub mod lock;
 /// Markdown frontmatter splitting and joining utilities.
 pub mod markdown;
+/// Respelling a document's bare reference entries as `rdm:` links, in
+/// place.
+pub mod migrate;
 /// Document queries: the documents of chosen kinds in one project, kept by
 /// tag and field predicates, and the one scalar field read a predicate
 /// compares.
