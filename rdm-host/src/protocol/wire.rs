@@ -21,7 +21,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rdm_kernel::edge::{Edge, FieldPath, Locator, PathSegment};
 use rdm_kernel::kind::{
-    Alias, AliasForm, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+    Alias, AliasForm, Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField,
+    Roles,
 };
 use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, SourceEntry};
@@ -667,6 +668,13 @@ pub struct WireRoles {
     /// Whether the kind is searched.
     #[serde(default)]
     pub searchable: bool,
+    /// The keys a reference spells the ID variables under; empty for their
+    /// own names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ref_keys: Vec<String>,
+    /// The stamped-commit field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 /// A reference field.
@@ -678,6 +686,23 @@ pub struct WireReference {
     pub rel: String,
     /// The relative template.
     pub relative: String,
+    /// How its entries show in backlinks: `hidden`, `waypoint` or
+    /// `onward`.
+    #[serde(default = "hidden", skip_serializing_if = "is_hidden")]
+    pub backlinks: String,
+    /// Whether respelling an entry as a link raises the links floor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_floor: bool,
+}
+
+/// [`WireReference::backlinks`]' default.
+fn hidden() -> String {
+    "hidden".to_string()
+}
+
+/// Whether `backlinks` is the default, `hidden`.
+fn is_hidden(backlinks: &str) -> bool {
+    backlinks == "hidden"
 }
 
 /// Numbered sub-documents.
@@ -685,6 +710,9 @@ pub struct WireReference {
 pub struct WireParts {
     /// The list field.
     pub field: String,
+    /// What one part is called; absent, the list field's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     /// The number key.
     pub number: String,
     /// The body key.
@@ -763,6 +791,13 @@ impl WireKind {
                 title: spec.roles.title.map(str::to_string),
                 status: spec.roles.status.map(str::to_string),
                 searchable: spec.roles.searchable,
+                ref_keys: spec
+                    .roles
+                    .ref_keys
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                commit: spec.roles.commit.map(str::to_string),
             },
             references: spec
                 .references
@@ -771,10 +806,18 @@ impl WireKind {
                     field: reference.field.to_string(),
                     rel: reference.rel.to_string(),
                     relative: reference.relative.to_string(),
+                    backlinks: match reference.backlinks {
+                        Backlink::Hidden => "hidden",
+                        Backlink::Waypoint => "waypoint",
+                        Backlink::Onward => "onward",
+                    }
+                    .to_string(),
+                    link_floor: reference.link_floor,
                 })
                 .collect(),
             parts: spec.parts.map(|parts| WireParts {
                 field: parts.field.to_string(),
+                name: Some(parts.name.to_string()),
                 number: parts.number.to_string(),
                 body: parts.body.to_string(),
             }),
@@ -785,7 +828,8 @@ impl WireKind {
     ///
     /// # Errors
     ///
-    /// When an alias form is not `u32`.
+    /// When an alias form is not `u32`, or a reference field's backlinks
+    /// role is not `hidden`, `waypoint` or `onward`.
     pub fn decode(self) -> Result<KindSpec, DecodeError> {
         let aliases = self
             .aliases
@@ -799,6 +843,25 @@ impl WireKind {
                     var: intern(&alias.var),
                     form,
                     field: intern(&alias.field),
+                })
+            })
+            .collect::<Result<Vec<_>, DecodeError>>()?;
+        let references = self
+            .references
+            .into_iter()
+            .map(|reference| {
+                let backlinks = match reference.backlinks.as_str() {
+                    "hidden" => Backlink::Hidden,
+                    "waypoint" => Backlink::Waypoint,
+                    "onward" => Backlink::Onward,
+                    other => return Err(format!("unknown backlinks role `{other}`")),
+                };
+                Ok(ReferenceField {
+                    field: intern(&reference.field),
+                    rel: intern(&reference.rel),
+                    relative: intern(&reference.relative),
+                    backlinks,
+                    link_floor: reference.link_floor,
                 })
             })
             .collect::<Result<Vec<_>, DecodeError>>()?;
@@ -819,20 +882,14 @@ impl WireKind {
                 title: self.roles.title.as_deref().map(intern),
                 status: self.roles.status.as_deref().map(intern),
                 searchable: self.roles.searchable,
+                ref_keys: leak(self.roles.ref_keys.iter().map(|key| intern(key)).collect()),
+                commit: self.roles.commit.as_deref().map(intern),
             },
-            references: leak(
-                self.references
-                    .into_iter()
-                    .map(|reference| ReferenceField {
-                        field: intern(&reference.field),
-                        rel: intern(&reference.rel),
-                        relative: intern(&reference.relative),
-                    })
-                    .collect(),
-            ),
+            references: leak(references),
             view_check: None,
             parts: self.parts.map(|parts| Parts {
                 field: intern(&parts.field),
+                name: intern(parts.name.as_deref().unwrap_or(&parts.field)),
                 number: intern(&parts.number),
                 body: intern(&parts.body),
             }),

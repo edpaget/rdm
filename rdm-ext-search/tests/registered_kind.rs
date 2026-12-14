@@ -43,6 +43,8 @@ fn spec(
             title,
             status: title.map(|_| "status"),
             searchable,
+            ref_keys: &[],
+            commit: None,
         },
         references: &[],
         view_check: None,

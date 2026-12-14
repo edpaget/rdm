@@ -17,7 +17,9 @@ use std::sync::LazyLock;
 use crate::document::DeclaredKeys;
 use crate::error::Result;
 use crate::kernel::error::ViewError;
-use crate::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles};
+use crate::kind::{
+    Alias, AliasForm, Backlink, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+};
 use crate::model::{Phase, Plan, Review, Roadmap, Run, Task};
 use crate::store::RelPath;
 
@@ -94,17 +96,23 @@ static ROADMAP_KIND: KindSpec = KindSpec {
         title: Some("title"),
         status: None,
         searchable: true,
+        ref_keys: &[],
+        commit: None,
     },
     references: &[
         ReferenceField {
             field: "phases",
             rel: "contains",
             relative: "phase/{roadmap}/{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: true,
         },
         ReferenceField {
             field: "dependencies",
             rel: "depends-on",
             relative: "roadmap/{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: true,
         },
     ],
     view_check: Some(view_check::<Roadmap>),
@@ -133,6 +141,8 @@ static PHASE_KIND: KindSpec = KindSpec {
         title: Some("title"),
         status: Some("status"),
         searchable: true,
+        ref_keys: &[],
+        commit: Some("commit"),
     },
     references: &[],
     view_check: Some(view_check::<Phase>),
@@ -151,6 +161,8 @@ static TASK_KIND: KindSpec = KindSpec {
         title: Some("title"),
         status: Some("status"),
         searchable: true,
+        ref_keys: &["slug"],
+        commit: Some("commit"),
     },
     references: &[],
     view_check: Some(view_check::<Task>),
@@ -169,17 +181,23 @@ static PLAN_KIND: KindSpec = KindSpec {
         title: Some("title"),
         status: Some("status"),
         searchable: false,
+        ref_keys: &["slug"],
+        commit: None,
     },
     references: &[
         ReferenceField {
             field: IMPLEMENTS,
             rel: IMPLEMENTS,
             relative: "{value}",
+            backlinks: Backlink::Waypoint,
+            link_floor: false,
         },
         ReferenceField {
             field: "supersedes",
             rel: "supersedes",
             relative: "{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: false,
         },
     ],
     view_check: Some(view_check::<Plan>),
@@ -198,15 +216,20 @@ static REVIEW_KIND: KindSpec = KindSpec {
         title: None,
         status: Some("state"),
         searchable: true,
+        ref_keys: &["id"],
+        commit: None,
     },
     references: &[ReferenceField {
         field: IMPLEMENTS,
         rel: IMPLEMENTS,
         relative: "{value}",
+        backlinks: Backlink::Onward,
+        link_floor: false,
     }],
     view_check: Some(review_check),
     parts: Some(Parts {
         field: "comments",
+        name: "comment",
         number: "id",
         body: "body",
     }),
@@ -224,6 +247,8 @@ static RUN_KIND: KindSpec = KindSpec {
         title: None,
         status: Some("status"),
         searchable: false,
+        ref_keys: &[],
+        commit: None,
     },
     references: &[],
     view_check: Some(view_check::<Run>),
@@ -609,6 +634,7 @@ mod tests {
         for kind in builtin().kinds() {
             let expected = (kind.name() == REVIEW).then_some(Parts {
                 field: "comments",
+                name: "comment",
                 number: "id",
                 body: "body",
             });

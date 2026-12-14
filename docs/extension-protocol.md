@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.2`.** It is the host API version,
+**Protocol version: `0.1.3`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -25,6 +25,12 @@ should require `"^0.1.1"`, so that an older host refuses it
 [`op/call`](#opcall) response. It is additive too: a `0.1.1` child that
 sends none works unchanged, and an older host ignores the member. An
 extension that must have its warnings shown should require `"^0.1.2"`.
+
+`0.1.3` adds optional link declarations to each kind of the
+kind registry the host sends (**Registry** below): a part's `name`, the
+`ref_keys` and `commit` roles, and each reference field's `backlinks` and
+`link_floor`. Each has a default an older peer's kind decodes to (a part's
+`name` defaults to its list field), so the change is additive.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -704,7 +710,9 @@ cross: in the child no kind has one.
             "properties": {
               "title": { "type": "string" },
               "status": { "type": "string" },
-              "searchable": { "type": "boolean" }
+              "searchable": { "type": "boolean" },
+              "ref_keys": { "type": "array", "items": { "type": "string" } },
+              "commit": { "type": "string" }
             }
           },
           "references": {
@@ -715,7 +723,9 @@ cross: in the child no kind has one.
               "properties": {
                 "field": { "type": "string" },
                 "rel": { "type": "string" },
-                "relative": { "type": "string" }
+                "relative": { "type": "string" },
+                "backlinks": { "enum": ["hidden", "waypoint", "onward"] },
+                "link_floor": { "type": "boolean" }
               }
             }
           },
@@ -724,6 +734,7 @@ cross: in the child no kind has one.
             "required": ["field", "number", "body"],
             "properties": {
               "field": { "type": "string" },
+              "name": { "type": "string" },
               "number": { "type": "string" },
               "body": { "type": "string" }
             }
@@ -1071,7 +1082,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.2"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.3"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

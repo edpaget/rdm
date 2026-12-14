@@ -223,11 +223,14 @@ fn the_registry_round_trips() {
                 title: Some("title"),
                 status: Some("status"),
                 searchable: true,
+                ref_keys: &[],
+                commit: None,
             },
             references: &[],
             view_check: Some(accept),
             parts: Some(Parts {
                 field: "items",
+                name: "item",
                 number: "n",
                 body: "text",
             }),
@@ -257,6 +260,8 @@ fn the_registry_round_trips() {
                 field: "shelf_ref",
                 rel: "on-shelf",
                 relative: "shelf/{value}",
+                backlinks: Backlink::Hidden,
+                link_floor: false,
             }],
             view_check: None,
             parts: None,
@@ -279,6 +284,96 @@ fn the_registry_round_trips() {
             .doc_path(&DocRef::new("widget", "s/1"), "p")
             .unwrap()
     );
+}
+
+#[test]
+fn a_kind_spec_round_trips_its_link_declarations() {
+    let spec = KindSpec {
+        name: "widget",
+        id: "{shelf}/{widget}",
+        layouts: &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{widget}.md",
+        }],
+        aliases: &[],
+        roles: Roles {
+            title: None,
+            status: None,
+            searchable: false,
+            ref_keys: &["rack", "slug"],
+            commit: Some("stamped"),
+        },
+        references: &[
+            ReferenceField {
+                field: "hidden_ref",
+                rel: "a",
+                relative: "{value}",
+                backlinks: Backlink::Hidden,
+                link_floor: true,
+            },
+            ReferenceField {
+                field: "waypoint_ref",
+                rel: "b",
+                relative: "{value}",
+                backlinks: Backlink::Waypoint,
+                link_floor: false,
+            },
+            ReferenceField {
+                field: "onward_ref",
+                rel: "c",
+                relative: "{value}",
+                backlinks: Backlink::Onward,
+                link_floor: false,
+            },
+        ],
+        view_check: None,
+        parts: Some(Parts {
+            field: "notes",
+            name: "note",
+            number: "n",
+            body: "text",
+        }),
+    };
+    let wire = WireKind::encode(&spec);
+    let value = serde_json::to_value(&wire).unwrap();
+    assert_eq!(value["roles"]["ref_keys"], json!(["rack", "slug"]));
+    assert_eq!(value["roles"]["commit"], "stamped");
+    assert_eq!(value["references"][0]["link_floor"], true);
+    assert!(value["references"][0].get("backlinks").is_none());
+    assert_eq!(value["references"][1]["backlinks"], "waypoint");
+    assert_eq!(value["references"][2]["backlinks"], "onward");
+    assert_eq!(value["parts"]["name"], "note");
+    let decoded = through_json(&wire).decode().unwrap();
+    assert_eq!(decoded.roles, spec.roles);
+    assert_eq!(decoded.references, spec.references);
+    assert_eq!(decoded.parts, spec.parts);
+
+    let mut bad = value.clone();
+    bad["references"][1]["backlinks"] = json!("sideways");
+    let refused = serde_json::from_value::<WireKind>(bad)
+        .unwrap()
+        .decode()
+        .unwrap_err();
+    assert_eq!(refused, "unknown backlinks role `sideways`");
+}
+
+#[test]
+fn a_0_1_2_kind_decodes_with_default_link_declarations() {
+    let wire: WireKind = serde_json::from_value(json!({
+        "name": "widget",
+        "id": "{widget}",
+        "layouts": [{"name": "active", "template": "projects/{project}/widgets/{widget}.md"}],
+        "roles": {"title": "title", "searchable": true},
+        "references": [{"field": "next", "rel": "precedes", "relative": "widget/{value}"}],
+        "parts": {"field": "notes", "number": "n", "body": "text"}
+    }))
+    .unwrap();
+    let spec = wire.decode().unwrap();
+    assert!(spec.roles.ref_keys.is_empty());
+    assert_eq!(spec.roles.commit, None);
+    assert_eq!(spec.references[0].backlinks, Backlink::Hidden);
+    assert!(!spec.references[0].link_floor);
+    assert_eq!(spec.parts.unwrap().name, "notes");
 }
 
 fn kernel_errors() -> Vec<rdm_kernel::Error> {

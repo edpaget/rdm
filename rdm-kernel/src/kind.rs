@@ -114,7 +114,7 @@ pub struct KindSpec {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
-///     parts: Some(Parts { field: "notes", number: "n", body: "text" }),
+///     parts: Some(Parts { field: "notes", name: "note", number: "n", body: "text" }),
 /// }).unwrap();
 /// assert_eq!(registry.kind("widget").unwrap().parts().unwrap().field, "notes");
 /// ```
@@ -122,6 +122,10 @@ pub struct KindSpec {
 pub struct Parts {
     /// The top-level frontmatter key holding the list of parts.
     pub field: &'static str,
+    /// What one part is called: the key a reference to a part of a document
+    /// spells the part's number under, and the label suffix
+    /// `#<name>-<number>` naming one part.
+    pub name: &'static str,
     /// The key, within each item, holding the part's number.
     pub number: &'static str,
     /// The key, within each item, holding the part's markdown body.
@@ -175,6 +179,39 @@ pub struct Roles {
     pub status: Option<&'static str>,
     /// Whether the kind's documents are searched.
     pub searchable: bool,
+    /// The keys a reference to a document of the kind spells its ID
+    /// variables under, one per variable in ID-template order. Empty means
+    /// each variable is spelled under its own name.
+    pub ref_keys: &'static [&'static str],
+    /// The field holding the source commit a document of the kind was
+    /// stamped with, if the kind stamps one: a code link in its body that
+    /// names no revision resolves at that commit.
+    pub commit: Option<&'static str>,
+}
+
+impl Roles {
+    /// The key a reference to a document of the kind spells ID variable
+    /// `var`, the `index`-th of its ID template, under: its
+    /// [`ref_keys`](Self::ref_keys) entry, or `var` itself when there are
+    /// none.
+    #[must_use]
+    pub fn ref_key(&self, index: usize, var: &'static str) -> &'static str {
+        self.ref_keys.get(index).copied().unwrap_or(var)
+    }
+}
+
+/// How a reference field's entries show in a target's backlinks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Backlink {
+    /// Not listed among the target's backlinks.
+    #[default]
+    Hidden,
+    /// Listed; and a document whose entry in this field names the target is
+    /// a waypoint: the [`Onward`](Backlink::Onward) references naming that
+    /// document are listed too, through it.
+    Waypoint,
+    /// Listed; and followed one hop from a waypoint.
+    Onward,
 }
 
 /// A top-level frontmatter field that refers to other documents.
@@ -187,6 +224,12 @@ pub struct ReferenceField {
     /// The `<kind>/<id>` a bare entry stands for: a template over `{value}`,
     /// the entry, and the variables of the referring document's ID.
     pub relative: &'static str,
+    /// How the field's entries show in their targets' backlinks.
+    pub backlinks: Backlink,
+    /// Whether respelling a bare entry of the field as a link needs a reader
+    /// new enough to read the field's links, so the plan repo's
+    /// `min_rdm_version` must rise to the links floor.
+    pub link_floor: bool,
 }
 
 impl ReferenceField {
@@ -197,9 +240,15 @@ impl ReferenceField {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::ReferenceField;
+    /// use rdm_kernel::kind::{Backlink, ReferenceField};
     ///
-    /// let parts = ReferenceField { field: "parts", rel: "contains", relative: "part/{shelf}/{value}" };
+    /// let parts = ReferenceField {
+    ///     field: "parts",
+    ///     rel: "contains",
+    ///     relative: "part/{shelf}/{value}",
+    ///     backlinks: Backlink::Hidden,
+    ///     link_floor: false,
+    /// };
     /// assert_eq!(
     ///     parts.relative_ref(&[("shelf", "top")], "bolt").as_deref(),
     ///     Some("part/top/bolt")
@@ -286,13 +335,17 @@ pub enum KindError {
         field: String,
     },
     /// The kind's [`Parts`] list field is also a declared reference field,
-    /// or its `number` and `body` keys are empty or equal.
+    /// or its `number` and `body` keys are empty or equal, or its `name` is
+    /// empty.
     MalformedParts {
         /// The kind declaring the parts.
         kind: String,
         /// The parts' list field.
         field: String,
     },
+    /// The kind's [`Roles::ref_keys`] is neither empty nor one key per ID
+    /// variable.
+    MalformedRefKeys(String),
 }
 
 impl fmt::Display for KindError {
@@ -335,7 +388,11 @@ impl fmt::Display for KindError {
             ),
             KindError::MalformedParts { kind, field } => write!(
                 f,
-                "kind `{kind}`: parts field `{field}` must not be a reference field, and its number and body keys must be distinct and non-empty"
+                "kind `{kind}`: parts field `{field}` must not be a reference field, its name must be non-empty, and its number and body keys must be distinct and non-empty"
+            ),
+            KindError::MalformedRefKeys(kind) => write!(
+                f,
+                "kind `{kind}`: reference keys must be empty or name one key per ID variable"
             ),
         }
     }
@@ -818,9 +875,10 @@ impl KindRegistry {
     /// name, a layout is identical up to variable names to one already
     /// registered, an alias names a variable the ID lacks, or a reference
     /// field's relative template uses a variable other than `{value}` and
-    /// the ID's or omits `{value}`, or the kind's [`Parts`] list field is
-    /// also a reference field or its `number` and `body` keys are empty or
-    /// equal.
+    /// the ID's or omits `{value}`, the kind's [`Parts`] list field is also
+    /// a reference field, its `name` is empty or its `number` and `body`
+    /// keys are empty or equal, or the kind's [`Roles::ref_keys`] is neither
+    /// empty nor one key per ID variable.
     ///
     /// # Examples
     ///
@@ -926,8 +984,12 @@ impl KindRegistry {
                 return Err(refused());
             }
         }
+        if !spec.roles.ref_keys.is_empty() && spec.roles.ref_keys.len() != id.vars().count() {
+            return Err(KindError::MalformedRefKeys(kind_name()));
+        }
         if let Some(parts) = &spec.parts
             && (spec.references.iter().any(|r| r.field == parts.field)
+                || parts.name.is_empty()
                 || parts.number.is_empty()
                 || parts.body.is_empty()
                 || parts.number == parts.body)
@@ -950,6 +1012,101 @@ impl KindRegistry {
     /// Every registered kind, in registration order.
     pub fn kinds(&self) -> impl Iterator<Item = &Kind> {
         self.kinds.iter()
+    }
+
+    /// The kind containing documents of kind `kind`: the registered kind
+    /// whose ID template is a proper prefix of `kind`'s, ending where one of
+    /// `kind`'s segments begins — the longest such, when more than one is.
+    /// `None` when `kind` is unknown or no kind contains it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    ///
+    /// let spec = |name, id, template| KindSpec {
+    ///     name,
+    ///     id,
+    ///     layouts: Box::leak(Box::new([Layout { name: "active", template }])),
+    ///     aliases: &[],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// };
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(spec("shelf", "{shelf}", "projects/{project}/shelves/{shelf}/shelf.md")).unwrap();
+    /// registry.register(spec("widget", "{shelf}/{widget}", "projects/{project}/shelves/{shelf}/{widget}.md")).unwrap();
+    /// assert_eq!(registry.container_of("widget").map(|k| k.name()), Some("shelf"));
+    /// assert!(registry.container_of("shelf").is_none());
+    /// ```
+    #[must_use]
+    pub fn container_of(&self, kind: &str) -> Option<&Kind> {
+        let id = self.kind(kind)?.id_template();
+        self.kinds
+            .iter()
+            .filter(|other| {
+                id.strip_prefix(other.id_template())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+            .max_by_key(|other| other.id_template().len())
+    }
+
+    /// `found`, documents of kind `kind` each with its parsed text, in the
+    /// kind's document order: by the value of its first numeric (`U32`)
+    /// alias field, a document without one first, then in the order given;
+    /// in the order given when the kind declares no numeric alias.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::Doc;
+    /// use rdm_kernel::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[Alias { var: "widget", form: AliasForm::U32, field: "n" }],
+    ///     roles: Roles::default(),
+    ///     references: &[],
+    ///     view_check: None,
+    ///     parts: None,
+    /// }).unwrap();
+    /// let mut store = MemoryStore::new();
+    /// for (name, n) in [("a", 10), ("b", 2)] {
+    ///     let path = format!("projects/p/widgets/{name}.md");
+    ///     store.write(&RelPath::new(&path).unwrap(), format!("---\nn: {n}\n---\n")).unwrap();
+    /// }
+    /// let found = registry.enumerate(&store, "widget", None, &[("project", "p")]).unwrap();
+    /// let docs = found
+    ///     .into_iter()
+    ///     .map(|f| {
+    ///         let doc = Doc::parse(&store.read(&f.path).unwrap()).unwrap();
+    ///         (f, doc)
+    ///     })
+    ///     .collect();
+    /// let ids: Vec<String> = registry
+    ///     .ordered("widget", docs)
+    ///     .into_iter()
+    ///     .map(|(f, _)| f.at.id().to_string())
+    ///     .collect();
+    /// assert_eq!(ids, ["b", "a"]);
+    /// ```
+    #[must_use]
+    pub fn ordered(&self, kind: &str, mut found: Vec<(Found, Doc)>) -> Vec<(Found, Doc)> {
+        let alias = self.kind(kind).and_then(|kind| {
+            kind.spec
+                .aliases
+                .iter()
+                .find(|alias| alias.form == AliasForm::U32)
+        });
+        if let Some(alias) = alias {
+            found.sort_by_key(|(_, doc)| alias_number(doc, alias.field));
+        }
+        found
     }
 
     /// Reserves `name` so no kind may be registered under it; `note` says
@@ -1346,17 +1503,23 @@ impl KindRegistry {
             if resolved.is_some() {
                 continue;
             }
-            let held = doc.entry(alias.field).and_then(|entry| {
-                crate::frontmatter::from_frontmatter::<BTreeMap<String, u32>>(entry)
-                    .ok()
-                    .and_then(|map| map.get(alias.field).copied())
-            });
+            let held = alias_number(&doc, alias.field);
             if held.is_some() && held == wanted {
                 resolved = found.at.var(var).map(str::to_string);
             }
         }
         Ok(resolved)
     }
+}
+
+/// The number `doc`'s frontmatter field `field` holds, or `None` when it
+/// has no such field or the field does not hold a `u32`.
+fn alias_number(doc: &Doc, field: &str) -> Option<u32> {
+    doc.entry(field).and_then(|entry| {
+        crate::frontmatter::from_frontmatter::<BTreeMap<String, u32>>(entry)
+            .ok()
+            .and_then(|map| map.get(field).copied())
+    })
 }
 
 /// Collects into `out` the paths under `dir` that `segments` match, each
@@ -1436,6 +1599,11 @@ mod tests {
             template: "projects/{project}/archive/widgets/{widget}.md",
         },
     ];
+
+    const GADGET_LAYOUTS: &[Layout] = &[Layout {
+        name: "active",
+        template: "projects/{project}/gadgets/{gadget}.md",
+    }];
 
     /// A kind named `name` with ID `id` and `layouts`, and nothing else.
     fn spec(name: &'static str, id: &'static str, layouts: &'static [Layout]) -> KindSpec {
@@ -1633,6 +1801,8 @@ mod tests {
                 field: "parts",
                 rel: "contains",
                 relative,
+                backlinks: Backlink::Hidden,
+                link_floor: false,
             }]));
             let mut referring = widget();
             referring.references = references;
@@ -1650,6 +1820,8 @@ mod tests {
             field: "parts",
             rel: "contains",
             relative: "gadget/{widget}/{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: false,
         }];
         registry.register(referring).unwrap();
         let parts = registry.kind("widget").unwrap().reference("parts").unwrap();
@@ -1665,17 +1837,23 @@ mod tests {
             kind: "widget".to_string(),
             field: "notes".to_string(),
         };
-        for (number, body) in [("", "text"), ("n", ""), ("n", "n")] {
+        for (name, number, body) in [
+            ("note", "", "text"),
+            ("note", "n", ""),
+            ("note", "n", "n"),
+            ("", "n", "text"),
+        ] {
             let mut noted = widget();
             noted.parts = Some(Parts {
                 field: "notes",
+                name,
                 number,
                 body,
             });
             assert_eq!(
                 KindRegistry::new().register(noted),
                 Err(refused()),
-                "{number:?} {body:?}"
+                "{name:?} {number:?} {body:?}"
             );
         }
         let mut referring = widget();
@@ -1683,9 +1861,12 @@ mod tests {
             field: "notes",
             rel: "contains",
             relative: "gadget/{value}",
+            backlinks: Backlink::Hidden,
+            link_floor: false,
         }];
         referring.parts = Some(Parts {
             field: "notes",
+            name: "note",
             number: "n",
             body: "text",
         });
@@ -1694,6 +1875,7 @@ mod tests {
         let mut noted = widget();
         let parts = Parts {
             field: "notes",
+            name: "note",
             number: "n",
             body: "text",
         };
@@ -1702,8 +1884,108 @@ mod tests {
         assert_eq!(registry.kind("widget").unwrap().parts(), Some(&parts));
         assert_eq!(
             refused().to_string(),
-            "kind `widget`: parts field `notes` must not be a reference field, and its number and body keys must be distinct and non-empty"
+            "kind `widget`: parts field `notes` must not be a reference field, its name must be non-empty, and its number and body keys must be distinct and non-empty"
         );
+    }
+
+    #[test]
+    fn ref_keys_must_spell_every_id_variable() {
+        let layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{widget}.md",
+        }];
+        for keys in [&["shelf"][..], &["a", "b", "c"][..]] {
+            let mut keyed = spec("widget", "{shelf}/{widget}", layouts);
+            keyed.roles.ref_keys = Box::leak(keys.to_vec().into_boxed_slice());
+            assert_eq!(
+                KindRegistry::new().register(keyed),
+                Err(KindError::MalformedRefKeys("widget".to_string())),
+                "{keys:?}"
+            );
+        }
+        let mut keyed = spec("widget", "{shelf}/{widget}", layouts);
+        keyed.roles.ref_keys = &["rack", "slug"];
+        let registry = registry_with(&[keyed]);
+        let roles = registry.kind("widget").unwrap().roles();
+        assert_eq!(roles.ref_key(0, "shelf"), "rack");
+        assert_eq!(roles.ref_key(1, "widget"), "slug");
+        let unkeyed = registry_with(&[spec("widget", "{shelf}/{widget}", layouts)]);
+        let roles = unkeyed.kind("widget").unwrap().roles();
+        assert_eq!(roles.ref_key(1, "widget"), "widget");
+    }
+
+    #[test]
+    fn container_of_is_the_kind_whose_id_prefixes_this_one() {
+        let shelf_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/shelf.md",
+        }];
+        let item_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{item}.md",
+        }];
+        let pin_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelves/{shelf}/{item}/{pin}.md",
+        }];
+        let prefix_layouts = &[Layout {
+            name: "active",
+            template: "projects/{project}/shelf-tops/{shelfx}.md",
+        }];
+        let registry = registry_with(&[
+            spec("shelf", "{shelf}", shelf_layouts),
+            spec("item", "{shelf}/{item}", item_layouts),
+            spec("pin", "{shelf}/{item}/{pin}", pin_layouts),
+            spec("top", "{shelfx}", prefix_layouts),
+        ]);
+        let container = |kind| registry.container_of(kind).map(Kind::name);
+        assert_eq!(container("item"), Some("shelf"));
+        assert_eq!(container("pin"), Some("item"));
+        assert_eq!(container("shelf"), None);
+        assert_eq!(container("top"), None);
+        assert_eq!(container("nope"), None);
+    }
+
+    #[test]
+    fn ordered_sorts_a_numerically_aliased_kind_by_its_alias_field() {
+        let mut aliased = widget();
+        aliased.aliases = &[Alias {
+            var: "widget",
+            form: AliasForm::U32,
+            field: "n",
+        }];
+        let registry = registry_with(&[aliased, spec("gadget", "{gadget}", GADGET_LAYOUTS)]);
+        let mut store = MemoryStore::new();
+        for (path, n) in [
+            ("projects/p/widgets/a.md", "n: 10\n"),
+            ("projects/p/widgets/b.md", "n: 2\n"),
+            ("projects/p/widgets/c.md", "title: c\n"),
+            ("projects/p/widgets/d.md", "n: 2\n"),
+            ("projects/p/gadgets/z.md", "n: 1\n"),
+            ("projects/p/gadgets/y.md", "n: 2\n"),
+        ] {
+            put(&mut store, path, &format!("---\n{n}---\n"));
+        }
+        let ordered = |kind: &str| -> Vec<String> {
+            let found = registry
+                .enumerate(&store, kind, None, &[("project", "p")])
+                .unwrap()
+                .into_iter()
+                .map(|found| {
+                    let doc = Doc::parse(&store.read(&found.path).unwrap()).unwrap();
+                    (found, doc)
+                })
+                .collect();
+            registry
+                .ordered(kind, found)
+                .into_iter()
+                .map(|(found, _)| found.at.id().to_string())
+                .collect()
+        };
+        // No alias value first, then by value, ties in ID order.
+        assert_eq!(ordered("widget"), ["c", "b", "d", "a"]);
+        // A kind with no numeric alias keeps ID order.
+        assert_eq!(ordered("gadget"), ["y", "z"]);
     }
 
     #[test]

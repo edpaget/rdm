@@ -9,7 +9,9 @@ use rdm_kernel::edge::{
     document_edges,
 };
 use rdm_kernel::error::{Error, Result, ViewError};
-use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles};
+use rdm_kernel::kind::{
+    Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+};
 use rdm_kernel::link::Link;
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
 
@@ -31,15 +33,20 @@ const WIDGET: KindSpec = KindSpec {
         title: None,
         status: None,
         searchable: false,
+        ref_keys: &[],
+        commit: None,
     },
     references: &[ReferenceField {
         field: "parts",
         rel: "contains",
         relative: "gadget/{shelf}/{value}",
+        backlinks: Backlink::Hidden,
+        link_floor: false,
     }],
     view_check: None,
     parts: Some(Parts {
         field: "notes",
+        name: "note",
         number: "n",
         body: "text",
     }),
@@ -57,6 +64,8 @@ const GADGET: KindSpec = KindSpec {
         title: None,
         status: None,
         searchable: false,
+        ref_keys: &[],
+        commit: None,
     },
     references: &[],
     view_check: None,
