@@ -335,6 +335,13 @@ impl<C: Calls> PlanItems<C> {
     /// `item` in `project` read alone — `phase.get`, `task.get` or
     /// `roadmap.get` — reading no other document but, for a phase number,
     /// its roadmap's phases; `None` for a plan.
+    ///
+    /// # Errors
+    ///
+    /// The inner `Err` is the item operation's own error: the item does
+    /// not exist (which [`is_absent`] recognizes), its document does not
+    /// parse, or no extension offers the operation ([`is_unoffered`]).
+    /// `None` means `item` is a plan and is never an error.
     pub fn get(&mut self, project: &str, item: &ItemRef) -> Option<Result<Value, ExtensionError>> {
         let (op, input) = match item {
             ItemRef::Phase { roadmap, stem } => (
@@ -355,6 +362,13 @@ impl<C: Calls> PlanItems<C> {
     /// [`get`](Self::get) reads it), a roadmap with its own phases
     /// (`roadmap.show`, without its body), whose statuses its done-ness and
     /// progress are; `None` for a plan.
+    ///
+    /// # Errors
+    ///
+    /// The inner `Err` is the item operation's own error: the item does
+    /// not exist (which [`is_absent`] recognizes), its document does not
+    /// parse, or no extension offers the operation ([`is_unoffered`]).
+    /// `None` means `item` is a plan and is never an error.
     pub fn with_state(
         &mut self,
         project: &str,
