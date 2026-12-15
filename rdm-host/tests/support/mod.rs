@@ -12,7 +12,7 @@ use rdm_host::{
     AdapterHints, CallContext, Event, EventDetail, EventName, Extension, ExtensionError, Host,
     Manifest, OperationSpec, RenderFormat, RenderRequest, Subscription, Verdict,
 };
-use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::{Doc, Store, VersionedStore};
 use semver::{Version, VersionReq};
@@ -311,6 +311,7 @@ pub fn kinds_two() -> KindRegistry {
             roles: Roles::default(),
             references: &[],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         })
         .unwrap();
@@ -345,6 +346,7 @@ pub fn kinds() -> KindRegistry {
             roles: Roles::default(),
             references: &[],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         })
         .unwrap();

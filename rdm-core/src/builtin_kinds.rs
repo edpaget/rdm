@@ -24,11 +24,10 @@ use std::sync::LazyLock;
 use crate::document::DeclaredKeys;
 use crate::error::{Error, Result};
 use crate::kernel::error::ViewError;
-use crate::kind::DocRef;
 use crate::kind::{
-    Alias, AliasForm, Backlink, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+    Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
+    Parts, ReferenceField, Roles,
 };
-use crate::kind_links::LinkHooks;
 use crate::model::{Phase, Plan, Review, Roadmap, Run, Task};
 use crate::store::RelPath;
 
@@ -143,6 +142,10 @@ static ROADMAP_KIND: KindSpec = KindSpec {
         },
     ],
     view_check: Some(view_check::<Roadmap>),
+    hooks: KindHooks {
+        missing: Some(roadmap_missing),
+        commit_refs: None,
+    },
     parts: None,
 };
 
@@ -178,6 +181,10 @@ static PHASE_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Phase>),
+    hooks: KindHooks {
+        missing: Some(phase_missing),
+        commit_refs: None,
+    },
     parts: None,
 };
 
@@ -198,6 +205,10 @@ static TASK_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Task>),
+    hooks: KindHooks {
+        missing: Some(task_missing),
+        commit_refs: None,
+    },
     parts: None,
 };
 
@@ -233,6 +244,10 @@ static PLAN_KIND: KindSpec = KindSpec {
         },
     ],
     view_check: Some(view_check::<Plan>),
+    hooks: KindHooks {
+        missing: Some(plan_missing),
+        commit_refs: None,
+    },
     parts: None,
 };
 
@@ -259,6 +274,10 @@ static REVIEW_KIND: KindSpec = KindSpec {
         link_floor: false,
     }],
     view_check: Some(review_check),
+    hooks: KindHooks {
+        missing: Some(review_missing),
+        commit_refs: Some(review_field_commits),
+    },
     parts: Some(Parts {
         field: "comments",
         name: "comment",
@@ -284,75 +303,35 @@ static RUN_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(view_check::<Run>),
+    hooks: KindHooks::NONE,
     parts: None,
 };
 
-/// The link hooks of the builtin kinds (see [`crate::kind_links`]), read
-/// through [`crate::kind_links::link_hooks`].
-pub(crate) static LINK_HOOKS: &[(&str, LinkHooks)] = &[
-    (
-        ROADMAP,
-        LinkHooks {
-            commit_refs: None,
-            missing: Some(roadmap_missing),
-        },
-    ),
-    (
-        PHASE,
-        LinkHooks {
-            commit_refs: None,
-            missing: Some(phase_missing),
-        },
-    ),
-    (
-        TASK,
-        LinkHooks {
-            commit_refs: None,
-            missing: Some(task_missing),
-        },
-    ),
-    (
-        PLAN,
-        LinkHooks {
-            commit_refs: None,
-            missing: Some(plan_missing),
-        },
-    ),
-    (
-        REVIEW,
-        LinkHooks {
-            commit_refs: Some(review_field_commits),
-            missing: Some(review_missing),
-        },
-    ),
-];
-
 /// A missing roadmap: what [`crate::io::load_roadmap`] raises.
-fn roadmap_missing(doc: &DocRef) -> Error {
-    Error::RoadmapNotFound(doc.id().to_string())
+fn roadmap_missing(doc: &DocRef) -> ViewError {
+    ViewError::new(Error::RoadmapNotFound(doc.id().to_string()))
 }
 
 /// A missing phase: what [`crate::io::load_phase`] raises, naming its stem.
-fn phase_missing(doc: &DocRef) -> Error {
+fn phase_missing(doc: &DocRef) -> ViewError {
     let stem = doc.id().rsplit_once('/').map_or(doc.id(), |(_, stem)| stem);
-    Error::PhaseNotFound(stem.to_string())
+    ViewError::new(Error::PhaseNotFound(stem.to_string()))
 }
 
 /// A missing task: what [`crate::io::load_task`] raises.
-fn task_missing(doc: &DocRef) -> Error {
-    Error::TaskNotFound(doc.id().to_string())
+fn task_missing(doc: &DocRef) -> ViewError {
+    ViewError::new(Error::TaskNotFound(doc.id().to_string()))
 }
 
 /// A missing plan: what [`crate::io::load_plan`] raises.
-fn plan_missing(doc: &DocRef) -> Error {
-    Error::PlanNotFound(doc.id().to_string())
+fn plan_missing(doc: &DocRef) -> ViewError {
+    ViewError::new(Error::PlanNotFound(doc.id().to_string()))
 }
 
-/// The review kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook:
+/// The review kind's [`KindHooks::commit_refs`]:
 /// [`Review::commit_refs`](crate::model::Review::commit_refs) of the review
-/// stored at `path` as `text`, each a
-/// [`FieldCommit`](crate::kind_links::FieldCommit) on the comment carrying
-/// it, or on the review itself.
+/// stored at `path` as `text`, each a [`FieldCommit`] on the comment
+/// carrying it, or on the review itself.
 ///
 /// # Errors
 ///
@@ -360,12 +339,14 @@ fn plan_missing(doc: &DocRef) -> Error {
 fn review_field_commits(
     path: &RelPath,
     text: &str,
-) -> crate::error::Result<Vec<crate::kind_links::FieldCommit>> {
-    let review = crate::io::parse_stored::<crate::model::Review>(path, text)?.frontmatter;
+) -> std::result::Result<Vec<FieldCommit>, ViewError> {
+    let review = crate::io::parse_stored::<Review>(path, text)
+        .map_err(ViewError::new)?
+        .frontmatter;
     Ok(review
         .commit_refs()
         .into_iter()
-        .map(|found| crate::kind_links::FieldCommit {
+        .map(|found| FieldCommit {
             field: found.field,
             part: found.comment,
             rev: found.rev,
@@ -374,8 +355,8 @@ fn review_field_commits(
 }
 
 /// A missing review: what [`crate::io::load_review`] raises.
-fn review_missing(doc: &DocRef) -> Error {
-    Error::ReviewNotFound(doc.id().to_string())
+fn review_missing(doc: &DocRef) -> ViewError {
+    ViewError::new(Error::ReviewNotFound(doc.id().to_string()))
 }
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {

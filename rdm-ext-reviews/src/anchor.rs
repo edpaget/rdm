@@ -812,9 +812,10 @@ fn doc_path(
     selector: DocSelector<'_>,
 ) -> rdm_core::error::Result<rdm_core::store::RelPath> {
     let doc = selector.doc_ref();
-    rdm_core::builtin_kinds::builtin()
+    let kinds = rdm_core::builtin_kinds::builtin();
+    kinds
         .doc_path(&doc, project)
-        .ok_or_else(|| rdm_core::kind_links::missing(&doc))
+        .ok_or_else(|| rdm_core::kind_links::missing(kinds, &doc))
 }
 
 /// Loads the selected document's body as it existed at `sha`, reading
@@ -850,7 +851,10 @@ fn load_body_current(
         | DocSelector::Task { .. }) => {
             let path = doc_path(project, item)?;
             if !store.exists(&path) {
-                return Err(rdm_core::kind_links::missing(&item.doc_ref()));
+                return Err(rdm_core::kind_links::missing(
+                    rdm_core::builtin_kinds::builtin(),
+                    &item.doc_ref(),
+                ));
             }
             let content = store.read(&path)?;
             Ok(rdm_core::doc::Doc::parse(&content)

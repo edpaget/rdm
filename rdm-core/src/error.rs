@@ -648,8 +648,8 @@ impl From<toml::ser::Error> for Error {
 
 impl From<rdm_kernel::Error> for Error {
     /// Converts a kernel error into its like-named variant, with the same
-    /// payload and the same message. A view check's refusal converts back
-    /// into the error the check raised.
+    /// payload and the same message. What a kind's view check or link hook
+    /// raised converts back into that error, when it is one of rdm-core's.
     fn from(e: rdm_kernel::Error) -> Self {
         use rdm_kernel::Error as K;
         match e {
@@ -671,10 +671,10 @@ impl From<rdm_kernel::Error> for Error {
             K::FrontmatterParse(e) => Error::FrontmatterParse(e),
             K::FrontmatterMissing => Error::FrontmatterMissing,
             K::InvalidTag(tag) => Error::InvalidTag(tag),
-            // A view check rdm-core registered raised one of rdm-core's own
-            // errors: hand back exactly that error. A check registered by
-            // anything else — nothing does today — has no core variant of
-            // its own, so it surfaces as an I/O error carrying it.
+            // A view check or link hook whose kind's owner raises one of
+            // rdm-core's own errors: hand back exactly that error. An error
+            // of the owner's own type has no core variant, so it surfaces
+            // as an I/O error carrying it.
             K::ViewRefused(refusal) => match refusal.into_inner().downcast::<Error>() {
                 Ok(own) => *own,
                 Err(other) => Error::Io(std::io::Error::other(other)),

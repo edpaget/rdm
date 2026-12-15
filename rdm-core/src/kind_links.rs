@@ -1,17 +1,9 @@
-//! The pieces of link checking and backlinks a kind supplies as code
-//! rather than as [declarations](crate::kind::KindSpec) — its documents'
-//! structural source-commit references and the error naming a missing
-//! document of the kind — and the vocabulary of the code annotations a
-//! kind's parts carry.
+//! The error naming a missing document of any registered kind
+//! ([`missing`]), and the vocabulary of the code annotations a kind's parts
+//! carry.
 //!
-//! The first two are [`LinkHooks`] entries, registered beside the kind's
-//! [`KindSpec`](crate::kind::KindSpec) in [`crate::builtin_kinds`] and read
-//! by name with [`link_hooks`]. They are hooks rather than `KindSpec`
-//! fields because their signatures use a core type ([`Error`]) the kernel
-//! cannot name, and, like a view check, they would not cross the extension
-//! wire anyway. A kind with no hooks has no structural commit references,
-//! and a missing document of it is [`Error::DocumentNotFound`].
-//!
+//! A kind declares its own not-found error, and its documents' structural
+//! source-commit references, as its [`KindHooks`](crate::kind::KindHooks).
 //! The parts anchored on a code location are not a hook: deriving them is
 //! the owning extension's logic (a review comment's anchor, say), so the
 //! caller of [`crate::ops::links::code_annotations`] supplies them as
@@ -20,24 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
-use crate::kind::DocRef;
+use crate::error::Error;
+use crate::kind::{DocRef, KindRegistry};
 use crate::link::Link;
 use crate::model::AnchorState;
-use crate::store::RelPath;
-
-/// One source-repository commit a document references in its frontmatter,
-/// outside its declared reference fields (a change review's `head`, say).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldCommit {
-    /// The frontmatter field the value lives in.
-    pub field: &'static str,
-    /// The number of the part carrying it, or `None` for the document's own
-    /// field.
-    pub part: Option<u32>,
-    /// The stored revision, verbatim.
-    pub rev: String,
-}
 
 /// The code location a [`PartAnnotation`] lookup is asked about.
 ///
@@ -130,40 +108,6 @@ impl TryFrom<AnnotationQueryWire> for AnnotationQuery {
             ),
         }
     }
-}
-
-/// The structural source-commit references of the document stored at a
-/// path with the given text, in a fixed order.
-pub type CommitRefs = fn(&RelPath, &str) -> Result<Vec<FieldCommit>>;
-
-/// The error naming a missing document of the kind.
-pub type Missing = fn(&DocRef) -> Error;
-
-/// What a kind supplies as code to link checking and backlinks.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct LinkHooks {
-    /// Its documents' structural source-commit references.
-    pub commit_refs: Option<CommitRefs>,
-    /// The error a missing document of it raises.
-    pub missing: Option<Missing>,
-}
-
-/// The hooks registered for kind `kind`, if any.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::kind_links::link_hooks;
-///
-/// assert!(link_hooks("review").is_some_and(|hooks| hooks.commit_refs.is_some()));
-/// assert!(link_hooks("gadget").is_none());
-/// ```
-#[must_use]
-pub fn link_hooks(kind: &str) -> Option<&'static LinkHooks> {
-    crate::builtin_kinds::LINK_HOOKS
-        .iter()
-        .find(|(name, _)| *name == kind)
-        .map(|(_, hooks)| hooks)
 }
 
 /// How specific a [`CommentTarget`] is, from finest to coarsest.
@@ -277,12 +221,28 @@ pub struct PartAnnotation {
     pub target: CommentTarget,
 }
 
-/// The error naming missing document `doc`: its kind's [`Missing`] hook's,
-/// or [`Error::DocumentNotFound`] for a kind with none.
+/// The error naming missing document `doc`: what its kind in `kinds`
+/// declares as [`KindHooks::missing`](crate::kind::KindHooks::missing), or
+/// [`Error::DocumentNotFound`] for a kind that declares none or that `kinds`
+/// does not register.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::error::Error;
+/// use rdm_core::kind::DocRef;
+/// use rdm_core::kind_links::missing;
+///
+/// let task = missing(builtin(), &DocRef::new("task", "fix"));
+/// assert!(matches!(task, Error::TaskNotFound(slug) if slug == "fix"));
+/// let gadget = missing(builtin(), &DocRef::new("gadget", "g"));
+/// assert!(matches!(gadget, Error::DocumentNotFound(label) if label == "gadget/g"));
+/// ```
 #[must_use]
-pub fn missing(doc: &DocRef) -> Error {
-    match link_hooks(doc.kind()).and_then(|hooks| hooks.missing) {
-        Some(missing) => missing(doc),
+pub fn missing(kinds: &KindRegistry, doc: &DocRef) -> Error {
+    match kinds.kind(doc.kind()).and_then(|kind| kind.hooks().missing) {
+        Some(missing) => crate::kernel::Error::ViewRefused(missing(doc)).into(),
         None => Error::DocumentNotFound(doc.label()),
     }
 }

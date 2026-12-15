@@ -209,7 +209,7 @@ impl std::error::Error for LinkParseError {}
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::link::{Link, parse_in};
 ///
 /// let mut registry = KindRegistry::new();
@@ -221,6 +221,7 @@ impl std::error::Error for LinkParseError {}
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// assert_eq!(
@@ -452,7 +453,7 @@ pub fn extract_links_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kind::{KindSpec, Layout, Roles};
+    use crate::kind::{KindHooks, KindSpec, Layout, Roles};
 
     /// A registry of one made-up kind, `widget`, which rdm does not ship:
     /// the grammar of code and commit links does not depend on any kind.
@@ -470,6 +471,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: None,
+                hooks: KindHooks::default(),
                 parts: None,
             })
             .unwrap();

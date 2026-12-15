@@ -36,7 +36,7 @@ fn task_path(project: &str, slug: &str) -> Result<RelPath> {
     .doc_ref();
     builtin()
         .doc_path(&doc, project)
-        .ok_or_else(|| rdm_core::kind_links::missing(&doc).into())
+        .ok_or_else(|| rdm_core::kind_links::missing(builtin(), &doc).into())
 }
 
 /// The task's document, read raw at `path`.

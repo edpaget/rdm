@@ -5,7 +5,7 @@
 
 use rdm_core::builtin_kinds::builtin;
 use rdm_core::item_ref::ItemKind;
-use rdm_core::kind::{KindRegistry, KindSpec, Layout, Roles};
+use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::model::{Priority, TaskStatus};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_search::SearchExtension;
@@ -48,6 +48,7 @@ fn spec(
         },
         references: &[],
         view_check: None,
+        hooks: KindHooks::default(),
         parts: None,
     }
 }

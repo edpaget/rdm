@@ -71,7 +71,7 @@ impl RevisionText {
 ///
 /// ```
 /// use rdm_kernel::history::{RevisionText, revisions};
-/// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 ///
 /// let mut registry = KindRegistry::new();
@@ -83,6 +83,7 @@ impl RevisionText {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();

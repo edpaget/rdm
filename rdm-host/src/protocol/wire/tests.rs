@@ -207,6 +207,11 @@ fn accept(_: &RelPath, _: &str) -> Result<(), ViewError> {
     Ok(())
 }
 
+/// A hook naming any missing document.
+fn missing(doc: &DocRef) -> ViewError {
+    ViewError::new(format!("no {doc}"))
+}
+
 #[test]
 fn the_registry_round_trips() {
     let mut registry = KindRegistry::new();
@@ -228,6 +233,10 @@ fn the_registry_round_trips() {
             },
             references: &[],
             view_check: Some(accept),
+            hooks: KindHooks {
+                missing: Some(missing),
+                ..KindHooks::NONE
+            },
             parts: Some(Parts {
                 field: "items",
                 name: "item",
@@ -269,6 +278,7 @@ fn the_registry_round_trips() {
                 link_floor: false,
             }],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         })
         .unwrap();
@@ -281,6 +291,7 @@ fn the_registry_round_trips() {
     assert_eq!(WireRegistry::encode(&decoded), wire);
     assert_eq!(decoded.reserved("change"), Some("a change, not a document"));
     assert!(decoded.kind("shelf").unwrap().view_check().is_none());
+    assert!(decoded.kind("shelf").unwrap().hooks().missing.is_none());
     assert_eq!(
         decoded
             .doc_path(&DocRef::new("widget", "s/1"), "p")
@@ -332,6 +343,7 @@ fn a_kind_spec_round_trips_its_link_declarations() {
             },
         ],
         view_check: None,
+        hooks: KindHooks::default(),
         parts: Some(Parts {
             field: "notes",
             name: "note",
@@ -403,6 +415,7 @@ fn both_alias_forms_round_trip_and_a_missing_member_is_refused() {
         roles: Roles::default(),
         references: &[],
         view_check: None,
+        hooks: KindHooks::default(),
         parts: None,
     };
     let wire = WireKind::encode(&spec);

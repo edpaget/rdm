@@ -3,7 +3,7 @@
 
 use rdm_core::builtin_kinds::{ACTIVE, TASK, builtin};
 use rdm_core::kind::{
-    Alias, AliasForm, DocRef, Found, KindError, KindRegistry, KindSpec, Layout, Roles,
+    Alias, AliasForm, DocRef, Found, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
 };
 use rdm_core::link::{self, Link, LinkParseError};
 use rdm_core::store::{MemoryStore, RelPath, Store};
@@ -31,6 +31,7 @@ const WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 
@@ -166,6 +167,7 @@ fn a_layout_identical_to_a_registered_one_is_refused() {
         roles: Roles::default(),
         references: &[],
         view_check: None,
+        hooks: KindHooks::NONE,
         parts: None,
     });
     assert!(
@@ -192,6 +194,7 @@ const SHELVED_WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 

@@ -8,8 +8,9 @@
 //! string once.
 //!
 //! What does not cross: a kind's
-//! [`view_check`](rdm_kernel::kind::KindSpec::view_check), a function, is
-//! `None` in a registry decoded from the wire, and a
+//! [`view_check`](rdm_kernel::kind::KindSpec::view_check) and
+//! [`hooks`](rdm_kernel::kind::KindSpec::hooks), functions, are absent from
+//! a registry decoded from the wire, and a
 //! [`ViewRefused`](rdm_kernel::Error::ViewRefused) error keeps only its
 //! message.
 
@@ -21,8 +22,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rdm_kernel::edge::{Edge, FieldPath, Locator, PathSegment};
 use rdm_kernel::kind::{
-    Alias, AliasForm, Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField,
-    Roles,
+    Alias, AliasForm, Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts,
+    ReferenceField, Roles,
 };
 use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, SourceEntry};
@@ -728,7 +729,7 @@ pub struct WireParts {
 }
 
 impl WireRegistry {
-    /// `registry` in its wire form. View checks do not cross.
+    /// `registry` in its wire form. View checks and hooks do not cross.
     #[must_use]
     pub fn encode(registry: &KindRegistry) -> WireRegistry {
         WireRegistry {
@@ -842,7 +843,7 @@ impl WireKind {
         }
     }
 
-    /// The kind spec, with no view check.
+    /// The kind spec, with no view check and no hooks.
     ///
     /// # Errors
     ///
@@ -917,6 +918,7 @@ impl WireKind {
             },
             references: leak(references),
             view_check: None,
+            hooks: KindHooks::default(),
             parts: self.parts.map(|parts| Parts {
                 field: intern(&parts.field),
                 name: intern(parts.name.as_deref().unwrap_or(&parts.field)),

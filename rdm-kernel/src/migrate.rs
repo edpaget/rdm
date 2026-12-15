@@ -85,7 +85,7 @@ pub struct Respelling {
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{Backlink, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
+/// use rdm_kernel::kind::{Backlink, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
 /// use rdm_kernel::migrate::respell;
 /// use rdm_kernel::store::RelPath;
 ///
@@ -104,6 +104,7 @@ pub struct Respelling {
 ///         link_floor: false,
 ///     }],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let path = RelPath::new("projects/p/widgets/a.md").unwrap();
@@ -287,7 +288,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::kind::{Backlink, KindSpec, Layout, ReferenceField, Roles};
+    use crate::kind::{Backlink, KindHooks, KindSpec, Layout, ReferenceField, Roles};
 
     const SHELF: KindSpec = KindSpec {
         name: "shelf",
@@ -328,6 +329,7 @@ mod tests {
             },
         ],
         view_check: None,
+        hooks: KindHooks::NONE,
         parts: None,
     };
 
@@ -342,6 +344,7 @@ mod tests {
         roles: SHELF.roles,
         references: &[],
         view_check: None,
+        hooks: KindHooks::NONE,
         parts: None,
     };
 
@@ -400,6 +403,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: None,
+                hooks: KindHooks::default(),
                 parts: None,
             })
             .unwrap();

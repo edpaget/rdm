@@ -139,7 +139,7 @@ pub fn plan(
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::relocate::relocate;
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 ///
@@ -155,6 +155,7 @@ pub fn plan(
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();

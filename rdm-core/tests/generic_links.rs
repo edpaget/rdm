@@ -4,8 +4,8 @@
 use rdm_core::error::{Error, FrontmatterError};
 use rdm_core::kernel::ViewError;
 use rdm_core::kind::{
-    Alias, AliasForm, Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField,
-    Roles,
+    Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
+    Parts, ReferenceField, Roles,
 };
 use rdm_core::link::Link;
 use rdm_core::ops::links::{
@@ -34,6 +34,7 @@ const SHELF: KindSpec = KindSpec {
     roles: NO_ROLES,
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 
@@ -55,6 +56,7 @@ const WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 
@@ -88,6 +90,7 @@ const NOTE: KindSpec = KindSpec {
         },
     ],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: Some(Parts {
         field: "remarks",
         name: "remark",
@@ -114,6 +117,7 @@ const MEMO: KindSpec = KindSpec {
         link_floor: false,
     }],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 
@@ -129,6 +133,10 @@ const TICKET: KindSpec = KindSpec {
     roles: NO_ROLES,
     references: &[],
     view_check: Some(ticket_check),
+    hooks: KindHooks {
+        missing: Some(ticket_missing),
+        commit_refs: Some(ticket_commits),
+    },
     parts: None,
 };
 
@@ -144,6 +152,24 @@ fn ticket_check(path: &RelPath, text: &str) -> Result<(), ViewError> {
         return Err(ViewError::new(ticket_refusal(path.as_str())));
     }
     Ok(())
+}
+
+/// The tickets' not-found error, one of rdm-core's own.
+fn ticket_missing(doc: &DocRef) -> ViewError {
+    ViewError::new(Error::TaskNotFound(format!("ticket {}", doc.id())))
+}
+
+/// The commit a ticket's `fixed_in:` line names.
+fn ticket_commits(_: &RelPath, text: &str) -> Result<Vec<FieldCommit>, ViewError> {
+    Ok(text
+        .lines()
+        .filter_map(|line| line.strip_prefix("fixed_in: "))
+        .map(|rev| FieldCommit {
+            field: "fixed_in",
+            part: None,
+            rev: rev.to_string(),
+        })
+        .collect())
 }
 
 fn registry() -> KindRegistry {
@@ -449,6 +475,37 @@ fn check_document_of_a_missing_document_without_a_hook_is_document_not_found() {
             "{doc}: {err:?}"
         );
     }
+}
+
+#[test]
+fn a_kind_declares_its_not_found_error_and_its_commit_references() {
+    let mut kinds = registry();
+    kinds.register(TICKET).unwrap();
+    let store = store_with(&[("tickets/fixed.md", "---\nfixed_in: abc1234\n---\nBody.\n")]);
+
+    // The hook's own error comes back, not the generic one.
+    let err = check_document(&kinds, &store, "p", &DocRef::new("ticket", "nope")).unwrap_err();
+    assert!(
+        matches!(&err, Error::TaskNotFound(id) if id == "ticket nope"),
+        "{err:?}"
+    );
+
+    let commit = BacklinkTarget::Commit {
+        rev: "abc1234".to_string(),
+    };
+    let entries = backlinks(&kinds, &store, "p", &commit).unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0].document.label(), "ticket/fixed");
+    assert_eq!(
+        entries[0].reference,
+        BacklinkRef::Field {
+            field: "fixed_in",
+            via: None
+        }
+    );
+    let report = check_project(&kinds, &store, "p").unwrap();
+    let revs: Vec<&str> = report.commit_links.iter().map(|c| c.rev.as_str()).collect();
+    assert_eq!(revs, ["abc1234"]);
 }
 
 #[test]

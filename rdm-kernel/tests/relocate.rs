@@ -4,7 +4,7 @@
 //! layout, and every refusal, stage nothing. A store failure partway can
 //! leave the target write staged, for the caller to discard.
 
-use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::relocate::{RelocateError, Relocation, plan, relocate};
 use rdm_kernel::store::{DirEntry, MemoryStore, RelPath, Store};
 
@@ -31,6 +31,7 @@ const WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 

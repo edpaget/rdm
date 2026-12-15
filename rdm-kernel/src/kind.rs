@@ -71,6 +71,62 @@ const RESERVED_NAMES: &[&str] = &[SRC];
 /// kernel raises it as [`Error::ViewRefused`].
 pub type ViewCheck = fn(&RelPath, &str) -> std::result::Result<(), ViewError>;
 
+/// The pieces of link checking and backlinks a kind's owner supplies as
+/// code rather than as data. A kind with neither has no structural commit
+/// references, and whoever reads a registry names a missing document of it
+/// generically.
+///
+/// A hook's error is a [`ViewError`] carrying the owner's own error, as a
+/// [`ViewCheck`]'s is. Like a view check, hooks are functions, so they are
+/// not sent to an out-of-process extension.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::error::ViewError;
+/// use rdm_kernel::kind::{DocRef, KindHooks};
+///
+/// fn missing(doc: &DocRef) -> ViewError {
+///     ViewError::new(format!("no widget called {}", doc.id()))
+/// }
+/// let hooks = KindHooks { missing: Some(missing), ..KindHooks::NONE };
+/// let error = hooks.missing.unwrap()(&DocRef::new("widget", "bolt"));
+/// assert_eq!(error.to_string(), "no widget called bolt");
+/// assert!(hooks.commit_refs.is_none());
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct KindHooks {
+    /// The error naming a missing document of the kind.
+    pub missing: Option<fn(&DocRef) -> ViewError>,
+    /// The documents' structural source-commit references.
+    pub commit_refs: Option<CommitRefs>,
+}
+
+/// The structural source-commit references of the document stored at a path
+/// with the given text, in a fixed order.
+pub type CommitRefs = fn(&RelPath, &str) -> std::result::Result<Vec<FieldCommit>, ViewError>;
+
+impl KindHooks {
+    /// No hooks: the default, usable in a `const` or `static` spec.
+    pub const NONE: KindHooks = KindHooks {
+        missing: None,
+        commit_refs: None,
+    };
+}
+
+/// One source-repository commit a document references in its frontmatter,
+/// outside its declared reference fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldCommit {
+    /// The frontmatter field the value lives in.
+    pub field: &'static str,
+    /// The number of the part carrying it, or `None` for the document's own
+    /// field.
+    pub part: Option<u32>,
+    /// The stored revision, verbatim.
+    pub rev: String,
+}
+
 /// A kind of document, declared as data.
 #[derive(Clone, Copy, Debug)]
 pub struct KindSpec {
@@ -90,6 +146,8 @@ pub struct KindSpec {
     /// reads its alias field, and before an
     /// [`EdgeTable`](crate::edge::EdgeTable) reads its edges.
     pub view_check: Option<ViewCheck>,
+    /// What link checking and backlinks ask the kind's owner for.
+    pub hooks: KindHooks,
     /// The numbered sub-documents the kind's documents hold, if any.
     pub parts: Option<Parts>,
 }
@@ -103,7 +161,7 @@ pub struct KindSpec {
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Parts, Roles};
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
 ///
 /// let mut registry = KindRegistry::new();
 /// registry.register(KindSpec {
@@ -114,6 +172,7 @@ pub struct KindSpec {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: Some(Parts { field: "notes", name: "note", number: "n", body: "text" }),
 /// }).unwrap();
 /// assert_eq!(registry.kind("widget").unwrap().parts().unwrap().field, "notes");
@@ -666,6 +725,12 @@ impl Kind {
         self.spec.view_check
     }
 
+    /// What the kind's owner supplies to link checking and backlinks.
+    #[must_use]
+    pub fn hooks(&self) -> &KindHooks {
+        &self.spec.hooks
+    }
+
     /// The reference field declared for frontmatter key `field`.
     #[must_use]
     pub fn reference(&self, field: &str) -> Option<&'static ReferenceField> {
@@ -695,7 +760,7 @@ impl Kind {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -706,6 +771,7 @@ impl Kind {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// assert_eq!(registry.kind("widget").unwrap().id_shape(), "<shelf>/<widget>");
@@ -736,7 +802,7 @@ impl Kind {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -747,6 +813,7 @@ impl Kind {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let widget = registry.kind("widget").unwrap();
@@ -773,7 +840,7 @@ impl Kind {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -784,6 +851,7 @@ impl Kind {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let widget = registry.kind("widget").unwrap();
@@ -963,7 +1031,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindError, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let widget = KindSpec {
     ///     name: "widget",
@@ -973,6 +1041,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// };
     /// let mut registry = KindRegistry::new();
@@ -1102,7 +1171,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let spec = |name, id, template| KindSpec {
     ///     name,
@@ -1112,6 +1181,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// };
     /// let mut registry = KindRegistry::new();
@@ -1142,7 +1212,7 @@ impl KindRegistry {
     ///
     /// ```
     /// use rdm_kernel::Doc;
-    /// use rdm_kernel::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{Alias, AliasForm, KindHooks, KindRegistry, KindSpec, Layout, Roles};
     /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
     ///
     /// let mut registry = KindRegistry::new();
@@ -1154,6 +1224,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let mut store = MemoryStore::new();
@@ -1251,7 +1322,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1262,6 +1333,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// assert_eq!(registry.doc_ref("widget", "a"), Some(DocRef::new("widget", "a")));
@@ -1291,7 +1363,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1305,6 +1377,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let path = registry.doc_path(&DocRef::new("widget", "a"), "p").unwrap();
@@ -1373,7 +1446,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1384,6 +1457,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     ///
@@ -1406,7 +1480,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     /// use rdm_kernel::store::RelPath;
     ///
     /// let mut registry = KindRegistry::new();
@@ -1418,6 +1492,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// // A more specific layout in the same directory.
@@ -1429,6 +1504,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     ///
@@ -1455,7 +1531,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     ///
     /// let mut registry = KindRegistry::new();
     /// registry.register(KindSpec {
@@ -1466,6 +1542,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     ///
@@ -1524,7 +1601,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
     /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
     ///
     /// let mut registry = KindRegistry::new();
@@ -1536,6 +1613,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let mut store = MemoryStore::new();
@@ -1618,7 +1696,7 @@ impl KindRegistry {
     /// # Examples
     ///
     /// ```
-    /// use rdm_kernel::kind::{Alias, AliasForm, KindRegistry, KindSpec, Layout, Roles};
+    /// use rdm_kernel::kind::{Alias, AliasForm, KindHooks, KindRegistry, KindSpec, Layout, Roles};
     /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
     ///
     /// let mut registry = KindRegistry::new();
@@ -1633,6 +1711,7 @@ impl KindRegistry {
     ///     roles: Roles::default(),
     ///     references: &[],
     ///     view_check: None,
+    ///     hooks: KindHooks::default(),
     ///     parts: None,
     /// }).unwrap();
     /// let mut store = MemoryStore::new();
@@ -1808,6 +1887,7 @@ mod tests {
             roles: Roles::default(),
             references: &[],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         }
     }

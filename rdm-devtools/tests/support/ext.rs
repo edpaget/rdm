@@ -17,7 +17,9 @@ use rdm_host::{
     ExecutableExtension, Extension, ExtensionError, ExtensionHost, Host, Manifest, ManifestCache,
     OperationSpec, Ports, RepoLocation, RepoPorts, Subscription, Workspace,
 };
-use rdm_kernel::kind::{Backlink, DocRef, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
+use rdm_kernel::kind::{
+    Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles,
+};
 use rdm_kernel::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
 use rdm_kernel::store::{DirEntry, DirEntryKind, MemoryStore, RelPath, Revision};
 use rdm_kernel::{Store, VersionedStore};
@@ -57,6 +59,7 @@ pub fn kinds() -> KindRegistry {
                 link_floor: false,
             }],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         })
         .unwrap();
@@ -72,6 +75,7 @@ pub fn kinds() -> KindRegistry {
             roles: Roles::default(),
             references: &[],
             view_check: None,
+            hooks: KindHooks::default(),
             parts: None,
         })
         .unwrap();

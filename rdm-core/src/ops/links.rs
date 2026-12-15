@@ -13,9 +13,9 @@
 //! Every operation runs over the [`KindRegistry`] it is given and names no
 //! kind: a kind's own pieces arrive through its registration — its parts,
 //! its reference keys, its commit role, its reference fields' backlink
-//! roles (see [`crate::kind`]) — and through the hooks registered beside it
-//! in [`crate::kind_links`] (structural commit references, code anchors, its
-//! not-found error).
+//! roles, its [hooks](crate::kind::KindHooks) (structural commit
+//! references, its not-found error) (see [`crate::kind`]) — and its code
+//! anchors as data ([`crate::kind_links::PartAnnotation`]).
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -23,9 +23,8 @@ use std::ops::Range;
 use crate::edge::{Edge, EdgeFilter, EdgeTable, LINKS_TO, Locator};
 use crate::error::{Error, Result};
 use crate::kernel::Doc;
-use crate::kind::{Backlink, DocRef, Found, Kind, KindRegistry, SRC};
-use crate::kind_links::TargetLevel;
-use crate::kind_links::{AnnotationQuery, PartAnnotation, link_hooks};
+use crate::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
+use crate::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
 use crate::link::Link;
 use crate::model::Project;
 use crate::source::{
@@ -784,7 +783,7 @@ pub fn resolve_link(
 ///   field's referrer (a plan) — see [`item_backlinks`].
 /// - [`BacklinkTarget::Commit`]: `rdm:src@<sha>` commit links in every body
 ///   ([`BacklinkRef::Body`]), plus each structural source-commit reference
-///   a kind's [`CommitRefs`](crate::kind_links::CommitRefs) hook reports — a
+///   a kind's [`commit_refs`](crate::kind::KindHooks::commit_refs) hook reports — a
 ///   `change/<sha>` review's `head` and `base` and a review comment's
 ///   source-repository `applied_commit` ([`BacklinkRef::Field`]). Revisions
 ///   match case-insensitively when the shorter is a prefix of the longer;
@@ -933,8 +932,8 @@ fn documents_of(
 
 /// Every structural source-commit reference in `project`, each with the
 /// document (or part) carrying it: each kind's
-/// [`CommitRefs`](crate::kind_links::CommitRefs) hook over its documents,
-/// kinds in registration order, documents in ID order.
+/// [`commit_refs`](crate::kind::KindHooks::commit_refs) hook over its
+/// documents, kinds in registration order, documents in ID order.
 ///
 /// # Errors
 ///
@@ -943,14 +942,14 @@ fn field_commits(
     kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
-) -> Result<Vec<(ReferringDoc, crate::kind_links::FieldCommit)>> {
+) -> Result<Vec<(ReferringDoc, FieldCommit)>> {
     let mut out = Vec::new();
     for kind in kinds.kinds() {
-        let Some(hook) = link_hooks(kind.name()).and_then(|hooks| hooks.commit_refs) else {
+        let Some(hook) = kind.hooks().commit_refs else {
             continue;
         };
         for (found, text) in documents_of(kinds, store, kind, &[("project", project)])? {
-            for commit in hook(&found.path, &text)? {
+            for commit in hook(&found.path, &text).map_err(crate::kernel::Error::ViewRefused)? {
                 if let Some(document) = ReferringDoc::new(kinds, &found.at.doc_ref(), commit.part) {
                     out.push((document, commit));
                 }
@@ -1601,7 +1600,7 @@ fn read_document(
         .doc_path(doc, project)
         .ok_or_else(|| Error::InvalidPath(doc.label()))?;
     if !store.exists(&path) {
-        return Err(crate::kind_links::missing(doc));
+        return Err(crate::kind_links::missing(kinds, doc));
     }
     let text = store.read(&path)?;
     let read = parse_checked(kind, &path, &text)?;
@@ -1776,7 +1775,7 @@ pub struct CodeLinkFinding {
 /// document — the commit counterpart of [`CodeLinkFinding`], carried forward
 /// so [`verify_source_links`] can verify the commit exists. Covers both
 /// links written in a body and a change review's structural commit
-/// references (see [`crate::kind_links::CommitRefs`]).
+/// references (see [`crate::kind::KindHooks::commit_refs`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitLinkFinding {
     /// The document the link was found in.
@@ -2147,7 +2146,7 @@ pub fn load_document_body(
         .ok_or_else(|| Error::UnregisteredKind(target.label()))?;
     let (resolved, found) = resolve_aliases(kinds, store, project, target)?;
     if !found {
-        return Err(crate::kind_links::missing(target));
+        return Err(crate::kind_links::missing(kinds, target));
     }
     let (_, read) = read_document(kinds, store, project, &resolved)?;
     let document = ReferringDoc::new(kinds, &resolved, None)
@@ -2184,7 +2183,7 @@ pub fn document_links(
 /// [`walk_project_bodies`]'s order.
 ///
 /// Each structural source-commit reference a kind's
-/// [`CommitRefs`](crate::kind_links::CommitRefs) hook reports (a
+/// [`commit_refs`](crate::kind::KindHooks::commit_refs) hook reports (a
 /// `change/<sha>` review's `head` and `base`, and a review comment's
 /// source-repository `applied_commit`) is checked too, after the walk:
 /// each is resolved as an `rdm:src@<sha>` link with no `containing_commit`

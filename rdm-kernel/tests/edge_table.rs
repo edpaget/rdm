@@ -10,7 +10,7 @@ use rdm_kernel::edge::{
 };
 use rdm_kernel::error::{Error, Result, ViewError};
 use rdm_kernel::kind::{
-    Backlink, DocRef, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
+    Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, ReferenceField, Roles,
 };
 use rdm_kernel::link::Link;
 use rdm_kernel::store::{MemoryStore, RelPath, Store};
@@ -44,6 +44,7 @@ const WIDGET: KindSpec = KindSpec {
         link_floor: false,
     }],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: Some(Parts {
         field: "notes",
         name: "note",
@@ -69,6 +70,7 @@ const GADGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 

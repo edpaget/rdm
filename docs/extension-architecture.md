@@ -756,16 +756,13 @@ independently revertible. The operator has committed to the whole sequence
    `min_rdm_version`); two rules are derived from declarations that already
    existed, `KindRegistry::container_of` (a phase is walked under its
    roadmap) and `KindRegistry::ordered` (a kind with a numeric alias is
-   walked in alias order). As code, three hooks registered beside the
-   builtin kinds in `rdm_core::kind_links`: a kind's structural commit
-   references (a change review's `head`/`base`/`applied_commit`), its parts'
-   code anchors (a review comment's coarsest true target), and its
-   not-found error (a kind without one raises `DocumentNotFound`). They
-   are hooks rather than `KindSpec` fields because their signatures name
-   core types (`CommentTarget`, core's `Error`) the kernel cannot, and like
-   a view check they would not cross the wire; when extensions can
-   contribute kinds (task `extension-contributed-kinds`) they become that
-   mechanism's concern. The two pure-kernel pieces moved into the kernel:
+   walked in alias order). As code, two hooks in the declaration
+   (`KindSpec::hooks`): a kind's structural commit references (a change
+   review's `head`/`base`/`applied_commit`) and its not-found error (a kind
+   without one raises `DocumentNotFound`). Each returns a `ViewError`
+   carrying its owner's own error, as a view check does, and like a view
+   check they do not cross the wire. A part's code anchor is not a hook:
+   its owner computes it (below, reviews). The two pure-kernel pieces moved into the kernel:
    `rdm_kernel::history` walks a document's revisions across its kind's
    layouts (merged as an archived phase's always were: a removal from the
    primary layout by a commit another layout records is dropped, and the

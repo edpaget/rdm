@@ -227,7 +227,7 @@ pub struct TaggedDoc {
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 /// use rdm_kernel::tags;
 ///
@@ -240,6 +240,7 @@ pub struct TaggedDoc {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();
@@ -321,7 +322,7 @@ impl TagUse {
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 /// use rdm_kernel::tags;
 ///
@@ -334,6 +335,7 @@ impl TagUse {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();
@@ -410,7 +412,7 @@ pub fn tag_counts(
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 /// use rdm_kernel::tags;
 ///
@@ -423,6 +425,7 @@ pub fn tag_counts(
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();
@@ -566,7 +569,7 @@ mod tests {
     // --- The kernel facility, over kinds registered here ---
 
     use crate::error::ViewError;
-    use crate::kind::{KindSpec, Layout, Roles};
+    use crate::kind::{KindHooks, KindSpec, Layout, Roles};
     use crate::store::MemoryStore;
 
     /// Refuses a document whose text mentions `refused`.
@@ -599,6 +602,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: Some(refuse_marked),
+                hooks: KindHooks::default(),
                 parts: None,
             },
             KindSpec {
@@ -612,6 +616,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: None,
+                hooks: KindHooks::default(),
                 parts: None,
             },
         ] {

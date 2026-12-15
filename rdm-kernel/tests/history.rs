@@ -4,7 +4,7 @@
 //! a removal.
 
 use rdm_kernel::history::{RevisionText, revisions};
-use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_kernel::store::{MemoryStore, RelPath, Store, VersionedStore};
 
 const WIDGET: KindSpec = KindSpec {
@@ -30,6 +30,7 @@ const WIDGET: KindSpec = KindSpec {
     },
     references: &[],
     view_check: None,
+    hooks: KindHooks::NONE,
     parts: None,
 };
 

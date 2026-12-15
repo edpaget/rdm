@@ -187,7 +187,7 @@ impl fmt::Display for FieldPath {
 ///
 /// ```
 /// use rdm_kernel::edge::{Locator, LINKS_TO, body_edges};
-/// use rdm_kernel::kind::{DocRef, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::link::Link;
 ///
 /// let mut registry = KindRegistry::new();
@@ -199,6 +199,7 @@ impl fmt::Display for FieldPath {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let source = DocRef::new("widget", "a");

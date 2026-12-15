@@ -146,7 +146,7 @@ pub fn scalar(doc: &Doc, key: &str) -> Result<Option<String>> {
 /// # Examples
 ///
 /// ```
-/// use rdm_kernel::kind::{KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_kernel::query::{self, DocQuery, FieldPredicate};
 /// use rdm_kernel::store::{MemoryStore, RelPath, Store};
 ///
@@ -159,6 +159,7 @@ pub fn scalar(doc: &Doc, key: &str) -> Result<Option<String>> {
 ///     roles: Roles::default(),
 ///     references: &[],
 ///     view_check: None,
+///     hooks: KindHooks::default(),
 ///     parts: None,
 /// }).unwrap();
 /// let mut store = MemoryStore::new();
@@ -366,7 +367,7 @@ impl<'de> Deserialize<'de> for Shape {
 mod tests {
     use super::*;
     use crate::error::ViewError;
-    use crate::kind::{KindSpec, Layout, Roles};
+    use crate::kind::{KindHooks, KindSpec, Layout, Roles};
     use crate::store::MemoryStore;
 
     /// Refuses a document whose text mentions `refused`.
@@ -399,6 +400,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: Some(refuse_marked),
+                hooks: KindHooks::default(),
                 parts: None,
             },
             KindSpec {
@@ -412,6 +414,7 @@ mod tests {
                 roles: Roles::default(),
                 references: &[],
                 view_check: None,
+                hooks: KindHooks::default(),
                 parts: None,
             },
         ] {
