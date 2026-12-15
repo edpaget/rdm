@@ -35,6 +35,7 @@ pub type RenderHandler =
 /// event it receives. Without an event handler it accepts every event.
 pub struct ScriptedExtension {
     manifest: Manifest,
+    kinds: Vec<KindSpec>,
     handlers: BTreeMap<String, Handler>,
     renderers: BTreeMap<String, RenderHandler>,
     on_event: Option<EventHandler>,
@@ -55,12 +56,19 @@ impl ScriptedExtension {
                 operations: Vec::new(),
                 subscriptions: Vec::new(),
             },
+            kinds: Vec::new(),
             handlers: BTreeMap::new(),
             renderers: BTreeMap::new(),
             on_event: None,
             calls: Arc::new(Mutex::new(Vec::new())),
             events: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Declares the kind `spec`, after any declared before it.
+    pub fn kind(mut self, spec: KindSpec) -> Self {
+        self.kinds.push(spec);
+        self
     }
 
     /// Subscribes to `event` for the documents of `kinds`.
@@ -169,6 +177,10 @@ impl ScriptedExtension {
 impl Extension for ScriptedExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         Ok(self.manifest.clone())
+    }
+
+    fn kinds(&self) -> Vec<KindSpec> {
+        self.kinds.clone()
     }
 
     fn call(

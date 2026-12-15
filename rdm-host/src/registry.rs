@@ -1,11 +1,12 @@
 //! The operation registry: [`ExtensionHost`], built from extensions in
 //! dependency order, refusing those that cannot register and saying why.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
-use rdm_kernel::kind::KindRegistry;
+use rdm_kernel::kind::{KindRegistry, KindSpec};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -108,7 +109,18 @@ pub enum RefusalReason {
         /// The name its manifest gives.
         found: String,
     },
-    /// One of its subscriptions names a kind the host does not register.
+    /// A kind it declares ([`Extension::kinds`]) cannot be registered: its
+    /// declaration is malformed, its name is reserved, or the kind is
+    /// already registered or declared by an extension given before it.
+    InvalidKind {
+        /// The kind.
+        kind: String,
+        /// Why it cannot be registered: the text of the
+        /// [`KindError`](rdm_kernel::kind::KindError).
+        error: String,
+    },
+    /// One of its subscriptions names a kind the host does not register:
+    /// neither a base kind nor one a registered extension declares.
     UnknownKind {
         /// The event subscribed to.
         event: EventName,
@@ -169,6 +181,11 @@ impl fmt::Display for RefusalReason {
                 f,
                 "it was registered as `{expected}`, but its manifest names it `{found}` — \
                  register it under the name it gives itself"
+            ),
+            RefusalReason::InvalidKind { kind, error } => write!(
+                f,
+                "it declares kind `{kind}`, which cannot be registered: {error} — a kind needs a \
+                 well-formed declaration, and belongs to the first extension that declares it"
             ),
             RefusalReason::UnknownKind { event, kind } => write!(
                 f,
@@ -258,7 +275,9 @@ pub(crate) enum Slot {
 /// The built-in `kernel` extension (`doc.list`, `doc.get`, `edge.list`,
 /// `doc.tags`) is always registered first.
 pub struct ExtensionHost<'k> {
-    pub(crate) kinds: &'k KindRegistry,
+    /// The base kinds the builder was given, borrowed while no registered
+    /// extension declares one.
+    pub(crate) kinds: Cow<'k, KindRegistry>,
     pub(crate) manifests: Vec<Manifest>,
     /// Each registered extension, by index.
     pub(crate) slots: Vec<Slot>,
@@ -283,11 +302,16 @@ pub struct ExtensionHostBuilder<'k> {
 struct Candidate {
     manifest: Manifest,
     schemas: Vec<(Schema, Schema)>,
+    /// The kinds it declares.
+    kinds: Vec<KindSpec>,
+    /// Its position among the extensions given.
+    index: usize,
     extension: Box<dyn Extension>,
 }
 
 impl<'k> ExtensionHost<'k> {
-    /// A builder over the kinds `kinds`.
+    /// A builder over the base kinds `kinds`, to which the registered
+    /// extensions' own ([`Extension::kinds`]) are added.
     ///
     /// # Examples
     ///
@@ -311,10 +335,30 @@ impl<'k> ExtensionHost<'k> {
         }
     }
 
-    /// The registered kinds.
+    /// The registered kinds: the base kinds the builder was given, then
+    /// those the registered extensions declare, in the order the extensions
+    /// were given.
     #[must_use]
     pub fn kinds(&self) -> &KindRegistry {
-        self.kinds
+        &self.kinds
+    }
+
+    /// The registered [`kinds`](Self::kinds), without the host: for an
+    /// adapter that reads documents outside any call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::ExtensionHost;
+    /// use rdm_kernel::KindRegistry;
+    ///
+    /// let base = KindRegistry::new();
+    /// let kinds: KindRegistry = ExtensionHost::builder(&base).build().into_kinds();
+    /// assert_eq!(kinds.kinds().count(), 0);
+    /// ```
+    #[must_use]
+    pub fn into_kinds(self) -> KindRegistry {
+        self.kinds.into_owned()
     }
 
     /// The registered extensions' manifests, in registration order.
@@ -574,19 +618,26 @@ impl<'k> ExtensionHostBuilder<'k> {
     ///
     /// An extension is refused, and not registered, when its manifest
     /// cannot be read or is invalid, a schema or hint is invalid, its `api`
-    /// does not match [`API_VERSION`], a subscription names a kind the host
-    /// does not register, an extension of its name was given first
-    /// (registered or not), it was given a name its manifest does not give
+    /// does not match [`API_VERSION`], a kind it declares cannot be
+    /// registered, a subscription names a kind the host does not register,
+    /// an extension of its name was given first (registered or not), it was
+    /// given a name its manifest does not give
     /// ([`ExtensionHostBuilder::named_extension`]), a requirement is
     /// missing, out of range, refused or on a cycle with it, or one of its
     /// operation names is declared by an extension given before it; see
     /// [`ExtensionHost::refusals`].
     ///
-    /// An operation name belongs to the first extension given that declares
-    /// it, decided before requirements are resolved and whether or not that
-    /// extension registers: the built-in `kernel` extension is given first,
-    /// so a built-in given before an executable always keeps its operations,
-    /// whatever either is called.
+    /// An operation name or a kind belongs to the first extension given that
+    /// declares it, decided before requirements are resolved and whether or
+    /// not that extension registers: the built-in `kernel` extension is
+    /// given first, so a built-in given before an executable always keeps
+    /// its operations, whatever either is called.
+    ///
+    /// The host's [`kinds`](ExtensionHost::kinds) are the builder's, then
+    /// those of the extensions that register, in the order the extensions
+    /// were given. A refused extension contributes none, so subscriptions
+    /// are checked last, against that registry: an extension may subscribe
+    /// to a kind declared by one given later, without requiring it.
     #[must_use]
     pub fn build(self) -> ExtensionHost<'k> {
         let mut refusals = Vec::new();
@@ -601,6 +652,8 @@ impl<'k> ExtensionHostBuilder<'k> {
         let mut refused: BTreeSet<String> = BTreeSet::new();
         // Each operation name, with the extension that claimed it first.
         let mut claimed: BTreeMap<String, String> = BTreeMap::new();
+        // The base kinds and every kind claimed so far.
+        let mut claimed_kinds = Cow::Borrowed(self.kinds);
         let refuse = |refusals: &mut Vec<Refusal>, name: String, reason| {
             refusals.push(Refusal {
                 extension: name,
@@ -654,7 +707,7 @@ impl<'k> ExtensionHostBuilder<'k> {
                 refuse(&mut refusals, name, RefusalReason::DuplicateExtension);
                 continue;
             }
-            match check(&manifest, &host_api, self.kinds) {
+            match check(&manifest, &host_api) {
                 Ok(schemas) => {
                     // An operation name belongs to the first extension given
                     // that declares it — so a built-in keeps its operations
@@ -673,6 +726,19 @@ impl<'k> ExtensionHostBuilder<'k> {
                         );
                         continue;
                     }
+                    // A kind belongs to the first extension given that
+                    // declares it, on the same terms; all of an extension's
+                    // kinds register or none does.
+                    let kinds = extension.kinds();
+                    match with_kinds(&claimed_kinds, &kinds) {
+                        Ok(None) => {}
+                        Ok(Some(registry)) => claimed_kinds = Cow::Owned(registry),
+                        Err(reason) => {
+                            refused.insert(name.clone());
+                            refuse(&mut refusals, name, reason);
+                            continue;
+                        }
+                    }
                     for op in &manifest.operations {
                         claimed.insert(op.name.clone(), name.clone());
                     }
@@ -681,6 +747,8 @@ impl<'k> ExtensionHostBuilder<'k> {
                         Candidate {
                             manifest,
                             schemas,
+                            kinds,
+                            index,
                             extension,
                         },
                     );
@@ -692,25 +760,47 @@ impl<'k> ExtensionHostBuilder<'k> {
             }
         }
 
-        // Requirements: missing, out of range, refused, or cyclic.
-        let mut verdicts: BTreeMap<String, Option<RefusalReason>> = BTreeMap::new();
-        let names: Vec<String> = candidates.keys().cloned().collect();
-        for name in &names {
-            resolve(name, &candidates, &refused, &mut verdicts, &mut Vec::new());
-        }
-        for (name, verdict) in &verdicts {
-            if let Some(reason) = verdict {
-                refused.insert(name.clone());
-                refuse(&mut refusals, name.clone(), reason.clone());
+        // Requirements: missing, out of range, refused, or cyclic. Then
+        // subscriptions, against the kinds of the candidates left. Refusing
+        // a candidate for either can leave another's requirement or
+        // subscription unmet, so both repeat until nothing more is refused;
+        // each round removes a candidate, so it ends.
+        let kinds = loop {
+            let mut verdicts: BTreeMap<String, Option<RefusalReason>> = BTreeMap::new();
+            let names: Vec<String> = candidates.keys().cloned().collect();
+            for name in &names {
+                resolve(name, &candidates, &refused, &mut verdicts, &mut Vec::new());
             }
-        }
-        candidates.retain(|name, _| !refused.contains(name));
+            for (name, verdict) in &verdicts {
+                if let Some(reason) = verdict {
+                    refused.insert(name.clone());
+                    refuse(&mut refusals, name.clone(), reason.clone());
+                }
+            }
+            candidates.retain(|name, _| !refused.contains(name));
+
+            let kinds = assemble(self.kinds, &candidates);
+            let unknown: Vec<(String, RefusalReason)> = candidates
+                .iter()
+                .filter_map(|(name, candidate)| {
+                    Some((name.clone(), unknown_kind(&candidate.manifest, &kinds)?))
+                })
+                .collect();
+            if unknown.is_empty() {
+                break kinds;
+            }
+            for (name, reason) in unknown {
+                candidates.remove(&name);
+                refused.insert(name.clone());
+                refuse(&mut refusals, name, reason);
+            }
+        };
 
         // Dependency order, ties by name, `kernel` first.
         let order = topological(&candidates);
 
         let mut host = ExtensionHost {
-            kinds: self.kinds,
+            kinds,
             manifests: Vec::new(),
             slots: Vec::new(),
             ops: BTreeMap::new(),
@@ -758,32 +848,77 @@ impl<'k> ExtensionHostBuilder<'k> {
     }
 }
 
+/// `base` with `kinds` registered after its own, `None` when there are none
+/// to register, or the [`RefusalReason::InvalidKind`] naming the first that
+/// cannot be.
+fn with_kinds(
+    base: &KindRegistry,
+    kinds: &[KindSpec],
+) -> Result<Option<KindRegistry>, RefusalReason> {
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let mut registry = base.clone();
+    for spec in kinds {
+        registry
+            .register(*spec)
+            .map_err(|error| RefusalReason::InvalidKind {
+                kind: spec.name.to_string(),
+                error: error.to_string(),
+            })?;
+    }
+    Ok(Some(registry))
+}
+
+/// `base` with the kinds `candidates` declare registered after its own, in
+/// the order the candidates were given.
+fn assemble<'k>(
+    base: &'k KindRegistry,
+    candidates: &BTreeMap<String, Candidate>,
+) -> Cow<'k, KindRegistry> {
+    let mut given: Vec<&Candidate> = candidates.values().collect();
+    given.sort_by_key(|candidate| candidate.index);
+    let kinds: Vec<KindSpec> = given
+        .into_iter()
+        .flat_map(|candidate| candidate.kinds.iter().copied())
+        .collect();
+    match with_kinds(base, &kinds) {
+        Ok(None) => Cow::Borrowed(base),
+        Ok(Some(registry)) => Cow::Owned(registry),
+        Err(reason) => {
+            // Unreachable: each candidate's kinds were registered over the
+            // base and every kind claimed before them, and fewer kinds
+            // cannot make a conflict.
+            debug_assert!(false, "{reason}");
+            Cow::Borrowed(base)
+        }
+    }
+}
+
+/// The first subscription of `manifest` to a kind `kinds` does not hold, as
+/// the reason to refuse it.
+fn unknown_kind(manifest: &Manifest, kinds: &KindRegistry) -> Option<RefusalReason> {
+    manifest.subscriptions.iter().find_map(|subscription| {
+        let kind = subscription
+            .kinds
+            .iter()
+            .find(|kind| kinds.kind(kind).is_none())?;
+        Some(RefusalReason::UnknownKind {
+            event: subscription.event,
+            kind: kind.clone(),
+        })
+    })
+}
+
 /// Checks `manifest` on its own: its names, hints and subscriptions, its
-/// `api`, the kinds it subscribes to, and its schemas, which it returns
-/// compiled.
-fn check(
-    manifest: &Manifest,
-    host_api: &Version,
-    kinds: &KindRegistry,
-) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
+/// `api`, and its schemas, which it returns compiled.
+fn check(manifest: &Manifest, host_api: &Version) -> Result<Vec<(Schema, Schema)>, RefusalReason> {
     manifest.check().map_err(RefusalReason::InvalidManifest)?;
     if !manifest.api.matches(host_api) {
         return Err(RefusalReason::ApiUnsupported {
             required: manifest.api.to_string(),
             host: API_VERSION.to_string(),
         });
-    }
-    for subscription in &manifest.subscriptions {
-        if let Some(kind) = subscription
-            .kinds
-            .iter()
-            .find(|kind| kinds.kind(kind).is_none())
-        {
-            return Err(RefusalReason::UnknownKind {
-                event: subscription.event,
-                kind: kind.clone(),
-            });
-        }
     }
     manifest
         .operations

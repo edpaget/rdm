@@ -8,7 +8,9 @@ use rdm_host::{
     AdapterHints, Error, EventDetail, EventName, ExtensionHost, ManifestError, OperationSpec,
     Ports, RefusalReason,
 };
-use rdm_kernel::store::MemoryStore;
+use rdm_kernel::Store;
+use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
+use rdm_kernel::store::{MemoryStore, RelPath};
 use serde_json::json;
 use support::ScriptedExtension;
 
@@ -370,6 +372,211 @@ fn subscription_to_unknown_kind_is_refused() {
         }
     );
     assert!(host.subscriptions().is_empty());
+}
+
+/// A kind `name` stored at `template`, its ID `{id}`.
+fn spec(name: &'static str, layouts: &'static [Layout]) -> KindSpec {
+    KindSpec {
+        name,
+        id: "{id}",
+        layouts,
+        aliases: &[],
+        roles: Roles::default(),
+        references: &[],
+        view_check: None,
+        hooks: KindHooks::default(),
+        parts: None,
+    }
+}
+
+/// The kind `sprocket`, at `projects/{project}/sprockets/{id}.md`.
+fn sprocket() -> KindSpec {
+    spec(
+        "sprocket",
+        &[Layout {
+            name: "active",
+            template: "projects/{project}/sprockets/{id}.md",
+        }],
+    )
+}
+
+/// The kind `flange`, at `projects/{project}/flanges/{id}.md`.
+fn flange() -> KindSpec {
+    spec(
+        "flange",
+        &[Layout {
+            name: "active",
+            template: "projects/{project}/flanges/{id}.md",
+        }],
+    )
+}
+
+/// The names of the kinds `host` registers, in order.
+fn kind_names(host: &ExtensionHost<'_>) -> Vec<&'static str> {
+    host.kinds().kinds().map(|kind| kind.name()).collect()
+}
+
+#[test]
+fn a_declared_kind_is_registered_after_the_base_kinds() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        // `aaa` is placed before `zeta`, but given after it: kinds are
+        // listed in the order their extensions are given.
+        .extension(ext("zeta").kind(sprocket()).boxed())
+        .extension(ext("aaa").kind(flange()).boxed())
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    assert_eq!(names(&host), ["kernel", "aaa", "zeta"]);
+    assert_eq!(kind_names(&host), ["widget", "sprocket", "flange"]);
+
+    let mut store = MemoryStore::new();
+    store
+        .write(
+            &RelPath::new("projects/p/sprockets/s1.md").unwrap(),
+            "---\ntitle: One\n---\n".to_string(),
+        )
+        .unwrap();
+    let listed = host
+        .call(
+            Ports {
+                store: &mut store,
+                workspace: Default::default(),
+                context: support::context(),
+            },
+            "doc.list",
+            json!({ "project": "p", "kinds": ["sprocket"] }),
+        )
+        .unwrap()
+        .output;
+    assert_eq!(listed[0]["id"], "s1", "{listed}");
+    assert_eq!(listed[0]["path"], "projects/p/sprockets/s1.md", "{listed}");
+
+    let names: Vec<_> = host
+        .into_kinds()
+        .kinds()
+        .map(|kind| kind.name())
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["widget", "sprocket", "flange"]);
+}
+
+#[test]
+fn an_extension_declaring_a_kind_that_cannot_register_is_refused_and_registers_nothing() {
+    const ELSEWHERE: &[Layout] = &[Layout {
+        name: "active",
+        template: "projects/{project}/elsewhere/{id}.md",
+    }];
+    let mut kinds = support::kinds();
+    kinds.reserve("gizmo", "a gizmo, not a document").unwrap();
+    for (what, bad) in [
+        (
+            "a malformed template",
+            spec(
+                "cog",
+                &[Layout {
+                    name: "active",
+                    template: "projects/{project}/cogs/{id",
+                }],
+            ),
+        ),
+        ("the name every registry reserves", spec("src", ELSEWHERE)),
+        ("a name the base reserves", spec("gizmo", ELSEWHERE)),
+        ("a base kind's name", spec("widget", ELSEWHERE)),
+        ("an earlier extension's kind", spec("sprocket", ELSEWHERE)),
+    ] {
+        let mut host = ExtensionHost::builder(&kinds)
+            .extension(ext("owner").kind(sprocket()).boxed())
+            // A valid kind declared first must not survive the bad one.
+            .extension(ext("gamma").kind(flange()).kind(bad).boxed())
+            .extension(ext("after").kind(flange()).boxed())
+            .build();
+        let reason = refused(&mut host, "gamma");
+        let RefusalReason::InvalidKind { kind, error } = &reason else {
+            panic!("{what}: {reason}");
+        };
+        assert_eq!(kind, bad.name, "{what}");
+        assert!(error.contains(bad.name), "{what}: {error}");
+        assert!(reason.to_string().contains(bad.name), "{what}: {reason}");
+        // `flange` is free for the extension given next.
+        assert_eq!(names(&host), ["kernel", "after", "owner"], "{what}");
+        assert_eq!(
+            kind_names(&host),
+            ["widget", "sprocket", "flange"],
+            "{what}"
+        );
+
+        let host = ExtensionHost::builder(&kinds)
+            .extension(ext("owner").kind(sprocket()).boxed())
+            .extension(ext("gamma").kind(flange()).kind(bad).boxed())
+            .build();
+        assert_eq!(kind_names(&host), ["widget", "sprocket"], "{what}");
+    }
+}
+
+#[test]
+fn a_subscription_may_name_a_kind_another_extension_declares() {
+    let kinds = support::kinds();
+    // The owner is given after the subscriber, which does not require it.
+    let host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("guard")
+                .subscribe(EventName::Validate, &["sprocket"], EventDetail::Refs)
+                .boxed(),
+        )
+        .extension(ext("owner").kind(sprocket()).boxed())
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    assert_eq!(names(&host), ["kernel", "guard", "owner"]);
+}
+
+#[test]
+fn a_subscription_to_a_refused_extensions_kind_is_refused() {
+    let kinds = support::kinds();
+    let mut host = ExtensionHost::builder(&kinds)
+        .extension(
+            ext("guard")
+                .subscribe(EventName::Validate, &["sprocket"], EventDetail::Refs)
+                .kind(flange())
+                .boxed(),
+        )
+        // Refused only because `guard` is, and with it `flange`: the
+        // subscription check repeats until nothing more is refused.
+        .extension(
+            ext("second")
+                .subscribe(EventName::Validate, &["flange"], EventDetail::Refs)
+                .boxed(),
+        )
+        .extension(ext("third").requires("second", "*").boxed())
+        .extension(
+            ext("owner")
+                .kind(sprocket())
+                .requires("absent", "^1")
+                .boxed(),
+        )
+        .build();
+    assert!(matches!(
+        refused(&mut host, "owner"),
+        RefusalReason::MissingRequirement { .. }
+    ));
+    let unknown = |kind: &str| RefusalReason::UnknownKind {
+        event: EventName::Validate,
+        kind: kind.to_string(),
+    };
+    assert_eq!(refused(&mut host, "guard"), unknown("sprocket"));
+    assert_eq!(refused(&mut host, "second"), unknown("flange"));
+    assert_eq!(
+        refused(&mut host, "third"),
+        RefusalReason::RequirementRefused {
+            name: "second".to_string(),
+        }
+    );
+    assert_eq!(names(&host), ["kernel"]);
+    assert_eq!(kind_names(&host), ["widget"]);
+    assert_eq!(
+        host.refusals().len(),
+        4,
+        "each refused once: {:?}",
+        host.refusals()
+    );
 }
 
 #[test]

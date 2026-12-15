@@ -5,6 +5,7 @@
 use std::fmt;
 use std::time::Instant;
 
+use rdm_kernel::kind::KindSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,9 +31,10 @@ pub struct RenderRequest<'a> {
     pub deadline: Instant,
 }
 
-/// A unit that contributes operations.
+/// A unit that contributes operations, and may declare kinds of document.
 ///
-/// The host calls [`manifest`](Self::manifest) once, at registration,
+/// The host calls [`manifest`](Self::manifest) once, at registration, then
+/// [`kinds`](Self::kinds) once,
 /// [`call`](Self::call) for each operation the manifest declares, and
 /// [`event`](Self::event) for each event its manifest subscribes to. An
 /// extension reaches documents, the source repository and other
@@ -54,6 +56,77 @@ pub trait Extension: Send {
     /// An [`ExtensionError`] when the extension cannot describe itself; the
     /// host then refuses it.
     fn manifest(&mut self) -> Result<Manifest, ExtensionError>;
+
+    /// The kinds the extension declares and owns.
+    ///
+    /// The host asks once, at registration, and registers them after the
+    /// kinds its builder was given
+    /// ([`ExtensionHost::kinds`](crate::registry::ExtensionHost::kinds)),
+    /// so link checking, backlinks, tag counts and document queries read
+    /// their documents as they read any other kind's. When one of them
+    /// cannot be registered, the extension is refused
+    /// ([`RefusalReason::InvalidKind`](crate::registry::RefusalReason::InvalidKind))
+    /// and none is.
+    ///
+    /// The default declares none. An executable extension cannot declare a
+    /// kind: a kind's checks and hooks are functions, which do not cross
+    /// the pipe.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_host::{Extension, ExtensionError, ExtensionHost, Host, Manifest};
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    /// use serde_json::Value;
+    ///
+    /// struct Widgets;
+    ///
+    /// impl Extension for Widgets {
+    ///     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+    ///         Ok(Manifest {
+    ///             name: "widgets".to_string(),
+    ///             version: semver::Version::new(1, 0, 0),
+    ///             api: semver::VersionReq::STAR,
+    ///             requires: Default::default(),
+    ///             operations: Vec::new(),
+    ///             subscriptions: Vec::new(),
+    ///         })
+    ///     }
+    ///
+    ///     fn kinds(&self) -> Vec<KindSpec> {
+    ///         vec![KindSpec {
+    ///             name: "widget",
+    ///             id: "{widget}",
+    ///             layouts: &[Layout {
+    ///                 name: "active",
+    ///                 template: "projects/{project}/widgets/{widget}.md",
+    ///             }],
+    ///             aliases: &[],
+    ///             roles: Roles::default(),
+    ///             references: &[],
+    ///             view_check: None,
+    ///             hooks: KindHooks::default(),
+    ///             parts: None,
+    ///         }]
+    ///     }
+    ///
+    ///     fn call(
+    ///         &mut self,
+    ///         _op: &str,
+    ///         _input: Value,
+    ///         _host: &mut dyn Host,
+    ///     ) -> Result<Value, ExtensionError> {
+    ///         Ok(Value::Null)
+    ///     }
+    /// }
+    ///
+    /// let base = KindRegistry::new();
+    /// let host = ExtensionHost::builder(&base).extension(Box::new(Widgets)).build();
+    /// assert!(host.kinds().kind("widget").is_some());
+    /// ```
+    fn kinds(&self) -> Vec<KindSpec> {
+        Vec::new()
+    }
 
     /// Runs operation `op` on `input`, which the host has already
     /// validated against the operation's input schema.

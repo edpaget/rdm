@@ -70,11 +70,31 @@ operations is callable (calling one is an unknown operation):
 | `InvalidSchema` | an input or output schema outside the supported subset |
 | `ManifestFailed` | the extension failed to produce a manifest |
 | `NameMismatch` | it was given a name (`named_extension`) and its manifest gives another |
-| `UnknownKind` | a subscription names a kind the host does not register |
+| `InvalidKind` | a kind it declares cannot be registered: its declaration is malformed, its name is reserved (`src`, or a name the host's base kinds reserve), or the kind is already registered or declared by an extension given before it. The reason names the kind, and none of the extension's kinds is registered |
+| `UnknownKind` | a subscription names a kind the host does not register: neither one of its base kinds nor one a registered extension declares |
 
 A refusal names the extension by its manifest's name, or by its position
 (`#<n>`, the `kernel` extension being `#0`) when its manifest could not be
 read.
+
+**Kinds.** A built-in extension declares the kinds of document it owns by
+implementing `Extension::kinds`, which returns a `KindSpec` for each — its
+layouts, references, view check and link hooks — and none by default. The
+host registers them after the kinds the builder was given, and
+`ExtensionHost::kinds()` is the whole registry: link checking, backlinks, tag
+counts and `doc.list` read a declared kind exactly as they read a base one.
+`into_kinds()` takes the registry out of the host, for an adapter that needs
+it without the extensions.
+
+- A kind, like an operation name, belongs to the first extension given that
+  declares it, decided before requirements are resolved and whether or not
+  that extension registers. The kinds are listed in the order their
+  extensions are given, whatever order those register in.
+- An extension that is refused contributes no kind.
+- A subscription may name a kind any registered extension declares, given
+  earlier or later, without requiring that extension.
+- An executable extension cannot declare a kind: the manifest has no field
+  for one, and a kind's checks and hooks are functions.
 
 **A named extension.** `ExtensionHostBuilder::named_extension(name, extension)`
 adds an extension under the name its configuration gives it — an executable
