@@ -498,10 +498,24 @@ fn cases() -> Vec<Case> {
         }
     }
     // Links to a review and to its comments.
-    for (name, args) in [(
-        "check-on-review-links",
-        &["link", "check", "--on", "task/review-links"][..],
-    )] {
+    for (name, args) in [
+        (
+            "check-on-review-links",
+            &["link", "check", "--on", "task/review-links"][..],
+        ),
+        (
+            "resolve-review",
+            &["link", "resolve", "rdm:review/2026-01-11-1000-bbbb"][..],
+        ),
+        (
+            "resolve-review-comment",
+            &["link", "resolve", "rdm:review/2026-01-11-1000-bbbb#c2"][..],
+        ),
+        (
+            "resolve-review-comment-missing",
+            &["link", "resolve", "rdm:review/2026-01-11-1000-bbbb#c9"][..],
+        ),
+    ] {
         for mut c in both(name, args) {
             c.extra = Some(REVIEW_LINKS);
             cases.push(c);

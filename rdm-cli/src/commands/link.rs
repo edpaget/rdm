@@ -254,6 +254,29 @@ fn resolve(
     let item_path = item_path_for(store, &project, &link)?;
     let resolved_json = json::resolved_to_json(&resolved, item_path.as_deref());
 
+    // What a link to a review points at is the review's to say, so a build
+    // without reviews resolves one as any other document link.
+    #[cfg(all(feature = "git", feature = "ext-links", feature = "ext-reviews"))]
+    if let Some((review_id, part)) =
+        rdm_ext_links::review_link::named_review(kinds(), store, &project, &link)
+            .context("failed to resolve link")?
+    {
+        let show = review_show(store, &project, &review_id)?;
+        let described = rdm_ext_links::review_link::describe(resolved_json, &show, part);
+        match format {
+            OutputFormat::Json => println!(
+                "{}",
+                serde_json::to_string_pretty(&described)
+                    .context("failed to serialize resolved link")?
+            ),
+            OutputFormat::Human | OutputFormat::Table | OutputFormat::Markdown => print!(
+                "{}",
+                rdm_ext_links::review_link::format_review_link(&uri, &described)
+            ),
+        }
+        return Ok(());
+    }
+
     match format {
         OutputFormat::Json => println!(
             "{}",
@@ -265,6 +288,18 @@ fn resolve(
         }
     }
     Ok(())
+}
+
+/// The review `review_id`, as `review show --format json` reports it.
+#[cfg(all(feature = "git", feature = "ext-links", feature = "ext-reviews"))]
+fn review_show(store: &AppStore, project: &str, review_id: &str) -> Result<serde_json::Value> {
+    use super::review::{resolve_all, review_json};
+
+    let doc = rdm_ext_reviews::ops::get_review(store, project, review_id)
+        .context("failed to load review")?;
+    let reading = resolve_all(store, project, &doc);
+    serde_json::to_value(review_json(review_id, &doc, reading))
+        .context("failed to serialize review")
 }
 
 /// For an item link, the plan-repo-relative path to the target document,

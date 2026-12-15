@@ -1,0 +1,10 @@
+$ rdm link resolve rdm:review/2026-01-11-1000-bbbb --format json --project test
+status: 0
+--- stdout
+{
+  "kind": "item",
+  "path": "projects/test/reviews/2026-01-11-1000-bbbb.md",
+  "exists": true,
+  "reviewed": "task/stamped"
+}
+--- stderr

@@ -1,0 +1,6 @@
+$ rdm link resolve rdm:review/2026-01-11-1000-bbbb --format human --project test
+status: 0
+--- stdout
+rdm:review/2026-01-11-1000-bbbb -> projects/test/reviews/2026-01-11-1000-bbbb.md (exists)
+  reviews task/stamped
+--- stderr

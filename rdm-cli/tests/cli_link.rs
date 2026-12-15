@@ -1625,7 +1625,12 @@ fn review_and_run_links_resolve_and_check_as_documents() {
     for (uri, expected) in [
         (
             format!("rdm:review/{review_id}"),
-            item(format!("projects/demo/reviews/{review_id}.md"), true),
+            json!({
+                "kind": "item",
+                "path": format!("projects/demo/reviews/{review_id}.md"),
+                "exists": true,
+                "reviewed": "task/t",
+            }),
         ),
         (
             "rdm:review/nope".to_string(),
@@ -1668,6 +1673,74 @@ fn review_and_run_links_resolve_and_check_as_documents() {
         .map(|d| d["target"].as_str().unwrap())
         .collect();
     assert_eq!(dangling, vec!["review/nope", "run/nope"]);
+}
+
+/// Starts a review on `task/t` in `plan` and returns its id.
+fn start_review_on_t(plan: &Path) -> String {
+    let review = json_stdout(&mut rdm_in(
+        plan,
+        &[
+            "review",
+            "start",
+            "--on",
+            "task/t",
+            "--author",
+            "tester",
+            "--no-edit",
+            "--format",
+            "json",
+        ],
+    ));
+    review["id"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn resolve_reports_where_an_anchored_review_comment_is() {
+    let plan = init_plan_repo();
+    let p = plan.path();
+    create_task(p, "t", "T", "Fix the login page soon.");
+    let review = start_review_on_t(p);
+    rdm_in(
+        p,
+        &[
+            "review",
+            "comment",
+            &review,
+            "--quote",
+            "the login page",
+            "--body",
+            "Which one?",
+            "--no-edit",
+        ],
+    )
+    .assert()
+    .success();
+
+    let show = json_stdout(&mut rdm_in(
+        p,
+        &["review", "show", &review, "--format", "json"],
+    ));
+    let uri = format!("rdm:review/{review}#c1");
+    let link = json_stdout(&mut rdm_in(
+        p,
+        &["link", "resolve", &uri, "--format", "json"],
+    ));
+    assert_eq!(link["exists"], true);
+    assert_eq!(link["reviewed"], "task/t");
+    let comment = &link["comment"];
+    assert_eq!(comment["id"], 1);
+    assert_eq!(comment["resolution"], show["comments"][0]["resolution"]);
+    assert_eq!(comment["resolution"]["state"], "resolved");
+    let start = comment["resolution"]["range_start"].as_u64().unwrap();
+    let end = comment["resolution"]["range_end"].as_u64().unwrap();
+    assert_eq!(end - start, "the login page".len() as u64);
+
+    assert_eq!(
+        stdout_of(p, &["link", "resolve", &uri]),
+        format!(
+            "{uri} -> projects/demo/reviews/{review}.md (exists)\n  reviews task/t\n  comment 1: resolved {start}..{end}\n"
+        )
+    );
 }
 
 // --- Pin: backlink and link-listing output before the edge table ---

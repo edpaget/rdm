@@ -105,6 +105,34 @@ supplies the refusal's note.
 task's stamped `commit`: the SHA is part of the link. Resolution reads no
 repository.
 
+A link to a review resolves as any document link does and also says what it
+points at. `rdm link resolve rdm:review/<id>#c2` reports:
+
+```json
+{
+  "kind": "item",
+  "path": "projects/<project>/reviews/<id>.md",
+  "exists": true,
+  "reviewed": "task/fix-login",
+  "comment": {
+    "id": 2,
+    "resolution": { "state": "resolved", "range_start": 8, "range_end": 22, "…": "…" }
+  }
+}
+```
+
+- `reviewed` is the review's target, spelled as `rdm review --on` takes it. It
+  is present whenever the review exists.
+- `comment` is present when the link names a comment the review has.
+  `resolution` is the one `rdm review show --format json` reports for it, so
+  a comment on a change is resolved against the project's source checkout,
+  and `unresolved` when there is none to read.
+- A comment the review does not have gives `exists: false`, with `reviewed`
+  and without `comment`.
+
+The text form prints the same below the usual line: `  reviews
+task/fix-login` and `  comment 2: resolved 8..22`.
+
 ## `rdm link check`
 
 `link check` resolves every link and exits nonzero on anything broken: a

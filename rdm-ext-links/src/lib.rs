@@ -11,6 +11,11 @@
 //! `review.annotations` operation for the review comments anchored on it
 //! (none when no extension offers it).
 //!
+//! `link.resolve` describes a link to a review, or to one of its comments,
+//! further than any other: it adds what is reviewed and where the comment
+//! is, from the host's `review.show` operation (see [`review_link`]), and
+//! nothing when no extension offers that.
+//!
 //! `link.check` returns its report whatever it finds; the command's nonzero
 //! exit on a broken link is the adapter's. Its code-link verification reads
 //! the invoking checkout (the workspace's `checkout` role) only when that
@@ -34,6 +39,8 @@ use rdm_host::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+pub mod review_link;
 
 /// The built-in `links` extension.
 #[derive(Debug, Default)]
@@ -145,6 +152,27 @@ struct BacklinksInput {
 struct MigrateInput {
     #[serde(default)]
     dry_run: bool,
+}
+
+/// The operation that reports one review, its comments' anchors resolved.
+const REVIEW_SHOW: &str = "review.show";
+
+/// The review `review_id`, as the [`REVIEW_SHOW`] operation reports it
+/// through the host; `None` with no such operation registered — a build
+/// without reviews. Any other failure of the call passes on unchanged.
+fn review_show(
+    store: &mut HostStore<'_>,
+    project: &str,
+    review_id: &str,
+) -> Result<Option<Value>, ExtensionError> {
+    match store.host().call(
+        REVIEW_SHOW,
+        json!({ "project": project, "review_id": review_id }),
+    ) {
+        Ok(output) => Ok(Some(output)),
+        Err(rdm_host::Error::UnknownOperation { .. }) => Ok(None),
+        Err(err) => Err(ExtensionError::from(err)),
+    }
 }
 
 /// The operation that answers which document parts (review comments) are
@@ -321,7 +349,14 @@ impl Extension for LinksExtension {
                         .map_err(core)?;
                 let item_path = rdm_core::ops::links::item_path_for(kinds, &store, &project, &link)
                     .map_err(core)?;
-                KIT.output(json::resolved_to_json(&resolved, item_path.as_deref()))
+                let resolved = json::resolved_to_json(&resolved, item_path.as_deref());
+                if let Some((review, part)) =
+                    review_link::named_review(kinds, &store, &project, &link).map_err(core)?
+                    && let Some(show) = review_show(&mut store, &project, &review)?
+                {
+                    return KIT.output(review_link::describe(resolved, &show, part));
+                }
+                KIT.output(resolved)
             }
             "link.backlinks" => {
                 let BacklinksInput { project, reference } = KIT.input(raw)?;

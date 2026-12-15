@@ -645,8 +645,9 @@ pub fn run(
 
 /// Builds a review's JSON from its resolution pass: every comment's
 /// resolution, note and target, plus the source note. The one shape
-/// `review show`, `review update` and `review list` emit.
-fn review_json(
+/// `review show`, `review update` and `review list` emit, and `link
+/// resolve` reads a review link's target from.
+pub(super) fn review_json(
     review_id: &str,
     doc: &Document<Review>,
     reading: rdm_ext_reviews::ops::ReviewResolution,
@@ -685,7 +686,7 @@ fn print_review_json(
 /// `path_verification_skipped` established. (The write path — `review
 /// comment --path` — fails loudly instead; a new anchor derived against
 /// nothing would be a lie.)
-fn resolve_all(
+pub(super) fn resolve_all(
     store: &AppStore,
     project: &str,
     doc: &Document<Review>,

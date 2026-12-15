@@ -25,6 +25,21 @@ read_rows! {
         => "link.resolve" { "project": "fbm", "uri": "rdm:roadmap/second-roadmap" },
     link_resolve_missing_item: ["link", "resolve", "rdm:task/no-such-task", "--project", "fbm"]
         => "link.resolve" { "project": "fbm", "uri": "rdm:task/no-such-task" },
+    link_resolve_review: [
+        "link", "resolve", format!("rdm:review/{}", meta("review_rc")), "--project", "fbm"
+    ] => "link.resolve" {
+        "project": "fbm", "uri": format!("rdm:review/{}", meta("review_rc"))
+    },
+    link_resolve_review_comment: [
+        "link", "resolve", format!("rdm:review/{}#c1", meta("review_rc")), "--project", "fbm"
+    ] => "link.resolve" {
+        "project": "fbm", "uri": format!("rdm:review/{}#c1", meta("review_rc"))
+    },
+    link_resolve_change_review_comment: [
+        "link", "resolve", format!("rdm:review/{}#c1", meta("review_change")), "--project", "fbm"
+    ] => "link.resolve" {
+        "project": "fbm", "uri": format!("rdm:review/{}#c1", meta("review_change"))
+    }; Opts::default().cwd(crate::fixture::code()),
     backlinks_item: ["backlinks", "task/fixture-task-open", "--project", "fbm"]
         => "link.backlinks" { "project": "fbm", "reference": "task/fixture-task-open" },
     backlinks_commit: [
