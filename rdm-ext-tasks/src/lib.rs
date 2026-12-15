@@ -38,8 +38,9 @@
 //! into, are the roadmaps extension's (`roadmap.promote`), which writes
 //! the task through `task.fold-into`.
 //!
-//! What stays in `rdm-core` until extensions can contribute kinds (this
-//! roadmap's phase 5) is the `task` kind's declaration and its typed view:
+//! An extension can declare its own kinds ([`rdm_host::Extension::kinds`]),
+//! but this one does not: `rdm-core` still holds the `task` kind's
+//! declaration and its typed view:
 //! `rdm_core::builtin_kinds::TASK`, `rdm_core::model::{Task, TaskStatus,
 //! Priority}` with `TaskStatus::is_terminal`/`note` (the status metadata
 //! `rdm describe` declares), the readers and writer

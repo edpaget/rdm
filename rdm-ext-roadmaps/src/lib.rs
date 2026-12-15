@@ -43,9 +43,10 @@
 //! (`task.get`, `task.fold-into`), and its refusals are this crate's
 //! [`Error`].
 //!
-//! What stays in `rdm-core` until extensions can contribute kinds (this
-//! roadmap's phase 5) is the roadmap and phase kinds' declaration and typed
-//! view: `rdm_core::builtin_kinds::{ROADMAP, PHASE, ACTIVE, ARCHIVE}` with
+//! An extension can declare its own kinds ([`rdm_host::Extension::kinds`]),
+//! but this one does not: `rdm-core` still holds the roadmap and phase
+//! kinds' declaration and typed view:
+//! `rdm_core::builtin_kinds::{ROADMAP, PHASE, ACTIVE, ARCHIVE}` with
 //! the phase `stem` alias, `rdm_core::model::{Roadmap, Phase, PhaseStatus,
 //! GateOverride, Difficulty, ModelTier}` with `PhaseStatus::is_terminal`/
 //! `note`, the readers and writers `rdm_core::io::{load_roadmap*,
