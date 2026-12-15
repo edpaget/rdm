@@ -417,7 +417,7 @@ fn review_and_plan_reference_frontmatter_renders_back_byte_for_byte() {
 }
 
 #[test]
-fn review_and_run_references_are_refused_in_plan_and_review_frontmatter() {
+fn references_that_name_no_item_are_refused_in_plan_and_review_frontmatter() {
     let head = "a".repeat(40);
     let plan = |implements: &str, supersedes: &str| {
         format!(
@@ -429,22 +429,31 @@ fn review_and_run_references_are_refused_in_plan_and_review_frontmatter() {
             "---\nid: 2026-12-11-1200-abcd\nauthor: tester\ntarget:\n  kind: change\n  head: {head}\nstate: draft\ncreated: 2026-12-11T12:00:00Z\nimplements: {implements}\ncomments:\n- id: 1\n  status: open\n  anchor_state: whole-document\n  document: {document}\n  body: About the plan.\n---\n\nSummary.\n"
         )
     };
-    let refused = |raw: &str, kind: &str| {
+    let not_an_item = |raw: &str, kind: &str| {
         format!(
             "'{raw}' is a {kind} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
+        )
+    };
+    let unknown = |kind: &str, uri: &str| {
+        format!(
+            "unknown link kind '{kind}' in '{uri}' — expected roadmap, phase, task, plan, review, or src"
         )
     };
     let problem = |err: Error| match err {
         Error::FrontmatterParse(e) => e.problem().to_string(),
         other => panic!("expected a frontmatter parse error, got {other:?}"),
     };
-    for (raw, kind) in [
-        ("rdm:review/2026-12-11-1200-abcd", "review"),
-        ("review/2026-12-11-1200-abcd", "review"),
-        ("rdm:run/2026-12-11-1200-abcd", "run"),
-        ("run/2026-12-11-1200-abcd", "run"),
+    for (raw, expected) in [
+        ("rdm:review/r1", not_an_item("rdm:review/r1", "review")),
+        ("review/r1", not_an_item("review/r1", "review")),
+        // A kind core does not declare is unknown to it, whether nothing
+        // declares it (a typing mistake) or an extension does (`run`).
+        ("my-slug", unknown("my-slug", "rdm:my-slug")),
+        ("tasks/foo", unknown("tasks", "rdm:tasks/foo")),
+        ("rdm:widget/x", unknown("widget", "rdm:widget/x")),
+        ("rdm:run/x", unknown("run", "rdm:run/x")),
+        ("run/x", unknown("run", "rdm:run/x")),
     ] {
-        let expected = refused(raw, kind);
         for (field, text) in [
             ("plan implements", plan(raw, "plan/p")),
             ("plan supersedes", plan("task/t", raw)),

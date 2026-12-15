@@ -743,7 +743,7 @@ impl FromStr for PlanStatus {
 /// hand-edited files; serialization always emits the `rdm:` form.
 pub(crate) mod plan_ref {
     use crate::item_ref::ItemRef;
-    use crate::link::{Link, LinkParseError};
+    use crate::link::Link;
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Parses either the canonical `rdm:<kind>/…` form or a bare
@@ -763,9 +763,8 @@ pub(crate) mod plan_ref {
             Ok(Link::Doc(doc)) => ItemRef::from_doc_ref(&doc).ok_or_else(|| refused(doc.kind())),
             Ok(Link::Part { doc, .. }) => Err(refused(doc.kind())),
             Ok(Link::Code { .. } | Link::Commit { .. }) => Err(refused("source-code")),
-            // Every plan-item kind is core's, so a kind core does not know
-            // — one an extension declares, or none — is not an item.
-            Err(LinkParseError::UnknownKind { kind, .. }) => Err(refused(&kind)),
+            // A kind an extension declares is as unknown here as a misspelt
+            // one: frontmatter is read without the registry a host assembles.
             Err(e) => Err(E::custom(e.to_string())),
         }
     }

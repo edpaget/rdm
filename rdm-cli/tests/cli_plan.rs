@@ -1361,7 +1361,7 @@ fn plan_references_are_stored_and_refused_as_before() {
 }
 
 #[test]
-fn review_and_run_references_are_refused_as_plan_and_review_links() {
+fn references_that_name_no_item_are_refused_as_plan_and_review_links() {
     let dir = init_repo();
     let run = |args: &[&str]| {
         let mut cmd = rdm();
@@ -1416,12 +1416,29 @@ fn review_and_run_references_are_refused_as_plan_and_review_links() {
         assert_eq!(stderr_of(&args), invalid_ref("supersedes", raw), "{raw}");
     }
 
-    // A hand-edited file on disk that names one is refused when it is loaded.
-    let refused = |context: &str, path: &str, line: u64, raw: &str, kind: &str| {
+    // A hand-edited file on disk that names one is refused when it is loaded,
+    // and so is one that names a kind nothing declares.
+    let refused = |context: &str, path: &str, line: u64, problem: &str| {
         format!(
-            "error: {context}: failed to parse frontmatter in {path}: '{raw}' is a {kind} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug> at line {line}, column 13\n"
+            "error: {context}: failed to parse frontmatter in {path}: {problem} at line {line}, column 13\n"
         )
     };
+    let unknown = |kind: &str, uri: &str| {
+        format!(
+            "unknown link kind '{kind}' in '{uri}' — expected roadmap, phase, task, plan, review, or src"
+        )
+    };
+    let cases = [
+        (
+            review_ref.as_str(),
+            format!(
+                "'{review_ref}' is a review reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
+            ),
+        ),
+        (run_ref.as_str(), unknown("run", &run_ref)),
+        ("my-slug", unknown("my-slug", "rdm:my-slug")),
+        ("rdm:widget/x", unknown("widget", "rdm:widget/x")),
+    ];
     let plans = dir.path().join("projects/fbm/plans");
     fs::create_dir_all(&plans).unwrap();
     let plan_path = "projects/fbm/plans/p.md";
@@ -1439,12 +1456,12 @@ fn review_and_run_references_are_refused_as_plan_and_review_links() {
             head = "a".repeat(40)
         )
     };
-    for (raw, kind) in [(&review_ref, "review"), (&run_ref, "run")] {
+    for (raw, problem) in &cases {
         for (text, line) in [(plan(raw, "plan/q"), 5), (plan("task/fix-login", raw), 6)] {
             fs::write(dir.path().join(plan_path), text).unwrap();
             assert_eq!(
                 stderr_of(&["plan", "show", "p"]),
-                refused("failed to load plan", plan_path, line, raw, kind),
+                refused("failed to load plan", plan_path, line, problem),
                 "{raw}"
             );
         }
@@ -1453,7 +1470,7 @@ fn review_and_run_references_are_refused_as_plan_and_review_links() {
             fs::write(dir.path().join(&review_path), text).unwrap();
             assert_eq!(
                 stderr_of(&["review", "show", review_id]),
-                refused("failed to load review", &review_path, line, raw, kind),
+                refused("failed to load review", &review_path, line, problem),
                 "{raw}"
             );
         }
