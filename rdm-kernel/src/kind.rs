@@ -1029,9 +1029,10 @@ impl KindRegistry {
     /// registered, an alias names a variable the ID lacks, or a reference
     /// field's relative template uses a variable other than `{value}` and
     /// the ID's or omits `{value}`, the kind's [`Parts`] list field is also
-    /// a reference field, its `name` is empty or its `number` and `body`
-    /// keys are empty or equal, or the kind's [`Roles::ref_keys`] is neither
-    /// empty nor one key per ID variable.
+    /// a reference field, its `name` is empty, its `number` and `body` keys
+    /// are empty or equal, or its `fragment` is anything but ASCII letters,
+    /// or the kind's [`Roles::ref_keys`] is neither empty nor one key per ID
+    /// variable.
     ///
     /// # Examples
     ///
