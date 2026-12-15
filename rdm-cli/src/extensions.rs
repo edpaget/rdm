@@ -16,8 +16,10 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use rdm_core::config::GlobalConfig;
+use rdm_core::kind::KindRegistry;
 use rdm_host::{
     ExecutableExtension, ExtensionHost, ExtensionHostBuilder, ManifestCache, RefusalReason, Unmet,
     UnmetRequirement,
@@ -58,6 +60,20 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     #[cfg(feature = "ext-worktrees")]
     let builder = builder.extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()));
     builder
+}
+
+/// The kinds of document this build reads: core's
+/// (`rdm_core::builtin_kinds::builtin()`), then those its built-in
+/// extensions declare, as the host of [`builtins`] assembles them.
+///
+/// The registry every command opens its store with and reads documents
+/// against. An executable extension cannot declare a kind, so it is the
+/// registry of [`host`] too, without reading the global config.
+///
+/// [`builtins`] must never call it: it is built from them, once.
+pub(crate) fn kinds() -> &'static KindRegistry {
+    static KINDS: LazyLock<KindRegistry> = LazyLock::new(|| builtins().build().into_kinds());
+    &KINDS
 }
 
 /// `builder` with each executable extension `global` trusts, in name

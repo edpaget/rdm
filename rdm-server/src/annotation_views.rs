@@ -452,13 +452,13 @@ mod tests {
             .with_rev(HEAD, HEAD)
             .with_file(HEAD, "src/lib.rs", "fn one() {}\nfn two() {}\n");
         let target = rdm_core::ops::links::parse_backlink_target(
-            rdm_core::builtin_kinds::builtin(),
+            crate::host::kinds(),
             "rdm:src/src/lib.rs",
             |_| unreachable!("a source path is not a document"),
         )
         .unwrap();
         let annotations = rdm_ext_reviews::ops::code_annotations(
-            rdm_core::builtin_kinds::builtin(),
+            crate::host::kinds(),
             &store,
             &source,
             "demo",

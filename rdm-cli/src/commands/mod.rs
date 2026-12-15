@@ -93,12 +93,12 @@ pub fn make_store(root: &Path) -> Result<AppStore> {
     #[cfg(feature = "git")]
     {
         rdm_store_git::GitStore::new(root)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .map(|s| s.with_kinds(crate::extensions::kinds()))
             .context("failed to open git repository")
     }
     #[cfg(not(feature = "git"))]
     {
-        Ok(rdm_store_fs::FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
+        Ok(rdm_store_fs::FsStore::new(root).with_kinds(crate::extensions::kinds()))
     }
 }
 
@@ -107,12 +107,12 @@ pub fn make_init_store(root: &Path) -> Result<AppStore> {
     #[cfg(feature = "git")]
     {
         rdm_store_git::GitStore::init(root)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .map(|s| s.with_kinds(crate::extensions::kinds()))
             .context("failed to initialize git repository")
     }
     #[cfg(not(feature = "git"))]
     {
-        Ok(rdm_store_fs::FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
+        Ok(rdm_store_fs::FsStore::new(root).with_kinds(crate::extensions::kinds()))
     }
 }
 

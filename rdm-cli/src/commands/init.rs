@@ -35,7 +35,7 @@ pub fn run(
         // Clone path: fetch remote repo into root. Opening the store FIRST is
         // load-bearing: the config write below must go through it.
         let mut store = rdm_store_git::GitStore::clone_remote(url, root, None)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .map(|s| s.with_kinds(crate::extensions::kinds()))
             .context("failed to clone remote plan repo")?;
 
         // Validate and load config: must be a valid rdm plan repo (has rdm.toml).

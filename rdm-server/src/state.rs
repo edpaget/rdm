@@ -208,8 +208,8 @@ fn default_store_factory(
 ) -> Box<dyn VersionedStore + Send + Sync> {
     #[cfg(feature = "git")]
     {
-        if let Ok(store) = rdm_store_git::GitStore::new(root)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        if let Ok(store) =
+            rdm_store_git::GitStore::new(root).map(|s| s.with_kinds(crate::host::kinds()))
         {
             return match changeset {
                 Some(id) => Box::new(store.with_session_id(id.clone())),
@@ -218,7 +218,7 @@ fn default_store_factory(
         }
     }
     let _ = changeset;
-    Box::new(FsStore::new(root).with_kinds(rdm_core::builtin_kinds::builtin()))
+    Box::new(FsStore::new(root).with_kinds(crate::host::kinds()))
 }
 
 impl std::fmt::Debug for AppState {
@@ -291,7 +291,7 @@ impl AppState {
     #[cfg(feature = "git")]
     fn resolve_changeset(&self) -> Option<String> {
         let store = rdm_store_git::GitStore::new(&self.plan_root)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .map(|s| s.with_kinds(crate::host::kinds()))
             .ok()?;
         store.session().map(|s| s.id.to_string())
     }
@@ -414,7 +414,7 @@ impl AppState {
     #[cfg(feature = "git")]
     fn autocommit_notices(&self) -> Vec<String> {
         match rdm_store_git::GitStore::new(&self.plan_root)
-            .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+            .map(|s| s.with_kinds(crate::host::kinds()))
         {
             Ok(store) => {
                 // Commit the changeset this server resolved at startup and

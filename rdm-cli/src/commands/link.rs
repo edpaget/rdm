@@ -13,12 +13,12 @@
 use std::process;
 
 use anyhow::{Context, Result};
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::config::Config;
 use rdm_core::link::Link;
 use rdm_core::ops::links::LinkCheckReport;
 use rdm_core::{display, json};
 
+use crate::extensions::kinds;
 use crate::paths;
 use crate::{AppStore, LinkCommand, OutputFormat};
 
@@ -61,10 +61,10 @@ fn check(
         Some(t) => t
             .document()
             .and_then(|item| {
-                rdm_core::ops::links::check_document(builtin(), store, &project, &item.doc_ref())
+                rdm_core::ops::links::check_document(kinds(), store, &project, &item.doc_ref())
             })
             .context("failed to check document links")?,
-        None => rdm_core::ops::links::check_project(builtin(), store, &project)
+        None => rdm_core::ops::links::check_project(kinds(), store, &project)
             .context("failed to check project links")?,
     };
 
@@ -191,7 +191,7 @@ fn list(
     let (_doc_ref, edges, containing_commit) = target
         .document()
         .and_then(|item| {
-            rdm_core::ops::links::document_links(builtin(), store, &project, &item.doc_ref())
+            rdm_core::ops::links::document_links(kinds(), store, &project, &item.doc_ref())
         })
         .context("failed to load document")?;
 
@@ -199,7 +199,7 @@ fn list(
     for edge in &edges {
         let link = &edge.target;
         let resolved = rdm_core::ops::links::resolve_link(
-            builtin(),
+            kinds(),
             store,
             &project,
             containing_commit.as_deref(),
@@ -242,14 +242,14 @@ fn resolve(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let link =
-        rdm_core::link::parse(&uri).with_context(|| format!("'{uri}' is not a valid rdm: link"))?;
+    let link = rdm_core::link::parse_in(kinds(), &uri)
+        .with_context(|| format!("'{uri}' is not a valid rdm: link"))?;
     // A bare CLI-supplied URI has no containing document, so there is no
     // stamped phase/task commit to thread as `containing_commit` — a code
     // link's rev resolves only as far as an explicit `@rev` on the URI
     // itself. A link found inside a real document body (`link list`) can
     // resolve further, via that document's stamped commit.
-    let resolved = rdm_core::ops::links::resolve_link(builtin(), store, &project, None, &link)
+    let resolved = rdm_core::ops::links::resolve_link(kinds(), store, &project, None, &link)
         .context("failed to resolve link")?;
     let item_path = item_path_for(store, &project, &link)?;
     let resolved_json = json::resolved_to_json(&resolved, item_path.as_deref());
@@ -271,6 +271,6 @@ fn resolve(
 /// via [`rdm_core::ops::links::item_path_for`]; `None` for a code or commit
 /// link.
 fn item_path_for(store: &AppStore, project: &str, link: &Link) -> Result<Option<String>> {
-    rdm_core::ops::links::item_path_for(builtin(), store, project, link)
+    rdm_core::ops::links::item_path_for(kinds(), store, project, link)
         .context("failed to resolve item link path")
 }

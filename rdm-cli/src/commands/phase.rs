@@ -135,7 +135,7 @@ pub fn run(
             )
             .context("failed to resolve phase")?;
             let history = rdm_core::ops::history::history::<rdm_core::model::Phase>(
-                rdm_core::builtin_kinds::builtin(),
+                crate::extensions::kinds(),
                 store,
                 &project,
                 &rdm_core::item_ref::ItemRef::Phase {

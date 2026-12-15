@@ -44,7 +44,7 @@ pub fn run(
     let mut host = crate::extensions::host(global_config);
     let results = search::search(
         &mut commands::hosted(&mut store, &mut host),
-        rdm_core::builtin_kinds::builtin(),
+        crate::extensions::kinds(),
         &query,
         &filter,
     )

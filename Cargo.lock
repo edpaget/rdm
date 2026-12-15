@@ -2509,6 +2509,7 @@ dependencies = [
  "rdm-ext-plans",
  "rdm-ext-reviews",
  "rdm-ext-roadmaps",
+ "rdm-ext-runs",
  "rdm-ext-search",
  "rdm-ext-tasks",
  "rdm-extkit",

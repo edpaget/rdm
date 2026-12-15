@@ -11,11 +11,11 @@
 //! source checkout (found the way `rdm review --on change/…` finds it).
 
 use anyhow::{Context, Result};
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::config::Config;
 use rdm_core::ops::links::BacklinkTarget;
 use rdm_core::{display, json};
 
+use crate::extensions::kinds;
 use crate::paths;
 use crate::{AppStore, OutputFormat};
 
@@ -36,7 +36,7 @@ pub fn run(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let parsed = rdm_core::ops::links::parse_backlink_target(builtin(), &reference, |item| {
+    let parsed = rdm_core::ops::links::parse_backlink_target(kinds(), &reference, |item| {
         Ok(
             rdm_core::model::parse_review_target_ref(store, &project, item)?
                 .document()?
@@ -55,7 +55,7 @@ pub fn run(
     if !matches!(target, BacklinkTarget::Item(_)) {
         return run_code(store, &project, format, &target);
     }
-    let entries = rdm_core::ops::links::backlinks(builtin(), store, &project, &target)
+    let entries = rdm_core::ops::links::backlinks(kinds(), store, &project, &target)
         .context("failed to find backlinks")?;
     let label = target.label();
 
@@ -88,11 +88,11 @@ fn run_code(
     // The review comments anchored on the location are the reviews
     // extension's; a build without it lists document links only.
     #[cfg(feature = "ext-reviews")]
-    let annotations = rdm_ext_reviews::code_annotations(builtin(), store, &source, project, target)
+    let annotations = rdm_ext_reviews::code_annotations(kinds(), store, &source, project, target)
         .context("failed to find code annotations")?;
     #[cfg(not(feature = "ext-reviews"))]
     let annotations = rdm_core::ops::links::code_annotations(
-        builtin(),
+        kinds(),
         store,
         &source,
         project,

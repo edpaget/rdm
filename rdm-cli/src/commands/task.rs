@@ -60,7 +60,7 @@ pub fn run(
         TaskCommand::History { slug, project } => {
             let project = paths::resolve_project(project, repo_config)?;
             let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
-                rdm_core::builtin_kinds::builtin(),
+                crate::extensions::kinds(),
                 store,
                 &project,
                 &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() }.doc_ref(),

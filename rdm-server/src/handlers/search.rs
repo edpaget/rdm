@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
-use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK, builtin};
+use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
 
 use crate::content_type::ResponseFormat;
@@ -53,8 +53,8 @@ struct SearchResultItem {
 /// as `kind`.
 ///
 /// A kind without its own page here falls back to
-/// `/projects/{project}/{kind}/{identifier}`; the builtin registry the
-/// server searches never yields one.
+/// `/projects/{project}/{kind}/{identifier}`; the [registry the server
+/// searches](crate::host::kinds) never yields one.
 fn result_href(project: &str, kind: &str, identifier: &str) -> String {
     match kind {
         ROADMAP => format!("/projects/{project}/roadmaps/{identifier}"),
@@ -143,7 +143,7 @@ pub async fn search_items(
     let mut host = crate::host::host();
     let results = search(
         &mut crate::host::hosted(&mut store, &mut host),
-        builtin(),
+        crate::host::kinds(),
         &query,
         &filter,
     )

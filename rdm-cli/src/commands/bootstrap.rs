@@ -364,7 +364,7 @@ fn clone_fresh(
         &format!("Cloning {display_url} → {}", target.display()),
     );
     match rdm_store_git::GitStore::clone_remote(clone_url, target, branch)
-        .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        .map(|s| s.with_kinds(crate::extensions::kinds()))
     {
         Ok(s) => drop(s),
         Err(e) => {
@@ -391,7 +391,7 @@ fn clone_fresh(
     }
 
     let mut store = rdm_store_git::GitStore::new(target)
-        .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        .map(|s| s.with_kinds(crate::extensions::kinds()))
         .context("failed to open cloned repo")?;
     rdm_core::ops::init::init_with_config(&mut store, rdm_core::config::Config::default())
         .context("failed to initialize cloned repo as a plan repo")?;
@@ -410,7 +410,7 @@ fn clone_fresh(
 /// Fast-forwards an existing plan-repo clone.
 fn update_existing(target: &Path, mode: BootstrapRenderMode) -> Result<BootstrapOutcome> {
     let mut store = rdm_store_git::GitStore::new(target)
-        .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        .map(|s| s.with_kinds(crate::extensions::kinds()))
         .context("failed to open existing plan repo")?;
 
     let remotes = store

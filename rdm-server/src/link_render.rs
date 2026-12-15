@@ -106,7 +106,7 @@ pub fn resolve_body_links(
     containing_commit: Option<&str>,
     body: &str,
 ) -> Result<Vec<BodyLink>> {
-    let (links, diagnostics) = rdm_core::link::extract_links(body);
+    let (links, diagnostics) = rdm_core::link::extract_links_in(crate::host::kinds(), body);
 
     let mut item_cache: std::collections::HashMap<
         String,
@@ -123,14 +123,14 @@ pub fn resolve_body_links(
                     cached.clone()
                 } else {
                     let resolved = rdm_core::ops::links::resolve_link(
-                        rdm_core::builtin_kinds::builtin(),
+                        crate::host::kinds(),
                         store,
                         project,
                         containing_commit,
                         &link,
                     )?;
                     let item_path = rdm_core::ops::links::item_ref_path(
-                        rdm_core::builtin_kinds::builtin(),
+                        crate::host::kinds(),
                         store,
                         project,
                         target,
@@ -145,7 +145,7 @@ pub fn resolve_body_links(
             }
             Link::Code { .. } => {
                 let resolved = rdm_core::ops::links::resolve_link(
-                    rdm_core::builtin_kinds::builtin(),
+                    crate::host::kinds(),
                     store,
                     project,
                     containing_commit,
@@ -156,7 +156,7 @@ pub fn resolve_body_links(
             }
             Link::Commit { .. } => {
                 let resolved = rdm_core::ops::links::resolve_link(
-                    rdm_core::builtin_kinds::builtin(),
+                    crate::host::kinds(),
                     store,
                     project,
                     containing_commit,
@@ -381,13 +381,8 @@ pub fn annotations_links(body_links: &[BodyLink]) -> Vec<crate::hal::HalLink> {
 /// Propagates `rdm_core::ops::links::resolve_link` failures (a project
 /// that fails to load).
 pub fn code_permalink(store: &impl Store, project: &str, link: &Link) -> Result<Option<String>> {
-    let resolved = rdm_core::ops::links::resolve_link(
-        rdm_core::builtin_kinds::builtin(),
-        store,
-        project,
-        None,
-        link,
-    )?;
+    let resolved =
+        rdm_core::ops::links::resolve_link(crate::host::kinds(), store, project, None, link)?;
     Ok(match resolved {
         Resolved::Code { web_url, .. } | Resolved::Commit { web_url, .. } => {
             navigable_web_url(web_url.as_deref())
@@ -478,7 +473,7 @@ pub fn backlink_views(
     target: &ItemRef,
 ) -> Result<(Vec<crate::hal::HalLink>, Vec<serde_json::Value>)> {
     let entries = rdm_core::ops::links::backlinks(
-        rdm_core::builtin_kinds::builtin(),
+        crate::host::kinds(),
         store,
         project,
         &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
@@ -519,7 +514,7 @@ pub fn referenced_by(
     target: &ItemRef,
 ) -> Result<Vec<ReferencedByEntry>> {
     let entries = rdm_core::ops::links::backlinks(
-        rdm_core::builtin_kinds::builtin(),
+        crate::host::kinds(),
         store,
         project,
         &rdm_core::ops::links::BacklinkTarget::Item(target.doc_ref()),
