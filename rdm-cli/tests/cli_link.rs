@@ -1743,6 +1743,50 @@ fn resolve_reports_where_an_anchored_review_comment_is() {
     );
 }
 
+#[test]
+fn backlinks_take_a_document_of_any_registered_kind() {
+    use serde_json::json;
+    let plan = init_plan_repo();
+    let p = plan.path();
+    let run_id = "2026-01-01-0000-abcd";
+    let runs = p.join("projects/demo/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    std::fs::write(
+        runs.join(format!("{run_id}.md")),
+        "---\nid: 2026-01-01-0000-abcd\nproject: demo\ndriver: dispatch-phase\ntask: citing\nstatus: closed\nstarted: 2026-01-01T00:00:00Z\nended: 2026-01-01T00:30:00Z\nstop_reason: done\n---\n",
+    )
+    .unwrap();
+    let link = format!("[run](rdm:run/{run_id})");
+    create_task(p, "citing", "Citing", &link);
+    let entries = json_stdout(&mut rdm_in(
+        p,
+        &["backlinks", &format!("run/{run_id}"), "--format", "json"],
+    ));
+    assert_eq!(
+        entries,
+        json!([{
+            "kind": "task", "slug": "citing", "range_start": 0, "range_end": link.len(),
+        }])
+    );
+
+    // A document that is not there has none, whatever its kind.
+    for missing in ["review/nope", "run/nope", "task/nope"] {
+        assert_eq!(
+            stdout_of(p, &["backlinks", missing]),
+            stdout_of(p, &["backlinks", "task/nope"]).replace("task/nope", missing)
+        );
+    }
+
+    let output = rdm_in(p, &["backlinks", "review/r1#c1"])
+        .assert()
+        .failure()
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).unwrap();
+    assert!(stderr.contains("use review/r1,"), "{stderr}");
+}
+
 // --- Pin: backlink and link-listing output before the edge table ---
 
 /// The run record [`edge_corpus_repo`] writes by hand.

@@ -1,10 +1,12 @@
-//! `rdm backlinks` — list documents referencing a plan item, and documents
-//! and review comments annotating a source-repository commit or path.
+//! `rdm backlinks` — list documents referencing a document of any kind, and
+//! documents and review comments annotating a source-repository commit or
+//! path.
 //!
 //! Top-level (not nested under `link`) per the phase body's "top-level for
 //! discoverability". The reference is parsed by
-//! [`rdm_core::ops::links::parse_backlink_target`] — an item reference the
-//! same way `rdm review --on` reads one, a commit as `rdm:src@<sha>`, or a
+//! [`rdm_core::ops::links::parse_backlink_target`] — a plan item the same
+//! way `rdm review --on` reads one, a review, a run or any other registered
+//! kind's document as a link names it, a commit as `rdm:src@<sha>`, or a
 //! path as `rdm:src/<path>[@<rev>][#L<a>[-L<b>]]`. An item is answered by
 //! the store-only [`rdm_core::ops::links::backlinks`]; a commit or a path by
 //! [`rdm_core::ops::links::code_annotations`], which reads the project's

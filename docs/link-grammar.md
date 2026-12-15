@@ -57,8 +57,8 @@ a number-spelled one names whichever phase holds the number.
 
 The roadmap, phase, task and plan forms share their identifiers with
 `rdm review --on`. Reviews and runs are linkable but are not review targets:
-`rdm review --on`, `rdm backlinks <ref>`, `rdm link list <ref>` and `rdm link
-check --on` still refuse `review/…` and `run/…`.
+`rdm review --on`, `rdm link list --on` and `rdm link check --on` refuse
+`review/…` and `run/…`. `rdm backlinks` takes either.
 
 ### The `src` ladder
 
@@ -182,15 +182,18 @@ never checked.
 `rdm backlinks <reference>` lists everything that references a target. The
 reference takes one of three forms (an `rdm:` prefix is optional on each):
 
-- a plan item: `roadmap/<slug>`, `phase/<roadmap-slug>/<stem-or-number>`,
-  `task/<slug>` or `plan/<slug>`;
+- a document of any registered kind: `roadmap/<slug>`,
+  `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`, `plan/<slug>`,
+  `review/<id>` or `run/<id>`. One review comment is not a target:
+  `review/<id>#c<n>` is refused, and links to a review's comments are listed
+  with those to the review. A document that does not exist is not an error;
 - a source-repo commit: `src@<sha>`, abbreviated or full;
 - a source path: `src/<path>[@<rev>][#L<a>[-L<b>]]`, the same grammar as a
   code link. The path is normalized the way `--path` is (a leading `./` is
   dropped; `..`, an absolute path, and an `@` or `#` in the path are
   refused), and an empty `@` is refused.
 
-A plan item is answered from the plan repo alone (`ops::links::backlinks`).
+A document is answered from the plan repo alone (`ops::links::backlinks`).
 A commit or a path is a **code location**, answered by
 `ops::links::code_annotations`, which also reads the project's source
 checkout — see [Reverse lookup from a code location](#reverse-lookup-from-a-code-location).

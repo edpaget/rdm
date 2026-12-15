@@ -25,7 +25,7 @@ use crate::error::{Error, Result};
 use crate::kernel::Doc;
 use crate::kind::{Backlink, DocRef, FieldCommit, Found, Kind, KindRegistry, SRC};
 use crate::kind_links::{AnnotationQuery, PartAnnotation, TargetLevel};
-use crate::link::Link;
+use crate::link::{Link, LinkParseError};
 use crate::model::Project;
 use crate::source::{
     Presence, SourceObjectKind, SourceObjectLookup, SourceRepo, commit_presence, path_presence,
@@ -1414,12 +1414,21 @@ fn classify_empty_path(source: &impl SourceRepo, path: &str, pinned: Option<Stri
 /// abbreviated or full) becomes [`BacklinkTarget::Commit`], and a code link
 /// (`src/<path>[@<rev>][#L<a>[-L<b>]]`) becomes [`BacklinkTarget::Code`]
 /// with its path normalized by [`crate::paths::normalize_source_path`].
-/// Anything else is a document reference, parsed by `item` — the caller's
-/// input parser (rdm's adapters pass
-/// [`crate::model::parse_review_target_ref`], so a phase may be
-/// named by number) — and wrapped in [`BacklinkTarget::Item`].
+/// Anything else is a document reference, wrapped in
+/// [`BacklinkTarget::Item`]. A document of a kind `kinds` registers that is
+/// not a plan item (a review, a run) is named as a link names it; every
+/// other reference is parsed by `item`, the caller's input parser (rdm's
+/// adapters pass [`crate::model::parse_review_target_ref`], so a phase may
+/// be named by number).
+///
+/// Nothing here asks whether the document exists: one that does not has no
+/// backlinks, or only dangling ones.
 ///
 /// # Errors
+///
+/// Returns [`crate::error::Error::InvalidBacklinkTarget`] for a reference to
+/// one part of a document (`review/<id>#c1`), or with a fragment that names
+/// none, whose message names the document instead.
 ///
 /// Returns [`crate::error::Error::InvalidBacklinkTarget`] for a
 /// source-repository reference that fails to parse — e.g. `src@main`, whose
@@ -1454,7 +1463,24 @@ pub fn parse_backlink_target(
             Err(e) => Err(invalid(e.to_string())),
         };
     }
-    Ok(BacklinkTarget::Item(item(rest)?))
+    // A document of a kind that is not a plan item can only be named by the
+    // link grammar. Plan items, and everything the grammar refuses, stay
+    // with the caller's parser, which accepts and words more.
+    match crate::kernel::link::parse_in(kinds, &format!("rdm:{rest}")) {
+        Ok(Link::Doc(doc)) if crate::item_ref::ItemRef::from_doc_ref(&doc).is_none() => {
+            Ok(BacklinkTarget::Item(doc))
+        }
+        Ok(Link::Part { .. }) | Err(LinkParseError::InvalidPartFragment { .. }) => {
+            let document = rest.split_once('#').map_or(rest, |(document, _)| document);
+            Err(Error::InvalidBacklinkTarget {
+                reference: reference.to_string(),
+                reason: format!(
+                    "a target is a whole document — use {document}, whose backlinks include the links to its parts"
+                ),
+            })
+        }
+        _ => Ok(BacklinkTarget::Item(item(rest)?)),
+    }
 }
 
 /// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
@@ -4903,6 +4929,32 @@ Summary.
                 "{reference}"
             );
         }
+    }
+
+    #[test]
+    fn parse_backlink_target_names_a_document_of_any_kind_but_not_one_part() {
+        let store = setup();
+        for reference in ["review/r1", "rdm:review/r1"] {
+            assert_eq!(
+                parse_backlink_target(&store, "demo", reference).unwrap(),
+                BacklinkTarget::Item(DocRef::new("review", "r1")),
+                "{reference}"
+            );
+        }
+        for reference in ["review/r1#c1", "rdm:review/r1#c1", "review/r1#x"] {
+            let err = parse_backlink_target(&store, "demo", reference).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "invalid backlinks target '{reference}': a target is a whole document — use review/r1, whose backlinks include the links to its parts"
+                )
+            );
+        }
+        // A kind nobody registers is still the caller's parser's to refuse.
+        assert!(matches!(
+            parse_backlink_target(&store, "demo", "widget/w").unwrap_err(),
+            crate::error::Error::InvalidReviewTargetRef(_)
+        ));
     }
 
     #[test]

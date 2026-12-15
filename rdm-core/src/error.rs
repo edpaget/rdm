@@ -47,8 +47,9 @@ pub enum Error {
     /// `plan/<slug>`, or `change/<head-sha>`.
     InvalidReviewTargetRef(String),
     /// An `rdm backlinks` reference named the source repository
-    /// (`rdm:src…`/`src…`) in a form that is not a backlinks target: a file
-    /// or line-range code link, or an unparseable commit link.
+    /// (`rdm:src…`/`src…`) in a form that is not a backlinks target: a path
+    /// that does not normalize, or an unparseable commit link. Or it named
+    /// one part of a document, not the document.
     InvalidBacklinkTarget {
         /// The reference as given.
         reference: String,

@@ -236,8 +236,9 @@ impl Extension for LinksExtension {
         let mut store = HostStore::new(host);
         let core = |e| KIT.core(e);
         // The link grammar and every link operation read the host's kind
-        // registry; only the `on`/`reference` input is still parsed as a
-        // review target, which names its accepted forms and errors.
+        // registry; only the `on` input, and a `reference` that names a plan
+        // item, are still parsed as a review target, which names its
+        // accepted forms and errors.
         let kinds = store.host_ref().kinds().clone();
         let kinds = &kinds;
         match op {

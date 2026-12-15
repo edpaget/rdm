@@ -515,6 +515,10 @@ fn cases() -> Vec<Case> {
             "resolve-review-comment-missing",
             &["link", "resolve", "rdm:review/2026-01-11-1000-bbbb#c9"][..],
         ),
+        (
+            "backlinks-review",
+            &["backlinks", "review/2026-01-11-1000-bbbb"][..],
+        ),
     ] {
         for mut c in both(name, args) {
             c.extra = Some(REVIEW_LINKS);
