@@ -2,8 +2,8 @@
 //! rdm-ext-runs: rdm's built-in `runs` extension, and the run-record and
 //! spend logic it serves.
 //!
-//! The crate owns run records and cost reporting: the run operations and
-//! run-file I/O ([`ops`]), their refusals ([`Error`]), their JSON ([`json`]),
+//! The crate owns run records and cost reporting: the `run` kind ([`kind`],
+//! [`model`]), the run operations and run-file I/O ([`ops`]), their refusals ([`Error`]), their JSON ([`json`]),
 //! their terminal and Markdown rendering ([`display`]), the roadmap cost
 //! report that joins runs to session spend ([`cost_report`]), and the human
 //! output of the spend commands ([`render`]). The `rdm run …` and
@@ -23,21 +23,24 @@
 //! commands' fallbacks to `CLAUDE_CODE_SESSION_ID` — `run record`'s session
 //! uuid and `cost`'s session — are adapter defaults, offered as hints.
 //!
-//! The `run` kind itself — its registry entry and the typed [`Run`] view —
-//! stays declared in `rdm-core`, which reads it for links, tags and the edge
-//! table.
+//! [`RunsExtension`] declares the kind, whose typed view is [`Run`], through
+//! [`Extension::kinds`](rdm_host::Extension::kinds), so a host with the
+//! extension reads run records for links, tags and the edge table, and one
+//! without it has no such kind.
 //!
 //! The crate depends on `rdm-host`, `rdm-core`, `rdm-transcript` and the
 //! shared `rdm-extkit`, and on no other extension crate. The `rdm` binary
 //! compiles it in behind its default `ext-runs` cargo feature.
 //!
-//! [`Run`]: rdm_core::model::Run
+//! [`Run`]: crate::model::Run
 
 pub mod cost_report;
 pub mod display;
 pub mod error;
 mod extension;
 pub mod json;
+pub mod kind;
+pub mod model;
 pub mod ops;
 pub mod render;
 

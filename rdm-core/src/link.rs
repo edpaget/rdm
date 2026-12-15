@@ -75,7 +75,7 @@ mod tests {
         assert!(matches!(err, LinkParseError::UnknownKind { .. }));
         assert_eq!(
             err.to_string(),
-            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src"
+            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, or src"
         );
         let empty = parse_in(&KindRegistry::new(), "rdm:foo/bar").unwrap_err();
         assert_eq!(

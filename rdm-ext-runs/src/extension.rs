@@ -2,7 +2,8 @@
 //! crate's own run, JSON and cost-report functions.
 
 use chrono::Utc;
-use rdm_core::model::{Effort, Run, RunDriver, RunTarget};
+use rdm_core::kind::KindSpec;
+use rdm_core::model::Effort;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, enum_of, integer, object, object_with, project, slug, string};
 use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
@@ -14,6 +15,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::json;
+use crate::kind::RUN_KIND;
+use crate::model::{Run, RunDriver, RunTarget};
 use crate::ops::{self as runs, CreateRun, RecordRound, RunEnd, RunFilter};
 
 /// The built-in `runs` extension.
@@ -291,6 +294,10 @@ fn transcripts() -> Result<FsTranscriptSource, ExtensionError> {
 impl Extension for RunsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn kinds(&self) -> Vec<KindSpec> {
+        vec![RUN_KIND]
     }
 
     #[allow(clippy::too_many_lines)]

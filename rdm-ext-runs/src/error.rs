@@ -7,9 +7,10 @@
 
 use std::fmt;
 
-use rdm_core::model::RunStatus;
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
+
+use crate::model::RunStatus;
 
 /// Errors the run-record operations return.
 #[derive(Debug)]

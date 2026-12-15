@@ -14,8 +14,6 @@ use rdm_core::item_ref::ItemKind;
 use rdm_core::model::PlanStatus;
 #[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
 use rdm_core::model::Priority;
-#[cfg(feature = "ext-runs")]
-use rdm_core::model::RunDriver;
 #[cfg(feature = "ext-tasks")]
 use rdm_core::model::TaskStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
@@ -26,6 +24,8 @@ use rdm_core::model::{Difficulty, ModelTier, PhaseStatus};
 use rdm_ext_reviews::ops::OnAnchorFailure;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
+#[cfg(feature = "ext-runs")]
+use rdm_ext_runs::model::RunDriver;
 #[cfg(feature = "ext-tasks")]
 use rdm_ext_tasks::ops::TaskStatusFilter;
 

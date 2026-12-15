@@ -1,12 +1,14 @@
-//! The kinds rdm itself stores, registered on the generic
+//! The kinds core declares, registered on the generic
 //! [kind registry](crate::kind).
 //!
-//! Each kind of plan document — roadmap, phase, task, plan, review and run —
-//! is declared here as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
+//! Each of them — roadmap, phase, task, plan and review — is declared here
+//! as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
 //! layout, and for roadmaps and their phases an `archive` layout too), its
 //! ID, its aliases, its presentation roles and its reference fields.
 //! [`builtin`](crate::builtin_kinds::builtin) is the registry holding all
-//! six.
+//! five. An extension declares the other kinds rdm stores: the extension
+//! host registers them beside these, so a full rdm reads its host's
+//! registry, not this one.
 //!
 //! The phase kind declares two aliases on its `stem`: a phase number, which
 //! stands for the phase whose `phase:` field holds it, and a legacy
@@ -28,7 +30,7 @@ use crate::kind::{
     Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
     Parts, ReferenceField, Roles,
 };
-use crate::model::{Phase, Plan, Review, Roadmap, Run, Task};
+use crate::model::{Phase, Plan, Review, Roadmap, Task};
 use crate::store::RelPath;
 
 /// The roadmap kind's name.
@@ -41,8 +43,6 @@ pub const TASK: &str = "task";
 pub const PLAN: &str = "plan";
 /// The review kind's name.
 pub const REVIEW: &str = "review";
-/// The run-record kind's name.
-pub const RUN: &str = "run";
 
 /// The `implements` reference field of plans and reviews, and the relation
 /// its entries express.
@@ -286,27 +286,6 @@ static REVIEW_KIND: KindSpec = KindSpec {
     }),
 };
 
-static RUN_KIND: KindSpec = KindSpec {
-    name: RUN,
-    id: "{run}",
-    layouts: &[Layout {
-        name: ACTIVE,
-        template: "projects/{project}/runs/{run}.md",
-    }],
-    aliases: &[],
-    roles: Roles {
-        title: None,
-        status: Some("status"),
-        searchable: false,
-        ref_keys: &[],
-        commit: None,
-    },
-    references: &[],
-    view_check: Some(view_check::<Run>),
-    hooks: KindHooks::NONE,
-    parts: None,
-};
-
 /// A missing roadmap: what [`crate::io::load_roadmap`] raises.
 fn roadmap_missing(doc: &DocRef) -> ViewError {
     ViewError::new(Error::RoadmapNotFound(doc.id().to_string()))
@@ -361,14 +340,7 @@ fn review_missing(doc: &DocRef) -> ViewError {
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
     let mut registry = KindRegistry::new();
-    for spec in [
-        ROADMAP_KIND,
-        PHASE_KIND,
-        TASK_KIND,
-        PLAN_KIND,
-        REVIEW_KIND,
-        RUN_KIND,
-    ] {
+    for spec in [ROADMAP_KIND, PHASE_KIND, TASK_KIND, PLAN_KIND, REVIEW_KIND] {
         registry
             .register(spec)
             .expect("every builtin kind spec is well formed");
@@ -379,7 +351,7 @@ static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
     registry
 });
 
-/// The registry of the kinds rdm stores, built once per process, with
+/// The registry of the kinds core declares, built once per process, with
 /// [`CHANGE`] reserved.
 ///
 /// To register another kind alongside them, register it on a clone.
@@ -708,18 +680,16 @@ pub(crate) mod every_kind_support {
         SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
     };
     use super::task_seed_support::{SeedTask, seed_task};
-    use crate::document::{Document, UnknownKeys};
-    use crate::model::{ReviewTarget, Run, RunDriver, RunStatus, RunTarget, RunUnit, Verdict};
-    use crate::store::{MemoryStore, Store};
+    use crate::document::Document;
+    use crate::model::{ReviewTarget, Verdict};
+    use crate::store::MemoryStore;
 
-    use super::{ACTIVE, RUN, builtin};
+    use super::builtin;
 
     /// The minted ids of the documents [`store_with_every_kind`] writes.
     pub(crate) struct Ids {
         /// The review's id.
         pub(crate) review: String,
-        /// The run's id.
-        pub(crate) run: String,
     }
 
     /// Writes draft plan `slug` of `project` as the plan kind's typed view,
@@ -759,8 +729,7 @@ pub(crate) mod every_kind_support {
 
     /// A store holding project `p`; roadmap `live` with phase
     /// `phase-1-first`; roadmap `old`, with the same phase, archived; task
-    /// `fix-it`; plan `fix-it-plan`; a submitted review with a comment; and
-    /// a run with an ended unit.
+    /// `fix-it`; plan `fix-it-plan`; and a submitted review with a comment.
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
         use crate::ops::project;
 
@@ -860,38 +829,6 @@ pub(crate) mod every_kind_support {
             unknown: crate::document::UnknownKeys::default(),
         };
         crate::io::write_review(&mut store, "p", &review_id, &review).unwrap();
-        let now = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
-        // A run record is written as its kind's typed view: the run
-        // operations live in the runs extension, outside this crate.
-        let run_id = "2026-09-24-1530-a1b2".to_string();
-        let run = Document {
-            frontmatter: Run {
-                id: run_id.clone(),
-                project: "p".to_string(),
-                driver: RunDriver::Autopilot,
-                target: RunTarget::Roadmap("live".to_string()),
-                session_uuid: None,
-                args: Some("live".to_string()),
-                status: RunStatus::Open,
-                started: now,
-                ended: None,
-                stop_reason: None,
-                units: vec![RunUnit {
-                    unit: "phase-1-first".to_string(),
-                    attempt: 1,
-                    started: now,
-                    ended: Some(now),
-                    outcome: Some("reviewed\nwith notes".to_string()),
-                    rounds: Vec::new(),
-                }],
-            },
-            body: String::new(),
-            unknown: UnknownKeys::default(),
-        };
-        let run_path = builtin()
-            .path(RUN, ACTIVE, &[("project", "p"), ("run", &run_id)])
-            .unwrap();
-        store.write(&run_path, run.render().unwrap()).unwrap();
         for doc in [
             crate::kind::DocRef::new(super::PHASE, "old/phase-1-first"),
             crate::kind::DocRef::new(super::ROADMAP, "old"),
@@ -900,13 +837,7 @@ pub(crate) mod every_kind_support {
                 .unwrap();
         }
 
-        (
-            store,
-            Ids {
-                review: review_id,
-                run: run_id,
-            },
-        )
+        (store, Ids { review: review_id })
     }
 }
 
@@ -975,7 +906,6 @@ mod doc_round_trip {
             "task",
             "plan",
             "review",
-            "run",
             "archived roadmap",
             "archived phase",
         ]
@@ -1057,7 +987,7 @@ mod tests {
     #[test]
     fn every_builtin_name_constant_is_registered() {
         let names: Vec<&str> = builtin().kinds().map(|kind| kind.name()).collect();
-        assert_eq!(names, [ROADMAP, PHASE, TASK, PLAN, REVIEW, RUN]);
+        assert_eq!(names, [ROADMAP, PHASE, TASK, PLAN, REVIEW]);
         for kind in builtin().kinds() {
             let layouts: Vec<&str> = kind.layouts().iter().map(|l| l.name).collect();
             let expected: &[&str] = if matches!(kind.name(), ROADMAP | PHASE) {
@@ -1095,7 +1025,6 @@ mod tests {
             ("task", "t"),
             ("plan", "pl"),
             ("review", "2026-07-01-1430-a1b2"),
-            ("run", "2026-09-24-1530-a1b2"),
         ];
         for kind in builtin().kinds() {
             for layout in kind.layouts() {
@@ -1139,10 +1068,6 @@ mod tests {
         assert_eq!(
             labels(REVIEW, ACTIVE, &p),
             [format!("review/{}", ids_written.review)]
-        );
-        assert_eq!(
-            labels(RUN, ACTIVE, &p),
-            [format!("run/{}", ids_written.run)]
         );
 
         // Together the kinds account for every document but `project.md`.
@@ -1214,7 +1139,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 8, "{seen}");
+        assert!(seen >= 7, "{seen}");
     }
 
     #[test]
@@ -1310,7 +1235,6 @@ mod tests {
             TASK => through::<Task>(text),
             PLAN => through::<Plan>(text),
             REVIEW => through::<Review>(text),
-            RUN => through::<Run>(text),
             other => panic!("not a builtin kind: {other}"),
         }
     }
@@ -1472,7 +1396,6 @@ mod tests {
                 "task/fix-it".to_string(),
                 "plan/fix-it-plan".to_string(),
                 format!("review/{}", ids.review),
-                format!("run/{}", ids.run),
             ]
         );
         assert!(
@@ -1480,7 +1403,7 @@ mod tests {
                 builtin(),
                 &store,
                 "p",
-                &[PLAN, REVIEW, RUN],
+                &[PLAN, REVIEW],
                 &strings(&["k", "nope"])
             )
             .unwrap()

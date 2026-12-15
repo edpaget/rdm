@@ -4,8 +4,8 @@
 //! the `test-support` stand-in, never in the store.
 
 use chrono::{TimeZone, Utc};
-use rdm_core::model::{RunDriver, RunTarget};
 use rdm_core::store::MemoryStore;
+use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::{CreateRun, create_run, start_unit};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};

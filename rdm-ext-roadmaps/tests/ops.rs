@@ -2712,32 +2712,6 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_review(&mut store, "p", &review_id, &review).unwrap();
-    // A run record is written as its kind's typed view: the run operations
-    // live in the runs extension, outside rdm-core.
-    let run_id = "2026-09-24-1530-a1b2".to_string();
-    let run = Document {
-        frontmatter: Run {
-            id: run_id.clone(),
-            project: "p".to_string(),
-            driver: RunDriver::Autopilot,
-            target: RunTarget::Roadmap("live".to_string()),
-            session_uuid: None,
-            args: None,
-            status: RunStatus::Open,
-            started: Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap(),
-            ended: None,
-            stop_reason: None,
-            units: vec![],
-        },
-        body: String::new(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    store
-        .write(
-            &RelPath::new(&format!("projects/p/runs/{run_id}.md")).unwrap(),
-            run.render().unwrap(),
-        )
-        .unwrap();
     roadmap::archive_roadmap(&mut store, "p", "old", true).unwrap();
 
     let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {
@@ -2805,11 +2779,6 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
             format!("projects/p/reviews/{review_id}.md"),
             format!("review/{review_id}"),
             other(&format!("projects/p/reviews/{review_id}.md")),
-        ),
-        (
-            format!("projects/p/runs/{run_id}.md"),
-            format!("run/{run_id}"),
-            other(&format!("projects/p/runs/{run_id}.md")),
         ),
     ];
 

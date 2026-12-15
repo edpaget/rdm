@@ -514,7 +514,8 @@ independently revertible. The operator has committed to the whole sequence
    follow-up task `nested-unknown-frontmatter-keys` records the gap.
    *The kind registry has landed* (phase 2): `rdm_core::kind` is generic and
    names no kind; `rdm_core::builtin_kinds` registers roadmap, phase, task,
-   plan, review and run, each with an `active` layout and, for roadmaps and
+   plan and review (and registered run, until the runs extension declared
+   it), each with an `active` layout and, for roadmaps and
    phases, an `archive` layout. Locating, enumerating and classifying a
    document and resolving a phase number go through the registry, and the
    per-kind path code is gone. A project is not a kind but the scope every
@@ -677,12 +678,24 @@ independently revertible. The operator has committed to the whole sequence
    `rdm-ext-runs`, and `rdm run`/`rdm cost` call only that crate, so they
    exist only with the `ext-runs` feature. Transcript reading and token
    accounting live in `rdm-transcript`, which depends on no rdm crate. The
-   `run` kind's declaration stays in `rdm_core::builtin_kinds` — its
-   registry entry, the typed `Run` view (`Run`, `RunUnit`, `RunRound`,
-   `RunDriver`, `RunStatus`, `RunTarget`) and its `rdm describe` entry —
-   because no extension can contribute a kind yet, and core's link parsing,
-   edge table, tag listing and stale-write naming read the registry. It moves
-   when extensions can register their own kinds.
+   `run` kind's declaration stayed in `rdm_core::builtin_kinds` until an
+   extension could declare a kind (below), and has since moved too.
+   *Extensions declare their kinds, and runs does* (phase 5 of
+   `extract-roadmaps-and-tasks`): `Extension::kinds` returns the kinds an
+   extension owns, and the host registers them on a copy of the registry it
+   was built over, after that registry's own kinds and in extension order
+   (see [`extension-host.md`](extension-host.md) § Registration). Link
+   parsing, the edge table, `link check`, tags, search and stale-write
+   naming all read the assembled registry: the CLI's is
+   `extensions::kinds()` and the server's `host::kinds()`.
+   `rdm-ext-runs` declares the first such kind: its registry entry
+   (`kind::RUN_KIND`) and its typed view (`model::{Run, RunUnit, RunRound,
+   RunDriver, RunStatus, RunTarget}`) live there, and a build without
+   `ext-runs` has no `run` kind at all. Core keeps the run's `rdm describe`
+   entry (`describe::run_entity`), which is help text. What core's own
+   functions read without a registry in hand — its typed accessors, `rdm
+   migrate links`, conflict classification — still reads `builtin()`, the
+   five kinds core declares.
    *Agent-config has moved* (phase 2): the emitter, every template it
    embeds and the raw-skills baseline live in `rdm-ext-agent-config`, and
    `rdm agent-config` calls only that crate, so it exists only with the
@@ -706,14 +719,12 @@ independently revertible. The operator has committed to the whole sequence
    are unchanged; any other searchable kind is read through
    `rdm_kernel::query::list` by its title role (else its label), body and
    tags. `--type` and `--status` keep the four kinds' vocabulary, so a
-   registered kind is left out under either. The CLI searches the built-in
-   registry and the `search.query` operation searches the registry its host
-   was built over, so a searchable kind registered there is searched with
+   registered kind is left out under either. The CLI and the
+   `search.query` operation search the registry their host assembled, so a
+   searchable kind an extension declares is searched with
    no change to search. rdm-server's search endpoint depends on
-   `rdm-ext-search` until the server is split (step 8). Two things are
-   deferred: a kind an extension's manifest declares (task
-   `extension-contributed-kinds`, which will register it on that same
-   registry), and field contributions — a contributed field is not searched
+   `rdm-ext-search` until the server is split (step 8). Field
+   contributions are deferred — a contributed field is not searched
    until its contribution says so, and the generic source reads no field
    beyond the title and status roles and `tags`.
    *Model policy has moved* (phase 4): the policy (hosts, dispatch steps,
@@ -829,7 +840,7 @@ independently revertible. The operator has committed to the whole sequence
    `commit_refs` hook (now `Review::commit_refs`), `model::Review` and its
    accessors, `io::{load_review, write_review, list_reviews}` — because
    core's link parser, edge table, `link check`, search and error naming
-   read it and no extension can contribute a kind yet: the run precedent.
+   read it; it moves in phase 7 of `extract-roadmaps-and-tasks`.
    So does the shared vocabulary around it: the item-reference grammar
    `model::parse_review_target_ref`, the code-annotation types
    (`kind_links::{CommentTarget, TargetLevel, TargetReason,
@@ -866,8 +877,8 @@ independently revertible. The operator has committed to the whole sequence
    back-reference over the review kind's `implements` that `plan show` and
    the gate read. The numeric-phase folding they share is the phase rule
    `item_ref::canonical_item_ref`; the `plans` rows of phase and task
-   output stay with those kinds. As with `run` and `review`, these move
-   when extensions can contribute kinds. Two plan writes left with their
+   output stay with those kinds. As with `review`, these move in phase 7
+   of `extract-roadmaps-and-tasks`. Two plan writes left with their
    only callers: review-start `--implements` parsing and single-approved-
    plan inference, and the verdict-derived plan status
    (`set_plan_status`, with its superseded-is-terminal rule), are in
@@ -924,7 +935,7 @@ independently revertible. The operator has committed to the whole sequence
    code and class it had in core), and the task JSON and human output.
    `rdm task …` and `rdm promote` call that crate and exist only with the
    feature; the `task.*` operations call the same functions. What stays
-   in `rdm-core` until phase 5 of the same roadmap is the `task` kind's
+   in `rdm-core` until phase 7 of the same roadmap is the `task` kind's
    declaration and typed view (`builtin_kinds::TASK` and its not-found
    hook, `model::{Task, TaskStatus, Priority}`,
    `TaskStatus::{is_terminal, note}`, `io::{load_task, load_task_at,
@@ -965,7 +976,7 @@ independently revertible. The operator has committed to the whole sequence
    …`, `rdm list`, `rdm next`, `rdm tree` and `rdm promote` call that
    crate and exist only with the feature; the `roadmap.*`, `phase.*` and
    `tree.show` operations call the same functions. What stays in
-   `rdm-core` until phase 5 of the same roadmap is the two kinds'
+   `rdm-core` until phase 7 of the same roadmap is the two kinds'
    declaration and typed view (`builtin_kinds::{ROADMAP, PHASE, ACTIVE,
    ARCHIVE}` with the reserved roadmap slugs and the phase `stem` alias,
    `model::{Roadmap, Phase, PhaseStatus}` with `PhaseStatus::{is_terminal,

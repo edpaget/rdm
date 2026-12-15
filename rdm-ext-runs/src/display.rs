@@ -9,7 +9,8 @@
 use rdm_core::ast;
 use rdm_core::display::{RenderFlavor, header_cells, meta_bullet};
 use rdm_core::document::Document;
-use rdm_core::model::{Run, RunRound, RunUnit};
+
+use crate::model::{Run, RunRound, RunUnit};
 
 /// The run's status as list and detail output render it: an incomplete
 /// (still `open`) run reads `open (incomplete)`, a finished run its bare
@@ -21,7 +22,7 @@ use rdm_core::model::{Run, RunRound, RunUnit};
 /// # Examples
 ///
 /// ```
-/// use rdm_core::model::{Run, RunDriver, RunStatus, RunTarget};
+/// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget};
 ///
 /// let mut run = Run {
 ///     id: "r1".into(),
@@ -242,8 +243,8 @@ mod tests {
     use super::*;
     use chrono::DateTime;
 
-    fn sample_run_doc(status: rdm_core::model::RunStatus) -> Document<Run> {
-        use rdm_core::model::{RunDriver, RunTarget};
+    fn sample_run_doc(status: crate::model::RunStatus) -> Document<Run> {
+        use crate::model::{RunDriver, RunTarget};
         let at = |s: &str| {
             DateTime::parse_from_rfc3339(s)
                 .unwrap()
@@ -287,7 +288,7 @@ mod tests {
 
     #[test]
     fn run_detail_labels_an_open_run_and_its_open_unit_incomplete() {
-        let out = format_run_detail(&sample_run_doc(rdm_core::model::RunStatus::Open));
+        let out = format_run_detail(&sample_run_doc(crate::model::RunStatus::Open));
         assert!(
             out.contains("Status: open — incomplete (never closed)"),
             "{out}"
@@ -306,13 +307,14 @@ mod tests {
             out.contains("phase-1-one (attempt 2): 2026-09-24T15:41:00.000Z → — incomplete"),
             "{out}"
         );
-        let closed = format_run_detail(&sample_run_doc(rdm_core::model::RunStatus::Closed));
+        let closed = format_run_detail(&sample_run_doc(crate::model::RunStatus::Closed));
         assert!(closed.contains("Status: closed\n"), "{closed}");
     }
 
     #[test]
     fn run_detail_renders_round_entries_beneath_their_unit_in_both_flavors() {
-        use rdm_core::model::{Effort, RunRound, RunStatus};
+        use crate::model::{RunRound, RunStatus};
+        use rdm_core::model::Effort;
         let plain = sample_run_doc(RunStatus::Open);
         let plain_terminal = format_run_detail(&plain);
         let plain_md = format_run_detail_md(&plain);
@@ -378,7 +380,7 @@ mod tests {
     fn run_list_marks_open_runs_incomplete() {
         let runs = vec![(
             "2026-09-24-1530-a1b2".to_string(),
-            sample_run_doc(rdm_core::model::RunStatus::Open),
+            sample_run_doc(crate::model::RunStatus::Open),
         )];
         let out = format_run_list(&runs);
         assert!(out.contains("open (incomplete)"), "{out}");

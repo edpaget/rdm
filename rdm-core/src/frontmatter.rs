@@ -14,7 +14,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{Anchor, Phase, PhaseStatus, ReviewTarget, Run, RunTarget, Task};
+    use crate::model::{Anchor, Phase, PhaseStatus, ReviewTarget, Task};
 
     /// Scalars the old writer left bare and the old reader gave back as
     /// strings, though a YAML 1.1 reader takes them for booleans or numbers
@@ -31,13 +31,6 @@ mod tests {
     fn task_titled(title_yaml: &str) -> String {
         format!(
             "project: p\ntitle: {title_yaml}\nstatus: open\npriority: high\ncreated: 2026-03-14\n"
-        )
-    }
-
-    fn run_yaml(id: &str, target: &str, args: &str) -> String {
-        format!(
-            "id: {id}\nproject: rdm\ndriver: autopilot\nroadmap: {target}\nargs: {args}\n\
-             status: open\nstarted: 2026-09-24T15:30:12.345Z\nstop_reason: {args}\nunits: []\n"
         )
     }
 
@@ -64,17 +57,6 @@ mod tests {
                     stem: word.to_string(),
                 })
             );
-        }
-    }
-
-    #[test]
-    fn a_bare_word_stays_a_string_in_a_run() {
-        for word in BARE_WORDS {
-            let run: Run = from_str(&run_yaml(word, word, word)).unwrap();
-            assert_eq!(run.id, word);
-            assert_eq!(run.target, RunTarget::Roadmap(word.to_string()));
-            assert_eq!(run.args.as_deref(), Some(word));
-            assert_eq!(run.stop_reason.as_deref(), Some(word));
         }
     }
 
@@ -175,14 +157,6 @@ mod tests {
                 base: Some(base.to_string()),
             }
         );
-    }
-
-    #[test]
-    fn an_overflowing_exponent_reads_back_as_itself_in_a_run() {
-        let run: Run = from_str(&run_yaml("1e999", "auth", "1e999")).unwrap();
-        assert_eq!(run.id, "1e999");
-        assert_eq!(run.args.as_deref(), Some("1e999"));
-        assert_eq!(run.stop_reason.as_deref(), Some("1e999"));
     }
 
     #[test]
@@ -567,12 +541,6 @@ mod tests {
             to_string(&task).unwrap(),
             "project: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
              tags:\n- yes\n"
-        );
-        let run: Run = from_str(&run_yaml("r", "auth", "on")).unwrap();
-        assert_eq!(
-            to_string(&run).unwrap(),
-            "id: r\nproject: rdm\ndriver: autopilot\nroadmap: auth\nargs: on\nstatus: open\n\
-             started: 2026-09-24T15:30:12.345Z\nstop_reason: on\nunits: []\n"
         );
     }
 

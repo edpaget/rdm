@@ -12,12 +12,12 @@ use rdm_core::model::Phase;
 use rdm_core::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
-#[cfg(feature = "ext-runs")]
-use rdm_core::model::Run;
 #[cfg(feature = "ext-tasks")]
 use rdm_core::model::Task;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
+#[cfg(feature = "ext-runs")]
+use rdm_ext_runs::model::Run;
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
 use tabled::builder::Builder;

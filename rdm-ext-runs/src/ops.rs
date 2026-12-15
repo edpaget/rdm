@@ -12,18 +12,21 @@
 //! so the caller (the CLI, or the extension's operation) supplies `now` and
 //! the session uuid.
 //!
-//! The run record's typed view ([`Run`]) and its `run` kind stay declared in
-//! `rdm-core`; reading and writing a run file ([`load_run`], [`write_run`],
-//! [`run_path`]) is here.
+//! The run record's typed view ([`Run`]) is [`crate::model`]'s and its `run`
+//! kind [`crate::kind`]'s; reading and writing a run file ([`load_run`],
+//! [`write_run`], [`run_path`]) is here.
 
 use chrono::{DateTime, Utc};
 
-use rdm_core::builtin_kinds::{ACTIVE, RUN, builtin};
+use rdm_core::builtin_kinds::ACTIVE;
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
+use rdm_core::model::Effort;
 use rdm_core::store::{RelPath, Store};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_phase_number};
+
+use crate::kind::{RUN, registry};
+use crate::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
 
 use crate::error::{Error, Result};
 
@@ -46,7 +49,7 @@ use crate::error::{Error, Result};
 /// ```
 #[must_use]
 pub fn run_path(project: &str, run_id: &str) -> RelPath {
-    builtin()
+    registry()
         .path(RUN, ACTIVE, &[("project", project), ("run", run_id)])
         .expect("valid path")
 }
@@ -140,7 +143,7 @@ pub struct CreateRun<'a> {
 ///
 /// ```
 /// use chrono::Utc;
-/// use rdm_core::model::{RunDriver, RunStatus, RunTarget};
+/// use rdm_ext_runs::model::{RunDriver, RunStatus, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, create_run};
 /// use rdm_core::store::MemoryStore;
 ///
@@ -269,7 +272,7 @@ pub fn list_runs(store: &impl Store, project: &str) -> Result<Vec<(String, Docum
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
     let mut runs = Vec::new();
-    for found in builtin().enumerate(store, RUN, Some(ACTIVE), &[("project", project)])? {
+    for found in registry().enumerate(store, RUN, Some(ACTIVE), &[("project", project)])? {
         let id = found.at.id();
         let doc = load_run(store, project, id)?;
         runs.push((id.to_string(), doc));
@@ -496,7 +499,8 @@ pub struct RecordRound<'a> {
 ///
 /// ```
 /// use chrono::Utc;
-/// use rdm_core::model::{Effort, RunDriver, RunTarget};
+/// use rdm_core::model::Effort;
+/// use rdm_ext_runs::model::{RunDriver, RunTarget};
 /// use rdm_ext_runs::ops::{CreateRun, RecordRound, create_run, record_round, start_unit};
 /// use rdm_core::store::MemoryStore;
 ///
@@ -1359,7 +1363,6 @@ mod tests {
 
     #[test]
     fn write_and_load_run_round_trip() {
-        use rdm_core::model::{RunDriver, RunStatus, RunTarget, RunUnit};
         let mut store = MemoryStore::new();
         let id = "2026-09-24-1530-a1b2";
         let doc = Document {
@@ -1405,7 +1408,6 @@ mod tests {
 
     #[test]
     fn minimal_run_round_trips_without_absent_keys() {
-        use rdm_core::model::{RunDriver, RunStatus, RunTarget};
         let mut store = MemoryStore::new();
         let id = "2026-09-24-1530-ffff";
         let doc = Document {
@@ -1494,7 +1496,6 @@ units: []
 
     /// What [`PREVIOUS_RUN`] holds.
     fn previous_run() -> Document<Run> {
-        use rdm_core::model::{RunDriver, RunStatus, RunTarget, RunUnit};
         Document {
             frontmatter: Run {
                 id: "2026-09-24-1530-a1b2".to_string(),
@@ -1533,7 +1534,6 @@ units: []
 
     /// What [`PREVIOUS_RUN_WITHOUT_UNITS`] holds.
     fn previous_run_without_units() -> Document<Run> {
-        use rdm_core::model::{RunDriver, RunStatus, RunTarget};
         Document {
             frontmatter: Run {
                 id: "2026-09-24-1530-ffff".to_string(),

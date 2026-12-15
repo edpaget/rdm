@@ -4,8 +4,9 @@
 
 use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
-use rdm_core::model::{Run, RunDriver, RunStatus};
 use serde::Serialize;
+
+use crate::model::{Run, RunDriver, RunStatus};
 
 /// One unit entry of a run, in JSON.
 #[derive(Debug, Clone, Serialize)]
@@ -22,7 +23,7 @@ pub struct RunUnitJson {
     /// The lane's outcome for the unit; absent until it ends.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
-    /// Whether the unit has ended ([`RunUnit::is_complete`](rdm_core::model::RunUnit::is_complete)).
+    /// Whether the unit has ended ([`RunUnit::is_complete`](crate::model::RunUnit::is_complete)).
     pub complete: bool,
     /// The unit's round entries, in the order recorded. Always present —
     /// an empty array for a unit with none.
@@ -153,7 +154,8 @@ mod tests {
 
     #[test]
     fn run_to_json_carries_target_keys_and_derived_completeness() {
-        use rdm_core::model::{Effort, RunRound, RunTarget, RunUnit};
+        use crate::model::{RunRound, RunTarget, RunUnit};
+        use rdm_core::model::Effort;
         let at = |s: &str| {
             chrono::DateTime::parse_from_rfc3339(s)
                 .unwrap()

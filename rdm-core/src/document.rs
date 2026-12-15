@@ -197,10 +197,6 @@ pub(crate) mod unknown_keys_support {
             "review",
             "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
         ),
-        (
-            "run",
-            "---\nid: r1\nproject: rdm\ndriver: autopilot\nroadmap: auth\nstatus: open\nstarted: 2026-09-24T15:30:12.345Z\nunits: []\n---\n",
-        ),
     ];
 
     /// Where the frontmatter of `content` ends: the start of the line of its
@@ -1044,57 +1040,6 @@ Still loads.
         }
     }
 
-    #[test]
-    fn a_run_with_awkward_strings_reads_back_as_written() {
-        use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
-
-        let started = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
-        let round = |s: &str, provider: Option<&str>| RunRound {
-            step: s.to_string(),
-            model: s.to_string(),
-            effort: Effort::High,
-            round: 1,
-            provider: provider.map(str::to_string),
-        };
-        let unit = |name: &str, outcome: &str, rounds: Vec<RunRound>| RunUnit {
-            unit: name.to_string(),
-            attempt: 1,
-            started,
-            ended: Some(started),
-            outcome: Some(outcome.to_string()),
-            rounds,
-        };
-        for s in awkward_strings() {
-            // The first unit's rounds put the string in `step`, `model` and
-            // `provider`, one round without a provider; the last unit's
-            // round, with the string as its provider, ends the frontmatter.
-            let units = vec![
-                unit(&s, &s, vec![round(&s, Some(&s)), round(&s, None)]),
-                unit("phase-2-last", "reviewed", vec![round(&s, Some(&s))]),
-            ];
-            for target in [RunTarget::Roadmap(s.clone()), RunTarget::Task(s.clone())] {
-                let doc = Document {
-                    frontmatter: Run {
-                        id: s.clone(),
-                        project: "rdm".to_string(),
-                        driver: RunDriver::Autopilot,
-                        target,
-                        session_uuid: Some(s.clone()),
-                        args: Some(s.clone()),
-                        status: RunStatus::Closed,
-                        started,
-                        ended: Some(started),
-                        stop_reason: Some(s.clone()),
-                        units: units.clone(),
-                    },
-                    body: String::new(),
-                    unknown: crate::document::UnknownKeys::default(),
-                };
-                assert_written_then_read(&doc, &format!("run strings {s:?}"));
-            }
-        }
-    }
-
     // -- a document is read back whole, and written the same a second time --
     //
     // Each string goes in every string position of each kind of document,
@@ -1363,61 +1308,6 @@ Still loads.
         }
     }
 
-    #[test]
-    fn a_run_is_read_back_whole_and_written_the_same_twice() {
-        use crate::model::{Effort, Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
-
-        let started = Utc.with_ymd_and_hms(2026, 9, 24, 15, 30, 12).unwrap();
-        for s in strings_for_every_position() {
-            let round = |provider: Option<String>| RunRound {
-                step: s.clone(),
-                model: s.clone(),
-                effort: Effort::Xhigh,
-                round: 2,
-                provider,
-            };
-            // The last unit's last round has a provider, so its `provider`
-            // is the last value; the round before it has none.
-            let run = Run {
-                id: s.clone(),
-                project: "rdm".to_string(),
-                driver: RunDriver::Autopilot,
-                target: RunTarget::Roadmap(s.clone()),
-                session_uuid: Some(s.clone()),
-                args: Some(s.clone()),
-                status: RunStatus::Closed,
-                started,
-                ended: Some(started),
-                stop_reason: Some(s.clone()),
-                units: vec![RunUnit {
-                    unit: s.clone(),
-                    attempt: 2,
-                    started,
-                    ended: Some(started),
-                    outcome: Some(s.clone()),
-                    rounds: vec![round(None), round(Some(s.clone()))],
-                }],
-            };
-            // A unit with no rounds: its `outcome` is the last value.
-            let without_rounds = Run {
-                units: vec![RunUnit {
-                    rounds: vec![],
-                    ..run.units[0].clone()
-                }],
-                ..run.clone()
-            };
-            // Nothing follows `stop_reason` but an empty list.
-            let without_units = Run {
-                target: RunTarget::Task(s.clone()),
-                units: vec![],
-                ..run.clone()
-            };
-            assert_stable(run, "", &format!("run {s:?}"));
-            assert_stable(without_rounds, "", &format!("run without rounds {s:?}"));
-            assert_stable(without_units, "", &format!("run without units {s:?}"));
-        }
-    }
-
     // -- a document with no unknown keys is written as before --
     //
     // Pinned against the writer as it stood before unknown keys were kept:
@@ -1437,7 +1327,7 @@ Still loads.
 
     /// `content`, a document of `kind`, read and written back.
     fn rewritten_as(kind: &str, content: &str) -> String {
-        use crate::model::{Project, Roadmap, Run};
+        use crate::model::{Project, Roadmap};
         match kind {
             "project" => rewritten::<Project>(content),
             "roadmap" => rewritten::<Roadmap>(content),
@@ -1445,7 +1335,6 @@ Still loads.
             "task" => rewritten::<Task>(content),
             "plan" => rewritten::<Plan>(content),
             "review" => rewritten::<Review>(content),
-            "run" => rewritten::<Run>(content),
             other => panic!("no such kind {other}"),
         }
     }
@@ -1492,11 +1381,6 @@ Still loads.
                 "review",
                 "---\nauthor: 'ed'\nid: 2026-07-01-1430-a1b2\ntarget: {kind: task, slug: fix-login}\nstate: draft\ncreated: 2026-07-01T14:30:00Z\nverdict: ~\ncomments:\n  - id: 1\n    status: open\n    body: |\n      Line one.\n---\n\nSummary.\n",
                 "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments:\n- id: 1\n  status: open\n  body: Line one.\n---\n\nSummary.\n",
-            ),
-            (
-                "run",
-                "---\nproject: rdm\nid: 'r1'\ntask: fix\ndriver: autopilot\nstatus: closed\nstarted: 2026-09-24T15:30:12.345Z\nended: 2026-09-24T16:00:00Z\nstop_reason: |\n  done\n---\n",
-                "---\nid: r1\nproject: rdm\ndriver: autopilot\ntask: fix\nstatus: closed\nstarted: 2026-09-24T15:30:12.345Z\nended: 2026-09-24T16:00:00Z\nstop_reason: done\nunits: []\n---\n",
             ),
         ];
         for (kind, content, expected) in cases {
@@ -1624,7 +1508,8 @@ Still loads.
         assert_eq!(reread.render().unwrap(), rendered, "{what}");
     }
 
-    /// One frontmatter of every kind rdm stores, each with every field set.
+    /// One frontmatter of every kind core declares, each with every field
+    /// set.
     struct FullFixtures {
         project: crate::model::Project,
         roadmap: crate::model::Roadmap,
@@ -1632,14 +1517,12 @@ Still loads.
         task: Task,
         plan: Plan,
         review: Review,
-        run: crate::model::Run,
     }
 
     /// The fully populated fixture of every kind.
     fn full_fixtures() -> FullFixtures {
         use crate::model::{
-            AnchorState, CommitRepo, Difficulty, Effort, GateOverride, ModelTier, Project, Roadmap,
-            Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit, Source,
+            AnchorState, CommitRepo, Difficulty, GateOverride, ModelTier, Project, Roadmap, Source,
         };
 
         let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
@@ -1752,32 +1635,6 @@ Still loads.
             follows: Some(s()),
         };
 
-        let run = Run {
-            id: "r1".to_string(),
-            project: "p".to_string(),
-            driver: RunDriver::Autopilot,
-            target: RunTarget::Roadmap(s()),
-            session_uuid: Some(s()),
-            args: Some(s()),
-            status: RunStatus::Open,
-            started: at,
-            ended: Some(at),
-            stop_reason: Some(s()),
-            units: vec![RunUnit {
-                unit: s(),
-                attempt: 1,
-                started: at,
-                ended: Some(at),
-                outcome: Some(s()),
-                rounds: vec![RunRound {
-                    step: s(),
-                    model: s(),
-                    effort: Effort::High,
-                    round: 1,
-                    provider: Some(s()),
-                }],
-            }],
-        };
         FullFixtures {
             project,
             roadmap,
@@ -1785,15 +1642,11 @@ Still loads.
             task,
             plan,
             review,
-            run,
         }
     }
 
     #[test]
     fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
-        use crate::model::{Run, RunStatus, RunTarget};
-
-        let s = || "s".to_string();
         let FullFixtures {
             project,
             roadmap,
@@ -1801,7 +1654,6 @@ Still loads.
             task,
             plan,
             review,
-            run,
         } = full_fixtures();
         assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
         assert_unknown_kept_through_a_rewrite(
@@ -1816,20 +1668,6 @@ Still loads.
             review,
             |r| r.state = ReviewState::Addressed,
             "review",
-        );
-        assert_unknown_kept_through_a_rewrite(
-            run.clone(),
-            |r| r.status = RunStatus::Closed,
-            "run on a roadmap",
-        );
-        let on_a_task = Run {
-            target: RunTarget::Task(s()),
-            ..run
-        };
-        assert_unknown_kept_through_a_rewrite(
-            on_a_task,
-            |r| r.status = RunStatus::Closed,
-            "run on a task",
         );
     }
 
@@ -1905,7 +1743,6 @@ Still loads.
             task,
             plan,
             review,
-            run,
         } = full_fixtures();
         let mut cases = Vec::new();
         rendering_cases_of(
@@ -1944,12 +1781,6 @@ Still loads.
             "review",
             &review,
             Some(|r, v| r.follows = Some(v)),
-        );
-        rendering_cases_of(
-            &mut cases,
-            "run",
-            &run,
-            Some(|r, v| r.units[0].rounds[0].provider = Some(v)),
         );
         cases
     }
@@ -2113,34 +1944,6 @@ Still loads.
             "review with a declared |+ last",
             "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |+\n  a\n  b\n\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
         ),
-        (
-            "run as it is",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\n---\n\nBody.\n",
-        ),
-        (
-            "run with the unknown block",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "run with an unknown | last",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "run with an unknown |- last",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "run with a declared | last",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |\n      a\n      b\n\n---\n\nBody.\n",
-        ),
-        (
-            "run with a declared |- last",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |-\n      a\n      b\n---\n\nBody.\n",
-        ),
-        (
-            "run with a declared |+ last",
-            "---\nid: r1\nproject: p\ndriver: autopilot\nroadmap: s\nsession_uuid: s\nargs: s\nstatus: open\nstarted: 2026-07-01T14:30:00Z\nended: 2026-07-01T14:30:00Z\nstop_reason: s\nunits:\n- unit: s\n  attempt: 1\n  started: 2026-07-01T14:30:00Z\n  ended: 2026-07-01T14:30:00Z\n  outcome: s\n  rounds:\n  - step: s\n    model: s\n    effort: high\n    round: 1\n    provider: |+\n      a\n      b\n\n\n---\n\nBody.\n",
-        ),
     ];
 
     #[test]
@@ -2199,7 +2002,6 @@ Still loads.
             task,
             plan,
             review,
-            run,
         } = full_fixtures();
         assert_converts_without_loss(project, "project");
         assert_converts_without_loss(roadmap, "roadmap");
@@ -2207,7 +2009,6 @@ Still loads.
         assert_converts_without_loss(task, "task");
         assert_converts_without_loss(plan, "plan");
         assert_converts_without_loss(review, "review");
-        assert_converts_without_loss(run, "run");
     }
 
     /// `content` read as a `T` from a [`Doc`] writes the same document, and
@@ -2235,7 +2036,7 @@ Still loads.
 
     /// [`assert_viewed_through_a_doc`] for `content`, a document of `kind`.
     fn assert_viewed_through_a_doc_as(kind: &str, content: &str, what: &str) {
-        use crate::model::{Project, Roadmap, Run};
+        use crate::model::{Project, Roadmap};
         match kind {
             "project" => assert_viewed_through_a_doc::<Project>(content, what),
             "roadmap" => assert_viewed_through_a_doc::<Roadmap>(content, what),
@@ -2243,7 +2044,6 @@ Still loads.
             "task" => assert_viewed_through_a_doc::<Task>(content, what),
             "plan" => assert_viewed_through_a_doc::<Plan>(content, what),
             "review" => assert_viewed_through_a_doc::<Review>(content, what),
-            "run" => assert_viewed_through_a_doc::<Run>(content, what),
             other => panic!("no such kind {other}"),
         }
     }

@@ -606,11 +606,25 @@ mod make_store_tests {
     /// its raw path — whichever arm this build compiled.
     #[test]
     fn make_store_names_a_stale_task_by_kind_and_slug() {
+        assert_eq!(stale_item("projects/demo/tasks/fix-bug.md"), "task/fix-bug");
+    }
+
+    /// So is a stale document of a kind an extension declares.
+    #[cfg(feature = "ext-runs")]
+    #[test]
+    fn make_store_names_a_stale_run_by_kind_and_id() {
+        assert_eq!(
+            stale_item("projects/demo/runs/2026-09-24-1530-a1b2.md"),
+            "run/2026-09-24-1530-a1b2"
+        );
+    }
+
+    /// What a commit over a changed `path` calls the stale document.
+    fn stale_item(path: &str) -> String {
         let dir = tempfile::TempDir::new().unwrap();
         drop(make_init_store(dir.path()).unwrap());
         let mut store = make_store(dir.path()).unwrap();
 
-        let path = "projects/demo/tasks/fix-bug.md";
         let rel = RelPath::new(path).unwrap();
         let abs = dir.path().join(path);
         std::fs::create_dir_all(abs.parent().unwrap()).unwrap();
@@ -620,7 +634,7 @@ mod make_store_tests {
         std::fs::write(&abs, "theirs").unwrap();
 
         match store.commit().unwrap_err() {
-            Error::StaleWrite { item, .. } => assert_eq!(item, "task/fix-bug"),
+            Error::StaleWrite { item, .. } => item,
             other => panic!("expected StaleWrite, got {other:?}"),
         }
     }

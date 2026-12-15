@@ -7,8 +7,8 @@
 
 use anyhow::{Context, Result};
 use rdm_core::config::Config;
-use rdm_core::model::Run;
 use rdm_ext_runs::cost_report::cost_report;
+use rdm_ext_runs::model::Run;
 use rdm_ext_runs::render::render_cost_report;
 use rdm_ext_runs::{json, ops};
 use rdm_transcript::FsTranscriptSource;

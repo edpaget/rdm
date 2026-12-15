@@ -52,10 +52,13 @@ pub fn project_path(project: &str) -> RelPath {
 /// Archived roadmaps and phases (`projects/<p>/archive/roadmaps/…`) map to
 /// the same roadmap/phase spellings — an archived roadmap is still that
 /// roadmap. No other kind has an archive layout, so a file under
-/// `projects/<p>/archive/tasks/` (or `plans/`, `reviews/`, `runs/`) is not
-/// one rdm wrote and is described by its path. Anything matching no layout
-/// returns the path unchanged, which is the honest answer for `rdm.toml` or
-/// a file rdm does not own.
+/// `projects/<p>/archive/tasks/` (or `plans/`, `reviews/`) is not one rdm
+/// wrote and is described by its path. Anything matching no layout returns
+/// the path unchanged, which is the honest answer for `rdm.toml` or a file
+/// rdm does not own. The registry is core's own: a document of a kind an
+/// extension declares is described by its path here, and by
+/// [`KindRegistry::label_path`](crate::kind::KindRegistry::label_path) of
+/// the registry holding that kind.
 ///
 /// # Panics
 ///
@@ -308,10 +311,6 @@ mod tests {
             describe_path(plan_path("rdm", "impl-auth-v2").as_str()),
             "plan/impl-auth-v2"
         );
-        assert_eq!(
-            describe_path("projects/rdm/runs/2026-09-24-1530-a1b2.md"),
-            "run/2026-09-24-1530-a1b2"
-        );
 
         // The spellings must match `ReviewTarget::label` exactly, or the CLI
         // ends up with two vocabularies for the same items.
@@ -387,7 +386,6 @@ mod tests {
             "projects/rdm/archive/tasks/fix-bug.md",
             "projects/rdm/archive/plans/impl.md",
             "projects/rdm/archive/reviews/rv.md",
-            "projects/rdm/archive/runs/r1.md",
         ] {
             assert_eq!(describe_path(path), path);
         }

@@ -10,8 +10,9 @@ use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use rdm_core::config::Config;
 use rdm_core::document::Document;
-use rdm_core::model::{Effort, Run, RunTarget};
+use rdm_core::model::Effort;
 use rdm_ext_models::policy::DispatchStep;
+use rdm_ext_runs::model::{Run, RunTarget};
 use rdm_ext_runs::ops::{self as runs, CreateRun, RecordRound, RunFilter};
 use rdm_ext_runs::{display, json};
 

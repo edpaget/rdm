@@ -4,8 +4,9 @@
 use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Run, Verdict};
+use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Verdict};
 use rdm_core::ops::history::HistoryEntry;
+use rdm_ext_runs::model::Run;
 
 use super::corpus::Outcome;
 
@@ -159,7 +160,7 @@ fn count<I: Iterator>(it: I) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{RunDriver, RunTarget, TaskStatus};
+    use rdm_core::model::TaskStatus;
     use rdm_core::ops;
     use rdm_core::store::{MemoryStore, Store};
     use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
@@ -190,6 +191,7 @@ mod tests {
         rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
     }
     use rdm_ext_plans::ops::CreatePlan;
+    use rdm_ext_runs::model::{RunDriver, RunTarget};
     use rdm_ext_runs::ops::CreateRun;
 
     /// A store with project `p`, roadmap `r` and tasks `chore` and `other`.

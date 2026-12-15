@@ -51,12 +51,13 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 
-use rdm_core::model::{Run, RunDriver, RunStatus, RunUnit};
 use rdm_transcript::transcript::{
     ModelRow, SessionReport, SourceKind, SourceReport, TranscriptError, TranscriptSource,
     UsageSummary, locate_session, model_rows, reap_session,
 };
 use rdm_transcript::usage::{RequestUsage, UsageLedger};
+
+use crate::model::{Run, RunDriver, RunStatus, RunUnit};
 
 /// What a roadmap's recorded runs spent, joined by time window.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -664,7 +665,7 @@ impl Join<'_> {
 /// ```
 /// use chrono::{DateTime, Utc};
 /// use rdm_ext_runs::cost_report::{cost_report, RunJoin};
-/// use rdm_core::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
+/// use rdm_ext_runs::model::{Run, RunDriver, RunStatus, RunTarget, RunUnit};
 /// use rdm_transcript::transcript::MemoryTranscriptSource;
 ///
 /// let t = |s: &str| -> DateTime<Utc> { s.parse().unwrap_or_default() };
@@ -986,7 +987,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use rdm_core::model::RunTarget;
+    use crate::model::RunTarget;
     use rdm_transcript::transcript::{
         MemoryTranscriptSource, TranscriptEntry, TranscriptPath, TranscriptSource,
     };

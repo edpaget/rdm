@@ -8,9 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::Utc;
 use measure_support::{fails, fixture, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    PhaseStatus, Priority, ReviewTarget, RunDriver, RunTarget, TaskStatus, Verdict,
-};
+use rdm_core::model::{PhaseStatus, Priority, ReviewTarget, TaskStatus, Verdict};
 use rdm_core::ops::{self, BodyUpdate};
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -21,6 +19,7 @@ use rdm_devtools::measure::estimate_history::prompt::{
 };
 use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
 use rdm_ext_plans::ops::CreatePlan;
+use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::CreateRun;
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,

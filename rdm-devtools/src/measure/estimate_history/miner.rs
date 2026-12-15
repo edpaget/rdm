@@ -18,9 +18,10 @@ use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::builtin_kinds::builtin;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Phase, PhaseStatus, Plan, Review, Run, Task, TaskStatus};
+use rdm_core::model::{Phase, PhaseStatus, Plan, Review, Task, TaskStatus};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
+use rdm_ext_runs::model::Run;
 use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
 
@@ -656,7 +657,7 @@ mod tests {
 
     #[test]
     fn with_tokens_joins_input_plus_output_to_the_spending_phase_only() {
-        use rdm_core::model::{RunDriver, RunTarget};
+        use rdm_ext_runs::model::{RunDriver, RunTarget};
         use rdm_ext_runs::ops::CreateRun;
         use rdm_transcript::transcript::MemoryTranscriptSource;
 

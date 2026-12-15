@@ -2497,7 +2497,7 @@ Summary.
     /// `second-plan` superseding `fix-it-plan`, a hand-written change review,
     /// `live`'s `phases` and `next`'s `dependencies` respelled bare, and a
     /// link to `task/fix-it` appended to every body.
-    fn store_with_every_reference() -> (MemoryStore, String, String) {
+    fn store_with_every_reference() -> (MemoryStore, String) {
         use crate::builtin_kinds::every_kind_support::write_plan;
         use crate::builtin_kinds::roadmap_seed_support::{seed_phase, seed_roadmap};
         let (mut store, ids) = crate::builtin_kinds::every_kind_support::store_with_every_kind();
@@ -2558,27 +2558,25 @@ Summary.
             t.replacen("- rdm:roadmap/live", "- live", 1)
         });
         let review = format!("projects/p/reviews/{}.md", ids.review);
-        let run = format!("projects/p/runs/{}.md", ids.run);
         for path in [
             "projects/p/roadmaps/live/roadmap.md",
             "projects/p/roadmaps/live/phase-1-first.md",
             "projects/p/tasks/fix-it.md",
             "projects/p/plans/fix-it-plan.md",
             review.as_str(),
-            run.as_str(),
         ] {
             edit_file(&mut store, path, |t| {
                 format!("{t}\nSee [x](rdm:task/fix-it).\n")
             });
         }
-        (store, ids.review, ids.run)
+        (store, ids.review)
     }
 
     #[test]
     fn project_edges_cover_every_builtin_reference_source() {
         use crate::builtin_kinds::IMPLEMENTS;
         use crate::edge::{Edge, LINKS_TO, Locator, REFERS_TO};
-        let (store, review, run) = store_with_every_reference();
+        let (store, review) = store_with_every_reference();
         let to_task = || Link::Doc(doc("task", "fix-it"));
         let see = "[x](rdm:task/fix-it)";
         let body = |kind: &str, id: &str, path: &str| Edge {
@@ -2689,7 +2687,6 @@ Summary.
                 &review,
                 &format!("projects/p/reviews/{review}.md"),
             ),
-            body("run", &run, &format!("projects/p/runs/{run}.md")),
         ];
         let table = project_edges(&store, "p").unwrap();
         assert_eq!(table.edges(), expected.as_slice());
