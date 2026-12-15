@@ -330,6 +330,22 @@ Needs [nothing](rdm:task/nope).
 ",
 );
 
+/// A task linking a review, two of its comments (the review has comments 1
+/// and 2), a fragment that names no comment, and a review that is not there.
+const REVIEW_LINKS: (&str, &str) = (
+    "tasks/review-links.md",
+    "---
+project: test
+title: Review links
+status: open
+priority: low
+created: 2026-01-13
+---
+
+The [review](rdm:review/2026-01-11-1000-bbbb), its [second comment](rdm:review/2026-01-11-1000-bbbb#c2), a [ninth](rdm:review/2026-01-11-1000-bbbb#c9), a [typo](rdm:review/2026-01-11-1000-bbbb#cX) and [no review](rdm:review/nope).
+",
+);
+
 /// Where a case runs.
 #[derive(Clone, Copy)]
 enum Cwd {
@@ -478,6 +494,16 @@ fn cases() -> Vec<Case> {
     ] {
         for mut c in both(name, args) {
             c.extra = Some(extra);
+            cases.push(c);
+        }
+    }
+    // Links to a review and to its comments.
+    for (name, args) in [(
+        "check-on-review-links",
+        &["link", "check", "--on", "task/review-links"][..],
+    )] {
+        for mut c in both(name, args) {
+            c.extra = Some(REVIEW_LINKS);
             cases.push(c);
         }
     }

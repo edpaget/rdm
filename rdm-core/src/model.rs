@@ -761,6 +761,7 @@ pub(crate) mod plan_ref {
         };
         match crate::link::parse(&uri) {
             Ok(Link::Doc(doc)) => ItemRef::from_doc_ref(&doc).ok_or_else(|| refused(doc.kind())),
+            Ok(Link::Part { doc, .. }) => Err(refused(doc.kind())),
             Ok(Link::Code { .. } | Link::Commit { .. }) => Err(refused("source-code")),
             // Every plan-item kind is core's, so a kind core does not know
             // — one an extension declares, or none — is not an item.

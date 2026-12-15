@@ -724,6 +724,10 @@ pub fn resolve_commit_link(project: &Project, rev: &str) -> Result<Resolved> {
 /// entry point later CLI/server phases dispatch through regardless of
 /// link kind.
 ///
+/// A [`Link::Part`] resolves to its document, as [`Resolved::Item`], which
+/// exists only when the document does and has a part of that number: a
+/// missing part is dangling, as a missing document is.
+///
 /// `containing_commit` is the stamped `commit` of the document the link was
 /// found in (a `Phase` or `Task`'s `commit` field), used only for
 /// [`Link::Code`]'s rev-default precedence — see [`resolve_code_link`]; a
@@ -734,7 +738,9 @@ pub fn resolve_commit_link(project: &Project, rev: &str) -> Result<Resolved> {
 /// # Errors
 ///
 /// For [`Link::Doc`], delegates to [`resolve_item_link`] — see its `#
-/// Errors`. For [`Link::Code`], the project's `source` config must be loaded
+/// Errors`. [`Link::Part`] does too, and then reads a document that exists,
+/// so it also returns the error loading that document would raise. For
+/// [`Link::Code`], the project's `source` config must be loaded
 /// first (to build a `web_url`) via [`crate::io::load_project`], which can
 /// return [`crate::error::Error::ProjectNotFound`] if `project` doesn't
 /// exist, [`crate::error::Error::Io`] if the project file cannot be read, or
@@ -753,6 +759,17 @@ pub fn resolve_link(
 ) -> Result<Resolved> {
     match link {
         Link::Doc(target) => resolve_item_link(kinds, store, project, target),
+        Link::Part {
+            doc: target, part, ..
+        } => {
+            let mut resolved = resolve_item_link(kinds, store, project, target)?;
+            if let Resolved::Item { exists, .. } = &mut resolved
+                && *exists
+            {
+                *exists = part_exists(kinds, store, project, target, *part)?;
+            }
+            Ok(resolved)
+        }
         Link::Code { path, rev, lines } => {
             let project_doc = crate::io::load_project(store, project)?;
             resolve_code_link(
@@ -768,6 +785,28 @@ pub fn resolve_link(
             resolve_commit_link(&project_doc.frontmatter, rev)
         }
     }
+}
+
+/// Whether the stored document `doc` has a part numbered `part`, read as
+/// its kind declares its [parts](crate::kind::Parts). `false` for a kind
+/// with none.
+///
+/// # Errors
+///
+/// As [`read_document`].
+fn part_exists(
+    kinds: &KindRegistry,
+    store: &impl Store,
+    project: &str,
+    doc: &DocRef,
+    part: u32,
+) -> Result<bool> {
+    let Some(parts) = kinds.kind(doc.kind()).and_then(Kind::parts) else {
+        return Ok(false);
+    };
+    let (doc, _) = resolve_aliases(kinds, store, project, doc)?;
+    let (_, read) = read_document(kinds, store, project, &doc)?;
+    Ok(crate::kernel::edge::has_part(parts, &read, part)?)
 }
 
 /// Scans every document of every kind `kinds` registers in `project` (and
@@ -1408,7 +1447,7 @@ pub fn parse_backlink_target(
                     .map_err(|e| invalid(e.to_string()))?;
                 Ok(BacklinkTarget::Code { path, rev, lines })
             }
-            Ok(Link::Doc(_)) => Err(invalid(
+            Ok(Link::Doc(_) | Link::Part { .. }) => Err(invalid(
                 "not a source-repository reference — expected rdm:src@<sha> or rdm:src/<path>"
                     .to_string(),
             )),
@@ -1421,10 +1460,10 @@ pub fn parse_backlink_target(
 /// [`backlinks`] for a [`BacklinkTarget::Item`], read from the
 /// [edge table](crate::edge). Unsorted — [`backlinks`] sorts.
 ///
-/// Every edge whose target [resolves](resolve_aliases) to `target` is one
-/// entry when it is a body link — a document's or a part's, under
-/// [`LINKS_TO`] — or the entry of a reference field its kind lists in
-/// backlinks ([`Backlink::Waypoint`] or [`Backlink::Onward`]: a plan's or a
+/// Every edge whose target document [resolves](resolve_aliases) to
+/// `target`, a link to one of its parts included, is one entry when it is a
+/// body link — a document's or a part's, under [`LINKS_TO`] — or the entry
+/// of a reference field its kind lists in backlinks ([`Backlink::Waypoint`] or [`Backlink::Onward`]: a plan's or a
 /// change review's `implements`). A [`Backlink::Hidden`] field's entry (a
 /// roadmap's `phases`/`dependencies`, a plan's `supersedes`), a part's
 /// frontmatter reference and an undeclared frontmatter link are edges, but
@@ -1471,7 +1510,7 @@ fn item_backlinks(
 
     let mut waypoints: Vec<DocRef> = Vec::new();
     for edge in table.read(&EdgeFilter::new().target_kind(target.kind())) {
-        let Link::Doc(found) = &edge.target else {
+        let Some(found) = edge.target.doc() else {
             continue;
         };
         if let Some((document, byte_range)) = body_link(kinds, edge) {
@@ -1502,7 +1541,7 @@ fn item_backlinks(
     // One hop: target → waypoint → onward referrer.
     if !waypoints.is_empty() {
         for edge in table.edges() {
-            let Link::Doc(waypoint) = &edge.target else {
+            let Some(waypoint) = edge.target.doc() else {
                 continue;
             };
             let Some(reference) = listed_field(kinds, edge) else {
@@ -1733,7 +1772,8 @@ fn bound_project<'a>(bound: &[(&str, &'a str)]) -> &'a str {
 // `link check` — project- or document-wide validation
 // ---------------------------------------------------------------------------
 
-/// One `rdm:` item link found to be dangling — its target doesn't exist.
+/// One `rdm:` item link found to be dangling — its target document, or the
+/// part of it the link names, doesn't exist.
 ///
 /// Never constructed for a code link: per [`resolve_item_link`]'s contract a
 /// dangling *item* reference is a normal, expected outcome (the author
@@ -1749,8 +1789,9 @@ pub struct DanglingLink {
     pub byte_range: Range<usize>,
     /// The raw `rdm:` URI text, as written in the document.
     pub uri: String,
-    /// The missing target.
-    pub target: DocRef,
+    /// The missing target's label ([`Link::doc_label`]): the document's,
+    /// with `#<fragment><n>` for one part of it.
+    pub target: String,
 }
 
 /// One `rdm:src/` code link found while checking a project or document,
@@ -1977,9 +2018,8 @@ pub fn item_path_for(
     project: &str,
     link: &Link,
 ) -> Result<Option<String>> {
-    let target = match link {
-        Link::Doc(target) => target,
-        Link::Code { .. } | Link::Commit { .. } => return Ok(None),
+    let Some(target) = link.doc() else {
+        return Ok(None);
     };
     let path = item_ref_path(kinds, store, project, target)?;
     Ok(Some(path.as_str().to_string()))
@@ -2081,12 +2121,12 @@ fn check_body(
         let resolved = resolve_link(kinds, store, project, containing_commit, &link)?;
         report.links_checked += 1;
         match (&link, resolved) {
-            (Link::Doc(target), Resolved::Item { exists: false, .. }) => {
+            (Link::Doc(_) | Link::Part { .. }, Resolved::Item { exists: false, .. }) => {
                 report.dangling.push(DanglingLink {
                     document: doc_ref.clone(),
                     byte_range: range,
                     uri: link.to_string(),
-                    target: target.clone(),
+                    target: link.doc_label().unwrap_or_default(),
                 });
             }
             (Link::Code { .. }, Resolved::Code { path, rev, .. }) => {
@@ -5278,13 +5318,7 @@ Summary.
             builtin_referring("task", "has-dangling".to_string(), None)
         );
         assert_eq!(dangling.uri, "rdm:task/does-not-exist");
-        assert_eq!(
-            dangling.target,
-            ItemRef::Task {
-                slug: "does-not-exist".to_string()
-            }
-            .doc_ref()
-        );
+        assert_eq!(dangling.target, "task/does-not-exist");
         assert_eq!(report.links_checked, 1);
     }
 

@@ -1,0 +1,9 @@
+$ rdm link check --on task/review-links --format human --project test
+status: 1
+--- stdout
+dangling link in task/review-links: rdm:review/2026-01-11-1000-bbbb#c9 -> review/2026-01-11-1000-bbbb#c9 does not exist
+dangling link in task/review-links: rdm:review/nope -> review/nope does not exist
+parse error in task/review-links: 'rdm:review/2026-01-11-1000-bbbb#cX' — invalid fragment '#cX' in 'rdm:review/2026-01-11-1000-bbbb#cX' — expected #c<n>, with <n> a number from 1, or no fragment
+3 problem(s) found.
+note: path verification skipped: not inside a source-repo checkout
+--- stderr

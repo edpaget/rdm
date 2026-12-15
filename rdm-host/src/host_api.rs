@@ -6,10 +6,10 @@ use rdm_kernel::query::{DocQuery, ListedDoc};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use rdm_kernel::Doc;
 use rdm_kernel::source::{LinkedWorktree, SourceEntry};
 use rdm_kernel::store::{DirEntry, RelPath, Revision};
 use rdm_kernel::tags::TagUse;
-use rdm_kernel::{Doc, Link};
 use serde_json::Value;
 
 use crate::context::CallContext;
@@ -25,7 +25,7 @@ pub struct EdgeQuery {
     pub filter: EdgeFilter,
     /// Only edges whose source is this document.
     pub from: Option<DocRef>,
-    /// Only edges whose target is this document.
+    /// Only edges whose target is this document, or one part of it.
     pub to: Option<DocRef>,
 }
 
@@ -38,7 +38,7 @@ impl EdgeQuery {
             && self
                 .to
                 .as_ref()
-                .is_none_or(|to| matches!(&edge.target, Link::Doc(target) if target == to))
+                .is_none_or(|to| edge.target.doc() == Some(to))
     }
 }
 

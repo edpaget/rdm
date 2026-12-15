@@ -283,6 +283,7 @@ static REVIEW_KIND: KindSpec = KindSpec {
         name: "comment",
         number: "id",
         body: "body",
+        fragment: Some("c"),
     }),
 };
 
@@ -1007,6 +1008,7 @@ mod tests {
                 name: "comment",
                 number: "id",
                 body: "body",
+                fragment: Some("c"),
             });
             assert_eq!(kind.parts().copied(), expected, "{}", kind.name());
         }

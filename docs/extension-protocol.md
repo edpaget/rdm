@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.4`.** It is the host API version,
+**Protocol version: `0.1.5`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -43,6 +43,17 @@ kind. The version stays within `0.1` because no rdm release has shipped
 the protocol, so no released extension decodes a `0.1.3` registry. An
 extension that resolves legacy phase stems through the registry should
 require `"^0.1.4"`, since an older host sends no `numbered-prefix` alias.
+
+`0.1.5` adds links to one numbered part of a document: an optional
+`fragment` on a kind's `parts` in the registry, what a link names a part
+with, and a `part` target on an **Edge**. The review kind declares
+`"fragment": "c"`, so `rdm:review/<id>#c2` is an edge to the review's second
+comment. A `0.1.4` registry decodes unchanged, to parts that are not
+linkable, but a child that decodes edges against the `0.1.4` schema
+(exactly one of `doc`, `code`, `commit`) fails on such an edge. The version
+stays within `0.1` for the reason given above. An extension that reads
+links to parts should require `"^0.1.5"`, since an older host sends one as
+a `doc` target whose ID holds the `#`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -543,10 +554,10 @@ cross.
 }
 ```
 
-**Edge** — one link: its source document, its target (a document, a source
-path with optional revision and line range, or a commit), its relation, and
-where it is written. A field locator's `path` is the display form
-(`notes[0].see`); `segments` is the same path as keys (strings) and list
+**Edge** — one link: its source document, its target (a document, one
+numbered part of a document, a source path with optional revision and line
+range, or a commit), its relation, and where it is written. A field
+locator's `path` is the display form (`notes[0].see`); `segments` is the same path as keys (strings) and list
 indexes (integers), and is what decodes.
 
 ```json
@@ -557,9 +568,18 @@ indexes (integers), and is what decodes.
     "source": { "$comment": "DocRef" },
     "target": {
       "type": "object",
-      "$comment": "exactly one of doc, code, commit",
+      "$comment": "exactly one of doc, part, code, commit",
       "properties": {
         "doc": { "$comment": "DocRef" },
+        "part": {
+          "type": "object",
+          "required": ["doc", "fragment", "number"],
+          "properties": {
+            "doc": { "$comment": "DocRef" },
+            "fragment": { "type": "string" },
+            "number": { "type": "integer", "minimum": 1 }
+          }
+        },
         "code": {
           "type": "object",
           "required": ["path"],
@@ -749,7 +769,8 @@ cross: in the child no kind has one.
               "field": { "type": "string" },
               "name": { "type": "string" },
               "number": { "type": "string" },
-              "body": { "type": "string" }
+              "body": { "type": "string" },
+              "fragment": { "type": "string", "description": "what a link names one part with: `c` makes part 2 `rdm:<kind>/<id>#c2`; absent, parts are not linkable" }
             }
           }
         }
@@ -1095,7 +1116,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.4"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.5"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

@@ -50,6 +50,7 @@ const WIDGET: KindSpec = KindSpec {
         name: "note",
         number: "n",
         body: "text",
+        fragment: None,
     }),
 };
 
@@ -347,6 +348,35 @@ fn filtered_reads_return_exactly_the_matching_subset() -> Result<()> {
             .iter()
             .all(|e| matches!(e.locator, Locator::Field { .. })),
         "{by_field:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_link_to_a_part_is_an_edge_to_its_document() -> Result<()> {
+    let linkable = KindSpec {
+        parts: Some(Parts {
+            fragment: Some("n"),
+            ..WIDGET.parts.unwrap()
+        }),
+        ..WIDGET
+    };
+    let mut store = MemoryStore::new();
+    put(
+        &mut store,
+        "projects/p/gadgets/top/a.md",
+        "---\nsee: rdm:widget/top/a#n7\n---\n\n[b](rdm:widget/top/a#n3) [not one](rdm:widget/top/a#x)\n",
+    );
+    let table = EdgeTable::build(&registry_of(&[linkable, GADGET]), &store, "p")?;
+    let targets: Vec<String> = table.edges().iter().map(|e| e.target.to_string()).collect();
+    assert_eq!(targets, ["rdm:widget/top/a#n3", "rdm:widget/top/a#n7"]);
+    for edge in table.edges() {
+        assert_eq!(edge.target.doc(), Some(&doc("widget", "top/a")));
+        assert_eq!(edge.target_kind(), "widget");
+    }
+    assert_eq!(
+        table.read(&EdgeFilter::new().target_kind("widget")).len(),
+        2
     );
     Ok(())
 }

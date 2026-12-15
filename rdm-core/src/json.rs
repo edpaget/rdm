@@ -434,7 +434,7 @@ pub fn code_annotation_to_json(
             }),
         ),
         crate::link::Link::Commit { rev } => (None, Some(rev.clone()), None),
-        crate::link::Link::Doc(_) => (None, None, None),
+        crate::link::Link::Doc(_) | crate::link::Link::Part { .. } => (None, None, None),
     };
     let (reason, reason_note) = target_reason_json(annotation.reason.as_ref());
     CodeAnnotationJson {
@@ -606,7 +606,7 @@ pub fn link_check_report_to_json(
                 range_start: d.byte_range.start,
                 range_end: d.byte_range.end,
                 uri: d.uri.clone(),
-                target: d.target.label(),
+                target: d.target.clone(),
             })
             .collect(),
         diagnostics: report

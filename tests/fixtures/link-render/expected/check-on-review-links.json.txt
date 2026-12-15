@@ -1,0 +1,41 @@
+$ rdm link check --on task/review-links --format json --project test
+status: 1
+--- stdout
+{
+  "on": "task/review-links",
+  "links_checked": 4,
+  "code_links_checked": 0,
+  "commit_links_checked": 0,
+  "dangling": [
+    {
+      "kind": "task",
+      "slug": "review-links",
+      "range_start": 107,
+      "range_end": 150,
+      "uri": "rdm:review/2026-01-11-1000-bbbb#c9",
+      "target": "review/2026-01-11-1000-bbbb#c9"
+    },
+    {
+      "kind": "task",
+      "slug": "review-links",
+      "range_start": 201,
+      "range_end": 229,
+      "uri": "rdm:review/nope",
+      "target": "review/nope"
+    }
+  ],
+  "diagnostics": [
+    {
+      "kind": "task",
+      "slug": "review-links",
+      "range_start": 154,
+      "range_end": 196,
+      "uri": "rdm:review/2026-01-11-1000-bbbb#cX",
+      "error": "invalid fragment '#cX' in 'rdm:review/2026-01-11-1000-bbbb#cX' — expected #c<n>, with <n> a number from 1, or no fragment"
+    }
+  ],
+  "missing_at_rev": [],
+  "unresolved_commits": [],
+  "path_verification_skipped": "not inside a source-repo checkout"
+}
+--- stderr

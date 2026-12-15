@@ -173,7 +173,7 @@ pub struct KindSpec {
 ///     references: &[],
 ///     view_check: None,
 ///     hooks: KindHooks::default(),
-///     parts: Some(Parts { field: "notes", name: "note", number: "n", body: "text" }),
+///     parts: Some(Parts { field: "notes", name: "note", number: "n", body: "text", fragment: None }),
 /// }).unwrap();
 /// assert_eq!(registry.kind("widget").unwrap().parts().unwrap().field, "notes");
 /// ```
@@ -189,6 +189,11 @@ pub struct Parts {
     pub number: &'static str,
     /// The key, within each item, holding the part's markdown body.
     pub body: &'static str,
+    /// What a link names one part with: `Some("c")` makes part 2 of a
+    /// document `rdm:<kind>/<id>#c2`, and refuses any other text after a
+    /// `#`. ASCII letters. `None` when parts are not linkable, and a `#` is
+    /// then part of the ID.
+    pub fragment: Option<&'static str>,
 }
 
 /// One named location of a kind's documents.
@@ -445,7 +450,7 @@ pub enum KindError {
     },
     /// The kind's [`Parts`] list field is also a declared reference field,
     /// or its `number` and `body` keys are empty or equal, or its `name` is
-    /// empty.
+    /// empty, or its `fragment` is anything but ASCII letters.
     MalformedParts {
         /// The kind declaring the parts.
         kind: String,
@@ -497,7 +502,7 @@ impl fmt::Display for KindError {
             ),
             KindError::MalformedParts { kind, field } => write!(
                 f,
-                "kind `{kind}`: parts field `{field}` must not be a reference field, its name must be non-empty, and its number and body keys must be distinct and non-empty"
+                "kind `{kind}`: parts field `{field}` must not be a reference field, its name must be non-empty, its number and body keys must be distinct and non-empty, and its fragment, if any, must be ASCII letters"
             ),
             KindError::MalformedRefKeys(kind) => write!(
                 f,
@@ -1141,7 +1146,10 @@ impl KindRegistry {
                 || parts.name.is_empty()
                 || parts.number.is_empty()
                 || parts.body.is_empty()
-                || parts.number == parts.body)
+                || parts.number == parts.body
+                || parts
+                    .fragment
+                    .is_some_and(|f| f.is_empty() || !f.bytes().all(|b| b.is_ascii_alphabetic())))
         {
             return Err(KindError::MalformedParts {
                 kind: kind_name(),
@@ -2172,11 +2180,27 @@ mod tests {
                 name,
                 number,
                 body,
+                fragment: None,
             });
             assert_eq!(
                 KindRegistry::new().register(noted),
                 Err(refused()),
                 "{name:?} {number:?} {body:?}"
+            );
+        }
+        for fragment in ["", "c1", "c-", "#c"] {
+            let mut noted = widget();
+            noted.parts = Some(Parts {
+                field: "notes",
+                name: "note",
+                number: "n",
+                body: "text",
+                fragment: Some(fragment),
+            });
+            assert_eq!(
+                KindRegistry::new().register(noted),
+                Err(refused()),
+                "{fragment:?}"
             );
         }
         let mut referring = widget();
@@ -2192,6 +2216,7 @@ mod tests {
             name: "note",
             number: "n",
             body: "text",
+            fragment: None,
         });
         assert_eq!(KindRegistry::new().register(referring), Err(refused()));
 
@@ -2201,13 +2226,14 @@ mod tests {
             name: "note",
             number: "n",
             body: "text",
+            fragment: Some("c"),
         };
         noted.parts = Some(parts);
         let registry = registry_with(&[noted]);
         assert_eq!(registry.kind("widget").unwrap().parts(), Some(&parts));
         assert_eq!(
             refused().to_string(),
-            "kind `widget`: parts field `notes` must not be a reference field, its name must be non-empty, and its number and body keys must be distinct and non-empty"
+            "kind `widget`: parts field `notes` must not be a reference field, its name must be non-empty, its number and body keys must be distinct and non-empty, and its fragment, if any, must be ASCII letters"
         );
     }
 

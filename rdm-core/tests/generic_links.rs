@@ -96,6 +96,7 @@ const NOTE: KindSpec = KindSpec {
         name: "remark",
         number: "n",
         body: "text",
+        fragment: Some("r"),
     }),
 };
 
@@ -312,6 +313,68 @@ fn check_project_checks_every_part_body() {
         .map(|d| d.document.label())
         .collect();
     assert_eq!(diagnostics, ["note/n1#remark-1"]);
+}
+
+#[test]
+fn a_link_to_a_part_exists_when_its_document_has_that_part() {
+    let kinds = registry();
+    let store = store_with(&[
+        (
+            "notes/n1.md",
+            "---\nremarks:\n- n: 2\n  text: Some text.\n- n: 5\n---\nBody.\n",
+        ),
+        (
+            "memos/m.md",
+            "---\nt: 1\n---\n[a](rdm:note/n1) [b](rdm:note/n1#r2) [c](rdm:note/n1#r5) [d](rdm:note/n1#r3) [e](rdm:note/gone#r2) [f](rdm:note/n1#x)\n",
+        ),
+    ]);
+    let link = |part| Link::Part {
+        doc: DocRef::new("note", "n1"),
+        fragment: "r",
+        part,
+    };
+    // A part with no body is a part all the same.
+    for (part, exists) in [(2, true), (5, true), (3, false)] {
+        assert_eq!(
+            resolve_link(&kinds, &store, "p", None, &link(part)).unwrap(),
+            Resolved::Item {
+                target: DocRef::new("note", "n1"),
+                exists,
+            },
+            "{part}"
+        );
+    }
+
+    let report = check_project(&kinds, &store, "p").unwrap();
+    let dangling: Vec<(&str, &str)> = report
+        .dangling
+        .iter()
+        .map(|d| (d.uri.as_str(), d.target.as_str()))
+        .collect();
+    assert_eq!(
+        dangling,
+        [
+            ("rdm:note/n1#r3", "note/n1#r3"),
+            ("rdm:note/gone#r2", "note/gone#r2"),
+        ]
+    );
+    let malformed: Vec<&str> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.diagnostic.uri.as_str())
+        .collect();
+    assert_eq!(malformed, ["rdm:note/n1#x"]);
+
+    // Every link to the note or one of its remarks refers to the note.
+    let entries = backlinks(
+        &kinds,
+        &store,
+        "p",
+        &BacklinkTarget::Item(DocRef::new("note", "n1")),
+    )
+    .unwrap();
+    let documents: Vec<String> = entries.iter().map(|e| e.document.label()).collect();
+    assert_eq!(documents, ["memo/m"; 4]);
 }
 
 #[test]

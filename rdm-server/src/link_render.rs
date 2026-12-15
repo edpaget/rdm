@@ -92,8 +92,9 @@ pub struct BodyLink {
 /// default, per [`rdm_core::ops::links::resolve_code_link`].
 ///
 /// Resolution of a repeated link to the same item target is memoized by the
-/// target's label, so a body linking the same task twice does not load it
-/// twice.
+/// link's whole URI, so a body linking the same task twice does not load it
+/// twice, and a link to a review and a link to one of its comments are
+/// resolved apart: the comment can be missing from a review that exists.
 ///
 /// # Errors
 ///
@@ -117,9 +118,8 @@ pub fn resolve_body_links(
     for (range, link) in links {
         let uri = link.to_string();
         let (item_path, resolved, action) = match &link {
-            Link::Doc(target) => {
-                let key = target.label();
-                if let Some(cached) = item_cache.get(&key) {
+            Link::Doc(target) | Link::Part { doc: target, .. } => {
+                if let Some(cached) = item_cache.get(&uri) {
                     cached.clone()
                 } else {
                     let resolved = rdm_core::ops::links::resolve_link(
@@ -137,9 +137,9 @@ pub fn resolve_body_links(
                     )
                     .ok()
                     .map(|p| p.to_string());
-                    let action = classify_item(store, project, &resolved);
+                    let action = classify_item(store, project, &link, &resolved);
                     let entry = (item_path, resolved, action);
-                    item_cache.insert(key, entry.clone());
+                    item_cache.insert(uri.clone(), entry.clone());
                     entry
                 }
             }
@@ -192,24 +192,35 @@ pub fn resolve_body_links(
     Ok(out)
 }
 
-/// Classifies a resolved item reference into its [`RenderAction`].
+/// Classifies `link`, an item reference resolved to `resolved`, into its
+/// [`RenderAction`].
 ///
-/// A dangling target (`exists: false`) is always [`RenderAction::Broken`].
+/// A dangling target (`exists: false`) is always [`RenderAction::Broken`],
+/// its reason naming what the link does: the document, or the one part of
+/// it (`review/<id>#c<n>`).
 /// An existing target gets an [`RenderAction::ItemLink`] whose class
 /// carries the target's status (`rdm-status-<status>`) for a phase or task;
 /// a roadmap target has no status field, and a plan, review or run target
 /// has no detail route, so their class is the bare `rdm-link-item`.
-fn classify_item(store: &impl Store, project: &str, resolved: &Resolved) -> RenderAction {
+fn classify_item(
+    store: &impl Store,
+    project: &str,
+    link: &Link,
+    resolved: &Resolved,
+) -> RenderAction {
     let Resolved::Item { target, exists } = resolved else {
         // `resolve_link` only ever returns `Resolved::Item` for a
-        // `Link::Doc` — see its doc comment.
+        // `Link::Doc` or `Link::Part` — see its doc comment.
         return RenderAction::Broken {
             reason: "internal error: expected an item resolution".to_string(),
         };
     };
     if !exists {
         return RenderAction::Broken {
-            reason: format!("target not found: {}", target.label()),
+            reason: format!(
+                "target not found: {}",
+                link.doc_label().unwrap_or_else(|| target.label())
+            ),
         };
     }
     let href = crate::review_views::doc_detail_href(project, target);
@@ -1012,6 +1023,65 @@ mod tests {
         let links = resolve_body_links(&store, "demo", None, body).unwrap();
         assert_eq!(links.len(), 2);
         assert_eq!(links[0].action, links[1].action);
+    }
+
+    #[test]
+    fn a_review_and_each_of_its_comments_are_resolved_apart() {
+        let (_dir, mut store) = tmp_store();
+        seed_task(&mut store, "reviewed-task", "Reviewed task");
+        let review = rdm_ext_reviews::ops::create_review(
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            rdm_ext_reviews::ops::CreateReview {
+                project: "demo",
+                author: "ed",
+                target: rdm_core::model::ReviewTarget::from(ItemRef::Task {
+                    slug: "reviewed-task".to_string(),
+                }),
+                body: None,
+                implements: None,
+                change_branch: None,
+                follows: None,
+            },
+        )
+        .unwrap();
+        let id = review.frontmatter.id.clone();
+        rdm_ext_reviews::ops::add_comment(
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+            rdm_ext_reviews::ops::AddComment {
+                project: "demo",
+                review_id: &id,
+                body: "A comment.",
+                doc: None,
+                anchor: None,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        rdm_core::store::Store::commit(&mut store).unwrap();
+
+        let found = RenderAction::ItemLink {
+            href: "/projects/demo".to_string(),
+            class: "rdm-link-item".to_string(),
+        };
+        let missing = RenderAction::Broken {
+            reason: format!("target not found: review/{id}#c9"),
+        };
+        // In either order: the first answer must not stand for the others.
+        for (order, expected) in [
+            (
+                ["", "#c1", "#c9"],
+                [found.clone(), found.clone(), missing.clone()],
+            ),
+            (["#c9", "#c1", ""], [missing, found.clone(), found]),
+        ] {
+            let body: String = order
+                .iter()
+                .map(|fragment| format!("[x](rdm:review/{id}{fragment}) "))
+                .collect();
+            let links = resolve_body_links(&store, "demo", None, &body).unwrap();
+            let actions: Vec<RenderAction> = links.into_iter().map(|l| l.action).collect();
+            assert_eq!(actions, expected, "{body}");
+        }
     }
 
     #[test]

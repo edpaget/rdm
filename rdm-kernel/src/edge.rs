@@ -47,8 +47,8 @@ pub const REFERS_TO: &str = "refers-to";
 pub struct Edge {
     /// The document the link is written in.
     pub source: DocRef,
-    /// What the link names: a document, a source path or a commit, as
-    /// written.
+    /// What the link names: a document, one part of one, a source path or a
+    /// commit, as written.
     pub target: Link,
     /// The relation: a declared reference field's, [`LINKS_TO`] or
     /// [`REFERS_TO`].
@@ -62,10 +62,7 @@ impl Edge {
     /// or a commit.
     #[must_use]
     pub fn target_kind(&self) -> &str {
-        match &self.target {
-            Link::Doc(doc) => doc.kind(),
-            Link::Code { .. } | Link::Commit { .. } => SRC,
-        }
+        self.target.doc().map_or(SRC, DocRef::kind)
     }
 
     /// The top-level frontmatter key the link is written under, or `None`
@@ -334,7 +331,7 @@ pub fn document_edges(registry: &KindRegistry, source: &DocRef, text: &str) -> R
 /// use rdm_kernel::edge::part_bodies;
 /// use rdm_kernel::kind::Parts;
 ///
-/// let parts = Parts { field: "notes", name: "note", number: "n", body: "text" };
+/// let parts = Parts { field: "notes", name: "note", number: "n", body: "text", fragment: None };
 /// let doc = Doc::parse("---\nnotes:\n- n: 2\n  text: Second.\n- n: x\n  text: Skipped.\n- n: 1\n---\n").unwrap();
 /// assert_eq!(part_bodies(&parts, &doc).unwrap(), [(2, "Second.".to_string())]);
 /// ```
@@ -355,6 +352,37 @@ pub fn part_bodies(parts: &Parts, doc: &crate::doc::Doc) -> Result<Vec<(u32, Str
             _ => None,
         })
         .collect())
+}
+
+/// Whether `doc` has a part numbered `number`: an item of `parts`' list
+/// field whose `number` value reads as that `u32`, whether or not it has a
+/// body.
+///
+/// It reads parts exactly as [`document_edges`] does.
+///
+/// # Errors
+///
+/// Returns [`Error::FrontmatterParse`] if the document's frontmatter is not
+/// YAML.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::Doc;
+/// use rdm_kernel::edge::has_part;
+/// use rdm_kernel::kind::Parts;
+///
+/// let parts = Parts { field: "notes", name: "note", number: "n", body: "text", fragment: None };
+/// let doc = Doc::parse("---\nnotes:\n- n: 2\n  text: Second.\n- n: 5\n---\n").unwrap();
+/// assert!(has_part(&parts, &doc, 5).unwrap());
+/// assert!(!has_part(&parts, &doc, 1).unwrap());
+/// ```
+pub fn has_part(parts: &Parts, doc: &crate::doc::Doc, number: u32) -> Result<bool> {
+    let yaml = frontmatter::write_entries(doc.entries()).map_err(Error::FrontmatterParse)?;
+    let scalars = frontmatter::scalars(&yaml).map_err(Error::FrontmatterParse)?;
+    Ok(part_numbers(Some(parts), &scalars)
+        .into_values()
+        .any(|found| found == number))
 }
 
 /// The number of each item of `parts`' list field that is a part, by its

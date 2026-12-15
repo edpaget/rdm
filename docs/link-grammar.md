@@ -17,6 +17,7 @@ through it.
 | `rdm:task/<slug>` | a task | `rdm:task/fix-login` |
 | `rdm:plan/<slug>` | an implementation plan | `rdm:plan/impl-auth-v2` |
 | `rdm:review/<id>` | a review | `rdm:review/2026-01-01-1200-ab12` |
+| `rdm:review/<id>#c<n>` | one comment of a review | `rdm:review/2026-01-01-1200-ab12#c3` |
 | `rdm:run/<id>` | an autopilot or dispatch run record | `rdm:run/2026-01-01-1200-cd34` |
 | `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]` | a file (optionally at a revision, optionally a line range) in the project's source repo | `rdm:src/rdm-core/src/link.rs@a1b2c3d#L42-L58` |
 | `rdm:src@<sha>` | a whole commit in the project's source repo | `rdm:src@a1b2c3d` |
@@ -29,6 +30,17 @@ others one). A kind registered after startup is linkable through
 shape is refused with `LinkParseError::InvalidDocRef`, naming the expected
 shape (`expected phase/<roadmap>/<stem>`), and an unknown kind with
 `LinkParseError::UnknownKind`, naming every registered kind.
+
+A kind whose documents hold numbered parts can make them linkable by
+declaring a fragment (`Parts::fragment`): `rdm:<kind>/<id>#<fragment><n>`
+names part `<n>` (`Link::Part`). Only reviews do, with `c` for a comment.
+In a link to such a kind, whatever follows the first `#` must be the
+fragment and a number from 1, with no sign or leading zero; anything else
+(`#c`, `#c0`, `#c01`, `#x3`) is refused with
+`LinkParseError::InvalidPartFragment`. For every other kind a `#` is part
+of the ID. A link to a part is a link to its document: `rdm backlinks` lists
+it as one. It is dangling when the document is missing or has no part of
+that number, and `rdm link check` names the part: `review/<id>#c9`.
 
 A phase link's last segment is a stem or a number. A number names the phase
 whose `phase:` field is that number. A stem names the phase stored under it;

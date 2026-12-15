@@ -206,7 +206,7 @@ fn short_display(link: &Link) -> String {
             out
         }
         Link::Commit { rev } => format!("commit {}", short(rev)),
-        Link::Doc(doc) => doc.label(),
+        Link::Doc(_) | Link::Part { .. } => link.doc_label().unwrap_or_default(),
     }
 }
 

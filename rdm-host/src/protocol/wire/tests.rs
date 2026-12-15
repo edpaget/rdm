@@ -47,6 +47,14 @@ fn edges() -> Vec<Edge> {
             Locator::Body { byte_range: 4..21 },
         ),
         edge(
+            Link::Part {
+                doc: DocRef::new("widget", "top/bolt"),
+                fragment: "c",
+                part: 12,
+            },
+            Locator::Body { byte_range: 4..25 },
+        ),
+        edge(
             Link::Code {
                 path: "src/lib.rs".to_string(),
                 rev: Some("abc1234".to_string()),
@@ -100,6 +108,24 @@ fn every_link_and_locator_round_trips() {
         assert_eq!(decoded, edge);
         assert!(std::ptr::eq(decoded.rel, intern("links-to")));
     }
+}
+
+#[test]
+fn a_part_link_on_the_wire_names_its_document_fragment_and_number() {
+    let link = Link::Part {
+        doc: DocRef::new("widget", "top/bolt"),
+        fragment: "c",
+        part: 12,
+    };
+    assert_eq!(
+        serde_json::to_value(WireLink::encode(&link)).unwrap(),
+        json!({ "part": { "doc": "widget/top/bolt", "fragment": "c", "number": 12 } })
+    );
+    let zero: WireLink = serde_json::from_value(
+        json!({ "part": { "doc": "widget/top/bolt", "fragment": "c", "number": 0 } }),
+    )
+    .unwrap();
+    assert!(zero.decode().is_err());
 }
 
 #[test]
@@ -242,6 +268,7 @@ fn the_registry_round_trips() {
                 name: "item",
                 number: "n",
                 body: "text",
+                fragment: None,
             }),
         })
         .unwrap();
@@ -349,6 +376,7 @@ fn a_kind_spec_round_trips_its_link_declarations() {
             name: "note",
             number: "n",
             body: "text",
+            fragment: Some("c"),
         }),
     };
     let wire = WireKind::encode(&spec);
@@ -364,6 +392,18 @@ fn a_kind_spec_round_trips_its_link_declarations() {
     assert_eq!(decoded.roles, spec.roles);
     assert_eq!(decoded.references, spec.references);
     assert_eq!(decoded.parts, spec.parts);
+
+    // Parts from a peer that knows no fragments are not linkable.
+    assert_eq!(value["parts"]["fragment"], "c");
+    let mut older = value.clone();
+    older["parts"].as_object_mut().unwrap().remove("fragment");
+    let decoded = serde_json::from_value::<WireKind>(older)
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert_eq!(decoded.parts.unwrap().fragment, None);
+    let encoded = serde_json::to_value(WireKind::encode(&decoded)).unwrap();
+    assert!(encoded["parts"].get("fragment").is_none());
 
     let mut bad = value.clone();
     bad["references"][1]["backlinks"] = json!("sideways");

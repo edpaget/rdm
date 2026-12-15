@@ -34,15 +34,18 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.4` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.5` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
   `backlinks` and `link_floor` — each optional with the old behaviour as
   its default, `0.1.4` the `numbered-prefix` alias form the phase kind's
-  legacy stems are declared in; `^0.1` still matches it). A child that
-  decodes the registry against the `0.1.3` schema fails on that alias
-  form; see [the protocol's Version](extension-protocol.md#version).
+  legacy stems are declared in, `0.1.5` links to one part of a document —
+  a kind's part `fragment` and an edge's `part` target; `^0.1` still
+  matches it). A child that decodes the registry against the `0.1.3`
+  schema fails on that alias form, and one that decodes edges against the
+  `0.1.4` schema on a `part` target; see
+  [the protocol's Version](extension-protocol.md#version).
 - **`requires`** names other extensions and the version range of each.
 - **`subscriptions`** names the write-path events the extension handles,
   each for the documents of some kinds; see [Events](#events).

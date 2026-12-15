@@ -874,7 +874,9 @@ mod tests {
                     path_presence(&repo, rev.as_deref().unwrap_or(default_rev), &path)
                 }
                 crate::link::Link::Commit { rev } => commit_presence(&repo, &rev),
-                crate::link::Link::Doc(_) => unreachable!("{uri} is a source link"),
+                crate::link::Link::Doc(_) | crate::link::Link::Part { .. } => {
+                    unreachable!("{uri} is a source link")
+                }
             };
             assert_eq!(answer, presence, "{uri}");
         }

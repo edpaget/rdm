@@ -179,13 +179,22 @@ impl WireListedDoc {
 // ---------------------------------------------------------------------------
 // Edges
 
-/// A link target: `{doc}`, `{code: {path, rev?, lines?}}` or
-/// `{commit: {rev}}`.
+/// A link target: `{doc}`, `{part: {doc, fragment, number}}`, `{code:
+/// {path, rev?, lines?}}` or `{commit: {rev}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireLink {
     /// A document, `<kind>/<id>`.
     Doc(String),
+    /// One numbered part of a document (protocol 0.1.5).
+    Part {
+        /// The document, `<kind>/<id>`.
+        doc: String,
+        /// What its kind names a part with, before the number.
+        fragment: String,
+        /// The part's number, from 1.
+        number: u32,
+    },
     /// A source path.
     Code {
         /// The path.
@@ -220,6 +229,15 @@ impl WireLink {
     pub fn encode(link: &Link) -> WireLink {
         match link {
             Link::Doc(doc) => WireLink::Doc(encode_doc_ref(doc)),
+            Link::Part {
+                doc,
+                fragment,
+                part,
+            } => WireLink::Part {
+                doc: encode_doc_ref(doc),
+                fragment: (*fragment).to_string(),
+                number: *part,
+            },
             Link::Code { path, rev, lines } => WireLink::Code {
                 path: path.clone(),
                 rev: rev.clone(),
@@ -233,10 +251,24 @@ impl WireLink {
     ///
     /// # Errors
     ///
-    /// When a document reference does not decode.
+    /// When a document reference does not decode, or a part's number is 0.
     pub fn decode(self) -> Result<Link, DecodeError> {
         Ok(match self {
             WireLink::Doc(doc) => Link::Doc(decode_doc_ref(&doc)?),
+            WireLink::Part {
+                doc,
+                fragment,
+                number,
+            } => {
+                if number == 0 {
+                    return Err(format!("a link to part 0 of `{doc}`: parts count from 1"));
+                }
+                Link::Part {
+                    doc: decode_doc_ref(&doc)?,
+                    fragment: intern(&fragment),
+                    part: number,
+                }
+            }
             WireLink::Code { path, rev, lines } => Link::Code {
                 path,
                 rev,
@@ -726,6 +758,10 @@ pub struct WireParts {
     pub number: String,
     /// The body key.
     pub body: String,
+    /// What a link names one part with (protocol 0.1.5); absent when parts
+    /// are not linkable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fragment: Option<String>,
 }
 
 impl WireRegistry {
@@ -839,6 +875,7 @@ impl WireKind {
                 name: Some(parts.name.to_string()),
                 number: parts.number.to_string(),
                 body: parts.body.to_string(),
+                fragment: parts.fragment.map(str::to_string),
             }),
         }
     }
@@ -924,6 +961,7 @@ impl WireKind {
                 name: intern(parts.name.as_deref().unwrap_or(&parts.field)),
                 number: intern(&parts.number),
                 body: intern(&parts.body),
+                fragment: parts.fragment.as_deref().map(intern),
             }),
         })
     }

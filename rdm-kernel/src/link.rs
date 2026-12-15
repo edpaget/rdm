@@ -1,5 +1,7 @@
 //! The `rdm:` link grammar: document references (`rdm:<kind>/<id>`, for
-//! any kind registered in a [kind registry](crate::kind)), code references
+//! any kind registered in a [kind registry](crate::kind), and
+//! `rdm:<kind>/<id>#<fragment><n>` for one numbered part of a document whose
+//! kind makes its parts linkable), code references
 //! (`rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`), and commit references
 //! (`rdm:src@<sha>`), plus [`extract_links_in`] to find them inside a
 //! markdown body.
@@ -25,6 +27,17 @@ use crate::kind::{DocRef, KindRegistry, SRC};
 pub enum Link {
     /// A reference to a document of a registered kind.
     Doc(DocRef),
+    /// A reference to one numbered part of a document, whose kind declares
+    /// what a link names its parts with
+    /// ([`Parts::fragment`](crate::kind::Parts::fragment)).
+    Part {
+        /// The document.
+        doc: DocRef,
+        /// The kind's fragment, what the link writes before the number.
+        fragment: &'static str,
+        /// The part's number, never zero.
+        part: u32,
+    },
     /// A reference to a location in the source repository.
     Code {
         /// Path to the file, relative to the source repository root.
@@ -48,6 +61,58 @@ pub enum Link {
         /// The commit SHA (abbreviated or full) exactly as written.
         rev: String,
     },
+}
+
+impl Link {
+    /// The document the link names, itself or one part of it; `None` for a
+    /// source path or a commit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::DocRef;
+    /// use rdm_kernel::link::Link;
+    ///
+    /// let doc = DocRef::new("note", "n1");
+    /// let part = Link::Part { doc: doc.clone(), fragment: "r", part: 2 };
+    /// assert_eq!(part.doc(), Some(&doc));
+    /// assert_eq!(Link::Commit { rev: "abc1234".to_string() }.doc(), None);
+    /// ```
+    #[must_use]
+    pub fn doc(&self) -> Option<&DocRef> {
+        match self {
+            Link::Doc(doc) | Link::Part { doc, .. } => Some(doc),
+            Link::Code { .. } | Link::Commit { .. } => None,
+        }
+    }
+
+    /// The label of what a document link names: the document's,
+    /// `<kind>/<id>`, with `#<fragment><n>` after it for one part; `None`
+    /// for a source path or a commit.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::DocRef;
+    /// use rdm_kernel::link::Link;
+    ///
+    /// let doc = DocRef::new("note", "n1");
+    /// assert_eq!(Link::Doc(doc.clone()).doc_label().as_deref(), Some("note/n1"));
+    /// let part = Link::Part { doc, fragment: "r", part: 2 };
+    /// assert_eq!(part.doc_label().as_deref(), Some("note/n1#r2"));
+    /// ```
+    #[must_use]
+    pub fn doc_label(&self) -> Option<String> {
+        match self {
+            Link::Doc(doc) => Some(doc.label()),
+            Link::Part {
+                doc,
+                fragment,
+                part,
+            } => Some(format!("{}#{fragment}{part}", doc.label())),
+            Link::Code { .. } | Link::Commit { .. } => None,
+        }
+    }
 }
 
 /// Errors returned by [`parse_in`] for a malformed `rdm:` URI.
@@ -105,6 +170,17 @@ pub enum LinkParseError {
         /// The shape a reference to that kind takes, `<kind>/<id-shape>`.
         expected: String,
     },
+    /// A document reference to a kind with linkable parts whose
+    /// `#`-fragment is not one part's, written canonically: the kind's
+    /// fragment and a number from 1 with no sign or leading zero.
+    InvalidPartFragment {
+        /// The full URI that failed to parse.
+        uri: String,
+        /// The offending fragment (the text after `#`).
+        fragment: String,
+        /// The shape a fragment takes, such as `c<n>`.
+        expected: String,
+    },
     /// An `rdm:src/` URI's `#`-fragment was not a valid `L<n>` or
     /// `L<n>-L<n>` line range.
     InvalidLineRange {
@@ -159,6 +235,16 @@ impl std::fmt::Display for LinkParseError {
             LinkParseError::InvalidDocRef { uri, expected, .. } => {
                 write!(f, "invalid item reference in '{uri}': expected {expected}")
             }
+            LinkParseError::InvalidPartFragment {
+                uri,
+                fragment,
+                expected,
+            } => {
+                write!(
+                    f,
+                    "invalid fragment '#{fragment}' in '{uri}' — expected #{expected}, with <n> a number from 1, or no fragment"
+                )
+            }
             LinkParseError::InvalidLineRange { uri, fragment } => {
                 write!(
                     f,
@@ -184,6 +270,11 @@ impl std::error::Error for LinkParseError {}
 /// `registry` and `<id>` matches its ID template (see
 /// [`KindRegistry::doc_ref`]).
 ///
+/// Part form: `rdm:<kind>/<id>#<fragment><n>`, for a kind whose parts are
+/// linkable ([`Parts::fragment`](crate::kind::Parts::fragment)). The ID of
+/// such a kind ends at the first `#`; for any other kind a `#` is part of
+/// the ID.
+///
 /// Code form: `rdm:src/<path>[@<rev>][#L<start>[-L<end>]]`. The split
 /// assumes a source path never itself contains a literal `@` or `#` — the
 /// path is everything up to the first of either character.
@@ -198,6 +289,8 @@ impl std::error::Error for LinkParseError {}
 /// name `registry` reserves, [`LinkParseError::UnknownKind`] if it is
 /// neither `src` nor a registered kind, [`LinkParseError::InvalidDocRef`]
 /// if a document form's ID does not match its kind's ID template,
+/// [`LinkParseError::InvalidPartFragment`] if the text after a `#` names no
+/// part in a kind with linkable parts,
 /// [`LinkParseError::EmptyPath`] if a `src` form has no path,
 /// [`LinkParseError::InvalidLineRange`] if a `src` form's `#`-fragment is
 /// not `L<n>` or `L<n>-L<n>`, or [`LinkParseError::InvertedLineRange`] if
@@ -260,14 +353,40 @@ pub fn parse_in(registry: &KindRegistry, uri: &str) -> Result<Link, LinkParseErr
                 .collect(),
         });
     };
-    registry
-        .doc_ref(kind, remainder)
-        .map(Link::Doc)
+    let linkable = found
+        .parts()
+        .and_then(|parts| parts.fragment)
+        .and_then(|prefix| Some((prefix, remainder.split_once('#')?)));
+    let id = linkable.map_or(remainder, |(_, (id, _))| id);
+    let doc = registry
+        .doc_ref(kind, id)
         .ok_or_else(|| LinkParseError::InvalidDocRef {
             uri: uri.to_string(),
             kind: kind.to_string(),
             expected: format!("{kind}/{}", found.id_shape()),
-        })
+        })?;
+    let Some((prefix, (_, fragment))) = linkable else {
+        return Ok(Link::Doc(doc));
+    };
+    let part = parse_part(prefix, fragment).ok_or_else(|| LinkParseError::InvalidPartFragment {
+        uri: uri.to_string(),
+        fragment: fragment.to_string(),
+        expected: format!("{prefix}<n>"),
+    })?;
+    Ok(Link::Part {
+        doc,
+        fragment: prefix,
+        part,
+    })
+}
+
+/// The part number `fragment` (the text after `#`) names: `prefix` and a
+/// number from 1, spelled as `Display` spells it, so a parsed link is
+/// written back as it was.
+fn parse_part(prefix: &str, fragment: &str) -> Option<u32> {
+    let digits = fragment.strip_prefix(prefix)?;
+    let part: u32 = digits.parse().ok()?;
+    (part > 0 && part.to_string() == digits).then_some(part)
 }
 
 /// Parses the `<path>[@<rev>][#fragment]` remainder of an `rdm:src/` URI.
@@ -367,6 +486,11 @@ impl std::fmt::Display for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Link::Doc(doc) => write!(f, "rdm:{}", doc.label()),
+            Link::Part {
+                doc,
+                fragment,
+                part,
+            } => write!(f, "rdm:{}#{fragment}{part}", doc.label()),
             Link::Code { path, rev, lines } => {
                 write!(f, "rdm:src/{path}")?;
                 if let Some(rev) = rev {
@@ -453,29 +577,147 @@ pub fn extract_links_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kind::{KindHooks, KindSpec, Layout, Roles};
+    use crate::kind::{KindHooks, KindSpec, Layout, Parts, Roles};
+
+    const WIDGET: KindSpec = KindSpec {
+        name: "widget",
+        id: "{widget}",
+        layouts: &[Layout {
+            name: "active",
+            template: "projects/{project}/widgets/{widget}.md",
+        }],
+        aliases: &[],
+        roles: Roles {
+            title: None,
+            status: None,
+            searchable: false,
+            ref_keys: &[],
+            commit: None,
+        },
+        references: &[],
+        view_check: None,
+        hooks: KindHooks::NONE,
+        parts: None,
+    };
 
     /// A registry of one made-up kind, `widget`, which rdm does not ship:
     /// the grammar of code and commit links does not depend on any kind.
     fn registry() -> KindRegistry {
         let mut registry = KindRegistry::new();
+        registry.register(WIDGET).unwrap();
         registry
-            .register(KindSpec {
-                name: "widget",
-                id: "{widget}",
-                layouts: &[Layout {
-                    name: "active",
-                    template: "projects/{project}/widgets/{widget}.md",
-                }],
-                aliases: &[],
-                roles: Roles::default(),
-                references: &[],
-                view_check: None,
-                hooks: KindHooks::default(),
-                parts: None,
-            })
-            .unwrap();
+    }
+
+    /// [`registry`] with a kind `note` whose remarks are linkable as
+    /// `#r<n>`, and a kind `memo` whose remarks are not linkable.
+    fn registry_with_parts() -> KindRegistry {
+        let mut registry = registry();
+        for (name, id, template, fragment) in [
+            (
+                "note",
+                "{note}",
+                "projects/{project}/notes/{note}.md",
+                Some("r"),
+            ),
+            ("memo", "{memo}", "projects/{project}/memos/{memo}.md", None),
+        ] {
+            let layouts = vec![Layout {
+                name: "active",
+                template,
+            }];
+            registry
+                .register(KindSpec {
+                    name,
+                    id,
+                    layouts: layouts.leak(),
+                    parts: Some(Parts {
+                        field: "remarks",
+                        name: "remark",
+                        number: "n",
+                        body: "text",
+                        fragment,
+                    }),
+                    ..WIDGET
+                })
+                .unwrap();
+        }
         registry
+    }
+
+    #[test]
+    fn a_part_link_round_trips() {
+        let registry = registry_with_parts();
+        for (uri, part) in [("rdm:note/n1#r1", 1), ("rdm:note/n1#r12", 12)] {
+            let link = parse_in(&registry, uri).unwrap();
+            assert_eq!(
+                link,
+                Link::Part {
+                    doc: DocRef::new("note", "n1"),
+                    fragment: "r",
+                    part,
+                }
+            );
+            assert_eq!(link.to_string(), uri);
+            assert_eq!(link.doc(), Some(&DocRef::new("note", "n1")));
+        }
+        assert_eq!(
+            parse_in(&registry, "rdm:note/n1"),
+            Ok(Link::Doc(DocRef::new("note", "n1")))
+        );
+    }
+
+    #[test]
+    fn a_fragment_naming_no_part_is_refused() {
+        let registry = registry_with_parts();
+        for fragment in [
+            "",
+            "r",
+            "r0",
+            "r01",
+            "r+1",
+            "r-1",
+            "x3",
+            "r1x",
+            "r 1",
+            "r1#r2",
+            "R1",
+            "3",
+            "r4294967296",
+        ] {
+            let uri = format!("rdm:note/n1#{fragment}");
+            let err = parse_in(&registry, &uri).unwrap_err();
+            assert_eq!(
+                err,
+                LinkParseError::InvalidPartFragment {
+                    uri: uri.clone(),
+                    fragment: fragment.to_string(),
+                    expected: "r<n>".to_string(),
+                }
+            );
+            assert_eq!(
+                err.to_string(),
+                format!(
+                    "invalid fragment '#{fragment}' in '{uri}' — expected #r<n>, with <n> a number from 1, or no fragment"
+                )
+            );
+        }
+        // The document is judged first.
+        assert!(matches!(
+            parse_in(&registry, "rdm:note/#r1"),
+            Err(LinkParseError::InvalidDocRef { .. })
+        ));
+    }
+
+    #[test]
+    fn a_hash_is_part_of_the_id_of_a_kind_with_no_linkable_parts() {
+        let registry = registry_with_parts();
+        for kind in ["widget", "memo"] {
+            let uri = format!("rdm:{kind}/a#r1");
+            assert_eq!(
+                parse_in(&registry, &uri),
+                Ok(Link::Doc(DocRef::new(kind, "a#r1")))
+            );
+        }
     }
 
     #[test]
