@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ResolvedValue;
 use crate::document::Document;
-use crate::model::{Plan, PlanStatus, Project, ReviewTarget};
+use crate::model::{PlanStatus, Project, ReviewTarget};
 use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 
 /// A back-reference to a plan, embedded in the phase or task it implements.
@@ -99,16 +99,6 @@ pub fn refs(target: &ReviewTarget) -> (String, String) {
             .expect("a roadmap, phase, or task always has an item ref"),
         target.label(),
     )
-}
-
-/// Build a [`PlanRefJson`] back-reference from a plan document and its slug,
-/// for embedding in the phase or task the plan implements.
-pub fn plan_ref_to_json(slug: &str, doc: &Document<Plan>) -> PlanRefJson {
-    PlanRefJson {
-        slug: slug.to_string(),
-        title: doc.frontmatter.title.clone(),
-        status: doc.frontmatter.status,
-    }
 }
 
 /// Build a [`ProjectJson`] from a project document.

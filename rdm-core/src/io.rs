@@ -263,9 +263,9 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
 /// Returns `(slug, Document<Plan>)` tuples. Returns an empty vec when the
 /// project has no `plans/` directory yet, mirroring
 /// [`list_tasks`] — a project that has never
-/// had a plan is not an error. The readers of the plan kind's typed view
-/// (phases, tasks, gates, reviews) list with it; the plans extension
-/// filters it (`rdm_ext_plans::ops::filter_plans`).
+/// had a plan is not an error. The plans extension lists and filters it
+/// (`rdm_ext_plans::ops::filter_plans`); every other extension reads plans
+/// through its `plan.*` operations.
 ///
 /// # Errors
 ///
@@ -549,8 +549,9 @@ fn resolve_alias_in(
 /// Both the caller's `target` and each plan's stored `implements` are
 /// folded by [`crate::item_ref::canonical_item_ref`] first, so
 /// `phase/auth/2` and `phase/auth/phase-2-ship` name the same item here
-/// exactly as they do for `rdm backlinks`. This is the back-reference
-/// `phase show` and `task show` list under `plans`.
+/// exactly as they do for `rdm backlinks`. `phase show` and `task show`
+/// list this back-reference through the plans extension's `plan.list`;
+/// this reader remains for the repository's measurement tooling.
 ///
 /// Returns an empty vec (never an `Io` error) when the project has no
 /// `plans/` directory yet.
@@ -574,45 +575,6 @@ pub fn plans_implementing(
         }
     }
     Ok(kept)
-}
-
-/// Lists the `change/<sha>` reviews whose `implements` names `plan/<slug>`,
-/// in review-id order.
-///
-/// This is the plan-side view of the link a change review records: `rdm
-/// plan show` surfaces it as `change_reviews`, kept distinct from the
-/// reviews *on* the plan document itself, and the `reviewed` gate reads it
-/// for its precondition (b).
-///
-/// # Errors
-///
-/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
-/// [`Error::Io`] if the reviews directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a review
-/// file has invalid frontmatter.
-pub fn change_reviews_for_plan(
-    store: &impl Store,
-    project: &str,
-    slug: &str,
-) -> Result<Vec<(String, Document<Review>)>> {
-    let wanted = crate::item_ref::ItemRef::Plan {
-        slug: slug.to_string(),
-    };
-    let mut out: Vec<(String, Document<Review>)> = list_reviews(store, project)?
-        .into_iter()
-        .filter(|(_, doc)| {
-            matches!(
-                doc.frontmatter.target,
-                crate::model::ReviewTarget::Change { .. }
-            ) && doc
-                .frontmatter
-                .implements
-                .as_ref()
-                .is_some_and(|r| r == &wanted)
-        })
-        .collect();
-    out.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(out)
 }
 
 /// Loads and parses an archived roadmap document from the store.

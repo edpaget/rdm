@@ -9,10 +9,11 @@
 //! What stays in `rdm-core` is the `plan` kind's declaration and its typed
 //! view as data — `rdm_core::model::{Plan, PlanStatus}`,
 //! `rdm_core::io::{load_plan, load_plan_at, write_plan, list_plans}`, and
-//! the two back-reference readers `rdm_core::io::plans_implementing` (the
-//! plans phases and tasks list) and `rdm_core::io::change_reviews_for_plan`
-//! — because core's kind registry and the unmoved phase and task output
-//! read it, and no extension can contribute a kind yet. A plan's
+//! the back-reference reader `rdm_core::io::plans_implementing` — because
+//! core's kind registry reads it and no extension can contribute a kind
+//! yet. Every other extension reads plans through this crate's `plan.*`
+//! operations (phases and tasks list theirs through `plan.list`), and this
+//! crate reads reviews through the reviews extension's `review.records`. A plan's
 //! verdict-derived status is written here ([`ops::set_plan_status`]), when
 //! the reviews extension calls `plan.apply-verdict` on submitting a review
 //! of the plan.

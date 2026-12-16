@@ -859,9 +859,9 @@ independently revertible. The operator has committed to the whole sequence
    built: the kernel's `Parts` already gives a link in a comment's body a
    `Locator::Part` at that comment, `Review::commit_refs` already reports a
    source `applied_commit` on its comment, and the remaining structural
-   values inside comments are not link strings. The review code still
-   reaches roadmaps, phases, tasks and plans through `rdm_core`; routing
-   those reads through host operations waits until those families move.
+   values inside comments are not link strings. The review code reaches
+   roadmaps, phases, tasks and plans only through host operations (plans
+   through `plan.list` and `plan.apply-verdict`, below).
    *Plans have moved* (phase 3 of `extract-review-workflow`): plan logic
    lives in `rdm-ext-plans`, compiled in by the default `ext-plans`
    feature — creation with its supersede flip, list filtering, the `plan
@@ -872,24 +872,42 @@ independently revertible. The operator has committed to the whole sequence
    exists only with the feature. What stays in `rdm-core` is the `plan`
    kind's declaration and typed view (`builtin_kinds::PLAN`,
    `model::{Plan, PlanStatus}`, `io::{load_plan, load_plan_at,
-   write_plan}`) and three readers of it with no policy:
-   `io::list_plans`; `io::plans_implementing`, the back-reference `phase
-   show` and `task show` list (phases and tasks have not moved, and may
-   not depend on an extension); and `io::change_reviews_for_plan`, the
-   back-reference over the review kind's `implements` that `plan show` and
-   the gate read. The numeric-phase folding they share is the phase rule
-   `item_ref::canonical_item_ref`; the `plans` rows of phase and task
-   output stay with those kinds. As with `review`, these move in phase 7
-   of `extract-roadmaps-and-tasks`. Two plan writes left with their
-   only callers: review-start `--implements` parsing and single-approved-
-   plan inference, and the verdict-derived plan status
-   (`set_plan_status`, with its superseded-is-terminal rule), are in
-   `rdm-ext-reviews`, which writes the plan through its typed view; the
-   approval allowlist is private to `rdm-ext-gates`. No extension crate
-   depends on another. Follow-up: once `rdm review` runs through a host,
-   inference reads `plan.list`, the verdict-derived status is written by
-   a `plan.*` operation (moving `set_plan_status` back to the plans
-   extension), and the gate's plan reads go through the host too.
+   write_plan}`) and two readers of it with no policy, `io::list_plans`
+   and `io::plans_implementing` (the latter now read only by the
+   repository's measurement tooling). The numeric-phase folding they
+   share is the phase rule `item_ref::canonical_item_ref`; the `plans`
+   rows of phase and task output stay with those kinds. As with `review`,
+   these move in phase 7 of `extract-roadmaps-and-tasks`. Review-start
+   `--implements` parsing and single-approved-plan inference are in
+   `rdm-ext-reviews`; the approval allowlist is private to
+   `rdm-ext-gates`. No extension crate depends on another.
+   *Plans and reviews through host operations* (phase 6 of
+   `extract-roadmaps-and-tasks`): no extension reads a plan or review
+   through the other's typed view any more. The plans extension offers
+   `plan.list` (by `implements` and status) and the operation-only
+   `plan.apply-verdict`, which holds the verdict-derived status rule
+   (`rdm_ext_plans::ops::set_plan_status`, superseded is terminal); the
+   reviews extension offers the operation-only `review.records`, each
+   review as recorded. Review submit applies a plan review's verdict
+   through `plan.apply-verdict` in the review's changeset, and a plan
+   that exists but cannot be read or written fails the submit; review
+   start infers `--implements` through `plan.list`; the `reviewed` gate
+   reads `plan.list` and one `review.records`; `plan show` reads
+   `review.records`; `phase show` and `task show` read `plan.list`; and
+   search reads `review.records`. A display read with no extension
+   offering its operation shows none; the gate, inference and submit
+   fail. rdm-server registers the plans and reviews extensions in a
+   second host, `host::reviewing_host`, for the handlers that reach these
+   operations, leaving `host()` and the `kinds()` built from it as they
+   were. Deferred: running `rdm review` and `rdm phase update` wholly as
+   operations rather than handing library functions a store joined to a
+   host (`Hosted`), and folding the server's two hosts into one. A
+   constraint for phase 7: `phase.update` → `gate.check` → `plan.list`
+   must not call back into the roadmaps extension, so if `plan.list` ever
+   resolves a phase number through `phase.get` instead of core's
+   `canonical_item_ref`, that chain re-enters `roadmaps` and fails
+   `Reentrant`; the gate would then have to pass already-canonical
+   references.
    *Worktrees have moved* (phase 4 of `extract-review-workflow`): the
    worktree probe and its fail-closed porcelain parser, the worktree-key
    and item-resolution policy, done-ness for `prune`, the review-source pin
@@ -960,12 +978,12 @@ independently revertible. The operator has committed to the whole sequence
    host without the tasks extension, search, the backlog report and the
    tree list no tasks, and every other task read fails with
    `host.unknown-operation`. The tasks extension never calls a `task.*`
-   operation through the host. Follow-up
-   (`extensions-reach-plans-and-reviews-through-host-ops`): the gate's
-   plan and review reads, `--implements` inference through `plan.list`,
-   the verdict-derived plan status, and running `rdm review` and `rdm
-   phase update` wholly through a host. `task.promote` has since moved
-   with roadmaps (below), as `roadmap.promote`.
+   operation through the host. The gate's plan and review reads,
+   `--implements` inference and the verdict-derived plan status have
+   since moved to host operations (phase 6, above); running `rdm review`
+   and `rdm phase update` wholly through a host is still deferred.
+   `task.promote` has since moved with roadmaps (below), as
+   `roadmap.promote`.
    *Roadmaps and phases have moved* (phase 2 of
    `extract-roadmaps-and-tasks`): roadmap and phase logic lives in
    `rdm-ext-roadmaps`, compiled in by the default `ext-roadmaps` feature —
