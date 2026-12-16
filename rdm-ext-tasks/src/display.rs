@@ -7,14 +7,15 @@ use rdm_core::display::{
     RenderFlavor, gate_override_label, has_tags, header_cells, join_tags, meta_bullet, plans_label,
 };
 use rdm_core::document::Document;
-use rdm_core::model::{Plan, Task};
+use rdm_core::json::PlanRefJson;
+use rdm_core::model::Task;
 
 /// Builds a single task detail document.
 fn build_task_detail(
     slug: &str,
     doc: &Document<Task>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
     flavor: RenderFlavor,
 ) -> ast::Document {
     let fm = &doc.frontmatter;
@@ -106,7 +107,7 @@ pub fn format_task_detail_with_plans(
     slug: &str,
     doc: &Document<Task>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
 ) -> String {
     build_task_detail(slug, doc, revision, plans, RenderFlavor::Terminal).to_string()
 }
@@ -127,7 +128,7 @@ pub fn format_task_detail_md_with_plans(
     slug: &str,
     doc: &Document<Task>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
 ) -> String {
     build_task_detail(slug, doc, revision, plans, RenderFlavor::Markdown).to_string()
 }
@@ -192,7 +193,6 @@ pub fn format_task_list_md(tasks: &[(String, Document<Task>)]) -> String {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-    use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{PlanStatus, Priority, TaskStatus};
 
     fn make_task_doc(
@@ -389,30 +389,8 @@ mod tests {
         assert_eq!(empty, format_task_detail_md("fix-login", &doc, None));
 
         let plans = vec![
-            (
-                "design-auth".to_string(),
-                make_plan_doc(
-                    "design-auth",
-                    "Design auth",
-                    PlanStatus::Draft,
-                    ItemRef::Task {
-                        slug: "fix-login".to_string(),
-                    },
-                    None,
-                ),
-            ),
-            (
-                "design-auth-v2".to_string(),
-                make_plan_doc(
-                    "design-auth-v2",
-                    "Design auth v2",
-                    PlanStatus::Superseded,
-                    ItemRef::Task {
-                        slug: "fix-login".to_string(),
-                    },
-                    None,
-                ),
-            ),
+            plan_ref("design-auth", "Design auth", PlanStatus::Draft),
+            plan_ref("design-auth-v2", "Design auth v2", PlanStatus::Superseded),
         ];
         let populated = format_task_detail_md_with_plans("fix-login", &doc, None, &plans);
         assert!(
@@ -421,26 +399,11 @@ mod tests {
         );
     }
 
-    fn make_plan_doc(
-        slug: &str,
-        title: &str,
-        status: PlanStatus,
-        implements: ItemRef,
-        supersedes: Option<ItemRef>,
-    ) -> Document<Plan> {
-        Document {
-            frontmatter: Plan {
-                project: "fbm".to_string(),
-                plan: slug.to_string(),
-                title: title.to_string(),
-                implements,
-                supersedes,
-                status,
-                created: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-                updated: NaiveDate::from_ymd_opt(2026, 3, 16).unwrap(),
-            },
-            body: "Plan body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+    fn plan_ref(slug: &str, title: &str, status: PlanStatus) -> PlanRefJson {
+        PlanRefJson {
+            slug: slug.to_string(),
+            title: title.to_string(),
+            status,
         }
     }
 }

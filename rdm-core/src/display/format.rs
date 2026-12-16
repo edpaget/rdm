@@ -6,8 +6,6 @@
 /// public `format_<view>` / `format_<view>_md` entry points are thin wrappers
 /// that pick the flavor and render to a string.
 use crate::ast;
-use crate::document::Document;
-use crate::model::Plan;
 
 /// Which output dialect a builder renders.
 ///
@@ -85,14 +83,14 @@ pub fn gate_override_label(o: &crate::model::GateOverride) -> String {
 /// Shared by the phase detail view here and the task detail view in the
 /// tasks extension (`rdm_ext_tasks::display`).
 #[must_use]
-pub fn plans_label(plans: &[(String, Document<Plan>)]) -> Option<String> {
+pub fn plans_label(plans: &[crate::json::PlanRefJson]) -> Option<String> {
     if plans.is_empty() {
         return None;
     }
     Some(
         plans
             .iter()
-            .map(|(slug, d)| format!("{slug} ({})", d.frontmatter.status))
+            .map(|plan| format!("{} ({})", plan.slug, plan.status))
             .collect::<Vec<_>>()
             .join(", "),
     )

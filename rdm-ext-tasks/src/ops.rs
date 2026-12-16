@@ -67,6 +67,29 @@ pub fn is_active(status: TaskStatus) -> bool {
     )
 }
 
+/// The plans implementing task `slug`, in slug order, as the plans
+/// extension's `plan.list` reports them through `calls`; none when no
+/// extension offers it.
+///
+/// # Errors
+///
+/// [`Error::Host`] with `plan.list`'s error: a plan that does not parse, or
+/// a project that does not exist.
+pub fn task_plans(
+    calls: &mut impl rdm_extkit::items::Calls,
+    project: &str,
+    slug: &str,
+) -> Result<Vec<rdm_core::json::PlanRefJson>> {
+    let item = rdm_core::item_ref::ItemRef::Task {
+        slug: slug.to_string(),
+    };
+    match rdm_extkit::items::PlanItems::new(calls).plans_implementing(project, &item, None) {
+        Ok(plans) => Ok(plans),
+        Err(err) if rdm_extkit::items::is_unoffered(&err) => Ok(Vec::new()),
+        Err(err) => Err(Error::Host(err)),
+    }
+}
+
 /// The `started_head` recorded on task `slug`, if any: what a status write
 /// passes to `rdm_extkit::status::prepare_write` as the recorded value.
 ///

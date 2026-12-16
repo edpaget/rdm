@@ -2945,8 +2945,20 @@ fn the_roadmap_file_is_never_a_phase() {
     );
     assert!(not_found(updated.map(drop)));
     for identifier in ["roadmap", "phase-1-roadmap"] {
+        // A host of no extension: the phase is refused before its plans
+        // are read.
+        let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
         let shown = rdm_ext_roadmaps::ops::phase::phase_view(
-            &store, "fbm", "two-way", identifier, None, false,
+            &mut rdm_extkit::items::Hosted::new(
+                &mut store.clone(),
+                &mut host,
+                rdm_host::CallContext::new(None),
+            ),
+            "fbm",
+            "two-way",
+            identifier,
+            None,
+            false,
         );
         assert!(
             matches!(shown, Err(Error::Core(CoreError::PhaseNotFound(_)))),

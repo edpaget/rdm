@@ -18,3 +18,6 @@ serde_json = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+# `phase.show` reads the plans implementing a phase through `plan.list`; its
+# tests run against the real extension serving it.
+rdm-ext-plans = { path = "../rdm-ext-plans" }

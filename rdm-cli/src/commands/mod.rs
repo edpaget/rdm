@@ -517,8 +517,8 @@ pub(crate) fn source_binding(
     feature = "ext-roadmaps",
     feature = "ext-runs",
     feature = "ext-search",
-    all(feature = "git", feature = "ext-reviews"),
-    all(feature = "ext-tasks", feature = "ext-gates")
+    feature = "ext-tasks",
+    all(feature = "git", feature = "ext-reviews")
 ))]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
     store: &'a mut S,

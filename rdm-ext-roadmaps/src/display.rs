@@ -9,7 +9,8 @@ use rdm_core::display::{
     meta_bullet, plans_label,
 };
 use rdm_core::document::Document;
-use rdm_core::model::{Phase, Plan, Roadmap};
+use rdm_core::json::PlanRefJson;
+use rdm_core::model::{Phase, Roadmap};
 
 use crate::json::roadmap_progress_label;
 
@@ -151,7 +152,7 @@ fn build_phase_detail(
     stem: &str,
     doc: &Document<Phase>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
     flavor: RenderFlavor,
 ) -> ast::Document {
     let fm = &doc.frontmatter;
@@ -252,7 +253,7 @@ pub fn format_phase_detail_with_plans(
     stem: &str,
     doc: &Document<Phase>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
 ) -> String {
     build_phase_detail(stem, doc, revision, plans, RenderFlavor::Terminal).to_string()
 }
@@ -273,7 +274,7 @@ pub fn format_phase_detail_md_with_plans(
     stem: &str,
     doc: &Document<Phase>,
     revision: Option<&str>,
-    plans: &[(String, Document<Plan>)],
+    plans: &[PlanRefJson],
 ) -> String {
     build_phase_detail(stem, doc, revision, plans, RenderFlavor::Markdown).to_string()
 }
@@ -458,7 +459,6 @@ pub fn format_dependency_graph(graph: &[(String, Vec<String>)]) -> String {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-    use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{PhaseStatus, PlanStatus, Priority};
 
     fn make_phase_doc(num: u32, title: &str, status: PhaseStatus) -> Document<Phase> {
@@ -991,26 +991,11 @@ mod tests {
         assert!(!format_phase_detail_md("phase-2-service", &doc, None).contains("Prev:"));
     }
 
-    fn make_plan_doc(
-        slug: &str,
-        title: &str,
-        status: PlanStatus,
-        implements: ItemRef,
-        supersedes: Option<ItemRef>,
-    ) -> Document<Plan> {
-        Document {
-            frontmatter: Plan {
-                project: "fbm".to_string(),
-                plan: slug.to_string(),
-                title: title.to_string(),
-                implements,
-                supersedes,
-                status,
-                created: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-                updated: NaiveDate::from_ymd_opt(2026, 3, 16).unwrap(),
-            },
-            body: "Plan body.".to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+    fn plan_ref(slug: &str, title: &str, status: PlanStatus) -> PlanRefJson {
+        PlanRefJson {
+            slug: slug.to_string(),
+            title: title.to_string(),
+            status,
         }
     }
 
@@ -1022,19 +1007,7 @@ mod tests {
         // With no plans the output must match the plain markdown formatter.
         assert_eq!(empty, format_phase_detail_md("phase-1-design", &doc, None));
 
-        let plans = vec![(
-            "design-auth".to_string(),
-            make_plan_doc(
-                "design-auth",
-                "Design auth",
-                PlanStatus::Approved,
-                ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "phase-1-design".to_string(),
-                },
-                None,
-            ),
-        )];
+        let plans = vec![plan_ref("design-auth", "Design auth", PlanStatus::Approved)];
         let populated = format_phase_detail_md_with_plans("phase-1-design", &doc, None, &plans);
         assert!(
             populated.contains("- **Plans:** design-auth (approved)"),

@@ -101,6 +101,15 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
     with_trusted(builtins(), global, cache.as_ref()).build()
 }
 
+/// The host of this build's built-in extensions alone, with no executable
+/// extension: building it starts nothing. For a derived command that reads
+/// through an operation a built-in serves (`phase show` and `task show`
+/// reading `plan.list`), so the command never starts a trusted executable.
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+pub(crate) fn builtin_host() -> ExtensionHost<'static> {
+    builtins().build()
+}
+
 /// [`host`] without a manifest cache, so registering it starts every
 /// trusted executable: what `rdm ext doctor` checks.
 pub(crate) fn doctor_host(global: &GlobalConfig) -> ExtensionHost<'static> {

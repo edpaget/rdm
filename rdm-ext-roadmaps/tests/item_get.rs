@@ -16,9 +16,12 @@ const ROADMAP: &str = "rm";
 /// Frontmatter that does not parse as any document.
 const UNPARSEABLE: &str = "---\nphase: [unclosed\n---\n";
 
+/// The roadmaps extension, and the plans extension whose `plan.list`
+/// `phase.show` reads.
 fn host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
         .extension(Box::new(RoadmapsExtension::new()))
+        .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     host

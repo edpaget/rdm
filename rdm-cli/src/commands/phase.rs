@@ -207,13 +207,14 @@ pub fn run(
             // Implementation plans implementing this phase. Note that under
             // `--at <sha>` only the *body* is historical — the plan list
             // always reflects current state, matching `Revision:` semantics.
-            let plans = rdm_core::io::plans_implementing(
-                store,
+            // Read through `plan.list`, on a host of the built-ins alone, so
+            // the command starts no trusted executable.
+            let mut host = crate::extensions::builtin_host();
+            let plans = rdm_ext_roadmaps::ops::phase::phase_plans(
+                &mut commands::hosted(store, &mut host),
                 &project,
-                &rdm_core::item_ref::ItemRef::Phase {
-                    roadmap: roadmap.clone(),
-                    stem: stem.clone(),
-                },
+                &roadmap,
+                &stem,
             )
             .context("failed to list plans implementing this phase")?;
 

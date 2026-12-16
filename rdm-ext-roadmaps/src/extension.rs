@@ -1285,7 +1285,7 @@ impl Extension for RoadmapsExtension {
                     at,
                 } = KIT.input(raw)?;
                 crate::ops::phase::phase_view(
-                    &store,
+                    &mut store,
                     &project,
                     &roadmap,
                     &stem,

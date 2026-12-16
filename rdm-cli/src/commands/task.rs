@@ -123,11 +123,14 @@ pub fn run(
             }
             // Implementation plans implementing this task. Under `--at <sha>`
             // only the *body* is historical — the plan list always reflects
-            // current state, matching `Revision:` semantics.
-            let plans = rdm_core::io::plans_implementing(
-                store,
+            // current state, matching `Revision:` semantics. Read through
+            // `plan.list`, on a host of the built-ins alone, so the command
+            // starts no trusted executable.
+            let mut host = crate::extensions::builtin_host();
+            let plans = rdm_ext_tasks::ops::task_plans(
+                &mut commands::hosted(store, &mut host),
                 &project,
-                &rdm_core::item_ref::ItemRef::Task { slug: slug.clone() },
+                &slug,
             )
             .context("failed to list plans implementing this task")?;
 
@@ -142,12 +145,7 @@ pub fn run(
                     display::format_task_detail_md_with_plans(&slug, &doc, revision, &plans)
                 ),
                 OutputFormat::Json => {
-                    let j = json::task_to_json(&slug, &doc, revision).with_plans(
-                        plans
-                            .iter()
-                            .map(|(s, d)| rdm_core::json::plan_ref_to_json(s, d))
-                            .collect(),
-                    );
+                    let j = json::task_to_json(&slug, &doc, revision).with_plans(plans);
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&j).context("failed to serialize task")?

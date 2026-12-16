@@ -609,20 +609,9 @@ impl Extension for TasksExtension {
                 }
                 // Under `at` only the body is historical; the plans always
                 // reflect the current state, as the command's do.
-                let plans = rdm_core::io::plans_implementing(
-                    &store,
-                    &project,
-                    &ItemRef::Task { slug: slug.clone() },
-                )
-                .map_err(|e| KIT.core(e))?;
-                KIT.output(
-                    json::task_to_json(&slug, &doc, at.as_deref()).with_plans(
-                        plans
-                            .iter()
-                            .map(|(s, d)| core_json::plan_ref_to_json(s, d))
-                            .collect(),
-                    ),
-                )
+                let plans = crate::ops::task_plans(&mut store, &project, &slug)
+                    .map_err(crate::Error::into_extension_error)?;
+                KIT.output(json::task_to_json(&slug, &doc, at.as_deref()).with_plans(plans))
             }
             "task.get" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;

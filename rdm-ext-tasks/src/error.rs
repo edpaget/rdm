@@ -18,6 +18,10 @@ pub enum Error {
     /// An `rdm_core` error: a task, roadmap, phase or project that cannot be
     /// read or written.
     Core(rdm_core::error::Error),
+    /// A host operation reading an item another extension owns failed:
+    /// that operation's error, whose message this one prints and whose code
+    /// and class it keeps.
+    Host(ExtensionError),
     /// A task merge named the survivor as one of its own sources — a task
     /// cannot be merged into itself. Carries the offending slug.
     TaskMergeIntoSelf(String),
@@ -40,6 +44,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::Host(err) => f.write_str(&err.message),
             Error::TaskMergeIntoSelf(slug) => {
                 write!(
                     f,
@@ -78,6 +83,12 @@ impl From<rdm_core::error::Error> for Error {
     }
 }
 
+impl From<ExtensionError> for Error {
+    fn from(err: ExtensionError) -> Self {
+        Error::Host(err)
+    }
+}
+
 impl From<rdm_core::kernel::Error> for Error {
     fn from(err: rdm_core::kernel::Error) -> Self {
         Error::Core(err.into())
@@ -94,11 +105,12 @@ impl Error {
     /// The class this error had as an `rdm_core` error, from the one table
     /// `rdm_extkit::class_of` keeps for core errors: a state conflict is
     /// `conflict`, a validation failure of what the caller passed
-    /// `invalid-input`.
+    /// `invalid-input`; a host error keeps its own.
     #[must_use]
     pub fn class(&self) -> ErrorClass {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
+            Error::Host(err) => err.class,
             Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
             Error::StartHeadAlreadyRecorded { .. } => ErrorClass::Conflict,
         }
@@ -106,7 +118,8 @@ impl Error {
 
     /// The error as the tasks extension reports it from an operation.
     ///
-    /// A core error goes through the `tasks` kit's core mapping. A task
+    /// A core error goes through the `tasks` kit's core mapping, and a host
+    /// error is returned as the operation reported it. A task
     /// refusal keeps its message and gets the code `tasks.<variant in
     /// kebab-case>` (`tasks.task-merge-into-self`) and its
     /// [`class`](Self::class), so every `task.*` error code and class is the
@@ -116,6 +129,7 @@ impl Error {
         let kit = Kit::new(crate::TasksExtension::NAME);
         match self {
             Error::Core(err) => kit.core(err),
+            Error::Host(err) => err,
             err => {
                 let debug = format!("{err:?}");
                 let variant: String = debug
@@ -136,6 +150,19 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_error_prints_its_message_and_keeps_its_code_and_class() {
+        let host = ExtensionError::new("plans.bad", "it broke", ErrorClass::Conflict);
+        let err = Error::from(host);
+        assert_eq!(err.to_string(), "it broke");
+        assert!(std::error::Error::source(&err).is_none());
+        let ext = err.into_extension_error();
+        assert_eq!(
+            (ext.code.as_str(), ext.class),
+            ("plans.bad", ErrorClass::Conflict)
+        );
+    }
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {

@@ -1065,15 +1065,11 @@ pub fn phase_detail_json(
     neighbours: (Option<&str>, Option<&str>),
     at: Option<&str>,
     no_body: bool,
-    plans: &[(String, Document<rdm_core::model::Plan>)],
+    plans: &[rdm_core::json::PlanRefJson],
 ) -> Result<serde_json::Value> {
     let (prev, next) = neighbours;
-    let j = crate::json::phase_to_json(stem, doc, roadmap, prev, next, at).with_plans(
-        plans
-            .iter()
-            .map(|(s, d)| rdm_core::json::plan_ref_to_json(s, d))
-            .collect(),
-    );
+    let j =
+        crate::json::phase_to_json(stem, doc, roadmap, prev, next, at).with_plans(plans.to_vec());
     let mut j = serde_json::to_value(j).map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
     if !no_body && at.is_none() {
         j["estimate_snapshot"] = serde_json::Value::String(phase_estimate_snapshot(doc)?);
@@ -1081,41 +1077,60 @@ pub fn phase_detail_json(
     Ok(j)
 }
 
+/// The plans implementing phase `stem` of `roadmap`, in slug order, as the
+/// plans extension's `plan.list` reports them through `calls`; none when
+/// no extension offers it.
+///
+/// # Errors
+///
+/// [`Error::Host`] with `plan.list`'s error: a plan that does not parse, or
+/// a project that does not exist.
+pub fn phase_plans(
+    calls: &mut impl rdm_extkit::items::Calls,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+) -> Result<Vec<rdm_core::json::PlanRefJson>> {
+    let item = rdm_core::item_ref::ItemRef::Phase {
+        roadmap: roadmap.to_string(),
+        stem: stem.to_string(),
+    };
+    match rdm_extkit::items::PlanItems::new(calls).plans_implementing(project, &item, None) {
+        Ok(plans) => Ok(plans),
+        Err(err) if rdm_extkit::items::is_unoffered(&err) => Ok(Vec::new()),
+        Err(err) => Err(Error::Host(err)),
+    }
+}
+
 /// What `rdm phase show --format json` prints for phase `identifier` (a
 /// stem or number) of `roadmap`: [`phase_detail_json`] over the phase now
 /// or, with `at`, its body as it was at revision `at`, its body emptied
-/// under `no_body`; its neighbours and plans are always as they are now.
+/// under `no_body`; its neighbours and plans ([`phase_plans`], through
+/// `store`'s host) are always as they are now.
 ///
 /// # Errors
 ///
 /// As [`resolve_phase_stem`], [`rdm_core::io::load_phase`] /
-/// [`rdm_core::io::load_phase_at`], [`list_phases`],
-/// [`rdm_core::io::plans_implementing`] and [`phase_detail_json`].
-pub fn phase_view(
-    store: &impl rdm_core::store::VersionedStore,
+/// [`rdm_core::io::load_phase_at`], [`list_phases`], [`phase_plans`] and
+/// [`phase_detail_json`].
+pub fn phase_view<S: rdm_core::store::VersionedStore + rdm_extkit::items::Calls>(
+    store: &mut S,
     project: &str,
     roadmap: &str,
     identifier: &str,
     at: Option<&str>,
     no_body: bool,
 ) -> Result<serde_json::Value> {
-    let stem = resolve_phase_stem(store, project, roadmap, identifier)?;
+    let stem = resolve_phase_stem(&*store, project, roadmap, identifier)?;
     let mut doc = match at {
-        Some(sha) => rdm_core::io::load_phase_at(store, project, roadmap, &stem, sha)?,
-        None => rdm_core::io::load_phase(store, project, roadmap, &stem)?,
+        Some(sha) => rdm_core::io::load_phase_at(&*store, project, roadmap, &stem, sha)?,
+        None => rdm_core::io::load_phase(&*store, project, roadmap, &stem)?,
     };
     if no_body {
         doc.body = String::new();
     }
-    let phases = list_phases(store, project, roadmap)?;
-    let plans = rdm_core::io::plans_implementing(
-        store,
-        project,
-        &rdm_core::item_ref::ItemRef::Phase {
-            roadmap: roadmap.to_string(),
-            stem: stem.clone(),
-        },
-    )?;
+    let phases = list_phases(&*store, project, roadmap)?;
+    let plans = phase_plans(store, project, roadmap, &stem)?;
     phase_detail_json(
         &stem,
         &doc,
