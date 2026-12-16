@@ -25,7 +25,9 @@
 //!   `review.comment`, `review.submit`, `review.update`, `review.pending`,
 //!   `review.restamp`, `review.delete`, and the read-only
 //!   `review.annotations`, the review comments anchored on a code location,
-//!   which `link.backlinks` calls.
+//!   which `link.backlinks` calls, and the read-only `review.records`, every
+//!   review of a project as recorded ([`json::ReviewRecordJson`]), which
+//!   other extensions read reviews through.
 //! - **Direct calls** by the adapters that do not run through the host:
 //!   `rdm review …`, `rdm backlinks`, and the HTTP server.
 //! - **[`code_annotations`]**, the one composition of a code location's

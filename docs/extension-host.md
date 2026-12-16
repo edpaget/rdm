@@ -814,6 +814,14 @@ restamp` writes). And `task.fold-into` (mutating; input `{project, slug,
 roadmap, stem}`): marks the task done, its body ending with a pointer to
 the phase it was consolidated into, and returns it as `task.get` does —
 what `roadmap.promote` writes to the task once it has created the phase.
+And the `reviews` extension's `review.records` (read-only; input
+`{project, no_body?}`): every review of the project as its document
+records it, sorted by id, with no anchor resolved — `{id, author, target,
+state, verdict?, submitted?, implements?, follows?, body, comments}`,
+`target` in the stored mapping, `implements` as a tagged `{kind, …}`
+mapping and `comments` the comment bodies in order; `no_body` leaves
+`body` empty and `comments` empty. It is what the reviewed gate, `plan
+show` and search read reviews through.
 
 ### Excluded (33)
 

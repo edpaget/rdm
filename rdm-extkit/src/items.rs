@@ -19,7 +19,8 @@
 //! A project's tasks are read in one call: `task.records` (every task with
 //! its body and stamps) or `task.list` (the filtered summaries); its
 //! roadmaps, each with its computed status and its phases, likewise:
-//! `roadmap.records`. A phase's review stamp is written through
+//! `roadmap.records`; its reviews, each as recorded, likewise:
+//! `review.records`. A phase's review stamp is written through
 //! `phase.stamp-review`, a task's consolidation into a phase through
 //! `task.fold-into`.
 //!
@@ -36,7 +37,9 @@
 
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Difficulty, ModelTier, PhaseStatus, Priority, TaskStatus};
+use rdm_core::model::{
+    Difficulty, ModelTier, PhaseStatus, Priority, ReviewState, ReviewTarget, TaskStatus, Verdict,
+};
 use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
 use serde::Deserialize;
@@ -411,6 +414,39 @@ pub struct PhaseRecord {
     pub model: Option<ModelTier>,
 }
 
+/// One review as `review.records` reports it: what its document records,
+/// without anchor resolution; `body` empty and `comments` none when read
+/// without bodies.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReviewRecord {
+    /// The review's id.
+    pub id: String,
+    /// Who authored it.
+    pub author: String,
+    /// What it reviews.
+    pub target: ReviewTarget,
+    /// Its lifecycle state.
+    pub state: ReviewState,
+    /// Its verdict, once submitted.
+    #[serde(default)]
+    pub verdict: Option<Verdict>,
+    /// When it was submitted.
+    #[serde(default)]
+    pub submitted: Option<chrono::DateTime<chrono::Utc>>,
+    /// The plan a `change/` review's change implements.
+    #[serde(default)]
+    pub implements: Option<ItemRef>,
+    /// The id of the change review this one follows.
+    #[serde(default)]
+    pub follows: Option<String>,
+    /// Its summary body.
+    #[serde(default)]
+    pub body: String,
+    /// Each comment's body, in comment order.
+    #[serde(default)]
+    pub comments: Vec<String>,
+}
+
 /// An item operation's output that is not the shape its caller reads.
 fn malformed(op: &str, err: &serde_json::Error) -> ExtensionError {
     ExtensionError::new(
@@ -764,6 +800,28 @@ impl<C: Calls> PlanItems<C> {
             Err(err) => return Err(err),
         };
         serde_json::from_value(read).map_err(|err| malformed("task.list", &err))
+    }
+
+    /// Every review of `project`, sorted by id, as recorded
+    /// (`review.records`); with `with_bodies` false, without its body and
+    /// comment bodies.
+    ///
+    /// # Errors
+    ///
+    /// `review.records`' error: a review that does not parse, a project
+    /// that does not exist, or no extension offering the operation
+    /// ([`is_unoffered`]).
+    pub fn reviews(
+        &mut self,
+        project: &str,
+        with_bodies: bool,
+    ) -> Result<Vec<ReviewRecord>, ExtensionError> {
+        let mut input = json!({ "project": project });
+        if !with_bodies {
+            input["no_body"] = json!(true);
+        }
+        let read = self.calls.call("review.records", input)?;
+        serde_json::from_value(read).map_err(|err| malformed("review.records", &err))
     }
 
     /// Sets the task `slug` in `project` to `needs-review`, stamped with

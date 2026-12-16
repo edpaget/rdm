@@ -11,6 +11,10 @@
 //! operations from a store's own typed view instead, for tests whose items
 //! are written to the store; [`seed`] writes roadmaps and phases there.
 //!
+//! [`PlanReviewStub`] does the same for the plans and reviews extensions:
+//! it offers `review.records` over a fixed list of reviews
+//! ([`StubReview`]), logging each call as `<op> <input>`.
+//!
 //! Compiled only with the `test-support` cargo feature, which a crate
 //! enables as a dev-dependency feature.
 
@@ -637,6 +641,129 @@ impl Extension for ItemsStub {
             "roadmap.get" => self.roadmap_get(&raw),
             "roadmap.show" => self.roadmap_show(&raw),
             other => Err(STUB.unknown_operation(other)),
+        }
+    }
+}
+
+/// One review [`PlanReviewStub`] knows, as `review.records` reports it.
+#[derive(Clone)]
+pub struct StubReview {
+    pub id: &'static str,
+    pub author: &'static str,
+    pub target: rdm_core::model::ReviewTarget,
+    pub state: rdm_core::model::ReviewState,
+    pub verdict: Option<rdm_core::model::Verdict>,
+    pub implements: Option<rdm_core::item_ref::ItemRef>,
+    pub follows: Option<&'static str>,
+    pub body: &'static str,
+    pub comments: Vec<&'static str>,
+}
+
+impl StubReview {
+    /// A draft review `id` of `target` by `stub`, with no verdict, plan,
+    /// follow-up, body or comments.
+    #[must_use]
+    pub fn new(id: &'static str, target: rdm_core::model::ReviewTarget) -> StubReview {
+        StubReview {
+            id,
+            author: "stub",
+            target,
+            state: rdm_core::model::ReviewState::Draft,
+            verdict: None,
+            implements: None,
+            follows: None,
+            body: "",
+            comments: Vec::new(),
+        }
+    }
+
+    /// The review's record; without bodies, its body is empty and its
+    /// comments are not listed.
+    fn record(&self, with_bodies: bool) -> Value {
+        let mut out = json!({
+            "id": self.id,
+            "author": self.author,
+            "target": serde_json::to_value(&self.target).expect("a target serialises"),
+            "state": self.state.to_string(),
+            "body": if with_bodies { self.body } else { "" },
+            "comments": if with_bodies { self.comments.clone() } else { Vec::new() },
+        });
+        if let Some(verdict) = self.verdict {
+            out["verdict"] = json!(verdict.to_string());
+        }
+        if let Some(implements) = &self.implements {
+            out["implements"] = serde_json::to_value(implements).expect("a reference serialises");
+        }
+        if let Some(follows) = self.follows {
+            out["follows"] = json!(follows);
+        }
+        out
+    }
+}
+
+const PLAN_REVIEW_STUB: Kit = Kit::new("plan-review-stub");
+
+/// A stand-in for the plans and reviews extensions: `review.records` over
+/// [`reviews`](Self::reviews), sorted by id, recording each call as
+/// `<op> <input>`. A review it knows exists only in its list, never on
+/// disk.
+pub struct PlanReviewStub {
+    pub reviews: Vec<StubReview>,
+    pub calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl PlanReviewStub {
+    /// A stand-in answering for `reviews`, with its call log.
+    #[must_use]
+    pub fn new(reviews: Vec<StubReview>) -> (PlanReviewStub, Arc<Mutex<Vec<String>>>) {
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        (
+            PlanReviewStub {
+                reviews,
+                calls: Arc::clone(&calls),
+            },
+            calls,
+        )
+    }
+
+    fn review_records(&self, input: &Value) -> Value {
+        let with_bodies = !input["no_body"].as_bool().unwrap_or(false);
+        let mut reviews: Vec<&StubReview> = self.reviews.iter().collect();
+        reviews.sort_by_key(|review| review.id);
+        Value::Array(
+            reviews
+                .into_iter()
+                .map(|review| review.record(with_bodies))
+                .collect(),
+        )
+    }
+}
+
+impl Extension for PlanReviewStub {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        PLAN_REVIEW_STUB.manifest(
+            "0.1.0",
+            vec![stub_op(
+                "review.records",
+                json!({ "project": project(), "no_body": boolean() }),
+                false,
+            )],
+        )
+    }
+
+    fn call(
+        &mut self,
+        op: &str,
+        raw: Value,
+        _host: &mut dyn Host,
+    ) -> Result<Value, ExtensionError> {
+        self.calls
+            .lock()
+            .expect("the call log is not poisoned")
+            .push(format!("{op} {raw}"));
+        match op {
+            "review.records" => Ok(self.review_records(&raw)),
+            other => Err(PLAN_REVIEW_STUB.unknown_operation(other)),
         }
     }
 }

@@ -80,7 +80,7 @@ mod tests {
     /// The built-in operations no derived command serves: the kernel's
     /// queries, and the models, gates, reviews, worktrees, roadmaps and
     /// tasks extensions' operations other extensions call through the host.
-    const OPERATION_ONLY: [&str; 17] = [
+    const OPERATION_ONLY: [&str; 18] = [
         "doc.list",
         "doc.get",
         "edge.list",
@@ -89,6 +89,7 @@ mod tests {
         "model.step",
         "gate.check",
         "review.annotations",
+        "review.records",
         "worktree.status",
         "roadmap.get",
         "roadmap.records",

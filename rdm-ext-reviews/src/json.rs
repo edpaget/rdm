@@ -625,6 +625,72 @@ pub fn review_reading_to_json(
     .with_source_note(reading.source_note)
 }
 
+/// One review as another extension reads it (`review.records`): what its
+/// document records, without resolving any anchor.
+///
+/// `target` is [`ReviewTarget`]'s stored mapping and `implements`
+/// [`ItemRef`](rdm_core::item_ref::ItemRef)'s tagged mapping, so a reader
+/// deserialises both with their plain derives. Without bodies, `body` is
+/// empty and `comments` lists none.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewRecordJson {
+    /// The review's id.
+    pub id: String,
+    /// Who authored it.
+    pub author: String,
+    /// What it reviews.
+    pub target: ReviewTarget,
+    /// Its lifecycle state.
+    pub state: ReviewState,
+    /// Its verdict, once submitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    /// When it was submitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub submitted: Option<DateTime<Utc>>,
+    /// The plan a `change/` review's change implements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implements: Option<rdm_core::item_ref::ItemRef>,
+    /// The id of the change review this one follows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    /// Its summary body.
+    pub body: String,
+    /// Each comment's body, in comment order.
+    pub comments: Vec<String>,
+}
+
+/// The record of review `id`; with `with_bodies` false, its body is empty
+/// and its comments are not listed.
+#[must_use]
+pub fn review_record_to_json(
+    id: &str,
+    doc: &Document<Review>,
+    with_bodies: bool,
+) -> ReviewRecordJson {
+    let fm = &doc.frontmatter;
+    ReviewRecordJson {
+        id: id.to_string(),
+        author: fm.author.clone(),
+        target: fm.target.clone(),
+        state: fm.state,
+        verdict: fm.verdict,
+        submitted: fm.submitted,
+        implements: fm.implements.clone(),
+        follows: fm.follows.clone(),
+        body: if with_bodies {
+            doc.body.clone()
+        } else {
+            String::new()
+        },
+        comments: if with_bodies {
+            fm.comments.iter().map(|c| c.body.clone()).collect()
+        } else {
+            Vec::new()
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

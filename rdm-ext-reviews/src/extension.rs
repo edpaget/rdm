@@ -226,6 +226,18 @@ fn operations() -> Vec<OperationSpec> {
             &[],
             None,
         ),
+        op(
+            "review.records",
+            "Every review of a project as recorded, by id, with no anchor resolved",
+            &["project"],
+            json!({ "project": project(), "no_body": boolean() }),
+            array_of(object_with(&[
+                "id", "author", "target", "state", "body", "comments",
+            ])),
+            false,
+            &[],
+            None,
+        ),
     ]
 }
 
@@ -254,6 +266,14 @@ struct ListInput {
     mine: bool,
     #[serde(default)]
     open_comments: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordsInput {
+    project: String,
+    #[serde(default)]
+    no_body: bool,
 }
 
 #[derive(Deserialize)]
@@ -961,6 +981,16 @@ impl Extension for ReviewsExtension {
                     })
                     .collect::<Result<Vec<_>, ExtensionError>>()?;
                 Ok(json!({ "parts": parts }))
+            }
+            "review.records" => {
+                let RecordsInput { project, no_body } = KIT.input(raw)?;
+                let reviews = rdm_core::io::list_reviews(&store, &project).map_err(core)?;
+                KIT.output(
+                    reviews
+                        .iter()
+                        .map(|(id, doc)| json::review_record_to_json(id, doc, !no_body))
+                        .collect::<Vec<_>>(),
+                )
             }
             "review.delete" => {
                 let DeleteInput {

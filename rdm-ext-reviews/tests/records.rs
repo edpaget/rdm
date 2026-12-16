@@ -1,0 +1,159 @@
+//! `review.records`: every review of a project as its document records it,
+//! read through the host the way another extension reads it
+//! (`rdm_extkit::items::PlanItems::reviews`).
+
+use chrono::{TimeZone, Utc};
+use rdm_core::document::Document;
+use rdm_core::item_ref::ItemRef;
+use rdm_core::model::{
+    Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict,
+};
+use rdm_core::store::MemoryStore;
+use rdm_ext_reviews::ReviewsExtension;
+use rdm_extkit::items::{PlanItems, ReviewRecord, TopLevel};
+use rdm_host::{CallContext, ExtensionHost};
+
+const PROJECT: &str = "demo";
+
+fn comment(id: u32, body: &str) -> ReviewComment {
+    ReviewComment {
+        anchor_state: None,
+        intended_path: None,
+        document: None,
+        id,
+        doc: None,
+        status: ReviewCommentStatus::Open,
+        applied_commit: None,
+        applied_commit_repo: None,
+        anchor: None,
+        body: body.to_string(),
+        reply: None,
+    }
+}
+
+/// A submitted follow-up change review implementing `plan-one`, with two
+/// comments, beside a task review whose id sorts first.
+fn store() -> MemoryStore {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
+    let review = |id: &str, target, follows: Option<&str>, comments| Review {
+        id: id.to_string(),
+        author: "reviewer".to_string(),
+        target,
+        state: ReviewState::Submitted,
+        verdict: Some(Verdict::Approve),
+        created: Utc.with_ymd_and_hms(2026, 9, 13, 12, 0, 0).unwrap(),
+        submitted: Some(Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
+        created_commit: None,
+        implements: follows.map(|_| ItemRef::Plan {
+            slug: "plan-one".to_string(),
+        }),
+        change_branch: None,
+        follows: follows.map(str::to_string),
+        comments,
+    };
+    for (doc, body) in [
+        (
+            review(
+                "2026-09-13-1200-tipp",
+                ReviewTarget::Change {
+                    head: "b".repeat(40),
+                    base: Some("a".repeat(40)),
+                },
+                Some("2026-09-13-1000-root"),
+                vec![comment(1, "First finding."), comment(2, "Second finding.")],
+            ),
+            "Looks right.",
+        ),
+        (
+            review(
+                "2026-09-13-0900-task",
+                ReviewTarget::Item(ItemRef::Task {
+                    slug: "solo".to_string(),
+                }),
+                None,
+                Vec::new(),
+            ),
+            "",
+        ),
+    ] {
+        let id = doc.id.clone();
+        rdm_core::io::write_review(
+            &mut store,
+            PROJECT,
+            &id,
+            &Document {
+                frontmatter: doc,
+                body: body.to_string(),
+                unknown: rdm_core::document::UnknownKeys::default(),
+            },
+        )
+        .unwrap();
+    }
+    store
+}
+
+fn records(store: &mut MemoryStore, with_bodies: bool) -> Vec<ReviewRecord> {
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(ReviewsExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    PlanItems::new(TopLevel::new(&mut host, store, CallContext::new(None)))
+        .reviews(PROJECT, with_bodies)
+        .unwrap()
+}
+
+#[test]
+fn a_follow_up_change_review_round_trips_through_review_records() {
+    let mut store = store();
+    let records = records(&mut store, true);
+    assert_eq!(
+        records.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["2026-09-13-0900-task", "2026-09-13-1200-tipp"],
+        "records are sorted by id"
+    );
+    assert_eq!(
+        records[1],
+        ReviewRecord {
+            id: "2026-09-13-1200-tipp".to_string(),
+            author: "reviewer".to_string(),
+            target: ReviewTarget::Change {
+                head: "b".repeat(40),
+                base: Some("a".repeat(40)),
+            },
+            state: ReviewState::Submitted,
+            verdict: Some(Verdict::Approve),
+            submitted: Some(Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
+            implements: Some(ItemRef::Plan {
+                slug: "plan-one".to_string(),
+            }),
+            follows: Some("2026-09-13-1000-root".to_string()),
+            body: "Looks right.\n".to_string(),
+            comments: vec!["First finding.".to_string(), "Second finding.".to_string()],
+        }
+    );
+    assert_eq!(
+        records[0].target,
+        ReviewTarget::Item(ItemRef::Task {
+            slug: "solo".to_string()
+        })
+    );
+    assert_eq!(records[0].implements, None);
+    assert_eq!(records[0].follows, None);
+}
+
+#[test]
+fn without_bodies_a_record_carries_no_body_and_no_comments() {
+    let mut store = store();
+    let records = records(&mut store, false);
+    let tip = &records[1];
+    assert_eq!(tip.body, "");
+    assert!(tip.comments.is_empty(), "{:?}", tip.comments);
+    assert_eq!(tip.follows.as_deref(), Some("2026-09-13-1000-root"));
+    assert_eq!(
+        tip.implements,
+        Some(ItemRef::Plan {
+            slug: "plan-one".to_string()
+        })
+    );
+}
