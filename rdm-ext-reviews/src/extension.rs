@@ -615,11 +615,7 @@ impl Extension for ReviewsExtension {
                 })?;
                 let parsed = rdm_core::model::parse_review_target_ref(&store, &project, &on)
                     .map_err(core)?;
-                let crate::ops::StartTarget {
-                    target,
-                    change_branch,
-                    implements: implements_ref,
-                } = crate::ops::start_target(
+                let mut start = crate::ops::start_target(
                     &store,
                     &project,
                     parsed,
@@ -633,6 +629,13 @@ impl Extension for ReviewsExtension {
                         project: &project,
                     },
                 )?;
+                crate::ops::resolve_implements(&mut store, &project, &mut start).map_err(core)?;
+                let crate::ops::StartTarget {
+                    target,
+                    change_branch,
+                    implements: implements_ref,
+                    ..
+                } = start;
                 let doc = crate::ops::create_review(
                     &mut store,
                     CreateReview {

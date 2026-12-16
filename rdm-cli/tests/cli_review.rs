@@ -4103,3 +4103,122 @@ fn review_targets_are_stored_and_reported_as_before() {
         );
     }
 }
+
+/// A plan `p1` implementing `task/item-x`, and a draft review of it with a
+/// summary, both committed; returns the review's id.
+fn seed_plan_review(plan: &TempDir) -> String {
+    rdm_demo(
+        plan,
+        &[
+            "plan",
+            "create",
+            "p1",
+            "--title",
+            "P1",
+            "--implements",
+            "task/item-x",
+            "--no-edit",
+        ],
+    )
+    .success();
+    let out = rdm_demo(
+        plan,
+        &[
+            "review",
+            "start",
+            "--on",
+            "plan/p1",
+            "--author",
+            "tester",
+            "--body",
+            "Looks right.",
+            "--no-edit",
+            "--format",
+            "json",
+        ],
+    )
+    .success()
+    .get_output()
+    .stdout
+    .clone();
+    commit_plan(plan, "seed: a plan and a draft review of it");
+    let json: Value = serde_json::from_slice(&out).unwrap();
+    json["id"].as_str().unwrap().to_string()
+}
+
+/// The paths `rdm status` lists as this session's uncommitted changes.
+fn staged_paths(plan: &TempDir) -> Vec<String> {
+    let out = rdm()
+        .arg("--root")
+        .arg(plan.path())
+        .args(["status", "--all", "--format", "json"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: Value = serde_json::from_slice(&out).unwrap();
+    let mut paths: Vec<String> = ["user", "others", "unattributed"]
+        .iter()
+        .flat_map(|group| {
+            json["changes"][group]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .map(|change| change["path"].as_str().unwrap().to_string())
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn a_plan_review_submit_stages_the_review_and_the_plan_together() {
+    let plan = init_plan_repo();
+    let id = seed_plan_review(&plan);
+    rdm_demo(
+        &plan,
+        &["review", "submit", &id, "--verdict", "approve", "--no-edit"],
+    )
+    .success();
+    assert_eq!(
+        staged_paths(&plan),
+        [
+            "projects/demo/plans/p1.md".to_string(),
+            format!("projects/demo/reviews/{id}.md"),
+        ]
+    );
+    let plan_md = fs::read_to_string(plan.path().join("projects/demo/plans/p1.md")).unwrap();
+    assert!(plan_md.contains("status: approved"), "{plan_md}");
+}
+
+#[test]
+fn a_submit_whose_plan_cannot_be_read_fails_and_stages_nothing() {
+    let plan = init_plan_repo();
+    let id = seed_plan_review(&plan);
+    let plan_file = plan.path().join("projects/demo/plans/p1.md");
+    let review_file = plan.path().join(format!("projects/demo/reviews/{id}.md"));
+    fs::write(&plan_file, "---\nplan: [unclosed\n---\n").unwrap();
+    git(plan.path(), &["add", "-A"]);
+    git(
+        plan.path(),
+        &["commit", "-q", "-m", "seed: an unreadable plan"],
+    );
+    let plan_before = fs::read(&plan_file).unwrap();
+    let review_before = fs::read(&review_file).unwrap();
+
+    rdm_demo(
+        &plan,
+        &["review", "submit", &id, "--verdict", "approve", "--no-edit"],
+    )
+    .failure()
+    .stderr(predicate::str::contains("projects/demo/plans/p1.md"));
+
+    assert_eq!(fs::read(&plan_file).unwrap(), plan_before);
+    assert_eq!(fs::read(&review_file).unwrap(), review_before);
+    assert!(
+        staged_paths(&plan).is_empty(),
+        "nothing is staged: {:?}",
+        staged_paths(&plan)
+    );
+}

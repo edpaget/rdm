@@ -247,7 +247,7 @@ fn follow_up_chain_failure(
 /// This is the record precondition (b) of the `reviewed` transition gate
 /// ([`check_reviewed_gate`]). A *plan's* own status is derived
 /// independently, at submit time, from the verdict of the review targeting
-/// it (`rdm_ext_reviews::ops::set_plan_status`), so tightening this filter
+/// it (the plans extension's `plan.apply-verdict`), so tightening this filter
 /// does not move any plan status.
 ///
 /// # Errors

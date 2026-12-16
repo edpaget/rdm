@@ -13,13 +13,15 @@
 //! plans phases and tasks list) and `rdm_core::io::change_reviews_for_plan`
 //! — because core's kind registry and the unmoved phase and task output
 //! read it, and no extension can contribute a kind yet. A plan's
-//! verdict-derived status is written by the reviews extension
-//! (`rdm_ext_reviews::ops::set_plan_status`) through that typed view.
+//! verdict-derived status is written here ([`ops::set_plan_status`]), when
+//! the reviews extension calls `plan.apply-verdict` on submitting a review
+//! of the plan.
 //!
 //! The crate is reached two ways:
 //!
 //! - **`plan.*` host operations** ([`PlansExtension`]): `plan.create`,
-//!   `plan.show`, `plan.list`, `plan.update` and `plan.delete`.
+//!   `plan.show`, `plan.list`, `plan.update` and `plan.delete`, and the
+//!   operation-only `plan.apply-verdict`.
 //! - **Direct calls** by `rdm plan …`, which does not run through the host.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared

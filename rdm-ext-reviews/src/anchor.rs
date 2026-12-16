@@ -74,7 +74,6 @@ use std::str::FromStr;
 use crate::error::{Error, Result};
 use rdm_core::display::body_lines;
 use rdm_core::error::Error as CoreError;
-use rdm_core::io;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
     Anchor, CommentDoc, CommentDocKind, ParseError, Review, ReviewComment, ReviewTarget,
@@ -690,9 +689,8 @@ pub enum Resolution {
     /// revision, or a backend without history), so the anchor was resolved
     /// against the current body instead.
     Current {
-        /// Byte range into the *current* body (for a roadmap, phase or task
-        /// the body of its document as the store holds it; for a plan the
-        /// one [`rdm_core::io::load_plan`] returns).
+        /// Byte range into the *current* body: the body of its document as
+        /// the store holds it, for every kind alike.
         range: Range<usize>,
     },
     /// The anchor could not be resolved in any available body: the comment
@@ -837,38 +835,32 @@ fn load_body_at(
 }
 
 /// Loads the selected document's current body.
+///
+/// The raw body is read kind-generically, through the kernel registry's
+/// path for the document, never through its kind's typed view, for a plan
+/// as for a roadmap, phase or task.
 fn load_body_current(
     store: &impl VersionedStore,
     project: &str,
     selector: DocSelector<'_>,
 ) -> rdm_core::error::Result<String> {
-    match selector {
-        // A roadmap's, phase's or task's raw body is read kind-generically,
-        // through the kernel registry's path for it, never through its
-        // kind's typed view.
-        item @ (DocSelector::Roadmap { .. }
-        | DocSelector::Phase { .. }
-        | DocSelector::Task { .. }) => {
-            let path = doc_path(project, item)?;
-            if !store.exists(&path) {
-                return Err(rdm_core::kind_links::missing(
-                    rdm_core::builtin_kinds::builtin(),
-                    &item.doc_ref(),
-                ));
-            }
-            let content = store.read(&path)?;
-            Ok(rdm_core::doc::Doc::parse(&content)
-                .map_err(|err| match rdm_core::error::Error::from(err) {
-                    rdm_core::error::Error::FrontmatterParse(problem) => {
-                        rdm_core::error::Error::FrontmatterParse(problem.in_document(path.as_str()))
-                    }
-                    other => other,
-                })?
-                .body()
-                .to_string())
-        }
-        DocSelector::Plan { slug } => io::load_plan(store, project, slug).map(|d| d.body),
+    let path = doc_path(project, selector)?;
+    if !store.exists(&path) {
+        return Err(rdm_core::kind_links::missing(
+            rdm_core::builtin_kinds::builtin(),
+            &selector.doc_ref(),
+        ));
     }
+    let content = store.read(&path)?;
+    Ok(rdm_core::doc::Doc::parse(&content)
+        .map_err(|err| match rdm_core::error::Error::from(err) {
+            rdm_core::error::Error::FrontmatterParse(problem) => {
+                rdm_core::error::Error::FrontmatterParse(problem.in_document(path.as_str()))
+            }
+            other => other,
+        })?
+        .body()
+        .to_string())
 }
 
 /// Resolves a review comment's anchor against the body the reviewer saw,

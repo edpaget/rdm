@@ -17,4 +17,8 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+# The plan operations a review submit and `--implements` inference call,
+# served by the real extension in tests; the crate itself depends on no
+# other extension.
+rdm-ext-plans = { path = "../rdm-ext-plans" }
 tempfile = { workspace = true }

@@ -4,7 +4,7 @@
 /// (slug, stem, project, roadmap) and optional body content, producing
 /// a stable JSON contract for scripts and agents.
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::ResolvedValue;
 use crate::document::Document;
@@ -12,7 +12,10 @@ use crate::model::{Plan, PlanStatus, Project, ReviewTarget};
 use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 
 /// A back-reference to a plan, embedded in the phase or task it implements.
-#[derive(Debug, Clone, Serialize)]
+///
+/// It is also how another extension reads a plan `plan.list` reports: the
+/// summary's other keys are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanRefJson {
     /// Plan slug.
     pub slug: String,

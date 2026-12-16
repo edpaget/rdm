@@ -821,7 +821,15 @@ state, verdict?, submitted?, implements?, follows?, body, comments}`,
 `target` in the stored mapping, `implements` as a tagged `{kind, …}`
 mapping and `comments` the comment bodies in order; `no_body` leaves
 `body` empty and `comments` empty. It is what the reviewed gate, `plan
-show` and search read reviews through.
+show` and search read reviews through. And the `plans` extension's
+`plan.apply-verdict` (mutating; input `{project, slug, verdict}`, `verdict`
+one of `approve`, `request-changes`, `comment`): sets the plan's status
+from the verdict of a review submitted on it — `approve` approves it,
+`request-changes` requests changes, `comment` writes nothing, and a
+`superseded` plan is never changed — and returns the plan as `plan.update`
+does; a plan that does not exist is `plans.plan-not-found` (class
+`not-found`). It is what `review.submit` and `rdm review submit` call on a
+plan review, in the same changeset as the review.
 
 ### Excluded (33)
 

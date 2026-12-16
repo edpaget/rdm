@@ -12,7 +12,8 @@
 //! are written to the store; [`seed`] writes roadmaps and phases there.
 //!
 //! [`PlanReviewStub`] does the same for the plans and reviews extensions:
-//! it offers `review.records` over a fixed list of reviews
+//! it offers `plan.list` and `plan.apply-verdict` over a fixed list of
+//! plans ([`StubPlan`]) and `review.records` over a fixed list of reviews
 //! ([`StubReview`]), logging each call as `<op> <input>`.
 //!
 //! Compiled only with the `test-support` cargo feature, which a crate
@@ -701,29 +702,83 @@ impl StubReview {
     }
 }
 
+/// One plan [`PlanReviewStub`] knows, as `plan.list` reports it.
+#[derive(Clone)]
+pub struct StubPlan {
+    pub slug: &'static str,
+    pub title: &'static str,
+    pub status: rdm_core::model::PlanStatus,
+    pub implements: rdm_core::item_ref::ItemRef,
+}
+
+impl StubPlan {
+    /// The plan's summary, as `plan.list` reports it.
+    fn summary(&self) -> Value {
+        json!({
+            "slug": self.slug,
+            "title": self.title,
+            "status": self.status.to_string(),
+            "implements": format!("rdm:{}", self.implements.label()),
+            "created": "2026-01-01",
+            "updated": "2026-01-01",
+        })
+    }
+}
+
 const PLAN_REVIEW_STUB: Kit = Kit::new("plan-review-stub");
 
-/// A stand-in for the plans and reviews extensions: `review.records` over
-/// [`reviews`](Self::reviews), sorted by id, recording each call as
-/// `<op> <input>`. A review it knows exists only in its list, never on
-/// disk.
+/// A stand-in for the plans and reviews extensions: `plan.list` over
+/// [`plans`](Self::plans), sorted by slug and kept by an exact match of
+/// `implements` (an item label) and `status`; `plan.apply-verdict`, which
+/// answers the plan and changes nothing (`plans.plan-not-found` for a slug
+/// it does not know); and `review.records` over
+/// [`reviews`](Self::reviews), sorted by id. Each call is recorded as
+/// `<op> <input>`. A plan or review it knows exists only in its lists,
+/// never on disk.
 pub struct PlanReviewStub {
+    pub plans: Vec<StubPlan>,
     pub reviews: Vec<StubReview>,
     pub calls: Arc<Mutex<Vec<String>>>,
 }
 
 impl PlanReviewStub {
-    /// A stand-in answering for `reviews`, with its call log.
+    /// A stand-in answering for `plans` and `reviews`, with its call log.
     #[must_use]
-    pub fn new(reviews: Vec<StubReview>) -> (PlanReviewStub, Arc<Mutex<Vec<String>>>) {
+    pub fn new(
+        plans: Vec<StubPlan>,
+        reviews: Vec<StubReview>,
+    ) -> (PlanReviewStub, Arc<Mutex<Vec<String>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         (
             PlanReviewStub {
+                plans,
                 reviews,
                 calls: Arc::clone(&calls),
             },
             calls,
         )
+    }
+
+    fn plan_list(&self, input: &Value) -> Value {
+        let implements = input["implements"].as_str();
+        let status = input["status"].as_str();
+        let mut plans: Vec<&StubPlan> = self
+            .plans
+            .iter()
+            .filter(|plan| implements.is_none_or(|label| plan.implements.label() == label))
+            .filter(|plan| status.is_none_or(|status| plan.status.to_string() == status))
+            .collect();
+        plans.sort_by_key(|plan| plan.slug);
+        Value::Array(plans.into_iter().map(StubPlan::summary).collect())
+    }
+
+    fn plan_apply_verdict(&self, input: &Value) -> Result<Value, ExtensionError> {
+        let slug = input["slug"].as_str().unwrap_or_default();
+        self.plans
+            .iter()
+            .find(|plan| plan.slug == slug)
+            .map(StubPlan::summary)
+            .ok_or_else(|| not_found("plans.plan-not-found", format!("plan not found: {slug}")))
     }
 
     fn review_records(&self, input: &Value) -> Value {
@@ -743,11 +798,23 @@ impl Extension for PlanReviewStub {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         PLAN_REVIEW_STUB.manifest(
             "0.1.0",
-            vec![stub_op(
-                "review.records",
-                json!({ "project": project(), "no_body": boolean() }),
-                false,
-            )],
+            vec![
+                stub_op(
+                    "plan.list",
+                    json!({ "project": project(), "implements": string(), "status": string() }),
+                    false,
+                ),
+                stub_op(
+                    "plan.apply-verdict",
+                    json!({ "project": project(), "slug": string(), "verdict": string() }),
+                    true,
+                ),
+                stub_op(
+                    "review.records",
+                    json!({ "project": project(), "no_body": boolean() }),
+                    false,
+                ),
+            ],
         )
     }
 
@@ -762,6 +829,8 @@ impl Extension for PlanReviewStub {
             .expect("the call log is not poisoned")
             .push(format!("{op} {raw}"));
         match op {
+            "plan.list" => Ok(self.plan_list(&raw)),
+            "plan.apply-verdict" => self.plan_apply_verdict(&raw),
             "review.records" => Ok(self.review_records(&raw)),
             other => Err(PLAN_REVIEW_STUB.unknown_operation(other)),
         }

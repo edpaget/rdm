@@ -2371,6 +2371,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-plans",
  "rdm-extkit",
  "rdm-host",
  "serde",

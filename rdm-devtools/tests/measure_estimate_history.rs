@@ -171,7 +171,18 @@ fn plan_repo() -> tempfile::TempDir {
             )
             .expect("comment");
         }
-        rdm_ext_reviews::ops::submit_review(store, "p", &id, Some(verdict)).expect("submit");
+        // A plan review's verdict is applied through the plans extension,
+        // as every surface applies it.
+        let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+            .build();
+        rdm_ext_reviews::ops::submit_review(
+            &mut rdm_extkit::items::Hosted::new(store, &mut host, rdm_host::CallContext::new(None)),
+            "p",
+            &id,
+            Some(verdict),
+        )
+        .expect("submit");
         land(store, "review");
     };
     review(

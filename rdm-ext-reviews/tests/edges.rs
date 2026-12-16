@@ -144,7 +144,13 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
     for body in ["One.", "Two.", "Three."] {
         comment(&mut store, &id, body);
     }
-    submit_review(&mut store, PROJECT, &id, Some(Verdict::RequestChanges)).unwrap();
+    submit_review(
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        PROJECT,
+        &id,
+        Some(Verdict::RequestChanges),
+    )
+    .unwrap();
     for (comment_id, sha, repo) in [
         (3, FIX, CommitRepo::Source),
         (2, PLAN_FIX, CommitRepo::Plan),

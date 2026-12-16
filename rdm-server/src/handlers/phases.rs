@@ -1456,7 +1456,7 @@ mod tests {
         }
         if submit {
             rdm_ext_reviews::ops::submit_review(
-                &mut store,
+                &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
                 "demo",
                 &id,
                 Some(Verdict::RequestChanges),

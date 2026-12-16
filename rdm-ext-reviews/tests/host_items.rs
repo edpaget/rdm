@@ -370,3 +370,126 @@ fn the_blocked_queue_lists_a_phase_only_the_host_knows() {
         [r#"roadmap.records {"project":"demo"}"#]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Plans: the plan an omitted `--implements` names, and a plan review's
+// verdict, go through the host's `plan.*` operations.
+// ---------------------------------------------------------------------------
+
+/// A host whose plan operations a stand-in serves for `plans`, which
+/// exist only there.
+fn plans_host(plans: Vec<rdm_extkit::test_support::StubPlan>) -> (ExtensionHost<'static>, CallLog) {
+    let (stub, calls) = rdm_extkit::test_support::PlanReviewStub::new(plans, Vec::new());
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    (host, calls)
+}
+
+fn stub_plan(
+    slug: &'static str,
+    status: rdm_core::model::PlanStatus,
+) -> rdm_extkit::test_support::StubPlan {
+    rdm_extkit::test_support::StubPlan {
+        slug,
+        title: slug,
+        status,
+        implements: ItemRef::Task {
+            slug: "hosted".to_string(),
+        },
+    }
+}
+
+#[test]
+fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
+    let (mut host, calls) = plans_host(vec![stub_plan(
+        "hosted-plan",
+        rdm_core::model::PlanStatus::Approved,
+    )]);
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let item = ItemRef::Task {
+        slug: "hosted".to_string(),
+    };
+    let plan = rdm_ext_reviews::ops::infer_implemented_plan(&mut hosted, PROJECT, &item).unwrap();
+    assert_eq!(
+        plan,
+        ItemRef::Plan {
+            slug: "hosted-plan".to_string()
+        }
+    );
+    assert!(
+        !rdm_core::store::Store::exists(
+            &store,
+            &rdm_core::paths::plan_path(PROJECT, "hosted-plan")
+        ),
+        "the plan exists only in the stand-in"
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"plan.list {"implements":"task/hosted","project":"demo","status":"approved"}"#]
+    );
+}
+
+#[test]
+fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
+    let (mut host, calls) = plans_host(vec![stub_plan(
+        "hosted-plan",
+        rdm_core::model::PlanStatus::Draft,
+    )]);
+    let mut store = store();
+    // The review is written straight to the store: starting one checks
+    // that the plan's file exists, and this plan exists only in the
+    // stand-in.
+    let id = "2026-09-13-1000-plan";
+    rdm_core::io::write_review(
+        &mut store,
+        PROJECT,
+        id,
+        &rdm_core::document::Document {
+            frontmatter: rdm_core::model::Review {
+                id: id.to_string(),
+                author: "tester".to_string(),
+                target: ReviewTarget::Item(ItemRef::Plan {
+                    slug: "hosted-plan".to_string(),
+                }),
+                state: rdm_core::model::ReviewState::Draft,
+                verdict: None,
+                created: chrono::Utc::now(),
+                submitted: None,
+                created_commit: None,
+                implements: None,
+                change_branch: None,
+                follows: None,
+                comments: Vec::new(),
+            },
+            body: "Looks right.".to_string(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        },
+    )
+    .unwrap();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let doc = rdm_ext_reviews::ops::submit_review(
+        &mut hosted,
+        PROJECT,
+        id,
+        Some(rdm_core::model::Verdict::Approve),
+    )
+    .unwrap();
+    assert_eq!(
+        doc.frontmatter.state,
+        rdm_core::model::ReviewState::Submitted
+    );
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"plan.apply-verdict {"project":"demo","slug":"hosted-plan","verdict":"approve"}"#]
+    );
+    assert!(
+        !rdm_core::store::Store::exists(
+            &store,
+            &rdm_core::paths::plan_path(PROJECT, "hosted-plan")
+        ),
+        "the plan exists only in the stand-in"
+    );
+}

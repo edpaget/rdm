@@ -3,9 +3,9 @@
 //!
 //! Listing is the plan kind's typed-view reader,
 //! [`rdm_core::io::list_plans`]; a plan's status is derived from the
-//! verdicts of the reviews on it, a write `rdm_ext_reviews::ops::set_plan_status`
-//! makes, and from a later plan's `supersedes`, which [`create_plan`]
-//! writes.
+//! verdicts of the reviews on it, which the reviews extension applies
+//! through `plan.apply-verdict` ([`apply_verdict`]), and from a later plan's
+//! `supersedes`, which [`create_plan`] writes.
 
 use chrono::Local;
 
@@ -14,7 +14,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget};
+use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Verdict};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems};
@@ -77,8 +77,7 @@ pub struct PlanFilter {
 /// the pair.
 ///
 /// The new plan is always created [`PlanStatus::Draft`]: a plan's status is
-/// derived from reviews (`rdm_ext_reviews::ops::set_plan_status`), never
-/// chosen at creation.
+/// derived from reviews ([`apply_verdict`]), never chosen at creation.
 ///
 /// # Errors
 ///
@@ -304,8 +303,7 @@ pub fn plan_view(
 /// Updates a plan's title and/or body, bumping its `updated` date.
 ///
 /// There is deliberately no status parameter: a plan's status is derived
-/// from reviews (`rdm_ext_reviews::ops::set_plan_status`), never set with a
-/// flag.
+/// from reviews ([`apply_verdict`]), never set with a flag.
 ///
 /// # Errors
 ///
@@ -330,6 +328,69 @@ pub fn update_plan(
     doc.frontmatter.updated = Local::now().date_naive();
     rdm_core::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
+}
+
+/// Sets a plan's status, bumping its `updated` date: the write a review's
+/// verdict makes through [`apply_verdict`].
+///
+/// It enforces the two rules the verdict-derived status depends on:
+///
+/// - **`superseded` is terminal.** A plan already
+///   [`PlanStatus::Superseded`] is never downgraded — a later `approve` on a
+///   stale plan leaves it superseded. The only exception is re-setting
+///   `Superseded` itself, which is a no-op.
+/// - **Idempotent.** Setting the status a plan already has rewrites the file
+///   (refreshing `updated`) rather than erroring.
+///
+/// # Errors
+///
+/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist,
+/// [`CoreError::Io`] if reading or writing fails, or
+/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the
+/// existing plan file has invalid frontmatter.
+pub fn set_plan_status(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    status: PlanStatus,
+) -> Result<Document<Plan>> {
+    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
+    if doc.frontmatter.status == PlanStatus::Superseded && status != PlanStatus::Superseded {
+        // Terminal: reviewing a stale plan must never resurrect it.
+        return Ok(doc);
+    }
+    doc.frontmatter.status = status;
+    doc.frontmatter.updated = Local::now().date_naive();
+    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    Ok(doc)
+}
+
+/// Applies a submitted review's `verdict` to plan `slug`'s status — the
+/// `plan.apply-verdict` operation, which the reviews extension calls when
+/// a review of `plan/<slug>` is submitted.
+///
+/// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
+/// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
+/// [`Verdict::Comment`] writes nothing; a superseded plan is never changed
+/// ([`set_plan_status`]). Returns the plan as it now is.
+///
+/// # Errors
+///
+/// As [`set_plan_status`]; for [`Verdict::Comment`], as
+/// [`rdm_core::io::load_plan`].
+pub fn apply_verdict(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    verdict: Verdict,
+) -> Result<Document<Plan>> {
+    match verdict {
+        Verdict::Approve => set_plan_status(store, project, slug, PlanStatus::Approved),
+        Verdict::RequestChanges => {
+            set_plan_status(store, project, slug, PlanStatus::ChangesRequested)
+        }
+        Verdict::Comment => Ok(rdm_core::io::load_plan(store, project, slug)?),
+    }
 }
 
 /// Deletes a plan file.
@@ -792,5 +853,77 @@ mod tests {
             delete_plan(&mut store, "test", "plan-a"),
             Err(Error::Core(CoreError::PlanNotFound(_)))
         ));
+    }
+
+    // -- the verdict-derived status --
+
+    #[test]
+    fn set_plan_status_never_downgrades_superseded() {
+        let mut store = setup_store();
+        create(&mut store, "plan-a", task_ref()).unwrap();
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Superseded).unwrap();
+        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        assert_eq!(doc.frontmatter.status, PlanStatus::Superseded);
+        // ...and the refusal is persisted, not merely returned.
+        let loaded = rdm_core::io::load_plan(&store, "test", "plan-a").unwrap();
+        assert_eq!(loaded.frontmatter.status, PlanStatus::Superseded);
+    }
+
+    #[test]
+    fn set_plan_status_is_idempotent() {
+        let mut store = setup_store();
+        create(&mut store, "plan-a", task_ref()).unwrap();
+        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
+        assert_eq!(doc.frontmatter.status, PlanStatus::Approved);
+    }
+
+    #[test]
+    fn set_plan_status_keeps_unknown_frontmatter() {
+        const BLOCK: &str = "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n";
+        let frontmatter_end = |content: &str| content[3..].find("\n---\n").unwrap() + 4;
+
+        let mut store = setup_store();
+        create(&mut store, "impl", task_ref()).unwrap();
+        let path = rdm_core::paths::plan_path("test", "impl");
+        let content = store.read(&path).unwrap();
+        let end = frontmatter_end(&content);
+        store
+            .write(
+                &path,
+                format!("{}{BLOCK}{}", &content[..end], &content[end..]),
+            )
+            .unwrap();
+
+        set_plan_status(&mut store, "test", "impl", PlanStatus::Approved).unwrap();
+
+        let content = store.read(&path).unwrap();
+        let frontmatter = &content[4..frontmatter_end(&content)];
+        assert!(frontmatter.contains("status: approved\n"), "{frontmatter}");
+        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
+    }
+
+    #[test]
+    fn apply_verdict_maps_each_verdict_to_its_status() {
+        let mut store = setup_store();
+        create(&mut store, "plan-a", task_ref()).unwrap();
+        let status = |store: &mut MemoryStore, verdict| {
+            apply_verdict(store, "test", "plan-a", verdict)
+                .unwrap()
+                .frontmatter
+                .status
+        };
+        assert_eq!(status(&mut store, Verdict::Comment), PlanStatus::Draft);
+        assert_eq!(
+            status(&mut store, Verdict::RequestChanges),
+            PlanStatus::ChangesRequested
+        );
+        assert_eq!(status(&mut store, Verdict::Approve), PlanStatus::Approved);
+        assert_eq!(status(&mut store, Verdict::Comment), PlanStatus::Approved);
+        let err = apply_verdict(&mut store, "test", "gone", Verdict::Approve).unwrap_err();
+        assert!(
+            matches!(err, Error::Core(CoreError::PlanNotFound(ref slug)) if slug == "gone"),
+            "{err:?}"
+        );
     }
 }

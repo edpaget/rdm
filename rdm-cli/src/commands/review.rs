@@ -245,11 +245,7 @@ pub fn run(
             let body = resolve_review_body(body, no_edit)?;
             let parsed = rdm_core::model::parse_review_target_ref(store, &project, &on)
                 .context("failed to resolve review target")?;
-            let rdm_ext_reviews::ops::StartTarget {
-                target,
-                change_branch,
-                implements: implements_ref,
-            } = rdm_ext_reviews::ops::start_target(
+            let mut start = rdm_ext_reviews::ops::start_target(
                 store,
                 &project,
                 parsed,
@@ -266,6 +262,17 @@ pub fn run(
                 },
             )?;
             let mut host = crate::extensions::host(global_config);
+            rdm_ext_reviews::ops::resolve_implements(
+                &mut super::hosted(store, &mut host),
+                &project,
+                &mut start,
+            )?;
+            let rdm_ext_reviews::ops::StartTarget {
+                target,
+                change_branch,
+                implements: implements_ref,
+                ..
+            } = start;
             let doc = commit_mutation(store, "failed to start review", |s| {
                 rdm_ext_reviews::ops::create_review(
                     &mut super::hosted(s, &mut host),
@@ -434,6 +441,7 @@ pub fn run(
                 }
             }
             let body = rdm_ext_reviews::ops::nonblank(raw_body);
+            let mut host = crate::extensions::host(global_config);
             let doc = commit_mutation(store, "failed to submit review", |s| {
                 if let Some(b) = &body {
                     rdm_ext_reviews::ops::set_summary(
@@ -443,7 +451,12 @@ pub fn run(
                         BodyUpdate::Set(b.clone()),
                     )?;
                 }
-                rdm_ext_reviews::ops::submit_review(s, &project, &review_id, Some(verdict))
+                rdm_ext_reviews::ops::submit_review(
+                    &mut super::hosted(s, &mut host),
+                    &project,
+                    &review_id,
+                    Some(verdict),
+                )
             })
             .map_err(|e| map_blank_summary(e, blank_body_given))?;
             println!(

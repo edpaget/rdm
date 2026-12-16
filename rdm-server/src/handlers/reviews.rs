@@ -630,6 +630,7 @@ pub async fn submit_review(
         ));
     }
     let mut store = state.store();
+    let mut host = crate::host::reviewing_host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         if let Some(summary) = &req.summary {
             rdm_ext_reviews::ops::set_summary(
@@ -639,7 +640,12 @@ pub async fn submit_review(
                 BodyUpdate::Set(summary.clone()),
             )?;
         }
-        rdm_ext_reviews::ops::submit_review(s, &project, &review_id, req.verdict)
+        rdm_ext_reviews::ops::submit_review(
+            &mut crate::host::hosted(s, &mut host),
+            &project,
+            &review_id,
+            req.verdict,
+        )
     });
     // One shared post-mutate helper for all 22 handler mutation sites — the
     // policy lives in `AppState`, and no handler ever touches a commit

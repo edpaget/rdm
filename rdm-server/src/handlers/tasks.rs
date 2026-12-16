@@ -1484,8 +1484,13 @@ mod tests {
         )
         .unwrap();
         if submit {
-            rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Approve))
-                .unwrap();
+            rdm_ext_reviews::ops::submit_review(
+                &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+                "demo",
+                &id,
+                Some(Verdict::Approve),
+            )
+            .unwrap();
         }
         rdm_core::store::Store::commit(&mut store).unwrap();
         id
@@ -1633,8 +1638,13 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
-            .unwrap();
+        rdm_ext_reviews::ops::submit_review(
+            &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+            "demo",
+            &id,
+            Some(Verdict::Comment),
+        )
+        .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/tasks/bug-fix").await;
@@ -1695,8 +1705,13 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_ext_reviews::ops::submit_review(&mut store, "demo", &id, Some(Verdict::Comment))
-            .unwrap();
+        rdm_ext_reviews::ops::submit_review(
+            &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+            "demo",
+            &id,
+            Some(Verdict::Comment),
+        )
+        .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
 
         let html = get_html(&state, "/projects/demo/tasks/bug-fix").await;

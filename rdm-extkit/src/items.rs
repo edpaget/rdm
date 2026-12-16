@@ -20,7 +20,9 @@
 //! its body and stamps) or `task.list` (the filtered summaries); its
 //! roadmaps, each with its computed status and its phases, likewise:
 //! `roadmap.records`; its reviews, each as recorded, likewise:
-//! `review.records`. A phase's review stamp is written through
+//! `review.records`. The plans implementing an item are read through
+//! `plan.list`, and a submitted review's verdict is applied to its plan
+//! through `plan.apply-verdict`. A phase's review stamp is written through
 //! `phase.stamp-review`, a task's consolidation into a phase through
 //! `task.fold-into`.
 //!
@@ -37,8 +39,10 @@
 
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
+use rdm_core::json::PlanRefJson;
 use rdm_core::model::{
-    Difficulty, ModelTier, PhaseStatus, Priority, ReviewState, ReviewTarget, TaskStatus, Verdict,
+    Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, ReviewState, ReviewTarget,
+    TaskStatus, Verdict,
 };
 use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
@@ -800,6 +804,53 @@ impl<C: Calls> PlanItems<C> {
             Err(err) => return Err(err),
         };
         serde_json::from_value(read).map_err(|err| malformed("task.list", &err))
+    }
+
+    /// The plans implementing `item` in `project`, sorted by slug, and with
+    /// `status` only those of that status (`plan.list`). A phase given by
+    /// its number and a plan recorded against the number name the same
+    /// phase.
+    ///
+    /// # Errors
+    ///
+    /// `plan.list`'s error: a plan that does not parse, a project that does
+    /// not exist, or no extension offering the operation ([`is_unoffered`]).
+    pub fn plans_implementing(
+        &mut self,
+        project: &str,
+        item: &ItemRef,
+        status: Option<PlanStatus>,
+    ) -> Result<Vec<PlanRefJson>, ExtensionError> {
+        let mut input = json!({ "project": project, "implements": item.label() });
+        if let Some(status) = status {
+            input["status"] = json!(status.to_string());
+        }
+        let read = self.calls.call("plan.list", input)?;
+        serde_json::from_value(read).map_err(|err| malformed("plan.list", &err))
+    }
+
+    /// Applies a submitted review's `verdict` to plan `slug`'s status in
+    /// `project` (`plan.apply-verdict`): `approve` approves it,
+    /// `request-changes` requests changes, `comment` changes nothing, and a
+    /// superseded plan is never changed.
+    ///
+    /// # Errors
+    ///
+    /// `plan.apply-verdict`'s error: the plan does not exist (which
+    /// [`is_absent`] recognizes), cannot be read, or its write is refused;
+    /// or no extension offers the operation ([`is_unoffered`]).
+    pub fn apply_verdict(
+        &mut self,
+        project: &str,
+        slug: &str,
+        verdict: Verdict,
+    ) -> Result<(), ExtensionError> {
+        self.calls
+            .call(
+                "plan.apply-verdict",
+                json!({ "project": project, "slug": slug, "verdict": verdict.to_string() }),
+            )
+            .map(|_| ())
     }
 
     /// Every review of `project`, sorted by id, as recorded

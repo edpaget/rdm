@@ -265,6 +265,114 @@ async fn autocommit_lands_a_review_verdict_submitted_with_no_summary() {
     );
 }
 
+/// `git status --porcelain` in the temp repo, with the ambient git
+/// environment scrubbed (see [`head_paths`]).
+fn porcelain(root: &Path) -> String {
+    let out = std::process::Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_OBJECT_DIRECTORY")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Starts a draft review of `plan/<slug>` with a summary, returning its id.
+async fn start_plan_review(client: &Client, addr: SocketAddr, slug: &str) -> String {
+    let resp = client
+        .post(format!("http://{addr}/projects/demo/reviews"))
+        .header("accept", "application/hal+json")
+        .json(&serde_json::json!({
+            "author": "tester",
+            "target": format!("plan/{slug}"),
+            "summary": "Looks right.",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 201, "review draft must be created");
+    let created: serde_json::Value = resp.json().await.unwrap();
+    created["id"].as_str().expect("review id").to_string()
+}
+
+/// Submits review `id` approving it.
+async fn approve(client: &Client, addr: SocketAddr, id: &str) -> reqwest::Response {
+    client
+        .post(format!("http://{addr}/projects/demo/reviews/{id}/submit"))
+        .header("accept", "application/hal+json")
+        .json(&serde_json::json!({ "verdict": "approve" }))
+        .send()
+        .await
+        .unwrap()
+}
+
+/// Commits plan `slug` to the repo at `root` with `content` as its file.
+fn commit_plan_file(root: &Path, slug: &str, content: &str) {
+    let mut store = GitStore::new(root).unwrap();
+    store
+        .write(
+            &rdm_core::paths::plan_path("demo", slug),
+            content.to_string(),
+        )
+        .unwrap();
+    Store::commit(&mut store).unwrap();
+    store.commit_whole_tree("seed: a plan").unwrap();
+}
+
+#[tokio::test]
+async fn a_submit_whose_plan_cannot_be_read_is_refused_and_writes_nothing() {
+    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
+    commit_plan_file(dir.path(), "p1", "---\nplan: [unclosed\n---\n");
+    let id = start_plan_review(&client, addr, "p1").await;
+    let plan_file = dir.path().join("projects/demo/plans/p1.md");
+    let review_file = dir.path().join(format!("projects/demo/reviews/{id}.md"));
+    let plan_before = std::fs::read(&plan_file).unwrap();
+    let review_before = std::fs::read(&review_file).unwrap();
+    let before = head_sha(dir.path());
+
+    let resp = approve(&client, addr, &id).await;
+    assert!(resp.status().is_server_error(), "{}", resp.status());
+
+    assert_eq!(head_sha(dir.path()), before, "nothing was committed");
+    assert_eq!(std::fs::read(&plan_file).unwrap(), plan_before);
+    assert_eq!(std::fs::read(&review_file).unwrap(), review_before);
+    assert_eq!(porcelain(dir.path()), "", "nothing is left on disk");
+}
+
+#[tokio::test]
+async fn a_plan_review_submit_lands_the_review_and_the_plan_in_one_commit() {
+    let (dir, addr, client) = spawn(MutationPolicy::Autocommit, "server-cs").await;
+    commit_plan_file(
+        dir.path(),
+        "p1",
+        "---\nproject: demo\nplan: p1\ntitle: P1\nimplements: rdm:task/item-x\n\
+         status: draft\ncreated: 2026-09-13\nupdated: 2026-09-13\n---\n",
+    );
+    let id = start_plan_review(&client, addr, "p1").await;
+    let before = head_sha(dir.path());
+
+    let resp = approve(&client, addr, &id).await;
+    assert_eq!(resp.status(), 200);
+
+    assert_ne!(head_sha(dir.path()), before);
+    let mut paths = head_paths(dir.path());
+    paths.sort();
+    assert_eq!(
+        paths,
+        [
+            "projects/demo/plans/p1.md".to_string(),
+            format!("projects/demo/reviews/{id}.md"),
+        ]
+    );
+    let plan_md = std::fs::read_to_string(dir.path().join("projects/demo/plans/p1.md")).unwrap();
+    assert!(plan_md.contains("status: approved"), "{plan_md}");
+}
+
 // ==================== Loud-failure branches of post_mutate ====================
 //
 // These drive `AppState::post_mutate_notices` directly rather than over HTTP.

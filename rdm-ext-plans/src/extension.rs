@@ -3,7 +3,7 @@
 
 use crate::json;
 use crate::ops::{CreatePlan, PlanFilter};
-use rdm_core::model::{PlanStatus, ReviewTarget};
+use rdm_core::model::{PlanStatus, ReviewTarget, Verdict};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, enum_of, object, object_with, project, slug, string};
@@ -16,7 +16,9 @@ use serde_json::{Value, json};
 /// It offers the implementation-plan commands as host operations —
 /// `plan.create`, `plan.show`, `plan.list`, `plan.update` and
 /// `plan.delete` — over the same [`crate::ops`] functions the `rdm plan`
-/// commands call. Each operation runs them over a [`HostStore`], so every
+/// commands call, and `plan.apply-verdict`, which has no command: the
+/// reviews extension calls it to set a plan's status from the verdict of
+/// a review submitted on it ([`crate::ops::apply_verdict`]). Each operation runs them over a [`HostStore`], so every
 /// read and write goes through the host. `plan.create`, `plan.show` and
 /// `plan.list` return what the command prints with `--format json`;
 /// `plan.update` returns the updated plan and `plan.delete` names what it
@@ -38,6 +40,7 @@ impl PlansExtension {
 const KIT: Kit = Kit::new(PlansExtension::NAME);
 
 const STATUSES: &[&str] = &["draft", "approved", "changes-requested", "superseded"];
+const VERDICTS: &[&str] = &["approve", "request-changes", "comment"];
 
 /// The keys every plan (`plan show --format json`) carries.
 fn plan_schema() -> Value {
@@ -142,6 +145,22 @@ fn operations() -> Vec<OperationSpec> {
             hints: slug_hints,
             renders: Vec::new(),
         },
+        OperationSpec {
+            name: "plan.apply-verdict".to_string(),
+            summary: "Set a plan's status from the verdict of a review submitted on it".to_string(),
+            input: object(
+                &["project", "slug", "verdict"],
+                json!({
+                    "project": project(),
+                    "slug": slug(),
+                    "verdict": enum_of(VERDICTS)
+                }),
+            ),
+            output: plan_schema(),
+            mutates: true,
+            hints: rdm_extkit::hints(&[], None),
+            renders: Vec::new(),
+        },
     ]
 }
 
@@ -183,6 +202,14 @@ struct UpdateInput {
     body: Option<String>,
     #[serde(default)]
     clear_body: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplyVerdictInput {
+    project: String,
+    slug: String,
+    verdict: String,
 }
 
 #[derive(Deserialize)]
@@ -293,6 +320,19 @@ impl Extension for PlansExtension {
                     .map_err(crate::Error::into_extension_error)?;
                 KIT.output(json::plan_to_json(&slug, &doc, &[], None))
             }
+            "plan.apply-verdict" => {
+                let ApplyVerdictInput {
+                    project,
+                    slug,
+                    verdict,
+                } = KIT.input(raw)?;
+                let verdict = verdict
+                    .parse::<Verdict>()
+                    .map_err(|err| KIT.invalid_input(err.to_string()))?;
+                let doc = crate::ops::apply_verdict(&mut store, &project, &slug, verdict)
+                    .map_err(crate::Error::into_extension_error)?;
+                KIT.output(json::plan_to_json(&slug, &doc, &[], None))
+            }
             "plan.delete" => {
                 let DeleteInput {
                     project,
@@ -331,6 +371,7 @@ mod tests {
             "plan.list",
             "plan.update",
             "plan.delete",
+            "plan.apply-verdict",
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("plans"));
         }

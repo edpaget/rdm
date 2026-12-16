@@ -1125,20 +1125,20 @@ pub fn remove_comment(
 /// # Plan status derivation
 ///
 /// When the review targets a plan (`plan/<slug>`), submitting it derives
-/// the plan's status from the verdict rather than requiring a second write:
-/// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
-/// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
-/// [`Verdict::Comment`] leaves the status alone. Two rules bound it, both
-/// enforced by [`set_plan_status`]:
+/// the plan's status from the verdict in the same changeset, through the
+/// plans extension's `plan.apply-verdict` on `store`'s host
+/// ([`PlanItems::apply_verdict`]): `approve` approves the plan,
+/// `request-changes` requests changes on it, `comment` leaves its status
+/// alone, and a superseded plan is never downgraded. The review is written
+/// first, so every refusal of the review comes before any plan write, and
+/// the plan write is the last thing the submit does.
 ///
-/// - A [`PlanStatus::Superseded`] plan is **never downgraded** — reviewing a
-///   stale plan and approving it leaves it superseded.
-/// - The derived write is **non-fatal**: a plan that no longer exists is
-///   skipped silently rather than failing the submit. The review is the durable record of the feedback;
-///   a submit must never fail because a derived write could not land.
-///
-/// The derivation is idempotent — re-deriving the same status rewrites the
-/// same value.
+/// A plan that no longer exists is skipped: the review is the durable
+/// record of the feedback, so the submit lands it alone. Any other failure
+/// of the plan write — the plan cannot be read, its write is refused, no
+/// extension offers `plan.apply-verdict` — fails the submit with
+/// [`Error::Host`], and the caller discards the staged review with it, so
+/// both documents stay as they were.
 ///
 /// # Errors
 ///
@@ -1149,10 +1149,11 @@ pub fn remove_comment(
 /// [`Error::ReviewNotDraft`] if the review was already submitted or is
 /// terminal, [`Error::ReviewMissingVerdict`] if `verdict` is `None`,
 /// [`Error::ReviewEmpty`] if the review has no comments and no summary,
-/// [`CoreError::Io`] on read/write failure, or [`CoreError::FrontmatterMissing`]/
-/// [`CoreError::FrontmatterParse`] on a malformed review file.
-pub fn submit_review(
-    store: &mut impl Store,
+/// [`CoreError::Io`] on read/write failure, [`CoreError::FrontmatterMissing`]/
+/// [`CoreError::FrontmatterParse`] on a malformed review file, or
+/// [`Error::Host`] when a plan target's verdict cannot be applied.
+pub fn submit_review<S: Store + Calls>(
+    store: &mut S,
     project: &str,
     review_id: &str,
     verdict: Option<Verdict>,
@@ -1171,16 +1172,13 @@ pub fn submit_review(
     rdm_core::io::write_review(store, project, review_id, &review_doc)?;
 
     // Derive a plan's status from the verdict — see this function's
-    // "Plan status derivation" section for the two rules that bound it.
+    // "Plan status derivation" section.
     if let ReviewTarget::Item(ItemRef::Plan { slug }) = &review_doc.frontmatter.target {
-        let derived = match verdict {
-            Verdict::Approve => Some(PlanStatus::Approved),
-            Verdict::RequestChanges => Some(PlanStatus::ChangesRequested),
-            Verdict::Comment => None,
-        };
-        if let Some(status) = derived {
-            // Non-fatal: a deleted plan target never fails the submit.
-            let _ = set_plan_status(store, project, slug, status);
+        match PlanItems::new(&mut *store).apply_verdict(project, slug, verdict) {
+            Ok(()) => {}
+            // A deleted plan target never fails the submit.
+            Err(err) if rdm_extkit::items::is_absent(&err) => {}
+            Err(err) => return Err(Error::Host(err)),
         }
     }
 
@@ -2036,7 +2034,8 @@ pub struct StartRequest<'a> {
 }
 
 /// What [`start_target`] resolved: the review's target, the branch a
-/// change is on, and the plan it implements.
+/// change is on, and the plan it implements — or the item to infer that
+/// plan from, which [`resolve_implements`] reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartTarget {
     /// The review's target.
@@ -2044,9 +2043,14 @@ pub struct StartTarget {
     /// The branch a `change/` target is on, when it is on one.
     pub change_branch: Option<String>,
     /// The plan a `change/` review implements; `None` for any other target,
-    /// and for a follow-up given no `implements` (it inherits the followed
-    /// review's plan).
+    /// for a follow-up given no `implements` (it inherits the followed
+    /// review's plan), and until [`resolve_implements`] has inferred it
+    /// from [`infer_from`](Self::infer_from).
     pub implements: Option<ItemRef>,
+    /// The invoking checkout's phase or task, whose one approved plan a
+    /// `change/` review given neither `implements` nor `follows`
+    /// implements; `None` otherwise.
+    pub infer_from: Option<ItemRef>,
 }
 
 /// The environment `review start` runs in, as [`start_target`] asks it.
@@ -2094,9 +2098,10 @@ pub trait StartEnv {
 /// resolved in `env`'s source by [`change_target`]: as a follow-up of
 /// `follows` (its base the followed review's head), or else against `base`
 /// or the project's default branch. Its plan is `implements` when given; a
-/// follow-up given none inherits its plan; otherwise the plan is inferred
-/// from the invoking checkout's item, which must be a phase or task with
-/// one approved plan ([`infer_implemented_plan`]).
+/// follow-up given none inherits its plan; otherwise the invoking
+/// checkout's item, which must be a phase or task, is returned as
+/// [`StartTarget::infer_from`], for [`resolve_implements`] to infer its
+/// one approved plan from.
 ///
 /// # Errors
 ///
@@ -2130,6 +2135,7 @@ pub fn start_target<E: StartEnv>(
             target: parsed,
             change_branch: None,
             implements: None,
+            infer_from: None,
         });
     }
     let (target, change_branch) = match request.follows {
@@ -2165,27 +2171,25 @@ pub fn start_target<E: StartEnv>(
             .map_err(core)?
         }
     };
-    let implements = match (request.implements, request.follows) {
-        (Some(raw), _) => Some(parse_implements_reference(raw).map_err(core)?),
+    let (implements, infer_from) = match (request.implements, request.follows) {
+        (Some(raw), _) => (Some(parse_implements_reference(raw).map_err(core)?), None),
         // A follow-up inherits the followed review's plan, so nothing is
         // inferred from the checkout.
-        (None, Some(_)) => None,
-        (None, None) => Some(implemented_by_checkout(store, project, env).map_err(core)?),
+        (None, Some(_)) => (None, None),
+        (None, None) => (None, Some(checkout_item_to_infer_from(env).map_err(core)?)),
     };
     Ok(StartTarget {
         target,
         change_branch,
         implements,
+        infer_from,
     })
 }
 
-/// The plan the invoking checkout's item implements: the item must be a
-/// phase or task, with one approved plan.
-fn implemented_by_checkout<E: StartEnv>(
-    store: &impl Store,
-    project: &str,
-    env: &E,
-) -> Result<ItemRef> {
+/// The invoking checkout's item, whose plan a `change/` review given
+/// neither `implements` nor `follows` implements: it must be a phase or a
+/// task.
+fn checkout_item_to_infer_from<E: StartEnv>(env: &E) -> Result<ItemRef> {
     let item = match env.checkout_item() {
         Ok(Some(item)) => item,
         Ok(None) => return Err(Error::ReviewImplementsNoWorktree),
@@ -2194,7 +2198,28 @@ fn implemented_by_checkout<E: StartEnv>(
     if let ItemRef::Roadmap { roadmap } = item {
         return Err(Error::ReviewImplementsWholeRoadmap(roadmap));
     }
-    infer_implemented_plan(store, project, &item)
+    Ok(item)
+}
+
+/// Fills `start`'s `implements` from its [`StartTarget::infer_from`]: the
+/// one approved plan that item has ([`infer_implemented_plan`]), read
+/// through `calls`. A `start` with nothing to infer from is left as it is.
+///
+/// `review start` runs it right after [`start_target`], so the inference
+/// stays the last step of resolving what a review records.
+///
+/// # Errors
+///
+/// As [`infer_implemented_plan`].
+pub fn resolve_implements(
+    calls: &mut impl Calls,
+    project: &str,
+    start: &mut StartTarget,
+) -> Result<()> {
+    if let Some(item) = &start.infer_from {
+        start.implements = Some(infer_implemented_plan(calls, project, item)?);
+    }
+    Ok(())
 }
 
 /// Infers the single `approved` plan `target` implements, as the
@@ -2213,17 +2238,18 @@ fn implemented_by_checkout<E: StartEnv>(
 ///
 /// Returns [`Error::ReviewImplementsNoApprovedPlan`] when `target` has no
 /// approved plan, [`Error::ReviewImplementsAmbiguous`] (listing every
-/// candidate) when it has more than one, or anything
-/// [`rdm_core::io::plans_implementing`] returns.
+/// candidate) when it has more than one, or [`Error::Host`] with
+/// `plan.list`'s error, read through `calls`
+/// ([`PlanItems::plans_implementing`]).
 pub fn infer_implemented_plan(
-    store: &impl Store,
+    calls: &mut impl Calls,
     project: &str,
     target: &ItemRef,
 ) -> Result<ItemRef> {
-    let approved: Vec<String> = rdm_core::io::plans_implementing(store, project, target)?
+    let approved: Vec<String> = PlanItems::new(&mut *calls)
+        .plans_implementing(project, target, Some(PlanStatus::Approved))?
         .into_iter()
-        .filter(|(_, doc)| doc.frontmatter.status == PlanStatus::Approved)
-        .map(|(slug, _)| slug)
+        .map(|plan| plan.slug)
         .collect();
     match approved.as_slice() {
         [slug] => Ok(ItemRef::Plan { slug: slug.clone() }),
@@ -2258,49 +2284,24 @@ pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
     }
 }
 
-/// Sets a plan's status, bumping its `updated` date: the verdict-derived
-/// write [`submit_review`] makes, through the plan kind's typed view.
-///
-/// It enforces the two rules [`submit_review`]'s derivation depends on:
-///
-/// - **`superseded` is terminal.** A plan already
-///   [`PlanStatus::Superseded`] is never downgraded — a later `approve` on a
-///   stale plan leaves it superseded. The only exception is re-setting
-///   `Superseded` itself, which is a no-op.
-/// - **Idempotent.** Setting the status a plan already has rewrites the file
-///   (refreshing `updated`) rather than erroring.
-///
-/// # Errors
-///
-/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist,
-/// [`CoreError::Io`] if reading or writing fails, or
-/// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the
-/// existing plan file has invalid frontmatter.
-pub fn set_plan_status(
-    store: &mut impl Store,
-    project: &str,
-    slug: &str,
-    status: PlanStatus,
-) -> Result<Document<rdm_core::model::Plan>> {
-    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
-    if doc.frontmatter.status == PlanStatus::Superseded && status != PlanStatus::Superseded {
-        // Terminal: reviewing a stale plan must never resurrect it.
-        return Ok(doc);
-    }
-    doc.frontmatter.status = status;
-    doc.frontmatter.updated = chrono::Local::now().date_naive();
-    rdm_core::io::write_plan(store, project, slug, &doc)?;
-    Ok(doc)
-}
-
 /// Plans written as the plan kind's typed view, for tests that need one
-/// without the plans extension.
+/// without the plans extension, and a host serving the plan operations
+/// from the real plans extension.
 #[cfg(test)]
 pub(crate) mod test_plan {
     use rdm_core::document::{Document, UnknownKeys};
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{Plan, PlanStatus};
     use rdm_core::store::Store;
+
+    /// A host with the builtin kinds and the plans extension, whose
+    /// `plan.list` and `plan.apply-verdict` answer for the plans a test
+    /// writes to its store.
+    pub(crate) fn plans_host() -> rdm_host::ExtensionHost<'static> {
+        rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+            .build()
+    }
 
     /// Writes plan `slug` of `project`, implementing `implements`, with
     /// `status`.
@@ -2515,6 +2516,7 @@ mod start_target_tests {
                 target: ReviewTarget::from(task()),
                 change_branch: None,
                 implements: None,
+                infer_from: None,
             }
         );
         assert!(
@@ -2526,7 +2528,21 @@ mod start_target_tests {
     #[test]
     fn a_change_target_infers_its_plan_from_the_checkouts_item() {
         let env = Env::on(Ok(Some(task())));
-        let started = start(change(), StartRequest::default(), &env).unwrap();
+        let mut store = store();
+        let mut started =
+            start_target(&store, "test", change(), StartRequest::default(), &env).unwrap();
+        assert_eq!(started.infer_from, Some(task()));
+        let mut host = test_plan::plans_host();
+        resolve_implements(
+            &mut rdm_extkit::items::Hosted::new(
+                &mut store,
+                &mut host,
+                rdm_host::CallContext::new(None),
+            ),
+            "test",
+            &mut started,
+        )
+        .unwrap();
         assert_eq!(
             started,
             StartTarget {
@@ -2538,6 +2554,7 @@ mod start_target_tests {
                 implements: Some(ItemRef::Plan {
                     slug: "plan-a".to_string()
                 }),
+                infer_from: Some(task()),
             }
         );
     }
@@ -3574,7 +3591,13 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        submit_review(&mut store, "test", &id, Some(Verdict::Approve)).unwrap();
+        submit_review(
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            "test",
+            &id,
+            Some(Verdict::Approve),
+        )
+        .unwrap();
         let err = set_summary(
             &mut store,
             "test",
@@ -3602,6 +3625,23 @@ mod tests {
         slug.to_string()
     }
 
+    /// Submits review `id` with `verdict` over a host whose plan operations
+    /// the real plans extension serves, so a plan review's verdict is
+    /// applied by `plan.apply-verdict`.
+    fn submit_with_plans(
+        store: &mut MemoryStore,
+        id: &str,
+        verdict: Verdict,
+    ) -> Result<Document<Review>> {
+        let mut host = test_plan::plans_host();
+        submit_review(
+            &mut rdm_extkit::items::Hosted::new(store, &mut host, rdm_host::CallContext::new(None)),
+            "test",
+            id,
+            Some(verdict),
+        )
+    }
+
     /// Starts and submits a review on `plan/<slug>` with `verdict`, returning
     /// the plan's resulting status.
     fn submit_on_plan(
@@ -3625,7 +3665,7 @@ mod tests {
         )
         .unwrap();
         let id = doc.frontmatter.id.clone();
-        submit_review(store, "test", &id, Some(verdict)).unwrap();
+        submit_with_plans(store, &id, verdict).unwrap();
         rdm_core::io::load_plan(store, "test", plan_slug)
             .unwrap()
             .frontmatter
@@ -3666,13 +3706,7 @@ mod tests {
                 },
             )
             .unwrap();
-            submit_review(
-                &mut store,
-                "test",
-                &doc.frontmatter.id,
-                Some(Verdict::Approve),
-            )
-            .unwrap();
+            submit_with_plans(&mut store, &doc.frontmatter.id, Verdict::Approve).unwrap();
             assert_eq!(
                 rdm_core::io::load_plan(&store, "test", "impl-login")
                     .unwrap()
@@ -3760,9 +3794,9 @@ mod tests {
         store
             .delete(&rdm_core::paths::plan_path("test", "impl-login"))
             .unwrap();
-        // The review is the durable record: a derived write that cannot land
+        // The review is the durable record: a plan that no longer exists
         // never fails the submit.
-        let submitted = submit_review(&mut store, "test", &id, Some(Verdict::Approve)).unwrap();
+        let submitted = submit_with_plans(&mut store, &id, Verdict::Approve).unwrap();
         assert_eq!(submitted.frontmatter.state, ReviewState::Submitted);
         assert_eq!(submitted.frontmatter.verdict, Some(Verdict::Approve));
     }
@@ -4111,7 +4145,13 @@ mod tests {
                 );
                 is_expected(remove_comment(&mut store, "test", "bad", 1).unwrap_err());
                 is_expected(
-                    submit_review(&mut store, "test", "bad", Some(Verdict::Approve)).unwrap_err(),
+                    submit_review(
+                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                        "test",
+                        "bad",
+                        Some(Verdict::Approve),
+                    )
+                    .unwrap_err(),
                 );
                 is_expected(
                     set_summary(
@@ -5459,6 +5499,17 @@ Summary.
         }
     }
 
+    /// [`infer_implemented_plan`] for `target` over a host whose
+    /// `plan.list` the real plans extension serves.
+    fn infer_with_plans(store: &mut MemoryStore, target: &ItemRef) -> Result<ItemRef> {
+        let mut host = test_plan::plans_host();
+        infer_implemented_plan(
+            &mut rdm_extkit::items::Hosted::new(store, &mut host, rdm_host::CallContext::new(None)),
+            "test",
+            target,
+        )
+    }
+
     #[test]
     fn infer_implemented_plan_picks_the_single_approved_plan() {
         let mut store = setup_store_with_items();
@@ -5470,18 +5521,17 @@ Summary.
             None,
             PlanStatus::Draft,
         );
+        // Only one of the two is approved, so there is no ambiguity.
         test_plan::write(
             &mut store,
             "test",
             "plan-b",
             task_ref(),
             None,
-            PlanStatus::Draft,
+            PlanStatus::Approved,
         );
-        // Only one of the two is approved, so there is no ambiguity.
-        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
         assert_eq!(
-            infer_implemented_plan(&store, "test", &task_ref()).unwrap(),
+            infer_with_plans(&mut store, &task_ref()).unwrap(),
             ItemRef::Plan {
                 slug: "plan-b".to_string()
             }
@@ -5500,7 +5550,7 @@ Summary.
             None,
             PlanStatus::Draft,
         );
-        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
+        let err = infer_with_plans(&mut store, &task_ref()).unwrap_err();
         assert!(matches!(err, Error::ReviewImplementsNoApprovedPlan(_)));
         let text = err.to_string();
         assert!(
@@ -5512,25 +5562,17 @@ Summary.
     #[test]
     fn infer_implemented_plan_lists_every_candidate_when_ambiguous() {
         let mut store = setup_store_with_items();
-        test_plan::write(
-            &mut store,
-            "test",
-            "plan-a",
-            task_ref(),
-            None,
-            PlanStatus::Draft,
-        );
-        test_plan::write(
-            &mut store,
-            "test",
-            "plan-b",
-            task_ref(),
-            None,
-            PlanStatus::Draft,
-        );
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        set_plan_status(&mut store, "test", "plan-b", PlanStatus::Approved).unwrap();
-        let err = infer_implemented_plan(&store, "test", &task_ref()).unwrap_err();
+        for slug in ["plan-a", "plan-b"] {
+            test_plan::write(
+                &mut store,
+                "test",
+                slug,
+                task_ref(),
+                None,
+                PlanStatus::Approved,
+            );
+        }
+        let err = infer_with_plans(&mut store, &task_ref()).unwrap_err();
         let Error::ReviewImplementsAmbiguous { ref candidates, .. } = err else {
             panic!("expected an ambiguous inference, got {err:?}");
         };
@@ -5551,15 +5593,14 @@ Summary.
             "plan-a",
             task_ref(),
             None,
-            PlanStatus::Draft,
+            PlanStatus::Approved,
         );
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
         let phase = ItemRef::Phase {
             roadmap: "auth".to_string(),
             stem: "phase-2-ship".to_string(),
         };
         assert!(matches!(
-            infer_implemented_plan(&store, "test", &phase),
+            infer_with_plans(&mut store, &phase),
             Err(Error::ReviewImplementsNoApprovedPlan(_))
         ));
     }
@@ -5593,64 +5634,6 @@ Summary.
                 "{raw} must be refused as an --implements reference"
             );
         }
-    }
-
-    #[test]
-    fn set_plan_status_never_downgrades_superseded() {
-        let mut store = setup_store_with_items();
-        test_plan::write(
-            &mut store,
-            "test",
-            "plan-a",
-            task_ref(),
-            None,
-            PlanStatus::Draft,
-        );
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Superseded).unwrap();
-        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        assert_eq!(doc.frontmatter.status, PlanStatus::Superseded);
-        // ...and the refusal is persisted, not merely returned.
-        let loaded = rdm_core::io::load_plan(&store, "test", "plan-a").unwrap();
-        assert_eq!(loaded.frontmatter.status, PlanStatus::Superseded);
-    }
-
-    #[test]
-    fn set_plan_status_is_idempotent() {
-        let mut store = setup_store_with_items();
-        test_plan::write(
-            &mut store,
-            "test",
-            "plan-a",
-            task_ref(),
-            None,
-            PlanStatus::Draft,
-        );
-        set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
-        assert_eq!(doc.frontmatter.status, PlanStatus::Approved);
-    }
-
-    #[test]
-    fn set_plan_status_keeps_unknown_frontmatter() {
-        use unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
-
-        let mut store = setup_store_with_items();
-        test_plan::write(
-            &mut store,
-            "test",
-            "impl",
-            task_ref(),
-            None,
-            PlanStatus::Draft,
-        );
-        let path = rdm_core::paths::plan_path("test", "impl");
-        add_unknown_keys(&mut store, &path);
-
-        set_plan_status(&mut store, "test", "impl", PlanStatus::Approved).unwrap();
-
-        let frontmatter = stored_frontmatter(&store, &path);
-        assert!(frontmatter.contains("status: approved\n"), "{frontmatter}");
-        assert!(frontmatter.ends_with(BLOCK), "{frontmatter}");
     }
 }
 
