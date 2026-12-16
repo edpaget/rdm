@@ -5301,6 +5301,155 @@ fn interrupted_resume_can_be_resumed_again() {
 }
 
 #[test]
+fn resume_of_a_unit_stopped_during_eval_runs_only_its_eval() {
+    let b = Bench::new(&Spec::default());
+    let ready = hanging_on(&b, "--pass-policy", json!({ "hang": true }));
+    let s = interrupt_run(
+        &b,
+        &ready,
+        &["--stop-grace-secs", "5"],
+        rustix::process::Signal::INT,
+        |_| {},
+    );
+    assert_eq!(s.status.code(), Some(1), "stderr:\n{}", s.stderr);
+    let stopped = &b.record()["arms"][0];
+    assert_eq!(stopped["interrupted"]["step"], "eval", "{stopped}");
+    assert!(stopped["run_finished"].is_string(), "{stopped}");
+    assert!(stopped["finished"].is_null(), "{stopped}");
+
+    resume_places(&b, &unit_output(&b, "just-solve", 1), &[]);
+    let before = b.argvs("uv").len();
+    ok(&b.resume(&[]));
+    // No agent runs again: exactly the unit's eval.
+    assert_eq!(
+        slop_code_argvs_since(&b, before),
+        [unit_argvs(&b.out, "just-solve", 1, "all-cases")[1].clone()]
+    );
+    let record = b.record();
+    let unit = &record["arms"][0];
+    assert!(unit["finished"].is_string(), "{unit}");
+    assert!(unit.get("interrupted").is_none(), "{unit}");
+    assert_eq!(unit["previous_interruptions"][0]["step"], "eval", "{unit}");
+    let entry = &record["resumes"][0];
+    assert_eq!(
+        entry["continued"],
+        json!([{ "arm": "just-solve", "seed": 1 }])
+    );
+    assert_eq!(entry["resumed"], json!([]));
+    assert_eq!(entry["started_fresh"], json!([]));
+    assert_eq!(entry["rescored"], json!([]));
+    assert!(entry["finished"].is_string(), "{entry}");
+}
+
+#[test]
+fn resume_of_a_finished_unit_missing_its_rescore_runs_only_the_rescore() {
+    let b = Bench::new(&Spec::default());
+    trap_bench(&b, 1);
+    ok(&b.run(&[]));
+    let marker = b.out.join("just-solve/seed-1/rescored/rdm-rescore.json");
+    assert!(!marker.exists());
+    trap_bench(&b, 0);
+    let before = b.argvs("uv").len();
+    ok(&b.resume(&[]));
+    assert_eq!(
+        slop_code_argvs_since(&b, before),
+        [rescore_argv(&b.out, "just-solve", 1, "all-cases")]
+    );
+    assert!(marker.is_file());
+    let record = b.record();
+    for unit in record["arms"].as_array().expect("arms") {
+        assert!(unit["finished"].is_string(), "{unit}");
+    }
+    let entry = &record["resumes"][0];
+    assert_eq!(
+        entry["rescored"],
+        json!([{ "arm": "just-solve", "seed": 1 }])
+    );
+    assert_eq!(entry["skipped"], json!([{ "arm": "anti_slop", "seed": 1 }]));
+    assert_eq!(entry["continued"], json!([]));
+    assert_eq!(entry["resumed"], json!([]));
+    assert!(entry["finished"].is_string(), "{entry}");
+    let r = json(&ok(&b.report(&b.out, &["--format", "json"])));
+    assert_eq!(r["arms"][0]["dependency_trap"]["rescore"], "complete");
+}
+
+/// The lane record's entry for `problem`'s `checkpoint`.
+fn lane_checkpoint(arm: &Value, problem: &str, checkpoint: &str) -> Value {
+    arm["lane"]["problems"]
+        .as_array()
+        .expect("lane problems")
+        .iter()
+        .find(|p| p["problem"] == problem)
+        .and_then(|p| {
+            p["checkpoints"]
+                .as_array()
+                .expect("checkpoints")
+                .iter()
+                .find(|c| c["checkpoint"] == checkpoint)
+        })
+        .cloned()
+        .unwrap_or_else(|| panic!("no lane record for {problem}/{checkpoint}: {arm}"))
+}
+
+#[test]
+fn resumed_rdm_unit_records_its_plan_repo_restarts_and_drops_stale_plan_repos() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    let arm = "just-solve-rdm";
+    cut_off_run(&b, arm, 1, 1, None);
+    let run_dir = unit_output(&b, arm, 1);
+    let stale = b.out.join(arm).join("seed-1/plan-repos/mvvault/stale.txt");
+    write(&stale, "from an earlier collect\n");
+
+    // A first resume is stopped during its run: the restart is recorded.
+    let ready = b.root.join("ready-resume.json");
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&["--resume"], json!({ "ready": ready, "hang": true })),
+        ],
+    );
+    let s = interrupt_command(
+        &b,
+        b.resume_command(&["--stop-grace-secs", "5"]),
+        &ready,
+        rustix::process::Signal::INT,
+        |_| {},
+    );
+    assert_eq!(s.status.code(), Some(1), "stderr:\n{}", s.stderr);
+    let restarts = json!({ "mvvault": ["checkpoint_2"] });
+    assert_eq!(b.record()["arms"][0]["plan_repo_restarts"], restarts);
+
+    // The second resume finds the same restart and does not repeat it.
+    resume_places(&b, &run_dir, &finished_output(&run_dir));
+    ok(&b.resume(&[]));
+    let record = b.record();
+    let unit = &record["arms"][0];
+    assert!(unit["finished"].is_string(), "{unit}");
+    assert_eq!(unit["plan_repo_restarts"], restarts, "{unit}");
+    assert!(!stale.exists(), "the stale plan-repos copy survived");
+    assert_eq!(
+        lane_checkpoint(unit, "mvvault", "checkpoint_2")["plan_repo_fresh"],
+        true
+    );
+    for (problem, checkpoint) in [
+        ("mvvault", "checkpoint_1"),
+        ("mvvault", "checkpoint_3"),
+        ("xjq", "checkpoint_1"),
+    ] {
+        let c = lane_checkpoint(unit, problem, checkpoint);
+        assert!(
+            c.get("plan_repo_fresh").is_none(),
+            "{problem}/{checkpoint}: {c}"
+        );
+    }
+}
+
+#[test]
 fn resume_dry_run_lists_units_and_checkpoints_left() {
     let b = Bench::new(&Spec::default());
     cut_off_run(&b, "just-solve", 3, 2, None);
