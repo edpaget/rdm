@@ -291,6 +291,11 @@ pub struct CheckpointRecord {
     /// Its classification.
     #[serde(flatten)]
     pub classification: Classification,
+    /// Whether the checkpoint began on a fresh plan repo because a resume
+    /// restarted the problem there (`ArmRecord.plan_repo_restarts`): it was
+    /// classified against no earlier phases. Left out when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub plan_repo_fresh: bool,
 }
 
 #[derive(Deserialize)]
@@ -352,13 +357,17 @@ fn latest_export(checkpoint_dir: &Path) -> Result<Option<PathBuf>, String> {
 /// receives `<problem>/<checkpoint>/`, `project` is the plan repo's project
 /// `env` is the agent's environment (the agent config's `env`), which each
 /// checkpoint's resolved rdm config ([`resolved_config`]) is read under,
-/// and `spawn` runs (and records) each `tar -xf` extraction.
+/// `restarts` maps a problem to the checkpoints that began on a fresh plan
+/// repo (a resume restarted the problem there; each is classified against no
+/// earlier phases and marked [`CheckpointRecord::plan_repo_fresh`]), and
+/// `spawn` runs (and records) each `tar -xf` extraction.
 ///
 /// # Errors
 ///
 /// When an output directory or `checkpoint.yaml` cannot be read, a
 /// destination cannot be created, or an extraction fails
 /// (`arm <name>: extracting <tar> exited <n>`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn collect(
     arm: &str,
     problems: &[String],
@@ -366,6 +375,7 @@ pub(super) fn collect(
     plan_repos_dir: &Path,
     project: &str,
     env: &BTreeMap<String, String>,
+    restarts: &BTreeMap<String, Vec<String>>,
     spawn: &mut dyn FnMut(&CommandSpec) -> Result<Ran, String>,
 ) -> Result<LaneRecord, String> {
     let mut records = Vec::new();
@@ -373,7 +383,12 @@ pub(super) fn collect(
         let mut prev: Vec<PhaseState> = Vec::new();
         let mut plan_repo = None;
         let mut out = Vec::new();
+        let restarted = restarts.get(problem);
         for (order, name, dir) in checkpoints(&run_dir.join(problem))? {
+            let plan_repo_fresh = restarted.is_some_and(|r| r.contains(&name));
+            if plan_repo_fresh {
+                prev.clear();
+            }
             let Some(tar) = latest_export(&dir)? else {
                 out.push(CheckpointRecord {
                     checkpoint: name,
@@ -381,6 +396,7 @@ pub(super) fn collect(
                     plan_repo: None,
                     rdm_config: None,
                     classification: failure(Reason::PlanRepoMissing, None, None),
+                    plan_repo_fresh,
                 });
                 continue;
             };
@@ -421,6 +437,7 @@ pub(super) fn collect(
                 rdm_config: resolved_config(&dest, project, env),
                 plan_repo: Some(dest),
                 classification,
+                plan_repo_fresh,
             });
         }
         records.push(ProblemRecord {
@@ -633,6 +650,133 @@ mod tests {
             let spelled = serde_json::to_value(o).expect("serialize");
             assert_eq!(serde_json::from_value::<Outcome>(spelled).ok(), Some(o));
         }
+    }
+
+    /// A plan repo at `dir` holding roadmap [`ROADMAP`] with each `(n,
+    /// status)` as `phase-<n>-checkpoint-<n>`.
+    fn plan_repo(dir: &Path, phases: &[(u32, PhaseStatus)]) {
+        use rdm_core::store::Store;
+        std::fs::create_dir_all(dir).expect("mkdir");
+        let mut store = rdm_store_fs::FsStore::new(dir);
+        rdm_core::ops::init::init(&mut store).expect("init");
+        rdm_core::ops::project::create_project(&mut store, "bench", "bench").expect("project");
+        rdm_core::ops::roadmap::create_roadmap(
+            &mut store,
+            rdm_core::ops::roadmap::CreateRoadmap {
+                project: "bench",
+                slug: ROADMAP,
+                title: "Solution",
+                ..Default::default()
+            },
+        )
+        .expect("roadmap");
+        for &(n, status) in phases {
+            let slug = format!("checkpoint-{n}");
+            rdm_core::ops::phase::create_phase(
+                &mut store,
+                rdm_core::ops::phase::CreatePhase {
+                    project: "bench",
+                    roadmap: ROADMAP,
+                    slug: &slug,
+                    title: &slug,
+                    number: Some(n),
+                    ..Default::default()
+                },
+            )
+            .expect("phase");
+            use rdm_core::ops::update::{BodyUpdate, TagsUpdate, TitleUpdate};
+            rdm_core::ops::phase::update_phase(
+                &mut store,
+                "bench",
+                ROADMAP,
+                &format!("phase-{n}-checkpoint-{n}"),
+                Some(status),
+                TagsUpdate::Keep,
+                BodyUpdate::Keep,
+                None,
+                None,
+                None,
+                None,
+                TitleUpdate::Keep,
+            )
+            .expect("update");
+        }
+        store.commit().expect("flush");
+    }
+
+    #[test]
+    fn collect_classifies_a_restart_checkpoint_against_a_fresh_plan_repo() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let run_dir = tmp.path().join("output");
+        let repos = tmp.path().join("sources");
+        // checkpoint_1 landed phase 1; the resumed checkpoint_2 began on a
+        // fresh plan repo and landed its own phase 1.
+        let sources = [
+            ("checkpoint_1", 1, repos.join("cp1")),
+            ("checkpoint_2", 2, repos.join("cp2")),
+        ];
+        for (name, order, source) in &sources {
+            plan_repo(source, &[(1, PhaseStatus::Done)]);
+            let cp = run_dir.join("p").join(name);
+            std::fs::create_dir_all(cp.join(AGENT_WORKSPACE).join(PLAN_EXPORT_SUBDIR))
+                .expect("mkdir");
+            std::fs::write(cp.join(CHECKPOINT_FILE), format!("order: {order}\n")).expect("yaml");
+            std::fs::write(
+                cp.join(AGENT_WORKSPACE)
+                    .join(PLAN_EXPORT_SUBDIR)
+                    .join("000001.tar"),
+                source.display().to_string(),
+            )
+            .expect("tar stand-in");
+        }
+        // The stand-in "tar" copies the plan repo its tar file names.
+        let mut extract = |spec: &CommandSpec| -> Result<Ran, String> {
+            let source = std::fs::read_to_string(&spec.args[1]).expect("tar stand-in");
+            let dest = PathBuf::from(&spec.args[3]);
+            let status = std::process::Command::new("cp")
+                .arg("-R")
+                .arg(format!("{source}/."))
+                .arg(&dest)
+                .status()
+                .expect("cp");
+            Ok(Ran::spawned(status.code(), String::new()))
+        };
+        let problems = ["p".to_owned()];
+        let collect_with =
+            |restarts: &BTreeMap<String, Vec<String>>,
+             out: &str,
+             extract: &mut dyn FnMut(&CommandSpec) -> Result<Ran, String>| {
+                collect(
+                    "lane",
+                    &problems,
+                    &run_dir,
+                    &tmp.path().join(out),
+                    "bench",
+                    &BTreeMap::new(),
+                    restarts,
+                    extract,
+                )
+                .expect("collected")
+            };
+        let plain = collect_with(&BTreeMap::new(), "plain", &mut extract);
+        let cp2 = &plain.problems[0].checkpoints[1];
+        assert_eq!(cp2.classification.reason, Some(Reason::PhaseMissing));
+        assert!(!cp2.plan_repo_fresh);
+
+        let restarts = BTreeMap::from([("p".to_owned(), vec!["checkpoint_2".to_owned()])]);
+        let resumed = collect_with(&restarts, "resumed", &mut extract);
+        let cps = &resumed.problems[0].checkpoints;
+        assert!(!cps[0].plan_repo_fresh);
+        assert_eq!(cps[1].classification.outcome, Outcome::Landed);
+        assert_eq!(
+            cps[1].classification.phase.as_deref(),
+            Some("phase-1-checkpoint-1")
+        );
+        assert!(cps[1].plan_repo_fresh);
+        let spelled = serde_json::to_value(&cps[1]).expect("serialize");
+        assert_eq!(spelled["plan_repo_fresh"], true);
+        let first = serde_json::to_value(&cps[0]).expect("serialize");
+        assert!(first.get("plan_repo_fresh").is_none(), "{first}");
     }
 
     #[test]

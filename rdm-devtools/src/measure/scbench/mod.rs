@@ -15,7 +15,8 @@
 //!    `--arms` selects ([`Manifest::select_arms`]) and the problems
 //!    `--problems` selects ([`Manifest::select_problems`]), refusing an
 //!    unknown name before anything is read or spawned;
-//! 2. refuses an `--out` that exists and is non-empty;
+//! 2. refuses an `--out` that exists and is non-empty (`--resume` takes an
+//!    existing one instead; see below);
 //! 3. with `--dry-run`, prints the plan ([`plan`]) as JSON and stops;
 //! 4. resolves the rdm SHA (`git -C <manifest dir> rev-parse HEAD`);
 //! 5. probes the `uv`, Docker server and host `claude` versions;
@@ -24,12 +25,12 @@
 //!    `<scbench>/configs/models/` (rdm's only addition to the checkout);
 //! 7. for rdm arms, reads the SCBench environment's graded directory
 //!    ([`environment`]) and refuses a `[rdm] plan_root` inside it;
-//! 8. for each seed, then each arm (seed-major, so the finished seeds of an
-//!    interrupted run cover every arm): writes the arm's agent config once
-//!    (for an rdm arm, its rendered agent template, [`rdm_image`]; for a
-//!    `prompt_from = "manifest"` arm, its rendered `prompt.jinja`,
-//!    [`lane::render_prompt`]) and the unit's run config under
-//!    `<out>/<arm>/seed-<n>/`, then runs
+//! 8. writes every arm's agent config (for an rdm arm, its rendered agent
+//!    template, [`rdm_image`]; for a `prompt_from = "manifest"` arm, its
+//!    rendered `prompt.jinja`, [`lane::render_prompt`]) before the first
+//!    unit; then for each seed, then each arm (seed-major, so the finished
+//!    seeds of an interrupted run cover every arm): writes the unit's run
+//!    config under `<out>/<arm>/seed-<n>/`, then runs
 //!    `uv run slop-code --seed <n> run --no-evaluate`; for an rdm arm, copies
 //!    each checkpoint's plan repo to `<out>/<arm>/seed-<n>/plan-repos/` and
 //!    classifies the checkpoint ([`lane`]); then runs
@@ -48,6 +49,14 @@
 //! The run record `<out>/rdm-scbench-run.json` ([`exec::RunRecord`]) is
 //! rewritten after every command, so a failed run still records the command
 //! that failed.
+//!
+//! `scbench run --resume <out>` ([`resume`]) continues a stopped run in its
+//! own directory from that record: the record supplies the pins, cache,
+//! arms, problems, seeds and rdm SHA. Finished units are skipped, a unit
+//! whose run was cut off continues through `slop-code run --resume`, a unit
+//! that never started runs, and each resume appends an entry to the record.
+//! Agents run in the image of the recorded rdm SHA, refused before any spend
+//! when it is missing.
 //!
 //! `scbench ladder` ([`ladder`]) is the operator's one trigger: a preflight
 //! that fails before any spend (credential, `uv`, the Docker daemon and, for
@@ -94,6 +103,7 @@ pub mod rdm_image;
 pub mod redact;
 pub mod report;
 pub mod rescore;
+pub mod resume;
 pub mod slopes;
 pub mod stages;
 pub mod stats;

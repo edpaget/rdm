@@ -210,13 +210,94 @@ repos) starts nothing more and is reported the same way.
 time, whether it was killed, the removed container ids); and in
 `scbench report --run <out>` a skipped-run line
 `not finished: interrupted by <SIG> during <step>`. Finished units report as
-usual. `--out` cannot be reused for a new run; choose a fresh directory.
+usual. A new run cannot reuse that `--out`; continue the stopped run there
+with `--resume` instead (below).
 
 **What is not covered.** `kill -9` of the runner (nothing can clean up); a
 stop during `ladder`'s `image check` container; and a container whose mounts
 do not lie under the scratch directory. When the runner cannot list, inspect
 or remove containers, or none mounted the scratch directory, it says so on
 stderr: check `docker ps` for SlopCodeBench containers.
+
+#### Resuming a stopped run
+
+A run stopped by a signal, a usage limit or a lost login continues in its
+own directory, paying only for what is left:
+
+```bash
+# Preview: each unit's action and, per cut-off unit, the checkpoints left.
+bench/scbench/run.sh run --resume bench/scbench/runs/<name> --dry-run
+# Continue it.
+bench/scbench/run.sh run --resume bench/scbench/runs/<name>
+```
+
+(`rdm-measure scbench run --resume <out>` is the same command without
+`run.sh`'s credential handling.) The dry run spawns nothing and writes
+nothing. Each unit (arm x seed) gets one action:
+
+| Action | When | What runs |
+|---|---|---|
+| `skip` | it finished (run, eval, any dependency-trap re-score) | nothing |
+| `rescore` | it finished, but its re-score is still pending | the re-score only |
+| `continue` | its `slop-code run` finished, but not its lane, eval or re-score | the lane, eval and re-score |
+| `resume` | its run was cut off (SCBench's `output/config.yaml` exists) | `slop-code run --resume <out>/<arm>/seed-<n>/output`, then the lane, eval and re-score |
+| `start` | it never started | the unit, as a fresh run would run it |
+
+`slop-code run --resume` keeps every checkpoint that finished (a snapshot
+and an inference result without an error) and re-runs the first one that
+did not and everything after it. The dry run's checkpoint counts follow the
+same rule, but SlopCodeBench's own detection decides in the end (it also
+re-runs a checkpoint whose prompt changed).
+
+**What comes from the record.** The run record supplies everything that
+decides what the run measures: the manifest pins, arms, problems, seeds, the
+cache directory and the rdm SHA. So `--out`, `--manifest`, `--cache-dir`,
+`--arms`, `--problems` and `--seeds` are refused with `--resume`, before
+anything is spawned. A run made before the record carried `cache_dir` has
+it recovered from the installed model file's path. `--workers` may change,
+since concurrency does not change a problem's treatment; the resume records
+the value it used and leaves the run's own `workers` as it was.
+`--uv-bin`, `--docker-bin`, `--claude-bin` and `--stop-grace-secs` are
+accepted as for a run.
+
+**The image.** Units that run an agent run in the image named from the
+record's rdm SHA (`slop-code:claude_code-<version>-rdm.<sha>-<env>`), never
+the checkout's HEAD, so every seed of one run measures the same lane. A
+missing image is refused before any spend, and the error gives the command
+that builds it. For a run made at an older SHA, build from a checkout at
+that SHA:
+
+```bash
+git worktree add <dir> <sha>
+rdm-measure scbench image build --manifest <dir>/bench/scbench/manifest.toml --cache-dir <cache>
+```
+
+**What the record says.** Each resume appends a `resumes` entry: when it
+started and finished, its `workers`, its probe versions, and which units it
+`skipped`, `rescored`, `continued`, `resumed` (with each problem's
+`finished` checkpoints, how many are `left` and where it resumes from) and
+`started_fresh`. A unit picked up again moves its `interrupted` entry to
+`previous_interruptions`. A resume that is itself stopped leaves its entry's
+`finished` null and the unit `interrupted` as before, and `--resume` again
+continues it. `scbench report` reports a resumed unit like any finished
+unit.
+
+**What a resumed checkpoint starts from.** SlopCodeBench resumes a problem
+in a new container, with the last finished checkpoint's snapshot (its code
+and `.git`) restored into the workspace and a fresh Claude home. For an rdm
+arm the plan repo is not in that snapshot: it lived in the stopped
+container, outside the graded directory, so the wrapper starts a fresh one,
+with no `solution` roadmap and none of the earlier phases. The resumed
+checkpoint has the code but not the plan history, so it is not quite the
+treatment an uninterrupted checkpoint gets. The run record lists each such
+checkpoint under the unit's `plan_repo_restarts`, and its lane record marks
+it `plan_repo_fresh` (classified against no earlier phases). Decide whether
+a resumed rdm-arm unit is acceptable evidence for the comparison at hand.
+
+**Caveats.** SlopCodeBench deletes the cut-off checkpoint's directory before
+it re-runs it, so the stopped attempt's spend is not in the report. A
+checkpoint that ended with an error before the stop (for example at a usage
+limit) is re-run, not kept.
 
 ### Run, then evaluate
 

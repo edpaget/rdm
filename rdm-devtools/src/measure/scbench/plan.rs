@@ -350,7 +350,78 @@ pub fn stock_agent_config(a: &Agent, limits: &Limits) -> Value {
     })
 }
 
-fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
+/// `--num-workers <workers>` when `workers` is at least 2; nothing for 1.
+fn num_workers(workers: u64) -> Vec<String> {
+    if workers >= 2 {
+        vec!["--num-workers".to_owned(), workers.to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+/// A `uv run slop-code --seed <seed> <rest...>` command, run in the SCBench
+/// checkout under `cache_dir` with its environment.
+fn slop_code(uv: &str, cache_dir: &Path, seed: u64, rest: &[String]) -> CommandSpec {
+    let mut args = vec![
+        "run".to_owned(),
+        "slop-code".to_owned(),
+        "--seed".to_owned(),
+        seed.to_string(),
+    ];
+    args.extend_from_slice(rest);
+    CommandSpec {
+        program: uv.to_owned(),
+        args,
+        cwd: Some(scbench_dir(cache_dir)),
+        env: slop_code_env(cache_dir),
+    }
+}
+
+/// `uv run slop-code --seed <seed> run --config <run_config> --no-evaluate
+/// --no-live-progress [--num-workers <workers>]`: one unit's run, from the
+/// start.
+pub fn run_command(
+    uv: &str,
+    cache_dir: &Path,
+    seed: u64,
+    run_config: &Path,
+    workers: u64,
+) -> CommandSpec {
+    let mut rest = vec![
+        "run".to_owned(),
+        "--config".to_owned(),
+        s(run_config),
+        "--no-evaluate".to_owned(),
+        "--no-live-progress".to_owned(),
+    ];
+    rest.extend(num_workers(workers));
+    slop_code(uv, cache_dir, seed, &rest)
+}
+
+/// `uv run slop-code --seed <seed> run --resume <run_dir> --no-evaluate
+/// --no-live-progress [--num-workers <workers>]`: SCBench continues the
+/// unit's cut-off run in `run_dir` from its saved config, keeping every
+/// finished checkpoint. `--seed` is a global option, so it is still passed.
+pub fn resume_command(
+    uv: &str,
+    cache_dir: &Path,
+    seed: u64,
+    run_dir: &Path,
+    workers: u64,
+) -> CommandSpec {
+    let mut rest = vec![
+        "run".to_owned(),
+        "--resume".to_owned(),
+        s(run_dir),
+        "--no-evaluate".to_owned(),
+        "--no-live-progress".to_owned(),
+    ];
+    rest.extend(num_workers(workers));
+    slop_code(uv, cache_dir, seed, &rest)
+}
+
+/// How the pinned checkout of `repo` at `sha` is provisioned at `dir`.
+pub(super) fn checkout(repo: &str, sha: &str, dir: PathBuf) -> Checkout {
     let d = s(&dir);
     Checkout {
         clone: CommandSpec::new("git", &["clone", "--no-checkout", repo, &d]),
@@ -392,14 +463,7 @@ pub fn build_plan(
         .map_or_else(|| "model.yaml".into(), std::ffi::OsStr::to_os_string);
     let installed = scbench_dir.join("configs/models").join(file_name);
 
-    let env = slop_code_env(&paths.cache_dir);
     let a = &manifest.agent;
-    let workers_arg = workers.to_string();
-    let num_workers: Vec<&str> = if workers >= 2 {
-        vec!["--num-workers", &workers_arg]
-    } else {
-        Vec::new()
-    };
     let units = seeds
         .iter()
         .flat_map(|&seed| manifest.arms.iter().map(move |arm| (seed, arm)));
@@ -407,7 +471,6 @@ pub fn build_plan(
         .map(|(seed, arm)| {
             let dir = paths.out_dir.join(&arm.name);
             let seed_dir = dir.join(format!("seed-{seed}"));
-            let seed_arg = seed.to_string();
             let agent_config_path = dir.join("agent.yaml");
             let run_config_path = seed_dir.join("run.yaml");
             let run_dir = seed_dir.join("output");
@@ -452,11 +515,6 @@ pub fn build_plan(
                 "save_dir": s(&seed_dir),
                 "save_template": "output",
             });
-            let uv = |args: &[&str]| CommandSpec {
-                cwd: Some(scbench_dir.clone()),
-                env: env.clone(),
-                ..CommandSpec::new(&tools.uv, args)
-            };
             ArmPlan {
                 name: arm.name.clone(),
                 base: arm.base.clone(),
@@ -471,21 +529,7 @@ pub fn build_plan(
                 prompt_path,
                 prompt,
                 plan_repos_dir: (arm.image == ArmImage::Rdm).then(|| seed_dir.join("plan-repos")),
-                run: uv(&[
-                    &[
-                        "run",
-                        "slop-code",
-                        "--seed",
-                        &seed_arg,
-                        "run",
-                        "--config",
-                        &s(&run_config_path),
-                        "--no-evaluate",
-                        "--no-live-progress",
-                    ][..],
-                    &num_workers[..],
-                ]
-                .concat()),
+                run: run_command(&tools.uv, &paths.cache_dir, seed, &run_config_path, workers),
                 eval: eval_command(&tools.uv, &paths.cache_dir, seed, &run_dir, &a.pass_policy),
                 rescore: RescoreStep {
                     when: RESCORE_WHEN,
@@ -730,6 +774,55 @@ prompt = "configs/prompts/a2.jinja"
         assert_eq!(a.run_config["save_dir"], "/o/a2/seed-2");
         assert_eq!(a.run_dir, PathBuf::from("/o/a2/seed-2/output"));
         assert_eq!(&a.eval.args[..4], ["run", "slop-code", "--seed", "2"]);
+    }
+
+    #[test]
+    fn resume_command_continues_the_run_directory_with_and_without_workers() {
+        let one = resume_command(
+            "UV",
+            Path::new("/c"),
+            2,
+            Path::new("/o/a1/seed-2/output"),
+            1,
+        );
+        assert_eq!(
+            one.argv(),
+            [
+                "UV",
+                "run",
+                "slop-code",
+                "--seed",
+                "2",
+                "run",
+                "--resume",
+                "/o/a1/seed-2/output",
+                "--no-evaluate",
+                "--no-live-progress"
+            ]
+        );
+        assert_eq!(one.cwd.as_deref(), Some(Path::new("/c/slop-code-bench")));
+        assert_eq!(one.env["SCBENCH_HOME"], "/c/scbench-home");
+        let four = resume_command(
+            "UV",
+            Path::new("/c"),
+            2,
+            Path::new("/o/a1/seed-2/output"),
+            4,
+        );
+        assert_eq!(&four.args[9..], ["--num-workers", "4"]);
+        let run = run_command("UV", Path::new("/c"), 2, Path::new("/o/r.yaml"), 4);
+        assert_eq!(
+            &run.args[4..],
+            [
+                "run",
+                "--config",
+                "/o/r.yaml",
+                "--no-evaluate",
+                "--no-live-progress",
+                "--num-workers",
+                "4"
+            ]
+        );
     }
 
     #[test]

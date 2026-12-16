@@ -7,34 +7,43 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::containers;
 use super::environment;
-use super::lane::{self, LaneRecord};
-use super::manifest::{ArmGroup, ArmImage, Manifest, Overrides};
-use super::plan::{self, CommandSpec, Paths, RunPlan, Tools};
+use super::lane;
+use super::manifest::{ArmGroup, ArmImage, Manifest, Rdm};
+use super::plan::{self, CommandSpec, Paths, RescoreStep, RunPlan, Tools};
 use super::redact;
 use super::rescore;
 use crate::process::{self, Interrupts};
 
 /// The run record's schema version: 2 records one [`ArmRecord`] per arm and
-/// seed. A record without `schema` (phases 1-4) has one per arm, at seed 1.
-pub const RECORD_SCHEMA: u32 = 2;
+/// seed; 3 adds [`RunRecord::cache_dir`], [`RunRecord::resumes`],
+/// [`ArmRecord::run_finished`], [`ArmRecord::previous_interruptions`] and
+/// [`ArmRecord::plan_repo_restarts`] (`scbench run --resume`,
+/// [`super::resume`]). A record without `schema` (phases 1-4) has one per
+/// arm, at seed 1. A schema-2 record still loads and resumes.
+pub const RECORD_SCHEMA: u32 = 3;
 
 /// The run record written to `<out>/rdm-scbench-run.json`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RunRecord {
-    /// [`RECORD_SCHEMA`].
+    /// [`RECORD_SCHEMA`]; 0 when the record has none.
+    #[serde(default)]
     pub schema: u32,
-    /// Every pin, as parsed, with the selected arms and, under `--problems`,
-    /// the selected problems (`problems.subset` and `problems.checkpoints`
-    /// narrowed to them).
-    pub manifest: Manifest,
+    /// Every pin, as parsed ([`Manifest`], serialized), with the selected
+    /// arms and, under `--problems`, the selected problems
+    /// (`problems.subset` and `problems.checkpoints` narrowed to them).
+    pub manifest: Value,
     /// The manifest file the run loaded.
     pub manifest_path: PathBuf,
+    /// The absolute `--cache-dir` the run's checkouts are in; `null` in a
+    /// record before schema 3.
+    #[serde(default)]
+    pub cache_dir: Option<PathBuf>,
     /// The rdm checkout under test.
     pub rdm: RdmInfo,
     /// Tool versions the probes observed.
@@ -53,30 +62,37 @@ pub struct RunRecord {
     /// Each unit's (arm and seed's) generated configs and SCBench run
     /// directory, in run order.
     pub arms: Vec<ArmRecord>,
-    /// Every command spawned, in order.
+    /// Every command spawned, in order; a resume appends its own.
     pub commands: Vec<CommandRecord>,
+    /// One entry per `scbench run --resume` of the run, in order.
+    #[serde(default)]
+    pub resumes: Vec<ResumeEntry>,
 }
 
 /// The rdm checkout's identity.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct RdmInfo {
     /// `HEAD` of the checkout holding the manifest.
+    #[serde(default)]
     pub sha: Option<String>,
 }
 
 /// The trimmed stdout of each version probe.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Observed {
     /// `uv --version`.
+    #[serde(default)]
     pub uv: Option<String>,
     /// The Docker server version.
+    #[serde(default)]
     pub docker: Option<String>,
     /// The host `claude --version`.
+    #[serde(default)]
     pub claude: Option<String>,
 }
 
 /// The copied model file.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ModelFileRecord {
     /// The manifest's model file.
     pub source: PathBuf,
@@ -87,15 +103,15 @@ pub struct ModelFileRecord {
 }
 
 /// One unit's configuration: an arm at one seed.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ArmRecord {
     /// The arm name.
     pub name: String,
     /// The plain arm this one is a variant of; `null` for a plain arm.
     pub base: Option<String>,
     /// The arm's fully resolved overrides: rdm config, dispatch flags and
-    /// its own limits.
-    pub overrides: Overrides,
+    /// its own limits ([`super::manifest::Overrides`], serialized).
+    pub overrides: Value,
     /// The unit's SCBench seed.
     pub seed: u64,
     /// The agent image the arm runs in.
@@ -119,20 +135,35 @@ pub struct ArmRecord {
     /// SCBench's output directory for the unit.
     pub run_dir: PathBuf,
     /// For an rdm arm, once its run finished: each checkpoint's copied plan
-    /// repo and lane classification (`lane::collect`); `null` for a stock
-    /// arm.
-    pub lane: Option<LaneRecord>,
+    /// repo and lane classification (`lane::collect`'s
+    /// [`lane::LaneRecord`], serialized); `null` for a stock arm.
+    pub lane: Option<Value>,
+    /// RFC 3339 time at which the unit's `slop-code run` (fresh or
+    /// `--resume`) exited 0; `null` until then, and in a record before
+    /// schema 3.
+    #[serde(default)]
+    pub run_finished: Option<String>,
     /// RFC 3339 time at which the unit's eval exited 0; `null` until then, so
     /// a report skips a unit that never finished.
     pub finished: Option<String>,
     /// Set when a signal stopped the run during this unit; left out of the
     /// record otherwise.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<Interruption>,
+    /// Earlier interruptions of the unit, oldest first: a resume moves
+    /// [`ArmRecord::interrupted`] here when it picks the unit up again. Left
+    /// out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous_interruptions: Vec<Interruption>,
+    /// Problem -> the checkpoints that began on a fresh plan repo because a
+    /// resume restarted the problem there (the cut-off checkpoint's live plan
+    /// repo was lost with its container). Left out when empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plan_repo_restarts: BTreeMap<String, Vec<String>>,
 }
 
 /// How a signal stopped a unit.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Interruption {
     /// `SIGINT`, `SIGTERM` or `SIGHUP`.
     pub signal: String,
@@ -143,37 +174,109 @@ pub struct Interruption {
     /// RFC 3339 time the interruption was recorded.
     pub at: String,
     /// Whether `slop-code` outlived the grace period and was killed.
+    #[serde(default)]
     pub killed: bool,
     /// The containers removed because they mounted the step's scratch
     /// directory.
+    #[serde(default)]
     pub removed_containers: Vec<String>,
 }
 
 /// One spawned command.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CommandRecord {
     /// Program and arguments.
     pub argv: Vec<String>,
     /// Working directory, when set.
+    #[serde(default)]
     pub cwd: Option<PathBuf>,
     /// The extra environment it was given.
+    #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// Its exit code (`null` when it failed to spawn or died by signal).
+    #[serde(default)]
     pub exit: Option<i32>,
     /// RFC 3339 start time.
     pub started: String,
     /// RFC 3339 finish time.
     pub finished: String,
     /// The signal forwarded to it, when the run was interrupted while it ran.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interrupted: Option<String>,
     /// Whether it outlived the grace period and was killed.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub killed: bool,
     /// For a `slop-code` run or eval, the scratch directory given to it as
     /// `TMPDIR`.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tmpdir: Option<PathBuf>,
+}
+
+/// One `scbench run --resume` of the run ([`super::resume`]).
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct ResumeEntry {
+    /// RFC 3339 time the resume started.
+    pub started: String,
+    /// RFC 3339 time every unit it picked up finished; `null` while it runs
+    /// and when it stopped early, so the run can be resumed again.
+    #[serde(default)]
+    pub finished: Option<String>,
+    /// How many problems of one unit SCBench ran at once during the resume.
+    pub workers: u64,
+    /// The probes this resume ran.
+    #[serde(default)]
+    pub observed: Observed,
+    /// Finished units it left alone.
+    #[serde(default)]
+    pub skipped: Vec<UnitRef>,
+    /// Finished units whose dependency-trap re-score it ran.
+    #[serde(default)]
+    pub rescored: Vec<UnitRef>,
+    /// Units whose run had finished, continued from the lane, eval or
+    /// re-score.
+    #[serde(default)]
+    pub continued: Vec<UnitRef>,
+    /// Units whose run was cut off, resumed through `slop-code run
+    /// --resume`.
+    #[serde(default)]
+    pub resumed: Vec<ResumedUnit>,
+    /// Units that never started, run from the start.
+    #[serde(default)]
+    pub started_fresh: Vec<UnitRef>,
+}
+
+/// One unit: an arm at one seed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitRef {
+    /// The arm.
+    pub arm: String,
+    /// The seed.
+    pub seed: u64,
+}
+
+/// A unit a resume picked up through `slop-code run --resume`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResumedUnit {
+    /// The arm.
+    pub arm: String,
+    /// The seed.
+    pub seed: u64,
+    /// Each problem's checkpoints, as the resume found them.
+    pub problems: Vec<ProblemLeft>,
+}
+
+/// One problem of a cut-off unit, as found on disk before the resume.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemLeft {
+    /// The problem.
+    pub problem: String,
+    /// Its finished checkpoints, in `(order, name)` order.
+    pub finished: Vec<String>,
+    /// How many of its checkpoints are left to run.
+    pub left: u64,
+    /// The first checkpoint directory that is not finished; `null` when
+    /// there is none.
+    pub resume_from: Option<String>,
 }
 
 /// How a spawned command's stdio is wired.
@@ -187,7 +290,8 @@ pub(super) enum Io {
     Inherit,
 }
 
-fn now() -> String {
+/// The current time, RFC 3339 in UTC with milliseconds.
+pub(super) fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -202,12 +306,18 @@ pub(super) fn signal_name(sig: i32) -> String {
     }
 }
 
-struct Executor<'a> {
-    record: RunRecord,
-    path: PathBuf,
-    interrupts: &'a Interrupts,
-    stop_grace: Duration,
-    docker: String,
+/// Spawns a run's commands and keeps its record at `path` current.
+pub(super) struct Executor<'a> {
+    /// The run record.
+    pub(super) record: RunRecord,
+    /// `<out>/rdm-scbench-run.json`.
+    pub(super) path: PathBuf,
+    /// The signals the run watches for.
+    pub(super) interrupts: &'a Interrupts,
+    /// How long a stopped `slop-code` gets before its group is killed.
+    pub(super) stop_grace: Duration,
+    /// The `docker` executable (container teardown).
+    pub(super) docker: String,
 }
 
 /// The outcome of one spawn.
@@ -253,7 +363,7 @@ impl Ran {
         }
     }
 
-    fn spawned(exit: Option<i32>, stdout: String) -> Self {
+    pub(super) fn spawned(exit: Option<i32>, stdout: String) -> Self {
         Self {
             exit,
             stdout,
@@ -277,7 +387,12 @@ impl Ran {
 }
 
 impl Executor<'_> {
-    fn save(&self) -> Result<(), String> {
+    /// Rewrites the record at [`Executor::path`] atomically.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written, naming the file.
+    pub(super) fn save(&self) -> Result<(), String> {
         let body = serde_json::to_string_pretty(&self.record).map_err(|e| e.to_string())?;
         let tmp = self.path.with_extension("json.tmp");
         std::fs::write(&tmp, format!("{body}\n"))
@@ -290,7 +405,7 @@ impl Executor<'_> {
     /// fails `interrupted by <SIG> before `<argv>``. That stops probes,
     /// provisioning and the lane's git and tar steps once the run is being
     /// stopped.
-    fn spawn(&mut self, spec: &CommandSpec, io: Io) -> Result<Ran, String> {
+    pub(super) fn spawn(&mut self, spec: &CommandSpec, io: Io) -> Result<Ran, String> {
         if let Some(sig) = self.interrupts.received() {
             return Err(format!(
                 "interrupted by {} before `{}`",
@@ -415,8 +530,9 @@ impl Executor<'_> {
         } else {
             format!(
                 "the partial output stays under {}; rdm-measure scbench report --run {} lists \
-                 the unit as not finished",
+                 the unit as not finished; rdm-measure scbench run --resume {} continues it",
                 stop.seed_dir.display(),
+                stop.out.display(),
                 stop.out.display()
             )
         };
@@ -440,7 +556,12 @@ impl Executor<'_> {
         })
     }
 
-    fn probe(&mut self, tool: &str, spec: &CommandSpec) -> Result<String, String> {
+    /// Runs version probe `spec` for `tool` and returns its trimmed stdout.
+    ///
+    /// # Errors
+    ///
+    /// When it does not exit 0, or a signal has arrived.
+    pub(super) fn probe(&mut self, tool: &str, spec: &CommandSpec) -> Result<String, String> {
         let ran = self.spawn(spec, Io::Capture)?;
         if !ran.ok() {
             return Err(format!(
@@ -791,9 +912,10 @@ pub(super) fn write_json(path: &Path, value: &Value) -> Result<(), String> {
 /// `template` is the unrendered [`super::rdm_image::TEMPLATE`] and `prompts`
 /// the unrendered manifest prompts (see [`plan::build_plan`]). Between an rdm
 /// arm's run and its eval, its plan repos are copied out and classified
-/// (`lane::collect`) and a `<landed>/<total>` line goes to `stderr`. An arm's
-/// agent config, agent template and prompt are written once, before its
-/// first unit; each unit writes its own run config. After each unit's run and
+/// (`lane::collect`) and a `<landed>/<total>` line goes to `stderr`. Every
+/// arm's agent config, agent template and prompt are written once, before
+/// the first unit (so a later `--resume` finds them all); each unit writes
+/// its own run config (`run_unit`). After each unit's run and
 /// eval, whatever its exit status, the unit's `seed-<n>` directory is
 /// scrubbed of the provider's credential ([`redact::scrub_tree`]); the run
 /// scrub comes before the plan repos are copied out, so their copies are
@@ -837,8 +959,9 @@ pub fn execute(
     let mut ex = Executor {
         record: RunRecord {
             schema: RECORD_SCHEMA,
-            manifest: manifest.clone(),
+            manifest: serde_json::to_value(manifest).map_err(|e| e.to_string())?,
             manifest_path: manifest_path.to_path_buf(),
+            cache_dir: Some(paths.cache_dir.clone()),
             rdm: RdmInfo::default(),
             observed: Observed::default(),
             model_file: None,
@@ -848,6 +971,7 @@ pub fn execute(
             problems_filter: problems_filter.map(<[String]>::to_vec),
             arms: Vec::new(),
             commands: Vec::new(),
+            resumes: Vec::new(),
         },
         path: out_dir.join(plan::RECORD_FILE),
         interrupts,
@@ -883,7 +1007,7 @@ pub fn execute(
         .map(|a| ArmRecord {
             name: a.name.clone(),
             base: a.base.clone(),
-            overrides: a.overrides.clone(),
+            overrides: serde_json::to_value(&a.overrides).unwrap_or(Value::Null),
             seed: a.seed,
             image: a.image,
             group: a.group,
@@ -894,8 +1018,11 @@ pub fn execute(
             run_config: a.run_config.clone(),
             run_dir: a.run_dir.clone(),
             lane: None,
+            run_finished: None,
             finished: None,
             interrupted: None,
+            previous_interruptions: Vec::new(),
+            plan_repo_restarts: BTreeMap::new(),
         })
         .collect();
     ex.save()?;
@@ -960,9 +1087,10 @@ pub fn execute(
         }
     }
 
+    // Every arm's files are written before the first unit, so a later
+    // resume finds each of them on disk, rendered at this run's rdm SHA.
     let mut written = BTreeSet::new();
-    for (i, arm) in plan.arms.iter().enumerate() {
-        let unit = format!("{} seed {}", arm.name, arm.seed);
+    for arm in &plan.arms {
         if written.insert(arm.name.as_str()) {
             write_json(&arm.agent_config_path, &arm.agent_config)?;
             if let (Some(path), Some(text)) = (&arm.docker_template_path, &arm.docker_template) {
@@ -972,70 +1100,206 @@ pub fn execute(
                 write_file(path, text.as_bytes())?;
             }
         }
-        write_json(&arm.run_config_path, &arm.run_config)?;
-        let seed_dir = arm.run_dir.parent().unwrap_or(&arm.run_dir);
-        let stop = Stop {
+    }
+    let ctx = UnitCtx {
+        problems: &manifest.problems.subset,
+        rdm: manifest.rdm.as_ref(),
+        out: out_dir,
+        secret: secret.as_ref(),
+    };
+    for (i, arm) in plan.arms.iter().enumerate() {
+        let unit = UnitWork {
             index: i,
-            unit: &unit,
-            seed_dir,
-            problems: &manifest.problems.subset,
-            out: out_dir,
+            arm: arm.name.clone(),
+            seed: arm.seed,
+            run_dir: arm.run_dir.clone(),
+            run_config_path: arm.run_config_path.clone(),
+            run_config: arm.run_config.clone(),
+            agent_env: agent_env(&arm.agent_config),
+            plan_repos_dir: arm.plan_repos_dir.clone(),
+            run: RunStep::Fresh(arm.run.clone()),
+            eval: arm.eval.clone(),
+            rescore: arm.rescore.clone(),
         };
-        let ran = ex.slop_code_step(&stop, "run", &arm.run, secret.as_ref(), stderr)?;
-        if !ran.ok() {
-            return Err(format!("arm {unit}: run {}", ran.describe()));
-        }
-        if let (Some(dir), Some(rdm)) = (&arm.plan_repos_dir, &manifest.rdm) {
-            let agent_env: BTreeMap<String, String> = arm.agent_config["env"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                .collect();
-            let collected = lane::collect(
-                &arm.name,
-                &manifest.problems.subset,
-                &arm.run_dir,
-                dir,
-                &rdm.project,
-                &agent_env,
-                &mut |spec| ex.spawn(spec, Io::Quiet),
-            );
-            // A signal during the lane's git and tar steps makes them fail;
-            // report the interruption, not that failure.
-            if let Some(sig) = interrupts.received() {
-                redact::scrub_tree(seed_dir, secret.as_ref(), "scbench run", stderr);
-                return Err(ex.interrupted(&stop, "lane", sig, None));
-            }
-            let record = collected?;
-            let (landed, total) = record.landed();
-            ex.record.arms[i].lane = Some(record);
-            ex.save()?;
-            let _ = writeln!(
-                stderr,
-                "scbench run: {unit}: {landed}/{total} checkpoints landed"
-            );
-        }
-        let ran = ex.slop_code_step(&stop, "eval", &arm.eval, secret.as_ref(), stderr)?;
-        if !ran.ok() {
-            return Err(format!("arm {unit}: eval {}", ran.describe()));
-        }
-        ex.record.arms[i].finished = Some(now());
-        ex.save()?;
-        rescore_unit(
-            &mut ex,
-            &stop,
-            arm,
-            &manifest.problems.subset,
-            secret.as_ref(),
-            stderr,
-        )?;
+        run_unit(&mut ex, &unit, &ctx, stderr)?;
     }
     Ok(plan)
 }
 
-/// The dependency-trap re-score of `arm`'s finished unit ([`super::rescore`]):
-/// when a checkpoint of its output hits the trap, builds the re-scored copy,
+/// The string entries of an agent config's `env` (the agent's environment,
+/// which the lane reads each checkpoint's resolved rdm config under).
+pub(super) fn agent_env(agent_config: &Value) -> BTreeMap<String, String> {
+    agent_config["env"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+        .collect()
+}
+
+/// How a unit's `slop-code run` step goes ([`run_unit`]).
+#[derive(Debug, Clone)]
+pub(super) enum RunStep {
+    /// Run it from the start (`slop-code run --config`), after writing the
+    /// unit's run config.
+    Fresh(CommandSpec),
+    /// Continue its cut-off run (`slop-code run --resume`).
+    Resume(CommandSpec),
+    /// Its run finished; carry on from the lane.
+    Done,
+    /// The unit finished; run only its dependency-trap re-score.
+    RescoreOnly,
+}
+
+/// One unit for [`run_unit`]: its place in the record and its steps.
+#[derive(Debug, Clone)]
+pub(super) struct UnitWork {
+    /// The unit's index in [`RunRecord::arms`].
+    pub(super) index: usize,
+    /// The arm.
+    pub(super) arm: String,
+    /// The seed.
+    pub(super) seed: u64,
+    /// SCBench's output directory for the unit.
+    pub(super) run_dir: PathBuf,
+    /// `<out>/<arm>/seed-<n>/run.yaml`.
+    pub(super) run_config_path: PathBuf,
+    /// The run config written there for a [`RunStep::Fresh`] run.
+    pub(super) run_config: Value,
+    /// The agent's environment ([`agent_env`]).
+    pub(super) agent_env: BTreeMap<String, String>,
+    /// `<out>/<arm>/seed-<n>/plan-repos`, for an rdm arm.
+    pub(super) plan_repos_dir: Option<PathBuf>,
+    /// The run step.
+    pub(super) run: RunStep,
+    /// `slop-code eval` of the unit's output.
+    pub(super) eval: CommandSpec,
+    /// The dependency-trap re-score after the eval.
+    pub(super) rescore: RescoreStep,
+}
+
+/// What every unit of one run shares.
+pub(super) struct UnitCtx<'a> {
+    /// The run's problems.
+    pub(super) problems: &'a [String],
+    /// The manifest's `[rdm]` table.
+    pub(super) rdm: Option<&'a Rdm>,
+    /// The run's `--out`.
+    pub(super) out: &'a Path,
+    /// The provider's credential, scrubbed from the unit's output.
+    pub(super) secret: Option<&'a redact::Secret>,
+}
+
+/// Runs one unit: its run step ([`RunStep`]; on success it sets
+/// [`ArmRecord::run_finished`]), then for an rdm arm the plan-repo copy and
+/// lane classification (`lane::collect`, honouring the unit's
+/// [`ArmRecord::plan_repo_restarts`]; a resumed or continued unit's earlier
+/// copies are removed first), then its eval (setting
+/// [`ArmRecord::finished`]), then its dependency-trap re-score. A
+/// [`RunStep::RescoreOnly`] unit runs the re-score only.
+///
+/// # Errors
+///
+/// As [`execute`] describes for one unit: a failing step
+/// (`arm <name> seed <n>: <run|eval> exited <code>`), an interruption, a
+/// failed extraction or an unwritable file.
+pub(super) fn run_unit(
+    ex: &mut Executor<'_>,
+    unit: &UnitWork,
+    ctx: &UnitCtx<'_>,
+    stderr: &mut dyn Write,
+) -> Result<(), String> {
+    let i = unit.index;
+    let label = format!("{} seed {}", unit.arm, unit.seed);
+    let seed_dir = unit.run_dir.parent().unwrap_or(&unit.run_dir);
+    let stop = Stop {
+        index: i,
+        unit: &label,
+        seed_dir,
+        problems: ctx.problems,
+        out: ctx.out,
+    };
+    let spec = match &unit.run {
+        RunStep::RescoreOnly => {
+            return rescore_unit(
+                ex,
+                &stop,
+                &unit.run_dir,
+                &unit.rescore,
+                ctx.problems,
+                ctx.secret,
+                stderr,
+            );
+        }
+        RunStep::Fresh(spec) => {
+            write_json(&unit.run_config_path, &unit.run_config)?;
+            Some(spec)
+        }
+        RunStep::Resume(spec) => Some(spec),
+        RunStep::Done => None,
+    };
+    if let Some(spec) = spec {
+        let ran = ex.slop_code_step(&stop, "run", spec, ctx.secret, stderr)?;
+        if !ran.ok() {
+            return Err(format!("arm {label}: run {}", ran.describe()));
+        }
+        ex.record.arms[i].run_finished = Some(now());
+        ex.save()?;
+    }
+    if let (Some(dir), Some(rdm)) = (&unit.plan_repos_dir, ctx.rdm) {
+        if !matches!(unit.run, RunStep::Fresh(_)) {
+            match std::fs::remove_dir_all(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("cannot remove {}: {e}", dir.display())),
+            }
+        }
+        let restarts = ex.record.arms[i].plan_repo_restarts.clone();
+        let collected = lane::collect(
+            &unit.arm,
+            ctx.problems,
+            &unit.run_dir,
+            dir,
+            &rdm.project,
+            &unit.agent_env,
+            &restarts,
+            &mut |spec| ex.spawn(spec, Io::Quiet),
+        );
+        // A signal during the lane's git and tar steps makes them fail;
+        // report the interruption, not that failure.
+        if let Some(sig) = ex.interrupts.received() {
+            redact::scrub_tree(seed_dir, ctx.secret, "scbench run", stderr);
+            return Err(ex.interrupted(&stop, "lane", sig, None));
+        }
+        let record = collected?;
+        let (landed, total) = record.landed();
+        ex.record.arms[i].lane = Some(serde_json::to_value(&record).map_err(|e| e.to_string())?);
+        ex.save()?;
+        let _ = writeln!(
+            stderr,
+            "scbench run: {label}: {landed}/{total} checkpoints landed"
+        );
+    }
+    let ran = ex.slop_code_step(&stop, "eval", &unit.eval, ctx.secret, stderr)?;
+    if !ran.ok() {
+        return Err(format!("arm {label}: eval {}", ran.describe()));
+    }
+    ex.record.arms[i].finished = Some(now());
+    ex.save()?;
+    rescore_unit(
+        ex,
+        &stop,
+        &unit.run_dir,
+        &unit.rescore,
+        ctx.problems,
+        ctx.secret,
+        stderr,
+    )
+}
+
+/// The dependency-trap re-score (`step`, [`super::rescore`]) of the finished
+/// unit whose output is `run_dir`: when a checkpoint of its output hits the
+/// trap, builds the re-scored copy,
 /// runs the unit's eval there and marks it finished. The official output and
 /// score are never touched, so anything but a signal going wrong is reported
 /// on `stderr` and the run carries on: the unit's report then says its
@@ -1048,7 +1312,8 @@ pub fn execute(
 fn rescore_unit(
     ex: &mut Executor<'_>,
     stop: &Stop<'_>,
-    arm: &plan::ArmPlan,
+    run_dir: &Path,
+    step: &RescoreStep,
     problems: &[String],
     secret: Option<&redact::Secret>,
     stderr: &mut dyn Write,
@@ -1062,7 +1327,7 @@ fn rescore_unit(
             stop.out.display()
         );
     };
-    let trapped = match rescore::find_traps(&arm.run_dir, problems) {
+    let trapped = match rescore::find_traps(run_dir, problems) {
         Ok(t) if t.is_empty() => return Ok(()),
         Ok(t) => t,
         Err(e) => {
@@ -1070,16 +1335,16 @@ fn rescore_unit(
             return Ok(());
         }
     };
-    if let Err(e) = rescore::prepare(&arm.run_dir, &arm.rescore.dir, &trapped) {
+    if let Err(e) = rescore::prepare(run_dir, &step.dir, &trapped) {
         skip(stderr, &e);
         return Ok(());
     }
-    let ran = ex.slop_code_step(stop, "rescore", &arm.rescore.eval, secret, stderr)?;
+    let ran = ex.slop_code_step(stop, "rescore", &step.eval, secret, stderr)?;
     if !ran.ok() {
         skip(stderr, &format!("its eval {}", ran.describe()));
         return Ok(());
     }
-    if let Err(e) = rescore::write_marker(&arm.rescore.dir, &trapped, &arm.rescore.eval) {
+    if let Err(e) = rescore::write_marker(&step.dir, &trapped, &step.eval) {
         skip(stderr, &e);
         return Ok(());
     }
@@ -1089,7 +1354,7 @@ fn rescore_unit(
         "scbench run: {unit}: {} checkpoint(s) hit the dependency trap ({}); re-scored into {}",
         trapped.len(),
         labels.join(", "),
-        arm.rescore.dir.display()
+        step.dir.display()
     );
     Ok(())
 }

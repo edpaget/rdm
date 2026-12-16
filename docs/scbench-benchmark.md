@@ -175,8 +175,19 @@ not marked `opt_in` over the given seeds, then the report.
    To stop a run yourself, press Ctrl-C or send `kill -INT`/`kill -TERM` to
    the `rdm-measure` pid; `bench/scbench/README.md` § "Stopping a run" says
    what it cleans up and what it leaves behind.
-6. **Re-run into a fresh `--out`.** The report reads one run directory, so a
-   re-run is never merged with an earlier one.
+
+   A stopped or failed run continues in place with
+   `scbench run --resume bench/scbench/runs/<name>` (preview it with
+   `--dry-run`), then `scbench report --run bench/scbench/runs/<name>`.
+   Finished units are skipped, cut-off ones continue through
+   `slop-code run --resume`, and units that never started run. The run
+   record supplies the pins, arms, problems, seeds, cache and rdm SHA, and
+   the agents run in the image of that SHA. `bench/scbench/README.md` §
+   "Stopping a run" has the details, including what a resumed rdm-arm
+   checkpoint starts from.
+6. **Start a new run in a fresh `--out`.** The report reads one run
+   directory, so a new run is never merged with an earlier one; a resume
+   continues its own directory instead.
 
 ## Headless resumes in the rdm arms
 
@@ -322,6 +333,9 @@ reach `done`. `lane_failure_reasons` counts them per reason (`parked`,
 each reason. A lane failure separates "the lane produced worse code" from
 "the lane did not finish". File each one a live run exposes as an rdm task
 tagged `benchmark`, and fix it in rdm proper, never in bench config.
+A checkpoint marked `plan_repo_fresh` in the lane record began on a fresh
+plan repo after `scbench run --resume`, so it was classified against no
+earlier phases.
 
 ### The dependency trap
 

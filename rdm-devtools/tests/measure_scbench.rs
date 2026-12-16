@@ -861,7 +861,7 @@ fn run_seeds_run_each_selected_arm_per_seed() {
     assert_eq!(b.argvs("uv"), expected);
 
     let record = b.record();
-    assert_eq!(record["schema"], 2);
+    assert_eq!(record["schema"], 3);
     assert_eq!(record["seeds"], json!([1, 2, 3]));
     assert_eq!(record["selected_arms"], json!(["just-solve", "anti_slop"]));
     let arms = record["arms"].as_array().expect("arms");
@@ -4867,4 +4867,546 @@ fn rescore_without_a_trap_spawns_nothing() {
         "{}",
         stderr(&o)
     );
+}
+
+// --- run --resume -----------------------------------------------------------
+
+impl Bench {
+    /// `scbench run --resume <out>` with the fakes and `extra`, not yet run.
+    fn resume_command(&self, extra: &[&str]) -> Command {
+        let mut cmd = Command::new(measure_bin());
+        cmd.args(["scbench", "run", "--resume"])
+            .arg(&self.out)
+            .arg("--uv-bin")
+            .arg(self.bin("uv"))
+            .arg("--docker-bin")
+            .arg(self.bin("docker"))
+            .arg("--claude-bin")
+            .arg(self.bin("claude"))
+            .args(extra)
+            .current_dir(&self.root);
+        hermetic(&mut cmd, &self.home());
+        cmd
+    }
+
+    /// Runs [`Bench::resume_command`].
+    fn resume(&self, extra: &[&str]) -> Output {
+        self.resume_command(extra)
+            .output()
+            .expect("rdm-measure runs")
+    }
+
+    /// The raw bytes of the run record.
+    fn record_bytes(&self) -> Vec<u8> {
+        std::fs::read(self.out.join("rdm-scbench-run.json")).expect("run record")
+    }
+
+    /// How many calls each fake has recorded.
+    fn call_counts(&self) -> [usize; 3] {
+        ["uv", "docker", "claude"].map(|r| self.argvs(r).len())
+    }
+}
+
+/// Stages each `(path relative to run_dir, text)` under `<root>/staged-<tag>/`
+/// and returns the fake's `place` entries putting it under `run_dir`.
+fn placing(b: &Bench, tag: &str, run_dir: &Path, files: &[(PathBuf, String)]) -> Vec<Value> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(n, (rel, text))| {
+            let from = b.root.join(format!("staged-{tag}/{n}"));
+            write(&from, text);
+            json!({ "from": from, "to": run_dir.join(rel) })
+        })
+        .collect()
+}
+
+/// A checkpoint's files with its `snapshot/`: [`scbench_support::files`]
+/// plus `snapshot/main.py`.
+fn checkpoint_files(run_dir: &Path, c: &scbench_support::Checkpoint) -> Vec<(PathBuf, String)> {
+    let mut files = scbench_support::files(run_dir, c);
+    files.push((
+        PathBuf::from(&c.problem)
+            .join(&c.name)
+            .join("snapshot/main.py"),
+        format!("# {} {}\n", c.problem, c.name),
+    ));
+    files
+}
+
+/// SCBench's saved config, which marks a unit whose run started.
+fn saved_config() -> (PathBuf, String) {
+    (PathBuf::from("config.yaml"), "model: opus-5.5\n".to_owned())
+}
+
+/// A unit's whole output: the saved config and every checkpoint of mvvault
+/// (3) and xjq (2), each passing with its snapshot.
+fn finished_output(run_dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = vec![saved_config()];
+    for (problem, n) in [("mvvault", 3), ("xjq", 2)] {
+        for i in 1..=n {
+            let c = scbench_support::simple(problem, &format!("checkpoint_{i}"), i);
+            files.extend(checkpoint_files(run_dir, &c));
+        }
+    }
+    files
+}
+
+/// A cut-off unit's output: the saved config, mvvault's finished
+/// checkpoint_1 and its cut-off checkpoint_2 (a snapshot, no inference
+/// result); nothing of xjq.
+fn cut_off_output(run_dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut files = vec![saved_config()];
+    files.extend(checkpoint_files(
+        run_dir,
+        &scbench_support::simple("mvvault", "checkpoint_1", 1),
+    ));
+    let mut cut = scbench_support::simple("mvvault", "checkpoint_2", 2);
+    cut.eval = None;
+    cut.quality = None;
+    cut.inference = None;
+    files.extend(checkpoint_files(run_dir, &cut));
+    files
+}
+
+/// The unit output directory of `arm` at `seed`.
+fn unit_output(b: &Bench, arm: &str, seed: u64) -> PathBuf {
+    b.out.join(arm).join(format!("seed-{seed}/output"))
+}
+
+/// Runs `scbench run --arms <arm> --seeds <seeds>`, whose seed-`cut` run
+/// leaves `cut_off_output` (unless `files` is given), then hangs until the
+/// test sends SIGINT: earlier seeds run and evaluate, later ones never start.
+/// The fake `docker` lists no container. Returns the runner's stderr.
+fn cut_off_run(
+    b: &Bench,
+    arm: &str,
+    seeds: u64,
+    cut: u64,
+    files: Option<Vec<(PathBuf, String)>>,
+) -> String {
+    let ready = b.root.join("ready-cut.json");
+    let run_dir = unit_output(b, arm, cut);
+    let files = files.unwrap_or_else(|| cut_off_output(&run_dir));
+    let place = placing(b, "cut", &run_dir, &files);
+    let needle = p(&run_dir.parent().expect("seed dir").join("run.yaml"));
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (
+                &[needle.as_str()],
+                json!({ "place": place, "ready": ready, "hang": true }),
+            ),
+        ],
+    );
+    b.scenario(
+        "docker",
+        &json!({ "default": { "stdout": "99.0.0-fake\n" } }),
+        &[(&["ps"], json!({ "stdout": "" }))],
+    );
+    let seeds = seeds.to_string();
+    let cmd = b.run_command(
+        &b.out,
+        &["--arms", arm, "--seeds", &seeds, "--stop-grace-secs", "5"],
+    );
+    let s = interrupt_command(b, cmd, &ready, rustix::process::Signal::INT, |_| {});
+    assert_eq!(s.status.code(), Some(1), "stderr:\n{}", s.stderr);
+    s.stderr
+}
+
+/// Has the fake `uv`'s `slop-code run --resume` leave `files` under
+/// `run_dir`; every other call exits 0.
+fn resume_places(b: &Bench, run_dir: &Path, files: &[(PathBuf, String)]) {
+    let place = placing(b, "resume", run_dir, files);
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&["--resume"], json!({ "place": place })),
+        ],
+    );
+}
+
+/// The fake `uv`'s argv for `arm` at `seed`'s `slop-code run --resume`.
+fn resume_argv(out: &Path, arm: &str, seed: u64) -> Vec<String> {
+    [
+        "run",
+        "slop-code",
+        "--seed",
+        &seed.to_string(),
+        "run",
+        "--resume",
+        &p(&out.join(arm).join(format!("seed-{seed}/output"))),
+        "--no-evaluate",
+        "--no-live-progress",
+    ]
+    .iter()
+    .map(|&a| a.to_owned())
+    .collect()
+}
+
+/// The `slop-code` argvs the fake `uv` recorded from call `from` on.
+fn slop_code_argvs_since(b: &Bench, from: usize) -> Vec<Vec<String>> {
+    b.argvs("uv")
+        .into_iter()
+        .skip(from)
+        .filter(|a| a.iter().any(|x| x == "slop-code"))
+        .collect()
+}
+
+#[test]
+fn resume_skips_finished_resumes_interrupted_and_starts_never_started() {
+    let b = Bench::new(&Spec::default());
+    let stopped = cut_off_run(&b, "just-solve", 3, 2, None);
+    assert!(
+        stopped.contains(&format!(
+            "rdm-measure scbench run --resume {} continues it",
+            p(&b.out)
+        )),
+        "{stopped}"
+    );
+    let interrupted = b.record()["arms"][1]["interrupted"].clone();
+    assert_eq!(interrupted["step"], "run", "{interrupted}");
+
+    let seed2 = unit_output(&b, "just-solve", 2);
+    resume_places(&b, &seed2, &finished_output(&seed2));
+    let before = b.argvs("uv").len();
+    ok(&b.resume(&[]));
+
+    let mut expected = vec![resume_argv(&b.out, "just-solve", 2)];
+    expected.push(unit_argvs(&b.out, "just-solve", 2, "all-cases")[1].clone());
+    expected.extend(unit_argvs(&b.out, "just-solve", 3, "all-cases"));
+    let got = slop_code_argvs_since(&b, before);
+    assert_eq!(got, expected);
+    assert!(
+        got.iter().flatten().all(|a| !a.contains("seed-1")),
+        "{got:?}"
+    );
+
+    let record = b.record();
+    for arm in record["arms"].as_array().expect("arms") {
+        assert!(arm["finished"].is_string(), "{arm}");
+        assert!(arm["run_finished"].is_string(), "{arm}");
+        assert!(arm.get("interrupted").is_none(), "{arm}");
+    }
+    let seed2 = &record["arms"][1];
+    assert_eq!(
+        seed2["previous_interruptions"],
+        json!([interrupted]),
+        "{seed2}"
+    );
+    let resumes = record["resumes"].as_array().expect("resumes");
+    assert_eq!(resumes.len(), 1);
+    let entry = &resumes[0];
+    assert!(entry["started"].is_string(), "{entry}");
+    assert!(entry["finished"].is_string(), "{entry}");
+    assert_eq!(entry["workers"], 1);
+    assert_eq!(entry["observed"]["uv"], "uv 0.0.0-fake");
+    assert_eq!(
+        entry["skipped"],
+        json!([{ "arm": "just-solve", "seed": 1 }])
+    );
+    assert_eq!(entry["rescored"], json!([]));
+    assert_eq!(entry["continued"], json!([]));
+    assert_eq!(
+        entry["resumed"],
+        json!([{
+            "arm": "just-solve",
+            "seed": 2,
+            "problems": [
+                { "problem": "mvvault", "finished": ["checkpoint_1"], "left": 2,
+                  "resume_from": "checkpoint_2" },
+                { "problem": "xjq", "finished": [], "left": 2, "resume_from": null },
+            ],
+        }])
+    );
+    assert_eq!(
+        entry["started_fresh"],
+        json!([{ "arm": "just-solve", "seed": 3 }])
+    );
+    // The run's own seeds and workers are not rewritten.
+    assert_eq!(record["seeds"], json!([1, 2, 3]));
+
+    // A resume of a finished run has nothing to do.
+    let before = b.call_counts();
+    let o = b.resume(&[]);
+    ok(&o);
+    assert!(
+        stderr(&o).contains("every unit of") && stderr(&o).contains("nothing to resume"),
+        "{}",
+        stderr(&o)
+    );
+    assert_eq!(b.call_counts(), before);
+    assert_eq!(b.record()["resumes"].as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn resume_refuses_flags_that_change_what_the_run_measures() {
+    let b = Bench::new(&Spec::default());
+    ok(&b.run(&["--arms", "just-solve"]));
+    let bytes = b.record_bytes();
+    let calls = b.call_counts();
+    let other = p(&b.root.join("elsewhere"));
+    let manifest = p(&b.manifest);
+    for (flag, value) in [
+        ("--arms", "just-solve"),
+        ("--problems", "xjq"),
+        ("--seeds", "2"),
+        ("--manifest", manifest.as_str()),
+        ("--cache-dir", other.as_str()),
+        ("--out", other.as_str()),
+    ] {
+        let o = b.resume(&[flag, value]);
+        let e = fails(&o);
+        assert!(e.contains(flag) && e.contains("--resume"), "{flag}: {e}");
+        assert_eq!(b.call_counts(), calls, "{flag} spawned a fake");
+        assert_eq!(b.record_bytes(), bytes, "{flag} rewrote the record");
+    }
+}
+
+#[test]
+fn resume_runs_in_the_image_of_the_recorded_rdm_sha() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    let seed1 = unit_output(&b, "just-solve-rdm", 1);
+    cut_off_run(&b, "just-solve-rdm", 2, 1, Some(vec![saved_config()]));
+    git(
+        &b.home(),
+        &b.rdm_dir(),
+        &["commit", "-q", "--allow-empty", "-m", "later"],
+    );
+    let head = git(&b.home(), &b.rdm_dir(), &["rev-parse", "HEAD"]);
+    assert_ne!(head, b.rdm_sha);
+    resume_places(&b, &seed1, &[saved_config()]);
+    let docker_before = b.argvs("docker").len();
+    ok(&b.resume(&[]));
+
+    let image = format!("slop-code:claude_code-2.1.322-rdm.{}-python3.12", b.rdm_sha);
+    let inspects: Vec<Vec<String>> = b
+        .argvs("docker")
+        .into_iter()
+        .skip(docker_before)
+        .filter(|a| a.first().is_some_and(|c| c == "image"))
+        .collect();
+    assert_eq!(
+        inspects,
+        [["image", "inspect", "--format", "{{.Id}}", image.as_str()]]
+    );
+    let version = format!("2.1.322-rdm.{}", b.rdm_sha);
+    let record = b.record();
+    assert_eq!(record["arms"][1]["agent_config"]["version"], version);
+    let agent = read_json(&b.out.join("just-solve-rdm/agent.yaml"));
+    assert_eq!(agent["version"], version);
+    for arm in record["arms"].as_array().expect("arms") {
+        assert!(arm["finished"].is_string(), "{arm}");
+    }
+    let commands = record["commands"].as_array().expect("commands");
+    assert!(
+        commands
+            .iter()
+            .all(|c| strs(&c["argv"]).iter().all(|a| !a.contains(&head))),
+        "a command names the new HEAD"
+    );
+    let rev_parses = commands
+        .iter()
+        .filter(|c| strs(&c["argv"]).iter().any(|a| a == "rev-parse"))
+        .count();
+    assert_eq!(rev_parses, 1, "only the original run resolved the SHA");
+}
+
+#[test]
+fn resume_refuses_a_missing_image_before_any_spend() {
+    let b = Bench::new(&Spec {
+        rdm_arm: true,
+        ..Spec::default()
+    });
+    cut_off_run(&b, "just-solve-rdm", 2, 1, Some(vec![saved_config()]));
+    b.scenario(
+        "docker",
+        &json!({ "default": { "stdout": "99.0.0-fake\n" } }),
+        &[(
+            &["image inspect"],
+            json!({ "stderr": "no such image\n", "exit": 1 }),
+        )],
+    );
+    let before = b.argvs("uv").len();
+    let e = fails(&b.resume(&[]));
+    assert!(e.contains("scbench image build"), "{e}");
+    assert!(e.contains(&b.rdm_sha), "{e}");
+    assert!(e.contains(&p(&b.cache)), "{e}");
+    assert!(e.contains("nothing was spent"), "{e}");
+    assert_eq!(slop_code_argvs_since(&b, before), Vec::<Vec<String>>::new());
+}
+
+#[test]
+fn interrupted_resume_can_be_resumed_again() {
+    let b = Bench::new(&Spec::default());
+    cut_off_run(&b, "just-solve", 2, 2, None);
+    let ready = b.root.join("ready-resume.json");
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&["--resume"], json!({ "ready": ready, "hang": true })),
+        ],
+    );
+    let s = interrupt_command(
+        &b,
+        b.resume_command(&["--stop-grace-secs", "5"]),
+        &ready,
+        rustix::process::Signal::INT,
+        |_| {},
+    );
+    assert_eq!(s.status.code(), Some(1), "stderr:\n{}", s.stderr);
+    assert!(
+        s.stderr
+            .contains("arm just-solve seed 2: interrupted by SIGINT during run"),
+        "{}",
+        s.stderr
+    );
+    let record = b.record();
+    assert_eq!(record["resumes"].as_array().map(Vec::len), Some(1));
+    assert!(record["resumes"][0]["finished"].is_null());
+    let seed2 = &record["arms"][1];
+    assert_eq!(seed2["interrupted"]["step"], "run", "{seed2}");
+    assert_eq!(
+        seed2["previous_interruptions"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let run_dir = unit_output(&b, "just-solve", 2);
+    resume_places(&b, &run_dir, &finished_output(&run_dir));
+    ok(&b.resume(&[]));
+    let record = b.record();
+    let resumes = record["resumes"].as_array().expect("resumes");
+    assert_eq!(resumes.len(), 2);
+    assert!(resumes[1]["finished"].is_string());
+    assert_eq!(
+        resumes[1]["resumed"][0]["seed"], 2,
+        "the second resume resumed seed 2 again"
+    );
+    let seed2 = &record["arms"][1];
+    assert!(seed2["finished"].is_string(), "{seed2}");
+    assert!(seed2.get("interrupted").is_none(), "{seed2}");
+    assert_eq!(
+        seed2["previous_interruptions"].as_array().map(Vec::len),
+        Some(2)
+    );
+}
+
+#[test]
+fn resume_dry_run_lists_units_and_checkpoints_left() {
+    let b = Bench::new(&Spec::default());
+    cut_off_run(&b, "just-solve", 3, 2, None);
+    let bytes = b.record_bytes();
+    let calls = b.call_counts();
+    let plan = json(&ok(&b.resume(&["--dry-run", "--workers", "3"])));
+    assert_eq!(b.call_counts(), calls, "a fake was spawned");
+    assert_eq!(b.record_bytes(), bytes, "the record was rewritten");
+    assert!(!b.out.join("just-solve/seed-3").exists());
+
+    assert_eq!(plan["run"], p(&b.out));
+    assert_eq!(plan["rdm"]["sha"], b.rdm_sha.as_str());
+    assert_eq!(plan["cache_dir"], p(&b.cache));
+    assert_eq!(plan["workers"], 3);
+    assert_eq!(plan["image"], Value::Null);
+    assert!(
+        plan["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("slop-code run --resume decides")),
+        "{plan}"
+    );
+    let units = plan["units"].as_array().expect("units");
+    let actions: Vec<(&str, u64)> = units
+        .iter()
+        .map(|u| {
+            (
+                u["action"].as_str().expect("action"),
+                u["seed"].as_u64().expect("seed"),
+            )
+        })
+        .collect();
+    assert_eq!(actions, [("skip", 1), ("resume", 2), ("start", 3)]);
+    assert_eq!(units[0]["run"], Value::Null);
+    let mut resume = resume_argv(&b.out, "just-solve", 2);
+    resume.extend(["--num-workers".to_owned(), "3".to_owned()]);
+    let mut argv = vec![p(&b.bin("uv"))];
+    argv.extend(resume);
+    assert_eq!(strs(&units[1]["run"]), argv);
+    assert_eq!(
+        units[1]["checkpoints"],
+        json!({
+            "mvvault": { "finished": ["checkpoint_1"], "left": 2, "resume_from": "checkpoint_2" },
+            "xjq": { "finished": [], "left": 2, "resume_from": null },
+        })
+    );
+    assert!(units[2].get("checkpoints").is_none(), "{}", units[2]);
+    assert!(
+        strs(&units[2]["run"]).contains(&p(&b.out.join("just-solve/seed-3/run.yaml"))),
+        "{}",
+        units[2]
+    );
+}
+
+/// `report`'s JSON with every path under `root` replaced by `<root>`.
+fn normalized_report(b: &Bench) -> Value {
+    let text = ok(&b.report(&b.out, &["--format", "json"]));
+    json(&text.replace(&p(&b.root), "<root>"))
+}
+
+#[test]
+fn resumed_unit_reports_like_an_uninterrupted_one() {
+    let whole = Bench::new(&Spec::default());
+    let run_dir = unit_output(&whole, "just-solve", 1);
+    let place = placing(&whole, "whole", &run_dir, &finished_output(&run_dir));
+    let needle = p(&run_dir.parent().expect("seed dir").join("run.yaml"));
+    whole.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&[needle.as_str()], json!({ "place": place })),
+        ],
+    );
+    ok(&whole.run(&["--arms", "just-solve"]));
+
+    let resumed = Bench::new(&Spec::default());
+    cut_off_run(&resumed, "just-solve", 1, 1, None);
+    let run_dir = unit_output(&resumed, "just-solve", 1);
+    resume_places(&resumed, &run_dir, &finished_output(&run_dir));
+    ok(&resumed.resume(&[]));
+
+    let a = normalized_report(&whole);
+    let r = normalized_report(&resumed);
+    assert_eq!(r["skipped_runs"], json!([]), "{r}");
+    assert!(
+        a["arms"].as_array().is_some_and(|arms| !arms.is_empty()),
+        "{a}"
+    );
+    assert_eq!(r["arms"], a["arms"]);
+}
+
+#[test]
+fn fresh_run_writes_every_arms_files_before_its_first_unit() {
+    let b = Bench::new(&Spec::default());
+    let needle = p(&b.out.join("just-solve/seed-1/run.yaml"));
+    b.scenario(
+        "uv",
+        &json!({ "default": { "exit": 0 } }),
+        &[
+            (&["--version"], json!({ "stdout": "uv 0.0.0-fake\n" })),
+            (&[needle.as_str()], json!({ "exit": 1 })),
+        ],
+    );
+    let e = fails(&b.run(&["--arms", "just-solve,anti_slop"]));
+    assert!(e.contains("arm just-solve seed 1: run exited 1"), "{e}");
+    assert!(b.out.join("anti_slop/agent.yaml").is_file());
+    assert!(!b.out.join("anti_slop/seed-1").exists());
+    assert_eq!(b.record()["cache_dir"], p(&b.cache));
 }

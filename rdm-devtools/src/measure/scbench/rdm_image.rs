@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::lane;
 use super::manifest::{Arm, Limits, Manifest, Rdm};
-use super::plan::stock_agent_config;
+use super::plan::{CommandSpec, stock_agent_config};
 
 /// The payload image's repository; its tag is the rdm SHA.
 pub const PAYLOAD_REPO: &str = "rdm-scbench-payload";
@@ -69,6 +69,20 @@ pub fn agent_image_name(claude_code_version: &str, sha: &str, env_name: &str) ->
         "{IMAGE_NAME_PREFIX}:claude_code-{}-{env_name}",
         agent_version(claude_code_version, sha)
     )
+}
+
+/// `docker image inspect --format {{.Id}} <image>`: exits 0 only when
+/// `image` exists locally.
+pub fn inspect_image(docker: &str, image: &str) -> CommandSpec {
+    CommandSpec {
+        program: docker.to_owned(),
+        args: ["image", "inspect", "--format", "{{.Id}}", image]
+            .iter()
+            .map(|&a| a.to_owned())
+            .collect(),
+        cwd: None,
+        env: std::collections::BTreeMap::new(),
+    }
 }
 
 /// Fills `docker.j2`'s `@CLAUDE_CODE_VERSION@`, `@RDM_PAYLOAD_IMAGE@` and

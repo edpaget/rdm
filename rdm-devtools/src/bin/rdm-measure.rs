@@ -46,6 +46,8 @@
 //!                         [--arms NAME,...] [--problems NAME,...] [--seeds N]
 //!                         [--workers N] [--uv-bin PATH] [--docker-bin PATH] [--claude-bin PATH]
 //!                         [--stop-grace-secs N] [--dry-run]
+//! rdm-measure scbench run --resume DIR [--workers N] [--uv-bin PATH] [--docker-bin PATH]
+//!                         [--claude-bin PATH] [--stop-grace-secs N] [--dry-run]
 //! rdm-measure scbench ladder --out DIR --seeds N [--manifest PATH] [--cache-dir DIR]
 //!                            [--problems NAME,...] [--workers N]
 //!                            [--uv-bin PATH] [--docker-bin PATH] [--claude-bin PATH]
@@ -93,6 +95,9 @@
 //! Stop a `scbench run` or `ladder` with Ctrl-C or `kill -INT`/`-TERM` on
 //! its pid: it forwards the signal to `slop-code`, removes the containers it
 //! started and exits 1 naming the unit (bench/scbench/README.md).
+//! `scbench run --resume DIR` continues it in place from its run record;
+//! like a run, it is paid unless `--dry-run`, which lists each unit's action
+//! and the checkpoints left.
 //!
 //! `scbench image build` makes no paid call but is slow: it runs a release
 //! build of rdm and builds SCBench's base and agent images.
@@ -458,7 +463,8 @@ enum ScbenchCmd {
     /// Run the selected manifest arms (default every arm) once per seed (one
     /// `slop-code run` and one `slop-code eval` each). COST WARNING: without
     /// --dry-run this runs paid Claude Code agents in Docker (arms x seeds x
-    /// problems x checkpoints).
+    /// problems x checkpoints). --resume DIR continues a stopped run in place
+    /// from its run record, paying only for what is left.
     Run(ScbenchRunArgs),
     /// The one trigger: a preflight (credential, uv, the Docker daemon, the
     /// rdm image check) that fails before any spend, then `run` over every
@@ -702,32 +708,53 @@ struct ScbenchImageBuildArgs {
 
 #[derive(clap::Args)]
 struct ScbenchRunArgs {
+    /// Continue the stopped run in DIR (an earlier run's --out) in place:
+    /// finished units are skipped, cut-off ones continue through
+    /// `slop-code run --resume`, never-started ones run. The run record
+    /// supplies the manifest, cache, arms, problems, seeds and rdm SHA, so
+    /// --out, --manifest, --cache-dir, --arms, --problems and --seeds are
+    /// refused with it.
+    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    resume: Option<String>,
     /// The pinned manifest (default: the checkout's bench/scbench/manifest.toml).
-    #[arg(long, value_name = "PATH", value_parser = flag_value)]
+    #[arg(long, value_name = "PATH", value_parser = flag_value, conflicts_with = "resume")]
     manifest: Option<String>,
     /// Where the pinned checkouts are kept (default: the checkout's
     /// bench/scbench/cache).
-    #[arg(long, value_name = "DIR", value_parser = flag_value)]
+    #[arg(long, value_name = "DIR", value_parser = flag_value, conflicts_with = "resume")]
     cache_dir: Option<String>,
     /// The run's output directory; must be missing or empty.
-    #[arg(long, value_name = "DIR", value_parser = flag_value)]
-    out: String,
+    #[arg(
+        long,
+        value_name = "DIR",
+        value_parser = flag_value,
+        required_unless_present = "resume",
+        conflicts_with = "resume"
+    )]
+    out: Option<String>,
     /// The manifest arms to run; repeatable and comma-separated (default:
     /// every arm not marked `opt_in`). They always run in manifest order.
-    #[arg(long, value_name = "NAME", value_parser = flag_value)]
+    #[arg(long, value_name = "NAME", value_parser = flag_value, conflicts_with = "resume")]
     arms: Vec<String>,
     /// The problems to run, a subset of the manifest's `[problems] subset`;
     /// repeatable and comma-separated (default: every subset problem). An
     /// unknown name is refused before anything runs.
-    #[arg(long, value_name = "NAME", value_parser = flag_value)]
+    #[arg(long, value_name = "NAME", value_parser = flag_value, conflicts_with = "resume")]
     problems: Vec<String>,
     /// How many seeds each arm runs with (seeds 1..=N).
-    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "1")]
+    #[arg(
+        long,
+        value_name = "N",
+        value_parser = positive_int,
+        default_value = "1",
+        conflicts_with = "resume"
+    )]
     seeds: u64,
     /// How many of one unit's problems SCBench runs at once (`slop-code run
     /// --num-workers`); units (arm x seed) still run one after another.
-    #[arg(long, value_name = "N", value_parser = positive_int, default_value = "1")]
-    workers: u64,
+    /// Default 1; with --resume, the run's own.
+    #[arg(long, value_name = "N", value_parser = positive_int)]
+    workers: Option<u64>,
     /// The `uv` executable.
     #[arg(long, value_name = "PATH", value_parser = flag_value, default_value = "uv")]
     uv_bin: String,
@@ -1611,6 +1638,22 @@ fn scbench_cmd(a: &ScbenchArgs) -> Result<ExitCode, String> {
         ScbenchCmd::Image(i) => return scbench_image_cmd(i),
         ScbenchCmd::Power(p) => return scbench_power_cmd(p),
     };
+    let tools = scbench::plan::Tools {
+        uv: r.uv_bin.clone(),
+        docker: r.docker_bin.clone(),
+        claude: r.claude_bin.clone(),
+    };
+    if let Some(resume) = &r.resume {
+        let options = scbench::resume::ResumeOptions {
+            out: PathBuf::from(resume),
+            tools,
+            workers: r.workers,
+            dry_run: r.dry_run,
+            stop_grace: Duration::from_secs(r.stop_grace_secs),
+        };
+        let code = scbench::resume::run(&options, &mut std::io::stdout(), &mut std::io::stderr())?;
+        return Ok(ExitCode::from(code));
+    }
     let bench = checkout_root().join("bench/scbench");
     let options = scbench::RunOptions {
         manifest: r
@@ -1621,16 +1664,12 @@ fn scbench_cmd(a: &ScbenchArgs) -> Result<ExitCode, String> {
             .cache_dir
             .as_ref()
             .map_or_else(|| bench.join("cache"), PathBuf::from),
-        out: PathBuf::from(&r.out),
-        tools: scbench::plan::Tools {
-            uv: r.uv_bin.clone(),
-            docker: r.docker_bin.clone(),
-            claude: r.claude_bin.clone(),
-        },
+        out: PathBuf::from(r.out.as_deref().unwrap_or_default()),
+        tools,
         arms: (!r.arms.is_empty()).then(|| comma_split(&r.arms)),
         problems: (!r.problems.is_empty()).then(|| comma_split(&r.problems)),
         seeds: r.seeds,
-        workers: r.workers,
+        workers: r.workers.unwrap_or(1),
         dry_run: r.dry_run,
         stop_grace: Duration::from_secs(r.stop_grace_secs),
     };
