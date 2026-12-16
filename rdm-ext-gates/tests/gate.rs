@@ -1096,6 +1096,108 @@ fn a_plan_implementing_a_different_item_does_not_satisfy_the_gate() {
 }
 
 #[test]
+fn a_superseded_plan_does_not_satisfy_precondition_a() {
+    let mut store = seed();
+    add_plan(
+        &mut store,
+        "dead-plan",
+        &phase_item(),
+        PlanStatus::Superseded,
+    );
+    // An approving change review on the superseded plan changes nothing:
+    // (a) refuses before any review is read.
+    add_change_review(
+        &mut store,
+        "2026-09-13-1000-aaaa",
+        "dead-plan",
+        Some(Verdict::Approve),
+        ReviewState::Submitted,
+    );
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
+    assert!(
+        matches!(err, Error::GateNoApprovedPlan(ref item) if item == "phase/gates/phase-1-enforce"),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        "refusing to mark phase/gates/phase-1-enforce reviewed: no approved implementation plan \
+         implements it — write one with `rdm plan create <slug> --implements \
+         phase/gates/phase-1-enforce`, then approve it with `rdm review start --on plan/<slug>` \
+         and `rdm review submit <id> --verdict approve` (or bypass the record checks with \
+         `--override-gate \"<reason>\"`)"
+    );
+}
+
+#[test]
+fn a_plan_recorded_against_the_phase_number_satisfies_precondition_a() {
+    // The plan names the phase by its number; the gate is asked about its
+    // stem. Both fold to the same item.
+    let mut store = seed();
+    let by_number = ItemRef::Phase {
+        roadmap: ROADMAP.to_string(),
+        stem: "1".to_string(),
+    };
+    add_plan(&mut store, "plan-one", &by_number, PlanStatus::Approved);
+    add_change_review(
+        &mut store,
+        "2026-09-13-1000-aaaa",
+        "plan-one",
+        Some(Verdict::Approve),
+        ReviewState::Submitted,
+    );
+    let d = check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap();
+    assert_eq!(
+        d,
+        GateDecision::Satisfied {
+            plan: "plan-one".to_string(),
+            review_id: "2026-09-13-1000-aaaa".to_string(),
+        }
+    );
+}
+
+/// Frontmatter that does not parse.
+const MALFORMED: &str = "---\nplan: [unclosed\n---\n";
+
+#[test]
+fn a_plan_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
+    let mut store = seed();
+    add_plan(&mut store, "plan-one", &phase_item(), PlanStatus::Approved);
+    let path = rdm_core::paths::plan_path(PROJECT, "plan-broken");
+    store.write(&path, MALFORMED.to_string()).unwrap();
+    let expected = rdm_core::io::load_plan(&store, PROJECT, "plan-broken")
+        .unwrap_err()
+        .to_string();
+    assert!(expected.contains("plan-broken"), "{expected}");
+    let err =
+        check_reviewed_gate(&store, PROJECT, &phase_item(), &Gate::enforcing(None)).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        expected,
+        "an unreadable plan fails the gate with its own read error: {err:?}"
+    );
+}
+
+#[test]
+fn a_review_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
+    // A link that cannot be read fails closed: never as a satisfied gate and
+    // never as a chain problem.
+    let mut store = seed_two_link_chain();
+    let path = rdm_core::paths::review_path(PROJECT, ROOT);
+    store.write(&path, MALFORMED.to_string()).unwrap();
+    let expected = rdm_core::io::load_review(&store, PROJECT, ROOT)
+        .unwrap_err()
+        .to_string();
+    assert!(expected.contains(ROOT), "{expected}");
+    let err = gate_at(&store, 'b').unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        expected,
+        "an unreadable review fails the gate with its own read error: {err:?}"
+    );
+}
+
+#[test]
 fn gate_rejects_stale_head_and_accepts_matching_later_review() {
     let mut store = seed();
     let item = phase_item();
