@@ -3,8 +3,10 @@
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
-//! it did when the gate lived in `rdm-core`. Every refusal's text is the
-//! text it had there, byte for byte.
+//! it did when the gate lived in `rdm-core`. [`Error::Host`] is a host
+//! operation's error — a plan or review the gate reads through `plan.list` or
+//! `review.records` that cannot be read — and prints as its message. Every
+//! refusal's text is the text it had there, byte for byte.
 
 use std::fmt;
 
@@ -21,6 +23,11 @@ pub enum Error {
     /// An `rdm_core` error: a plan or review that cannot be read, a missing
     /// project.
     Core(rdm_core::error::Error),
+    /// A host operation's error: a plan or review the gate reads through
+    /// `plan.list` or `review.records` that cannot be read, a project that
+    /// does not exist, or no extension offering the operation. Kept as the
+    /// operation reported it.
+    Host(ExtensionError),
     /// The `reviewed` transition gate refused: the item has no `approved`
     /// implementation plan. Carries the item's label.
     GateNoApprovedPlan(String),
@@ -119,6 +126,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
+            Error::Host(err) => f.write_str(&err.message),
             Error::GateNoApprovedPlan(item) => {
                 write!(
                     f,
@@ -314,6 +322,12 @@ impl From<OverrideShapeError> for Error {
     }
 }
 
+impl From<ExtensionError> for Error {
+    fn from(err: ExtensionError) -> Self {
+        Error::Host(err)
+    }
+}
+
 impl From<rdm_core::error::Error> for Error {
     fn from(err: rdm_core::error::Error) -> Self {
         Error::Core(err)
@@ -323,7 +337,8 @@ impl From<rdm_core::error::Error> for Error {
 impl Error {
     /// The error as the gates extension reports it from an operation.
     ///
-    /// A core error goes through the `gates` kit's core mapping. A gate
+    /// A core error goes through the `gates` kit's core mapping, and a host
+    /// operation's error is returned as the operation reported it. A gate
     /// error keeps its message and gets the code `gates.<variant in
     /// kebab-case>` (`gates.gate-no-approved-plan`) and the class
     /// rdm-extkit's table gave it while it was a core error: every refusal,
@@ -334,7 +349,7 @@ impl Error {
     pub fn into_extension_error(self) -> ExtensionError {
         let kit = Kit::new(crate::GatesExtension::NAME);
         let class = match &self {
-            Error::Core(_) => None,
+            Error::Core(_) | Error::Host(_) => None,
             Error::GateNoApprovedPlan(_)
             | Error::GateNoApprovedChangeReview { .. }
             | Error::GateWorktreeDirty { .. }
@@ -348,6 +363,7 @@ impl Error {
         };
         match (self, class) {
             (Error::Core(err), _) => kit.core(err),
+            (Error::Host(err), _) => err,
             (err, class) => {
                 let debug = format!("{err:?}");
                 let variant: String = debug
@@ -381,6 +397,15 @@ mod tests {
         let source =
             std::error::Error::source(&err).expect("Error::Core passes the source through");
         assert_eq!(source.to_string(), "disk");
+    }
+
+    #[test]
+    fn a_host_error_prints_its_message_and_keeps_its_code_and_class() {
+        let host = ExtensionError::new("plans.frontmatter-parse", "bad plan", ErrorClass::Internal);
+        let err = Error::from(host.clone());
+        assert_eq!(err.to_string(), "bad plan");
+        assert!(std::error::Error::source(&err).is_none());
+        assert_eq!(err.into_extension_error(), host);
     }
 
     #[test]

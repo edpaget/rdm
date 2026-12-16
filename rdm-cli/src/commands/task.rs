@@ -257,6 +257,7 @@ pub fn run(
             // the file untouched and reads as the write's own failure.
             let gate_override = commands::reviewed_gate_update(
                 store,
+                global_config,
                 &project,
                 &item,
                 reviewed,

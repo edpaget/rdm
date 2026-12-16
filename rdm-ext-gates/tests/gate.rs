@@ -12,17 +12,21 @@
 //! answer once, as a writer does before its write, and hands the gate that
 //! [`WorktreeObservation`]. The gated writes are [`decide`] plus one write
 //! stamping its decision, the pair every surface runs.
+//!
+//! The gate reads plans and reviews through `plan.list` and
+//! `review.records`, so every evaluation runs joined to a host of the real
+//! plans and reviews extensions ([`gate_host`]) over the test's store.
 
 use chrono::{NaiveDate, Utc};
 use rdm_core::document::Document;
-use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
-use rdm_ext_gates::{Error, GateDecision, ReviewedGate, decide};
-use rdm_host::CallContext;
+use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
+use rdm_extkit::items::Hosted;
+use rdm_host::{CallContext, ExtensionHost};
 use serde_json::json;
 
 /// The worktree observations a test seeds, per item: what the worktrees
@@ -136,20 +140,67 @@ impl<'a> Gate<'a> {
     }
 }
 
-/// [`rdm_ext_gates::check_reviewed_gate`] for `item` under `gate`.
+/// A host of the built-in kinds and the real plans and reviews extensions,
+/// whose `plan.list` and `review.records` the gate reads.
+fn gate_host() -> ExtensionHost<'static> {
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+        .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host
+}
+
+/// Runs `f` over `store` joined to [`gate_host`].
+fn with_host<T>(
+    store: &mut MemoryStore,
+    f: impl FnOnce(&mut Hosted<'_, '_, MemoryStore>) -> T,
+) -> T {
+    let mut host = gate_host();
+    f(&mut Hosted::new(store, &mut host, CallContext::new(None)))
+}
+
+/// [`rdm_ext_gates::decide`] over a copy of `store` joined to [`gate_host`].
+fn decide(
+    store: &MemoryStore,
+    project: &str,
+    item: &ItemRef,
+    lands_on_reviewed: bool,
+    gate: &ReviewedGate,
+) -> rdm_ext_gates::Result<GateOverrideUpdate> {
+    with_host(&mut store.clone(), |calls| {
+        rdm_ext_gates::decide(calls, project, item, lands_on_reviewed, gate)
+    })
+}
+
+/// [`rdm_ext_gates::check_reviewed_gate`] for `item` under `gate`, over a
+/// copy of `store` joined to [`gate_host`].
 fn check_reviewed_gate(
-    store: &impl Store,
+    store: &MemoryStore,
     project: &str,
     item: &ItemRef,
     gate: &Gate<'_>,
 ) -> rdm_ext_gates::Result<GateDecision> {
-    rdm_ext_gates::check_reviewed_gate(store, project, item, &gate.on(item))
+    check_reviewed_gate_with(store, project, item, &gate.on(item))
+}
+
+/// [`rdm_ext_gates::check_reviewed_gate`] under `gate` as built, over a copy
+/// of `store` joined to [`gate_host`].
+fn check_reviewed_gate_with(
+    store: &MemoryStore,
+    project: &str,
+    item: &ItemRef,
+    gate: &ReviewedGate,
+) -> rdm_ext_gates::Result<GateDecision> {
+    with_host(&mut store.clone(), |calls| {
+        rdm_ext_gates::check_reviewed_gate(calls, project, item, gate)
+    })
 }
 
 /// A phase status write under `gate`: the gate's decision, then one write
 /// stamping it.
 fn update_phase_gated(
-    store: &mut impl Store,
+    store: &mut MemoryStore,
     project: &str,
     roadmap: &str,
     stem: &str,
@@ -210,7 +261,7 @@ fn write_phase_status(
 /// A task status write under `gate`: the gate's decision, then one write
 /// stamping it.
 fn update_task_gated(
-    store: &mut impl Store,
+    store: &mut MemoryStore,
     project: &str,
     slug: &str,
     status: Option<TaskStatus>,
@@ -2017,94 +2068,6 @@ fn a_followed_review_that_is_not_a_change_review_is_refused() {
     );
 }
 
-/// A [`MemoryStore`] whose reads of one path start failing after the first
-/// `allowed` of them.
-///
-/// The gate reads every review once while listing the candidates and reads a
-/// chain link again while walking the chain, so `allowed: 1` on a link's
-/// path fails exactly the chain walk's read of it.
-struct ReadsRunOutStore {
-    inner: MemoryStore,
-    path: String,
-    allowed: usize,
-    reads: std::cell::Cell<usize>,
-}
-
-impl rdm_core::store::Store for ReadsRunOutStore {
-    fn read(&self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<String> {
-        if path.as_str() == self.path {
-            self.reads.set(self.reads.get() + 1);
-            if self.reads.get() > self.allowed {
-                return Err(rdm_core::kernel::Error::Io(std::io::Error::other(
-                    "seeded read failure",
-                )));
-            }
-        }
-        self.inner.read(path)
-    }
-
-    fn exists(&self, path: &rdm_core::store::RelPath) -> bool {
-        self.inner.exists(path)
-    }
-
-    fn list(
-        &self,
-        path: &rdm_core::store::RelPath,
-    ) -> rdm_core::kernel::Result<Vec<rdm_core::store::DirEntry>> {
-        self.inner.list(path)
-    }
-
-    fn write(
-        &mut self,
-        path: &rdm_core::store::RelPath,
-        content: String,
-    ) -> rdm_core::kernel::Result<()> {
-        self.inner.write(path, content)
-    }
-
-    fn delete(&mut self, path: &rdm_core::store::RelPath) -> rdm_core::kernel::Result<()> {
-        self.inner.delete(path)
-    }
-
-    fn commit(&mut self) -> rdm_core::kernel::Result<()> {
-        self.inner.commit()
-    }
-
-    fn discard(&mut self) {
-        self.inner.discard();
-    }
-}
-
-#[test]
-fn a_chain_link_that_cannot_be_read_fails_closed_with_the_store_error() {
-    let store = ReadsRunOutStore {
-        inner: seed_two_link_chain(),
-        path: rdm_core::paths::review_path(PROJECT, ROOT)
-            .as_str()
-            .to_string(),
-        allowed: 1,
-        reads: std::cell::Cell::new(0),
-    };
-    let probe = probe_at('b');
-    let err = check_reviewed_gate(
-        &store,
-        PROJECT,
-        &phase_item(),
-        &Gate::enforcing(Some(&probe)),
-    )
-    .unwrap_err();
-    assert!(
-        matches!(err, Error::Core(CoreError::Io(_))),
-        "a link that cannot be read must surface as its own error, never as a satisfied gate \
-         or a chain problem: {err:?}"
-    );
-    assert_eq!(
-        store.reads.get(),
-        2,
-        "the failing read must be the chain walk's, after the candidate listing's"
-    );
-}
-
 #[test]
 fn a_full_approve_at_head_satisfies_the_gate_beside_a_broken_follow_up() {
     // The broken follow-up sorts FIRST, so the search must continue past it.
@@ -2529,7 +2492,6 @@ fn a_context_without_an_override_reaches_the_gate_unbypassed() {
     let gate =
         ReviewedGate::from_context(true, None, &CallContext::new(Some("alice".into()))).unwrap();
     assert!(!gate.has_override());
-    let err =
-        rdm_ext_gates::check_reviewed_gate(&store, PROJECT, &phase_item(), &gate).unwrap_err();
+    let err = check_reviewed_gate_with(&store, PROJECT, &phase_item(), &gate).unwrap_err();
     assert!(matches!(err, Error::GateNoApprovedPlan(_)), "{err:?}");
 }

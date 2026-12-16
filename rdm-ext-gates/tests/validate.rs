@@ -73,11 +73,14 @@ impl Extension for Writer {
     }
 }
 
-/// The host: the gates extension and the stand-in writer.
+/// The host: the gates extension, the stand-in writer, and the plans and
+/// reviews extensions whose `plan.list` and `review.records` the gate reads.
 fn host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
         .extension(Box::new(GatesExtension::new()))
         .extension(Box::new(Writer))
+        .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+        .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     host

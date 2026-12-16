@@ -114,12 +114,12 @@ impl Extension for GatesExtension {
                     item,
                     observed,
                 } = KIT.input(raw)?;
-                let store = HostStore::new(host);
+                let mut store = HostStore::new(host);
                 let enabled = gate_enabled(&store, &project).map_err(|e| KIT.core(e))?;
                 let gate =
                     ReviewedGate::from_context(enabled, observed, store.host_ref().context())
                         .map_err(crate::Error::into_extension_error)?;
-                let decision = check_reviewed_gate(&store, &project, &item, &gate)
+                let decision = check_reviewed_gate(&mut store, &project, &item, &gate)
                     .map_err(crate::Error::into_extension_error)?;
                 decision_json(decision)
             }
@@ -135,7 +135,7 @@ impl Extension for GatesExtension {
         if event.event != EventName::Validate {
             return Ok(Verdict::Accept);
         }
-        let store = HostStore::new(host);
-        Ok(crate::validate::validate(event, &store))
+        let mut store = HostStore::new(host);
+        Ok(crate::validate::validate(event, &mut store))
     }
 }

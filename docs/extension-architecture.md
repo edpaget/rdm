@@ -822,11 +822,13 @@ independently revertible. The operator has committed to the whole sequence
    (`refused` to 409), with no gate-specific arm. Whether the gate is
    enabled stays resolved in core, and enabling it implies the requirement
    `gates = "*"`, so a build without the extension refuses the repo. The
-   gate reads plans and review records through the `plan` and `review`
-   kinds' typed views (`rdm_core::io::{plans_implementing,
-   change_reviews_for_plan}`), which stay in core with the kinds'
-   declarations; its approval allowlist (precondition (b): an `approve`
-   verdict on a `submitted` or `addressed` change review) is its own.
+   gate reads plans through the plans extension's `plan.list` and review
+   records through the reviews extension's `review.records`, on whatever
+   host its caller runs it under (phase 6 of `extract-roadmaps-and-tasks`),
+   never through the kinds' typed views; a host without those operations
+   fails the gate closed. Its approval allowlist (precondition (b): an
+   `approve` verdict on a `submitted` or `addressed` change review) is its
+   own.
    *Reviews have moved* (phase 2 of `extract-review-workflow`): review
    logic lives in `rdm-ext-reviews`, compiled in by the default
    `ext-reviews` feature — the review operations, comment anchoring,

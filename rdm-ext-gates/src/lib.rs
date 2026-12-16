@@ -22,6 +22,10 @@
 //!   the `rdm phase update`/`rdm task update` commands and the HTTP
 //!   server's `PATCH` handlers.
 //!
+//! On every path the gate reads plans through the plans extension's
+//! `plan.list` and reviews through the reviews extension's
+//! `review.records` — host operations, so it links neither crate.
+//!
 //! Whether the gate is enabled (`gates.reviewed`) stays resolved in
 //! `rdm-core`, which also makes a repo that enables it require this
 //! extension: a build without it refuses the repo rather than letting

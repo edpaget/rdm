@@ -415,6 +415,15 @@ pub(crate) fn prepare_status_write<E: std::fmt::Display>(
 /// would hand them: a `gate.override` entry in a call context of that
 /// actor.
 ///
+/// The gate reads its plans and reviews through the host's `plan.list` and
+/// `review.records`, so a write that lands on `reviewed` builds this
+/// build's host ([`crate::extensions::host`], from `global`) and runs the
+/// gate joined to `store` ([`hosted`]); a write that does not land there is
+/// never gated and builds none. The host is a second one, beside the one
+/// [`prepare_status_write`]'s [`CommandSite`] builds for the worktree side:
+/// that one is the site's own, consumed with it, and is built only when the
+/// worktree side is asked something.
+///
 /// This is the one place the CLI names `rdm_ext_gates`: a build without the
 /// `ext-gates` feature refuses an override (nothing is there to record it)
 /// and fails closed on an enabled gate — a path the requirement check
@@ -428,7 +437,8 @@ pub(crate) fn prepare_status_write<E: std::fmt::Display>(
 #[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reviewed_gate_update(
-    store: &AppStore,
+    store: &mut AppStore,
+    global: &rdm_core::config::GlobalConfig,
     project: &str,
     item: &rdm_core::item_ref::ItemRef,
     reviewed: bool,
@@ -447,13 +457,21 @@ pub(crate) fn reviewed_gate_update(
             )?;
         }
         let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
+        if !reviewed {
+            return Ok(rdm_core::ops::GateOverrideUpdate::ClearOnLeavingReviewed);
+        }
+        let mut host = crate::extensions::host(global);
         Ok(rdm_ext_gates::decide(
-            store, project, item, reviewed, &gate,
+            &mut hosted(store, &mut host),
+            project,
+            item,
+            reviewed,
+            &gate,
         )?)
     }
     #[cfg(not(feature = "ext-gates"))]
     {
-        let _ = (store, item, observed, actor);
+        let _ = (store, global, item, observed, actor);
         if override_reason.is_some() {
             bail!(
                 "--override-gate has nothing to bypass: this rdm was built without the gates \
@@ -499,7 +517,8 @@ pub(crate) fn source_binding(
     feature = "ext-roadmaps",
     feature = "ext-runs",
     feature = "ext-search",
-    all(feature = "git", feature = "ext-reviews")
+    all(feature = "git", feature = "ext-reviews"),
+    all(feature = "ext-tasks", feature = "ext-gates")
 ))]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
     store: &'a mut S,

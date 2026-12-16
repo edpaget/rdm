@@ -29,6 +29,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::kernel::Doc;
 use rdm_core::model::GateOverride;
 use rdm_core::store::Store;
+use rdm_extkit::items::Calls;
 use rdm_host::{CallContext, Change, ChangeAction, Event, Reason, Verdict};
 use serde::Deserialize;
 
@@ -41,8 +42,9 @@ const REVIEWED: &str = "reviewed";
 
 /// `event`'s verdict: [`Verdict::Refuse`] with a reason for each change
 /// that moves an item into `reviewed` without satisfying the gate, else
-/// [`Verdict::Accept`].
-pub(crate) fn validate(event: &Event, store: &impl Store) -> Verdict {
+/// [`Verdict::Accept`]. The gate's plans and reviews are read through
+/// `store`'s nested `plan.list` and `review.records` calls.
+pub(crate) fn validate<S: Store + Calls>(event: &Event, store: &mut S) -> Verdict {
     let reasons: Vec<Reason> = event
         .changes
         .iter()
@@ -50,7 +52,7 @@ pub(crate) fn validate(event: &Event, store: &impl Store) -> Verdict {
             let (project, item) = entering_reviewed(change)?;
             let doc = format!("{}/{}", change.kind, change.id);
             let new = change.delta.as_ref().and_then(|d| d.new.as_deref());
-            check_change(store, &event.context, &project, &item, new)
+            check_change(&mut *store, &event.context, &project, &item, new)
                 .err()
                 .map(|message| Reason {
                     doc: Some(doc),
@@ -113,14 +115,14 @@ fn recorded_override(new: Option<&str>) -> Option<GateOverride> {
 
 /// Checks one transition of `item` into `reviewed`; the refusal's message
 /// on failure.
-fn check_change(
-    store: &impl Store,
+fn check_change<S: Store + Calls>(
+    store: &mut S,
     context: &CallContext,
     project: &str,
     item: &ItemRef,
     new: Option<&str>,
 ) -> Result<(), String> {
-    let enabled = gate_enabled(store, project).map_err(|e| e.to_string())?;
+    let enabled = gate_enabled(&*store, project).map_err(|e| e.to_string())?;
     if !enabled {
         if context.get(GATE_OVERRIDE).is_some() {
             return Err(Error::GateOverrideGateDisabled.to_string());

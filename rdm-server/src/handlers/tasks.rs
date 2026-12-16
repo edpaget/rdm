@@ -444,8 +444,10 @@ pub async fn update_task(
     let item = rdm_core::item_ref::ItemRef::Task {
         slug: task_slug.clone(),
     };
+    // The gate reads plans and reviews through `plan.list` and
+    // `review.records`, which only the reviewing host offers.
     let gate_override = rdm_ext_gates::decide(
-        &store,
+        &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
         &project,
         &item,
         status == Some(TaskStatus::Reviewed),

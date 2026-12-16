@@ -26,7 +26,15 @@ three ways:
 - **Direct calls by the adapters that do not run through the host.** `rdm
   phase update`/`rdm task update` call `rdm_ext_gates::decide` (through
   `commands::reviewed_gate_update`, the one place the CLI names the crate),
-  and so do rdm-server's `PATCH` handlers.
+  and so do rdm-server's `PATCH` handlers. Each runs it joined to a host
+  (the CLI's build host, the server's `reviewing_host`), because the gate
+  reads its records through host operations.
+
+On every path the gate reads plans through the plans extension's `plan.list`
+and reviews through the reviews extension's `review.records`, never through
+the kinds' typed views. Reviews are read once per evaluation, and only once
+(a) holds; a chain link is looked up among them. A host that offers neither
+operation fails the gate closed with `host.unknown-operation`.
 
 The operator's override reaches the gate the same way on every surface: as the
 `gate.override` entry of an operation's call context, with the context's actor
@@ -173,14 +181,16 @@ What the rules mean:
   full review.
 - **Invariant 6 is continuity.** The ranges of consecutive reviews must meet,
   with no unreviewed commit between them.
-- **A link that cannot be read fails closed.** Any store error other than
-  "not found" while loading a link is returned as that error.
+- **A link that cannot be read fails closed.** A review that cannot be read
+  fails `review.records`, and so the gate, with that read's error; a link id
+  that names no review is a missing link.
 
 **Ancestry is proven once, when the follow-up is started, not at the gate.**
 `rdm review start --follows` refuses unless the followed review's head is an
 ancestor of the new head (`rdm_ext_reviews::change::resolve_follow_up_target`). The
-gate has no source-repository access (`check_reviewed_gate` takes a `Store`
-and the writer's worktree observation), the server and a cwd outside a project
+gate has no source-repository access (`check_reviewed_gate` takes the host
+operations it reads plans and reviews through and the writer's worktree
+observation), the server and a cwd outside a project
 repo run with no probe at all, and ancestry between two fixed commits cannot change
 afterwards. The gate checks what a *record* can get wrong, which is
 continuity. Re-proving ancestry at each evaluation would be a second read of

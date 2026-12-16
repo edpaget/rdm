@@ -17,3 +17,7 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+# The gate reads plans through `plan.list` and reviews through
+# `review.records`; its tests run against the real extensions serving them.
+rdm-ext-plans = { path = "../rdm-ext-plans" }
+rdm-ext-reviews = { path = "../rdm-ext-reviews" }

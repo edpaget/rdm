@@ -70,16 +70,19 @@
 //! context's actor — so every surface reaches the gate the same way.
 //! [`decide`] maps a write's gate decision onto the [`GateOverrideUpdate`]
 //! the writer stamps in its single write.
+//!
+//! The records it is evaluated against — plans and reviews — are read
+//! through the host, with the plans extension's `plan.list` and the reviews
+//! extension's `review.records` ([`Calls`]), never through the plan or review
+//! kind's typed view.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
-use rdm_core::document::Document;
-use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{GateOverride, PlanStatus, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{GateOverride, PlanStatus, ReviewState, ReviewTarget, Verdict};
 use rdm_core::ops::GateOverrideUpdate;
-use rdm_core::store::Store;
 use rdm_core::worktree::WorktreeObservation;
+use rdm_extkit::items::{Calls, PlanItems, ReviewRecord};
 use rdm_host::CallContext;
 
 use crate::error::{Error, Result};
@@ -139,50 +142,36 @@ pub enum FollowUpChainProblem {
 ///
 /// Returns `None` when every link holds, or the id of the first broken link
 /// with its problem. `plan` is the slug of the plan `tip` implements; every
-/// link must implement it too.
-///
-/// # Errors
-///
-/// Returns whatever `rdm_core::io::load_review` reports for a link other
-/// than a missing review (which is the "missing link" problem): a link that
-/// cannot be read never counts as a link that holds.
+/// link must implement it too. `reviews` is every review in the project, by
+/// id, as `review.records` read them: a link is looked up there, so a link
+/// that could not be read has already failed the gate.
 fn follow_up_chain_failure(
-    store: &impl Store,
-    project: &str,
+    reviews: &BTreeMap<&str, &ReviewRecord>,
     plan: &str,
-    tip_id: &str,
-    tip: &Review,
-) -> Result<Option<(String, FollowUpChainProblem)>> {
+    tip: &ReviewRecord,
+) -> Option<(String, FollowUpChainProblem)> {
     let wanted = ItemRef::Plan {
         slug: plan.to_string(),
     };
-    let mut seen: HashSet<String> = HashSet::from([tip_id.to_string()]);
-    let mut follower_id = tip_id.to_string();
-    let mut follower = tip.clone();
+    let mut seen: HashSet<&str> = HashSet::from([tip.id.as_str()]);
+    let mut follower = tip;
     loop {
         let Some(link_id) = follower.follows.clone() else {
             // `follower` follows nothing: it is the full review the chain
             // ends at.
-            return Ok(None);
+            return None;
         };
-        let broken = |problem| Ok(Some((link_id.clone(), problem)));
-        // 1. No cycle. Checked before the load so a hand-written cycle
+        let broken = |problem| Some((link_id.clone(), problem));
+        // 1. No cycle. Checked before the lookup so a hand-written cycle
         //    terminates.
-        if seen.contains(&link_id) {
+        if seen.contains(link_id.as_str()) {
             return broken(FollowUpChainProblem::Cycle);
         }
-        // 2. The link exists. An id that is not a single path component can
-        //    name no review file.
-        let missing = || FollowUpChainProblem::Missing {
-            follower: follower_id.clone(),
-        };
-        if !rdm_core::paths::is_single_component(&link_id) {
-            return broken(missing());
-        }
-        let link = match rdm_core::io::load_review(store, project, &link_id) {
-            Ok(doc) => doc.frontmatter,
-            Err(CoreError::ReviewNotFound(_)) => return broken(missing()),
-            Err(e) => return Err(e.into()),
+        // 2. The link exists.
+        let Some(link) = reviews.get(link_id.as_str()).copied() else {
+            return broken(FollowUpChainProblem::Missing {
+                follower: follower.id.clone(),
+            });
         };
         // 3. The link reviews a change and implements the tip's plan, so a
         //    chain cannot borrow another item's full review.
@@ -218,22 +207,22 @@ fn follow_up_chain_failure(
         };
         if follower_base.as_ref() != Some(link_head) {
             return broken(FollowUpChainProblem::Discontinuous {
-                follower: follower_id.clone(),
+                follower: follower.id.clone(),
                 follower_base,
                 link_head: link_head.clone(),
             });
         }
-        seen.insert(link_id.clone());
-        follower_id = link_id;
+        seen.insert(link.id.as_str());
         follower = link;
     }
 }
 
-/// Lists the `change/<sha>` reviews that **approve** the change implementing
-/// `plan/<slug>`, in review-id order.
+/// The `change/<sha>` reviews among `reviews` that **approve** the change
+/// implementing `plan/<slug>`, in `reviews`' (review-id) order.
 ///
-/// `rdm_core::io::change_reviews_for_plan` narrowed to reviews carrying
-/// [`Verdict::Approve`] whose state is `submitted` or `addressed`.
+/// The `change/` reviews whose `implements` names `plan/<slug>`, narrowed to
+/// reviews carrying [`Verdict::Approve`] whose state is `submitted` or
+/// `addressed`.
 ///
 /// The state filter is an **allowlist**, not a `!= draft` denylist, for two
 /// reasons. A `dismissed` review is closed *without having been acted on*,
@@ -249,25 +238,22 @@ fn follow_up_chain_failure(
 /// independently, at submit time, from the verdict of the review targeting
 /// it (the plans extension's `plan.apply-verdict`), so tightening this filter
 /// does not move any plan status.
-///
-/// # Errors
-///
-/// Same as `rdm_core::io::change_reviews_for_plan`.
-fn approving_change_reviews_for_plan(
-    store: &impl Store,
-    project: &str,
+fn approving_change_reviews_for_plan<'r>(
+    reviews: &'r [ReviewRecord],
     slug: &str,
-) -> std::result::Result<Vec<(String, Document<Review>)>, CoreError> {
-    Ok(rdm_core::io::change_reviews_for_plan(store, project, slug)?
-        .into_iter()
-        .filter(|(_, doc)| {
-            doc.frontmatter.verdict == Some(Verdict::Approve)
-                && matches!(
-                    doc.frontmatter.state,
-                    ReviewState::Submitted | ReviewState::Addressed
-                )
-        })
-        .collect())
+) -> impl Iterator<Item = &'r ReviewRecord> {
+    let wanted = ItemRef::Plan {
+        slug: slug.to_string(),
+    };
+    reviews.iter().filter(move |review| {
+        matches!(review.target, ReviewTarget::Change { .. })
+            && review.implements.as_ref() == Some(&wanted)
+            && review.verdict == Some(Verdict::Approve)
+            && matches!(
+                review.state,
+                ReviewState::Submitted | ReviewState::Addressed
+            )
+    })
 }
 
 /// An approving candidate rejected only by the HEAD match.
@@ -450,10 +436,12 @@ pub enum GateDecision {
 /// `Some(Reviewed)`; this function does not inspect the status itself, because
 /// the phase and task status enums are distinct types.
 ///
-/// Reads go through the same `store` the write does, so an approved plan or an
-/// approving review created earlier in the **same uncommitted session** counts
-/// — an agent never has to `rdm commit` mid-dispatch just to satisfy its own
-/// gate.
+/// Plans are read through `plan.list` and reviews through `review.records`,
+/// on `calls`. Those operations read the same store the write goes through,
+/// so an approved plan or an approving review created earlier in the **same
+/// uncommitted session** counts — an agent never has to `rdm commit`
+/// mid-dispatch just to satisfy its own gate. Reviews are read once, and
+/// only once (a) holds.
 ///
 /// # Errors
 ///
@@ -497,12 +485,12 @@ pub enum GateDecision {
 ///   and it also fires when nothing was observed: a follow-up never
 ///   satisfies (b) without its chain on any surface. An override waives it
 ///   with the rest of (b);
-/// - anything `rdm_core::io::load_review` returns for a chain link other than
-///   "not found" (a link that cannot be read fails closed);
-/// - anything `rdm_core::io::plans_implementing` or
-///   `rdm_core::io::change_reviews_for_plan` returns, as [`Error::Core`].
+/// - anything `plan.list` or `review.records` returns — a plan or review
+///   that cannot be read (so a chain link that cannot be read fails closed),
+///   a project that does not exist, or no extension offering the operation —
+///   as [`Error::Host`].
 pub fn check_reviewed_gate(
-    store: &impl Store,
+    calls: &mut impl Calls,
     project: &str,
     item: &ItemRef,
     gate: &ReviewedGate,
@@ -537,13 +525,21 @@ pub fn check_reviewed_gate(
         None
     } else {
         // (a) an approved plan implements the item.
-        let approved: Vec<_> = rdm_core::io::plans_implementing(store, project, item)?
+        let approved: Vec<String> = PlanItems::new(&mut *calls)
+            .plans_implementing(project, item, Some(PlanStatus::Approved))?
             .into_iter()
-            .filter(|(_, doc)| doc.frontmatter.status == PlanStatus::Approved)
+            .map(|plan| plan.slug)
             .collect();
         if approved.is_empty() {
             return Err(Error::GateNoApprovedPlan(item.label()));
         }
+        // Every review in the project, read once, id-sorted; the candidates
+        // and the chain links are both found here.
+        let records = PlanItems::new(&mut *calls).reviews(project, false)?;
+        let by_id: BTreeMap<&str, &ReviewRecord> = records
+            .iter()
+            .map(|review| (review.id.as_str(), review))
+            .collect();
         // (b) an approving `change/` review's `implements` names one of them,
         // recorded at the HEAD the observed checkout is actually at.
         //
@@ -563,17 +559,17 @@ pub fn check_reviewed_gate(
         let mut hit: Option<(String, String)> = None;
         // Approving candidates rejected *only* by the HEAD match, so a
         // failure can say "stale" instead of "absent". Deterministic:
-        // `change_reviews_for_plan` yields id-sorted reviews and `approved`
-        // is slug-sorted, so the order is stable — no clock, no randomness.
+        // `review.records` yields id-sorted reviews and `plan.list` yields
+        // slug-sorted plans, so the order is stable — no clock, no
+        // randomness.
         let mut rejected: Vec<StaleCandidate> = Vec::new();
         // The first follow-up that passed the HEAD match but whose chain is
         // broken: `(tip, link, problem)`. The search continues past it, so a
         // full approve at HEAD still satisfies (b) beside a broken follow-up.
         let mut chain_failure: Option<(String, String, FollowUpChainProblem)> = None;
-        for (slug, _) in &approved {
-            let reviews = approving_change_reviews_for_plan(store, project, slug)?;
-            for (review_id, doc) in reviews {
-                let review = &doc.frontmatter;
+        for slug in &approved {
+            for review in approving_change_reviews_for_plan(&records, slug) {
+                let review_id = review.id.clone();
                 let at_head = match &observed {
                     Some(Ok(Some(check))) => match &review.target {
                         ReviewTarget::Change { head, .. } => {
@@ -602,8 +598,7 @@ pub fn check_reviewed_gate(
                 // runs whether or not a checkout was observed: a follow-up
                 // never satisfies (b) on its own on any surface.
                 if review.follows.is_some()
-                    && let Some((link, problem)) =
-                        follow_up_chain_failure(store, project, slug, &review_id, review)?
+                    && let Some((link, problem)) = follow_up_chain_failure(&by_id, slug, review)
                 {
                     chain_failure.get_or_insert((review_id, link, problem));
                     continue;
@@ -639,7 +634,7 @@ pub fn check_reviewed_gate(
             }
             return Err(Error::GateNoApprovedChangeReview {
                 item: item.label(),
-                plans: approved.into_iter().map(|(slug, _)| slug).collect(),
+                plans: approved,
             });
         };
         Some((plan, review_id))
@@ -703,14 +698,15 @@ pub fn check_reviewed_gate(
 /// real records now, so a stale bypass must stop claiming otherwise), and a
 /// disabled gate behaves exactly like the ungated primitive.
 ///
-/// Reads go through `store`, so the gate observes the same staged state the
-/// write will land into.
+/// Reads go through `calls`, whose operations read the store the write goes
+/// through, so the gate observes the same staged state the write will land
+/// into.
 ///
 /// # Errors
 ///
 /// Whatever [`check_reviewed_gate`] returns.
 pub fn decide(
-    store: &impl Store,
+    calls: &mut impl Calls,
     project: &str,
     item: &ItemRef,
     lands_on_reviewed: bool,
@@ -719,7 +715,7 @@ pub fn decide(
     if !lands_on_reviewed {
         return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
     }
-    Ok(match check_reviewed_gate(store, project, item, gate)? {
+    Ok(match check_reviewed_gate(calls, project, item, gate)? {
         GateDecision::Overridden(o) => GateOverrideUpdate::Set(o),
         GateDecision::Satisfied { .. } => GateOverrideUpdate::Clear,
         GateDecision::NotApplicable => GateOverrideUpdate::ClearOnLeavingReviewed,
