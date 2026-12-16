@@ -100,14 +100,18 @@ pub fn run(
                 doc.body = String::new();
             }
             // Under `--at <sha>` only the body is historical: the reviews and
-            // change reviews below are always the current state.
-            let reviews = rdm_ext_plans::ops::reviews_on_plan(store, &project, &slug)
-                .context("failed to list reviews for the plan")?;
-            // Reviews *on* the plan document and `change/` reviews of the
-            // code written against it are kept as two distinct lists — see
-            // `PlanJson::change_reviews`.
-            let change_reviews = rdm_core::io::change_reviews_for_plan(store, &project, &slug)
-                .context("failed to list change reviews implementing the plan")?;
+            // change reviews below are always the current state. Reviews *on*
+            // the plan document and `change/` reviews of the code written
+            // against it are kept as two distinct lists — see
+            // `PlanJson::change_reviews` — both read through the host's
+            // `review.records`.
+            let mut host = crate::extensions::host(global_config);
+            let (reviews, change_reviews) = rdm_ext_plans::ops::plan_reviews(
+                &mut super::hosted(store, &mut host),
+                &project,
+                &slug,
+            )
+            .context("failed to list reviews for the plan")?;
             match format {
                 OutputFormat::Human => print!(
                     "{}",

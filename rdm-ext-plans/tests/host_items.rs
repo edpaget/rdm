@@ -113,3 +113,85 @@ fn a_plan_implements_a_phase_only_the_host_knows() {
         ]
     );
 }
+
+/// A committed project holding plan `the-plan`, implementing `task/x`.
+fn store_with_a_plan() -> MemoryStore {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
+    rdm_core::io::write_plan(
+        &mut store,
+        "demo",
+        "the-plan",
+        &rdm_core::document::Document {
+            frontmatter: rdm_core::model::Plan {
+                project: "demo".to_string(),
+                plan: "the-plan".to_string(),
+                title: "The plan".to_string(),
+                implements: ItemRef::Task {
+                    slug: "x".to_string(),
+                },
+                supersedes: None,
+                status: rdm_core::model::PlanStatus::Draft,
+                created: day,
+                updated: day,
+            },
+            body: String::new(),
+            unknown: rdm_core::document::UnknownKeys::default(),
+        },
+    )
+    .unwrap();
+    rdm_core::store::Store::commit(&mut store).unwrap();
+    store
+}
+
+#[test]
+fn plan_show_lists_reviews_only_the_host_knows() {
+    use rdm_extkit::test_support::{PlanReviewStub, StubReview};
+    let change = |id: &'static str, plan: &str| StubReview {
+        implements: Some(ItemRef::Plan {
+            slug: plan.to_string(),
+        }),
+        ..StubReview::new(
+            id,
+            ReviewTarget::Change {
+                head: "c".repeat(40),
+                base: None,
+            },
+        )
+    };
+    let (stub, calls) = PlanReviewStub::new(
+        Vec::new(),
+        vec![
+            StubReview::new(
+                "2026-09-13-1000-onpl",
+                ReviewTarget::Item(ItemRef::Plan {
+                    slug: "the-plan".to_string(),
+                }),
+            ),
+            change("2026-09-13-1100-chng", "the-plan"),
+            change("2026-09-13-1200-othr", "another-plan"),
+        ],
+    );
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store_with_a_plan();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let view = rdm_ext_plans::ops::plan_view(&mut hosted, "demo", "the-plan", None, false).unwrap();
+    let view = serde_json::to_value(view).unwrap();
+    let ids = |list: &serde_json::Value| -> Vec<String> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|review| review["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids(&view["reviews"]), ["2026-09-13-1000-onpl"]);
+    assert_eq!(ids(&view["change_reviews"]), ["2026-09-13-1100-chng"]);
+    assert_eq!(view["change_reviews"][0]["head"], "c".repeat(40));
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"review.records {"no_body":true,"project":"demo"}"#]
+    );
+}

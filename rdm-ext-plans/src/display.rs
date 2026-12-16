@@ -4,7 +4,8 @@
 use rdm_core::ast;
 use rdm_core::display::{RenderFlavor, header_cells, meta_bullet};
 use rdm_core::document::Document;
-use rdm_core::model::{Plan, Review};
+use rdm_core::model::Plan;
+use rdm_extkit::items::ReviewRecord;
 
 /// Builds a single plan detail document.
 ///
@@ -16,8 +17,8 @@ fn build_plan_detail(
     slug: &str,
     doc: &Document<Plan>,
     revision: Option<&str>,
-    reviews: &[(String, Document<Review>)],
-    change_reviews: &[(String, Document<Review>)],
+    reviews: &[ReviewRecord],
+    change_reviews: &[ReviewRecord],
     flavor: RenderFlavor,
 ) -> ast::Document {
     let fm = &doc.frontmatter;
@@ -82,16 +83,16 @@ fn build_plan_detail(
 
 /// Renders a `Reviews:`/`Change reviews:` metadata value — `id
 /// (state[/verdict])`, comma-joined — or `None` when the list is empty.
-fn reviews_label(reviews: &[(String, Document<Review>)]) -> Option<String> {
+fn reviews_label(reviews: &[ReviewRecord]) -> Option<String> {
     if reviews.is_empty() {
         return None;
     }
     Some(
         reviews
             .iter()
-            .map(|(id, rd)| match rd.frontmatter.verdict {
-                Some(v) => format!("{id} ({}/{v})", rd.frontmatter.state),
-                None => format!("{id} ({})", rd.frontmatter.state),
+            .map(|review| match review.verdict {
+                Some(v) => format!("{} ({}/{v})", review.id, review.state),
+                None => format!("{} ({})", review.id, review.state),
             })
             .collect::<Vec<_>>()
             .join(", "),
@@ -104,8 +105,8 @@ pub fn format_plan_detail(
     slug: &str,
     doc: &Document<Plan>,
     revision: Option<&str>,
-    reviews: &[(String, Document<Review>)],
-    change_reviews: &[(String, Document<Review>)],
+    reviews: &[ReviewRecord],
+    change_reviews: &[ReviewRecord],
 ) -> String {
     build_plan_detail(
         slug,
@@ -125,8 +126,8 @@ pub fn format_plan_detail_md(
     slug: &str,
     doc: &Document<Plan>,
     revision: Option<&str>,
-    reviews: &[(String, Document<Review>)],
-    change_reviews: &[(String, Document<Review>)],
+    reviews: &[ReviewRecord],
+    change_reviews: &[ReviewRecord],
 ) -> String {
     build_plan_detail(
         slug,
@@ -213,26 +214,20 @@ mod tests {
         }
     }
 
-    fn make_plan_review_doc(id: &str, plan_slug: &str) -> Document<Review> {
-        Document {
-            frontmatter: Review {
-                id: id.to_string(),
-                author: "reviewer".to_string(),
-                target: ReviewTarget::Item(ItemRef::Plan {
-                    slug: plan_slug.to_string(),
-                }),
-                state: ReviewState::Submitted,
-                verdict: Some(Verdict::Approve),
-                created: DateTime::from_timestamp(1_770_000_000, 0).unwrap(),
-                submitted: Some(DateTime::from_timestamp(1_770_000_100, 0).unwrap()),
-                created_commit: None,
-                comments: Vec::new(),
-                implements: None,
-                change_branch: None,
-                follows: None,
-            },
+    fn make_plan_review_doc(id: &str, plan_slug: &str) -> ReviewRecord {
+        ReviewRecord {
+            id: id.to_string(),
+            author: "reviewer".to_string(),
+            target: ReviewTarget::Item(ItemRef::Plan {
+                slug: plan_slug.to_string(),
+            }),
+            state: ReviewState::Submitted,
+            verdict: Some(Verdict::Approve),
+            submitted: Some(DateTime::from_timestamp(1_770_000_100, 0).unwrap()),
+            implements: None,
+            follows: None,
             body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+            comments: Vec::new(),
         }
     }
 
@@ -280,10 +275,7 @@ mod tests {
             },
             None,
         );
-        let reviews = vec![(
-            "2026-07-01-1430-a1b2".to_string(),
-            make_plan_review_doc("2026-07-01-1430-a1b2", "design-auth"),
-        )];
+        let reviews = vec![make_plan_review_doc("2026-07-01-1430-a1b2", "design-auth")];
         let md = format_plan_detail_md("design-auth", &doc, None, &reviews, &[]);
         assert!(!md.contains("**Supersedes:**"), "{md}");
         assert!(md.contains("- **Implements:** rdm:task/fix-login"), "{md}");
@@ -305,10 +297,7 @@ mod tests {
             },
             None,
         );
-        let change_reviews = vec![(
-            "2026-09-01-0900-c0de".to_string(),
-            make_plan_review_doc("2026-09-01-0900-c0de", "design-auth"),
-        )];
+        let change_reviews = vec![make_plan_review_doc("2026-09-01-0900-c0de", "design-auth")];
         let md = format_plan_detail_md("design-auth", &doc, None, &[], &change_reviews);
         // Implements still renders correctly alongside a populated
         // change_reviews list — the two bullets coexist, they are not
@@ -358,10 +347,7 @@ mod tests {
         assert!(!empty.contains("Change reviews:"), "{empty}");
 
         // Non-empty change_reviews: the line renders alongside Implements.
-        let change_reviews = vec![(
-            "2026-09-01-0900-c0de".to_string(),
-            make_plan_review_doc("2026-09-01-0900-c0de", "design-auth"),
-        )];
+        let change_reviews = vec![make_plan_review_doc("2026-09-01-0900-c0de", "design-auth")];
         let non_empty = format_plan_detail("design-auth", &doc, None, &[], &change_reviews);
         assert!(
             non_empty.contains("Implements: rdm:task/fix-login"),

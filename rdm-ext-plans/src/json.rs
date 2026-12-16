@@ -10,7 +10,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
 use rdm_core::document::Document;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Plan, PlanStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_extkit::items::ReviewRecord;
 
 /// Full implementation-plan detail with body and the reviews on it.
 #[derive(Debug, Clone, Serialize)]
@@ -120,39 +121,36 @@ pub struct PlanChangeReviewJson {
     pub submitted: Option<DateTime<Utc>>,
 }
 
-/// Maps a `(id, Document<Review>)` pair into a [`PlanChangeReviewJson`].
+/// Maps a review's record into a [`PlanChangeReviewJson`].
 ///
 /// Returns `None` for a review whose target is not a
 /// [`ReviewTarget::Change`] — a caller that fed it a plain document review
 /// gets nothing rather than a row with an invented head.
 #[must_use]
-pub fn plan_change_review_to_json(
-    id: &str,
-    doc: &Document<Review>,
-) -> Option<PlanChangeReviewJson> {
-    let ReviewTarget::Change { head, .. } = &doc.frontmatter.target else {
+pub fn plan_change_review_to_json(review: &ReviewRecord) -> Option<PlanChangeReviewJson> {
+    let ReviewTarget::Change { head, .. } = &review.target else {
         return None;
     };
     Some(PlanChangeReviewJson {
-        id: id.to_string(),
+        id: review.id.clone(),
         head: head.clone(),
-        state: doc.frontmatter.state,
-        verdict: doc.frontmatter.verdict,
-        submitted: doc.frontmatter.submitted,
+        state: review.state,
+        verdict: review.verdict,
+        submitted: review.submitted,
     })
 }
 
 /// Build a [`PlanJson`] from a plan document, its slug, and the reviews
 /// targeting it.
 ///
-/// `reviews` is what the caller already loaded (see
-/// `rdm_ext_reviews::ops::filter_reviews`); a pure mapper, like every other
+/// `reviews` is what the caller already read (see
+/// [`crate::ops::plan_reviews`]); a pure mapper, like every other
 /// `*_to_json` here. When `revision` is `Some`, the resulting JSON surfaces
 /// the historical SHA in the `revision` field.
 pub fn plan_to_json(
     slug: &str,
     doc: &Document<Plan>,
-    reviews: &[(String, Document<Review>)],
+    reviews: &[ReviewRecord],
     revision: Option<&str>,
 ) -> PlanJson {
     let fm = &doc.frontmatter;
@@ -168,12 +166,12 @@ pub fn plan_to_json(
         body: doc.body.clone(),
         reviews: reviews
             .iter()
-            .map(|(id, rd)| PlanReviewRefJson {
-                id: id.clone(),
-                author: rd.frontmatter.author.clone(),
-                state: rd.frontmatter.state,
-                verdict: rd.frontmatter.verdict,
-                submitted: rd.frontmatter.submitted,
+            .map(|review| PlanReviewRefJson {
+                id: review.id.clone(),
+                author: review.author.clone(),
+                state: review.state,
+                verdict: review.verdict,
+                submitted: review.submitted,
             })
             .collect(),
         change_reviews: Vec::new(),
@@ -187,14 +185,14 @@ pub fn plan_to_json(
 pub fn plan_detail_to_json(
     slug: &str,
     doc: &Document<Plan>,
-    reviews: &[(String, Document<Review>)],
-    change_reviews: &[(String, Document<Review>)],
+    reviews: &[ReviewRecord],
+    change_reviews: &[ReviewRecord],
     revision: Option<&str>,
 ) -> PlanJson {
     plan_to_json(slug, doc, reviews, revision).with_change_reviews(
         change_reviews
             .iter()
-            .filter_map(|(id, rd)| plan_change_review_to_json(id, rd))
+            .filter_map(plan_change_review_to_json)
             .collect(),
     )
 }

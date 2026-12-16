@@ -276,8 +276,9 @@ impl Extension for PlansExtension {
                     no_body,
                     at,
                 } = KIT.input(raw)?;
-                let view = crate::ops::plan_view(&store, &project, &slug, at.as_deref(), no_body)
-                    .map_err(crate::Error::into_extension_error)?;
+                let view =
+                    crate::ops::plan_view(&mut store, &project, &slug, at.as_deref(), no_body)
+                        .map_err(crate::Error::into_extension_error)?;
                 KIT.output(view)
             }
             "plan.list" => {

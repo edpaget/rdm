@@ -14,10 +14,10 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Verdict};
+use rdm_core::model::{Plan, PlanStatus, ReviewTarget, Verdict};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
-use rdm_extkit::items::{Calls, PlanItems};
+use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, is_unoffered};
 
 /// Request describing a new implementation plan to create.
 ///
@@ -243,54 +243,70 @@ pub fn filter_plans(
     Ok(kept)
 }
 
-/// The reviews targeting plan `slug` itself (`plan/<slug>`), in id order.
+/// The reviews of plan `slug`, as `plan show` lists them: first the reviews
+/// *on* the plan document (targeting `plan/<slug>`), then the `change/`
+/// reviews of the code written against it (whose `implements` names
+/// `plan/<slug>`), each in id order.
 ///
-/// These are the reviews *on* the plan document — what `plan show` lists
-/// under `reviews` — as opposed to [`rdm_core::io::change_reviews_for_plan`], the
-/// `change/` reviews of the code written against it.
+/// Both come from one `review.records` read through `calls`, without
+/// bodies. With no extension offering it, the plan has no reviews to list.
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::list_reviews`].
-pub fn reviews_on_plan(
-    store: &impl Store,
+/// [`Error::Host`] with `review.records`' error: a review that does not
+/// parse, or a project that does not exist.
+pub fn plan_reviews(
+    calls: &mut impl Calls,
     project: &str,
     slug: &str,
-) -> Result<Vec<(String, Document<Review>)>> {
-    let plan = ReviewTarget::Item(ItemRef::Plan {
+) -> Result<(Vec<ReviewRecord>, Vec<ReviewRecord>)> {
+    let records = match PlanItems::new(calls).reviews(project, false) {
+        Ok(records) => records,
+        Err(err) if is_unoffered(&err) => Vec::new(),
+        Err(err) => return Err(Error::Host(err)),
+    };
+    let plan = ItemRef::Plan {
         slug: slug.to_string(),
-    });
-    Ok(rdm_core::io::list_reviews(store, project)?
+    };
+    let on_plan = ReviewTarget::Item(plan.clone());
+    let (reviews, rest): (Vec<_>, Vec<_>) = records
         .into_iter()
-        .filter(|(_, doc)| doc.frontmatter.target.same_item(&plan))
-        .collect())
+        .partition(|review| review.target.same_item(&on_plan));
+    let change_reviews = rest
+        .into_iter()
+        .filter(|review| {
+            matches!(review.target, ReviewTarget::Change { .. })
+                && review.implements.as_ref() == Some(&plan)
+        })
+        .collect();
+    Ok((reviews, change_reviews))
 }
 
 /// What `plan show` reports for plan `slug`: the plan as it is now or, with
 /// `at`, its body as it was at revision `at`; its body emptied under
 /// `no_body`; and, always as they are now, the reviews on it and the
-/// `change/` reviews of the code written against it.
+/// `change/` reviews of the code written against it ([`plan_reviews`], read
+/// through `store`'s host).
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::load_plan`] / [`rdm_core::io::load_plan_at`],
-/// [`reviews_on_plan`] and [`rdm_core::io::change_reviews_for_plan`].
-pub fn plan_view(
-    store: &impl rdm_core::store::VersionedStore,
+/// As [`rdm_core::io::load_plan`] / [`rdm_core::io::load_plan_at`] and
+/// [`plan_reviews`].
+pub fn plan_view<S: rdm_core::store::VersionedStore + Calls>(
+    store: &mut S,
     project: &str,
     slug: &str,
     at: Option<&str>,
     no_body: bool,
 ) -> Result<crate::json::PlanJson> {
     let mut doc = match at {
-        Some(sha) => rdm_core::io::load_plan_at(store, project, slug, sha)?,
-        None => rdm_core::io::load_plan(store, project, slug)?,
+        Some(sha) => rdm_core::io::load_plan_at(&*store, project, slug, sha)?,
+        None => rdm_core::io::load_plan(&*store, project, slug)?,
     };
     if no_body {
         doc.body = String::new();
     }
-    let reviews = reviews_on_plan(store, project, slug)?;
-    let change_reviews = rdm_core::io::change_reviews_for_plan(store, project, slug)?;
+    let (reviews, change_reviews) = plan_reviews(store, project, slug)?;
     Ok(crate::json::plan_detail_to_json(
         slug,
         &doc,
