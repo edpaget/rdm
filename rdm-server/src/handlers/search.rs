@@ -9,7 +9,7 @@ use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
 
 use crate::content_type::ResponseFormat;
-use crate::error::{error_response, problem_detail_into_response};
+use crate::error::{error_response, extension_error_response, problem_detail_into_response};
 use crate::extract::hal_response;
 use crate::state::AppState;
 use crate::templates::{SearchResultRow, SearchResultsPage};
@@ -140,14 +140,19 @@ pub async fn search_items(
         min_score_ratio: params.min_score_ratio,
     };
 
-    let mut host = crate::host::host();
+    // The reviewing host, whose `review.records` the search reads reviews
+    // through; the registry stays `kinds()`.
+    let mut host = crate::host::reviewing_host();
     let results = search(
         &mut crate::host::hosted(&mut store, &mut host),
         crate::host::kinds(),
         &query,
         &filter,
     )
-    .map_err(|e| error_response(e, format))?;
+    .map_err(|e| match e {
+        rdm_ext_search::Error::Core(e) => error_response(e, format),
+        rdm_ext_search::Error::Host(e) => extension_error_response(e, format),
+    })?;
     let truncated: Vec<_> = results.into_iter().take(limit).collect();
 
     match format {

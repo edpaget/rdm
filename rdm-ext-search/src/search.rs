@@ -18,7 +18,7 @@ use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
 use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
-use rdm_extkit::items::{Calls, PlanItems, RoadmapRecord, TaskRecord};
+use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, RoadmapRecord, TaskRecord, is_unoffered};
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
 ///
@@ -290,7 +290,7 @@ pub struct SearchResult {
 /// Searches every kind `kinds` marks searchable (its
 /// [`Roles::searchable`](rdm_core::kind::Roles::searchable)), project by
 /// project, in registration order. Roadmaps, phases, tasks and reviews are
-/// read through their typed views: a title and body each, a review's
+/// read as the host's records: a title and body each, a review's
 /// comment bodies with its summary, and the filters described on
 /// [`SearchFilter`]. Any other searchable kind is read generically: its
 /// title role's value (else its `<kind>/<id>` label), its body and its
@@ -315,14 +315,16 @@ pub struct SearchResult {
 /// task listing that fails is skipped; a review, or a document of any other
 /// kind, that cannot be read fails the search. Tasks are read through the
 /// host's `task.records`, roadmaps and their phases through its
-/// `roadmap.records`, whoever serves them; a host that offers no such
-/// operations searches no tasks, or no roadmaps and phases.
+/// `roadmap.records`, and reviews through its `review.records`, whoever
+/// serves them; a host that offers no such operations searches no tasks,
+/// no roadmaps and phases, or no reviews. A review listing that fails for
+/// any other reason fails the search, as [`crate::Error::Host`].
 pub fn search<S: Store + Calls>(
     store: &mut S,
     kinds: &KindRegistry,
     query: &str,
     filter: &SearchFilter,
-) -> Result<Vec<SearchResult>> {
+) -> std::result::Result<Vec<SearchResult>, crate::Error> {
     let projects = rdm_core::ops::project::list_projects(&*store)?;
     let searchable = |name: &str| {
         kinds
@@ -354,11 +356,34 @@ pub fn search<S: Store + Calls>(
             roadmaps.insert(project.clone(), records);
         }
     }
+    let mut reviews = ReviewRecords::new();
+    if searches_reviews(filter, filter.tags.as_deref().unwrap_or(&[])) && searchable(REVIEW) {
+        for project in in_scope(&projects, filter) {
+            // A review that cannot be read fails the search; a host that
+            // offers no review operations has no reviews to search.
+            let records = match PlanItems::new(&mut *store).reviews(project, true) {
+                Ok(records) => records,
+                Err(err) if is_unoffered(&err) => Vec::new(),
+                Err(err) => return Err(crate::Error::Host(err)),
+            };
+            reviews.insert(project.clone(), records);
+        }
+    }
     let items = Records {
         tasks: &tasks,
         roadmaps: &roadmaps,
+        reviews: &reviews,
     };
-    search_with(&*store, kinds, query, filter, &projects, items)
+    Ok(search_with(
+        &*store, kinds, query, filter, &projects, items,
+    )?)
+}
+
+/// Whether `filter`, with `required_tags`, searches reviews at all. Reviews
+/// carry no tags and their states are not an [`ItemStatus`], so a status
+/// or tag filter skips them.
+fn searches_reviews(filter: &SearchFilter, required_tags: &[String]) -> bool {
+    filter.wants(ItemKind::Review) && filter.status.is_none() && required_tags.is_empty()
 }
 
 /// Each project's tasks, as the host's `task.records` answered them.
@@ -368,6 +393,10 @@ pub(crate) type TaskRecords = std::collections::HashMap<String, Vec<TaskRecord>>
 /// `roadmap.records` answered them.
 pub(crate) type RoadmapRecords = std::collections::HashMap<String, Vec<RoadmapRecord>>;
 
+/// Each project's reviews, with their bodies, as the host's
+/// `review.records` answered them.
+pub(crate) type ReviewRecords = std::collections::HashMap<String, Vec<ReviewRecord>>;
+
 /// The plan items a search reads through the host, already read.
 #[derive(Clone, Copy)]
 pub(crate) struct Records<'a> {
@@ -375,6 +404,8 @@ pub(crate) struct Records<'a> {
     pub(crate) tasks: &'a TaskRecords,
     /// Each project's roadmaps with their phases.
     pub(crate) roadmaps: &'a RoadmapRecords,
+    /// Each project's reviews.
+    pub(crate) reviews: &'a ReviewRecords,
 }
 
 /// The projects `filter` searches, of `projects`.
@@ -419,7 +450,12 @@ pub(crate) fn search_with(
                     &mut scorer,
                     &mut results,
                 ),
-                REVIEW => search_reviews(&scope, &mut scorer, &mut results)?,
+                REVIEW => search_reviews(
+                    &scope,
+                    items.reviews.get(project).map_or(&[], Vec::as_slice),
+                    &mut scorer,
+                    &mut results,
+                ),
                 _ => search_registered(&scope, kinds, kind, &mut scorer, &mut results)?,
             }
         }
@@ -594,36 +630,29 @@ fn search_tasks<S: Store>(
 /// narrow reviews with `rdm review list --state/--verdict` instead.
 fn search_reviews<S: Store>(
     scope: &Scope<'_, S>,
+    reviews: &[ReviewRecord],
     scorer: &mut Scorer,
     results: &mut Vec<SearchResult>,
-) -> Result<()> {
+) {
     let Scope {
-        store,
         project,
         filter,
         required_tags,
+        ..
     } = *scope;
-    if !filter.wants(ItemKind::Review) || filter.status.is_some() || !required_tags.is_empty() {
-        return Ok(());
+    if !searches_reviews(filter, required_tags) {
+        return;
     }
-    let reviews = rdm_core::io::list_reviews(store, project)?;
-    for (id, review_doc) in &reviews {
-        let title = format!("review of {}", review_doc.frontmatter.target.label());
-        let text: String = std::iter::once(review_doc.body.as_str())
-            .chain(
-                review_doc
-                    .frontmatter
-                    .comments
-                    .iter()
-                    .map(|c| c.body.as_str()),
-            )
+    for review in reviews {
+        let title = format!("review of {}", review.target.label());
+        let text: String = std::iter::once(review.body.as_str())
+            .chain(review.comments.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join("\n\n");
-        if let Some(result) = scorer.score(REVIEW, id, project, &title, &text, None) {
+        if let Some(result) = scorer.score(REVIEW, &review.id, project, &title, &text, None) {
             results.push(result);
         }
     }
-    Ok(())
 }
 
 /// Searches a project's documents of a searchable kind that has no typed
@@ -1875,14 +1904,15 @@ mod tests {
             &SearchFilter::default(),
         )
         .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                rdm_core::error::Error::InvalidStoredChangeRevision { field, ref value }
-                    if field == "head" && value == "abc123"
-            ),
+        // Read through `review.records`, so it is that operation's error.
+        let crate::Error::Host(err) = err else {
+            panic!("the review read's error fails the search: {err:?}");
+        };
+        assert_eq!(
+            err.code, "reviews.invalid-stored-change-revision",
             "{err:?}"
         );
+        assert!(err.message.contains("abc123"), "{err:?}");
     }
 
     #[test]

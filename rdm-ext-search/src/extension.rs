@@ -171,7 +171,7 @@ impl Extension for SearchExtension {
                 };
                 let kinds = store.host_ref().kinds().clone();
                 let results = crate::search::search(&mut store, &kinds, &query, &filter)
-                    .map_err(|e| KIT.core(e))?;
+                    .map_err(|e| e.into_extension_error(KIT))?;
                 let limit = usize::try_from(limit.unwrap_or(DEFAULT_LIMIT)).unwrap_or(usize::MAX);
                 KIT.output(
                     results

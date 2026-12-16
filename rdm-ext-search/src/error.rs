@@ -10,12 +10,13 @@ use std::fmt;
 use rdm_extkit::Kit;
 use rdm_host::ExtensionError;
 
-/// Errors the backlog report returns.
+/// Errors the search and the backlog report return.
 #[derive(Debug)]
 pub enum Error {
     /// An `rdm_core` error: a project, roadmap or phase that cannot be read.
     Core(rdm_core::error::Error),
-    /// A host item operation (`task.records`) failed: that operation's
+    /// A host item operation (`task.records`, `review.records`) failed:
+    /// that operation's
     /// error, whose message this one prints and whose code and class it
     /// keeps.
     Host(ExtensionError),

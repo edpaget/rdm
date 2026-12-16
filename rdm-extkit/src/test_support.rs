@@ -845,7 +845,8 @@ impl Extension for PlanReviewStub {
 /// one with `status: all`, or the active ones), `task.stamp-review`,
 /// `task.fold-into`, `roadmap.get`, `roadmap.show` (the progress counts),
 /// `roadmap.records`, `phase.get` (a number resolved through
-/// `rdm_core::io::resolve_phase_stem`) and `phase.stamp-review`; any other
+/// `rdm_core::io::resolve_phase_stem`), `phase.stamp-review` and, from the
+/// review kind's typed view, `review.records`; any other
 /// operation is the host's `host.unknown-operation`. Each call is logged in
 /// [`StoreItems::calls`] as `<op> <input>`.
 pub struct StoreItems<'a, S> {
@@ -952,6 +953,43 @@ fn phase_record(
     out
 }
 
+/// The keys `review.records` answers for one review
+/// (`rdm_ext_reviews::json::ReviewRecordJson`), built here because this
+/// crate depends on no extension; without bodies, its body is empty and its
+/// comments are not listed.
+fn review_record(
+    id: &str,
+    doc: &rdm_core::document::Document<rdm_core::model::Review>,
+    with_bodies: bool,
+) -> Value {
+    let fm = &doc.frontmatter;
+    let mut out = json!({
+        "id": id,
+        "author": fm.author,
+        "target": serde_json::to_value(&fm.target).expect("a target serialises"),
+        "state": fm.state.to_string(),
+        "body": if with_bodies { doc.body.as_str() } else { "" },
+        "comments": if with_bodies {
+            fm.comments.iter().map(|c| c.body.clone()).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        },
+    });
+    if let Some(verdict) = fm.verdict {
+        out["verdict"] = json!(verdict.to_string());
+    }
+    if let Some(submitted) = &fm.submitted {
+        out["submitted"] = json!(submitted);
+    }
+    if let Some(implements) = &fm.implements {
+        out["implements"] = serde_json::to_value(implements).expect("a reference serialises");
+    }
+    if let Some(follows) = &fm.follows {
+        out["follows"] = json!(follows);
+    }
+    out
+}
+
 /// The statuses of `phases`, as strings.
 fn phase_statuses(
     phases: &[(String, rdm_core::document::Document<rdm_core::model::Phase>)],
@@ -969,6 +1007,10 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
 
     fn roadmaps(err: rdm_core::error::Error) -> ExtensionError {
         crate::Kit::new("roadmaps").core(err)
+    }
+
+    fn reviews(err: rdm_core::error::Error) -> ExtensionError {
+        crate::Kit::new("reviews").core(err)
     }
 
     fn answer(&mut self, op: &str, input: &Value) -> Result<Value, ExtensionError> {
@@ -1106,6 +1148,17 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
                 rdm_core::io::write_phase(store, project, roadmap, stem, &doc)
                     .map_err(Self::roadmaps)?;
                 Ok(phase_record(roadmap, stem, &doc))
+            }
+            "review.records" => {
+                let with_bodies = !input["no_body"].as_bool().unwrap_or(false);
+                let reviews =
+                    rdm_core::io::list_reviews(&*store, project).map_err(Self::reviews)?;
+                Ok(Value::Array(
+                    reviews
+                        .iter()
+                        .map(|(id, doc)| review_record(id, doc, with_bodies))
+                        .collect(),
+                ))
             }
             other => Err(ExtensionError::new(
                 "host.unknown-operation",

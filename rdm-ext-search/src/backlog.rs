@@ -311,6 +311,7 @@ fn duplicate_clusters(
             crate::search::Records {
                 tasks: every_task,
                 roadmaps: &crate::search::RoadmapRecords::new(),
+                reviews: &crate::search::ReviewRecords::new(),
             },
         )?;
         let Some(self_score) = results

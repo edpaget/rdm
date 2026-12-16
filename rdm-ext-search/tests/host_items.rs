@@ -220,3 +220,35 @@ fn a_failing_roadmap_read_fails_the_backlog_with_the_operation_s_error() {
     };
     assert_eq!(err.code, "items-stub.frontmatter-parse");
 }
+
+#[test]
+fn search_finds_a_review_only_the_host_knows_by_a_comment_body() {
+    use rdm_core::item_ref::ItemRef;
+    use rdm_core::model::ReviewTarget;
+    use rdm_extkit::test_support::{PlanReviewStub, StubReview};
+    let review = StubReview {
+        body: "Looks right.",
+        comments: vec!["The gasket leaks."],
+        ..StubReview::new(
+            "2026-09-13-1000-host",
+            ReviewTarget::Item(ItemRef::Task {
+                slug: "lantern".to_string(),
+            }),
+        )
+    };
+    let (stub, calls) = PlanReviewStub::new(Vec::new(), vec![review]);
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let results = search(&mut hosted, builtin(), "gasket", &every_hit()).unwrap();
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0].kind, "review");
+    assert_eq!(results[0].identifier, "2026-09-13-1000-host");
+    assert_eq!(results[0].title, "review of task/lantern");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"review.records {"project":"demo"}"#]
+    );
+}
