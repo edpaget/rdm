@@ -2109,10 +2109,14 @@ pub trait StartEnv {
 /// [`Error::ReviewImplementsNotApplicable`] or
 /// [`Error::ReviewFollowsNotApplicable`] on a non-`change/` target; the
 /// followed review's, `env`'s and [`change_target`]'s errors; an invalid
-/// `implements` ([`parse_implements_reference`]); and,
-/// inferring, [`Error::ReviewImplementsNoWorktree`],
-/// [`Error::ReviewImplementsUnreadableWorktree`],
-/// [`Error::ReviewImplementsWholeRoadmap`] or the inference's own errors.
+/// `implements` ([`parse_implements_reference`]); and, given neither
+/// `implements` nor `follows`, [`Error::ReviewImplementsNoWorktree`] when
+/// the invoking checkout is on no plan item,
+/// [`Error::ReviewImplementsUnreadableWorktree`] when its item cannot be
+/// read, or [`Error::ReviewImplementsWholeRoadmap`] when that item is a
+/// roadmap. The plan is not inferred here, so
+/// [`Error::ReviewImplementsNoApprovedPlan`] and
+/// [`Error::ReviewImplementsAmbiguous`] come from [`resolve_implements`].
 pub fn start_target<E: StartEnv>(
     store: &impl Store,
     project: &str,
