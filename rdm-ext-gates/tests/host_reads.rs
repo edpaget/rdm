@@ -10,7 +10,8 @@ use rdm_core::store::MemoryStore;
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, check_reviewed_gate};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{PlanReviewStub, StubPlan, StubReview};
-use rdm_host::{CallContext, ExtensionHost};
+use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest};
+use serde_json::Value;
 
 const PROJECT: &str = "demo";
 
@@ -46,6 +47,38 @@ fn host(
         None => std::sync::Arc::default(),
     };
     let host = builder.build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    (host, calls)
+}
+
+/// [`PlanReviewStub`] without `review.records`: it answers for the plans
+/// extension and not the reviews extension.
+struct PlansOnly(PlanReviewStub);
+
+impl Extension for PlansOnly {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        let mut manifest = self.0.manifest()?;
+        manifest.operations.retain(|op| op.name != "review.records");
+        Ok(manifest)
+    }
+
+    fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
+        self.0.call(op, raw, host)
+    }
+}
+
+/// A host of the built-in kinds and a stand-in offering `plan.list` over
+/// `plans` but no `review.records`; with its call log.
+fn plans_only_host(
+    plans: Vec<StubPlan>,
+) -> (
+    ExtensionHost<'static>,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    let (stub, calls) = PlanReviewStub::new(plans, Vec::new());
+    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(PlansOnly(stub)))
+        .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     (host, calls)
 }
@@ -128,4 +161,21 @@ fn a_host_without_plan_operations_fails_the_gate_closed() {
         panic!("the gate must fail with the host's error: {err:?}");
     };
     assert_eq!(err.code, "host.unknown-operation", "{err:?}");
+}
+
+#[test]
+fn a_host_with_plan_list_but_no_review_records_fails_the_gate_closed() {
+    let (mut host, calls) = plans_only_host(vec![approved_plan()]);
+    let err = gate(&mut host).unwrap_err();
+    let Error::Host(err) = err else {
+        panic!("the gate must fail with the host's error: {err:?}");
+    };
+    assert_eq!(err.code, "host.unknown-operation", "{err:?}");
+    assert!(err.message.contains("review.records"), "{err:?}");
+    // The approved plan was found first: the gate refused for want of the
+    // reviews, not of the plan.
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [r#"plan.list {"implements":"task/hosted","project":"demo","status":"approved"}"#]
+    );
 }
