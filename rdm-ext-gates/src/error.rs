@@ -1,5 +1,6 @@
-//! The gates extension's errors: the `reviewed` gate's refusals, plus every
-//! `rdm_core` error the gate passes on.
+//! The gates extension's errors: the `reviewed` gate's refusals, plus the
+//! host operation errors the gate passes on and any `rdm_core` error a
+//! caller converts into this type.
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
@@ -20,8 +21,10 @@ use crate::gate::FollowUpChainProblem;
 /// Errors the `reviewed` gate returns.
 #[derive(Debug)]
 pub enum Error {
-    /// An `rdm_core` error: a plan or review that cannot be read, a missing
-    /// project.
+    /// An `rdm_core` error. Nothing in this crate returns one — a plan or
+    /// review that cannot be read arrives as [`Error::Host`] — so it is
+    /// kept for the `From<rdm_core::error::Error>` conversion, through which
+    /// a caller can carry a core error of its own in this type.
     Core(rdm_core::error::Error),
     /// A host operation's error: a plan or review the gate reads through
     /// `plan.list` or `review.records` that cannot be read, a project that
