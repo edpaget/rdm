@@ -238,7 +238,8 @@ fn format_tree_md_node(node: &TreeNode, depth: usize, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{PhaseStatus, TaskStatus};
+    use rdm_core::model::PhaseStatus;
+    use rdm_ext_tasks::model::TaskStatus;
 
     fn make_tree() -> TreeNode {
         TreeNode {

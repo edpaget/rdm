@@ -42,6 +42,14 @@ status: 1
       "target": "plan/nope"
     },
     {
+      "kind": "plan",
+      "slug": "plan-a",
+      "range_start": 43,
+      "range_end": 66,
+      "uri": "rdm:task/ghost",
+      "target": "task/ghost"
+    },
+    {
       "kind": "task",
       "slug": "broken",
       "range_start": 29,
@@ -56,14 +64,6 @@ status: 1
       "range_end": 230,
       "uri": "rdm:task/nope",
       "target": "task/nope"
-    },
-    {
-      "kind": "plan",
-      "slug": "plan-a",
-      "range_start": 43,
-      "range_end": 66,
-      "uri": "rdm:task/ghost",
-      "target": "task/ghost"
     }
   ],
   "diagnostics": [
@@ -73,7 +73,7 @@ status: 1
       "range_start": 2,
       "range_end": 20,
       "uri": "rdm:foo/bar",
-      "error": "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src"
+      "error": "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, plan, review, task, run, or src"
     }
   ],
   "missing_at_rev": [],

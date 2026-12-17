@@ -67,7 +67,7 @@ pub struct ReviewLinkCommentJson {
 /// assert_eq!(named("rdm:review/r1"), Some(("r1".to_string(), None)));
 /// assert_eq!(named("rdm:review/r1#c2"), Some(("r1".to_string(), Some(2))));
 /// assert_eq!(named("rdm:review/r2#c2"), None);
-/// assert_eq!(named("rdm:task/r1"), None);
+/// assert_eq!(named("rdm:roadmap/r1"), None);
 /// ```
 pub fn named_review(
     kinds: &KindRegistry,

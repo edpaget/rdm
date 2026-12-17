@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::TaskNotFound("x".to_string());
+        let core = rdm_core::error::Error::PhaseNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -454,9 +454,9 @@ mod tests {
             assert_eq!(ext.class, class);
             assert_eq!(ext.message, message);
         }
-        let ext = Error::from(rdm_core::error::Error::TaskNotFound("x".to_string()))
+        let ext = Error::from(rdm_core::error::Error::PhaseNotFound("x".to_string()))
             .into_extension_error();
-        assert_eq!(ext.code, "gates.task-not-found");
+        assert_eq!(ext.code, "gates.phase-not-found");
         assert_eq!(ext.class, ErrorClass::NotFound);
     }
 

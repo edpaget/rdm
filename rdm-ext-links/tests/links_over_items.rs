@@ -374,7 +374,6 @@ fn project_edges_cover_every_builtin_reference_source() {
             "live/phase-1-first",
             "projects/p/roadmaps/live/phase-1-first.md",
         ),
-        body("task", "fix-it", "projects/p/tasks/fix-it.md"),
         body("plan", "fix-it-plan", "projects/p/plans/fix-it-plan.md"),
         field(
             "plan",
@@ -427,6 +426,7 @@ fn project_edges_cover_every_builtin_reference_source() {
             &review,
             &format!("projects/p/reviews/{review}.md"),
         ),
+        body("task", "fix-it", "projects/p/tasks/fix-it.md"),
     ];
     let table = project_edges(&store, "p").unwrap();
     assert_eq!(table.edges(), expected.as_slice());
@@ -1508,8 +1508,8 @@ fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
         vec![
             &builtin_referring("roadmap", "auth".to_string(), None),
             &builtin_referring("phase", "auth/phase-1-design", None),
-            &builtin_referring("task", "other-task".to_string(), None),
             &builtin_referring("review", "2026-07-01-1430-a1b2".to_string(), Some(1)),
+            &builtin_referring("task", "other-task".to_string(), None),
         ]
     );
 
@@ -2513,12 +2513,12 @@ fn backlinks_commit_target_matches_abbreviations_case_insensitively() {
     // A full query matches an abbreviated body link and the stored SHA.
     let entries = backlinks(&store, "demo", &commit_target(FIX_SHA)).unwrap();
     assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries[0].reference, field_ref("applied_commit"));
     assert_eq!(
-        entries[0].document,
+        entries[1].document,
         builtin_referring("task", "abbrev".to_string(), None)
     );
-    assert!(matches!(entries[0].reference, BacklinkRef::Body { .. }));
-    assert_eq!(entries[1].reference, field_ref("applied_commit"));
+    assert!(matches!(entries[1].reference, BacklinkRef::Body { .. }));
 
     // A commit sharing no prefix matches nothing.
     let entries = backlinks(&store, "demo", &commit_target("ddddddd4")).unwrap();
@@ -2554,8 +2554,8 @@ fn backlinks_commit_target_finds_body_commit_links() {
     assert_eq!(
         docs,
         vec![
-            &builtin_referring("task", "landed".to_string(), None),
             &review_doc("2026-07-01-1432-body", Some(1)),
+            &builtin_referring("task", "landed".to_string(), None),
         ]
     );
     assert!(
@@ -2897,14 +2897,14 @@ fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
     assert_eq!(
         summary,
         [
-            ("task/linking".to_string(), false),
             ("review/r1#comment-2".to_string(), true),
             ("review/r2#comment-1".to_string(), true),
+            ("task/linking".to_string(), false),
         ]
     );
-    assert_eq!(entries[1].link, range);
-    assert_eq!(entries[1].reason, Some(TargetReason::NotRecorded));
-    assert!(entries[1].unverified);
+    assert_eq!(entries[0].link, range);
+    assert_eq!(entries[0].reason, Some(TargetReason::NotRecorded));
+    assert!(entries[0].unverified);
 
     // A line query keeps a range part only where it overlaps.
     let parts = vec![stand_in("r1", 2, range.clone(), TargetLevel::Range)];
@@ -3204,7 +3204,10 @@ fn check_document_task_not_found_errors() {
         },
     )
     .unwrap_err();
-    assert!(matches!(err, rdm_core::error::Error::TaskNotFound(slug) if slug == "never-existed"));
+    assert!(
+        matches!(&err, rdm_core::error::Error::DocumentNotFound(doc) if doc == "task/never-existed"),
+        "{err:?}"
+    );
 }
 
 #[test]

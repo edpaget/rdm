@@ -17,10 +17,11 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Phase, PhaseStatus, Plan, Review, Task, TaskStatus};
+use rdm_core::model::{Phase, PhaseStatus, Plan, Review};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
 use rdm_ext_runs::model::Run;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_transcript::transcript::TranscriptSource;
 use serde::{Deserialize, Serialize};
 
@@ -284,7 +285,7 @@ fn phase_view(p: &rdm_core::model::Phase) -> (String, Option<String>, String) {
     )
 }
 
-fn task_view(t: &rdm_core::model::Task) -> (String, Option<String>, String) {
+fn task_view(t: &rdm_ext_tasks::model::Task) -> (String, Option<String>, String) {
     (t.status.to_string(), None, t.title.clone())
 }
 
@@ -377,7 +378,9 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
             });
         }
     }
-    for (slug, doc) in rdm_core::io::list_tasks(store, project).map_err(e("listing tasks"))? {
+    for (slug, doc) in rdm_ext_tasks::io::list_tasks(store, project)
+        .map_err(|err| format!("listing tasks: {err}"))?
+    {
         let id = format!("task/{slug}");
         match doc.frontmatter.status {
             TaskStatus::Done => {}
@@ -451,7 +454,7 @@ mod tests {
     /// operations live in the tasks extension.
     fn seed_task(s: &mut impl Store, slug: &str) {
         let doc = rdm_core::document::Document {
-            frontmatter: rdm_core::model::Task {
+            frontmatter: rdm_ext_tasks::model::Task {
                 project: "p".to_string(),
                 title: slug.to_string(),
                 status: TaskStatus::Open,
@@ -469,19 +472,19 @@ mod tests {
             body: "b".to_string(),
             unknown: rdm_core::document::UnknownKeys::default(),
         };
-        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+        rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }
 
     /// Moves task `slug` of project `p` to `status` through the task kind's
     /// typed view, stamping `completed` today on a terminal status and
     /// clearing it otherwise.
     fn set_task_status(s: &mut impl Store, slug: &str, status: TaskStatus) {
-        let mut doc = rdm_core::io::load_task(s, "p", slug).unwrap();
+        let mut doc = rdm_ext_tasks::io::load_task(s, "p", slug).unwrap();
         doc.frontmatter.status = status;
         doc.frontmatter.completed = status
             .is_terminal()
             .then(|| chrono::Local::now().date_naive());
-        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+        rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }
 
     fn store_at(at: DateTime<Utc>) -> MemoryStore {

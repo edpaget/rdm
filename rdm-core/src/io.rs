@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::kind::AliasForm;
-use crate::model::{Phase, Plan, Project, Review, Roadmap, Task};
+use crate::model::{Phase, Plan, Project, Review, Roadmap};
 use crate::store::{RelPath, Store, VersionedStore};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
@@ -37,7 +37,7 @@ where
 /// Parses the text the document stored at `path` had at revision `sha`, so a
 /// frontmatter failure names that revision and not only a file that may be
 /// fine as it stands now.
-pub(crate) fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
+pub fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
 where
     T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
 {
@@ -158,23 +158,6 @@ pub fn load_phase(
     parse_stored(&path, &content)
 }
 
-/// Loads and parses a task document from the store.
-///
-/// # Errors
-///
-/// Returns [`Error::TaskNotFound`] if the task file does not exist,
-/// [`Error::Io`] on read failure, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// YAML is invalid.
-pub fn load_task(store: &impl Store, project: &str, task_slug: &str) -> Result<Document<Task>> {
-    let path = crate::paths::task_path(project, task_slug);
-    if !store.exists(&path) {
-        return Err(Error::TaskNotFound(task_slug.to_string()));
-    }
-    let content = store.read(&path)?;
-    parse_stored(&path, &content)
-}
-
 /// Loads and parses an implementation-plan document from the store.
 ///
 /// Parsing never validates the plan's `implements`/`supersedes` targets: a
@@ -290,37 +273,6 @@ pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Docu
     }
     plans.sort_by(|(a, _), (b, _)| a.cmp(b));
     Ok(plans)
-}
-
-/// Lists all tasks for a project, sorted by slug: the task kind's typed
-/// view, with no filter. The tasks extension filters it
-/// (`rdm_ext_tasks::ops::filter_tasks`).
-///
-/// Returns `(slug, Document<Task>)` tuples. Returns an empty vec if the
-/// tasks directory doesn't exist.
-///
-/// # Errors
-///
-/// Returns [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a
-/// task file has invalid frontmatter.
-pub fn list_tasks(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Task>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut tasks: Vec<(String, Document<Task>)> = Vec::new();
-    for found in crate::builtin_kinds::builtin().enumerate(
-        store,
-        crate::builtin_kinds::TASK,
-        Some(crate::builtin_kinds::ACTIVE),
-        &[("project", project)],
-    )? {
-        let slug = found.at.id().to_string();
-        let doc = load_task(store, project, &slug)?;
-        tasks.push((slug, doc));
-    }
-    tasks.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(tasks)
 }
 
 /// Lists every active roadmap of a project, in slug order: the roadmap
@@ -682,33 +634,6 @@ pub fn load_phase_at(
     Ok(doc)
 }
 
-/// Loads a task document with its body read at a specific git revision.
-///
-/// Metadata reflects the current state; only the body is replaced with the
-/// version from `sha`.
-///
-/// # Errors
-///
-/// Returns [`Error::TaskNotFound`] if the task does not currently exist,
-/// [`Error::RevisionUnknown`] if `sha` is not a known revision,
-/// [`Error::BodyAtRevisionMissing`] if `sha` exists but the task file is
-/// not present at that revision, [`Error::HistoryUnavailable`] if the
-/// backend cannot serve history, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// historical content fails to parse.
-pub fn load_task_at(
-    store: &impl VersionedStore,
-    project: &str,
-    task_slug: &str,
-    sha: &str,
-) -> Result<Document<Task>> {
-    let mut doc = load_task(store, project, task_slug)?;
-    let path = crate::paths::task_path(project, task_slug);
-    let historical = store.fetch_body_at(&path, sha)?;
-    doc.body = parse_stored_at::<Task>(&path, sha, &historical)?.body;
-    Ok(doc)
-}
-
 /// Loads a plan document with its body read at a specific git revision.
 ///
 /// Metadata reflects the current state; only the body is replaced with the
@@ -828,24 +753,6 @@ pub fn write_phase(
     Ok(())
 }
 
-/// Writes a task document to the store.
-///
-/// # Errors
-///
-/// Returns [`Error::Io`] if writing fails, or
-/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized.
-pub fn write_task(
-    store: &mut impl Store,
-    project: &str,
-    task_slug: &str,
-    doc: &Document<Task>,
-) -> Result<()> {
-    let path = crate::paths::task_path(project, task_slug);
-    let content = doc.render()?;
-    store.write(&path, content)?;
-    Ok(())
-}
-
 /// Writes an implementation-plan document to the store.
 ///
 /// # Errors
@@ -890,7 +797,7 @@ pub fn write_review(
 mod tests {
     use super::*;
     use crate::item_ref::ItemRef;
-    use crate::model::{PhaseStatus, TaskStatus};
+    use crate::model::PhaseStatus;
     use crate::store::MemoryStore;
 
     fn setup_store() -> MemoryStore {
@@ -1144,43 +1051,6 @@ mod tests {
         assert!(matches!(
             load_phase(&store, "test", "alpha", "phase-99-nope"),
             Err(Error::PhaseNotFound(_))
-        ));
-    }
-
-    #[test]
-    fn write_and_load_task_round_trip() {
-        let mut store = setup_store();
-        let doc = Document {
-            frontmatter: Task {
-                project: "test".to_string(),
-                title: "Fix bug".to_string(),
-                status: TaskStatus::Open,
-                priority: crate::model::Priority::Medium,
-                created: chrono::Local::now().date_naive(),
-                tags: None,
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
-            },
-            body: "Task body.".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        write_task(&mut store, "test", "fix-bug", &doc).unwrap();
-        let loaded = load_task(&store, "test", "fix-bug").unwrap();
-        assert_eq!(loaded.frontmatter.title, "Fix bug");
-        assert_eq!(loaded.body, "Task body.\n");
-    }
-
-    #[test]
-    fn load_task_not_found() {
-        let store = setup_store();
-        assert!(matches!(
-            load_task(&store, "test", "nonexistent"),
-            Err(Error::TaskNotFound(_))
         ));
     }
 
@@ -1675,29 +1545,6 @@ mod tests {
         write_phase(store, "test", "alpha", "phase-1-one", &doc).unwrap();
     }
 
-    fn seed_task(store: &mut MemoryStore, body: &str) {
-        let doc = Document {
-            frontmatter: Task {
-                project: "test".to_string(),
-                title: "Fix".to_string(),
-                status: TaskStatus::Open,
-                priority: crate::model::Priority::Medium,
-                created: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-                tags: None,
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
-            },
-            body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        write_task(store, "test", "fix", &doc).unwrap();
-    }
-
     #[test]
     fn load_roadmap_at_returns_historical_body() {
         let mut store = setup_store();
@@ -1764,38 +1611,6 @@ mod tests {
         seed_phase(&mut store, "body");
         store.commit().unwrap();
         let err = load_phase_at(&store, "test", "alpha", "phase-1-one", &pre).unwrap_err();
-        assert!(matches!(err, Error::BodyAtRevisionMissing { .. }));
-    }
-
-    #[test]
-    fn load_task_at_returns_historical_body() {
-        let mut store = setup_store();
-        seed_task(&mut store, "v1-task");
-        store.commit().unwrap();
-        let old = store.head_sha().unwrap();
-        seed_task(&mut store, "v2-task");
-        store.commit().unwrap();
-        let loaded = load_task_at(&store, "test", "fix", &old).unwrap();
-        assert_eq!(loaded.body, "v1-task\n");
-    }
-
-    #[test]
-    fn load_task_at_revision_unknown() {
-        let mut store = setup_store();
-        seed_task(&mut store, "body");
-        store.commit().unwrap();
-        let err = load_task_at(&store, "test", "fix", "mem-nope").unwrap_err();
-        assert!(matches!(err, Error::RevisionUnknown { .. }));
-    }
-
-    #[test]
-    fn load_task_at_missing_at_revision() {
-        let mut store = setup_store();
-        store.commit().unwrap();
-        let pre = store.head_sha().unwrap();
-        seed_task(&mut store, "body");
-        store.commit().unwrap();
-        let err = load_task_at(&store, "test", "fix", &pre).unwrap_err();
         assert!(matches!(err, Error::BodyAtRevisionMissing { .. }));
     }
 
@@ -2082,22 +1897,6 @@ gate_override:
 Details.
 ";
 
-    const PREVIOUS_TASK: &str = "\
----
-project: rdm
-title: 'Split the\u{2028}  parser'
-status: wont-fix
-priority: high
-created: 2026-03-14
-tags:
-- parser
-close_reason: |
-  Superseded by the roadmap.
----
-
-The task.
-";
-
     const PREVIOUS_PLAN: &str = "\
 ---
 project: rdm
@@ -2279,32 +2078,6 @@ Draft in progress.
                 }),
             },
             body: "## Context\n\nDetails.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        }
-    }
-
-    /// What [`PREVIOUS_TASK`] is read to. Two readings are inherited and
-    /// differ from what was written: the U+2028 in the title is a line
-    /// break, which a quoted scalar folds to a space, and `close_reason`,
-    /// the last value of the frontmatter, has lost its final line break.
-    fn previous_task() -> Document<Task> {
-        Document {
-            frontmatter: Task {
-                project: "rdm".to_string(),
-                title: "Split the parser".to_string(),
-                status: TaskStatus::WontFix,
-                priority: crate::model::Priority::High,
-                created: day("2026-03-14"),
-                tags: Some(strings(["parser"])),
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: Some("Superseded by the roadmap.".to_string()),
-                gate_override: None,
-            },
-            body: "The task.\n".to_string(),
             unknown: crate::document::UnknownKeys::default(),
         }
     }
@@ -2539,14 +2312,6 @@ Draft in progress.
             &previous_phase(),
             |store| load_phase(store, "rdm", "alpha", "phase-3-three"),
             |store, doc| write_phase(store, "rdm", "alpha", "phase-3-three", doc),
-        );
-        assert_previous_file_keeps_its_document(
-            &crate::paths::task_path("rdm", "split-the-parser"),
-            PREVIOUS_TASK,
-            Quotes::Single,
-            &previous_task(),
-            |store| load_task(store, "rdm", "split-the-parser"),
-            |store, doc| write_task(store, "rdm", "split-the-parser", doc),
         );
         assert_previous_file_keeps_its_document(
             &crate::paths::plan_path("rdm", "impl-parser"),

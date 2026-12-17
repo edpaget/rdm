@@ -49,7 +49,10 @@ fn classify_phase_path() {
 
 #[test]
 fn classify_task_path() {
-    let item = classify_path(kinds(), paths::task_path("myproj", "fix-login").as_str());
+    let item = classify_path(
+        kinds(),
+        rdm_ext_tasks::kind::task_path("myproj", "fix-login").as_str(),
+    );
     assert_eq!(item.kind, ConflictItemKind::Task);
     assert_eq!(item.project.as_deref(), Some("myproj"));
     assert_eq!(item.roadmap, None);
@@ -133,7 +136,10 @@ fn display_phase() {
 
 #[test]
 fn display_task() {
-    let item = classify_path(kinds(), paths::task_path("p", "fix-bug").as_str());
+    let item = classify_path(
+        kinds(),
+        rdm_ext_tasks::kind::task_path("p", "fix-bug").as_str(),
+    );
     assert_eq!(format!("{item}"), "Task (project: p, task: fix-bug)");
 }
 

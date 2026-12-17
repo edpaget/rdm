@@ -160,9 +160,9 @@ fn count<I: Iterator>(it: I) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::TaskStatus;
     use rdm_core::ops;
     use rdm_core::store::{MemoryStore, Store};
+    use rdm_ext_tasks::model::TaskStatus;
     use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
@@ -170,7 +170,7 @@ mod tests {
     /// operations live in the tasks extension.
     fn seed_task(s: &mut impl Store, slug: &str) {
         let doc = rdm_core::document::Document {
-            frontmatter: rdm_core::model::Task {
+            frontmatter: rdm_ext_tasks::model::Task {
                 project: "p".to_string(),
                 title: slug.to_string(),
                 status: TaskStatus::Open,
@@ -188,7 +188,7 @@ mod tests {
             body: "b".to_string(),
             unknown: rdm_core::document::UnknownKeys::default(),
         };
-        rdm_core::io::write_task(s, "p", slug, &doc).unwrap();
+        rdm_ext_tasks::io::write_task(s, "p", slug, &doc).unwrap();
     }
     use rdm_ext_plans::ops::CreatePlan;
     use rdm_ext_runs::model::{RunDriver, RunTarget};

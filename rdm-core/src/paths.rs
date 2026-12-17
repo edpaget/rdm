@@ -10,7 +10,7 @@
 //! and `project.md` — are spelled here, because a project is the scope
 //! documents live in, not a kind.
 
-use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, TASK, builtin};
+use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, builtin};
 use crate::store::RelPath;
 
 /// The path of the document of `kind` in `layout` that `bindings` names.
@@ -147,11 +147,6 @@ pub fn phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
             ("stem", phase_stem),
         ],
     )
-}
-
-/// Returns the path to a task file.
-pub fn task_path(project: &str, task_slug: &str) -> RelPath {
-    document_path(TASK, ACTIVE, &[("project", project), ("task", task_slug)])
 }
 
 /// Returns the path to an implementation-plan file.
@@ -300,10 +295,6 @@ mod tests {
         use crate::model::ReviewTarget;
 
         assert_eq!(
-            describe_path(builtin(), task_path("rdm", "fix-bug").as_str()),
-            "task/fix-bug"
-        );
-        assert_eq!(
             describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
             "roadmap/auth"
         );
@@ -325,13 +316,6 @@ mod tests {
 
         // The spellings must match `ReviewTarget::label` exactly, or the CLI
         // ends up with two vocabularies for the same items.
-        assert_eq!(
-            describe_path(builtin(), task_path("rdm", "fix-bug").as_str()),
-            ReviewTarget::Item(ItemRef::Task {
-                slug: "fix-bug".to_string()
-            })
-            .label()
-        );
         assert_eq!(
             describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
             ReviewTarget::Item(ItemRef::Roadmap {
@@ -412,8 +396,8 @@ mod tests {
         }
         // A layout's `.md` suffix is stripped once.
         assert_eq!(
-            describe_path(builtin(), "projects/rdm/tasks/x.md.md"),
-            "task/x.md"
+            describe_path(builtin(), "projects/rdm/plans/x.md.md"),
+            "plan/x.md"
         );
     }
 
@@ -443,14 +427,6 @@ mod tests {
         assert_eq!(
             phase_path("fbm", "two-way-players", "phase-1-core-valuation").as_str(),
             "projects/fbm/roadmaps/two-way-players/phase-1-core-valuation.md"
-        );
-    }
-
-    #[test]
-    fn task_path_is_correct() {
-        assert_eq!(
-            task_path("fbm", "fix-barrel-nulls").as_str(),
-            "projects/fbm/tasks/fix-barrel-nulls.md"
         );
     }
 

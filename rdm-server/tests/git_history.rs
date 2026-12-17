@@ -99,9 +99,9 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
         },
     )
     .unwrap();
-    let mut task = rdm_core::io::load_task(&store, "demo", "bug-1").unwrap();
+    let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "bug-1").unwrap();
     task.body = "new-body-marker".to_string();
-    rdm_core::io::write_task(&mut store, "demo", "bug-1", &task).unwrap();
+    rdm_ext_tasks::io::write_task(&mut store, "demo", "bug-1", &task).unwrap();
     Store::commit(&mut store).unwrap();
     store
         .commit_whole_tree("overwrite bodies with new markers")

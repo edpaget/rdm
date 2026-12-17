@@ -24,6 +24,9 @@ pub enum Error {
     Host(ExtensionError),
     /// The specified run record was not found.
     RunNotFound(String),
+    /// The task a run targets does not exist. Carries the slug; the text is
+    /// the tasks extension's own.
+    TaskNotFound(String),
     /// Repeated run-id generation attempts all collided with existing run
     /// files.
     RunIdExhausted,
@@ -75,6 +78,7 @@ impl fmt::Display for Error {
             Error::RunNotFound(id) => {
                 write!(f, "run not found: {id} — list runs with `rdm run list`")
             }
+            Error::TaskNotFound(slug) => write!(f, "task not found: {slug}"),
             Error::RunIdExhausted => {
                 write!(
                     f,
@@ -177,7 +181,7 @@ impl Error {
     pub fn into_extension_error(self, kit: Kit) -> ExtensionError {
         let class = match &self {
             Error::Core(_) | Error::Host(_) => None,
-            Error::RunNotFound(_) => Some(ErrorClass::NotFound),
+            Error::RunNotFound(_) | Error::TaskNotFound(_) => Some(ErrorClass::NotFound),
             Error::RunNotOpen { .. }
             | Error::RunUnitAlreadyOpen { .. }
             | Error::RunNoOpenUnit(_)
@@ -214,7 +218,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::TaskNotFound("x".to_string());
+        let core = rdm_core::error::Error::RoadmapNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -237,6 +241,11 @@ mod tests {
             (
                 Error::RunNotFound("r1".to_string()),
                 "runs.run-not-found",
+                ErrorClass::NotFound,
+            ),
+            (
+                Error::TaskNotFound("t1".to_string()),
+                "runs.task-not-found",
                 ErrorClass::NotFound,
             ),
             (
@@ -275,9 +284,9 @@ mod tests {
 
     #[test]
     fn a_core_error_maps_through_the_kit() {
-        let ext = Error::from(rdm_core::error::Error::TaskNotFound("x".to_string()))
+        let ext = Error::from(rdm_core::error::Error::RoadmapNotFound("x".to_string()))
             .into_extension_error(KIT);
-        assert_eq!(ext.code, "runs.task-not-found");
+        assert_eq!(ext.code, "runs.roadmap-not-found");
         assert_eq!(ext.class, ErrorClass::NotFound);
     }
 }

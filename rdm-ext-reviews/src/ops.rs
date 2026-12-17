@@ -5244,9 +5244,9 @@ mod tests {
     #[test]
     fn add_comment_with_anchor_near_line_anchors_the_nearer_occurrence() {
         let mut store = setup_store_with_items();
-        let mut task = rdm_core::io::load_task(&store, "test", "fix-login").unwrap();
+        let mut task = rdm_ext_tasks::io::load_task(&store, "test", "fix-login").unwrap();
         task.body = "dup\none\ntwo\ndup\n".to_string();
-        rdm_core::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
+        rdm_ext_tasks::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         rdm_core::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
@@ -5279,9 +5279,9 @@ mod tests {
     /// A draft task review whose task body has four lines.
     fn store_with_lined_task_review() -> MemoryStore {
         let mut store = setup_store_with_items();
-        let mut task = rdm_core::io::load_task(&store, "test", "fix-login").unwrap();
+        let mut task = rdm_ext_tasks::io::load_task(&store, "test", "fix-login").unwrap();
         task.body = "one\ntwo\nthree\nfour\n".to_string();
-        rdm_core::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
+        rdm_ext_tasks::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         store

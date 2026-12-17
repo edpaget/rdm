@@ -16,12 +16,6 @@ status: 0
     "range_end": 97
   },
   {
-    "kind": "task",
-    "slug": "pinned",
-    "range_start": 235,
-    "range_end": 262
-  },
-  {
     "kind": "plan",
     "slug": "plan-a",
     "field": "implements"
@@ -39,6 +33,12 @@ status: 0
     "comment": 1,
     "range_start": 43,
     "range_end": 70
+  },
+  {
+    "kind": "task",
+    "slug": "pinned",
+    "range_start": 235,
+    "range_end": 262
   }
 ]
 --- stderr

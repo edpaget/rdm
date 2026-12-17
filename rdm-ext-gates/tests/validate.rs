@@ -117,15 +117,15 @@ fn seed(gated: bool) -> MemoryStore {
     .unwrap();
     // The task is written as its kind's typed view: the task operations
     // live in the tasks extension.
-    rdm_core::io::write_task(
+    rdm_ext_tasks::io::write_task(
         &mut store,
         PROJECT,
         TASK,
         &rdm_core::document::Document {
-            frontmatter: rdm_core::model::Task {
+            frontmatter: rdm_ext_tasks::model::Task {
                 project: PROJECT.to_string(),
                 title: "Solo".to_string(),
-                status: rdm_core::model::TaskStatus::Open,
+                status: rdm_ext_tasks::model::TaskStatus::Open,
                 priority: rdm_core::model::Priority::Medium,
                 created: chrono::Local::now().date_naive(),
                 tags: None,
@@ -144,7 +144,7 @@ fn seed(gated: bool) -> MemoryStore {
     .unwrap();
     for path in [
         rdm_core::paths::phase_path(PROJECT, ROADMAP, STEM),
-        rdm_core::paths::task_path(PROJECT, TASK),
+        rdm_ext_tasks::kind::task_path(PROJECT, TASK),
     ] {
         let text = store.read(&path).unwrap();
         let status = text
@@ -308,7 +308,7 @@ fn a_write_into_reviewed_without_records_is_refused() {
 
     // A task is gated alike.
     let text = store
-        .read(&rdm_core::paths::task_path(PROJECT, TASK))
+        .read(&rdm_ext_tasks::kind::task_path(PROJECT, TASK))
         .unwrap()
         .replacen("status: needs-review", "status: reviewed", 1);
     let err = put(&mut store, &CallContext::new(None), "task", TASK, &text).unwrap_err();

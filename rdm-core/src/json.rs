@@ -194,8 +194,7 @@ pub struct ResolvedLinkJson {
 /// `item_path` is supplied by the caller for [`Resolved::Item`] — core's
 /// [`Resolved`] type doesn't carry a path (see `resolve_item_link`'s doc
 /// comment), so a caller that wants one (`rdm-cli`'s `link resolve`/`link
-/// list`) computes it via [`crate::paths::roadmap_path`]/`phase_path`/
-/// `task_path`, resolving a numeric phase stem first, and passes it through
+/// list`) computes it from the kind registry's `doc_path`, resolving a numeric phase stem first, and passes it through
 /// here. Ignored for `Resolved::Code`/`Resolved::Commit`/`Resolved::Broken`.
 #[must_use]
 pub fn resolved_to_json(resolved: &Resolved, item_path: Option<&str>) -> ResolvedLinkJson {
@@ -927,14 +926,15 @@ pub fn verify_resolve_to_json(resolved: Option<&ResolvedValue<String>>) -> Verif
 mod tests {
     use super::*;
 
-    /// The referring document of builtin kind `kind`, or its part `part`.
+    /// The referring document of kind `kind` (a builtin kind or the
+    /// `ticket` fixture), or its part `part`.
     fn referring(
         kind: &str,
         id: impl Into<String>,
         part: Option<u32>,
     ) -> crate::ops::links::ReferringDoc {
         crate::ops::links::ReferringDoc::new(
-            crate::builtin_kinds::builtin(),
+            crate::test_fixture::kinds_with_ticket(),
             &crate::kind::DocRef::new(kind, id),
             part,
         )
@@ -1008,14 +1008,14 @@ mod tests {
             dangling: Vec::new(),
             code_links: Vec::new(),
             diagnostics: vec![CheckDiagnostic {
-                document: referring("task", "malformed".to_string(), None),
+                document: referring("ticket", "malformed".to_string(), None),
                 diagnostic: crate::link::LinkDiagnostic {
                     range: 5..20,
                     uri: "rdm:foo/bar".to_string(),
                     error: LinkParseError::UnknownKind {
                         uri: "rdm:foo/bar".to_string(),
                         kind: "foo".to_string(),
-                        known: vec!["task".to_string()],
+                        known: vec!["ticket".to_string()],
                     },
                 },
             }],
@@ -1050,7 +1050,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: referring("task", "landed".to_string(), None),
+            document: referring("ticket", "landed".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Body { byte_range: 3..30 },
             uri: "rdm:src@a1b2c3d".to_string(),
             rev: "a1b2c3d".to_string(),
@@ -1067,7 +1067,7 @@ mod tests {
         let entry = &v["unresolved_commits"][0];
         assert_eq!(entry["uri"], "rdm:src@a1b2c3d");
         assert_eq!(entry["rev"], "a1b2c3d");
-        assert_eq!(entry["kind"], "task");
+        assert_eq!(entry["kind"], "ticket");
         assert_eq!(entry["slug"], "landed");
         assert_eq!(entry["range_start"], 3);
         assert_eq!(entry["range_end"], 30);
@@ -1220,7 +1220,7 @@ mod tests {
     #[test]
     fn code_annotation_to_json_marks_a_body_entry_with_its_range() {
         let body = crate::ops::links::CodeAnnotation {
-            document: referring("task", "t".to_string(), None),
+            document: referring("ticket", "t".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Body { byte_range: 4..30 },
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),
@@ -1235,7 +1235,7 @@ mod tests {
         assert_eq!(
             v,
             serde_json::json!({
-                "kind": "task",
+                "kind": "ticket",
                 "slug": "t",
                 "found_in": "body",
                 "range_start": 4,

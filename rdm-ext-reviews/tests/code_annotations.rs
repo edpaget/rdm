@@ -266,7 +266,7 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
     let body = |e: &CodeAnnotation| matches!(e.reference, BacklinkRef::Body { .. });
     assert_eq!(
         entries.iter().map(body).collect::<Vec<_>>(),
-        [true, true, false, false]
+        [true, false, false, true]
     );
     assert_eq!(
         entries[0],
@@ -280,10 +280,10 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[1],
+        entries[3],
         CodeAnnotation {
             document: floating_doc(),
-            reference: entries[1].reference.clone(),
+            reference: entries[3].reference.clone(),
             link: lib_link(None, Some((10, None))),
             level: TargetLevel::Range,
             reason: None,
@@ -291,7 +291,7 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[2..],
+        entries[1..3],
         [
             CodeAnnotation {
                 document: review_doc(REVIEW_H1, Some(1)),
@@ -694,8 +694,8 @@ fn revision_query_omits_a_document_whose_revision_does_not_resolve() {
     )
     .unwrap();
     let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-    let mut expected = vec![task_doc("on-main")];
-    expected.extend(lib_comments_at_h1());
+    let mut expected = lib_comments_at_h1();
+    expected.push(task_doc("on-main"));
     assert_eq!(docs, expected);
 }
 
@@ -713,8 +713,8 @@ fn revision_query_omits_a_document_whose_revision_is_option_shaped() {
     )
     .unwrap();
     let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-    let mut expected = vec![task_doc("on-main")];
-    expected.extend(lib_comments_at_h1());
+    let mut expected = lib_comments_at_h1();
+    expected.push(task_doc("on-main"));
     assert_eq!(docs, expected);
 }
 

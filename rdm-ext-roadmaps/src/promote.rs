@@ -21,11 +21,11 @@ use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
 use crate::error::{Error, Result};
 
 /// The task `slug`, read through `task.get`; a missing one is
-/// [`CoreError::TaskNotFound`].
+/// [`Error::TaskNotFound`].
 fn read_task<S: Store + Calls>(store: &mut S, project: &str, slug: &str) -> Result<TaskRecord> {
     PlanItems::new(&mut *store)
         .task(project, slug)?
-        .ok_or_else(|| CoreError::TaskNotFound(slug.to_string()).into())
+        .ok_or_else(|| Error::TaskNotFound(slug.to_string()))
 }
 
 /// Where the task `slug`'s document lives, as the host's kind registry
@@ -73,7 +73,7 @@ fn read_doc(store: &impl Store, path: &RelPath) -> Result<Doc> {
 ///
 /// # Errors
 ///
-/// [`CoreError::TaskNotFound`] if the task doesn't exist,
+/// [`Error::TaskNotFound`] if the task doesn't exist,
 /// [`CoreError::DuplicateSlug`] if the roadmap already exists,
 /// what [`crate::ops::phase::validate_new_phase_slug`] refuses for the
 /// task's slug (one holding a `/`, `roadmap`, a number, or a `phase-<n>-…`
@@ -201,7 +201,7 @@ pub fn promote_task<S: Store + Calls>(
 ///
 /// # Errors
 ///
-/// [`CoreError::TaskNotFound`] if the task doesn't exist,
+/// [`Error::TaskNotFound`] if the task doesn't exist,
 /// [`Error::TaskAlreadyConsolidated`] if the task is already `done` or
 /// `wont-fix`,
 /// [`CoreError::RoadmapNotFound`] if the target roadmap doesn't exist,

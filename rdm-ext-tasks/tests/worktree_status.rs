@@ -127,7 +127,7 @@ fn seed() -> MemoryStore {
 }
 
 fn task_path() -> RelPath {
-    rdm_core::paths::task_path(PROJECT, TASK)
+    rdm_ext_tasks::kind::task_path(PROJECT, TASK)
 }
 
 /// `task.update` of the task with `fields` added.

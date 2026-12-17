@@ -47,7 +47,7 @@ fn a_run_drives_a_task_only_the_host_knows() {
     let err = create_run(&mut hosted, run_on("gone")).unwrap_err();
     assert_eq!(
         err.to_string(),
-        rdm_core::error::Error::TaskNotFound("gone".to_string()).to_string()
+        rdm_ext_tasks::Error::TaskNotFound("gone".to_string()).to_string()
     );
     let doc = create_run(&mut hosted, run_on("hosted")).unwrap();
     assert_eq!(

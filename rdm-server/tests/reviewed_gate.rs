@@ -18,8 +18,9 @@ use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
-    PhaseStatus, Plan, PlanStatus, Priority, Review, ReviewState, ReviewTarget, TaskStatus, Verdict,
+    PhaseStatus, Plan, PlanStatus, Priority, Review, ReviewState, ReviewTarget, Verdict,
 };
+use rdm_ext_tasks::model::TaskStatus;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use tempfile::TempDir;
@@ -302,7 +303,7 @@ async fn task_patch_to_reviewed_walks_the_gate_ladder() {
     assert_eq!(body["status"], "reviewed");
 
     let store = store_at(dir.path());
-    let doc = rdm_core::io::load_task(&store, PROJECT, TASK).unwrap();
+    let doc = rdm_ext_tasks::io::load_task(&store, PROJECT, TASK).unwrap();
     assert_eq!(doc.frontmatter.status, TaskStatus::Reviewed);
 }
 

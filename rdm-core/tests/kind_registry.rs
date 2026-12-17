@@ -1,7 +1,7 @@
 //! Registering a new kind through the public API makes its documents
 //! locatable and enumerable, with no change to rdm's path-handling code.
 
-use rdm_core::builtin_kinds::{ACTIVE, TASK, builtin};
+use rdm_core::builtin_kinds::{ACTIVE, REVIEW, builtin};
 use rdm_core::kind::{
     Alias, AliasForm, DocRef, Found, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
 };
@@ -69,8 +69,8 @@ fn registering_a_new_kind_makes_its_documents_enumerable() {
     }
     put(
         &mut store,
-        "projects/p/tasks/fix-it.md",
-        "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n---\n",
+        "projects/p/reviews/fix-it.md",
+        "---\nid: fix-it\nauthor: ed\n---\n",
     );
     let p = [("project", "p")];
 
@@ -122,11 +122,15 @@ fn registering_a_new_kind_makes_its_documents_enumerable() {
 
     // The builtin kinds are unchanged on the extended registry.
     assert_eq!(
-        ids(registry.enumerate(&store, TASK, Some(ACTIVE), &p).unwrap()),
+        ids(registry
+            .enumerate(&store, REVIEW, Some(ACTIVE), &p)
+            .unwrap()),
         ["fix-it"]
     );
     assert_eq!(
-        ids(builtin().enumerate(&store, TASK, Some(ACTIVE), &p).unwrap()),
+        ids(builtin()
+            .enumerate(&store, REVIEW, Some(ACTIVE), &p)
+            .unwrap()),
         ["fix-it"]
     );
     // And the builtin registry itself does not know the new kind.
@@ -162,7 +166,7 @@ fn a_layout_identical_to_a_registered_one_is_refused() {
         id: "{x}",
         layouts: &[Layout {
             name: "active",
-            template: "projects/{project}/tasks/{x}.md",
+            template: "projects/{project}/reviews/{x}.md",
         }],
         aliases: &[],
         roles: Roles::default(),
@@ -235,8 +239,8 @@ fn a_kind_registered_after_startup_is_linkable() {
 
     // Builtin links still parse on the extended registry.
     assert_eq!(
-        link::parse_in(&reg, "rdm:task/fix"),
-        Ok(Link::Doc(DocRef::new(TASK, "fix")))
+        link::parse_in(&reg, "rdm:review/fix"),
+        Ok(Link::Doc(DocRef::new(REVIEW, "fix")))
     );
 }
 

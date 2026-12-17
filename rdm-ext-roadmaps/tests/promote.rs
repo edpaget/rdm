@@ -8,10 +8,11 @@
 use chrono::NaiveDate;
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::error::Error as CoreError;
-use rdm_core::model::{Priority, Task, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_roadmaps::Error;
 use rdm_ext_roadmaps::promote::{consolidate_task, promote_task};
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 
@@ -67,7 +68,7 @@ fn task(title: &str, status: TaskStatus, tags: Option<Vec<String>>, body: &str) 
 }
 
 fn write_task(store: &mut MemoryStore, slug: &str, doc: &Document<Task>) {
-    rdm_core::io::write_task(store, PROJECT, slug, doc).unwrap();
+    rdm_ext_tasks::io::write_task(store, PROJECT, slug, doc).unwrap();
 }
 
 fn roadmap(store: &mut MemoryStore, slug: &str) {
@@ -126,7 +127,7 @@ fn promote_task_to_roadmap() {
     assert_eq!(roadmap_doc.frontmatter.phases, vec!["big-feature"]);
 
     // The task file is removed.
-    assert!(!store.exists(&rdm_core::paths::task_path(PROJECT, "big-feature")));
+    assert!(!store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "big-feature")));
 
     // The roadmap keeps the task's metadata in its body.
     let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "big-feature-rm").unwrap();
@@ -155,10 +156,7 @@ fn promote_task_not_found() {
         "nope",
         "rm-slug",
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::TaskNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::TaskNotFound(_))));
 }
 
 #[test]
@@ -190,7 +188,7 @@ fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
         "fix",
         &task("fix", TaskStatus::Open, None, "Body.\n"),
     );
-    let path = rdm_core::paths::task_path(PROJECT, "fix");
+    let path = rdm_ext_tasks::kind::task_path(PROJECT, "fix");
     // A key a task does not declare and a phase does: the phase reads it
     // itself, so it is not carried over.
     let content = store.read(&path).unwrap();
@@ -255,7 +253,7 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
         "fix",
         &task("fix", TaskStatus::Open, None, "Body.\n"),
     );
-    let path = rdm_core::paths::task_path(PROJECT, "fix");
+    let path = rdm_ext_tasks::kind::task_path(PROJECT, "fix");
     // Both keys are unknown to a task; `difficulty` is a phase's own, which
     // rdm writes without its anchor, so `copy` cannot follow it.
     let content = store.read(&path).unwrap();
@@ -306,7 +304,7 @@ fn promote_task_refuses_a_task_kind_that_declares_no_keys() {
         &task("fix", TaskStatus::Open, None, "Body.\n"),
     );
     store.commit().unwrap();
-    let path = rdm_core::paths::task_path(PROJECT, "fix");
+    let path = rdm_ext_tasks::kind::task_path(PROJECT, "fix");
     let content = store.read(&path).unwrap();
     let kinds = without_task_keys(kinds());
 
@@ -383,7 +381,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
     assert!(task_record.body.contains("as `fold-me`"));
     assert!(task_record.body.contains("theme-rm"));
 
-    let reloaded_task = rdm_core::io::load_task(&store, PROJECT, "fold-me").unwrap();
+    let reloaded_task = rdm_ext_tasks::io::load_task(&store, PROJECT, "fold-me").unwrap();
     assert_eq!(reloaded_task.frontmatter.status, TaskStatus::Done);
     assert!(reloaded_task.frontmatter.completed.is_some());
     assert!(reloaded_task.body.contains("Original task body."));
@@ -471,10 +469,7 @@ fn consolidate_missing_task_errors() {
         "theme-rm",
         None,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::TaskNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::TaskNotFound(_))));
 
     let loaded_rm = rdm_core::io::load_roadmap(&store, PROJECT, "theme-rm").unwrap();
     assert!(loaded_rm.frontmatter.phases.is_empty());
@@ -503,7 +498,7 @@ fn consolidate_missing_roadmap_errors() {
     ));
     assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
 
-    let reloaded = rdm_core::io::load_task(&store, PROJECT, "untouched-task").unwrap();
+    let reloaded = rdm_ext_tasks::io::load_task(&store, PROJECT, "untouched-task").unwrap();
     assert_eq!(reloaded.frontmatter.status, TaskStatus::Open);
     assert!(reloaded.body.contains("Keep me."));
 }
@@ -579,7 +574,7 @@ fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
         ),
         "{result:?}"
     );
-    assert!(store.exists(&rdm_core::paths::task_path(PROJECT, "roadmap")));
+    assert!(store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "roadmap")));
     assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));
 }
 
@@ -626,7 +621,7 @@ fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_not
             "consolidate {slug}: {consolidated:?}"
         );
         assert!(!items.calls.iter().any(|c| c.starts_with("task.fold-into")));
-        assert!(store.exists(&rdm_core::paths::task_path(PROJECT, slug)));
+        assert!(store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, slug)));
         assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "theme-rm", slug)));
     }
     assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "rm")));

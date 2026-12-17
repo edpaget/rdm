@@ -5,6 +5,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 
 /// The registry of the kinds core and the tasks and plans extensions
 /// declare: what these tests read task and plan files through.
@@ -2529,7 +2530,7 @@ fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, t
 /// operations live in the tasks extension, outside rdm-core.
 fn seed_task(store: &mut MemoryStore, project: &str, slug: &str, title: &str, status: TaskStatus) {
     let today = chrono::Local::now().date_naive();
-    rdm_core::io::write_task(
+    rdm_ext_tasks::io::write_task(
         store,
         project,
         slug,
@@ -2598,7 +2599,7 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         put(&mut store, &format!("{p}/{dir}/sub/nested.md"), text);
     }
     let expected = ["B", "a", "foo", "foo-bar"];
-    let listed: Vec<String> = rdm_core::io::list_tasks(&store, "fbm")
+    let listed: Vec<String> = rdm_ext_tasks::io::list_tasks(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(slug, _)| slug)
@@ -2680,14 +2681,14 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
     // `create_plan_keeps_a_slug_ending_in_md` covers `create_plan`.
     write_plan(&mut store, "p", "y.md", "Y", "x.md");
 
-    let tasks: Vec<(String, String)> = rdm_core::io::list_tasks(&store, "p")
+    let tasks: Vec<(String, String)> = rdm_ext_tasks::io::list_tasks(&store, "p")
         .unwrap()
         .into_iter()
         .map(|(slug, doc)| (slug, doc.frontmatter.title))
         .collect();
     assert_eq!(tasks, [("x.md".to_string(), "X".to_string())]);
     assert_eq!(
-        rdm_core::io::load_task(&store, "p", "x.md")
+        rdm_ext_tasks::io::load_task(&store, "p", "x.md")
             .unwrap()
             .frontmatter
             .title,
@@ -5901,7 +5902,7 @@ fn filter_phases_active_keeps_exactly_the_active_work_group() {
 
 /// Every task in `fbm` as a tree leaf, unfiltered.
 fn every_task_leaf(store: &MemoryStore) -> Vec<rdm_extkit::items::TaskLeaf> {
-    rdm_core::io::list_tasks(store, "fbm")
+    rdm_ext_tasks::io::list_tasks(store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(slug, doc)| rdm_extkit::items::TaskLeaf {

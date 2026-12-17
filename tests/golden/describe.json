@@ -191,109 +191,6 @@
     ]
   },
   {
-    "name": "task",
-    "description": "A standalone work item tracked by status and priority.",
-    "fields": [
-      {
-        "name": "project",
-        "type_name": "string",
-        "required": true,
-        "enum_values": [],
-        "description": "Project this task belongs to."
-      },
-      {
-        "name": "title",
-        "type_name": "string",
-        "required": true,
-        "enum_values": [],
-        "description": "Human-readable title."
-      },
-      {
-        "name": "status",
-        "type_name": "enum",
-        "required": true,
-        "enum_values": [
-          "open",
-          "in-progress",
-          "needs-review",
-          "reviewed",
-          "done",
-          "blocked",
-          "wont-fix"
-        ],
-        "description": "Current status.",
-        "terminal_values": [
-          "done",
-          "wont-fix"
-        ],
-        "value_flags": [
-          {
-            "value": "blocked",
-            "flag": "reason"
-          },
-          {
-            "value": "wont-fix",
-            "flag": "reason"
-          }
-        ]
-      },
-      {
-        "name": "priority",
-        "type_name": "enum",
-        "required": true,
-        "enum_values": [
-          "low",
-          "medium",
-          "high",
-          "critical"
-        ],
-        "description": "Priority level."
-      },
-      {
-        "name": "created",
-        "type_name": "date (YYYY-MM-DD)",
-        "required": true,
-        "enum_values": [],
-        "description": "Date the task was created."
-      },
-      {
-        "name": "tags",
-        "type_name": "list of strings",
-        "required": false,
-        "enum_values": [],
-        "description": "Optional tags for categorization."
-      },
-      {
-        "name": "completed",
-        "type_name": "date (YYYY-MM-DD)",
-        "required": false,
-        "enum_values": [],
-        "description": "Date the task was completed."
-      },
-      {
-        "name": "commit",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Git commit SHA that completed this task."
-      },
-      {
-        "name": "close_reason",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Reason the task was closed (a retire/supersede note), if any."
-      },
-      {
-        "name": "gate_override",
-        "type_name": "object",
-        "required": false,
-        "enum_values": [],
-        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status."
-      }
-    ]
-  },
-  {
     "name": "review",
     "description": "A structured review of a roadmap, phase, or task, with anchored inline comments.",
     "fields": [
@@ -396,6 +293,109 @@
             "flag": "applied-commit"
           }
         ]
+      }
+    ]
+  },
+  {
+    "name": "task",
+    "description": "A standalone work item tracked by status and priority.",
+    "fields": [
+      {
+        "name": "project",
+        "type_name": "string",
+        "required": true,
+        "enum_values": [],
+        "description": "Project this task belongs to."
+      },
+      {
+        "name": "title",
+        "type_name": "string",
+        "required": true,
+        "enum_values": [],
+        "description": "Human-readable title."
+      },
+      {
+        "name": "status",
+        "type_name": "enum",
+        "required": true,
+        "enum_values": [
+          "open",
+          "in-progress",
+          "needs-review",
+          "reviewed",
+          "done",
+          "blocked",
+          "wont-fix"
+        ],
+        "description": "Current status.",
+        "terminal_values": [
+          "done",
+          "wont-fix"
+        ],
+        "value_flags": [
+          {
+            "value": "blocked",
+            "flag": "reason"
+          },
+          {
+            "value": "wont-fix",
+            "flag": "reason"
+          }
+        ]
+      },
+      {
+        "name": "priority",
+        "type_name": "enum",
+        "required": true,
+        "enum_values": [
+          "low",
+          "medium",
+          "high",
+          "critical"
+        ],
+        "description": "Priority level."
+      },
+      {
+        "name": "created",
+        "type_name": "date (YYYY-MM-DD)",
+        "required": true,
+        "enum_values": [],
+        "description": "Date the task was created."
+      },
+      {
+        "name": "tags",
+        "type_name": "list of strings",
+        "required": false,
+        "enum_values": [],
+        "description": "Optional tags for categorization."
+      },
+      {
+        "name": "completed",
+        "type_name": "date (YYYY-MM-DD)",
+        "required": false,
+        "enum_values": [],
+        "description": "Date the task was completed."
+      },
+      {
+        "name": "commit",
+        "type_name": "string",
+        "required": false,
+        "enum_values": [],
+        "description": "Git commit SHA that completed this task."
+      },
+      {
+        "name": "close_reason",
+        "type_name": "string",
+        "required": false,
+        "enum_values": [],
+        "description": "Reason the task was closed (a retire/supersede note), if any."
+      },
+      {
+        "name": "gate_override",
+        "type_name": "object",
+        "required": false,
+        "enum_values": [],
+        "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status."
       }
     ]
   },

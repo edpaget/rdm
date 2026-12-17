@@ -44,3 +44,34 @@ impl DeclaredKeys for Ticket {
         crate::frontmatter::struct_fields::<Self>()
     }
 }
+
+/// Core's kinds and a `ticket` kind — one layout,
+/// `projects/{project}/tickets/{ticket}.md`, referred to by `slug` — that no
+/// rdm extension declares: what tests over a referring document name it by.
+pub(crate) fn kinds_with_ticket() -> &'static crate::kind::KindRegistry {
+    use crate::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+    static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
+        let mut kinds = crate::builtin_kinds::builtin().clone();
+        kinds
+            .register(KindSpec {
+                name: "ticket",
+                id: "{ticket}",
+                layouts: &[Layout {
+                    name: crate::builtin_kinds::ACTIVE,
+                    template: "projects/{project}/tickets/{ticket}.md",
+                }],
+                aliases: &[],
+                roles: Roles {
+                    ref_keys: &["slug"],
+                    ..Roles::default()
+                },
+                references: &[],
+                view_check: None,
+                hooks: KindHooks::NONE,
+                parts: None,
+            })
+            .expect("the ticket kind is well formed");
+        kinds
+    });
+    &KINDS
+}

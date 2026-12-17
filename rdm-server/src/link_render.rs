@@ -235,7 +235,7 @@ fn classify_item(
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
         Some(ItemRef::Task { slug }) => item_status_class(
-            rdm_core::io::load_task(store, project, &slug)
+            rdm_ext_tasks::io::load_task(store, project, &slug)
                 .ok()
                 .map(|doc| doc.frontmatter.status.to_string()),
         ),
@@ -592,7 +592,7 @@ fn item_ref_view(
             })
         }
         ItemRef::Task { slug } => {
-            let d = rdm_core::io::load_task(store, project, &slug).ok()?;
+            let d = rdm_ext_tasks::io::load_task(store, project, &slug).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,

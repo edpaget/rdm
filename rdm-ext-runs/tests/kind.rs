@@ -164,9 +164,10 @@ fn a_string_that_looks_like_another_yaml_type_stays_a_string() {
     }
 }
 
-/// A host over core's kinds and the runs extension.
+/// A host over core's kinds and the tasks and runs extensions.
 fn host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(builtin())
+        .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
         .extension(Box::new(RunsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -208,7 +209,8 @@ fn the_extension_registers_the_run_kind_after_cores() {
     let kinds = host().into_kinds();
     let names: Vec<&str> = kinds.kinds().map(|kind| kind.name()).collect();
     assert_eq!(names.last(), Some(&RUN));
-    assert_eq!(names.len(), builtin().kinds().count() + 1, "{names:?}");
+    // Core's kinds, then the tasks extension's `task`, then `run`.
+    assert_eq!(names.len(), builtin().kinds().count() + 2, "{names:?}");
     assert_eq!(kinds.label_path(RUN_PATH), format!("run/{RUN_ID}"));
 
     let store = store_with_run("open");

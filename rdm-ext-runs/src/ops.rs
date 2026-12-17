@@ -134,7 +134,7 @@ pub struct CreateRun<'a> {
 /// # Errors
 ///
 /// Returns [`CoreError::ProjectNotFound`] if the project doesn't exist,
-/// [`CoreError::RoadmapNotFound`] / [`CoreError::TaskNotFound`] if the target
+/// [`CoreError::RoadmapNotFound`] / [`Error::TaskNotFound`] if the target
 /// doesn't exist, [`Error::RunIdExhausted`] if repeated id-generation
 /// attempts all collided, [`CoreError::Io`] if the write fails, or
 /// [`CoreError::FrontmatterParse`] if serialization fails.
@@ -197,7 +197,7 @@ pub fn create_run<S: Store + Calls>(store: &mut S, req: CreateRun<'_>) -> Result
         }
         RunTarget::Task(slug) => {
             if !PlanItems::new(&mut *store).task_exists(project, slug)? {
-                return Err(CoreError::TaskNotFound(slug.clone()).into());
+                return Err(Error::TaskNotFound(slug.clone()));
             }
         }
     }
@@ -838,7 +838,7 @@ mod tests {
         ));
         assert!(matches!(
             req("test", RunTarget::Task("ghost".to_string())),
-            Err(Error::Core(CoreError::TaskNotFound(_)))
+            Err(Error::TaskNotFound(_))
         ));
     }
 

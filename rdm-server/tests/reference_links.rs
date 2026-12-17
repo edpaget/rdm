@@ -562,19 +562,19 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
             json!([
                 {"kind": "phase", "roadmap": "auth", "stem": "phase-2-build",
                  "range_start": 6, "range_end": 32},
-                {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
                 {"kind": "plan", "slug": "p", "field": "implements"},
                 {"kind": "review", "id": id, "comment": null,
                  "range_start": 9, "range_end": 35},
                 {"kind": "review", "id": id, "comment": 1,
                  "range_start": 7, "range_end": 46},
+                {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
             ]),
             json!([
                 {"href": "/projects/demo/roadmaps/auth/phases/phase-2-build", "title": "Phase 2: build"},
-                {"href": "/projects/demo/tasks/t", "title": "t"},
                 {"href": "/projects/demo", "title": "p"},
                 {"href": review_hash, "title": "Review by tester"},
                 {"href": comment(1), "title": "Review by tester"},
+                {"href": "/projects/demo/tasks/t", "title": "t"},
             ]),
             vec![
                 badge(
@@ -582,10 +582,10 @@ async fn backlinks_embed_and_referenced_by_render_as_before() {
                     "/projects/demo/roadmaps/auth/phases/phase-2-build",
                     "Phase 2: build",
                 ),
-                badge("Task", "/projects/demo/tasks/t", "t"),
                 badge("Plan", "/projects/demo", "p"),
                 badge("Review", &review_hash, "Review by tester"),
                 badge("Review", &comment(1), "Review by tester"),
+                badge("Task", "/projects/demo/tasks/t", "t"),
             ],
         ),
         (

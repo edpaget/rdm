@@ -14,7 +14,8 @@
 use std::path::Path;
 
 use assert_cmd::Command;
-use rdm_core::model::{PhaseStatus, TaskStatus};
+use rdm_core::model::PhaseStatus;
+use rdm_ext_tasks::model::TaskStatus;
 use serde_json::Value;
 use tempfile::TempDir;
 

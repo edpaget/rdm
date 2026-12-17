@@ -4123,18 +4123,6 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
         entries,
         serde_json::json!([
             {
-                "kind": "task",
-                "slug": "a-floating",
-                "found_in": "body",
-                "range_start": link_start,
-                "range_end": link_end,
-                "link": "rdm:src/src/lib.rs#L1",
-                "path": "src/lib.rs",
-                "lines": { "start": 1, "end": 1 },
-                "level": "range",
-                "unverified": false,
-            },
-            {
                 "kind": "review",
                 "id": id,
                 "comment": 1,
@@ -4156,6 +4144,18 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "rev": topic,
                 "level": "file",
                 "reason": "outside-hunk",
+                "unverified": false,
+            },
+            {
+                "kind": "task",
+                "slug": "a-floating",
+                "found_in": "body",
+                "range_start": link_start,
+                "range_end": link_end,
+                "link": "rdm:src/src/lib.rs#L1",
+                "path": "src/lib.rs",
+                "lines": { "start": 1, "end": 1 },
+                "level": "range",
                 "unverified": false,
             },
         ])
@@ -4251,7 +4251,7 @@ fn backlinks_narrow_by_revision_and_line_range() {
             &["backlinks", reference],
         ))
     };
-    let all = ["a-floating", "c-main", "comment-1", "comment-2"];
+    let all = ["comment-1", "comment-2", "a-floating", "c-main"];
     assert_eq!(keys("rdm:src/src/lib.rs"), all);
     assert_eq!(
         keys(&format!("rdm:src/src/lib.rs@{topic}")),
@@ -4260,7 +4260,7 @@ fn backlinks_narrow_by_revision_and_line_range() {
     // A branch name is resolved in the source checkout.
     assert_eq!(keys("rdm:src/src/lib.rs@main"), ["c-main"]);
     assert_eq!(keys("rdm:src/src/lib.rs#L2"), ["comment-1", "comment-2"]);
-    assert_eq!(keys("rdm:src/src/lib.rs#L1"), ["a-floating", "comment-2"]);
+    assert_eq!(keys("rdm:src/src/lib.rs#L1"), ["comment-2", "a-floating"]);
     assert_eq!(keys("rdm:src/src/lib.rs#L1-L3"), all);
 }
 
@@ -5959,9 +5959,6 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
     assert_eq!(
         rdm_json(p, s, &["backlinks", &format!("src@{topic}")]),
         json!([
-            {"kind": "task", "slug": "pinned", "found_in": "body",
-             "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
-             "level": "commit", "unverified": false},
             {"kind": "review", "id": id, "comment": null, "found_in": "field",
              "field": "head", "link": at_topic, "rev": topic, "level": "commit",
              "unverified": false},
@@ -5971,6 +5968,9 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
             {"kind": "review", "id": id, "comment": 1, "found_in": "anchor",
              "link": at_topic, "rev": topic, "level": "commit",
              "reason": "whole-document", "unverified": false},
+            {"kind": "task", "slug": "pinned", "found_in": "body",
+             "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
+             "level": "commit", "unverified": false},
         ])
     );
     let on_path = json!([

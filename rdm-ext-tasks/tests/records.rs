@@ -3,9 +3,10 @@
 //! given: the two operations other extensions read and write tasks through.
 
 use rdm_core::document::Document;
-use rdm_core::model::{Priority, Task, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, Ports};
 use serde_json::{Value, json};
 
@@ -31,7 +32,7 @@ fn seed_task(store: &mut MemoryStore, slug: &str, status: TaskStatus, body: &str
         body: body.to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_task(store, PROJECT, slug, &doc).unwrap();
+    rdm_ext_tasks::io::write_task(store, PROJECT, slug, &doc).unwrap();
 }
 
 /// A project with tasks `b-open` and `a-done`, committed.
@@ -89,7 +90,7 @@ fn task_stamp_review_sets_needs_review_with_the_stamp() {
         json!({ "project": PROJECT, "slug": "b-open", "sha": sha, "branch": "task/b-open" }),
     )
     .unwrap();
-    let doc = rdm_core::io::load_task(&store, PROJECT, "b-open").unwrap();
+    let doc = rdm_ext_tasks::io::load_task(&store, PROJECT, "b-open").unwrap();
     assert_eq!(doc.frontmatter.status, TaskStatus::NeedsReview);
     assert_eq!(doc.frontmatter.review_sha.as_deref(), Some(sha.as_str()));
     assert_eq!(

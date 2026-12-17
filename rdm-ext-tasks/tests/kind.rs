@@ -1,0 +1,308 @@
+//! The task kind as the tasks extension declares it: a registry knows it
+//! once the extension is on its host, and its typed view keeps a task
+//! file's text — the canonical layout, every field, the keys rdm does not
+//! declare, and tags as the kernel reads and writes them.
+
+use chrono::NaiveDate;
+use rdm_core::builtin_kinds::builtin;
+use rdm_core::doc::Doc;
+use rdm_core::document::{Document, UnknownKeys};
+use rdm_core::model::{GateOverride, Priority};
+use rdm_core::ops::update::TagsUpdate;
+use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_core::tags;
+use rdm_ext_tasks::TasksExtension;
+use rdm_ext_tasks::model::{Task, TaskStatus};
+use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
+use serde_json::{Value, json};
+
+const TASK_PATH: &str = "projects/p/tasks/fix-it.md";
+
+/// A task file as rdm writes one.
+const CANONICAL: &str = "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n";
+
+/// Every value of a block another tool might have written, one top-level
+/// key each: numbers and words a YAML reader would retype, quoting, a flow
+/// list and a block mapping with a block scalar ending the frontmatter.
+const UNKNOWN_BLOCK: &str = "ver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\n\
+    when: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\n\
+    meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n";
+
+fn parse(text: &str) -> Document<Task> {
+    Document::parse(text).unwrap_or_else(|err| panic!("{err}\n{text}"))
+}
+
+/// `content`, a document rdm wrote, with `block` added at the end of its
+/// frontmatter.
+fn with_block(content: &str, block: &str) -> String {
+    let close = content[3..].find("\n---\n").unwrap() + 4;
+    format!("{}{block}{}", &content[..close], &content[close..])
+}
+
+/// A host over core's kinds and the tasks extension.
+fn host() -> ExtensionHost<'static> {
+    let host = ExtensionHost::builder(builtin())
+        .extension(Box::new(TasksExtension::new()))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    host
+}
+
+#[test]
+fn the_task_kind_is_registered_by_its_extension() {
+    assert!(builtin().kind("task").is_none());
+
+    let kinds = host().into_kinds();
+    assert!(kinds.kind("task").is_some());
+    assert_eq!(kinds.label_path(TASK_PATH), "task/fix-it");
+    assert_eq!(
+        rdm_ext_tasks::kind::task_path("p", "fix-it").as_str(),
+        TASK_PATH
+    );
+}
+
+#[test]
+fn a_canonical_task_is_read_and_written_back_byte_for_byte() {
+    let doc = parse(CANONICAL);
+    assert_eq!(doc.frontmatter.project, "p");
+    assert_eq!(doc.frontmatter.status, TaskStatus::Open);
+    assert_eq!(doc.frontmatter.priority, Priority::High);
+    assert_eq!(doc.frontmatter.tags, Some(vec!["data".to_string()]));
+    assert_eq!(doc.render().unwrap(), CANONICAL);
+
+    // Read from a `Doc`, it is what `Document::parse` reads, and writes the
+    // same document.
+    let read = Doc::parse(CANONICAL).unwrap();
+    assert_eq!(read.render().unwrap(), CANONICAL);
+    let viewed = Document::<Task>::from_doc(read).unwrap();
+    assert_eq!(viewed, doc);
+    assert_eq!(viewed.to_doc().unwrap().render().unwrap(), CANONICAL);
+}
+
+#[test]
+fn a_task_without_unknown_keys_is_written_as_before() {
+    // Keys out of order, a single-quoted string, an explicit null, and a
+    // block scalar ending the frontmatter with the empty line after it.
+    let content = "---\ntitle: 'Fix it'\nproject: p\npriority: low\nstatus: done\ncreated: 2026-03-14\ntags: ~\nclose_reason: |\n  done here\n\n---\n\nDetails.\n";
+    assert_eq!(
+        parse(content).render().unwrap(),
+        "---\nproject: p\ntitle: Fix it\nstatus: done\npriority: low\ncreated: 2026-03-14\nclose_reason: |\n  done here\n\n---\n\nDetails.\n"
+    );
+}
+
+/// A task with every field set to `s` (and its dates to 2026-03-14).
+fn full_task() -> Task {
+    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    let s = || "s".to_string();
+    Task {
+        project: "p".to_string(),
+        title: s(),
+        status: TaskStatus::Reviewed,
+        priority: Priority::High,
+        created: date,
+        tags: Some(vec![s()]),
+        completed: Some(date),
+        commit: Some(s()),
+        review_sha: Some(s()),
+        review_branch: Some(s()),
+        started_head: Some(s()),
+        close_reason: Some(s()),
+        gate_override: Some(GateOverride {
+            reason: s(),
+            actor: s(),
+            at: date,
+        }),
+    }
+}
+
+/// `full` with the body `Body.\n`, written; when `block` is not empty, that
+/// text read back with `block` added at the end of its frontmatter and
+/// written again.
+fn written_with_block(full: &Task, block: &str) -> String {
+    let plain = Document {
+        frontmatter: full.clone(),
+        body: "Body.\n".to_string(),
+        unknown: UnknownKeys::default(),
+    }
+    .render()
+    .unwrap();
+    if block.is_empty() {
+        return plain;
+    }
+    parse(&with_block(&plain, block)).render().unwrap()
+}
+
+#[test]
+fn a_task_is_written_as_before_with_every_field_set() {
+    const FULL: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n";
+    // Without its gate override, a task's last value is its close reason.
+    const LAST: &str = "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\n";
+    let full = full_task();
+    for (case, block, expected) in [
+        ("as it is", "", format!("{FULL}---\n\nBody.\n")),
+        (
+            "with the unknown block",
+            UNKNOWN_BLOCK,
+            format!("{FULL}{UNKNOWN_BLOCK}---\n\nBody.\n"),
+        ),
+        (
+            "with an unknown | last",
+            "note: |\n  two\n  lines\n",
+            format!("{FULL}note: |\n  two\n  lines\n---\n\nBody.\n"),
+        ),
+        (
+            "with an unknown |- last",
+            "note: |-\n  two\n  lines\n",
+            format!("{FULL}note: |-\n  two\n  lines\n---\n\nBody.\n"),
+        ),
+    ] {
+        assert_eq!(written_with_block(&full, block), expected, "{case}");
+    }
+
+    for (header, value, expected) in [
+        (
+            "|",
+            "a\nb\n",
+            format!("{LAST}close_reason: |\n  a\n  b\n\n---\n\nBody.\n"),
+        ),
+        (
+            "|-",
+            "a\nb",
+            format!("{LAST}close_reason: |-\n  a\n  b\n---\n\nBody.\n"),
+        ),
+        (
+            "|+",
+            "a\nb\n\n",
+            format!("{LAST}close_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n"),
+        ),
+    ] {
+        let mut task = full.clone();
+        task.gate_override = None;
+        task.close_reason = Some(value.to_string());
+        assert_eq!(
+            written_with_block(&task, ""),
+            expected,
+            "a declared {header} last"
+        );
+    }
+}
+
+#[test]
+fn a_rewrite_keeps_every_field_and_the_keys_rdm_does_not_declare() {
+    let block = "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1, 0123]\n";
+    let declared = Document {
+        frontmatter: full_task(),
+        body: "Body.\n".to_string(),
+        unknown: UnknownKeys::default(),
+    };
+    let content = with_block(&declared.render().unwrap(), block);
+    let mut doc = parse(&content);
+    assert_eq!(doc.frontmatter, declared.frontmatter);
+    assert_eq!(doc.render().unwrap(), content);
+
+    doc.frontmatter.status = TaskStatus::Done;
+    let rendered = doc.render().unwrap();
+    let mutated = Document {
+        frontmatter: doc.frontmatter.clone(),
+        body: doc.body.clone(),
+        unknown: UnknownKeys::default(),
+    };
+    assert_eq!(rendered, with_block(&mutated.render().unwrap(), block));
+    let reread = parse(&rendered);
+    assert_eq!(reread.frontmatter, doc.frontmatter);
+    assert_eq!(reread.render().unwrap(), rendered);
+
+    // With every unknown spelling, it converts to a `Doc` and back with
+    // nothing lost.
+    let doc = parse(&with_block(&declared.render().unwrap(), UNKNOWN_BLOCK));
+    assert!(!doc.unknown.is_empty());
+    assert_eq!(
+        Document::<Task>::from_doc(doc.to_doc().unwrap()).unwrap(),
+        doc
+    );
+}
+
+#[test]
+fn kernel_tags_read_as_the_typed_view_reads_them() {
+    let mut untagged = Doc::parse(CANONICAL).unwrap();
+    tags::write(&mut untagged, None).unwrap();
+    let untagged = untagged.render().unwrap();
+    for spelling in [
+        "tags: [a, b]\n",
+        "tags:\n- a\n- b\n",
+        "tags:\n  - Bug\n  - bug\n  - Bug\n",
+        "tags: []\n",
+        "tags: ~\n",
+        "",
+        "base: &b [p, q]\ntags: *b\n",
+    ] {
+        let text = with_block(&untagged, spelling);
+        assert_eq!(
+            tags::read(&Doc::parse(&text).unwrap()).unwrap(),
+            parse(&text).frontmatter.tags,
+            "{spelling:?}"
+        );
+    }
+}
+
+#[test]
+fn a_kernel_tag_write_is_byte_identical_to_a_typed_write() {
+    let path = RelPath::new(TASK_PATH).unwrap();
+    let mut store = MemoryStore::with_contents(vec![(TASK_PATH, CANONICAL)]);
+    let strings = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+    let raw = || strings(&[" k", "x", "k", ""]);
+    let set = |store: &mut MemoryStore, update: TagsUpdate| {
+        let mut doc = rdm_ext_tasks::io::load_task(store, "p", "fix-it").unwrap();
+        update.apply(&mut doc.frontmatter.tags);
+        rdm_ext_tasks::io::write_task(store, "p", "fix-it", &doc).unwrap();
+    };
+
+    // Over a task carrying tags, the entry is rewritten in place: byte for
+    // byte what the typed write gives.
+    set(&mut store, TagsUpdate::Set(strings(&["old"])));
+    let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
+    tags::write(&mut kernel, Some(raw())).unwrap();
+    set(&mut store, TagsUpdate::Set(raw()));
+    let typed = store.read(&path).unwrap();
+    assert_eq!(kernel.render().unwrap(), typed);
+
+    // Over one without, the entry is appended after the last; read back and
+    // rewritten through the typed view, it is the same document (key order
+    // carries no meaning).
+    set(&mut store, TagsUpdate::Clear);
+    let mut kernel = Doc::parse(&store.read(&path).unwrap()).unwrap();
+    tags::write(&mut kernel, Some(raw())).unwrap();
+    assert_eq!(parse(&kernel.render().unwrap()).render().unwrap(), typed);
+}
+
+/// The host's `doc.tags` over project `p` holding `task` at the task path.
+fn tag_counts(task: &str) -> Result<Value, ExtensionError> {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::init::init(&mut store).unwrap();
+    rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
+    store
+        .write(&RelPath::new(TASK_PATH).unwrap(), task.to_string())
+        .unwrap();
+    store.commit().unwrap();
+    host()
+        .call(
+            Ports::new(&mut store, &CallContext::new(None)),
+            "doc.tags",
+            json!({ "project": "p" }),
+        )
+        .map(|outcome| outcome.output)
+        .map_err(ExtensionError::from)
+}
+
+#[test]
+fn a_tasks_tags_are_counted_and_a_malformed_task_is_refused_by_path() {
+    let counts = tag_counts(CANONICAL).unwrap();
+    assert_eq!(counts[0]["tag"], "data", "{counts}");
+    assert_eq!(counts[0]["kinds"]["task"], 1, "{counts}");
+
+    let error = tag_counts(&CANONICAL.replace("status: open", "status: sideways")).unwrap_err();
+    assert!(
+        error.message.contains(TASK_PATH) && error.message.contains("sideways"),
+        "{error}"
+    );
+}

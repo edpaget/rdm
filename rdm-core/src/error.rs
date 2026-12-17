@@ -32,8 +32,6 @@ pub enum Error {
     RoadmapNotFound(String),
     /// The specified phase was not found.
     PhaseNotFound(String),
-    /// The specified task was not found.
-    TaskNotFound(String),
     /// The specified implementation plan was not found.
     PlanNotFound(String),
     /// The document a reference names was not found, for a kind with no
@@ -371,9 +369,6 @@ impl std::fmt::Display for Error {
             }
             Error::PhaseNotFound(name) => {
                 write!(f, "phase not found: {name}")
-            }
-            Error::TaskNotFound(name) => {
-                write!(f, "task not found: {name}")
             }
             Error::PlanNotFound(slug) => {
                 write!(
@@ -818,10 +813,10 @@ mod tests {
                 matches!(e, Error::InvalidTag(_))
             }),
             (
-                K::ViewRefused(rdm_kernel::ViewError::new(Error::TaskNotFound(
-                    "fix-login".to_string(),
+                K::ViewRefused(rdm_kernel::ViewError::new(Error::PhaseNotFound(
+                    "phase-1-login".to_string(),
                 ))),
-                |e| matches!(e, Error::TaskNotFound(slug) if slug == "fix-login"),
+                |e| matches!(e, Error::PhaseNotFound(stem) if stem == "phase-1-login"),
             ),
         ];
         for (kernel, is_like_named) in cases {

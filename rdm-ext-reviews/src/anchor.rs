@@ -1007,7 +1007,8 @@ pub fn resolve_against_history(
 ///
 /// Otherwise propagates the current-body load failure (e.g.
 /// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
-/// [`CoreError::TaskNotFound`]) when no body can be found at all.
+/// [`CoreError::DocumentNotFound`] for a kind with no not-found error of its
+/// own) when no body can be found at all.
 /// [`CoreError::FrontmatterMissing`] can arise from either path (content with
 /// no frontmatter delimiters); [`CoreError::FrontmatterParse`] only from the
 /// current-body fallback — the historical path splits the frontmatter off
@@ -1060,7 +1061,7 @@ pub fn body_for_comment(
 ///
 /// Otherwise propagates the current-body load failure (e.g.
 /// [`CoreError::RoadmapNotFound`], [`CoreError::PhaseNotFound`],
-/// [`CoreError::TaskNotFound`], [`CoreError::FrontmatterMissing`],
+/// [`CoreError::DocumentNotFound`], [`CoreError::FrontmatterMissing`],
 /// [`CoreError::FrontmatterParse`]).
 pub fn current_body_for_comment(
     kinds: &KindRegistry,
@@ -1168,12 +1169,13 @@ pub fn resolve_comments(
 mod tests {
     use super::*;
     use rdm_core::document::Document;
-    use rdm_core::io::{write_phase, write_plan, write_roadmap, write_task};
+    use rdm_core::io::{write_phase, write_plan, write_roadmap};
     use rdm_core::model::{
         Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewCommentStatus, ReviewState, Roadmap,
-        Task, TaskStatus,
     };
     use rdm_core::store::{MemoryStore, Store};
+    use rdm_ext_tasks::io::write_task;
+    use rdm_ext_tasks::model::{Task, TaskStatus};
 
     fn tq(quote: &str, prefix: &str, suffix: &str) -> Anchor {
         Anchor::TextQuote {
@@ -1487,7 +1489,7 @@ mod tests {
                 assert!(!drifted);
                 // Range indexes the historical body, which equals the
                 // current body here.
-                let body = rdm_core::io::load_task_at(&store, "test", "fix", &sha)
+                let body = rdm_ext_tasks::io::load_task_at(&store, "test", "fix", &sha)
                     .unwrap()
                     .body;
                 assert_eq!(&body[range], "quoted span");
@@ -1510,7 +1512,7 @@ mod tests {
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
-                let orig = rdm_core::io::load_task_at(&store, "test", "fix", &sha1)
+                let orig = rdm_ext_tasks::io::load_task_at(&store, "test", "fix", &sha1)
                     .unwrap()
                     .body;
                 assert_eq!(&orig[range], "quoted span");
@@ -1578,7 +1580,9 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+                    .unwrap()
+                    .body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1614,7 +1618,9 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+                    .unwrap()
+                    .body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1631,7 +1637,9 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+                    .unwrap()
+                    .body;
                 assert_eq!(&cur[range], "quoted span");
             }
             other => panic!("expected Current, got {other:?}"),
@@ -1645,7 +1653,7 @@ mod tests {
         store.commit().unwrap();
         let sha = store.head_sha().unwrap();
         store
-            .delete(&rdm_core::paths::task_path("test", "fix"))
+            .delete(&rdm_ext_tasks::kind::task_path("test", "fix"))
             .unwrap();
         store.commit().unwrap();
 
@@ -1657,7 +1665,7 @@ mod tests {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
                 let content = store
-                    .fetch_body_at(&rdm_core::paths::task_path("test", "fix"), &sha)
+                    .fetch_body_at(&rdm_ext_tasks::kind::task_path("test", "fix"), &sha)
                     .unwrap();
                 let (_, body) = rdm_core::markdown::split_frontmatter(&content).unwrap();
                 assert_eq!(&body[range], "quoted span");
@@ -1772,7 +1780,9 @@ mod tests {
         let c = comment(Some(tq("résumé", "the ", " draft")), None);
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+                    .unwrap()
+                    .body;
                 assert!(cur.is_char_boundary(range.start));
                 assert!(cur.is_char_boundary(range.end));
                 assert_eq!(&cur[range], "résumé");
@@ -1794,7 +1804,9 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: false, .. }));
-        let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+        let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+            .unwrap()
+            .body;
         assert_eq!(&cur[res.current_range().unwrap()], "quoted span");
     }
 
@@ -1815,7 +1827,9 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: true, .. }));
-        let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+        let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+            .unwrap()
+            .body;
         assert_eq!(&cur[res.current_range().unwrap()], "reworded span");
     }
 
@@ -1826,7 +1840,7 @@ mod tests {
         store.commit().unwrap();
         let sha = store.head_sha().unwrap();
         store
-            .delete(&rdm_core::paths::task_path("test", "fix"))
+            .delete(&rdm_ext_tasks::kind::task_path("test", "fix"))
             .unwrap();
         store.commit().unwrap();
 
@@ -2184,7 +2198,7 @@ mod tests {
         let rev = review(task_target(), None);
         let err = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap_err();
         assert!(
-            matches!(err, Error::Core(CoreError::TaskNotFound(_))),
+            matches!(err, Error::Core(CoreError::DocumentNotFound(_))),
             "got {err:?}"
         );
     }
@@ -2495,7 +2509,9 @@ mod tests {
         let c = comment(Some(line_anchor(2, 2, "beta")), None);
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
-                let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
+                let cur = rdm_ext_tasks::io::load_task(&store, "test", "fix")
+                    .unwrap()
+                    .body;
                 assert_eq!(&cur[range], "beta");
             }
             other => panic!("expected Current, got {other:?}"),

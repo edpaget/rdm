@@ -5,12 +5,13 @@
 //! The plan back-reference a task embeds, [`PlanRefJson`], stays in
 //! `rdm_core::json`, because phase output embeds it too.
 
+use crate::model::{Task, TaskStatus};
 use chrono::NaiveDate;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
 use rdm_core::kind::Lifecycle;
-use rdm_core::model::{GateOverride, Priority, ReviewTarget, Task, TaskStatus};
+use rdm_core::model::{GateOverride, Priority, ReviewTarget};
 use serde::Serialize;
 
 /// Full task detail with body.
@@ -48,7 +49,7 @@ pub struct TaskJson {
     pub commit: Option<String>,
     /// The commit the task's worktree was at when the task's own work
     /// began, recorded by an explicit `--start-commit`. Write-once; see
-    /// [`rdm_core::model::Task::started_head`].
+    /// [`crate::model::Task::started_head`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_head: Option<String>,
     /// Reason the task was closed (a retire/supersede note), if any.

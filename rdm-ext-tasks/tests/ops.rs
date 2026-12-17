@@ -6,6 +6,7 @@ use rdm_core::error::Error as CoreError;
 use rdm_core::model::*;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::Error;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 
 // -- Task tests --
 
@@ -96,7 +97,7 @@ fn create_task_success() {
     assert!(doc.frontmatter.tags.is_none());
 
     // Should be loadable
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter, doc.frontmatter);
 }
 
@@ -158,7 +159,7 @@ fn create_task_with_body() {
     .unwrap();
     assert_eq!(doc.body, body);
 
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.body, body);
 }
 
@@ -237,7 +238,7 @@ fn list_tasks_sorted() {
         },
     )
     .unwrap();
-    let tasks = rdm_core::io::list_tasks(&store, "fbm").unwrap();
+    let tasks = rdm_ext_tasks::io::list_tasks(&store, "fbm").unwrap();
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].0, "aaa-task");
     assert_eq!(tasks[1].0, "zzz-task");
@@ -274,7 +275,7 @@ fn update_task_status() {
     .unwrap();
     assert_eq!(updated.frontmatter.status, TaskStatus::Done);
 
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.status, TaskStatus::Done);
 }
 
@@ -374,7 +375,7 @@ fn update_task_body_replaces_existing() {
     .unwrap();
     assert_eq!(updated.body, "Replaced.\n");
 
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.body, "Replaced.\n");
 }
 
@@ -428,10 +429,7 @@ fn update_task_not_found() {
         None,
         rdm_core::ops::TitleUpdate::Keep,
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::TaskNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::TaskNotFound(_))));
 }
 
 #[test]
@@ -468,7 +466,7 @@ fn update_task_done_sets_completed_and_commit() {
     assert_eq!(updated.frontmatter.commit, Some("abc123".to_string()));
 
     // Verify persisted
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.commit, Some("abc123".to_string()));
     assert!(loaded.frontmatter.completed.is_some());
 }
@@ -505,7 +503,7 @@ fn update_task_to_needs_review_stamps_review_sha() {
     assert_eq!(updated.frontmatter.status, TaskStatus::NeedsReview);
     assert_eq!(updated.frontmatter.review_sha, Some("deadbeef".to_string()));
 
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("deadbeef".to_string()));
 }
 
@@ -606,7 +604,7 @@ fn update_task_already_needs_review_restamps_on_reapply() {
         updated.frontmatter.review_branch,
         Some("branch-b".to_string())
     );
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.review_sha, Some("sha2".to_string()));
     assert_eq!(
         loaded.frontmatter.review_branch,
@@ -700,7 +698,7 @@ fn update_task_to_needs_review_stamps_review_branch() {
     );
 
     // Verify persistence
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(
         loaded.frontmatter.review_branch,
         Some("feature/x".to_string())
@@ -794,7 +792,7 @@ fn update_task_start_commit_records_started_head_independent_of_status() {
     assert_eq!(updated.frontmatter.status, TaskStatus::Open);
 
     // Verify persistence.
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string())
@@ -892,7 +890,7 @@ fn update_task_start_commit_refuses_to_overwrite() {
     ));
 
     // The original value is untouched, both on disk and via a fresh load.
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(
         loaded.frontmatter.started_head,
         Some("deadbeef".to_string()),
@@ -1242,7 +1240,7 @@ fn update_task_empty_body_refused_when_existing_nonempty() {
         result,
         Err(Error::Core(CoreError::BodyClobberRefused))
     ));
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.body, "Existing body.\n");
 }
 
@@ -1316,7 +1314,7 @@ fn update_task_title_updates_in_place() {
     )
     .unwrap();
     assert_eq!(updated.frontmatter.title, "Renamed Task");
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.title, "Renamed Task");
 }
 
@@ -1339,7 +1337,7 @@ fn update_task_title_empty_rejected_leaves_title_untouched() {
     )
     .unwrap_err();
     assert!(matches!(err, Error::Core(CoreError::EmptyTitle)));
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.title, "Fix the bug");
 }
 
@@ -1350,7 +1348,7 @@ fn update_task_keep_title_preserves_existing() {
         &mut store,
         "fbm",
         "fix-bug",
-        Some(rdm_core::model::TaskStatus::InProgress),
+        Some(rdm_ext_tasks::model::TaskStatus::InProgress),
         None,
         rdm_core::ops::TagsUpdate::Keep,
         rdm_core::ops::BodyUpdate::Keep,
@@ -1361,7 +1359,7 @@ fn update_task_keep_title_preserves_existing() {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-bug").unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-bug").unwrap();
     assert_eq!(loaded.frontmatter.title, "Fix the bug");
 }
 
@@ -1431,7 +1429,7 @@ fn merge_unions_tags_appends_bodies_and_closes_sources() {
             Some("superseded by task/survivor")
         );
         assert!(doc.body.contains("Superseded by task `survivor`."));
-        let reloaded = rdm_core::io::load_task(&store, "fbm", slug).unwrap();
+        let reloaded = rdm_ext_tasks::io::load_task(&store, "fbm", slug).unwrap();
         assert_eq!(reloaded.frontmatter.status, TaskStatus::WontFix);
         assert_eq!(
             reloaded.frontmatter.close_reason.as_deref(),
@@ -1505,7 +1503,7 @@ fn update_wont_fix_with_reason_persists() {
         Some("obsolete after redesign")
     );
 
-    let reloaded = rdm_core::io::load_task(&store, "fbm", "retire-me").unwrap();
+    let reloaded = rdm_ext_tasks::io::load_task(&store, "fbm", "retire-me").unwrap();
     assert_eq!(reloaded.frontmatter.status, TaskStatus::WontFix);
     assert_eq!(
         reloaded.frontmatter.close_reason.as_deref(),
@@ -1534,7 +1532,7 @@ fn merge_unknown_survivor_errors() {
     seed_merge_task(&mut store, "dup", &[], "Body.");
     let err = rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "ghost", &["dup".to_string()])
         .unwrap_err();
-    assert!(matches!(err, Error::Core(CoreError::TaskNotFound(ref s)) if s == "ghost"));
+    assert!(matches!(err, Error::TaskNotFound(ref s) if s == "ghost"));
 }
 
 #[test]
@@ -1544,9 +1542,9 @@ fn merge_unknown_source_errors() {
     let err =
         rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &["ghost".to_string()])
             .unwrap_err();
-    assert!(matches!(err, Error::Core(CoreError::TaskNotFound(ref s)) if s == "ghost"));
+    assert!(matches!(err, Error::TaskNotFound(ref s) if s == "ghost"));
     // Validate-before-mutate: the survivor is untouched.
-    let survivor = rdm_core::io::load_task(&store, "fbm", "survivor").unwrap();
+    let survivor = rdm_ext_tasks::io::load_task(&store, "fbm", "survivor").unwrap();
     assert_eq!(survivor.frontmatter.status, TaskStatus::Open);
 }
 
@@ -1565,14 +1563,14 @@ fn merged_sources_leave_active_list() {
     seed_merge_task(&mut store, "dup", &[], "Dup.");
     rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &["dup".to_string()]).unwrap();
 
-    let all = rdm_core::io::list_tasks(&store, "fbm").unwrap();
+    let all = rdm_ext_tasks::io::list_tasks(&store, "fbm").unwrap();
     let active =
         rdm_ext_tasks::ops::filter_tasks(all.clone(), &rdm_ext_tasks::ops::TaskFilter::default());
     let active_slugs: Vec<&str> = active.iter().map(|(s, _)| s.as_str()).collect();
     assert!(active_slugs.contains(&"survivor"));
     assert!(!active_slugs.contains(&"dup"));
     // But the retired source remains inspectable with provenance intact.
-    let dup = rdm_core::io::load_task(&store, "fbm", "dup").unwrap();
+    let dup = rdm_ext_tasks::io::load_task(&store, "fbm", "dup").unwrap();
     assert_eq!(dup.frontmatter.status, TaskStatus::WontFix);
     assert_eq!(
         dup.frontmatter.close_reason.as_deref(),
@@ -1587,7 +1585,7 @@ fn merge_is_idempotent() {
     seed_merge_task(&mut store, "dup", &["ui"], "Dup.");
 
     rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &["dup".to_string()]).unwrap();
-    let after_first = rdm_core::io::load_task(&store, "fbm", "survivor").unwrap();
+    let after_first = rdm_ext_tasks::io::load_task(&store, "fbm", "survivor").unwrap();
 
     // Re-running the same merge is a no-op: no re-append, no tag re-union.
     let (survivor, closed) =
@@ -1608,7 +1606,7 @@ fn re_retire_preserves_completed_and_reason() {
     seed_merge_task(&mut store, "survivor", &[], "Survivor.");
     seed_merge_task(&mut store, "dup", &[], "Dup.");
     rdm_ext_tasks::ops::merge_tasks(&mut store, "fbm", "survivor", &["dup".to_string()]).unwrap();
-    let first = rdm_core::io::load_task(&store, "fbm", "dup").unwrap();
+    let first = rdm_ext_tasks::io::load_task(&store, "fbm", "dup").unwrap();
     let completed = first.frontmatter.completed;
 
     // Re-close the already-terminal source: completed date and reason survive.
@@ -1627,7 +1625,7 @@ fn re_retire_preserves_completed_and_reason() {
         rdm_core::ops::TitleUpdate::Keep,
     )
     .unwrap();
-    let after = rdm_core::io::load_task(&store, "fbm", "dup").unwrap();
+    let after = rdm_ext_tasks::io::load_task(&store, "fbm", "dup").unwrap();
     assert_eq!(after.frontmatter.completed, completed);
     assert_eq!(
         after.frontmatter.close_reason.as_deref(),
@@ -1652,9 +1650,64 @@ fn merge_source_superseded_by_different_survivor_is_not_skipped() {
             .unwrap();
     assert_eq!(closed.len(), 1);
     assert!(survivor_two.body.contains("## Merged from task `dup`"));
-    let dup = rdm_core::io::load_task(&store, "fbm", "dup").unwrap();
+    let dup = rdm_ext_tasks::io::load_task(&store, "fbm", "dup").unwrap();
     assert_eq!(
         dup.frontmatter.close_reason.as_deref(),
         Some("superseded by task/survivor-two")
     );
+}
+
+// -- The task kind's typed view, read and written (moved from rdm-core) --
+
+#[test]
+fn write_and_load_task() {
+    let mut store = MemoryStore::new();
+    let doc = rdm_core::document::Document {
+        frontmatter: Task {
+            project: "fbm".to_string(),
+            title: "Fix barrel column".to_string(),
+            status: TaskStatus::Open,
+            priority: Priority::High,
+            created: chrono::NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+            tags: Some(vec!["data".to_string()]),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: "Details.\n".to_string(),
+        unknown: rdm_core::document::UnknownKeys::default(),
+    };
+    rdm_ext_tasks::io::write_task(&mut store, "fbm", "fix-barrel-nulls", &doc).unwrap();
+    let loaded = rdm_ext_tasks::io::load_task(&store, "fbm", "fix-barrel-nulls").unwrap();
+    assert_eq!(loaded.frontmatter, doc.frontmatter);
+    assert_eq!(loaded.body, doc.body);
+}
+
+#[test]
+fn load_task_not_found() {
+    let store = MemoryStore::new();
+    let result = rdm_ext_tasks::io::load_task(&store, "fbm", "does-not-exist");
+    assert!(matches!(result, Err(Error::TaskNotFound(ref s)) if s == "does-not-exist"));
+}
+
+#[test]
+fn list_tasks_empty() {
+    let store = setup_with_project();
+    let tasks = rdm_ext_tasks::io::list_tasks(&store, "fbm").unwrap();
+    assert!(tasks.is_empty());
+}
+
+#[test]
+fn list_tasks_project_not_found() {
+    let mut store = MemoryStore::new();
+    rdm_core::ops::init::init(&mut store).unwrap();
+    let result = rdm_ext_tasks::io::list_tasks(&store, "nonexistent");
+    assert!(matches!(
+        result,
+        Err(Error::Core(CoreError::ProjectNotFound(_)))
+    ));
 }

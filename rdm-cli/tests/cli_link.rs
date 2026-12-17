@@ -1962,15 +1962,15 @@ fn backlinks_list_every_referring_document_as_before() {
     let design = json!([
         {"kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 6, "range_end": 32},
-        {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
         {"kind": "plan", "slug": "p", "field": "implements"},
         {"kind": "review", "id": review, "comment": null,
          "range_start": 9, "range_end": 35},
         {"kind": "review", "id": review, "comment": 1,
          "range_start": 7, "range_end": 46},
+        {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
     ]);
     let design_text = format!(
-        "phase/auth/design: 5 backlink(s)\n  phase/auth/build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
+        "phase/auth/design: 5 backlink(s)\n  phase/auth/build\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n  task/t\n"
     );
     let cases = [
         ("phase/auth/1", design.clone(), design_text.clone()),

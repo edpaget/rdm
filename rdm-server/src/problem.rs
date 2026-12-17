@@ -49,13 +49,6 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("phase not found: {name}")),
                 instance: None,
             },
-            Error::TaskNotFound(name) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("task not found: {name}")),
-                instance: None,
-            },
             Error::ExtensionNotTrusted { .. } => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),
@@ -522,12 +515,17 @@ mod tests {
         assert_eq!(pd.detail.as_deref(), Some(message.as_str()));
     }
 
-    /// The tasks extension's refusals reach the server by class, with the
-    /// statuses they had as core errors: 400 for a self-merge or a merge
-    /// with no sources.
+    /// The tasks extension's errors reach the server by class, with the
+    /// statuses they had as core errors: 404 for a missing task, 400 for a
+    /// self-merge or a merge with no sources.
     #[test]
     fn task_refusals_keep_their_statuses() {
         for (err, status, title) in [
+            (
+                rdm_ext_tasks::Error::TaskNotFound("fix".to_string()),
+                404,
+                "Not Found",
+            ),
             (
                 rdm_ext_tasks::Error::TaskMergeIntoSelf("fix".to_string()),
                 400,

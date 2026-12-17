@@ -82,34 +82,6 @@ fn write_and_load_phase() {
 }
 
 #[test]
-fn write_and_load_task() {
-    let mut store = make_store();
-    let doc = Document {
-        frontmatter: Task {
-            project: "fbm".to_string(),
-            title: "Fix barrel column".to_string(),
-            status: TaskStatus::Open,
-            priority: Priority::High,
-            created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
-            tags: Some(vec!["data".to_string()]),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: "Details.\n".to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(&mut store, "fbm", "fix-barrel-nulls", &doc).unwrap();
-    let loaded = rdm_core::io::load_task(&store, "fbm", "fix-barrel-nulls").unwrap();
-    assert_eq!(loaded.frontmatter, doc.frontmatter);
-    assert_eq!(loaded.body, doc.body);
-}
-
-#[test]
 fn load_project_success() {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
@@ -132,13 +104,6 @@ fn load_roadmap_not_found() {
     let store = make_store();
     let result = rdm_core::io::load_roadmap(&store, "fbm", "nonexistent");
     assert!(matches!(result, Err(Error::RoadmapNotFound(ref s)) if s == "nonexistent"));
-}
-
-#[test]
-fn load_task_not_found() {
-    let store = make_store();
-    let result = rdm_core::io::load_task(&store, "fbm", "does-not-exist");
-    assert!(matches!(result, Err(Error::TaskNotFound(ref s)) if s == "does-not-exist"));
 }
 
 // -- Init tests --
@@ -225,7 +190,7 @@ fn list_projects_sorted() {
     assert_eq!(projects, vec!["aaa", "mmm", "zzz"]);
 }
 
-// -- Task tests --
+// -- Review model write/load tests --
 
 fn setup_with_project() -> MemoryStore {
     let mut store = MemoryStore::new();
@@ -233,23 +198,6 @@ fn setup_with_project() -> MemoryStore {
     rdm_core::ops::project::create_project(&mut store, "fbm", "FBM").unwrap();
     store
 }
-
-#[test]
-fn list_tasks_empty() {
-    let store = setup_with_project();
-    let tasks = rdm_core::io::list_tasks(&store, "fbm").unwrap();
-    assert!(tasks.is_empty());
-}
-
-#[test]
-fn list_tasks_project_not_found() {
-    let mut store = MemoryStore::new();
-    rdm_core::ops::init::init(&mut store).unwrap();
-    let result = rdm_core::io::list_tasks(&store, "nonexistent");
-    assert!(matches!(result, Err(Error::ProjectNotFound(_))));
-}
-
-// -- Review model write/load tests --
 
 fn sample_review_doc(id: &str) -> Document<Review> {
     use chrono::TimeZone;

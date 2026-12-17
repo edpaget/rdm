@@ -368,23 +368,20 @@ fn decoded_target(href: &str) -> String {
 fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
     let store = FsStore::new(f.plan.path());
     let source = rdm_git::GitSourceRepo::new(f.src.path());
-    let target = rdm_core::ops::links::parse_backlink_target(
-        rdm_core::builtin_kinds::builtin(),
-        reference,
-        |item| {
+    let target =
+        rdm_core::ops::links::parse_backlink_target(rdm_server::host::kinds(), reference, |item| {
             Ok(rdm_core::model::parse_review_target_ref(
-                rdm_core::builtin_kinds::builtin(),
+                rdm_server::host::kinds(),
                 &store,
                 PROJECT,
                 item,
             )?
             .document()?
             .doc_ref())
-        },
-    )
-    .unwrap();
+        })
+        .unwrap();
     rdm_ext_reviews::ops::code_annotations(
-        rdm_core::builtin_kinds::builtin(),
+        rdm_server::host::kinds(),
         &store,
         &source,
         PROJECT,

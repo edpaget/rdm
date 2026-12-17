@@ -59,7 +59,7 @@ pub fn run(
         }
         TaskCommand::History { slug, project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
+            let history = rdm_core::ops::history::history::<rdm_ext_tasks::model::Task>(
                 crate::extensions::kinds(),
                 store,
                 &project,
@@ -69,8 +69,8 @@ pub fn run(
             if history.is_empty() {
                 // No committed revision: either the task is staged-only (an
                 // honest empty history) or the slug names no task at all.
-                match rdm_core::io::load_task(store, &project, &slug) {
-                    Err(e @ rdm_core::error::Error::TaskNotFound(_)) => {
+                match rdm_ext_tasks::io::load_task(store, &project, &slug) {
+                    Err(e @ rdm_ext_tasks::Error::TaskNotFound(_)) => {
                         anyhow::bail!("{e} — list task slugs with `rdm task list --status all`")
                     }
                     other => {
@@ -109,9 +109,9 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let mut doc = match at.as_deref() {
-                Some(sha) => rdm_core::io::load_task_at(store, &project, &slug, sha)
+                Some(sha) => rdm_ext_tasks::io::load_task_at(store, &project, &slug, sha)
                     .with_context(|| format!("failed to load task '{slug}' at revision '{sha}'"))?,
-                None => rdm_core::io::load_task(store, &project, &slug)
+                None => rdm_ext_tasks::io::load_task(store, &project, &slug)
                     .context("failed to load task")?,
             };
             if numbered {
@@ -178,7 +178,8 @@ pub fn run(
         } => {
             // Reject an override on a transition the gate never guards, rather
             // than silently ignoring it.
-            if override_gate.is_some() && status != Some(rdm_core::model::TaskStatus::Reviewed) {
+            if override_gate.is_some() && status != Some(rdm_ext_tasks::model::TaskStatus::Reviewed)
+            {
                 anyhow::bail!(
                     "--override-gate can only be used with --status reviewed — it bypasses the \
                      `reviewed` transition gate, and no other transition is gated"
@@ -214,7 +215,7 @@ pub fn run(
             #[cfg(not(feature = "git"))]
             let default_branch = String::new();
             let item = rdm_core::item_ref::ItemRef::Task { slug: slug.clone() };
-            let reviewed = status == Some(rdm_core::model::TaskStatus::Reviewed);
+            let reviewed = status == Some(rdm_ext_tasks::model::TaskStatus::Reviewed);
             // A task that cannot be read records nothing here; the write
             // below reports why.
             let recorded_started_head =
@@ -230,7 +231,7 @@ pub fn run(
                 &rdm_core::ops::status_write::StatusWriteRequest {
                     item: item.clone(),
                     status_given: status.is_some(),
-                    needs_review: status == Some(rdm_core::model::TaskStatus::NeedsReview),
+                    needs_review: status == Some(rdm_ext_tasks::model::TaskStatus::NeedsReview),
                     source: binding,
                     default_branch: &default_branch,
                     siblings: rdm_core::ops::status_write::Siblings::None,
@@ -330,7 +331,7 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let all_tasks =
-                rdm_core::io::list_tasks(store, &project).context("failed to list tasks")?;
+                rdm_ext_tasks::io::list_tasks(store, &project).context("failed to list tasks")?;
 
             let filtered = rdm_ext_tasks::ops::filter_tasks(
                 all_tasks,

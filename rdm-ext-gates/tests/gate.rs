@@ -25,6 +25,7 @@ use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost};
 use serde_json::json;
@@ -279,9 +280,10 @@ fn update_task_gated(
         status == Some(TaskStatus::Reviewed),
         &gate.on(&item),
     )?;
-    Ok(write_task_status(
-        store, project, slug, status, None, update,
-    )?)
+    Ok(
+        write_task_status(store, project, slug, status, None, update)
+            .expect("the gated task write"),
+    )
 }
 
 /// One task write straight through the task kind's typed view, the task
@@ -297,8 +299,8 @@ fn write_task_status(
     status: Option<TaskStatus>,
     tags: Option<Vec<String>>,
     gate_override: GateOverrideUpdate,
-) -> rdm_core::error::Result<Document<Task>> {
-    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+) -> rdm_ext_tasks::Result<Document<Task>> {
+    let mut doc = rdm_ext_tasks::io::load_task(store, project, slug)?;
     match gate_override {
         GateOverrideUpdate::Keep => {}
         GateOverrideUpdate::Set(o) => doc.frontmatter.gate_override = Some(o),
@@ -318,7 +320,7 @@ fn write_task_status(
     if let Some(tags) = tags {
         doc.frontmatter.tags = Some(tags);
     }
-    rdm_core::io::write_task(store, project, slug, &doc)?;
+    rdm_ext_tasks::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -392,7 +394,7 @@ fn seed() -> MemoryStore {
         },
     )
     .unwrap();
-    rdm_core::io::write_task(
+    rdm_ext_tasks::io::write_task(
         &mut store,
         PROJECT,
         "solo",

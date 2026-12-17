@@ -64,15 +64,15 @@ pub fn phase_status_class(status: &rdm_core::model::PhaseStatus) -> &'static str
 }
 
 /// Helper to map task status to CSS badge class.
-pub fn task_status_class(status: &rdm_core::model::TaskStatus) -> &'static str {
+pub fn task_status_class(status: &rdm_ext_tasks::model::TaskStatus) -> &'static str {
     match status {
-        rdm_core::model::TaskStatus::Open => "open",
-        rdm_core::model::TaskStatus::InProgress => "in-progress",
-        rdm_core::model::TaskStatus::NeedsReview => "needs-review",
-        rdm_core::model::TaskStatus::Reviewed => "reviewed",
-        rdm_core::model::TaskStatus::Done => "done",
-        rdm_core::model::TaskStatus::Blocked => "blocked",
-        rdm_core::model::TaskStatus::WontFix => "wont-fix",
+        rdm_ext_tasks::model::TaskStatus::Open => "open",
+        rdm_ext_tasks::model::TaskStatus::InProgress => "in-progress",
+        rdm_ext_tasks::model::TaskStatus::NeedsReview => "needs-review",
+        rdm_ext_tasks::model::TaskStatus::Reviewed => "reviewed",
+        rdm_ext_tasks::model::TaskStatus::Done => "done",
+        rdm_ext_tasks::model::TaskStatus::Blocked => "blocked",
+        rdm_ext_tasks::model::TaskStatus::WontFix => "wont-fix",
     }
 }
 
@@ -122,8 +122,8 @@ pub fn phase_status_options(current: &rdm_core::model::PhaseStatus) -> Vec<Statu
 /// `current` as selected.
 /// Values are the canonical kebab-case strings parsed by `TaskStatus::from_str`;
 /// labels are sentence-case for display.
-pub fn task_status_options(current: &rdm_core::model::TaskStatus) -> Vec<StatusOption> {
-    use rdm_core::model::TaskStatus;
+pub fn task_status_options(current: &rdm_ext_tasks::model::TaskStatus) -> Vec<StatusOption> {
+    use rdm_ext_tasks::model::TaskStatus;
     [
         ("open", "Open", TaskStatus::Open),
         ("in-progress", "In progress", TaskStatus::InProgress),
@@ -810,7 +810,7 @@ mod tests {
 
     #[test]
     fn task_status_options_marks_current_selected() {
-        let opts = task_status_options(&rdm_core::model::TaskStatus::Done);
+        let opts = task_status_options(&rdm_ext_tasks::model::TaskStatus::Done);
         let selected: Vec<&str> = opts
             .iter()
             .filter(|o| o.selected)
@@ -889,7 +889,7 @@ mod tests {
             tags: None,
             body_html: String::new(),
             body_md: String::new(),
-            status_options: task_status_options(&rdm_core::model::TaskStatus::Open),
+            status_options: task_status_options(&rdm_ext_tasks::model::TaskStatus::Open),
             revision,
             reviews: Vec::new(),
             referenced_by: Vec::new(),

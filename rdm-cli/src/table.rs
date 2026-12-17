@@ -12,14 +12,14 @@ use rdm_core::model::Phase;
 use rdm_core::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
-#[cfg(feature = "ext-tasks")]
-use rdm_core::model::Task;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::Run;
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
+#[cfg(feature = "ext-tasks")]
+use rdm_ext_tasks::model::Task;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
 use tabled::settings::{Style, Width};
@@ -287,7 +287,8 @@ mod tests {
 
     #[cfg(feature = "ext-tasks")]
     fn task_doc(slug: &str, tags: Option<Vec<String>>) -> (String, Document<Task>) {
-        use rdm_core::model::{Priority, TaskStatus};
+        use rdm_core::model::Priority;
+        use rdm_ext_tasks::model::TaskStatus;
         let doc = Document {
             frontmatter: Task {
                 project: "fbm".to_string(),

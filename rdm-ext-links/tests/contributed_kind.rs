@@ -6,9 +6,9 @@
 use rdm_core::document::DeclaredKeys;
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{KindHooks, KindSpec, Layout, Roles};
-use rdm_core::model::TaskStatus;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_links::LinksExtension;
+use rdm_ext_tasks::model::TaskStatus;
 use rdm_extkit::Kit;
 use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest, Ports};
 use serde::Deserialize;

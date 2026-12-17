@@ -161,7 +161,7 @@ fn ticket_check(path: &RelPath, text: &str) -> Result<(), ViewError> {
 
 /// The tickets' not-found error, one of rdm-core's own.
 fn ticket_missing(doc: &DocRef) -> ViewError {
-    ViewError::new(Error::TaskNotFound(format!("ticket {}", doc.id())))
+    ViewError::new(Error::DocumentNotFound(format!("ticket {}", doc.id())))
 }
 
 /// The commit a ticket's `fixed_in:` line names.
@@ -550,10 +550,11 @@ fn a_kind_declares_its_not_found_error_and_its_commit_references() {
     kinds.register(TICKET).unwrap();
     let store = store_with(&[("tickets/fixed.md", "---\nfixed_in: abc1234\n---\nBody.\n")]);
 
-    // The hook's own error comes back, not the generic one.
+    // The hook's own error comes back, not the generic one (which names
+    // `ticket/nope`).
     let err = check_document(&kinds, &store, "p", &DocRef::new("ticket", "nope")).unwrap_err();
     assert!(
-        matches!(&err, Error::TaskNotFound(id) if id == "ticket nope"),
+        matches!(&err, Error::DocumentNotFound(id) if id == "ticket nope"),
         "{err:?}"
     );
 

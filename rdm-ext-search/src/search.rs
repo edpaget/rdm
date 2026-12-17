@@ -158,12 +158,16 @@ impl ItemStatus {
     /// use rdm_core::item_ref::ItemKind;
     /// use rdm_ext_search::search::ItemStatus;
     ///
-    /// let registry = rdm_core::builtin_kinds::builtin();
+    /// // The tasks extension declares the task kind and its statuses.
+    /// let registry = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    ///     .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+    ///     .build()
+    ///     .into_kinds();
     /// let status =
-    ///     ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap, ItemKind::Task], registry)
+    ///     ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap, ItemKind::Task], &registry)
     ///         .unwrap();
     /// assert_eq!((status.value.as_str(), status.phase, status.task), ("open", false, true));
-    /// assert!(ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap], registry).is_err());
+    /// assert!(ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap], &registry).is_err());
     /// ```
     pub fn parse_for_kinds(
         s: &str,

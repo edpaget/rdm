@@ -460,7 +460,7 @@ mod tests {
             code_links_checked: 0,
             dangling: Vec::new(),
             diagnostics: vec![LinkDiagnosticJson {
-                document: referring("task", "malformed".to_string(), None),
+                document: referring("roadmap", "malformed".to_string(), None),
                 range_start: 5,
                 range_end: 20,
                 uri: "rdm:foo/bar".to_string(),
@@ -473,7 +473,7 @@ mod tests {
         };
 
         let out = format_link_check_report(&report);
-        assert!(out.contains("task/malformed"), "{out}");
+        assert!(out.contains("roadmap/malformed"), "{out}");
         assert!(out.contains("rdm:foo/bar"), "{out}");
         assert!(
             out.contains("unrecognized link kind"),
@@ -500,7 +500,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: referring("task", "landed".to_string(), None),
+                document: referring("roadmap", "landed".to_string(), None),
                 range_start: Some(0),
                 range_end: Some(25),
                 field: None,
@@ -512,7 +512,7 @@ mod tests {
 
         let out = format_link_check_report(&report);
         assert!(out.contains("rdm:src@a1b2c3d"), "{out}");
-        assert!(out.contains("task/landed"), "{out}");
+        assert!(out.contains("roadmap/landed"), "{out}");
         assert!(!out.contains("all links resolve cleanly"), "{out}");
         assert!(!out.contains("problem(s) found"), "{out}");
     }
@@ -527,7 +527,7 @@ mod tests {
             code_links_checked: 0,
             commit_links_checked: 1,
             dangling: vec![DanglingLinkJson {
-                document: referring("task", "broken".to_string(), None),
+                document: referring("roadmap", "broken".to_string(), None),
                 range_start: 0,
                 range_end: 30,
                 uri: "rdm:task/does-not-exist".to_string(),
@@ -536,7 +536,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: referring("task", "landed".to_string(), None),
+                document: referring("roadmap", "landed".to_string(), None),
                 range_start: Some(0),
                 range_end: Some(25),
                 field: None,
@@ -548,11 +548,11 @@ mod tests {
 
         let out = format_link_check_report(&report);
         assert!(
-            out.contains("dangling link in task/broken"),
+            out.contains("dangling link in roadmap/broken"),
             "expected the dangling finding: {out}"
         );
         assert!(
-            out.contains("unresolved commit link in task/landed: rdm:src@a1b2c3d"),
+            out.contains("unresolved commit link in roadmap/landed: rdm:src@a1b2c3d"),
             "expected the unresolved commit line alongside the problem: {out}"
         );
         // The unresolved commit is reported but never counted as a problem.

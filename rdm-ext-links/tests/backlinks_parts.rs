@@ -115,15 +115,15 @@ fn seed() -> MemoryStore {
     // Each task is written as its kind's typed view: the task operations
     // live in the tasks extension.
     for slug in ["a-first", "z-last"] {
-        rdm_core::io::write_task(
+        rdm_ext_tasks::io::write_task(
             &mut store,
             PROJECT,
             slug,
             &rdm_core::document::Document {
-                frontmatter: rdm_core::model::Task {
+                frontmatter: rdm_ext_tasks::model::Task {
                     project: PROJECT.to_string(),
                     title: slug.to_string(),
-                    status: rdm_core::model::TaskStatus::Open,
+                    status: rdm_ext_tasks::model::TaskStatus::Open,
                     priority: rdm_core::model::Priority::Medium,
                     created: "2026-09-24".parse().unwrap(),
                     tags: None,
@@ -250,17 +250,18 @@ fn link_backlinks_merges_the_parts_an_annotations_operation_reports() {
         calls: Arc::clone(&calls),
         reply: Ok(well_formed()),
     }));
-    // Sorted like every backlink: by kind (task before review), then id.
+    // Sorted like every backlink: by kind in registry order (review before
+    // task, which the tasks extension registers after core's kinds), then id.
     assert_eq!(
         summarize(&entries),
         [
+            ("review/r1#comment-2".to_string(), "anchor".to_string()),
             ("task/a-first".to_string(), "body".to_string()),
             ("task/z-last".to_string(), "body".to_string()),
-            ("review/r1#comment-2".to_string(), "anchor".to_string()),
         ]
     );
-    assert_eq!(entries[2]["link"], format!("rdm:src/{LIB}@{HEAD}#L3-L4"));
-    assert_eq!(entries[2]["level"], "range");
+    assert_eq!(entries[0]["link"], format!("rdm:src/{LIB}@{HEAD}#L3-L4"));
+    assert_eq!(entries[0]["level"], "range");
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(

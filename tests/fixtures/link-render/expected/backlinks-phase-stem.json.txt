@@ -10,12 +10,6 @@ status: 0
     "range_end": 116
   },
   {
-    "kind": "task",
-    "slug": "broken",
-    "range_start": 75,
-    "range_end": 109
-  },
-  {
     "kind": "review",
     "id": "2026-01-10-1000-aaaa",
     "comment": null,
@@ -28,6 +22,12 @@ status: 0
     "comment": 1,
     "range_start": 38,
     "range_end": 72
+  },
+  {
+    "kind": "task",
+    "slug": "broken",
+    "range_start": 75,
+    "range_end": 109
   }
 ]
 --- stderr

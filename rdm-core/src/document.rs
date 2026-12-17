@@ -222,7 +222,7 @@ pub(crate) mod unknown_keys_support {
             "---\nphase: 1\ntitle: Core valuation\nstatus: done\ncompleted: 2026-03-13\n---\n\n## Context\n\nDetails.\n",
         ),
         (
-            "task",
+            "ticket",
             "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
         ),
         (
@@ -253,9 +253,7 @@ mod tests {
     use super::unknown_keys_support::CANONICAL;
     use super::*;
     use crate::item_ref::ItemRef;
-    use crate::model::{
-        Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget, Task, TaskStatus,
-    };
+    use crate::model::{Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget};
     use crate::test_fixture::{Ticket, TicketStatus};
     use chrono::NaiveDate;
 
@@ -271,16 +269,6 @@ mod tests {
             Some(NaiveDate::from_ymd_opt(2026, 3, 13).unwrap())
         );
         assert_eq!(doc.body, "## Context\n\nSome details.\n");
-    }
-
-    #[test]
-    fn parse_task_document() {
-        let content = "---\nproject: fbm\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n";
-        let doc: Document<Task> = Document::parse(content).unwrap();
-        assert_eq!(doc.frontmatter.project, "fbm");
-        assert_eq!(doc.frontmatter.status, TaskStatus::Open);
-        assert_eq!(doc.frontmatter.priority, Priority::High);
-        assert_eq!(doc.frontmatter.tags, Some(vec!["data".to_string()]));
     }
 
     #[test]
@@ -974,28 +962,24 @@ Still loads.
     }
 
     #[test]
-    fn a_task_with_awkward_strings_reads_back_as_written() {
+    fn a_ticket_with_awkward_strings_reads_back_as_written() {
         for s in awkward_strings() {
             let doc = Document {
-                frontmatter: Task {
+                frontmatter: Ticket {
                     project: "p".to_string(),
                     title: s.clone(),
-                    status: TaskStatus::Open,
+                    status: TicketStatus::Open,
                     priority: Priority::High,
                     created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
                     tags: Some(vec![s.clone(), "z".to_string()]),
                     completed: None,
                     commit: Some("abc123".to_string()),
-                    review_sha: None,
-                    review_branch: None,
-                    started_head: None,
                     close_reason: None,
-                    gate_override: None,
                 },
                 body: "Body.\n".to_string(),
                 unknown: crate::document::UnknownKeys::default(),
             };
-            assert_written_then_read(&doc, &format!("task title and tag {s:?}"));
+            assert_written_then_read(&doc, &format!("ticket title and tag {s:?}"));
         }
     }
 
@@ -1190,25 +1174,21 @@ Still loads.
     }
 
     #[test]
-    fn a_task_is_read_back_whole_and_written_the_same_twice() {
+    fn a_ticket_is_read_back_whole_and_written_the_same_twice() {
         for s in strings_for_every_position() {
             // `close_reason` is the last value.
-            let task = Task {
+            let ticket = Ticket {
                 project: "p".to_string(),
                 title: s.clone(),
-                status: TaskStatus::WontFix,
+                status: TicketStatus::WontFix,
                 priority: Priority::High,
                 created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
                 tags: Some(vec![s.clone()]),
                 completed: None,
                 commit: Some(s.clone()),
-                review_sha: Some(s.clone()),
-                review_branch: Some(s.clone()),
-                started_head: Some(s.clone()),
                 close_reason: Some(s.clone()),
-                gate_override: None,
             };
-            assert_stable(task, "Body.\n", &format!("task {s:?}"));
+            assert_stable(ticket, "Body.\n", &format!("ticket {s:?}"));
         }
     }
 
@@ -1369,7 +1349,7 @@ Still loads.
             "project" => rewritten::<Project>(content),
             "roadmap" => rewritten::<Roadmap>(content),
             "phase" => rewritten::<Phase>(content),
-            "task" => rewritten::<Task>(content),
+            "ticket" => rewritten::<Ticket>(content),
             "plan" => rewritten::<Plan>(content),
             "review" => rewritten::<Review>(content),
             other => panic!("no such kind {other}"),
@@ -1403,11 +1383,6 @@ Still loads.
                 "phase",
                 "---\nstatus: in-progress\nphase: 2\ntitle: 'Keeper: service'\ntags: [a, b]\ncommit: ~\nblocked_reason: |\n  waiting\n  on x\n---\n\nBody.\n",
                 "---\nphase: 2\ntitle: \"Keeper: service\"\nstatus: in-progress\ntags:\n- a\n- b\nblocked_reason: |-\n  waiting\n  on x\n---\n\nBody.\n",
-            ),
-            (
-                "task",
-                "---\ntitle: 'Fix it'\nproject: p\npriority: low\nstatus: done\ncreated: 2026-03-14\ntags: ~\nclose_reason: |\n  done here\n\n---\n\nDetails.\n",
-                "---\nproject: p\ntitle: Fix it\nstatus: done\npriority: low\ncreated: 2026-03-14\nclose_reason: |\n  done here\n\n---\n\nDetails.\n",
             ),
             (
                 "plan",
@@ -1547,7 +1522,6 @@ Still loads.
         project: crate::model::Project,
         roadmap: crate::model::Roadmap,
         phase: Phase,
-        task: Task,
         plan: Plan,
         review: Review,
     }
@@ -1604,22 +1578,6 @@ Still loads.
             gate_override: gate(),
         };
 
-        let task = Task {
-            project: "p".to_string(),
-            title: s(),
-            status: TaskStatus::Reviewed,
-            priority: Priority::High,
-            created: date,
-            tags: Some(vec![s()]),
-            completed: Some(date),
-            commit: Some(s()),
-            review_sha: Some(s()),
-            review_branch: Some(s()),
-            started_head: Some(s()),
-            close_reason: Some(s()),
-            gate_override: gate(),
-        };
-
         let plan = Plan {
             project: "p".to_string(),
             plan: "impl".to_string(),
@@ -1672,7 +1630,6 @@ Still loads.
             project,
             roadmap,
             phase,
-            task,
             plan,
             review,
         }
@@ -1684,7 +1641,6 @@ Still loads.
             project,
             roadmap,
             phase,
-            task,
             plan,
             review,
         } = full_fixtures();
@@ -1695,7 +1651,6 @@ Still loads.
             "roadmap",
         );
         assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
-        assert_unknown_kept_through_a_rewrite(task, |t| t.status = TaskStatus::Done, "task");
         assert_unknown_kept_through_a_rewrite(plan, |p| p.status = PlanStatus::Approved, "plan");
         assert_unknown_kept_through_a_rewrite(
             review,
@@ -1773,7 +1728,6 @@ Still loads.
             project,
             roadmap,
             phase,
-            task,
             plan,
             review,
         } = full_fixtures();
@@ -1797,15 +1751,6 @@ Still loads.
             Some(|p, v| {
                 p.gate_override = None;
                 p.blocked_reason = Some(v);
-            }),
-        );
-        rendering_cases_of(
-            &mut cases,
-            "task",
-            &task,
-            Some(|t, v| {
-                t.gate_override = None;
-                t.close_reason = Some(v);
             }),
         );
         rendering_cases_of(&mut cases, "plan", &plan, None);
@@ -1906,34 +1851,6 @@ Still loads.
             "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
         ),
         (
-            "task as it is",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\n---\n\nBody.\n",
-        ),
-        (
-            "task with the unknown block",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "task with an unknown | last",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "task with an unknown |- last",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: s\ngate_override:\n  reason: s\n  actor: s\n  at: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "task with a declared | last",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |\n  a\n  b\n\n---\n\nBody.\n",
-        ),
-        (
-            "task with a declared |- last",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |-\n  a\n  b\n---\n\nBody.\n",
-        ),
-        (
-            "task with a declared |+ last",
-            "---\nproject: p\ntitle: s\nstatus: reviewed\npriority: high\ncreated: 2026-03-14\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\nclose_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
-        ),
-        (
             "plan as it is",
             "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\n---\n\nBody.\n",
         ),
@@ -2032,14 +1949,12 @@ Still loads.
             project,
             roadmap,
             phase,
-            task,
             plan,
             review,
         } = full_fixtures();
         assert_converts_without_loss(project, "project");
         assert_converts_without_loss(roadmap, "roadmap");
         assert_converts_without_loss(phase, "phase");
-        assert_converts_without_loss(task, "task");
         assert_converts_without_loss(plan, "plan");
         assert_converts_without_loss(review, "review");
     }
@@ -2074,7 +1989,7 @@ Still loads.
             "project" => assert_viewed_through_a_doc::<Project>(content, what),
             "roadmap" => assert_viewed_through_a_doc::<Roadmap>(content, what),
             "phase" => assert_viewed_through_a_doc::<Phase>(content, what),
-            "task" => assert_viewed_through_a_doc::<Task>(content, what),
+            "ticket" => assert_viewed_through_a_doc::<Ticket>(content, what),
             "plan" => assert_viewed_through_a_doc::<Plan>(content, what),
             "review" => assert_viewed_through_a_doc::<Review>(content, what),
             other => panic!("no such kind {other}"),
@@ -2115,7 +2030,7 @@ Still loads.
         // line break short both ways.
         let task = CANONICAL
             .iter()
-            .find(|(kind, _)| *kind == "task")
+            .find(|(kind, _)| *kind == "ticket")
             .unwrap()
             .1;
         for block in ["close_reason: |\n  done\n", "note: |\n  two\n  lines\n"] {

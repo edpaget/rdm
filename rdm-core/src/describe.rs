@@ -7,7 +7,7 @@
 /// entry, so agents and tools inspect rdm's data model at runtime without
 /// reading source code.
 use crate::kind::KindRegistry;
-use crate::model::{PhaseStatus, ReviewCommentStatus, StatusNote, TaskStatus};
+use crate::model::{PhaseStatus, ReviewCommentStatus, StatusNote};
 
 pub use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 
@@ -214,108 +214,6 @@ impl Describe for crate::model::Phase {
                     required: false,
                     enum_values: &[],
                     description: "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this phase's current status.",
-                    ..FieldInfo::default()
-                },
-            ],
-        }
-    }
-}
-
-impl Describe for crate::model::Task {
-    fn describe() -> EntityInfo {
-        EntityInfo {
-            name: "task",
-            description: "A standalone work item tracked by status and priority.",
-            fields: vec![
-                FieldInfo {
-                    name: "project",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Project this task belongs to.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "title",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Human-readable title.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "status",
-                    type_name: "enum",
-                    required: true,
-                    enum_values: &[
-                        "open",
-                        "in-progress",
-                        "needs-review",
-                        "reviewed",
-                        "done",
-                        "blocked",
-                        "wont-fix",
-                    ],
-                    description: "Current status.",
-                    ..FieldInfo::default()
-                }
-                .with_status_metadata(|s: &TaskStatus| {
-                    (s.is_terminal(), s.note().map(StatusNote::flag))
-                }),
-                FieldInfo {
-                    name: "priority",
-                    type_name: "enum",
-                    required: true,
-                    enum_values: &["low", "medium", "high", "critical"],
-                    description: "Priority level.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "created",
-                    type_name: "date (YYYY-MM-DD)",
-                    required: true,
-                    enum_values: &[],
-                    description: "Date the task was created.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "tags",
-                    type_name: "list of strings",
-                    required: false,
-                    enum_values: &[],
-                    description: "Optional tags for categorization.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "completed",
-                    type_name: "date (YYYY-MM-DD)",
-                    required: false,
-                    enum_values: &[],
-                    description: "Date the task was completed.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "commit",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Git commit SHA that completed this task.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "close_reason",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Reason the task was closed (a retire/supersede note), if any.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "gate_override",
-                    type_name: "object",
-                    required: false,
-                    enum_values: &[],
-                    description: "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status.",
                     ..FieldInfo::default()
                 },
             ],
@@ -646,30 +544,6 @@ mod tests {
         assert_fields_match(&sample);
     }
 
-    #[test]
-    fn drift_task() {
-        let sample = crate::model::Task {
-            project: "test".to_string(),
-            title: "Test Task".to_string(),
-            status: crate::model::TaskStatus::Open,
-            priority: crate::model::Priority::High,
-            created: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            tags: Some(vec!["tag1".to_string()]),
-            completed: Some(chrono::NaiveDate::from_ymd_opt(2026, 1, 2).unwrap()),
-            commit: Some("abc123".to_string()),
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: Some("superseded by task/other".to_string()),
-            gate_override: Some(crate::model::GateOverride {
-                reason: "operator: hotfix".to_string(),
-                actor: "alice".to_string(),
-                at: chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap(),
-            }),
-        };
-        assert_fields_match(&sample);
-    }
-
     // Not named `drift_review` like its siblings: in the review domain
     // "drift" means anchor drift, and this test checks serde/Describe
     // field agreement, not anchors.
@@ -812,20 +686,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn format_entity_detail_shows_fields() {
-        let entity = crate::model::Task::describe();
-        let output = format_entity_detail(&entity);
-        assert!(output.contains("task"));
-        assert!(output.contains("status"));
-        assert!(output.contains("priority"));
-        assert!(
-            output.contains("open, in-progress, needs-review, reviewed, done, blocked, wont-fix")
-        );
-        assert!(output.contains("    terminal: done, wont-fix\n"));
-        assert!(output.contains("    flags: blocked → --reason, wont-fix → --reason\n"));
-    }
-
     /// The field `name` of `entity`.
     fn field(entity: &EntityInfo, name: &str) -> FieldInfo {
         entity
@@ -889,31 +749,6 @@ mod tests {
         let f = field(&crate::model::Phase::describe(), "status");
         assert_status_metadata(&f, &all, |s| (s.is_terminal(), s.note()));
         assert_eq!(f.terminal_values, vec!["done", "wont-fix"]);
-    }
-
-    #[test]
-    fn task_status_metadata_matches_the_status_type() {
-        use crate::model::TaskStatus as S;
-        let _ = |s: S| match s {
-            S::Open
-            | S::InProgress
-            | S::NeedsReview
-            | S::Reviewed
-            | S::Done
-            | S::Blocked
-            | S::WontFix => {}
-        };
-        let all = [
-            S::Open,
-            S::InProgress,
-            S::NeedsReview,
-            S::Reviewed,
-            S::Done,
-            S::Blocked,
-            S::WontFix,
-        ];
-        let f = field(&crate::model::Task::describe(), "status");
-        assert_status_metadata(&f, &all, |s| (s.is_terminal(), s.note()));
     }
 
     #[test]

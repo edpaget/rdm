@@ -27,6 +27,9 @@ pub enum Error {
     /// error, whose message this one prints and whose code and class it
     /// keeps.
     Host(ExtensionError),
+    /// The task a promote or consolidate named does not exist. Carries the
+    /// slug; the text is the tasks extension's own.
+    TaskNotFound(String),
     /// A roadmap slug collided with a reserved prefix (see
     /// [`rdm_core::builtin_kinds::is_reserved_roadmap_slug`]).
     ReservedRoadmapSlug(String),
@@ -221,6 +224,7 @@ impl fmt::Display for Error {
                  the task's own keys cannot be told from the ones to carry onto the phase; \
                  nothing was changed",
             ),
+            Error::TaskNotFound(slug) => write!(f, "task not found: {slug}"),
             Error::TaskAlreadyConsolidated(slug) => {
                 write!(
                     f,
@@ -284,6 +288,7 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
+            Error::TaskNotFound(..) => ErrorClass::NotFound,
             Error::ReservedRoadmapSlug(..)
             | Error::InvalidPhaseSelection(..)
             | Error::ReservedPhaseSlug { .. }
@@ -425,6 +430,17 @@ mod tests {
             rdm_core::kernel::Error::Io(std::io::Error::other("disk")),
         ));
         assert!(matches!(err, Error::Core(_)), "{err:?}");
+    }
+
+    #[test]
+    fn a_missing_task_is_not_found_with_the_tasks_extensions_text() {
+        let err = Error::TaskNotFound("x".to_string());
+        assert_eq!(err.to_string(), "task not found: x");
+        let ext = err.into_extension_error();
+        assert_eq!(
+            (ext.code.as_str(), ext.class),
+            ("roadmaps.task-not-found", ErrorClass::NotFound)
+        );
     }
 
     #[test]

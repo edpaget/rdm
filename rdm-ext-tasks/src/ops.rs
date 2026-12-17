@@ -11,9 +11,10 @@ use std::str::FromStr;
 
 use chrono::Local;
 
+use crate::model::{Task, TaskStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
-use rdm_core::model::{ParseError, Priority, Task, TaskStatus};
+use rdm_core::model::{ParseError, Priority};
 use rdm_core::ops::update::{
     BodyUpdate, GateOverrideUpdate, ReasonUpdate, TagsUpdate, TitleUpdate,
 };
@@ -97,7 +98,7 @@ pub fn task_plans(
 /// reports why.
 #[must_use]
 pub fn recorded_started_head(store: &impl Store, project: &str, slug: &str) -> Option<String> {
-    rdm_core::io::load_task(store, project, slug)
+    crate::io::load_task(store, project, slug)
         .ok()
         .and_then(|doc| doc.frontmatter.started_head)
 }
@@ -154,7 +155,7 @@ pub fn task_matches(task: &Task, filter: &TaskFilter) -> bool {
 /// Filters `tasks` to those satisfying `filter`, preserving order.
 ///
 /// An owned convenience wrapper over [`task_matches`] for callers that hold a
-/// `Vec` of `(slug, Document<Task>)` pairs (e.g. [`list_tasks`](rdm_core::io::list_tasks) output).
+/// `Vec` of `(slug, Document<Task>)` pairs (e.g. [`list_tasks`](crate::io::list_tasks) output).
 pub fn filter_tasks(
     tasks: Vec<(String, Document<Task>)>,
     filter: &TaskFilter,
@@ -226,7 +227,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
     if !store.exists(&rdm_core::paths::project_md_path(project)) {
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
-    let path = rdm_core::paths::task_path(project, slug);
+    let path = crate::kind::task_path(project, slug);
     if store.exists(&path) {
         return Err(CoreError::DuplicateSlug(slug.to_string()).into());
     }
@@ -250,7 +251,7 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
         body: body.unwrap_or_default().to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_task(store, project, slug, &doc)?;
+    crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -287,14 +288,14 @@ pub fn create_task(store: &mut impl Store, req: CreateTask<'_>) -> Result<Docume
 /// already recorded — the CLI's `--start-commit` flag, which may be passed
 /// alone or combined with any `--status` transition. No status transition
 /// records this field on its own; `started_head: None` always leaves the
-/// existing value untouched. See [`rdm_core::model::Task::started_head`].
+/// existing value untouched. See [`crate::model::Task::started_head`].
 ///
 /// A [`TitleUpdate::Set`] renames the task in place — the `slug` that
 /// identifies it is never changed; [`TitleUpdate::Keep`] leaves it unchanged.
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::TaskNotFound`] if the task file doesn't exist,
+/// Returns [`Error::TaskNotFound`] if the task file doesn't exist,
 /// [`CoreError::EmptyTitle`] if `title` is [`TitleUpdate::Set`] with an empty or
 /// whitespace-only value,
 /// [`CoreError::BodyClobberRefused`] if `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set)
@@ -398,12 +399,12 @@ fn update_task_inner(
     title: TitleUpdate,
     gate_override: GateOverrideUpdate,
 ) -> Result<Document<Task>> {
-    let path = rdm_core::paths::task_path(project, slug);
+    let path = crate::kind::task_path(project, slug);
     if !store.exists(&path) {
-        return Err(CoreError::TaskNotFound(slug.to_string()).into());
+        return Err(Error::TaskNotFound(slug.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    let mut doc = crate::io::load_task(store, project, slug)?;
     title.apply(&mut doc.frontmatter.title)?;
     // Stamp/clear the recorded gate override in lockstep with the status, so
     // an override authorizes exactly the `reviewed` write it was made for.
@@ -455,7 +456,7 @@ fn update_task_inner(
     }
     tags.apply(&mut doc.frontmatter.tags);
     body.apply(&mut doc.body)?;
-    rdm_core::io::write_task(store, project, slug, &doc)?;
+    crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -470,7 +471,7 @@ fn update_task_inner(
 ///
 /// # Errors
 ///
-/// As [`update_task`]: [`CoreError::TaskNotFound`] if the task doesn't
+/// As [`update_task`]: [`Error::TaskNotFound`] if the task doesn't
 /// exist, or the read's or write's error.
 pub fn fold_task_into(
     store: &mut impl Store,
@@ -479,11 +480,11 @@ pub fn fold_task_into(
     roadmap: &str,
     stem: &str,
 ) -> Result<Document<Task>> {
-    let path = rdm_core::paths::task_path(project, slug);
+    let path = crate::kind::task_path(project, slug);
     if !store.exists(&path) {
-        return Err(CoreError::TaskNotFound(slug.to_string()).into());
+        return Err(Error::TaskNotFound(slug.to_string()));
     }
-    let task_doc = rdm_core::io::load_task(store, project, slug)?;
+    let task_doc = crate::io::load_task(store, project, slug)?;
     let pointer_body = format!(
         "{}\n\nConsolidated into roadmap `{roadmap}` as `{stem}`.",
         task_doc.body
@@ -518,7 +519,7 @@ pub fn fold_task_into(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::TaskNotFound`] if the task file doesn't exist,
+/// Returns [`Error::TaskNotFound`] if the task file doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the existing
 /// task file has invalid frontmatter.
@@ -528,14 +529,14 @@ pub fn set_task_close_reason(
     slug: &str,
     reason: ReasonUpdate,
 ) -> Result<Document<Task>> {
-    let path = rdm_core::paths::task_path(project, slug);
+    let path = crate::kind::task_path(project, slug);
     if !store.exists(&path) {
-        return Err(CoreError::TaskNotFound(slug.to_string()).into());
+        return Err(Error::TaskNotFound(slug.to_string()));
     }
 
-    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    let mut doc = crate::io::load_task(store, project, slug)?;
     reason.apply(&mut doc.frontmatter.close_reason);
-    rdm_core::io::write_task(store, project, slug, &doc)?;
+    crate::io::write_task(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -567,7 +568,7 @@ pub fn set_task_close_reason(
 ///
 /// Returns [`Error::TaskMergeNoSources`] if `sources` is empty (after dedupe),
 /// [`Error::TaskMergeIntoSelf`] if `survivor` appears among `sources`,
-/// [`CoreError::TaskNotFound`] if the survivor or any source doesn't exist,
+/// [`Error::TaskNotFound`] if the survivor or any source doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if a task file has
 /// invalid frontmatter.
@@ -597,17 +598,17 @@ pub fn merge_tasks(
 
     // 4. Pre-flight existence: survivor first, then every source. No writes
     //    until all pass.
-    if !store.exists(&rdm_core::paths::task_path(project, survivor)) {
-        return Err(CoreError::TaskNotFound(survivor.to_string()).into());
+    if !store.exists(&crate::kind::task_path(project, survivor)) {
+        return Err(Error::TaskNotFound(survivor.to_string()));
     }
     for s in &deduped {
-        if !store.exists(&rdm_core::paths::task_path(project, s)) {
-            return Err(CoreError::TaskNotFound(s.clone()).into());
+        if !store.exists(&crate::kind::task_path(project, s)) {
+            return Err(Error::TaskNotFound(s.clone()));
         }
     }
 
     // 5. Load survivor; seed the tag and body accumulators from it.
-    let survivor_doc = rdm_core::io::load_task(store, project, survivor)?;
+    let survivor_doc = crate::io::load_task(store, project, survivor)?;
     let mut tags: Vec<String> = survivor_doc.frontmatter.tags.clone().unwrap_or_default();
     let mut body = survivor_doc.body.clone();
 
@@ -619,7 +620,7 @@ pub fn merge_tasks(
 
     // 6. Fold each source in encounter order.
     for source in &deduped {
-        let source_doc = rdm_core::io::load_task(store, project, source)?;
+        let source_doc = crate::io::load_task(store, project, source)?;
 
         // Idempotency: a source already terminal and already superseded by this
         // exact survivor is skipped entirely.
@@ -806,12 +807,12 @@ mod tests {
         let mut store = setup();
         seed(&mut store, "norm", &["a", " ", " b ", "a"], "");
         seed(&mut store, "blank", &["", "  "], "");
-        let norm = rdm_core::io::load_task(&store, "demo", "norm").unwrap();
+        let norm = crate::io::load_task(&store, "demo", "norm").unwrap();
         assert_eq!(
             norm.frontmatter.tags,
             Some(vec!["a".to_string(), "b".to_string()])
         );
-        let blank = rdm_core::io::load_task(&store, "demo", "blank").unwrap();
+        let blank = crate::io::load_task(&store, "demo", "blank").unwrap();
         assert_eq!(blank.frontmatter.tags, None);
     }
 
@@ -878,7 +879,7 @@ mod tests {
         let mut store = setup();
         let err =
             set_task_close_reason(&mut store, "demo", "ghost", ReasonUpdate::Clear).unwrap_err();
-        assert!(matches!(err, Error::Core(CoreError::TaskNotFound(ref s)) if s == "ghost"));
+        assert!(matches!(err, Error::TaskNotFound(ref s) if s == "ghost"));
     }
 
     fn task(status: TaskStatus, priority: Priority, tags: &[&str]) -> Task {
@@ -1096,7 +1097,7 @@ mod tests {
 
         let mut store = setup();
         seed(&mut store, "fix", &[], "Body.\n");
-        let path = rdm_core::paths::task_path("demo", "fix");
+        let path = crate::kind::task_path("demo", "fix");
         add_unknown_keys(&mut store, &path);
 
         update_task(

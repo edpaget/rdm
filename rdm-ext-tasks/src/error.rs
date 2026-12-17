@@ -1,4 +1,4 @@
-//! The tasks extension's errors: the refusals of merging tasks, plus every `rdm_core` error the task logic passes on.
+//! The tasks extension's errors: a missing task and the refusals of merging tasks, plus every `rdm_core` error the task logic passes on.
 //!
 //! [`Error::Core`] is transparent: it prints as the core error prints and
 //! hands on the core error's own source, so an error chain reads exactly as
@@ -18,6 +18,8 @@ pub enum Error {
     /// An `rdm_core` error: a task, roadmap, phase or project that cannot be
     /// read or written.
     Core(rdm_core::error::Error),
+    /// The task a reader named does not exist. Carries the slug.
+    TaskNotFound(String),
     /// A host operation reading an item another extension owns failed:
     /// that operation's error, whose message this one prints and whose code
     /// and class it keeps.
@@ -45,6 +47,7 @@ impl fmt::Display for Error {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
             Error::Host(err) => f.write_str(&err.message),
+            Error::TaskNotFound(slug) => write!(f, "task not found: {slug}"),
             Error::TaskMergeIntoSelf(slug) => {
                 write!(
                     f,
@@ -111,6 +114,7 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
+            Error::TaskNotFound(_) => ErrorClass::NotFound,
             Error::TaskMergeIntoSelf(..) | Error::TaskMergeNoSources => ErrorClass::InvalidInput,
             Error::StartHeadAlreadyRecorded { .. } => ErrorClass::Conflict,
         }
@@ -166,7 +170,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::TaskNotFound("x".to_string());
+        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -185,6 +189,12 @@ mod tests {
     #[test]
     fn every_moved_refusal_keeps_its_text_code_and_class() {
         let cases = [
+            (
+                Error::TaskNotFound("x".to_string()),
+                "task not found: x",
+                "tasks.task-not-found",
+                ErrorClass::NotFound,
+            ),
             (
                 Error::TaskMergeIntoSelf("x".to_string()),
                 "cannot merge task 'x' into itself — remove it from --from",
@@ -218,10 +228,10 @@ mod tests {
 
     #[test]
     fn a_core_error_keeps_the_kits_code_and_class() {
-        let err = Error::from(rdm_core::error::Error::TaskNotFound("x".to_string()));
+        let err = Error::from(rdm_core::error::Error::ProjectNotFound("x".to_string()));
         let got = err.into_extension_error();
         let expected =
-            Kit::new("tasks").core(rdm_core::error::Error::TaskNotFound("x".to_string()));
+            Kit::new("tasks").core(rdm_core::error::Error::ProjectNotFound("x".to_string()));
         assert_eq!(got.code, expected.code);
         assert_eq!(got.class, expected.class);
         assert_eq!(got.message, expected.message);

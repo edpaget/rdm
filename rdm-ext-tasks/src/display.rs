@@ -2,13 +2,13 @@
 //! Markdown flavors, built on [`rdm_core::display`]'s document builder and
 //! the metadata helpers it shares with phase detail.
 
+use crate::model::Task;
 use rdm_core::ast;
 use rdm_core::display::{
     RenderFlavor, gate_override_label, has_tags, header_cells, join_tags, meta_bullet, plans_label,
 };
 use rdm_core::document::Document;
 use rdm_core::json::PlanRefJson;
-use rdm_core::model::Task;
 
 /// Builds a single task detail document.
 fn build_task_detail(
@@ -192,8 +192,9 @@ pub fn format_task_list_md(tasks: &[(String, Document<Task>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::TaskStatus;
     use chrono::NaiveDate;
-    use rdm_core::model::{PlanStatus, Priority, TaskStatus};
+    use rdm_core::model::{PlanStatus, Priority};
 
     fn make_task_doc(
         title: &str,

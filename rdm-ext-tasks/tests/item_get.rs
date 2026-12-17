@@ -80,7 +80,7 @@ fn a_missing_task_is_not_found_and_an_unparseable_one_is_its_parse_error() {
 
     store
         .write(
-            &rdm_core::paths::task_path(PROJECT, "broken"),
+            &rdm_ext_tasks::kind::task_path(PROJECT, "broken"),
             UNPARSEABLE.to_string(),
         )
         .unwrap();
@@ -97,10 +97,10 @@ fn task_get_carries_the_review_stamp_when_one_is_set() {
     assert!(got.get("review_sha").is_none(), "{got}");
     assert!(got.get("review_branch").is_none(), "{got}");
 
-    let mut doc = rdm_core::io::load_task(&store, PROJECT, "solo").unwrap();
+    let mut doc = rdm_ext_tasks::io::load_task(&store, PROJECT, "solo").unwrap();
     doc.frontmatter.review_sha = Some("a".repeat(40));
     doc.frontmatter.review_branch = Some("task/solo".to_string());
-    rdm_core::io::write_task(&mut store, PROJECT, "solo", &doc).unwrap();
+    rdm_ext_tasks::io::write_task(&mut store, PROJECT, "solo", &doc).unwrap();
     store.commit().unwrap();
     let got = task(&mut store, "task.get", "solo").unwrap();
     assert_eq!(got["review_sha"], "a".repeat(40), "{got}");

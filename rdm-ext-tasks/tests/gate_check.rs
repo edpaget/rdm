@@ -118,7 +118,7 @@ fn seed(gated: bool) -> MemoryStore {
 }
 
 fn task_path() -> RelPath {
-    rdm_core::paths::task_path(PROJECT, TASK)
+    rdm_ext_tasks::kind::task_path(PROJECT, TASK)
 }
 
 /// Sets the task `reviewed` through `task.update`.

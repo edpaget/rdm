@@ -67,10 +67,15 @@ fn spec(
     }
 }
 
-/// The built-in registry plus a searchable `widget`, a non-searchable
+/// The test registry plus a searchable `widget`, a non-searchable
 /// `gadget`, and a searchable `note` with no title role.
 fn registry() -> KindRegistry {
-    let mut registry = kinds().clone();
+    registry_over(kinds())
+}
+
+/// `base` with the widget, gadget and note kinds registered beside its own.
+fn registry_over(base: &KindRegistry) -> KindRegistry {
+    let mut registry = base.clone();
     registry
         .register(spec("widget", "{widget}", WIDGETS, Some("title"), true))
         .unwrap();
@@ -156,7 +161,8 @@ fn a_searchable_registered_kind_is_searched_and_a_non_searchable_one_is_not() {
     assert!(hit(&results, "gadget").is_none(), "{results:?}");
 }
 
-/// The hits `search.query` returns from a host built over `kinds`.
+/// The hits `search.query` returns from a host built over `kinds` with the
+/// tasks extension, which registers the task kind on it.
 fn query_through_the_host(kinds: &KindRegistry) -> Vec<Value> {
     let mut store = store();
     let context = CallContext::new(None);
@@ -166,6 +172,7 @@ fn query_through_the_host(kinds: &KindRegistry) -> Vec<Value> {
         .extension(Box::new(SearchExtension::new()))
         .extension(Box::new(rdm_ext_tasks::TasksExtension))
         .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     let outcome = host
         .call(
             Ports::new(&mut store, &context),
@@ -178,7 +185,7 @@ fn query_through_the_host(kinds: &KindRegistry) -> Vec<Value> {
 
 #[test]
 fn the_host_s_registry_brings_the_kind_into_search_query() {
-    let hits = query_through_the_host(&registry());
+    let hits = query_through_the_host(&registry_over(rdm_core::builtin_kinds::builtin()));
     let widget = hits
         .iter()
         .find(|h| h["kind"] == "widget")
@@ -186,7 +193,7 @@ fn the_host_s_registry_brings_the_kind_into_search_query() {
     assert_eq!(widget["identifier"], "w1");
     assert_eq!(widget["title"], "Lantern widget");
 
-    let hits = query_through_the_host(kinds());
+    let hits = query_through_the_host(rdm_core::builtin_kinds::builtin());
     assert!(hits.iter().any(|h| h["kind"] == "task"), "{hits:?}");
     assert!(!hits.iter().any(|h| h["kind"] == "widget"), "{hits:?}");
 }

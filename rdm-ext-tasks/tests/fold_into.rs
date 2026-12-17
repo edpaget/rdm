@@ -3,9 +3,10 @@
 //! created the phase.
 
 use rdm_core::document::Document;
-use rdm_core::model::{Priority, Task, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{PlanItems, TopLevel};
 use rdm_host::{CallContext, ExtensionHost};
 
@@ -34,7 +35,7 @@ fn seed() -> MemoryStore {
         body: "Fix it.\n".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_task(&mut store, PROJECT, "fix", &doc).unwrap();
+    rdm_ext_tasks::io::write_task(&mut store, PROJECT, "fix", &doc).unwrap();
     store.commit().unwrap();
     store
 }
@@ -58,7 +59,7 @@ fn a_folded_task_is_done_and_points_at_its_phase() {
     drop(calls);
 
     assert_eq!(record.status, TaskStatus::Done.to_string());
-    let task = rdm_core::io::load_task(&store, PROJECT, "fix").unwrap();
+    let task = rdm_ext_tasks::io::load_task(&store, PROJECT, "fix").unwrap();
     assert_eq!(
         task.body,
         "Fix it.\n\n\nConsolidated into roadmap `rm` as `phase-3-fix`.\n"
@@ -81,5 +82,5 @@ fn folding_a_missing_task_is_the_extensions_task_not_found() {
         .unwrap_err();
     assert_eq!(err.code, "tasks.task-not-found");
     drop(calls);
-    assert!(!store.exists(&rdm_core::paths::task_path(PROJECT, "nope")));
+    assert!(!store.exists(&rdm_ext_tasks::kind::task_path(PROJECT, "nope")));
 }

@@ -481,10 +481,10 @@ mod tests {
             },
         )
         .unwrap();
-        let mut doc = rdm_core::io::load_task(store, "acme", slug).unwrap();
+        let mut doc = rdm_ext_tasks::io::load_task(store, "acme", slug).unwrap();
         doc.frontmatter.created =
             chrono::Local::now().date_naive() - chrono::Duration::days(days_ago);
-        rdm_core::io::write_task(store, "acme", slug, &doc).unwrap();
+        rdm_ext_tasks::io::write_task(store, "acme", slug, &doc).unwrap();
     }
 
     // -- stale tasks --

@@ -4,9 +4,10 @@
 //! byte, on a canonical task file.
 
 use rdm_core::document::{Document, UnknownKeys};
-use rdm_core::model::{GateOverride, Priority, Task, TaskStatus};
+use rdm_core::model::{GateOverride, Priority};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_tasks::TasksExtension;
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, TopLevel};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
@@ -32,7 +33,7 @@ fn host() -> ExtensionHost<'static> {
 }
 
 fn path() -> RelPath {
-    rdm_core::paths::task_path(PROJECT, SLUG)
+    rdm_ext_tasks::kind::task_path(PROJECT, SLUG)
 }
 
 /// A project holding `text` as task `fix`, committed.

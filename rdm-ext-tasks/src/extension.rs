@@ -2,10 +2,11 @@
 //! [`crate::ops`].
 
 use crate::json;
+use crate::model::TaskStatus;
 use crate::ops::{CreateTask, TaskFilter, TaskStatusFilter};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json as core_json;
-use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{project, string, strings};
 use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
@@ -568,6 +569,10 @@ impl Extension for TasksExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
+    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+        vec![crate::kind::TASK_KIND]
+    }
+
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
         match op {
@@ -588,7 +593,8 @@ impl Extension for TasksExtension {
                     tags,
                     active,
                 };
-                let tasks = rdm_core::io::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
+                let tasks = crate::io::list_tasks(&store, &project)
+                    .map_err(crate::Error::into_extension_error)?;
                 let filtered = crate::ops::filter_tasks(tasks, &filter);
                 KIT.output(
                     filtered
@@ -605,10 +611,10 @@ impl Extension for TasksExtension {
                     at,
                 } = KIT.input(raw)?;
                 let mut doc = match at.as_deref() {
-                    Some(sha) => rdm_core::io::load_task_at(&store, &project, &slug, sha),
-                    None => rdm_core::io::load_task(&store, &project, &slug),
+                    Some(sha) => crate::io::load_task_at(&store, &project, &slug, sha),
+                    None => crate::io::load_task(&store, &project, &slug),
                 }
-                .map_err(|e| KIT.core(e))?;
+                .map_err(crate::Error::into_extension_error)?;
                 if no_body {
                     doc.body = String::new();
                 }
@@ -620,13 +626,14 @@ impl Extension for TasksExtension {
             }
             "task.get" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;
-                let doc =
-                    rdm_core::io::load_task(&store, &project, &slug).map_err(|e| KIT.core(e))?;
+                let doc = crate::io::load_task(&store, &project, &slug)
+                    .map_err(crate::Error::into_extension_error)?;
                 KIT.output(json::task_record_to_json(&slug, &doc))
             }
             "task.records" => {
                 let ProjectInput { project } = KIT.input(raw)?;
-                let tasks = rdm_core::io::list_tasks(&store, &project).map_err(|e| KIT.core(e))?;
+                let tasks = crate::io::list_tasks(&store, &project)
+                    .map_err(crate::Error::into_extension_error)?;
                 KIT.output(
                     tasks
                         .iter()
@@ -673,7 +680,7 @@ impl Extension for TasksExtension {
             "task.history" => {
                 let TaskInput { project, slug } = KIT.input(raw)?;
                 let doc = ItemRef::Task { slug: slug.clone() }.doc_ref();
-                let history = rdm_core::ops::history::history::<rdm_core::model::Task>(
+                let history = rdm_core::ops::history::history::<crate::model::Task>(
                     store.host_ref().kinds(),
                     &store,
                     &project,
@@ -683,7 +690,8 @@ impl Extension for TasksExtension {
                 if history.is_empty() {
                     // No committed revision: the task is staged-only (an
                     // honest empty history) or does not exist at all.
-                    rdm_core::io::load_task(&store, &project, &slug).map_err(|e| KIT.core(e))?;
+                    crate::io::load_task(&store, &project, &slug)
+                        .map_err(crate::Error::into_extension_error)?;
                 }
                 KIT.output(
                     history

@@ -1516,9 +1516,9 @@ mod tests {
     /// Rewrites task `fix-login`'s body to four numbered lines.
     fn set_lined_task_body(state: &AppState) {
         let mut store = rdm_store_fs::FsStore::new(&state.plan_root);
-        let mut task = rdm_core::io::load_task(&store, "demo", "fix-login").unwrap();
+        let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "fix-login").unwrap();
         task.body = "one\ntwo\nthree\nfour\n".to_string();
-        rdm_core::io::write_task(&mut store, "demo", "fix-login", &task).unwrap();
+        rdm_ext_tasks::io::write_task(&mut store, "demo", "fix-login", &task).unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
     }
 

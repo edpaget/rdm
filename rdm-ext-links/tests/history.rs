@@ -8,9 +8,10 @@ use rdm_core::kind::DocRef;
 use rdm_core::ops::history::*;
 use support::kinds;
 
-use rdm_core::model::{Difficulty, Phase, PhaseStatus, Priority, Task, TaskStatus};
+use rdm_core::model::{Difficulty, Phase, PhaseStatus, Priority};
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP, TASK};
+use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
 };
@@ -185,7 +186,7 @@ fn a_deleted_task_ends_with_a_removed_entry() {
     .unwrap();
     store.commit().unwrap();
     store
-        .delete(&rdm_core::paths::task_path("acme", "fix"))
+        .delete(&rdm_ext_tasks::kind::task_path("acme", "fix"))
         .unwrap();
     store.commit().unwrap();
 

@@ -40,7 +40,7 @@ pub struct ReviewSourceRequest {
     /// Deliberate declaration that an empty committed diff is reviewable.
     pub no_code: bool,
     /// The item's recorded `started_head` (`rdm_core::model::Phase` /
-    /// `rdm_core::model::Task`), when one has been recorded via an explicit
+    /// `rdm_ext_tasks::model::Task`), when one has been recorded via an explicit
     /// `--start-commit`.
     ///
     /// When `base` is `None`, this is preferred over the merge-base with

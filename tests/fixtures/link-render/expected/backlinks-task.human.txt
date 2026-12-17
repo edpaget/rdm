@@ -4,8 +4,8 @@ status: 0
 task/stamped: 6 backlink(s)
   roadmap/alpha
   phase/alpha/phase-2-two
-  task/pinned
   plan/plan-a  [implements]
   review/2026-01-10-1000-aaaa  [implements via rdm:plan/plan-a]
   review/2026-01-10-1000-aaaa#comment-1
+  task/pinned
 --- stderr

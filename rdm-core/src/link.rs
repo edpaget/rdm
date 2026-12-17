@@ -39,9 +39,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_task_item_ref() {
-        let link = parse("rdm:task/fix-login").unwrap();
-        assert_eq!(link, Link::Doc(DocRef::new("task", "fix-login")));
+    fn parse_review_item_ref() {
+        let link = parse("rdm:review/fix-login").unwrap();
+        assert_eq!(link, Link::Doc(DocRef::new("review", "fix-login")));
     }
 
     #[test]
@@ -49,7 +49,7 @@ mod tests {
         for uri in [
             "rdm:roadmap/auth",
             "rdm:phase/auth/phase-1-design",
-            "rdm:task/fix-login",
+            "rdm:review/fix-login",
         ] {
             let link = parse(uri).unwrap();
             assert_eq!(link.to_string(), uri);
@@ -63,7 +63,7 @@ mod tests {
         assert!(matches!(err, LinkParseError::UnknownKind { .. }));
         assert_eq!(
             err.to_string(),
-            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, or src"
+            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, plan, review, or src"
         );
         let empty = parse_in(&KindRegistry::new(), "rdm:foo/bar").unwrap_err();
         assert_eq!(
@@ -79,7 +79,7 @@ mod tests {
             ("rdm:roadmap/a/b", "roadmap/<roadmap>"),
             ("rdm:phase/auth", "phase/<roadmap>/<stem>"),
             ("rdm:phase/auth/", "phase/<roadmap>/<stem>"),
-            ("rdm:task/a/b", "task/<task>"),
+            ("rdm:review/a/b", "review/<review>"),
             ("rdm:plan/", "plan/<plan>"),
         ] {
             let err = parse(uri).unwrap_err();
@@ -138,11 +138,11 @@ mod tests {
 
     #[test]
     fn extract_links_in_list_item() {
-        let body = "- see [fix](rdm:task/fix-login)\n- other item\n";
+        let body = "- see [fix](rdm:review/fix-login)\n- other item\n";
         let (links, diagnostics) = extract_links(body);
         assert_eq!(links.len(), 1);
         assert!(diagnostics.is_empty());
-        assert_eq!(links[0].1, Link::Doc(DocRef::new("task", "fix-login")));
+        assert_eq!(links[0].1, Link::Doc(DocRef::new("review", "fix-login")));
     }
 
     #[test]

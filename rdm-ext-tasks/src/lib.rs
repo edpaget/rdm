@@ -38,17 +38,18 @@
 //! into, are the roadmaps extension's (`roadmap.promote`), which writes
 //! the task through `task.fold-into`.
 //!
-//! An extension can declare its own kinds ([`rdm_host::Extension::kinds`]),
-//! but this one does not: `rdm-core` still holds the `task` kind's
-//! declaration and its typed view:
-//! `rdm_core::builtin_kinds::TASK`, `rdm_core::model::{Task, TaskStatus,
-//! Priority}` with `TaskStatus::is_terminal`/`note` (the status metadata
-//! `rdm describe` declares), the readers and writer
-//! `rdm_core::io::{load_task, load_task_at, write_task, list_tasks}`, the
-//! error `TaskNotFound` (which those readers raise), the shared
-//! field-update vocabulary `rdm_core::ops::update::*`, and
-//! `rdm_core::json::PlanRefJson`, which phase output embeds too. The kernel
-//! and the other kinds still read that declaration and view.
+//! The extension declares the `task` kind ([`rdm_host::Extension::kinds`]),
+//! and the crate holds its declaration and typed view: the spec
+//! [`kind::TASK_KIND`] with its path builder [`kind::task_path`], the
+//! frontmatter [`model::Task`] and its [`model::TaskStatus`] (with the
+//! status metadata `rdm describe` declares), the readers and writer
+//! [`io::load_task`], [`io::load_task_at`], [`io::write_task`] and
+//! [`io::list_tasks`], and the error [`Error::TaskNotFound`] those readers
+//! raise. A registry knows the kind only once this extension is on its
+//! host: `rdm_core::builtin_kinds::builtin()` alone does not. What more
+//! than one kind uses stays in `rdm-core`: `rdm_core::model::Priority`, the
+//! shared field-update vocabulary `rdm_core::ops::update::*`, and
+//! `rdm_core::json::PlanRefJson`, which phase output embeds too.
 //!
 //! The crate depends on `rdm-host`, `rdm-core` and the shared
 //! `rdm-extkit`, and on no other extension crate. The `rdm` binary
@@ -57,7 +58,10 @@
 pub mod display;
 pub mod error;
 mod extension;
+pub mod io;
 pub mod json;
+pub mod kind;
+pub mod model;
 pub mod ops;
 
 pub use error::{Error, Result};

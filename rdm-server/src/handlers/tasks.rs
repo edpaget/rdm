@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
-use rdm_core::model::{Priority, Task, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::ops::{BodyUpdate, TagsUpdate};
+use rdm_ext_tasks::model::{Task, TaskStatus};
 
 use crate::content_type::ResponseFormat;
 use crate::error::{
@@ -101,8 +102,8 @@ pub async fn list_tasks(
     };
 
     let store = state.store();
-    let tasks =
-        rdm_core::io::list_tasks(&store, &project).map_err(|e| error_response(e, format))?;
+    let tasks = rdm_ext_tasks::io::list_tasks(&store, &project)
+        .map_err(|e| task_error_response(e, format))?;
 
     // Filter tasks.
     let mut filtered: Vec<_> = tasks
@@ -209,10 +210,10 @@ pub async fn get_task(
 ) -> Result<Response, Response> {
     let store = state.store();
     let doc = match filters.at.as_deref() {
-        Some(sha) => rdm_core::io::load_task_at(&store, &project, &task_slug, sha)
-            .map_err(|e| error_response(e, format))?,
-        None => rdm_core::io::load_task(&store, &project, &task_slug)
-            .map_err(|e| error_response(e, format))?,
+        Some(sha) => rdm_ext_tasks::io::load_task_at(&store, &project, &task_slug, sha)
+            .map_err(|e| task_error_response(e, format))?,
+        None => rdm_ext_tasks::io::load_task(&store, &project, &task_slug)
+            .map_err(|e| task_error_response(e, format))?,
     };
 
     match format {
@@ -555,7 +556,8 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
-    use rdm_core::model::{Priority, TaskStatus};
+    use rdm_core::model::Priority;
+    use rdm_ext_tasks::model::TaskStatus;
 
     use crate::router::build_router;
     use crate::state::AppState;
@@ -1565,9 +1567,9 @@ mod tests {
         let (_dir, state) = setup();
         {
             let mut store = rdm_store_fs::FsStore::new(&state.plan_root);
-            let mut task = rdm_core::io::load_task(&store, "demo", "bug-fix").unwrap();
+            let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "bug-fix").unwrap();
             task.body = "Bug details.\nStep two.\nStep three.\n".to_string();
-            rdm_core::io::write_task(&mut store, "demo", "bug-fix", &task).unwrap();
+            rdm_ext_tasks::io::write_task(&mut store, "demo", "bug-fix", &task).unwrap();
             rdm_core::store::Store::commit(&mut store).unwrap();
         }
         let review = post_json_ok(

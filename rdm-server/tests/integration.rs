@@ -306,7 +306,7 @@ async fn tasks_filter_by_priority() {
 
 #[tokio::test]
 async fn tasks_default_filter_shows_active_only() {
-    use rdm_core::model::TaskStatus;
+    use rdm_ext_tasks::model::TaskStatus;
 
     // Stand up a fresh plan repo with one task in every status.
     let dir = TempDir::new().unwrap();
@@ -542,7 +542,7 @@ async fn create_task_returns_201_and_exists_on_disk() {
     assert_eq!(location, "/projects/demo/tasks/new-task");
 
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_task(&store, "demo", "new-task").unwrap();
+    let doc = rdm_ext_tasks::io::load_task(&store, "demo", "new-task").unwrap();
     assert_eq!(doc.frontmatter.title, "New Task");
 }
 
@@ -577,7 +577,7 @@ async fn update_task_status_via_patch() {
 
     // Verify on disk
     let store = FsStore::new(dir.path());
-    let doc = rdm_core::io::load_task(&store, "demo", "bug-1").unwrap();
+    let doc = rdm_ext_tasks::io::load_task(&store, "demo", "bug-1").unwrap();
     assert_eq!(doc.frontmatter.status.to_string(), "done");
 }
 
@@ -619,7 +619,7 @@ async fn promote_task_returns_201_and_removes_task() {
 
     // Old task should be gone
     let store = FsStore::new(dir.path());
-    assert!(rdm_core::io::load_task(&store, "demo", "bug-1").is_err());
+    assert!(rdm_ext_tasks::io::load_task(&store, "demo", "bug-1").is_err());
     // New roadmap should exist
     assert!(rdm_core::io::load_roadmap(&store, "demo", "bug-1-roadmap").is_ok());
 }

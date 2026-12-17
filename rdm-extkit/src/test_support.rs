@@ -61,14 +61,36 @@ impl Phase {
 
 /// The lifecycle stage a stand-in record carries beside its stored
 /// `status`, as the `kind` kind declares it; `null` for a value it does not
-/// declare.
+/// declare. Core declares the phase kind; the task kind is the tasks
+/// extension's, which sits above this crate, so its stages are
+/// [`TASK_STAGES`].
 fn stage(kind: &str, status: &str) -> Value {
+    if kind == rdm_core::vocabulary::TASK {
+        return json!(
+            TASK_STAGES
+                .iter()
+                .find(|(value, _)| *value == status)
+                .map(|(_, stage)| *stage)
+        );
+    }
     json!(
         rdm_core::builtin_kinds::builtin()
             .kind(kind)
             .and_then(|kind| kind.stage_of(status))
     )
 }
+
+/// Each task status and its stage, as the tasks extension's task kind
+/// declares them: what [`ItemsStub`]'s task records carry as `lifecycle`.
+const TASK_STAGES: &[(&str, rdm_core::kind::Lifecycle)] = &[
+    ("open", rdm_core::kind::Lifecycle::Pending),
+    ("in-progress", rdm_core::kind::Lifecycle::InProgress),
+    ("needs-review", rdm_core::kind::Lifecycle::NeedsReview),
+    ("reviewed", rdm_core::kind::Lifecycle::Reviewed),
+    ("done", rdm_core::kind::Lifecycle::Done),
+    ("blocked", rdm_core::kind::Lifecycle::Blocked),
+    ("wont-fix", rdm_core::kind::Lifecycle::WontFix),
+];
 
 /// A roadmap's status as `roadmap.records` computes it from its phases'
 /// statuses: `not-started` with none, `done` when every one is terminal,
@@ -139,7 +161,7 @@ impl Task {
             "project": "stub",
             "title": self.title,
             "status": self.status,
-            "lifecycle": stage(rdm_core::builtin_kinds::TASK, self.status),
+            "lifecycle": stage(rdm_core::vocabulary::TASK, self.status),
             "priority": self.priority,
             "created": self.created,
             "body": self.body,
@@ -420,7 +442,7 @@ impl ItemsStub {
         let slug = input["slug"].as_str().unwrap_or_default();
         let mut record = self.find_task(slug)?.record();
         record["status"] = json!("needs-review");
-        record["lifecycle"] = stage(rdm_core::builtin_kinds::TASK, "needs-review");
+        record["lifecycle"] = stage(rdm_core::vocabulary::TASK, "needs-review");
         record["review_sha"] = input["sha"].clone();
         if let Some(branch) = input.get("branch") {
             record["review_branch"] = branch.clone();
@@ -455,7 +477,7 @@ impl ItemsStub {
         let task = self.find_task(slug)?;
         let mut record = task.record();
         record["status"] = json!("done");
-        record["lifecycle"] = stage(rdm_core::builtin_kinds::TASK, "done");
+        record["lifecycle"] = stage(rdm_core::vocabulary::TASK, "done");
         record["body"] = json!(folded_body(
             task.body,
             input["roadmap"].as_str().unwrap_or_default(),
