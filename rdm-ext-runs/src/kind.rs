@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use rdm_core::builtin_kinds::ACTIVE;
 use rdm_core::describe::{EntityInfo, FieldInfo};
+use rdm_core::document::DeclaredKeys;
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::store::RelPath;
@@ -48,6 +49,7 @@ pub const RUN_KIND: KindSpec = KindSpec {
     view_check: Some(run_check),
     hooks: KindHooks {
         describe: Some(run_entity),
+        declared_keys: Some(<Run as DeclaredKeys>::declared_keys),
         ..KindHooks::NONE
     },
     parts: None,

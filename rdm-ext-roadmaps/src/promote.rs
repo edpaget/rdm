@@ -14,7 +14,7 @@ use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::KindRegistry;
-use rdm_core::model::{Phase, PhaseStatus, Roadmap, Task};
+use rdm_core::model::{Phase, PhaseStatus, Roadmap};
 use rdm_core::store::{RelPath, Store};
 use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
 
@@ -38,6 +38,19 @@ fn task_path(kinds: &KindRegistry, project: &str, slug: &str) -> Result<RelPath>
     kinds
         .doc_path(&doc, project)
         .ok_or_else(|| rdm_core::kind_links::missing(kinds, &doc).into())
+}
+
+/// Every frontmatter key the host's task kind declares, through its
+/// [`declared_keys`](rdm_core::kind::KindHooks::declared_keys) hook: what
+/// tells the task's own keys from the unknown ones promote carries onto the
+/// phase. [`Error::TaskKeysUndeclared`] when the host does not know the
+/// kind, or its task kind declares no keys.
+fn task_keys(kinds: &KindRegistry) -> Result<&'static [&'static str]> {
+    kinds
+        .kind(rdm_core::vocabulary::TASK)
+        .and_then(|kind| kind.hooks().declared_keys)
+        .map(|keys| keys())
+        .ok_or(Error::TaskKeysUndeclared)
 }
 
 /// The task's document, read raw at `path`.
@@ -70,7 +83,8 @@ fn read_doc(store: &impl Store, path: &RelPath) -> Result<Doc> {
 /// among others when a task key the phase does not declare aliases an
 /// anchor on one it does. Serialization fails before anything is written.
 /// `task.get`'s error ([`Error::Host`]) when it fails for any reason but
-/// the task's absence.
+/// the task's absence. [`Error::TaskKeysUndeclared`] before anything is
+/// written when the host's task kind declares no frontmatter keys.
 ///
 /// Writing the roadmap also returns [`CoreError::LinksFloorConfigParse`] if
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
@@ -83,6 +97,7 @@ pub fn promote_task<S: Store + Calls>(
     roadmap_slug: &str,
 ) -> Result<Document<Roadmap>> {
     let task = read_task(store, project, task_slug)?;
+    let task_keys = task_keys(store.kinds())?;
     let task_path = task_path(store.kinds(), project, task_slug)?;
     let task_doc = read_doc(store, &task_path)?;
 
@@ -144,7 +159,7 @@ pub fn promote_task<S: Store + Calls>(
         body: task.body,
         // The phase succeeds the task, whose file is deleted below: its
         // unknown keys move onto the phase, but for any a phase declares.
-        unknown: UnknownKeys::undeclared_in(task_doc.entries(), Task::declared_keys())
+        unknown: UnknownKeys::undeclared_in(task_doc.entries(), task_keys)
             .undeclared_by(Phase::declared_keys()),
     };
 

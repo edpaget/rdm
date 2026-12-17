@@ -117,6 +117,12 @@ pub enum Error {
         /// Its terminal status.
         status: rdm_core::model::PhaseStatus,
     },
+    /// Promoting a task needs the task kind's declared frontmatter keys, to
+    /// tell the task's own keys from the unknown ones it carries onto the
+    /// phase, and the host's registry has none: it does not know the task
+    /// kind, or its task kind declares no
+    /// [`declared_keys`](rdm_core::kind::KindHooks::declared_keys) hook.
+    TaskKeysUndeclared,
     /// The kernel refused to relocate a document between layouts. A store
     /// failure is reported as [`Error::Core`] instead; archive and unarchive
     /// check that what they move exists first, so any other refusal is
@@ -210,6 +216,11 @@ impl fmt::Display for Error {
                  phase create <slug> --number <n>; nothing was changed"
             ),
             Error::Relocate(err) => fmt::Display::fmt(err, f),
+            Error::TaskKeysUndeclared => f.write_str(
+                "cannot promote a task: the host's task kind declares no frontmatter keys, so \
+                 the task's own keys cannot be told from the ones to carry onto the phase; \
+                 nothing was changed",
+            ),
             Error::TaskAlreadyConsolidated(slug) => {
                 write!(
                     f,
@@ -290,7 +301,7 @@ impl Error {
             | Error::PhaseEstimateConflict(..)
             | Error::TaskAlreadyConsolidated(..)
             | Error::SplitTerminalPhase { .. } => ErrorClass::Conflict,
-            Error::Relocate(..) => ErrorClass::Internal,
+            Error::Relocate(..) | Error::TaskKeysUndeclared => ErrorClass::Internal,
         }
     }
 

@@ -108,6 +108,7 @@ static ROADMAP_KIND: KindSpec = KindSpec {
         missing: Some(roadmap_missing),
         commit_refs: None,
         describe: Some(<crate::model::Roadmap as crate::describe::Describe>::describe),
+        declared_keys: Some(<Roadmap as DeclaredKeys>::declared_keys),
     },
     parts: None,
 };
@@ -149,6 +150,7 @@ static PHASE_KIND: KindSpec = KindSpec {
         missing: Some(phase_missing),
         commit_refs: None,
         describe: Some(<crate::model::Phase as crate::describe::Describe>::describe),
+        declared_keys: Some(<Phase as DeclaredKeys>::declared_keys),
     },
     parts: None,
 };
@@ -175,6 +177,7 @@ static TASK_KIND: KindSpec = KindSpec {
         missing: Some(task_missing),
         commit_refs: None,
         describe: Some(<crate::model::Task as crate::describe::Describe>::describe),
+        declared_keys: Some(<Task as DeclaredKeys>::declared_keys),
     },
     parts: None,
 };
@@ -216,6 +219,7 @@ static PLAN_KIND: KindSpec = KindSpec {
         missing: Some(plan_missing),
         commit_refs: None,
         describe: None,
+        declared_keys: Some(<Plan as DeclaredKeys>::declared_keys),
     },
     parts: None,
 };
@@ -248,6 +252,7 @@ static REVIEW_KIND: KindSpec = KindSpec {
         missing: Some(review_missing),
         commit_refs: Some(review_field_commits),
         describe: Some(<crate::model::Review as crate::describe::Describe>::describe),
+        declared_keys: Some(<Review as DeclaredKeys>::declared_keys),
     },
     parts: Some(Parts {
         field: "comments",

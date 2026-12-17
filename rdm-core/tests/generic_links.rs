@@ -140,6 +140,7 @@ const TICKET: KindSpec = KindSpec {
         missing: Some(ticket_missing),
         commit_refs: Some(ticket_commits),
         describe: None,
+        declared_keys: None,
     },
     parts: None,
 };

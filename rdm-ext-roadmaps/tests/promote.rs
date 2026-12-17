@@ -250,6 +250,48 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
     assert_eq!(store.read(&path).unwrap(), content);
 }
 
+/// `kinds` with its `task` kind declaring no frontmatter keys.
+fn without_task_keys(kinds: &rdm_core::kind::KindRegistry) -> rdm_core::kind::KindRegistry {
+    let mut out = rdm_core::kind::KindRegistry::new();
+    for kind in kinds.kinds() {
+        let mut spec = *kind.spec();
+        if spec.name == rdm_core::vocabulary::TASK {
+            spec.hooks.declared_keys = None;
+        }
+        out.register(spec).unwrap();
+    }
+    out
+}
+
+#[test]
+fn promote_task_refuses_a_task_kind_that_declares_no_keys() {
+    let mut store = setup();
+    write_task(
+        &mut store,
+        "fix",
+        &task("fix", TaskStatus::Open, None, "Body.\n"),
+    );
+    store.commit().unwrap();
+    let path = rdm_core::paths::task_path(PROJECT, "fix");
+    let content = store.read(&path).unwrap();
+    let kinds = without_task_keys(rdm_core::builtin_kinds::builtin());
+
+    let result = promote_task(
+        &mut StoreItems::new(&mut store).with_kinds(&kinds),
+        PROJECT,
+        "fix",
+        "fix-map",
+    );
+    assert!(
+        matches!(result, Err(Error::TaskKeysUndeclared)),
+        "{result:?}"
+    );
+
+    assert!(!store.exists(&rdm_core::paths::roadmap_path(PROJECT, "fix-map")));
+    assert!(!store.exists(&rdm_core::paths::phase_path(PROJECT, "fix-map", "fix")));
+    assert_eq!(store.read(&path).unwrap(), content);
+}
+
 // -- consolidate --
 
 #[test]

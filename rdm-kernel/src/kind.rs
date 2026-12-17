@@ -103,6 +103,10 @@ pub struct KindHooks {
     /// What the kind's documents look like, as `rdm describe` lists it. A
     /// kind without one is not listed.
     pub describe: Option<fn() -> crate::describe::EntityInfo>,
+    /// Every top-level frontmatter key the kind's typed view reads, in the
+    /// order it writes them. A kind without one has no typed view whose
+    /// keys a reader of its raw documents could tell from unknown ones.
+    pub declared_keys: Option<fn() -> &'static [&'static str]>,
 }
 
 /// The structural source-commit references of the document stored at a path
@@ -115,6 +119,7 @@ impl KindHooks {
         missing: None,
         commit_refs: None,
         describe: None,
+        declared_keys: None,
     };
 }
 
@@ -2054,6 +2059,32 @@ mod tests {
             registry.register(*spec).unwrap();
         }
         registry
+    }
+
+    const WIDGET_KEYS: &[&str] = &["title", "status"];
+
+    fn widget_keys() -> &'static [&'static str] {
+        WIDGET_KEYS
+    }
+
+    #[test]
+    fn a_kind_declares_its_frontmatter_keys_through_its_hooks() {
+        let declaring = KindSpec {
+            hooks: KindHooks {
+                declared_keys: Some(widget_keys),
+                ..KindHooks::NONE
+            },
+            ..widget()
+        };
+        let registry = registry_with(&[declaring]);
+        let keys = registry
+            .kind("widget")
+            .unwrap()
+            .hooks()
+            .declared_keys
+            .expect("the spec's hook is read back");
+        assert_eq!(keys(), WIDGET_KEYS);
+        assert!(KindHooks::NONE.declared_keys.is_none());
     }
 
     fn put(store: &mut MemoryStore, path: &str, content: &str) {
