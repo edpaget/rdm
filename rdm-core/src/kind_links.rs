@@ -237,14 +237,30 @@ pub struct PartAnnotation {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
 /// use rdm_core::error::Error;
-/// use rdm_core::kind::DocRef;
+/// use rdm_core::kernel::error::ViewError;
+/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::kind_links::missing;
 ///
-/// let task = missing(builtin(), &DocRef::new("task", "fix"));
-/// assert!(matches!(task, Error::TaskNotFound(slug) if slug == "fix"));
-/// let gadget = missing(builtin(), &DocRef::new("gadget", "g"));
+/// fn no_widget(doc: &DocRef) -> ViewError {
+///     ViewError::new(Error::DocumentNotFound(format!("no widget called {}", doc.id())))
+/// }
+///
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks { missing: Some(no_widget), ..KindHooks::NONE },
+///     parts: None,
+/// }).unwrap();
+/// let widget = missing(&kinds, &DocRef::new("widget", "bolt"));
+/// assert!(matches!(widget, Error::DocumentNotFound(text) if text == "no widget called bolt"));
+/// let gadget = missing(&kinds, &DocRef::new("gadget", "g"));
 /// assert!(matches!(gadget, Error::DocumentNotFound(label) if label == "gadget/g"));
 /// ```
 #[must_use]

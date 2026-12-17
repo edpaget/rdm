@@ -430,12 +430,27 @@ impl Describe for crate::model::Review {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
-/// use rdm_core::describe::all_entities;
+/// use rdm_core::describe::{EntityInfo, all_entities};
+/// use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 ///
-/// let names: Vec<&str> = all_entities(builtin()).iter().map(|e| e.name).collect();
-/// assert_eq!(names[0], "project");
-/// assert!(names.contains(&"task"));
+/// fn widget() -> EntityInfo {
+///     EntityInfo { name: "widget", description: "A widget.", fields: Vec::new() }
+/// }
+///
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks { describe: Some(widget), ..KindHooks::NONE },
+///     parts: None,
+/// }).unwrap();
+/// let names: Vec<&str> = all_entities(&kinds).iter().map(|e| e.name).collect();
+/// assert_eq!(names, ["project", "widget"]);
 /// ```
 #[must_use]
 pub fn all_entities(kinds: &KindRegistry) -> Vec<EntityInfo> {

@@ -37,15 +37,33 @@ pub struct Document<T> {
     /// # Examples
     ///
     /// ```
-    /// use rdm_core::document::Document;
-    /// use rdm_core::model::{Task, TaskStatus};
+    /// use rdm_core::document::{DeclaredKeys, Document};
+    /// use serde::{Deserialize, Serialize};
     ///
-    /// let content = "---\nproject: p\ntitle: T\nstatus: open\npriority: low\n\
-    ///                created: 2026-03-14\nowner_tool: 1.10\n---\n\nBody.\n";
-    /// let mut doc: Document<Task> = Document::parse(content).unwrap();
+    /// #[derive(Serialize, Deserialize)]
+    /// #[serde(rename_all = "kebab-case")]
+    /// enum Status {
+    ///     Open,
+    ///     InProgress,
+    /// }
+    ///
+    /// #[derive(Serialize, Deserialize)]
+    /// struct Note {
+    ///     title: String,
+    ///     status: Status,
+    /// }
+    ///
+    /// impl DeclaredKeys for Note {
+    ///     fn declared_keys() -> &'static [&'static str] {
+    ///         rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    ///     }
+    /// }
+    ///
+    /// let content = "---\ntitle: T\nstatus: open\nowner_tool: 1.10\n---\n\nBody.\n";
+    /// let mut doc: Document<Note> = Document::parse(content).unwrap();
     /// assert!(!doc.unknown.is_empty());
     ///
-    /// doc.frontmatter.status = TaskStatus::InProgress;
+    /// doc.frontmatter.status = Status::InProgress;
     /// let rendered = doc.render().unwrap();
     /// assert!(rendered.contains("status: in-progress\n"));
     /// assert!(rendered.contains("owner_tool: 1.10\n"));
@@ -89,16 +107,34 @@ where
     ///
     /// ```
     /// use rdm_core::doc::Doc;
-    /// use rdm_core::document::Document;
-    /// use rdm_core::model::{Task, TaskStatus};
+    /// use rdm_core::document::{DeclaredKeys, Document};
+    /// use serde::{Deserialize, Serialize};
     ///
-    /// let content = "---\nproject: p\ntitle: T\nstatus: open\npriority: low\n\
-    ///                created: 2026-03-14\nowner_tool: 1.10\n---\n\nBody.\n";
+    /// #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    /// #[serde(rename_all = "kebab-case")]
+    /// enum Status {
+    ///     Open,
+    ///     InProgress,
+    /// }
+    ///
+    /// #[derive(Serialize, Deserialize)]
+    /// struct Note {
+    ///     title: String,
+    ///     status: Status,
+    /// }
+    ///
+    /// impl DeclaredKeys for Note {
+    ///     fn declared_keys() -> &'static [&'static str] {
+    ///         rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    ///     }
+    /// }
+    ///
+    /// let content = "---\ntitle: T\nstatus: open\nowner_tool: 1.10\n---\n\nBody.\n";
     /// let doc = Doc::parse(content).unwrap();
-    /// let task: Document<Task> = Document::from_doc(doc).unwrap();
-    /// assert_eq!(task.frontmatter.status, TaskStatus::Open);
-    /// assert!(!task.unknown.is_empty());
-    /// assert_eq!(task.to_doc().unwrap().render().unwrap(), content);
+    /// let note: Document<Note> = Document::from_doc(doc).unwrap();
+    /// assert_eq!(note.frontmatter.status, Status::Open);
+    /// assert!(!note.unknown.is_empty());
+    /// assert_eq!(note.to_doc().unwrap().render().unwrap(), content);
     /// ```
     ///
     /// # Errors
@@ -220,6 +256,7 @@ mod tests {
     use crate::model::{
         Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget, Task, TaskStatus,
     };
+    use crate::test_fixture::{Ticket, TicketStatus};
     use chrono::NaiveDate;
 
     #[test]
@@ -1411,22 +1448,18 @@ Still loads.
         when: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\n\
         meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n";
 
-    fn task_document() -> Document<Task> {
+    fn task_document() -> Document<Ticket> {
         Document {
-            frontmatter: Task {
+            frontmatter: Ticket {
                 project: "p".to_string(),
                 title: "Fix bug".to_string(),
-                status: TaskStatus::Open,
+                status: TicketStatus::Open,
                 priority: Priority::High,
                 created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
                 tags: Some(vec!["data".to_string()]),
                 completed: None,
                 commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
                 close_reason: None,
-                gate_override: None,
             },
             body: "Details.\n".to_string(),
             unknown: UnknownKeys::default(),
@@ -1437,11 +1470,11 @@ Still loads.
     fn an_unknown_value_is_written_back_as_its_source_text() {
         let declared = task_document();
         let content = with_block(&declared.render().unwrap(), UNKNOWN_BLOCK);
-        let mut doc = Document::<Task>::parse(&content).unwrap();
+        let mut doc = Document::<Ticket>::parse(&content).unwrap();
         assert_eq!(doc.frontmatter, declared.frontmatter);
         assert!(!doc.unknown.is_empty());
 
-        doc.frontmatter.status = TaskStatus::InProgress;
+        doc.frontmatter.status = TicketStatus::InProgress;
         let mutated = Document {
             unknown: UnknownKeys::default(),
             ..doc.clone()
@@ -1467,7 +1500,7 @@ Still loads.
             "meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n",
         ] {
             let content = with_block(&declared, entry);
-            let doc = Document::<Task>::parse(&content).unwrap();
+            let doc = Document::<Ticket>::parse(&content).unwrap();
             assert_eq!(doc.render().unwrap(), content, "{entry:?}");
         }
     }
@@ -1960,7 +1993,7 @@ Still loads.
     fn a_type_error_before_a_syntax_error_is_reported_as_before() {
         let content = "---\nproject: p\ntitle: T\nstatus: bogus\npriority: high\n\
                        created: 2026-03-14\nbroken: [unclosed\n---\n\nBody.\n";
-        let Err(Error::FrontmatterParse(err)) = Document::<Task>::parse(content) else {
+        let Err(Error::FrontmatterParse(err)) = Document::<Ticket>::parse(content) else {
             panic!("expected a FrontmatterParse error");
         };
         assert_eq!(
@@ -2088,8 +2121,8 @@ Still loads.
         for block in ["close_reason: |\n  done\n", "note: |\n  two\n  lines\n"] {
             let content = with_block(task, block);
             assert_eq!(
-                Document::<Task>::from_doc(Doc::parse(&content).unwrap()).unwrap(),
-                Document::<Task>::parse(&content).unwrap(),
+                Document::<Ticket>::from_doc(Doc::parse(&content).unwrap()).unwrap(),
+                Document::<Ticket>::parse(&content).unwrap(),
                 "{block:?}"
             );
         }
@@ -2099,11 +2132,11 @@ Still loads.
     fn from_doc_reports_a_type_error_with_its_line() {
         let content = "---\nproject: p\ntitle: T\nstatus: bogus\npriority: high\n\
                        created: 2026-03-14\n---\n\nBody.\n";
-        let Err(Error::FrontmatterParse(parsed)) = Document::<Task>::parse(content) else {
+        let Err(Error::FrontmatterParse(parsed)) = Document::<Ticket>::parse(content) else {
             panic!("expected a FrontmatterParse error from parse");
         };
         let Err(Error::FrontmatterParse(viewed)) =
-            Document::<Task>::from_doc(Doc::parse(content).unwrap())
+            Document::<Ticket>::from_doc(Doc::parse(content).unwrap())
         else {
             panic!("expected a FrontmatterParse error from from_doc");
         };
@@ -2117,7 +2150,7 @@ Still loads.
         let content = "---\nphase: 1\nproject: p\ntitle: T\nstatus: in-progress\n\
                        priority: high\ncreated: 2026-03-14\nother_tool: 1.10\n---\n\nBody.\n";
         let doc = Doc::parse(content).unwrap();
-        let task = Document::<Task>::from_doc(doc.clone()).unwrap();
+        let task = Document::<Ticket>::from_doc(doc.clone()).unwrap();
         let phase = Document::<Phase>::from_doc(doc).unwrap();
         assert_eq!(phase.frontmatter.phase, 1);
         assert_eq!(phase.frontmatter.status, PhaseStatus::InProgress);
@@ -2145,7 +2178,7 @@ Still loads.
         // What neither kind declares is what promote_task carries from the
         // task to a phase.
         assert_eq!(
-            phase.unknown.undeclared_by(Task::declared_keys()),
+            phase.unknown.undeclared_by(Ticket::declared_keys()),
             task.unknown.undeclared_by(Phase::declared_keys())
         );
     }
@@ -2154,8 +2187,8 @@ Still loads.
     fn unknown_keys_keep_their_relative_order() {
         let content = "---\nzeta: 1\nproject: p\ntitle: T\nalpha: [b, a]\nstatus: open\n\
                        priority: high\ncreated: 2026-03-14\nmid:\n  k: v\n---\n\nBody.\n";
-        let mut doc = Document::<Task>::parse(content).unwrap();
-        doc.frontmatter.status = TaskStatus::InProgress;
+        let mut doc = Document::<Ticket>::parse(content).unwrap();
+        doc.frontmatter.status = TicketStatus::InProgress;
         assert_eq!(
             doc.render().unwrap(),
             "---\nproject: p\ntitle: T\nstatus: in-progress\npriority: high\n\
@@ -2167,9 +2200,12 @@ Still loads.
     fn unknown_keys_move_after_the_declared_keys_once() {
         let content = "---\nzeta: 1\nproject: p\ntitle: T\nalpha: [b, a]\nstatus: open\n\
                        priority: high\ncreated: 2026-03-14\nmid:\n  k: v\n---\n\nBody.\n";
-        let first = Document::<Task>::parse(content).unwrap().render().unwrap();
+        let first = Document::<Ticket>::parse(content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_ne!(first, content);
-        let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+        let second = Document::<Ticket>::parse(&first).unwrap().render().unwrap();
         assert_eq!(second, first);
     }
 
@@ -2187,13 +2223,13 @@ Still loads.
             "note: |\n  two\n  lines\nafter: 1\n",
         ] {
             let content = with_block(&declared, block);
-            let mut doc = Document::<Task>::parse(&content).unwrap();
-            doc.frontmatter.status = TaskStatus::Done;
+            let mut doc = Document::<Ticket>::parse(&content).unwrap();
+            doc.frontmatter.status = TicketStatus::Done;
             let first = doc.render().unwrap();
             let mut expected = frontmatter_value(&content);
             expected["status"] = serde_json::json!("done");
             assert_eq!(frontmatter_value(&first), expected, "{block:?}\n{first}");
-            let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+            let second = Document::<Ticket>::parse(&first).unwrap().render().unwrap();
             assert_eq!(second, first, "{block:?}");
         }
     }
@@ -2206,14 +2242,17 @@ Still loads.
                 "---\nnote: {header}\n  two\n  lines\n\nproject: p\ntitle: T\nstatus: open\n\
                  priority: high\ncreated: 2026-03-14\n---\n\nBody.\n"
             );
-            let doc = Document::<Task>::parse(&content).unwrap();
+            let doc = Document::<Ticket>::parse(&content).unwrap();
             let written = doc.render().unwrap();
             assert_eq!(
                 frontmatter_value(&written),
                 frontmatter_value(&content),
                 "{header}\n{written}"
             );
-            let again = Document::<Task>::parse(&written).unwrap().render().unwrap();
+            let again = Document::<Ticket>::parse(&written)
+                .unwrap()
+                .render()
+                .unwrap();
             assert_eq!(again, written, "{header}");
         }
     }
@@ -2221,7 +2260,10 @@ Still loads.
     #[test]
     fn an_unknown_key_with_no_value_is_kept() {
         let content = with_block(&task_document().render().unwrap(), "foo:\nbar:   \n");
-        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        let written = Document::<Ticket>::parse(&content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_eq!(
             written,
             with_block(&task_document().render().unwrap(), "foo:\nbar:\n")
@@ -2233,7 +2275,10 @@ Still loads.
     fn an_unknown_value_rdm_quotes_to_read_is_kept_bare() {
         let block = "hex: 0X1F\nlimit: .inf\nhuge: 1e999\nnan: -.nan\n";
         let content = with_block(&task_document().render().unwrap(), block);
-        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        let written = Document::<Ticket>::parse(&content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_eq!(written, content);
     }
 
@@ -2241,7 +2286,7 @@ Still loads.
     fn a_tagged_or_anchored_unknown_value_is_kept() {
         let block = "tagged: !!str 1.10\n!!str key: v\na: &x [p, q]\nb: *x\n&k c: *k\n";
         let content = with_block(&task_document().render().unwrap(), block);
-        let doc = Document::<Task>::parse(&content).unwrap();
+        let doc = Document::<Ticket>::parse(&content).unwrap();
         let written = doc.render().unwrap();
         assert_eq!(written, content);
         let value = frontmatter_value(&written);
@@ -2254,7 +2299,10 @@ Still loads.
     fn a_repeated_unknown_key_and_a_merge_key_are_each_kept() {
         let block = "dup: 1\n<<: {x: 1}\ndup: 2\n";
         let content = with_block(&task_document().render().unwrap(), block);
-        let written = Document::<Task>::parse(&content).unwrap().render().unwrap();
+        let written = Document::<Ticket>::parse(&content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_eq!(written, content);
     }
 
@@ -2263,7 +2311,7 @@ Still loads.
         let content = "---\r\nproject: p\r\nver: 1.10\r\ntitle: T\r\nstatus: open\r\n\
                        meta:\r\n  owner: x\r\n  note: |\r\n    two\r\n    lines\r\n\
                        priority: high\r\ncreated: 2026-03-14\r\nlast: |\r\n  end\r\n---\r\n\r\nBody.\r\n";
-        let doc = Document::<Task>::parse(content).unwrap();
+        let doc = Document::<Ticket>::parse(content).unwrap();
         let written = doc.render().unwrap();
         assert!(
             !written[..written.find("\n---\n").unwrap()].contains('\r'),
@@ -2275,7 +2323,10 @@ Still loads.
             "{written}"
         );
         assert_eq!(
-            Document::<Task>::parse(&written).unwrap().render().unwrap(),
+            Document::<Ticket>::parse(&written)
+                .unwrap()
+                .render()
+                .unwrap(),
             written
         );
     }
@@ -2284,7 +2335,7 @@ Still loads.
     fn an_unknown_value_aliasing_a_declared_anchor_is_refused_on_write() {
         let content = "---\nproject: p\ntitle: &t T\nstatus: open\npriority: high\n\
                        created: 2026-03-14\ncopy: *t\n---\n\nBody.\n";
-        let doc = Document::<Task>::parse(content).unwrap();
+        let doc = Document::<Ticket>::parse(content).unwrap();
         assert_eq!(doc.frontmatter.title, "T");
         let Err(Error::FrontmatterParse(err)) = doc.render() else {
             panic!("expected a FrontmatterParse error");
@@ -2298,7 +2349,7 @@ Still loads.
         let content = "---\n  project: p\n  title: T\n  meta:\n    owner: x\n    ids: [1.10]\n\
                        \x20 status: open\n  priority: high\n  created: 2026-03-14\n  tail: 0123\n\
                        ---\n\nBody.\n";
-        let doc = Document::<Task>::parse(content).unwrap();
+        let doc = Document::<Ticket>::parse(content).unwrap();
         let written = doc.render().unwrap();
         assert_eq!(
             written,
@@ -2334,13 +2385,13 @@ Still loads.
                      \x20 created: 2026-03-14\n{entry}---\n\nBody.\n"
                 ),
             ] {
-                let mut doc = Document::<Task>::parse(&content).unwrap();
-                doc.frontmatter.status = TaskStatus::InProgress;
+                let mut doc = Document::<Ticket>::parse(&content).unwrap();
+                doc.frontmatter.status = TicketStatus::InProgress;
                 let first = doc.render().unwrap();
                 let mut expected = frontmatter_value(&content);
                 expected["status"] = serde_json::json!("in-progress");
                 assert_eq!(frontmatter_value(&first), expected, "{content}\n{first}");
-                let second = Document::<Task>::parse(&first).unwrap().render().unwrap();
+                let second = Document::<Ticket>::parse(&first).unwrap().render().unwrap();
                 assert_eq!(second, first, "{content}");
             }
         }
@@ -2350,7 +2401,10 @@ Still loads.
     fn an_unknown_block_scalar_in_an_indented_frontmatter_is_its_source_text_outdented() {
         let content = "---\n  project: p\n  title: T\n  note: |+\n    a\n    b\n\n  status: open\n\
                        \x20 priority: high\n  created: 2026-03-14\n---\n\nBody.\n";
-        let written = Document::<Task>::parse(content).unwrap().render().unwrap();
+        let written = Document::<Ticket>::parse(content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_eq!(
             written,
             "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
@@ -2362,7 +2416,10 @@ Still loads.
     fn an_unknown_key_in_a_flow_frontmatter_is_kept() {
         let content = "---\n{project: p, title: T, ver: 1.10, status: open, priority: high,\n\
                        created: 2026-03-14, pair: [x, y]}\n---\n\nBody.\n";
-        let written = Document::<Task>::parse(content).unwrap().render().unwrap();
+        let written = Document::<Ticket>::parse(content)
+            .unwrap()
+            .render()
+            .unwrap();
         assert_eq!(
             written,
             "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\

@@ -48,6 +48,9 @@ pub mod root;
 /// Which source repository a command reads from, as a pure decision shared
 /// by `rdm link check` and `rdm review --on change/…`.
 pub mod source_select;
+/// A frontmatter type for the generic document and frontmatter tests.
+#[cfg(test)]
+pub(crate) mod test_fixture;
 pub mod vocabulary;
 /// The worktree observation vocabulary the worktrees extension answers in
 /// and the `reviewed` transition gate's cleanliness precondition reads.

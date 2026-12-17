@@ -78,17 +78,23 @@ pub fn project_path(project: &str) -> RelPath {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::paths::describe_path;
 ///
-/// let kinds = builtin();
-/// assert_eq!(describe_path(kinds, "projects/rdm/tasks/fix-bug.md"), "task/fix-bug");
-/// assert_eq!(describe_path(kinds, "projects/rdm/roadmaps/auth/roadmap.md"), "roadmap/auth");
-/// assert_eq!(
-///     describe_path(kinds, "projects/rdm/roadmaps/auth/phase-1-design.md"),
-///     "phase/auth/phase-1-design"
-/// );
-/// assert_eq!(describe_path(kinds, "rdm.toml"), "rdm.toml");
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: None,
+/// }).unwrap();
+/// assert_eq!(describe_path(&kinds, "projects/rdm/widgets/bolt.md"), "widget/bolt");
+/// assert_eq!(describe_path(&kinds, "rdm.toml"), "rdm.toml");
 /// ```
 #[must_use]
 pub fn describe_path(kinds: &crate::kind::KindRegistry, path: &str) -> String {

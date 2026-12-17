@@ -2070,18 +2070,29 @@ pub fn item_path_for(
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
-/// use rdm_core::kind::DocRef;
+/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::ops::links::{
 ///     CodeLinkFinding, LinkCheckReport, ReferringDoc, verify_source_links,
 /// };
 /// use rdm_core::source::MemorySourceRepo;
 ///
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: None,
+/// }).unwrap();
 /// let source = MemorySourceRepo::new()
 ///     .with_rev("main", &"a".repeat(40))
 ///     .with_file("main", "src/lib.rs", "fn main() {}\n");
 /// let link = |path: &str| CodeLinkFinding {
-///     document: ReferringDoc::new(builtin(), &DocRef::new("task", "t"), None).unwrap(),
+///     document: ReferringDoc::new(&kinds, &DocRef::new("widget", "w"), None).unwrap(),
 ///     byte_range: 0..1,
 ///     path: path.to_string(),
 ///     rev: None,

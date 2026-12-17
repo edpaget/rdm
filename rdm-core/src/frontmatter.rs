@@ -14,7 +14,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{Anchor, Phase, PhaseStatus, ReviewTarget, Task};
+    use crate::model::{Anchor, Phase, PhaseStatus, ReviewTarget};
+    use crate::test_fixture::{Ticket, TicketStatus};
 
     /// Scalars the old writer left bare and the old reader gave back as
     /// strings, though a YAML 1.1 reader takes them for booleans or numbers
@@ -40,7 +41,7 @@ mod tests {
     fn a_bare_word_stays_a_string_in_a_typed_field() {
         for word in BARE_WORDS {
             let yaml = format!("{}tags:\n- {word}\n- z\n", task_titled(word));
-            let task: Task = from_str(&yaml).unwrap();
+            let task: Ticket = from_str(&yaml).unwrap();
             assert_eq!(task.title, word);
             assert_eq!(task.tags, Some(vec![word.to_string(), "z".to_string()]));
         }
@@ -198,10 +199,10 @@ mod tests {
             .map(|number| format!("- {number}\n"))
             .collect();
         let yaml = format!("{}junk:\n{junk}tags:\n- z\n", task_titled("T"));
-        let task: Task = from_str(&yaml).unwrap();
+        let task: Ticket = from_str(&yaml).unwrap();
         assert_eq!(task.project, "p");
         assert_eq!(task.title, "T");
-        assert_eq!(task.status, crate::model::TaskStatus::Open);
+        assert_eq!(task.status, TicketStatus::Open);
         assert_eq!(task.priority, crate::model::Priority::High);
         assert_eq!(task.tags, Some(vec!["z".to_string()]));
     }
@@ -265,7 +266,7 @@ mod tests {
 
     #[test]
     fn a_binary_tagged_string_is_its_text() {
-        let task: Task = from_str(&task_titled("!!binary aGk=")).unwrap();
+        let task: Ticket = from_str(&task_titled("!!binary aGk=")).unwrap();
         assert_eq!(task.title, "aGk=");
     }
 
@@ -275,19 +276,19 @@ mod tests {
     fn a_line_separator_in_a_quoted_scalar_reads_as_a_break_and_keeps_the_next_key() {
         for separator in ['\u{2028}', '\u{2029}'] {
             // What the old writer produced for the title `a<separator>b`.
-            let task: Task = from_str(&task_titled(&format!("'a{separator}  b'"))).unwrap();
+            let task: Ticket = from_str(&task_titled(&format!("'a{separator}  b'"))).unwrap();
             assert_eq!(task.title, "a b");
             assert_eq!(task.project, "p");
-            assert_eq!(task.status, crate::model::TaskStatus::Open);
+            assert_eq!(task.status, TicketStatus::Open);
         }
     }
 
     #[test]
     fn a_line_separator_in_a_block_scalar_reads_as_a_break_and_keeps_the_next_key() {
         // What the old writer produced for `one\ntwo<LS>three\n`.
-        let task: Task = from_str(&task_titled("|\n  one\n  two\u{2028}  three")).unwrap();
+        let task: Ticket = from_str(&task_titled("|\n  one\n  two\u{2028}  three")).unwrap();
         assert_eq!(task.title, "one\ntwo\nthree\n");
-        assert_eq!(task.status, crate::model::TaskStatus::Open);
+        assert_eq!(task.status, TicketStatus::Open);
     }
 
     #[test]
@@ -296,9 +297,9 @@ mod tests {
         // the only thing between the scalar and the key after it.
         let yaml = "project: p\ntitle: |\n  one\n  two\u{2028}status: open\npriority: high\n\
                     created: 2026-03-14\n";
-        let task: Task = from_str(yaml).unwrap();
+        let task: Ticket = from_str(yaml).unwrap();
         assert_eq!(task.title, "one\ntwo\n");
-        assert_eq!(task.status, crate::model::TaskStatus::Open);
+        assert_eq!(task.status, TicketStatus::Open);
         assert_eq!(task.priority, crate::model::Priority::High);
     }
 
@@ -536,7 +537,7 @@ mod tests {
         }
 
         // And as the models hold them.
-        let task: Task = from_str(&format!("{}tags:\n- yes\n", task_titled("T"))).unwrap();
+        let task: Ticket = from_str(&format!("{}tags:\n- yes\n", task_titled("T"))).unwrap();
         assert_eq!(
             to_string(&task).unwrap(),
             "project: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
