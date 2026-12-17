@@ -304,6 +304,7 @@ mod tests {
             searchable: false,
             ref_keys: &[],
             commit: None,
+            statuses: &[],
         },
         references: &[
             ReferenceField {

@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.5`.** It is the host API version,
+**Protocol version: `0.1.6`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -54,6 +54,15 @@ linkable, but a child that decodes edges against the `0.1.4` schema
 stays within `0.1` for the reason given above. An extension that reads
 links to parts should require `"^0.1.5"`, since an older host sends one as
 a `doc` target whose ID holds the `#`.
+
+`0.1.6` adds a kind's declared status values to the registry: an optional
+`statuses` list on its `roles`, each entry a stored `value` and the
+lifecycle `stage` it stands for (`pending`, `in-progress`, `needs-review`,
+`reviewed`, `done`, `blocked` or `wont-fix`). The task and phase kinds
+declare theirs. It is additive: a `0.1.5` kind decodes to one that declares
+no statuses, and a kind that declares none encodes no `statuses`. An
+extension that reads another kind's statuses through the registry should
+require `"^0.1.6"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -745,7 +754,18 @@ cross: in the child no kind has one.
               "status": { "type": "string" },
               "searchable": { "type": "boolean" },
               "ref_keys": { "type": "array", "items": { "type": "string" } },
-              "commit": { "type": "string" }
+              "commit": { "type": "string" },
+              "statuses": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["value", "stage"],
+                  "properties": {
+                    "value": { "type": "string" },
+                    "stage": { "enum": ["pending", "in-progress", "needs-review", "reviewed", "done", "blocked", "wont-fix"] }
+                  }
+                }
+              }
             }
           },
           "references": {
@@ -1116,7 +1136,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.5"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.6"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

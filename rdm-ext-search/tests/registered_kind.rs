@@ -45,6 +45,7 @@ fn spec(
             searchable,
             ref_keys: &[],
             commit: None,
+            statuses: &[],
         },
         references: &[],
         view_check: None,

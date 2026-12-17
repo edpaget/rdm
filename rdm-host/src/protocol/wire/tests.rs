@@ -256,6 +256,7 @@ fn the_registry_round_trips() {
                 searchable: true,
                 ref_keys: &[],
                 commit: None,
+                statuses: &[],
             },
             references: &[],
             view_check: Some(accept),
@@ -345,6 +346,7 @@ fn a_kind_spec_round_trips_its_link_declarations() {
             searchable: false,
             ref_keys: &["rack", "slug"],
             commit: Some("stamped"),
+            statuses: &[],
         },
         references: &[
             ReferenceField {
@@ -412,6 +414,68 @@ fn a_kind_spec_round_trips_its_link_declarations() {
         .decode()
         .unwrap_err();
     assert_eq!(refused, "unknown backlinks role `sideways`");
+}
+
+#[test]
+fn a_kind_spec_round_trips_its_status_values() {
+    const STATUSES: &[StatusValue] = &[
+        StatusValue {
+            value: "fresh",
+            stage: Lifecycle::Pending,
+        },
+        StatusValue {
+            value: "checking",
+            stage: Lifecycle::NeedsReview,
+        },
+        StatusValue {
+            value: "scrapped",
+            stage: Lifecycle::WontFix,
+        },
+    ];
+    let spec = KindSpec {
+        name: "widget",
+        id: "{widget}",
+        layouts: &[Layout {
+            name: "active",
+            template: "projects/{project}/widgets/{widget}.md",
+        }],
+        aliases: &[],
+        roles: Roles {
+            status: Some("status"),
+            statuses: STATUSES,
+            ..Roles::default()
+        },
+        references: &[],
+        view_check: None,
+        hooks: KindHooks::default(),
+        parts: None,
+    };
+    let wire = WireKind::encode(&spec);
+    let value = serde_json::to_value(&wire).unwrap();
+    assert_eq!(
+        value["roles"]["statuses"],
+        json!([
+            {"value": "fresh", "stage": "pending"},
+            {"value": "checking", "stage": "needs-review"},
+            {"value": "scrapped", "stage": "wont-fix"},
+        ])
+    );
+    let decoded = through_json(&wire).decode().unwrap();
+    assert_eq!(decoded.roles, spec.roles);
+
+    // A kind that declares no statuses encodes none, and one from a peer
+    // that sends none decodes with none.
+    let bare = KindSpec {
+        roles: Roles::default(),
+        ..spec
+    };
+    let value = serde_json::to_value(WireKind::encode(&bare)).unwrap();
+    assert!(value["roles"].get("statuses").is_none());
+    let decoded = serde_json::from_value::<WireKind>(value)
+        .unwrap()
+        .decode()
+        .unwrap();
+    assert!(decoded.roles.statuses.is_empty());
 }
 
 #[test]

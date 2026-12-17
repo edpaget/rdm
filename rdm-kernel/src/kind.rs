@@ -301,6 +301,78 @@ pub struct Roles {
     /// stamped with, if the kind stamps one: a code link in its body that
     /// names no revision resolves at that commit.
     pub commit: Option<&'static str>,
+    /// The values the kind's [`status`](Self::status) field takes, each on
+    /// the shared [`Lifecycle`]. Empty when the kind declares none: a
+    /// reader outside its owner then compares stored spellings.
+    pub statuses: &'static [StatusValue],
+}
+
+/// The generic stage of a document's lifecycle, which every kind's own
+/// status values map onto.
+///
+/// A reader outside a kind's owner asks a stage, not the kind's own status
+/// type, whether a document is terminal, done or awaiting review. A stage is
+/// never written to a document: the stored value is the kind's own spelling,
+/// and [`Kind::stage_of`] maps it here.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_kernel::kind::Lifecycle;
+///
+/// assert!(Lifecycle::WontFix.is_terminal());
+/// assert!(!Lifecycle::WontFix.is_done());
+/// assert!(Lifecycle::NeedsReview.awaits_review());
+/// assert_eq!(serde_json::to_string(&Lifecycle::InProgress).unwrap(), "\"in-progress\"");
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Lifecycle {
+    /// Not yet begun.
+    Pending,
+    /// Underway.
+    InProgress,
+    /// Finished and awaiting review.
+    NeedsReview,
+    /// Reviewed, awaiting merge.
+    Reviewed,
+    /// Complete.
+    Done,
+    /// Waiting on something outside it.
+    Blocked,
+    /// Closed without completing.
+    WontFix,
+}
+
+impl Lifecycle {
+    /// Whether the stage ends the lifecycle: [`Done`](Self::Done) or
+    /// [`WontFix`](Self::WontFix).
+    #[must_use]
+    pub fn is_terminal(self) -> bool {
+        matches!(self, Lifecycle::Done | Lifecycle::WontFix)
+    }
+
+    /// Whether the stage is [`Done`](Self::Done).
+    #[must_use]
+    pub fn is_done(self) -> bool {
+        self == Lifecycle::Done
+    }
+
+    /// Whether the stage is [`NeedsReview`](Self::NeedsReview).
+    #[must_use]
+    pub fn awaits_review(self) -> bool {
+        self == Lifecycle::NeedsReview
+    }
+}
+
+/// One status value a kind declares, and the [`Lifecycle`] stage it stands
+/// for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StatusValue {
+    /// The value as the status field stores it.
+    pub value: &'static str,
+    /// The stage it stands for.
+    pub stage: Lifecycle,
 }
 
 impl Roles {
@@ -460,6 +532,13 @@ pub enum KindError {
     /// The kind's [`Roles::ref_keys`] is neither empty nor one key per ID
     /// variable.
     MalformedRefKeys(String),
+    /// The kind's [`Roles::statuses`] declares a value twice.
+    DuplicateStatus {
+        /// The kind declaring the values.
+        kind: String,
+        /// The repeated value.
+        value: String,
+    },
 }
 
 impl fmt::Display for KindError {
@@ -508,6 +587,9 @@ impl fmt::Display for KindError {
                 f,
                 "kind `{kind}`: reference keys must be empty or name one key per ID variable"
             ),
+            KindError::DuplicateStatus { kind, value } => {
+                write!(f, "kind `{kind}`: status value `{value}` is declared twice")
+            }
         }
     }
 }
@@ -734,6 +816,52 @@ impl Kind {
     #[must_use]
     pub fn hooks(&self) -> &KindHooks {
         &self.spec.hooks
+    }
+
+    /// The status values the kind declares, each with its [`Lifecycle`]
+    /// stage; empty when it declares none.
+    #[must_use]
+    pub fn status_values(&self) -> &'static [StatusValue] {
+        self.spec.roles.statuses
+    }
+
+    /// The [`Lifecycle`] stage of stored status `value`, or `None` when the
+    /// kind does not declare it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_kernel::kind::{KindHooks, KindRegistry, KindSpec, Layout, Lifecycle, Roles, StatusValue};
+    ///
+    /// let mut registry = KindRegistry::new();
+    /// registry.register(KindSpec {
+    ///     name: "widget",
+    ///     id: "{widget}",
+    ///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+    ///     aliases: &[],
+    ///     roles: Roles {
+    ///         status: Some("status"),
+    ///         statuses: &[
+    ///             StatusValue { value: "fresh", stage: Lifecycle::Pending },
+    ///             StatusValue { value: "shipped", stage: Lifecycle::Done },
+    ///         ],
+    ///         ..Roles::default()
+    ///     },
+    ///     references: &[],
+    ///     view_check: None,
+    ///     hooks: KindHooks::default(),
+    ///     parts: None,
+    /// }).unwrap();
+    /// let widget = registry.kind("widget").unwrap();
+    /// assert_eq!(widget.stage_of("shipped"), Some(Lifecycle::Done));
+    /// assert_eq!(widget.stage_of("lost"), None);
+    /// ```
+    #[must_use]
+    pub fn stage_of(&self, value: &str) -> Option<Lifecycle> {
+        self.status_values()
+            .iter()
+            .find(|status| status.value == value)
+            .map(|status| status.stage)
     }
 
     /// The reference field declared for frontmatter key `field`.
@@ -1032,7 +1160,7 @@ impl KindRegistry {
     /// a reference field, its `name` is empty, its `number` and `body` keys
     /// are empty or equal, or its `fragment` is anything but ASCII letters,
     /// or the kind's [`Roles::ref_keys`] is neither empty nor one key per ID
-    /// variable.
+    /// variable, or its [`Roles::statuses`] declares a value twice.
     ///
     /// # Examples
     ///
@@ -1141,6 +1269,17 @@ impl KindRegistry {
         }
         if !spec.roles.ref_keys.is_empty() && spec.roles.ref_keys.len() != id.vars().count() {
             return Err(KindError::MalformedRefKeys(kind_name()));
+        }
+        let statuses = spec.roles.statuses;
+        if let Some((_, repeated)) = statuses
+            .iter()
+            .enumerate()
+            .find(|(i, status)| statuses[..*i].iter().any(|s| s.value == status.value))
+        {
+            return Err(KindError::DuplicateStatus {
+                kind: kind_name(),
+                value: repeated.value.to_string(),
+            });
         }
         if let Some(parts) = &spec.parts
             && (spec.references.iter().any(|r| r.field == parts.field)
@@ -1921,6 +2060,136 @@ mod tests {
 
     fn ids(found: &[Found]) -> Vec<&str> {
         found.iter().map(|found| found.at.id()).collect()
+    }
+
+    const WIDGET_STATUSES: &[StatusValue] = &[
+        StatusValue {
+            value: "fresh",
+            stage: Lifecycle::Pending,
+        },
+        StatusValue {
+            value: "turning",
+            stage: Lifecycle::InProgress,
+        },
+        StatusValue {
+            value: "checking",
+            stage: Lifecycle::NeedsReview,
+        },
+        StatusValue {
+            value: "checked",
+            stage: Lifecycle::Reviewed,
+        },
+        StatusValue {
+            value: "shipped",
+            stage: Lifecycle::Done,
+        },
+        StatusValue {
+            value: "stuck",
+            stage: Lifecycle::Blocked,
+        },
+        StatusValue {
+            value: "scrapped",
+            stage: Lifecycle::WontFix,
+        },
+    ];
+
+    fn with_statuses(statuses: &'static [StatusValue]) -> KindSpec {
+        KindSpec {
+            roles: Roles {
+                status: Some("status"),
+                statuses,
+                ..Roles::default()
+            },
+            ..widget()
+        }
+    }
+
+    #[test]
+    fn stage_of_maps_each_declared_value_to_its_stage() {
+        let registry = registry_with(&[with_statuses(WIDGET_STATUSES)]);
+        let widget = registry.kind("widget").unwrap();
+        for status in WIDGET_STATUSES {
+            assert_eq!(widget.stage_of(status.value), Some(status.stage));
+        }
+        assert_eq!(widget.status_values(), WIDGET_STATUSES);
+    }
+
+    #[test]
+    fn stage_of_an_undeclared_value_is_none() {
+        let registry = registry_with(&[with_statuses(WIDGET_STATUSES), gadget_spec()]);
+        assert_eq!(registry.kind("widget").unwrap().stage_of("lost"), None);
+        assert_eq!(registry.kind("widget").unwrap().stage_of("Fresh"), None);
+        let gadget = registry.kind("gadget").unwrap();
+        assert!(gadget.status_values().is_empty());
+        assert_eq!(gadget.stage_of("fresh"), None);
+    }
+
+    fn gadget_spec() -> KindSpec {
+        spec("gadget", "{gadget}", GADGET_LAYOUTS)
+    }
+
+    #[test]
+    fn a_status_value_declared_twice_is_refused() {
+        const TWICE: &[StatusValue] = &[
+            StatusValue {
+                value: "fresh",
+                stage: Lifecycle::Pending,
+            },
+            StatusValue {
+                value: "shipped",
+                stage: Lifecycle::Done,
+            },
+            StatusValue {
+                value: "fresh",
+                stage: Lifecycle::InProgress,
+            },
+        ];
+        let mut registry = KindRegistry::new();
+        let refused = registry.register(with_statuses(TWICE)).unwrap_err();
+        assert_eq!(
+            refused,
+            KindError::DuplicateStatus {
+                kind: "widget".to_string(),
+                value: "fresh".to_string(),
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "kind `widget`: status value `fresh` is declared twice"
+        );
+        assert!(registry.kind("widget").is_none());
+    }
+
+    #[test]
+    fn lifecycle_stages_answer_their_questions() {
+        let terminal: Vec<bool> = WIDGET_STATUSES
+            .iter()
+            .map(|s| s.stage.is_terminal())
+            .collect();
+        assert_eq!(terminal, [false, false, false, false, true, false, true]);
+        let done: Vec<bool> = WIDGET_STATUSES.iter().map(|s| s.stage.is_done()).collect();
+        assert_eq!(done, [false, false, false, false, true, false, false]);
+        let review: Vec<bool> = WIDGET_STATUSES
+            .iter()
+            .map(|s| s.stage.awaits_review())
+            .collect();
+        assert_eq!(review, [false, false, true, false, false, false, false]);
+        let spelled: Vec<String> = WIDGET_STATUSES
+            .iter()
+            .map(|s| serde_json::to_string(&s.stage).unwrap())
+            .collect();
+        assert_eq!(
+            spelled,
+            [
+                "\"pending\"",
+                "\"in-progress\"",
+                "\"needs-review\"",
+                "\"reviewed\"",
+                "\"done\"",
+                "\"blocked\"",
+                "\"wont-fix\""
+            ]
+        );
     }
 
     #[test]

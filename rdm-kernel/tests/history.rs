@@ -27,6 +27,7 @@ const WIDGET: KindSpec = KindSpec {
         searchable: false,
         ref_keys: &[],
         commit: None,
+        statuses: &[],
     },
     references: &[],
     view_check: None,

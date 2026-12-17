@@ -41,6 +41,7 @@ pub const RUN_KIND: KindSpec = KindSpec {
         searchable: false,
         ref_keys: &[],
         commit: None,
+        statuses: &[],
     },
     references: &[],
     view_check: Some(run_check),

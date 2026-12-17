@@ -35,6 +35,7 @@ const WIDGET: KindSpec = KindSpec {
         searchable: false,
         ref_keys: &[],
         commit: None,
+        statuses: &[],
     },
     references: &[ReferenceField {
         field: "parts",
@@ -68,6 +69,7 @@ const GADGET: KindSpec = KindSpec {
         searchable: false,
         ref_keys: &[],
         commit: None,
+        statuses: &[],
     },
     references: &[],
     view_check: None,

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::DeclaredKeys;
 use crate::item_ref::ItemRef;
+use crate::kind::{Lifecycle, StatusValue};
 
 /// Error returned when a string cannot be parsed into one of the model enums.
 ///
@@ -95,6 +96,39 @@ impl StatusNote {
     }
 }
 
+/// The phase kind's status values, each on the shared [`Lifecycle`]: the
+/// kind declares them in its spec, and [`PhaseStatus::lifecycle`] reads them.
+pub const PHASE_STATUSES: &[StatusValue] = &[
+    StatusValue {
+        value: "not-started",
+        stage: Lifecycle::Pending,
+    },
+    StatusValue {
+        value: "in-progress",
+        stage: Lifecycle::InProgress,
+    },
+    StatusValue {
+        value: "needs-review",
+        stage: Lifecycle::NeedsReview,
+    },
+    StatusValue {
+        value: "reviewed",
+        stage: Lifecycle::Reviewed,
+    },
+    StatusValue {
+        value: "done",
+        stage: Lifecycle::Done,
+    },
+    StatusValue {
+        value: "blocked",
+        stage: Lifecycle::Blocked,
+    },
+    StatusValue {
+        value: "wont-fix",
+        stage: Lifecycle::WontFix,
+    },
+];
+
 /// Status of a roadmap phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -123,6 +157,17 @@ impl PhaseStatus {
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, PhaseStatus::Done | PhaseStatus::WontFix)
+    }
+
+    /// The status's stage on the shared [`Lifecycle`], as [`PHASE_STATUSES`] declares it.
+    #[must_use]
+    pub fn lifecycle(&self) -> Lifecycle {
+        let value = self.to_string();
+        PHASE_STATUSES
+            .iter()
+            .find(|status| status.value == value)
+            .map(|status| status.stage)
+            .expect("PHASE_STATUSES declares every phase status")
     }
 
     /// The note this status records, if any: `Blocked` records a
@@ -176,6 +221,39 @@ impl FromStr for PhaseStatus {
     }
 }
 
+/// The task kind's status values, each on the shared [`Lifecycle`]: the
+/// kind declares them in its spec, and [`TaskStatus::lifecycle`] reads them.
+pub const TASK_STATUSES: &[StatusValue] = &[
+    StatusValue {
+        value: "open",
+        stage: Lifecycle::Pending,
+    },
+    StatusValue {
+        value: "in-progress",
+        stage: Lifecycle::InProgress,
+    },
+    StatusValue {
+        value: "needs-review",
+        stage: Lifecycle::NeedsReview,
+    },
+    StatusValue {
+        value: "reviewed",
+        stage: Lifecycle::Reviewed,
+    },
+    StatusValue {
+        value: "done",
+        stage: Lifecycle::Done,
+    },
+    StatusValue {
+        value: "blocked",
+        stage: Lifecycle::Blocked,
+    },
+    StatusValue {
+        value: "wont-fix",
+        stage: Lifecycle::WontFix,
+    },
+];
+
 /// Status of a standalone task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -204,6 +282,17 @@ impl TaskStatus {
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, TaskStatus::Done | TaskStatus::WontFix)
+    }
+
+    /// The status's stage on the shared [`Lifecycle`], as [`TASK_STATUSES`] declares it.
+    #[must_use]
+    pub fn lifecycle(&self) -> Lifecycle {
+        let value = self.to_string();
+        TASK_STATUSES
+            .iter()
+            .find(|status| status.value == value)
+            .map(|status| status.stage)
+            .expect("TASK_STATUSES declares every task status")
     }
 
     /// The note this status records, if any: `Blocked` and `WontFix` record
@@ -2482,6 +2571,40 @@ pub fn parse_review_target_ref(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_status_reads_its_declared_stage_and_keeps_its_spelling() {
+        let phases = [
+            (PhaseStatus::NotStarted, Lifecycle::Pending),
+            (PhaseStatus::InProgress, Lifecycle::InProgress),
+            (PhaseStatus::NeedsReview, Lifecycle::NeedsReview),
+            (PhaseStatus::Reviewed, Lifecycle::Reviewed),
+            (PhaseStatus::Done, Lifecycle::Done),
+            (PhaseStatus::Blocked, Lifecycle::Blocked),
+            (PhaseStatus::WontFix, Lifecycle::WontFix),
+        ];
+        for ((status, stage), declared) in phases.iter().zip(PHASE_STATUSES) {
+            assert_eq!(status.lifecycle(), *stage);
+            assert_eq!(declared.value, status.to_string());
+            assert_eq!(status.is_terminal(), stage.is_terminal());
+        }
+        assert_eq!(PHASE_STATUSES.len(), phases.len());
+        let tasks = [
+            (TaskStatus::Open, Lifecycle::Pending),
+            (TaskStatus::InProgress, Lifecycle::InProgress),
+            (TaskStatus::NeedsReview, Lifecycle::NeedsReview),
+            (TaskStatus::Reviewed, Lifecycle::Reviewed),
+            (TaskStatus::Done, Lifecycle::Done),
+            (TaskStatus::Blocked, Lifecycle::Blocked),
+            (TaskStatus::WontFix, Lifecycle::WontFix),
+        ];
+        for ((status, stage), declared) in tasks.iter().zip(TASK_STATUSES) {
+            assert_eq!(status.lifecycle(), *stage);
+            assert_eq!(declared.value, status.to_string());
+            assert_eq!(status.is_terminal(), stage.is_terminal());
+        }
+        assert_eq!(TASK_STATUSES.len(), tasks.len());
+    }
 
     #[test]
     fn change_target_round_trips_through_yaml() {

@@ -20,6 +20,7 @@ const NO_ROLES: Roles = Roles {
     searchable: false,
     ref_keys: &[],
     commit: None,
+    statuses: &[],
 };
 
 /// Shelves.
@@ -52,6 +53,7 @@ const WIDGET: KindSpec = KindSpec {
     }],
     roles: Roles {
         commit: Some("stamp"),
+        statuses: &[],
         ..NO_ROLES
     },
     references: &[],

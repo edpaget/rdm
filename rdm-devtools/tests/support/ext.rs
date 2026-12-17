@@ -50,6 +50,7 @@ pub fn kinds() -> KindRegistry {
                 searchable: true,
                 ref_keys: &[],
                 commit: None,
+                statuses: &[],
             },
             references: &[ReferenceField {
                 field: "parent",

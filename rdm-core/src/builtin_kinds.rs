@@ -30,7 +30,7 @@ use crate::kind::{
     Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
     Parts, ReferenceField, Roles,
 };
-use crate::model::{Phase, Plan, Review, Roadmap, Task};
+use crate::model::{PHASE_STATUSES, Phase, Plan, Review, Roadmap, TASK_STATUSES, Task};
 use crate::store::RelPath;
 
 /// The roadmap kind's name.
@@ -124,6 +124,7 @@ static ROADMAP_KIND: KindSpec = KindSpec {
         searchable: true,
         ref_keys: &[],
         commit: None,
+        statuses: &[],
     },
     references: &[
         ReferenceField {
@@ -178,6 +179,7 @@ static PHASE_KIND: KindSpec = KindSpec {
         searchable: true,
         ref_keys: &[],
         commit: Some("commit"),
+        statuses: PHASE_STATUSES,
     },
     references: &[],
     view_check: Some(view_check::<Phase>),
@@ -202,6 +204,7 @@ static TASK_KIND: KindSpec = KindSpec {
         searchable: true,
         ref_keys: &["slug"],
         commit: Some("commit"),
+        statuses: TASK_STATUSES,
     },
     references: &[],
     view_check: Some(view_check::<Task>),
@@ -226,6 +229,7 @@ static PLAN_KIND: KindSpec = KindSpec {
         searchable: false,
         ref_keys: &["slug"],
         commit: None,
+        statuses: &[],
     },
     references: &[
         ReferenceField {
@@ -265,6 +269,7 @@ static REVIEW_KIND: KindSpec = KindSpec {
         searchable: true,
         ref_keys: &["id"],
         commit: None,
+        statuses: &[],
     },
     references: &[ReferenceField {
         field: IMPLEMENTS,

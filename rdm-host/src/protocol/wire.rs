@@ -22,8 +22,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rdm_kernel::edge::{Edge, FieldPath, Locator, PathSegment};
 use rdm_kernel::kind::{
-    Alias, AliasForm, Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts,
-    ReferenceField, Roles,
+    Alias, AliasForm, Backlink, DocRef, KindHooks, KindRegistry, KindSpec, Layout, Lifecycle,
+    Parts, ReferenceField, Roles, StatusValue,
 };
 use rdm_kernel::query::ListedDoc;
 use rdm_kernel::source::{LinkedWorktree, SourceEntry};
@@ -716,6 +716,20 @@ pub struct WireRoles {
     /// The stamped-commit field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The status values the kind declares, each with its lifecycle stage
+    /// (protocol 0.1.6); empty, and absent from the encoding, when it
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<WireStatusValue>,
+}
+
+/// One declared status value and its lifecycle stage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WireStatusValue {
+    /// The value as the status field stores it.
+    pub value: String,
+    /// Its stage, spelled kebab-case (`pending`, `in-progress`, ...).
+    pub stage: Lifecycle,
 }
 
 /// A reference field.
@@ -853,6 +867,15 @@ impl WireKind {
                     .map(ToString::to_string)
                     .collect(),
                 commit: spec.roles.commit.map(str::to_string),
+                statuses: spec
+                    .roles
+                    .statuses
+                    .iter()
+                    .map(|status| WireStatusValue {
+                        value: status.value.to_string(),
+                        stage: status.stage,
+                    })
+                    .collect(),
             },
             references: spec
                 .references
@@ -952,6 +975,16 @@ impl WireKind {
                 searchable: self.roles.searchable,
                 ref_keys: leak(self.roles.ref_keys.iter().map(|key| intern(key)).collect()),
                 commit: self.roles.commit.as_deref().map(intern),
+                statuses: leak(
+                    self.roles
+                        .statuses
+                        .iter()
+                        .map(|status| StatusValue {
+                            value: intern(&status.value),
+                            stage: status.stage,
+                        })
+                        .collect(),
+                ),
             },
             references: leak(references),
             view_check: None,
