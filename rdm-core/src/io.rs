@@ -37,6 +37,13 @@ where
 /// Parses the text the document stored at `path` had at revision `sha`, so a
 /// frontmatter failure names that revision and not only a file that may be
 /// fine as it stands now.
+///
+/// # Errors
+///
+/// Returns [`Error::FrontmatterParse`] naming `path` and the revision `sha`,
+/// as given, when the frontmatter in `content` is malformed or does not fit
+/// `T`. Any other parse error [`Document::parse`] reports is returned as it
+/// is, without the revision.
 pub fn parse_stored_at<T>(path: &RelPath, sha: &str, content: &str) -> Result<Document<T>>
 where
     T: for<'de> serde::Deserialize<'de> + crate::document::DeclaredKeys,
