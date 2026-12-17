@@ -23,6 +23,8 @@ pub enum Error {
     /// for a reason other than the item's absence: that operation's error,
     /// whose message this one prints and whose code and class it keeps.
     Host(ExtensionError),
+    /// The plan a reader named does not exist.
+    PlanNotFound(String),
     /// A plan with the requested slug already exists.
     PlanExists(String),
     /// The phase or task a plan would implement does not exist.
@@ -47,6 +49,12 @@ impl fmt::Display for Error {
         match self {
             Error::Core(err) => fmt::Display::fmt(err, f),
             Error::Host(err) => f.write_str(&err.message),
+            Error::PlanNotFound(slug) => {
+                write!(
+                    f,
+                    "plan not found: {slug} — list existing plans with `rdm plan list`"
+                )
+            }
             Error::PlanExists(slug) => {
                 write!(
                     f,
@@ -132,9 +140,9 @@ impl Error {
         match self {
             Error::Core(err) => rdm_extkit::class_of(err),
             Error::Host(err) => err.class,
-            Error::PlanImplementsMissing(..) | Error::PlanSupersedesMissing(..) => {
-                ErrorClass::NotFound
-            }
+            Error::PlanNotFound(..)
+            | Error::PlanImplementsMissing(..)
+            | Error::PlanSupersedesMissing(..) => ErrorClass::NotFound,
             Error::PlanExists(..) => ErrorClass::Conflict,
             Error::PlanImplementsInvalidKind(..)
             | Error::PlanSupersedesInvalidKind(..)
@@ -178,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::PlanNotFound("x".to_string());
+        let core = rdm_core::error::Error::ReviewNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -197,6 +205,11 @@ mod tests {
     #[test]
     fn every_moved_refusal_keeps_its_class() {
         let cases = [
+            (
+                Error::PlanNotFound("x".to_string()),
+                "plans.plan-not-found",
+                ErrorClass::NotFound,
+            ),
             (
                 Error::PlanExists("x".to_string()),
                 "plans.plan-exists",
@@ -240,10 +253,10 @@ mod tests {
 
     #[test]
     fn a_core_error_keeps_the_kits_code_and_class() {
-        let err = Error::from(rdm_core::error::Error::PlanNotFound("x".to_string()));
+        let err = Error::from(rdm_core::error::Error::ReviewNotFound("x".to_string()));
         let got = err.into_extension_error();
         let expected =
-            Kit::new("plans").core(rdm_core::error::Error::PlanNotFound("x".to_string()));
+            Kit::new("plans").core(rdm_core::error::Error::ReviewNotFound("x".to_string()));
         assert_eq!(got.code, expected.code);
         assert_eq!(got.class, expected.class);
         assert_eq!(got.message, expected.message);

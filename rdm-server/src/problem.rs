@@ -63,15 +63,6 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(format!("review not found: {id}")),
                 instance: None,
             },
-            // rdm-server exposes no plan routes; a plan it reads (a link
-            // target, a review's plan) can still be missing.
-            Error::PlanNotFound(slug) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("plan not found: {slug}")),
-                instance: None,
-            },
             Error::DocumentNotFound(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),

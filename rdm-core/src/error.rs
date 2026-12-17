@@ -32,8 +32,6 @@ pub enum Error {
     RoadmapNotFound(String),
     /// The specified phase was not found.
     PhaseNotFound(String),
-    /// The specified implementation plan was not found.
-    PlanNotFound(String),
     /// The document a reference names was not found, for a kind with no
     /// not-found error of its own (see [`crate::kind_links::missing`]).
     /// Carries the reference's label, `<kind>/<id>`.
@@ -369,12 +367,6 @@ impl std::fmt::Display for Error {
             }
             Error::PhaseNotFound(name) => {
                 write!(f, "phase not found: {name}")
-            }
-            Error::PlanNotFound(slug) => {
-                write!(
-                    f,
-                    "plan not found: {slug} — list existing plans with `rdm plan list`"
-                )
             }
             Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
             Error::ReviewNotFound(id) => {

@@ -17,9 +17,10 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Phase, PhaseStatus, Plan, Review};
+use rdm_core::model::{Phase, PhaseStatus, Review};
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
+use rdm_ext_plans::model::Plan;
 use rdm_ext_runs::model::Run;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_transcript::transcript::TranscriptSource;
@@ -415,8 +416,8 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         match place(c, &opts.exclusions) {
             Ok((pre, dispatch)) => {
                 let plans =
-                    rdm_core::io::plans_implementing(crate::kinds(), store, project, &c.item)
-                        .map_err(e(&format!("listing plans for {}", c.id)))?;
+                    rdm_ext_plans::io::plans_implementing(crate::kinds(), store, project, &c.item)
+                        .map_err(|err| format!("listing plans for {}: {err}", c.id))?;
                 let tokens = match &c.item {
                     ItemRef::Phase { roadmap, stem } => {
                         phase_tokens.get(roadmap).and_then(|m| m.get(stem)).copied()

@@ -317,7 +317,7 @@ fn commit_plan_file(root: &Path, slug: &str, content: &str) {
     let mut store = GitStore::new(root).unwrap();
     store
         .write(
-            &rdm_core::paths::plan_path("demo", slug),
+            &rdm_ext_plans::kind::plan_path("demo", slug),
             content.to_string(),
         )
         .unwrap();

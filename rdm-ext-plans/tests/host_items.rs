@@ -133,12 +133,12 @@ fn store_with_a_plan() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         &mut store,
         "demo",
         "the-plan",
         &rdm_core::document::Document {
-            frontmatter: rdm_core::model::Plan {
+            frontmatter: rdm_ext_plans::model::Plan {
                 project: "demo".to_string(),
                 plan: "the-plan".to_string(),
                 title: "The plan".to_string(),
@@ -146,7 +146,7 @@ fn store_with_a_plan() -> MemoryStore {
                     slug: "x".to_string(),
                 },
                 supersedes: None,
-                status: rdm_core::model::PlanStatus::Draft,
+                status: rdm_ext_plans::model::PlanStatus::Draft,
                 created: day,
                 updated: day,
             },

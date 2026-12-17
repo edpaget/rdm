@@ -466,7 +466,7 @@ pub(crate) fn implemented_item(
     let ItemRef::Plan { slug } = review.implements.as_ref()? else {
         return None;
     };
-    let plan = rdm_core::io::load_plan(store, project, slug).ok()?;
+    let plan = rdm_ext_plans::io::load_plan(store, project, slug).ok()?;
     match plan.frontmatter.implements {
         item @ (ItemRef::Phase { .. } | ItemRef::Task { .. }) => Some(item.into()),
         _ => None,

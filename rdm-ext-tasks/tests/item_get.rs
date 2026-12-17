@@ -32,7 +32,7 @@ fn seed() -> MemoryStore {
     .unwrap();
     store
         .write(
-            &rdm_core::paths::plan_path(PROJECT, "broken"),
+            &rdm_ext_plans::kind::plan_path(PROJECT, "broken"),
             UNPARSEABLE.to_string(),
         )
         .unwrap();

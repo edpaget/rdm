@@ -9,8 +9,9 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
+use crate::model::{Plan, PlanStatus};
 use rdm_core::document::Document;
-use rdm_core::model::{Plan, PlanStatus, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_extkit::items::ReviewRecord;
 
 /// Full implementation-plan detail with body and the reviews on it.

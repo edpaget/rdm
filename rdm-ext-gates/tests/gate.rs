@@ -25,6 +25,7 @@ use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost};
@@ -424,7 +425,7 @@ fn seed() -> MemoryStore {
 
 /// Writes a plan implementing `item` with the given status.
 fn add_plan(store: &mut MemoryStore, slug: &str, item: &ItemRef, status: PlanStatus) {
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         store,
         PROJECT,
         slug,
@@ -1255,9 +1256,9 @@ const MALFORMED: &str = "---\nplan: [unclosed\n---\n";
 fn a_plan_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
     let mut store = seed();
     add_plan(&mut store, "plan-one", &phase_item(), PlanStatus::Approved);
-    let path = rdm_core::paths::plan_path(PROJECT, "plan-broken");
+    let path = rdm_ext_plans::kind::plan_path(PROJECT, "plan-broken");
     store.write(&path, MALFORMED.to_string()).unwrap();
-    let expected = rdm_core::io::load_plan(&store, PROJECT, "plan-broken")
+    let expected = rdm_ext_plans::io::load_plan(&store, PROJECT, "plan-broken")
         .unwrap_err()
         .to_string();
     assert!(expected.contains("plan-broken"), "{expected}");

@@ -269,9 +269,9 @@ fn store_with_every_reference() -> (MemoryStore, String) {
     next.frontmatter.dependencies = Some(vec!["live".to_string()]);
     rdm_core::io::write_roadmap(&mut store, "p", "next", &next).unwrap();
     // `second-plan` supersedes `fix-it-plan`, which is marked so.
-    let mut first = rdm_core::io::load_plan(&store, "p", "fix-it-plan").unwrap();
-    first.frontmatter.status = rdm_core::model::PlanStatus::Superseded;
-    rdm_core::io::write_plan(&mut store, "p", "fix-it-plan", &first).unwrap();
+    let mut first = rdm_ext_plans::io::load_plan(&store, "p", "fix-it-plan").unwrap();
+    first.frontmatter.status = rdm_ext_plans::model::PlanStatus::Superseded;
+    rdm_ext_plans::io::write_plan(&mut store, "p", "fix-it-plan", &first).unwrap();
     write_plan(
         &mut store,
         "p",
@@ -374,28 +374,6 @@ fn project_edges_cover_every_builtin_reference_source() {
             "live/phase-1-first",
             "projects/p/roadmaps/live/phase-1-first.md",
         ),
-        body("plan", "fix-it-plan", "projects/p/plans/fix-it-plan.md"),
-        field(
-            "plan",
-            "fix-it-plan",
-            IMPLEMENTS,
-            &["implements"],
-            doc("task", "fix-it"),
-        ),
-        field(
-            "plan",
-            "second-plan",
-            IMPLEMENTS,
-            &["implements"],
-            doc("task", "fix-it"),
-        ),
-        field(
-            "plan",
-            "second-plan",
-            "supersedes",
-            &["supersedes"],
-            doc("plan", "fix-it-plan"),
-        ),
         field(
             "review",
             change,
@@ -427,6 +405,28 @@ fn project_edges_cover_every_builtin_reference_source() {
             &format!("projects/p/reviews/{review}.md"),
         ),
         body("task", "fix-it", "projects/p/tasks/fix-it.md"),
+        body("plan", "fix-it-plan", "projects/p/plans/fix-it-plan.md"),
+        field(
+            "plan",
+            "fix-it-plan",
+            IMPLEMENTS,
+            &["implements"],
+            doc("task", "fix-it"),
+        ),
+        field(
+            "plan",
+            "second-plan",
+            IMPLEMENTS,
+            &["implements"],
+            doc("task", "fix-it"),
+        ),
+        field(
+            "plan",
+            "second-plan",
+            "supersedes",
+            &["supersedes"],
+            doc("plan", "fix-it-plan"),
+        ),
     ];
     let table = project_edges(&store, "p").unwrap();
     assert_eq!(table.edges(), expected.as_slice());

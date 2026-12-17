@@ -11,9 +11,10 @@
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Review, ReviewState, ReviewTarget, Verdict};
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_plans::PlansExtension;
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_extkit::items::Hosted;
 use rdm_host::{
@@ -78,7 +79,7 @@ fn host(frozen: bool) -> ExtensionHost<'static> {
 }
 
 fn plan_path() -> RelPath {
-    rdm_core::paths::plan_path(PROJECT, PLAN)
+    rdm_ext_plans::kind::plan_path(PROJECT, PLAN)
 }
 
 fn review_path() -> RelPath {
@@ -90,7 +91,7 @@ fn seeded() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, PROJECT, "Demo").unwrap();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,
         PLAN,
@@ -201,7 +202,7 @@ fn submit_hosted(
 }
 
 fn plan_status(store: &MemoryStore) -> PlanStatus {
-    rdm_core::io::load_plan(store, PROJECT, PLAN)
+    rdm_ext_plans::io::load_plan(store, PROJECT, PLAN)
         .unwrap()
         .frontmatter
         .status

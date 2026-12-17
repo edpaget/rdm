@@ -8,10 +8,10 @@
 use rdm_core::document::Document;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::Phase;
-#[cfg(feature = "ext-plans")]
-use rdm_core::model::Plan;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::Review;
+#[cfg(feature = "ext-plans")]
+use rdm_ext_plans::model::Plan;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-runs")]

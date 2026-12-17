@@ -16,11 +16,6 @@ status: 0
     "range_end": 97
   },
   {
-    "kind": "plan",
-    "slug": "plan-a",
-    "field": "implements"
-  },
-  {
     "kind": "review",
     "id": "2026-01-10-1000-aaaa",
     "comment": null,
@@ -39,6 +34,11 @@ status: 0
     "slug": "pinned",
     "range_start": 235,
     "range_end": 262
+  },
+  {
+    "kind": "plan",
+    "slug": "plan-a",
+    "field": "implements"
   }
 ]
 --- stderr

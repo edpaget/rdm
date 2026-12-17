@@ -17,9 +17,8 @@ use std::path::Path;
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    PhaseStatus, Plan, PlanStatus, Priority, Review, ReviewState, ReviewTarget, Verdict,
-};
+use rdm_core::model::{PhaseStatus, Priority, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_tasks::model::TaskStatus;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
@@ -125,7 +124,7 @@ fn task_item() -> ItemRef {
 fn add_approved_plan(dir: &Path, slug: &str, item: &ItemRef) {
     let mut store = store_at(dir);
     let today = Utc::now().date_naive();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,
         slug,

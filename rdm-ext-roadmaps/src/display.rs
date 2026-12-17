@@ -459,7 +459,7 @@ pub fn format_dependency_graph(graph: &[(String, Vec<String>)]) -> String {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
-    use rdm_core::model::{PhaseStatus, PlanStatus, Priority};
+    use rdm_core::model::{PhaseStatus, Priority};
 
     fn make_phase_doc(num: u32, title: &str, status: PhaseStatus) -> Document<Phase> {
         Document {
@@ -991,7 +991,7 @@ mod tests {
         assert!(!format_phase_detail_md("phase-2-service", &doc, None).contains("Prev:"));
     }
 
-    fn plan_ref(slug: &str, title: &str, status: PlanStatus) -> PlanRefJson {
+    fn plan_ref(slug: &str, title: &str, status: &str) -> PlanRefJson {
         PlanRefJson {
             slug: slug.to_string(),
             title: title.to_string(),
@@ -1007,7 +1007,7 @@ mod tests {
         // With no plans the output must match the plain markdown formatter.
         assert_eq!(empty, format_phase_detail_md("phase-1-design", &doc, None));
 
-        let plans = vec![plan_ref("design-auth", "Design auth", PlanStatus::Approved)];
+        let plans = vec![plan_ref("design-auth", "Design auth", "approved")];
         let populated = format_phase_detail_md_with_plans("phase-1-design", &doc, None, &plans);
         assert!(
             populated.contains("- **Plans:** design-auth (approved)"),

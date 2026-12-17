@@ -1169,11 +1169,13 @@ pub fn resolve_comments(
 mod tests {
     use super::*;
     use rdm_core::document::Document;
-    use rdm_core::io::{write_phase, write_plan, write_roadmap};
+    use rdm_core::io::{write_phase, write_roadmap};
     use rdm_core::model::{
-        Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewCommentStatus, ReviewState, Roadmap,
+        Phase, PhaseStatus, Priority, ReviewCommentStatus, ReviewState, Roadmap,
     };
     use rdm_core::store::{MemoryStore, Store};
+    use rdm_ext_plans::io::write_plan;
+    use rdm_ext_plans::model::{Plan, PlanStatus};
     use rdm_ext_tasks::io::write_task;
     use rdm_ext_tasks::model::{Task, TaskStatus};
 
@@ -1538,7 +1540,7 @@ mod tests {
         match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
-                let body = rdm_core::io::load_plan(&store, "test", "impl-fix")
+                let body = rdm_ext_plans::io::load_plan(&store, "test", "impl-fix")
                     .unwrap()
                     .body;
                 assert_eq!(&body[range], "quoted span");

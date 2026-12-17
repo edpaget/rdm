@@ -2319,8 +2319,8 @@ pub fn parse_implements_reference(raw: &str) -> Result<ItemRef> {
 pub(crate) mod test_plan {
     use rdm_core::document::{Document, UnknownKeys};
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{Plan, PlanStatus};
     use rdm_core::store::Store;
+    use rdm_ext_plans::model::{Plan, PlanStatus};
 
     /// A host with the builtin kinds and the plans extension, whose
     /// `plan.list` and `plan.apply-verdict` answer for the plans a test
@@ -2342,7 +2342,7 @@ pub(crate) mod test_plan {
         status: PlanStatus,
     ) {
         let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
-        rdm_core::io::write_plan(
+        rdm_ext_plans::io::write_plan(
             store,
             project,
             slug,
@@ -2370,9 +2370,10 @@ mod start_target_tests {
     use super::*;
     use crate::change::MemoryChangeSource;
     use rdm_core::document::Document;
-    use rdm_core::model::{PlanStatus, Project};
+    use rdm_core::model::Project;
     use rdm_core::source::MemorySourceRepo;
     use rdm_core::store::MemoryStore;
+    use rdm_ext_plans::model::PlanStatus;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const BASE: &str = "2222222222222222222222222222222222222222";
@@ -2606,9 +2607,10 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use rdm_core::model::parse_review_target_ref;
-    use rdm_core::model::{PlanStatus, Project, ReviewCommitRef, ReviewState, ReviewTarget};
+    use rdm_core::model::{Project, ReviewCommitRef, ReviewState, ReviewTarget};
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
+    use rdm_ext_plans::model::PlanStatus;
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
@@ -3667,7 +3669,7 @@ mod tests {
         store: &mut MemoryStore,
         plan_slug: &str,
         verdict: Verdict,
-    ) -> rdm_core::model::PlanStatus {
+    ) -> rdm_ext_plans::model::PlanStatus {
         let doc = create_review(
             &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             CreateReview {
@@ -3685,7 +3687,7 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         submit_with_plans(store, &id, verdict).unwrap();
-        rdm_core::io::load_plan(store, "test", plan_slug)
+        rdm_ext_plans::io::load_plan(store, "test", plan_slug)
             .unwrap()
             .frontmatter
             .status
@@ -3727,7 +3729,7 @@ mod tests {
             .unwrap();
             submit_with_plans(&mut store, &doc.frontmatter.id, Verdict::Approve).unwrap();
             assert_eq!(
-                rdm_core::io::load_plan(&store, "test", "impl-login")
+                rdm_ext_plans::io::load_plan(&store, "test", "impl-login")
                     .unwrap()
                     .frontmatter
                     .status,
@@ -3811,7 +3813,7 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         store
-            .delete(&rdm_core::paths::plan_path("test", "impl-login"))
+            .delete(&rdm_ext_plans::kind::plan_path("test", "impl-login"))
             .unwrap();
         // The review is the durable record: a plan that no longer exists
         // never fails the submit.

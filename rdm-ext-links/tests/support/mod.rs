@@ -52,18 +52,18 @@ pub fn write_plan(
     body: &str,
 ) {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         store,
         project,
         slug,
         &Document {
-            frontmatter: rdm_core::model::Plan {
+            frontmatter: rdm_ext_plans::model::Plan {
                 project: project.to_string(),
                 plan: slug.to_string(),
                 title: title.to_string(),
                 implements,
                 supersedes,
-                status: rdm_core::model::PlanStatus::Draft,
+                status: rdm_ext_plans::model::PlanStatus::Draft,
                 created: day,
                 updated: day,
             },

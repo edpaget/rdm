@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::document::Document;
 use crate::error::{Error, Result};
 use crate::kind::AliasForm;
-use crate::model::{Phase, Plan, Project, Review, Roadmap};
+use crate::model::{Phase, Project, Review, Roadmap};
 use crate::store::{RelPath, Store, VersionedStore};
 
 /// Parses the text of the document stored at `path`, so a frontmatter
@@ -158,27 +158,6 @@ pub fn load_phase(
     parse_stored(&path, &content)
 }
 
-/// Loads and parses an implementation-plan document from the store.
-///
-/// Parsing never validates the plan's `implements`/`supersedes` targets: a
-/// plan whose implemented phase or task has been renamed or deleted (a
-/// dangling reference) still loads, so renames never corrupt the plan store.
-///
-/// # Errors
-///
-/// Returns [`Error::PlanNotFound`] if the plan file does not exist,
-/// [`Error::Io`] on read failure, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// YAML is invalid.
-pub fn load_plan(store: &impl Store, project: &str, plan_slug: &str) -> Result<Document<Plan>> {
-    let path = crate::paths::plan_path(project, plan_slug);
-    if !store.exists(&path) {
-        return Err(Error::PlanNotFound(plan_slug.to_string()));
-    }
-    let content = store.read(&path)?;
-    parse_stored(&path, &content)
-}
-
 /// Loads and parses a review document from the store.
 ///
 /// Loading validates stored change identity syntax without source access.
@@ -239,40 +218,6 @@ pub fn list_reviews(store: &impl Store, project: &str) -> Result<Vec<(String, Do
     }
     reviews.sort_by(|(a, _), (b, _)| a.cmp(b));
     Ok(reviews)
-}
-
-/// Lists all implementation plans for a project, sorted by slug.
-///
-/// Returns `(slug, Document<Plan>)` tuples. Returns an empty vec when the
-/// project has no `plans/` directory yet, mirroring
-/// [`list_tasks`] — a project that has never
-/// had a plan is not an error. The plans extension lists and filters it
-/// (`rdm_ext_plans::ops::filter_plans`); every other extension reads plans
-/// through its `plan.*` operations.
-///
-/// # Errors
-///
-/// Returns [`Error::ProjectNotFound`] if the project doesn't exist,
-/// [`Error::Io`] if the directory cannot be read, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if a plan file
-/// has invalid frontmatter.
-pub fn list_plans(store: &impl Store, project: &str) -> Result<Vec<(String, Document<Plan>)>> {
-    if !store.exists(&crate::paths::project_md_path(project)) {
-        return Err(Error::ProjectNotFound(project.to_string()));
-    }
-    let mut plans: Vec<(String, Document<Plan>)> = Vec::new();
-    for found in crate::builtin_kinds::builtin().enumerate(
-        store,
-        crate::builtin_kinds::PLAN,
-        Some(crate::builtin_kinds::ACTIVE),
-        &[("project", project)],
-    )? {
-        let slug = found.at.id().to_string();
-        let doc = load_plan(store, project, &slug)?;
-        plans.push((slug, doc));
-    }
-    plans.sort_by(|(a, _), (b, _)| a.cmp(b));
-    Ok(plans)
 }
 
 /// Lists every active roadmap of a project, in slug order: the roadmap
@@ -496,45 +441,6 @@ fn resolve_alias_in(
         .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
 }
 
-/// Lists the plans implementing `target`, slug-sorted, folding phase
-/// numbers through the phase kind of `kinds`.
-///
-/// Both the caller's `target` and each plan's stored `implements` are
-/// folded by [`crate::item_ref::canonical_item_ref`] first, so
-/// `phase/auth/2` and `phase/auth/phase-2-ship` name the same item here
-/// exactly as they do for `rdm backlinks`. `phase show` and `task show`
-/// list this back-reference through the plans extension's `plan.list`;
-/// this reader remains for the repository's measurement tooling.
-///
-/// Returns an empty vec (never an `Io` error) when the project has no
-/// `plans/` directory yet.
-///
-/// # Errors
-///
-/// Same as [`list_plans`], plus any genuine store failure while folding a
-/// numeric phase stem.
-pub fn plans_implementing(
-    kinds: &crate::kind::KindRegistry,
-    store: &impl Store,
-    project: &str,
-    target: &crate::item_ref::ItemRef,
-) -> Result<Vec<(String, Document<Plan>)>> {
-    let wanted = crate::item_ref::canonical_item_ref(kinds, store, project, target)?;
-    let mut kept = Vec::new();
-    for (slug, doc) in list_plans(store, project)? {
-        let actual = crate::item_ref::canonical_item_ref(
-            kinds,
-            store,
-            project,
-            &doc.frontmatter.implements,
-        )?;
-        if actual == wanted {
-            kept.push((slug, doc));
-        }
-    }
-    Ok(kept)
-}
-
 /// Loads and parses an archived roadmap document from the store.
 ///
 /// # Errors
@@ -634,33 +540,6 @@ pub fn load_phase_at(
     Ok(doc)
 }
 
-/// Loads a plan document with its body read at a specific git revision.
-///
-/// Metadata reflects the current state; only the body is replaced with the
-/// version from `sha`.
-///
-/// # Errors
-///
-/// Returns [`Error::PlanNotFound`] if the plan does not currently exist,
-/// [`Error::RevisionUnknown`] if `sha` is not a known revision,
-/// [`Error::BodyAtRevisionMissing`] if `sha` exists but the plan file is
-/// not present at that revision, [`Error::HistoryUnavailable`] if the
-/// backend cannot serve history, or
-/// [`Error::FrontmatterMissing`]/[`Error::FrontmatterParse`] if the
-/// historical content fails to parse.
-pub fn load_plan_at(
-    store: &impl VersionedStore,
-    project: &str,
-    plan_slug: &str,
-    sha: &str,
-) -> Result<Document<Plan>> {
-    let mut doc = load_plan(store, project, plan_slug)?;
-    let path = crate::paths::plan_path(project, plan_slug);
-    let historical = store.fetch_body_at(&path, sha)?;
-    doc.body = parse_stored_at::<Plan>(&path, sha, &historical)?.body;
-    Ok(doc)
-}
-
 /// Writes a roadmap document to the store.
 ///
 /// A roadmap is written with its `phases` and `dependencies` spelled as
@@ -748,24 +627,6 @@ pub fn write_phase(
     doc: &Document<Phase>,
 ) -> Result<()> {
     let path = crate::paths::phase_path(project, roadmap, phase_stem);
-    let content = doc.render()?;
-    store.write(&path, content)?;
-    Ok(())
-}
-
-/// Writes an implementation-plan document to the store.
-///
-/// # Errors
-///
-/// Returns [`Error::Io`] if writing fails, or
-/// [`Error::FrontmatterParse`] if the frontmatter cannot be serialized.
-pub fn write_plan(
-    store: &mut impl Store,
-    project: &str,
-    plan_slug: &str,
-    doc: &Document<Plan>,
-) -> Result<()> {
-    let path = crate::paths::plan_path(project, plan_slug);
     let content = doc.render()?;
     store.write(&path, content)?;
     Ok(())
@@ -1614,66 +1475,6 @@ mod tests {
         assert!(matches!(err, Error::BodyAtRevisionMissing { .. }));
     }
 
-    fn seed_plan(store: &mut MemoryStore, body: &str) {
-        let doc = Document {
-            frontmatter: Plan {
-                project: "test".to_string(),
-                plan: "design".to_string(),
-                title: "Design".to_string(),
-                implements: ItemRef::Task {
-                    slug: "fix".to_string(),
-                },
-                supersedes: None,
-                status: crate::model::PlanStatus::Draft,
-                created: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-                updated: chrono::NaiveDate::from_ymd_opt(2026, 5, 1).unwrap(),
-            },
-            body: body.to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        write_plan(store, "test", "design", &doc).unwrap();
-    }
-
-    #[test]
-    fn load_plan_at_returns_historical_body() {
-        let mut store = setup_store();
-        seed_plan(&mut store, "v1-plan");
-        store.commit().unwrap();
-        let old = store.head_sha().unwrap();
-        seed_plan(&mut store, "v2-plan");
-        let mut current = load_plan(&store, "test", "design").unwrap();
-        current.frontmatter.title = "Design v2".to_string();
-        write_plan(&mut store, "test", "design", &current).unwrap();
-        store.commit().unwrap();
-        let loaded = load_plan_at(&store, "test", "design", &old).unwrap();
-        // Metadata stays current; only the body is historical.
-        assert_eq!(loaded.frontmatter.title, "Design v2");
-        assert_eq!(loaded.body, "v1-plan\n");
-    }
-
-    #[test]
-    fn load_plan_at_revision_unknown() {
-        let mut store = setup_store();
-        seed_plan(&mut store, "body");
-        store.commit().unwrap();
-        let err = load_plan_at(&store, "test", "design", "mem-nope").unwrap_err();
-        assert!(matches!(err, Error::RevisionUnknown { .. }), "got {err:?}");
-    }
-
-    #[test]
-    fn load_plan_at_missing_at_revision() {
-        let mut store = setup_store();
-        store.commit().unwrap();
-        let pre = store.head_sha().unwrap();
-        seed_plan(&mut store, "body");
-        store.commit().unwrap();
-        let err = load_plan_at(&store, "test", "design", &pre).unwrap_err();
-        assert!(
-            matches!(err, Error::BodyAtRevisionMissing { .. }),
-            "got {err:?}"
-        );
-    }
-
     // -- malformed frontmatter names the document and the problem --
 
     const PHASE_FILE: &str = "projects/test/roadmaps/alpha/phase-1-one.md";
@@ -1897,23 +1698,6 @@ gate_override:
 Details.
 ";
 
-    const PREVIOUS_PLAN: &str = "\
----
-project: rdm
-plan: impl-parser
-title: \"Ends in a space \\nthen goes on\"
-implements: rdm:phase/alpha/phase-3-three
-supersedes: rdm:plan/impl-parser-v1
-status: approved
-created: 2026-03-14
-updated: 2026-03-15
----
-
-## Approach
-
-Details.
-";
-
     const PREVIOUS_REVIEW: &str = "\
 ---
 id: 2026-11-11-2018-af41
@@ -2082,30 +1866,6 @@ Draft in progress.
         }
     }
 
-    /// What [`PREVIOUS_PLAN`] holds.
-    fn previous_plan() -> Document<Plan> {
-        use crate::model::PlanStatus;
-        Document {
-            frontmatter: Plan {
-                project: "rdm".to_string(),
-                plan: "impl-parser".to_string(),
-                title: "Ends in a space \nthen goes on".to_string(),
-                implements: ItemRef::Phase {
-                    roadmap: "alpha".to_string(),
-                    stem: "phase-3-three".to_string(),
-                },
-                supersedes: Some(ItemRef::Plan {
-                    slug: "impl-parser-v1".to_string(),
-                }),
-                status: PlanStatus::Approved,
-                created: day("2026-03-14"),
-                updated: day("2026-03-15"),
-            },
-            body: "## Approach\n\nDetails.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        }
-    }
-
     /// What [`PREVIOUS_REVIEW`] is read to. Two readings are inherited and
     /// differ from what was written: the U+2028 in the second comment's
     /// snippet is a line break, and the last comment's body, the last value
@@ -2241,24 +2001,15 @@ Draft in progress.
         }
     }
 
-    /// Whether a file the previous writer wrote holds a string in single
-    /// quotes, which the writer in use now puts in double quotes.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Quotes {
-        Single,
-        DoubleOnly,
-    }
-
     /// Stores `file`, a file the previous writer wrote, at `path` and
     /// asserts that it is read to `expected`, that writing what was read
     /// and reading it again gives the same document, and that writing that
     /// a second time leaves the stored bytes as the first write left them.
-    /// A file that holds single quotes is not written back as it was: the
-    /// first write reformats it, and only the first.
+    /// Each file holds single quotes, so it is not written back as it was:
+    /// the first write reformats it, and only the first.
     fn assert_previous_file_keeps_its_document<T>(
         path: &RelPath,
         file: &str,
-        quotes: Quotes,
         expected: &Document<T>,
         load: impl Fn(&MemoryStore) -> Result<Document<T>>,
         write: impl Fn(&mut MemoryStore, &Document<T>) -> Result<()>,
@@ -2275,9 +2026,7 @@ Draft in progress.
         let first = store.read(path).unwrap();
         let reloaded = load(&store).unwrap();
         assert_eq!(&reloaded, expected, "{path}: once rewritten\n{first}");
-        if quotes == Quotes::Single {
-            assert_ne!(first, file, "{path}: rewritten as it was");
-        }
+        assert_ne!(first, file, "{path}: rewritten as it was");
 
         write(&mut store, &reloaded).unwrap();
         let second = store.read(path).unwrap();
@@ -2292,7 +2041,6 @@ Draft in progress.
         assert_previous_file_keeps_its_document(
             &project,
             PREVIOUS_PROJECT,
-            Quotes::Single,
             &previous_project(),
             |store| Document::parse(&store.read(&project)?),
             |store, doc| Ok(store.write(&project, doc.render()?)?),
@@ -2300,7 +2048,6 @@ Draft in progress.
         assert_previous_file_keeps_its_document(
             &crate::paths::roadmap_path("rdm", "alpha"),
             PREVIOUS_ROADMAP,
-            Quotes::Single,
             &previous_roadmap(),
             |store| load_roadmap(store, "rdm", "alpha"),
             |store, doc| write_roadmap(store, "rdm", "alpha", doc),
@@ -2308,23 +2055,13 @@ Draft in progress.
         assert_previous_file_keeps_its_document(
             &crate::paths::phase_path("rdm", "alpha", "phase-3-three"),
             PREVIOUS_PHASE,
-            Quotes::Single,
             &previous_phase(),
             |store| load_phase(store, "rdm", "alpha", "phase-3-three"),
             |store, doc| write_phase(store, "rdm", "alpha", "phase-3-three", doc),
         );
         assert_previous_file_keeps_its_document(
-            &crate::paths::plan_path("rdm", "impl-parser"),
-            PREVIOUS_PLAN,
-            Quotes::DoubleOnly,
-            &previous_plan(),
-            |store| load_plan(store, "rdm", "impl-parser"),
-            |store, doc| write_plan(store, "rdm", "impl-parser", doc),
-        );
-        assert_previous_file_keeps_its_document(
             &crate::paths::review_path("rdm", "2026-11-11-2018-af41"),
             PREVIOUS_REVIEW,
-            Quotes::Single,
             &previous_review(),
             |store| load_review(store, "rdm", "2026-11-11-2018-af41"),
             |store, doc| write_review(store, "rdm", "2026-11-11-2018-af41", doc),
@@ -2332,178 +2069,9 @@ Draft in progress.
         assert_previous_file_keeps_its_document(
             &crate::paths::review_path("rdm", "2026-07-01-0900-c3d4"),
             PREVIOUS_REVIEW_WITHOUT_COMMENTS,
-            Quotes::Single,
             &previous_review_without_comments(),
             |store| load_review(store, "rdm", "2026-07-01-0900-c3d4"),
             |store, doc| write_review(store, "rdm", "2026-07-01-0900-c3d4", doc),
         );
-    }
-
-    /// The plan kind's typed-view readers: [`list_plans`] and
-    /// [`plans_implementing`], over plans written as typed views.
-    mod plan_readers {
-        use super::*;
-        use crate::model::PlanStatus;
-
-        /// The `test` project with roadmap `auth` (phase 2 `phase-2-ship`),
-        /// the item a plan below implements.
-        fn setup_store() -> MemoryStore {
-            let mut store = super::setup_store();
-            write_roadmap(
-                &mut store,
-                "test",
-                "auth",
-                &Document {
-                    frontmatter: Roadmap {
-                        project: "test".to_string(),
-                        roadmap: "auth".to_string(),
-                        title: "Auth".to_string(),
-                        phases: vec!["phase-2-ship".to_string()],
-                        dependencies: None,
-                        priority: None,
-                        tags: None,
-                    },
-                    body: String::new(),
-                    unknown: crate::document::UnknownKeys::default(),
-                },
-            )
-            .unwrap();
-            write_phase(
-                &mut store,
-                "test",
-                "auth",
-                "phase-2-ship",
-                &Document {
-                    frontmatter: Phase {
-                        phase: 2,
-                        title: "Ship".to_string(),
-                        status: PhaseStatus::NotStarted,
-                        tags: None,
-                        completed: None,
-                        commit: None,
-                        review_sha: None,
-                        review_branch: None,
-                        started_head: None,
-                        difficulty: None,
-                        model: None,
-                        blocked_reason: None,
-                        gate_override: None,
-                    },
-                    body: String::new(),
-                    unknown: crate::document::UnknownKeys::default(),
-                },
-            )
-            .unwrap();
-            store
-        }
-
-        fn task_ref() -> ItemRef {
-            ItemRef::Task {
-                slug: "fix-login".to_string(),
-            }
-        }
-
-        /// Writes draft plan `slug` implementing `implements`, as stored.
-        fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<()> {
-            let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap();
-            write_plan(
-                store,
-                "test",
-                slug,
-                &Document {
-                    frontmatter: Plan {
-                        project: "test".to_string(),
-                        plan: slug.to_string(),
-                        title: "A plan".to_string(),
-                        implements,
-                        supersedes: None,
-                        status: PlanStatus::Draft,
-                        created: day,
-                        updated: day,
-                    },
-                    body: "## Approach\n\nDetails.\n".to_string(),
-                    unknown: crate::document::UnknownKeys::default(),
-                },
-            )
-        }
-
-        #[test]
-        fn list_plans_missing_dir_is_empty() {
-            let store = setup_store();
-            assert!(list_plans(&store, "test").unwrap().is_empty());
-        }
-
-        #[test]
-        fn list_plans_is_slug_sorted() {
-            let mut store = setup_store();
-            for slug in ["zz-last", "aa-first", "mm-middle"] {
-                create(&mut store, slug, task_ref()).unwrap();
-            }
-            let slugs: Vec<String> = list_plans(&store, "test")
-                .unwrap()
-                .into_iter()
-                .map(|(s, _)| s)
-                .collect();
-            assert_eq!(slugs, ["aa-first", "mm-middle", "zz-last"]);
-        }
-
-        #[test]
-        fn plans_implementing_matches_across_numeric_and_canonical_stems() {
-            let mut store = setup_store();
-            // Stored in the numeric form...
-            create(
-                &mut store,
-                "impl-numeric",
-                ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "2".to_string(),
-                },
-            )
-            .unwrap();
-            // ...and via the canonical form.
-            create(
-                &mut store,
-                "impl-canonical",
-                ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "phase-2-ship".to_string(),
-                },
-            )
-            .unwrap();
-            // A plan on an unrelated item must not match.
-            create(&mut store, "impl-login", task_ref()).unwrap();
-
-            for query in ["2", "phase-2-ship"] {
-                let found = plans_implementing(
-                    crate::builtin_kinds::builtin(),
-                    &store,
-                    "test",
-                    &ItemRef::Phase {
-                        roadmap: "auth".to_string(),
-                        stem: query.to_string(),
-                    },
-                )
-                .unwrap();
-                let slugs: Vec<String> = found.into_iter().map(|(s, _)| s).collect();
-                assert_eq!(slugs, ["impl-canonical", "impl-numeric"], "query {query}");
-            }
-        }
-
-        #[test]
-        fn plans_implementing_is_empty_for_an_unimplemented_item() {
-            let mut store = setup_store();
-            create(&mut store, "impl-login", task_ref()).unwrap();
-            let found = plans_implementing(
-                crate::builtin_kinds::builtin(),
-                &store,
-                "test",
-                &ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "phase-2-ship".to_string(),
-                },
-            )
-            .unwrap();
-            assert!(found.is_empty());
-        }
     }
 }

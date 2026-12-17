@@ -6,12 +6,16 @@
 //! supersede, filter, show assembly, update, delete), their refusals
 //! ([`Error`]), and their JSON ([`json`]) and human output ([`display`]).
 //!
-//! What stays in `rdm-core` is the `plan` kind's declaration and its typed
-//! view as data — `rdm_core::model::{Plan, PlanStatus}`,
-//! `rdm_core::io::{load_plan, load_plan_at, write_plan, list_plans}`, and
-//! the back-reference reader `rdm_core::io::plans_implementing` — because
-//! core's kind registry reads it and no extension can contribute a kind
-//! yet. Every other extension reads plans through this crate's `plan.*`
+//! The extension declares the `plan` kind ([`rdm_host::Extension::kinds`]),
+//! and the crate holds its declaration and typed view: the spec
+//! [`kind::PLAN_KIND`] with its path builder [`kind::plan_path`], the
+//! frontmatter [`model::Plan`] and its [`model::PlanStatus`], the readers
+//! and writer [`io::load_plan`], [`io::load_plan_at`], [`io::write_plan`]
+//! and [`io::list_plans`], the back-reference reader
+//! [`io::plans_implementing`], and the error [`Error::PlanNotFound`] those
+//! readers raise. A registry knows the kind only once this extension is on
+//! its host: `rdm_core::builtin_kinds::builtin()` alone does not. Every
+//! other extension reads plans through this crate's `plan.*`
 //! operations (phases and tasks list theirs through `plan.list`), and this
 //! crate reads reviews through the reviews extension's `review.records`. A plan's
 //! verdict-derived status is written here ([`ops::set_plan_status`]), when
@@ -32,7 +36,10 @@
 pub mod display;
 pub mod error;
 mod extension;
+pub mod io;
 pub mod json;
+pub mod kind;
+pub mod model;
 pub mod ops;
 
 pub use error::{Error, Result};

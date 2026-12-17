@@ -2501,12 +2501,12 @@ const TASK_TEXT: &str =
 /// extension, outside rdm-core.
 fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, task: &str) {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         store,
         project,
         slug,
         &Document {
-            frontmatter: rdm_core::model::Plan {
+            frontmatter: rdm_ext_plans::model::Plan {
                 project: project.to_string(),
                 plan: slug.to_string(),
                 title: title.to_string(),
@@ -2514,7 +2514,7 @@ fn write_plan(store: &mut MemoryStore, project: &str, slug: &str, title: &str, t
                     slug: task.to_string(),
                 },
                 supersedes: None,
-                status: rdm_core::model::PlanStatus::Draft,
+                status: rdm_ext_plans::model::PlanStatus::Draft,
                 created: day,
                 updated: day,
             },
@@ -2605,7 +2605,7 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         .map(|(slug, _)| slug)
         .collect();
     assert_eq!(listed, expected, "io::list_tasks");
-    let listed: Vec<String> = rdm_core::io::list_plans(&store, "fbm")
+    let listed: Vec<String> = rdm_ext_plans::io::list_plans(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(slug, _)| slug)
@@ -2695,14 +2695,14 @@ fn a_document_whose_slug_ends_in_md_lists_and_resolves_under_that_slug() {
         "X"
     );
 
-    let plans: Vec<(String, String)> = rdm_core::io::list_plans(&store, "p")
+    let plans: Vec<(String, String)> = rdm_ext_plans::io::list_plans(&store, "p")
         .unwrap()
         .into_iter()
         .map(|(slug, doc)| (slug, doc.frontmatter.title))
         .collect();
     assert_eq!(plans, [("y.md".to_string(), "Y".to_string())]);
     assert_eq!(
-        rdm_core::io::load_plan(&store, "p", "y.md")
+        rdm_ext_plans::io::load_plan(&store, "p", "y.md")
             .unwrap()
             .frontmatter
             .title,

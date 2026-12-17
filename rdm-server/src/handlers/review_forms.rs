@@ -1676,7 +1676,7 @@ mod tests {
             let mut store = state.store();
             rdm_core::store::Store::write(
                 &mut store,
-                &rdm_core::paths::plan_path("demo", "p1"),
+                &rdm_ext_plans::kind::plan_path("demo", "p1"),
                 "---\nplan: [unclosed\n---\n".to_string(),
             )
             .unwrap();

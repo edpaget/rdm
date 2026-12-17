@@ -1742,12 +1742,12 @@ fn create_review_rejects_implements_on_every_non_change_target() {
 /// `fix-login`, as the plan kind's typed view.
 fn write_plan(store: &mut MemoryStore, slug: &str) {
     let day = chrono::NaiveDate::from_ymd_opt(2026, 7, 1).expect("a valid date");
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         store,
         "fbm",
         slug,
         &rdm_core::document::Document {
-            frontmatter: rdm_core::model::Plan {
+            frontmatter: rdm_ext_plans::model::Plan {
                 project: "fbm".to_string(),
                 plan: slug.to_string(),
                 title: "A plan".to_string(),
@@ -1755,7 +1755,7 @@ fn write_plan(store: &mut MemoryStore, slug: &str) {
                     slug: "fix-login".to_string(),
                 },
                 supersedes: None,
-                status: rdm_core::model::PlanStatus::Draft,
+                status: rdm_ext_plans::model::PlanStatus::Draft,
                 created: day,
                 updated: day,
             },

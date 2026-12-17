@@ -226,10 +226,6 @@ pub(crate) mod unknown_keys_support {
             "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
         ),
         (
-            "plan",
-            "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:phase/auth/phase-1-design\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
-        ),
-        (
             "review",
             "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
         ),
@@ -253,7 +249,7 @@ mod tests {
     use super::unknown_keys_support::CANONICAL;
     use super::*;
     use crate::item_ref::ItemRef;
-    use crate::model::{Phase, PhaseStatus, Plan, PlanStatus, Priority, ReviewTarget};
+    use crate::model::{Phase, PhaseStatus, Priority, ReviewTarget};
     use crate::test_fixture::{Ticket, TicketStatus};
     use chrono::NaiveDate;
 
@@ -324,67 +320,6 @@ mod tests {
         let parsed: Document<Phase> = Document::parse(&rendered).unwrap();
         assert_eq!(parsed.frontmatter, original.frontmatter);
         assert_eq!(parsed.body, original.body);
-    }
-
-    #[test]
-    fn parse_render_plan_round_trip() {
-        // Every field populated (including `supersedes`) so the `rdm:` serde
-        // shim is exercised in BOTH directions.
-        let original = Document {
-            frontmatter: Plan {
-                project: "rdm".to_string(),
-                plan: "impl-auth-v2".to_string(),
-                title: "Auth implementation, second attempt".to_string(),
-                implements: ItemRef::Phase {
-                    roadmap: "auth".to_string(),
-                    stem: "phase-1-design".to_string(),
-                },
-                supersedes: Some(ItemRef::Plan {
-                    slug: "impl-auth-v1".to_string(),
-                }),
-                status: PlanStatus::ChangesRequested,
-                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
-                updated: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-            },
-            body: "## Approach\n\nDetails.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        let rendered = original.render().unwrap();
-        // The canonical `rdm:`-prefixed URI form, not a tagged mapping.
-        assert!(rendered.contains("implements: rdm:phase/auth/phase-1-design"));
-        assert!(rendered.contains("supersedes: rdm:plan/impl-auth-v1"));
-        assert!(rendered.contains("status: changes-requested"));
-
-        let parsed: Document<Plan> = Document::parse(&rendered).unwrap();
-        assert_eq!(parsed.frontmatter, original.frontmatter);
-        assert_eq!(parsed.body, original.body);
-    }
-
-    #[test]
-    fn parse_plan_document_accepts_a_bare_item_ref() {
-        // Hand-edited files may omit the `rdm:` scheme prefix.
-        let content = "---\nproject: rdm\nplan: impl-auth\ntitle: Auth plan\nimplements: task/fix-login\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\n---\n\nBody.\n";
-        let doc: Document<Plan> = Document::parse(content).unwrap();
-        assert_eq!(
-            doc.frontmatter.implements,
-            ItemRef::Task {
-                slug: "fix-login".to_string()
-            }
-        );
-        assert_eq!(doc.frontmatter.supersedes, None);
-        assert_eq!(doc.frontmatter.status, PlanStatus::Draft);
-        // ...and it is re-serialized in the canonical form regardless.
-        assert!(
-            doc.render()
-                .unwrap()
-                .contains("implements: rdm:task/fix-login")
-        );
-    }
-
-    #[test]
-    fn parse_plan_document_rejects_a_code_reference() {
-        let content = "---\nproject: rdm\nplan: impl-auth\ntitle: Auth plan\nimplements: rdm:src/main.rs\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\n---\n\nBody.\n";
-        assert!(Document::<Plan>::parse(content).is_err());
     }
 
     #[test]
@@ -1223,28 +1158,6 @@ Still loads.
     }
 
     #[test]
-    fn a_plan_is_read_back_whole_and_written_the_same_twice() {
-        for s in strings_for_every_position() {
-            let plan = Plan {
-                project: "p".to_string(),
-                plan: "impl".to_string(),
-                title: s.clone(),
-                implements: ItemRef::Phase {
-                    roadmap: "r".to_string(),
-                    stem: "phase-1-a".to_string(),
-                },
-                supersedes: Some(ItemRef::Plan {
-                    slug: "old".to_string(),
-                }),
-                status: PlanStatus::Approved,
-                created: NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
-                updated: NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-            };
-            assert_stable(plan, "Body.\n", &format!("plan {s:?}"));
-        }
-    }
-
-    #[test]
     fn a_review_is_read_back_whole_and_written_the_same_twice() {
         use crate::model::{AnchorState, CommitRepo};
 
@@ -1350,7 +1263,6 @@ Still loads.
             "roadmap" => rewritten::<Roadmap>(content),
             "phase" => rewritten::<Phase>(content),
             "ticket" => rewritten::<Ticket>(content),
-            "plan" => rewritten::<Plan>(content),
             "review" => rewritten::<Review>(content),
             other => panic!("no such kind {other}"),
         }
@@ -1383,11 +1295,6 @@ Still loads.
                 "phase",
                 "---\nstatus: in-progress\nphase: 2\ntitle: 'Keeper: service'\ntags: [a, b]\ncommit: ~\nblocked_reason: |\n  waiting\n  on x\n---\n\nBody.\n",
                 "---\nphase: 2\ntitle: \"Keeper: service\"\nstatus: in-progress\ntags:\n- a\n- b\nblocked_reason: |-\n  waiting\n  on x\n---\n\nBody.\n",
-            ),
-            (
-                "plan",
-                "---\nplan: impl\nproject: rdm\nstatus: approved\nimplements: task/fix-login\ntitle: 'Impl'\nupdated: 2026-03-15\ncreated: 2026-03-14\n---\n\nBody.\n",
-                "---\nproject: rdm\nplan: impl\ntitle: Impl\nimplements: rdm:task/fix-login\nstatus: approved\ncreated: 2026-03-14\nupdated: 2026-03-15\n---\n\nBody.\n",
             ),
             (
                 "review",
@@ -1522,7 +1429,6 @@ Still loads.
         project: crate::model::Project,
         roadmap: crate::model::Roadmap,
         phase: Phase,
-        plan: Plan,
         review: Review,
     }
 
@@ -1578,17 +1484,6 @@ Still loads.
             gate_override: gate(),
         };
 
-        let plan = Plan {
-            project: "p".to_string(),
-            plan: "impl".to_string(),
-            title: s(),
-            implements: ItemRef::Task { slug: s() },
-            supersedes: Some(ItemRef::Plan { slug: s() }),
-            status: PlanStatus::Draft,
-            created: date,
-            updated: date,
-        };
-
         let review = Review {
             id: "2026-07-01-1430-a1b2".to_string(),
             author: s(),
@@ -1630,7 +1525,6 @@ Still loads.
             project,
             roadmap,
             phase,
-            plan,
             review,
         }
     }
@@ -1641,7 +1535,6 @@ Still loads.
             project,
             roadmap,
             phase,
-            plan,
             review,
         } = full_fixtures();
         assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
@@ -1651,7 +1544,6 @@ Still loads.
             "roadmap",
         );
         assert_unknown_kept_through_a_rewrite(phase, |p| p.status = PhaseStatus::Done, "phase");
-        assert_unknown_kept_through_a_rewrite(plan, |p| p.status = PlanStatus::Approved, "plan");
         assert_unknown_kept_through_a_rewrite(
             review,
             |r| r.state = ReviewState::Addressed,
@@ -1720,15 +1612,13 @@ Still loads.
         }
     }
 
-    /// Every case of every kind, named. A plan's last value is a date, so
-    /// it has no declared block scalar case; a phase's and a task's is one
-    /// once their gate override is cleared.
+    /// Every case of every kind, named. A phase's last value is a block
+    /// scalar case once its gate override is cleared.
     fn rendering_cases() -> Vec<(String, String)> {
         let FullFixtures {
             project,
             roadmap,
             phase,
-            plan,
             review,
         } = full_fixtures();
         let mut cases = Vec::new();
@@ -1753,7 +1643,6 @@ Still loads.
                 p.blocked_reason = Some(v);
             }),
         );
-        rendering_cases_of(&mut cases, "plan", &plan, None);
         rendering_cases_of(
             &mut cases,
             "review",
@@ -1851,22 +1740,6 @@ Still loads.
             "---\nphase: 3\ntitle: s\nstatus: reviewed\ntags:\n- s\ncompleted: 2026-03-14\ncommit: s\nreview_sha: s\nreview_branch: s\nstarted_head: s\ndifficulty: hard\nmodel: large\nblocked_reason: |+\n  a\n  b\n\n\n---\n\nBody.\n",
         ),
         (
-            "plan as it is",
-            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\n---\n\nBody.\n",
-        ),
-        (
-            "plan with the unknown block",
-            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "plan with an unknown | last",
-            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "plan with an unknown |- last",
-            "---\nproject: p\nplan: impl\ntitle: s\nimplements: rdm:task/s\nsupersedes: rdm:plan/s\nstatus: draft\ncreated: 2026-03-14\nupdated: 2026-03-14\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
             "review as it is",
             "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
         ),
@@ -1949,13 +1822,11 @@ Still loads.
             project,
             roadmap,
             phase,
-            plan,
             review,
         } = full_fixtures();
         assert_converts_without_loss(project, "project");
         assert_converts_without_loss(roadmap, "roadmap");
         assert_converts_without_loss(phase, "phase");
-        assert_converts_without_loss(plan, "plan");
         assert_converts_without_loss(review, "review");
     }
 
@@ -1990,7 +1861,6 @@ Still loads.
             "roadmap" => assert_viewed_through_a_doc::<Roadmap>(content, what),
             "phase" => assert_viewed_through_a_doc::<Phase>(content, what),
             "ticket" => assert_viewed_through_a_doc::<Ticket>(content, what),
-            "plan" => assert_viewed_through_a_doc::<Plan>(content, what),
             "review" => assert_viewed_through_a_doc::<Review>(content, what),
             other => panic!("no such kind {other}"),
         }

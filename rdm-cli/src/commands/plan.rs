@@ -87,9 +87,9 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             let mut doc = match at.as_deref() {
-                Some(sha) => rdm_core::io::load_plan_at(store, &project, &slug, sha)
+                Some(sha) => rdm_ext_plans::io::load_plan_at(store, &project, &slug, sha)
                     .with_context(|| format!("failed to load plan '{slug}' at revision '{sha}'"))?,
-                None => rdm_core::io::load_plan(store, &project, &slug)
+                None => rdm_ext_plans::io::load_plan(store, &project, &slug)
                     .context("failed to load plan")?,
             };
             if numbered {
@@ -162,7 +162,8 @@ pub fn run(
                 Some(raw) => Some(parse_item_ref(raw, "--implements")?),
                 None => None,
             };
-            let all = rdm_core::io::list_plans(store, &project).context("failed to list plans")?;
+            let all =
+                rdm_ext_plans::io::list_plans(store, &project).context("failed to list plans")?;
             let filtered = rdm_ext_plans::ops::filter_plans(
                 crate::extensions::kinds(),
                 store,

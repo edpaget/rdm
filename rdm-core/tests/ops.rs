@@ -269,11 +269,11 @@ fn list_reviews_returns_sorted() {
     assert_eq!(reviews[0].1.frontmatter.id, "2026-06-30-0900-aa11");
 }
 
-// -- Pin: review targets and plan references read and render byte for byte
-// as they did before review targets got their own type --
+// -- Pin: review targets and references read and render byte for byte as
+// they did before review targets got their own type --
 
 #[test]
-fn review_and_plan_reference_frontmatter_renders_back_byte_for_byte() {
+fn review_reference_frontmatter_renders_back_byte_for_byte() {
     let head = "a".repeat(40);
     let base = "b".repeat(40);
     let change = format!("change/{head}");
@@ -342,36 +342,11 @@ fn review_and_plan_reference_frontmatter_renders_back_byte_for_byte() {
         );
         assert_eq!(doc.render().unwrap(), canonical);
     }
-
-    // A plan's `implements` and `supersedes`, spelled bare and as links.
-    let plan = |implements: &str, supersedes: &str| {
-        format!(
-            "---\nproject: demo\nplan: p2\ntitle: P2\nimplements: {implements}\nsupersedes: {supersedes}\nstatus: draft\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\nPlan.\n"
-        )
-    };
-    let canonical = plan("rdm:phase/auth/phase-2-build", "rdm:plan/p");
-    for text in [&plan("phase/auth/phase-2-build", "plan/p"), &canonical] {
-        let doc = Document::<Plan>::parse(text).unwrap();
-        assert_eq!(
-            doc.frontmatter.implements.label(),
-            "phase/auth/phase-2-build"
-        );
-        assert_eq!(
-            doc.frontmatter.supersedes.as_ref().map(|s| s.label()),
-            Some("plan/p".to_string())
-        );
-        assert_eq!(doc.render().unwrap(), canonical);
-    }
 }
 
 #[test]
-fn references_that_name_no_item_are_refused_in_plan_and_review_frontmatter() {
+fn references_that_name_no_item_are_refused_in_review_frontmatter() {
     let head = "a".repeat(40);
-    let plan = |implements: &str, supersedes: &str| {
-        format!(
-            "---\nproject: demo\nplan: p2\ntitle: P2\nimplements: {implements}\nsupersedes: {supersedes}\nstatus: draft\ncreated: 2026-12-11\nupdated: 2026-12-11\n---\n\nPlan.\n"
-        )
-    };
     let review = |implements: &str, document: &str| {
         format!(
             "---\nid: 2026-12-11-1200-abcd\nauthor: tester\ntarget:\n  kind: change\n  head: {head}\nstate: draft\ncreated: 2026-12-11T12:00:00Z\nimplements: {implements}\ncomments:\n- id: 1\n  status: open\n  anchor_state: whole-document\n  document: {document}\n  body: About the plan.\n---\n\nSummary.\n"
@@ -412,13 +387,6 @@ fn references_that_name_no_item_are_refused_in_plan_and_review_frontmatter() {
         ("rdm:run/x", unknown("run", "rdm:run/x")),
         ("run/x", unknown("run", "rdm:run/x")),
     ] {
-        for (field, text) in [
-            ("plan implements", plan(raw, "plan/p")),
-            ("plan supersedes", plan("task/t", raw)),
-        ] {
-            let err = Document::<Plan>::parse(&text).unwrap_err();
-            assert_eq!(problem(err), expected, "{field}: {raw}");
-        }
         for (field, text) in [
             ("review implements", review(raw, "plan/p")),
             ("comment document", review("plan/p", raw)),

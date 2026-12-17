@@ -430,7 +430,7 @@ fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
     assert!(
         !rdm_core::store::Store::exists(
             &store,
-            &rdm_core::paths::plan_path(PROJECT, "hosted-plan")
+            &rdm_ext_plans::kind::plan_path(PROJECT, "hosted-plan")
         ),
         "the plan exists only in the stand-in"
     );
@@ -497,7 +497,7 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
     assert!(
         !rdm_core::store::Store::exists(
             &store,
-            &rdm_core::paths::plan_path(PROJECT, "hosted-plan")
+            &rdm_ext_plans::kind::plan_path(PROJECT, "hosted-plan")
         ),
         "the plan exists only in the stand-in"
     );
@@ -510,17 +510,18 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
 /// it is.
 #[test]
 fn a_plan_review_submits_in_a_host_without_plan_operations() {
-    use rdm_core::model::{PlanStatus, ReviewState, Verdict};
+    use rdm_core::model::{ReviewState, Verdict};
+    use rdm_ext_plans::model::PlanStatus;
     for verdict in [Verdict::Approve, Verdict::RequestChanges, Verdict::Comment] {
         let mut host = ExtensionHost::builder(kinds()).build();
         let mut store = store();
         let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
-        rdm_core::io::write_plan(
+        rdm_ext_plans::io::write_plan(
             &mut store,
             PROJECT,
             "the-plan",
             &rdm_core::document::Document {
-                frontmatter: rdm_core::model::Plan {
+                frontmatter: rdm_ext_plans::model::Plan {
                     project: PROJECT.to_string(),
                     plan: "the-plan".to_string(),
                     title: "The plan".to_string(),
@@ -537,7 +538,7 @@ fn a_plan_review_submits_in_a_host_without_plan_operations() {
             },
         )
         .unwrap();
-        let plan_path = rdm_core::paths::plan_path(PROJECT, "the-plan");
+        let plan_path = rdm_ext_plans::kind::plan_path(PROJECT, "the-plan");
         let plan_before = rdm_core::store::Store::read(&store, &plan_path).unwrap();
         let id = "2026-09-13-1000-plan";
         write_draft_plan_review(&mut store, id, "the-plan");

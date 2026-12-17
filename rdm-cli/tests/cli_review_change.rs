@@ -5944,9 +5944,9 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
     assert_eq!(
         rdm_json(p, s, &["backlinks", "phase/auth/phase-1-design"]),
         json!([
-            {"kind": "plan", "slug": "design-plan", "field": "implements"},
             {"kind": "review", "id": id, "comment": null, "field": "implements",
              "via": "rdm:plan/design-plan"},
+            {"kind": "plan", "slug": "design-plan", "field": "implements"},
         ])
     );
     assert_eq!(

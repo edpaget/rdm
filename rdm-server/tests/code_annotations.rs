@@ -30,9 +30,10 @@ use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
-    Anchor, AnchorState, Plan, PlanStatus, Priority, Review, ReviewComment, ReviewCommentStatus,
-    ReviewState, ReviewTarget, Verdict,
+    Anchor, AnchorState, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
+    ReviewTarget, Verdict,
 };
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -183,7 +184,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
     )
     .unwrap();
     let today = Utc::now().date_naive();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         &mut store,
         PROJECT,
         PLAN,

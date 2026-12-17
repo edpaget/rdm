@@ -1,12 +1,13 @@
 //! The kinds core declares, registered on the generic
 //! [kind registry](crate::kind).
 //!
-//! Each of them — roadmap, phase, plan and review — is declared here
+//! Each of them — roadmap, phase and review — is declared here
 //! as a [`KindSpec`](crate::kind::KindSpec): where its files live (an `active`
 //! layout, and for roadmaps and their phases an `archive` layout too), its
 //! ID, its aliases, its presentation roles and its reference fields.
 //! [`builtin`](crate::builtin_kinds::builtin) is the registry holding all
-//! four; the `task` kind is the tasks extension's. An extension declares the other kinds rdm stores: the extension
+//! three; the `task` and `plan` kinds are the tasks and plans extensions'.
+//! An extension declares the other kinds rdm stores: the extension
 //! host registers them beside these, so a full rdm reads its host's
 //! registry, not this one.
 //!
@@ -30,7 +31,7 @@ use crate::kind::{
     Alias, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout, Parts,
     ReferenceField, Roles,
 };
-use crate::model::{PHASE_STATUSES, Phase, Plan, Review, Roadmap};
+use crate::model::{PHASE_STATUSES, Phase, Review, Roadmap};
 use crate::store::RelPath;
 
 pub use crate::vocabulary::{
@@ -155,48 +156,6 @@ static PHASE_KIND: KindSpec = KindSpec {
     parts: None,
 };
 
-static PLAN_KIND: KindSpec = KindSpec {
-    name: PLAN,
-    id: "{plan}",
-    layouts: &[Layout {
-        name: ACTIVE,
-        template: "projects/{project}/plans/{plan}.md",
-    }],
-    aliases: &[],
-    roles: Roles {
-        title: Some("title"),
-        status: Some("status"),
-        searchable: false,
-        ref_keys: &["slug"],
-        commit: None,
-        statuses: &[],
-    },
-    references: &[
-        ReferenceField {
-            field: IMPLEMENTS,
-            rel: IMPLEMENTS,
-            relative: "{value}",
-            backlinks: Backlink::Waypoint,
-            link_floor: false,
-        },
-        ReferenceField {
-            field: "supersedes",
-            rel: "supersedes",
-            relative: "{value}",
-            backlinks: Backlink::Hidden,
-            link_floor: false,
-        },
-    ],
-    view_check: Some(view_check::<Plan>),
-    hooks: KindHooks {
-        missing: Some(plan_missing),
-        commit_refs: None,
-        describe: None,
-        declared_keys: Some(<Plan as DeclaredKeys>::declared_keys),
-    },
-    parts: None,
-};
-
 static REVIEW_KIND: KindSpec = KindSpec {
     name: REVIEW,
     id: "{review}",
@@ -247,11 +206,6 @@ fn phase_missing(doc: &DocRef) -> ViewError {
     ViewError::new(Error::PhaseNotFound(stem.to_string()))
 }
 
-/// A missing plan: what [`crate::io::load_plan`] raises.
-fn plan_missing(doc: &DocRef) -> ViewError {
-    ViewError::new(Error::PlanNotFound(doc.id().to_string()))
-}
-
 /// The review kind's [`KindHooks::commit_refs`]:
 /// [`Review::commit_refs`](crate::model::Review::commit_refs) of the review
 /// stored at `path` as `text`, each a [`FieldCommit`] on the comment
@@ -285,7 +239,7 @@ fn review_missing(doc: &DocRef) -> ViewError {
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
     let mut registry = crate::vocabulary::base_registry().clone();
-    for spec in [ROADMAP_KIND, PHASE_KIND, PLAN_KIND, REVIEW_KIND] {
+    for spec in [ROADMAP_KIND, PHASE_KIND, REVIEW_KIND] {
         registry
             .register(spec)
             .expect("every builtin kind spec is well formed");
@@ -491,46 +445,10 @@ pub(crate) mod every_kind_support {
         pub(crate) review: String,
     }
 
-    /// Writes draft plan `slug` of `project` as the plan kind's typed view,
-    /// dated 2026-09-24: the plan operations live in the plans extension,
-    /// outside this crate.
-    pub(crate) fn write_plan(
-        store: &mut MemoryStore,
-        project: &str,
-        slug: &str,
-        title: &str,
-        implements: crate::item_ref::ItemRef,
-        supersedes: Option<crate::item_ref::ItemRef>,
-        body: &str,
-    ) {
-        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 24).unwrap();
-        crate::io::write_plan(
-            store,
-            project,
-            slug,
-            &Document {
-                frontmatter: crate::model::Plan {
-                    project: project.to_string(),
-                    plan: slug.to_string(),
-                    title: title.to_string(),
-                    implements,
-                    supersedes,
-                    status: crate::model::PlanStatus::Draft,
-                    created: day,
-                    updated: day,
-                },
-                body: body.to_string(),
-                unknown: crate::document::UnknownKeys::default(),
-            },
-        )
-        .unwrap();
-    }
-
     /// A store holding project `p`; roadmap `live` with phase
-    /// `phase-1-first`; roadmap `old`, with the same phase, archived; plan
-    /// `fix-it-plan` and a submitted review with a comment, both on task
-    /// `fix-it`, which is not stored (the tasks extension declares the task
-    /// kind).
+    /// `phase-1-first`; roadmap `old`, with the same phase, archived; and a
+    /// submitted review with a comment on task `fix-it`, which is not stored
+    /// (the tasks and plans extensions declare the task and plan kinds).
     pub(crate) fn store_with_every_kind() -> (MemoryStore, Ids) {
         use crate::ops::project;
 
@@ -567,19 +485,6 @@ pub(crate) mod every_kind_support {
             doc.frontmatter.blocked_reason = Some("waiting on\nanother team\n".to_string());
         })
         .unwrap();
-        // A plan is written as its kind's typed view: the plan operations
-        // live in the plans extension, outside this crate.
-        write_plan(
-            &mut store,
-            "p",
-            "fix-it-plan",
-            "Plan",
-            crate::item_ref::ItemRef::Task {
-                slug: "fix-it".to_string(),
-            },
-            None,
-            "## Approach\n\nSteps.\n",
-        );
         // A review is written as its kind's typed view: the review
         // operations live in the reviews extension, outside this crate.
         let review_id = "2026-09-24-1529-c3d4".to_string();
@@ -691,7 +596,6 @@ mod doc_round_trip {
             "project",
             "roadmap",
             "phase",
-            "plan",
             "review",
             "archived roadmap",
             "archived phase",
@@ -774,7 +678,7 @@ mod tests {
     #[test]
     fn every_builtin_name_constant_is_registered() {
         let names: Vec<&str> = builtin().kinds().map(|kind| kind.name()).collect();
-        assert_eq!(names, [ROADMAP, PHASE, PLAN, REVIEW]);
+        assert_eq!(names, [ROADMAP, PHASE, REVIEW]);
         for kind in builtin().kinds() {
             let layouts: Vec<&str> = kind.layouts().iter().map(|l| l.name).collect();
             let expected: &[&str] = if matches!(kind.name(), ROADMAP | PHASE) {
@@ -798,10 +702,12 @@ mod tests {
             });
             assert_eq!(kind.parts().copied(), expected, "{}", kind.name());
         }
-        for name in [PLAN, REVIEW] {
-            let implements = builtin().kind(name).unwrap().reference(IMPLEMENTS).unwrap();
-            assert_eq!(implements.rel, IMPLEMENTS, "{name}");
-        }
+        let implements = builtin()
+            .kind(REVIEW)
+            .unwrap()
+            .reference(IMPLEMENTS)
+            .unwrap();
+        assert_eq!(implements.rel, IMPLEMENTS);
     }
 
     #[test]
@@ -851,7 +757,6 @@ mod tests {
         assert_eq!(labels(ROADMAP, ARCHIVE, &p), ["roadmap/old"]);
         assert_eq!(labels(PHASE, ACTIVE, &live), ["phase/live/phase-1-first"]);
         assert_eq!(labels(PHASE, ARCHIVE, &old), ["phase/old/phase-1-first"]);
-        assert_eq!(labels(PLAN, ACTIVE, &p), ["plan/fix-it-plan"]);
         assert_eq!(
             labels(REVIEW, ACTIVE, &p),
             [format!("review/{}", ids_written.review)]
@@ -895,10 +800,6 @@ mod tests {
             ["phase-1-first"]
         );
         assert_eq!(
-            ids(crate::io::list_plans(&store, "p").unwrap()),
-            ["fix-it-plan"]
-        );
-        assert_eq!(
             ids(crate::io::list_reviews(&store, "p").unwrap()),
             [ids_written.review]
         );
@@ -925,7 +826,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert!(seen >= 6, "{seen}");
+        assert!(seen >= 5, "{seen}");
     }
 
     #[test]
@@ -958,14 +859,11 @@ mod tests {
                 .as_deref(),
             Some("roadmap/beta")
         );
-        for kind in [PLAN, REVIEW] {
-            let implements = builtin().kind(kind).unwrap().reference("implements");
-            assert_eq!(
-                implements.unwrap().relative_ref(&[], "task/fix").as_deref(),
-                Some("task/fix"),
-                "{kind}"
-            );
-        }
+        let implements = builtin().kind(REVIEW).unwrap().reference("implements");
+        assert_eq!(
+            implements.unwrap().relative_ref(&[], "task/fix").as_deref(),
+            Some("task/fix")
+        );
         assert!(
             builtin()
                 .kind(REVIEW)
@@ -1021,7 +919,6 @@ mod tests {
         match kind {
             ROADMAP => through::<Roadmap>(text),
             PHASE => through::<Phase>(text),
-            PLAN => through::<Plan>(text),
             REVIEW => through::<Review>(text),
             other => panic!("not a builtin kind: {other}"),
         }
@@ -1174,20 +1071,13 @@ mod tests {
             [
                 "roadmap/live".to_string(),
                 "phase/live/phase-1-first".to_string(),
-                "plan/fix-it-plan".to_string(),
                 format!("review/{}", ids.review),
             ]
         );
         assert!(
-            tags::list(
-                builtin(),
-                &store,
-                "p",
-                &[PLAN, REVIEW],
-                &strings(&["k", "nope"])
-            )
-            .unwrap()
-            .is_empty()
+            tags::list(builtin(), &store, "p", &[REVIEW], &strings(&["k", "nope"]))
+                .unwrap()
+                .is_empty()
         );
     }
 }

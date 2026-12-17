@@ -2,7 +2,7 @@
 //! assembly, update and delete.
 //!
 //! Listing is the plan kind's typed-view reader,
-//! [`rdm_core::io::list_plans`]; a plan's status is derived from the
+//! [`crate::io::list_plans`]; a plan's status is derived from the
 //! verdicts of the reviews on it, which the reviews extension applies
 //! through `plan.apply-verdict` ([`apply_verdict`]), and from a later plan's
 //! `supersedes`, which [`create_plan`] writes.
@@ -10,12 +10,13 @@
 use chrono::Local;
 
 use crate::error::{Error, Result};
+use crate::model::{Plan, PlanStatus};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
 use rdm_core::kind::KindRegistry;
-use rdm_core::model::{Plan, PlanStatus, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, is_unoffered};
@@ -108,7 +109,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
     if !store.exists(&rdm_core::paths::project_md_path(project)) {
         return Err(CoreError::ProjectNotFound(project.to_string()).into());
     }
-    let path = rdm_core::paths::plan_path(project, slug);
+    let path = crate::kind::plan_path(project, slug);
     if store.exists(&path) {
         return Err(Error::PlanExists(slug.to_string()));
     }
@@ -142,7 +143,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
             if predecessor == slug {
                 return Err(Error::PlanSupersedesSelf(slug.to_string()));
             }
-            if !store.exists(&rdm_core::paths::plan_path(project, &predecessor)) {
+            if !store.exists(&crate::kind::plan_path(project, &predecessor)) {
                 return Err(Error::PlanSupersedesMissing(predecessor));
             }
             // Predecessor first: every validation above has passed, so this
@@ -168,7 +169,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
         body: body.unwrap_or_default().to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -178,12 +179,12 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::load_plan`] and [`rdm_core::io::write_plan`].
+/// As [`crate::io::load_plan`] and [`crate::io::write_plan`].
 fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
-    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
+    let mut doc = crate::io::load_plan(store, project, slug)?;
     doc.frontmatter.status = PlanStatus::Superseded;
     doc.frontmatter.updated = Local::now().date_naive();
-    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    crate::io::write_plan(store, project, slug, &doc)?;
     Ok(())
 }
 
@@ -191,7 +192,7 @@ fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<
 ///
 /// `filter.implements` is compared against the plan's own `implements` with
 /// both sides folded by [`canonical_item_ref`] (as
-/// [`rdm_core::io::plans_implementing`] folds them), so the numeric and
+/// [`crate::io::plans_implementing`] folds them), so the numeric and
 /// canonical phase forms match each other.
 ///
 /// # Errors
@@ -225,7 +226,7 @@ pub fn plan_matches(
 ///
 /// An owned convenience wrapper over [`plan_matches`] for callers holding a
 /// `Vec` of `(slug, Document<Plan>)` pairs (e.g.
-/// [`rdm_core::io::list_plans`] output).
+/// [`crate::io::list_plans`] output).
 ///
 /// # Errors
 ///
@@ -289,7 +290,7 @@ pub fn plan_reviews(
 ///
 /// # Errors
 ///
-/// As [`rdm_core::io::load_plan`] / [`rdm_core::io::load_plan_at`] and
+/// As [`crate::io::load_plan`] / [`crate::io::load_plan_at`] and
 /// [`plan_reviews`].
 pub fn plan_view<S: rdm_core::store::VersionedStore + Calls>(
     store: &mut S,
@@ -299,8 +300,8 @@ pub fn plan_view<S: rdm_core::store::VersionedStore + Calls>(
     no_body: bool,
 ) -> Result<crate::json::PlanJson> {
     let mut doc = match at {
-        Some(sha) => rdm_core::io::load_plan_at(&*store, project, slug, sha)?,
-        None => rdm_core::io::load_plan(&*store, project, slug)?,
+        Some(sha) => crate::io::load_plan_at(&*store, project, slug, sha)?,
+        None => crate::io::load_plan(&*store, project, slug)?,
     };
     if no_body {
         doc.body = String::new();
@@ -322,7 +323,7 @@ pub fn plan_view<S: rdm_core::store::VersionedStore + Calls>(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist,
+/// Returns [`Error::PlanNotFound`] if the plan doesn't exist,
 /// [`CoreError::EmptyTitle`] if `title` is [`TitleUpdate::Set`] with an
 /// empty or whitespace-only value, [`CoreError::BodyClobberRefused`] if
 /// `body` is [`BodyUpdate::Set("")`](BodyUpdate::Set) over a non-empty body
@@ -337,11 +338,11 @@ pub fn update_plan(
     title: TitleUpdate,
     body: BodyUpdate,
 ) -> Result<Document<Plan>> {
-    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
+    let mut doc = crate::io::load_plan(store, project, slug)?;
     title.apply(&mut doc.frontmatter.title)?;
     body.apply(&mut doc.body)?;
     doc.frontmatter.updated = Local::now().date_naive();
-    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -359,7 +360,7 @@ pub fn update_plan(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist,
+/// Returns [`Error::PlanNotFound`] if the plan doesn't exist,
 /// [`CoreError::Io`] if reading or writing fails, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if the
 /// existing plan file has invalid frontmatter.
@@ -369,14 +370,14 @@ pub fn set_plan_status(
     slug: &str,
     status: PlanStatus,
 ) -> Result<Document<Plan>> {
-    let mut doc = rdm_core::io::load_plan(store, project, slug)?;
+    let mut doc = crate::io::load_plan(store, project, slug)?;
     if doc.frontmatter.status == PlanStatus::Superseded && status != PlanStatus::Superseded {
         // Terminal: reviewing a stale plan must never resurrect it.
         return Ok(doc);
     }
     doc.frontmatter.status = status;
     doc.frontmatter.updated = Local::now().date_naive();
-    rdm_core::io::write_plan(store, project, slug, &doc)?;
+    crate::io::write_plan(store, project, slug, &doc)?;
     Ok(doc)
 }
 
@@ -421,7 +422,7 @@ impl std::str::FromStr for PlanVerdict {
 /// # Errors
 ///
 /// As [`set_plan_status`]; for [`PlanVerdict::Comment`], as
-/// [`rdm_core::io::load_plan`].
+/// [`crate::io::load_plan`].
 pub fn apply_verdict(
     store: &mut impl Store,
     project: &str,
@@ -433,7 +434,7 @@ pub fn apply_verdict(
         PlanVerdict::RequestChanges => {
             set_plan_status(store, project, slug, PlanStatus::ChangesRequested)
         }
-        PlanVerdict::Comment => Ok(rdm_core::io::load_plan(store, project, slug)?),
+        PlanVerdict::Comment => Ok(crate::io::load_plan(store, project, slug)?),
     }
 }
 
@@ -445,12 +446,12 @@ pub fn apply_verdict(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::PlanNotFound`] if the plan doesn't exist, or
+/// Returns [`Error::PlanNotFound`] if the plan doesn't exist, or
 /// [`CoreError::Io`] if removal fails.
 pub fn delete_plan(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
-    let path = rdm_core::paths::plan_path(project, slug);
+    let path = crate::kind::plan_path(project, slug);
     if !store.exists(&path) {
-        return Err(CoreError::PlanNotFound(slug.to_string()).into());
+        return Err(Error::PlanNotFound(slug.to_string()));
     }
     store.delete(&path)?;
     Ok(())
@@ -570,7 +571,7 @@ mod tests {
         assert_eq!(doc.frontmatter.plan, "impl-login");
         assert_eq!(doc.frontmatter.created, doc.frontmatter.updated);
         // ...and it round-trips off disk.
-        let loaded = rdm_core::io::load_plan(&store, "test", "impl-login").unwrap();
+        let loaded = crate::io::load_plan(&store, "test", "impl-login").unwrap();
         assert_eq!(loaded, doc);
     }
 
@@ -580,13 +581,13 @@ mod tests {
     fn create_plan_keeps_a_slug_ending_in_md() {
         let mut store = setup_store();
         create(&mut store, "y.md", task_ref()).unwrap();
-        let slugs: Vec<String> = rdm_core::io::list_plans(&store, "test")
+        let slugs: Vec<String> = crate::io::list_plans(&store, "test")
             .unwrap()
             .into_iter()
             .map(|(slug, _)| slug)
             .collect();
         assert_eq!(slugs, ["y.md"]);
-        let loaded = rdm_core::io::load_plan(&store, "test", "y.md").unwrap();
+        let loaded = crate::io::load_plan(&store, "test", "y.md").unwrap();
         assert_eq!(loaded.frontmatter.plan, "y.md");
     }
 
@@ -603,7 +604,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, Error::PlanImplementsMissing(_)), "{err:?}");
         // Nothing was written.
-        assert!(!store.exists(&rdm_core::paths::plan_path("test", "impl-ghost")));
+        assert!(!store.exists(&crate::kind::plan_path("test", "impl-ghost")));
     }
 
     #[test]
@@ -702,9 +703,9 @@ mod tests {
         )
         .unwrap();
 
-        let a = rdm_core::io::load_plan(&store, "test", "plan-a").unwrap();
-        let b = rdm_core::io::load_plan(&store, "test", "plan-b").unwrap();
-        let c = rdm_core::io::load_plan(&store, "test", "plan-c").unwrap();
+        let a = crate::io::load_plan(&store, "test", "plan-a").unwrap();
+        let b = crate::io::load_plan(&store, "test", "plan-b").unwrap();
+        let c = crate::io::load_plan(&store, "test", "plan-c").unwrap();
         assert_eq!(a.frontmatter.status, PlanStatus::Draft, "A is untouched");
         assert_eq!(b.frontmatter.status, PlanStatus::Superseded);
         assert_eq!(c.frontmatter.status, PlanStatus::Draft);
@@ -728,7 +729,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::PlanSupersedesSelf(_)), "{err:?}");
-        assert!(!store.exists(&rdm_core::paths::plan_path("test", "plan-a")));
+        assert!(!store.exists(&crate::kind::plan_path("test", "plan-a")));
     }
 
     #[test]
@@ -749,7 +750,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::PlanSupersedesMissing(_)), "{err:?}");
-        assert!(!store.exists(&rdm_core::paths::plan_path("test", "plan-b")));
+        assert!(!store.exists(&crate::kind::plan_path("test", "plan-b")));
     }
 
     #[test]
@@ -785,14 +786,14 @@ mod tests {
         let mut store = setup_store();
         create(&mut store, "plan-a", task_ref()).unwrap();
         create(&mut store, "plan-b", task_ref()).unwrap();
-        let mut b = rdm_core::io::load_plan(&store, "test", "plan-b").unwrap();
+        let mut b = crate::io::load_plan(&store, "test", "plan-b").unwrap();
         b.frontmatter.status = PlanStatus::Approved;
-        rdm_core::io::write_plan(&mut store, "test", "plan-b", &b).unwrap();
+        crate::io::write_plan(&mut store, "test", "plan-b", &b).unwrap();
         let kept = filter_plans(
             crate::test_kinds(),
             &store,
             "test",
-            rdm_core::io::list_plans(&store, "test").unwrap(),
+            crate::io::list_plans(&store, "test").unwrap(),
             &PlanFilter {
                 implements: None,
                 status: Some(PlanStatus::Approved),
@@ -867,10 +868,7 @@ mod tests {
             BodyUpdate::Keep,
         )
         .unwrap_err();
-        assert!(
-            matches!(err, Error::Core(CoreError::PlanNotFound(_))),
-            "{err:?}"
-        );
+        assert!(matches!(err, Error::PlanNotFound(_)), "{err:?}");
     }
 
     #[test]
@@ -878,10 +876,10 @@ mod tests {
         let mut store = setup_store();
         create(&mut store, "plan-a", task_ref()).unwrap();
         delete_plan(&mut store, "test", "plan-a").unwrap();
-        assert!(!store.exists(&rdm_core::paths::plan_path("test", "plan-a")));
+        assert!(!store.exists(&crate::kind::plan_path("test", "plan-a")));
         assert!(matches!(
             delete_plan(&mut store, "test", "plan-a"),
-            Err(Error::Core(CoreError::PlanNotFound(_)))
+            Err(Error::PlanNotFound(_))
         ));
     }
 
@@ -895,7 +893,7 @@ mod tests {
         let doc = set_plan_status(&mut store, "test", "plan-a", PlanStatus::Approved).unwrap();
         assert_eq!(doc.frontmatter.status, PlanStatus::Superseded);
         // ...and the refusal is persisted, not merely returned.
-        let loaded = rdm_core::io::load_plan(&store, "test", "plan-a").unwrap();
+        let loaded = crate::io::load_plan(&store, "test", "plan-a").unwrap();
         assert_eq!(loaded.frontmatter.status, PlanStatus::Superseded);
     }
 
@@ -915,7 +913,7 @@ mod tests {
 
         let mut store = setup_store();
         create(&mut store, "impl", task_ref()).unwrap();
-        let path = rdm_core::paths::plan_path("test", "impl");
+        let path = crate::kind::plan_path("test", "impl");
         let content = store.read(&path).unwrap();
         let end = frontmatter_end(&content);
         store
@@ -958,7 +956,7 @@ mod tests {
         );
         let err = apply_verdict(&mut store, "test", "gone", PlanVerdict::Approve).unwrap_err();
         assert!(
-            matches!(err, Error::Core(CoreError::PlanNotFound(ref slug)) if slug == "gone"),
+            matches!(err, Error::PlanNotFound(ref slug) if slug == "gone"),
             "{err:?}"
         );
     }

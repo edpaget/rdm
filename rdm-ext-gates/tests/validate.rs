@@ -10,9 +10,10 @@ use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kernel::{Doc, DocRef};
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Review, ReviewState, ReviewTarget, Verdict};
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_gates::GatesExtension;
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
@@ -172,7 +173,7 @@ fn seed(gated: bool) -> MemoryStore {
 /// review implementing that plan.
 fn approve_the_phase(store: &mut MemoryStore) {
     let day = Utc::now().date_naive();
-    rdm_core::io::write_plan(
+    rdm_ext_plans::io::write_plan(
         store,
         PROJECT,
         "enforce-plan",

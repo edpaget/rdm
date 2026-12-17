@@ -10,7 +10,7 @@
 //! and `project.md` — are spelled here, because a project is the scope
 //! documents live in, not a kind.
 
-use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, PLAN, REVIEW, ROADMAP, builtin};
+use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, REVIEW, ROADMAP, builtin};
 use crate::store::RelPath;
 
 /// The path of the document of `kind` in `layout` that `bindings` names.
@@ -147,11 +147,6 @@ pub fn phase_path(project: &str, roadmap: &str, phase_stem: &str) -> RelPath {
             ("stem", phase_stem),
         ],
     )
-}
-
-/// Returns the path to an implementation-plan file.
-pub fn plan_path(project: &str, plan_slug: &str) -> RelPath {
-    document_path(PLAN, ACTIVE, &[("project", project), ("plan", plan_slug)])
 }
 
 /// Returns the path to a review file.
@@ -309,10 +304,6 @@ mod tests {
             describe_path(builtin(), review_path("rdm", "rv-abc123").as_str()),
             "review/rv-abc123"
         );
-        assert_eq!(
-            describe_path(builtin(), plan_path("rdm", "impl-auth-v2").as_str()),
-            "plan/impl-auth-v2"
-        );
 
         // The spellings must match `ReviewTarget::label` exactly, or the CLI
         // ends up with two vocabularies for the same items.
@@ -331,13 +322,6 @@ mod tests {
             ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string()
-            })
-            .label()
-        );
-        assert_eq!(
-            describe_path(builtin(), plan_path("rdm", "impl-auth-v2").as_str()),
-            ReviewTarget::Item(ItemRef::Plan {
-                slug: "impl-auth-v2".to_string()
             })
             .label()
         );
@@ -396,8 +380,8 @@ mod tests {
         }
         // A layout's `.md` suffix is stripped once.
         assert_eq!(
-            describe_path(builtin(), "projects/rdm/plans/x.md.md"),
-            "plan/x.md"
+            describe_path(builtin(), "projects/rdm/reviews/x.md.md"),
+            "review/x.md"
         );
     }
 

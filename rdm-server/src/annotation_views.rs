@@ -255,10 +255,11 @@ mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{
-        Anchor, AnchorState, Plan, PlanStatus, Review, ReviewComment, ReviewCommentStatus,
-        ReviewState, ReviewTarget, Verdict,
+        Anchor, AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget,
+        Verdict,
     };
     use rdm_core::source::MemorySourceRepo;
+    use rdm_ext_plans::model::{Plan, PlanStatus};
     use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use rdm_store_fs::FsStore;
 
@@ -379,7 +380,7 @@ mod tests {
         )
         .unwrap();
         let today = chrono::Utc::now().date_naive();
-        rdm_core::io::write_plan(
+        rdm_ext_plans::io::write_plan(
             &mut store,
             "demo",
             "p",

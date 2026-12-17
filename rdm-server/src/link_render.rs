@@ -603,7 +603,7 @@ fn item_ref_view(
             })
         }
         ItemRef::Plan { slug } => {
-            let d = rdm_core::io::load_plan(store, project, &slug).ok()?;
+            let d = rdm_ext_plans::io::load_plan(store, project, &slug).ok()?;
             Some(ReferencedByEntry {
                 href: crate::review_views::item_detail_href(
                     project,

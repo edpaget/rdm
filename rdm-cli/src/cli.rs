@@ -10,14 +10,14 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 #[cfg(feature = "ext-search")]
 use rdm_core::item_ref::ItemKind;
-#[cfg(feature = "ext-plans")]
-use rdm_core::model::PlanStatus;
 #[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
 use rdm_core::model::Priority;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, Verdict};
 #[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::{Difficulty, ModelTier, PhaseStatus};
+#[cfg(feature = "ext-plans")]
+use rdm_ext_plans::model::PlanStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
 #[cfg(feature = "ext-roadmaps")]

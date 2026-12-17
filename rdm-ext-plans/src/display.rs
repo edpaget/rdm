@@ -1,10 +1,10 @@
 //! Plan rendering: `rdm plan show` and `rdm plan list` in the terminal and
 //! Markdown flavors, built on [`rdm_core::display`]'s document builder.
 
+use crate::model::Plan;
 use rdm_core::ast;
 use rdm_core::display::{RenderFlavor, header_cells, meta_bullet};
 use rdm_core::document::Document;
-use rdm_core::model::Plan;
 use rdm_extkit::items::ReviewRecord;
 
 /// Builds a single plan detail document.
@@ -187,9 +187,10 @@ pub fn format_plan_list_md(plans: &[(String, Document<Plan>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::PlanStatus;
     use chrono::{DateTime, NaiveDate};
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{PlanStatus, ReviewState, ReviewTarget, Verdict};
+    use rdm_core::model::{ReviewState, ReviewTarget, Verdict};
 
     fn make_plan_doc(
         slug: &str,

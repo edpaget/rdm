@@ -63,7 +63,7 @@ mod tests {
         assert!(matches!(err, LinkParseError::UnknownKind { .. }));
         assert_eq!(
             err.to_string(),
-            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, plan, review, or src"
+            "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, review, or src"
         );
         let empty = parse_in(&KindRegistry::new(), "rdm:foo/bar").unwrap_err();
         assert_eq!(
@@ -80,7 +80,6 @@ mod tests {
             ("rdm:phase/auth", "phase/<roadmap>/<stem>"),
             ("rdm:phase/auth/", "phase/<roadmap>/<stem>"),
             ("rdm:review/a/b", "review/<review>"),
-            ("rdm:plan/", "plan/<plan>"),
         ] {
             let err = parse(uri).unwrap_err();
             assert!(
@@ -164,13 +163,6 @@ mod tests {
             links[0].1,
             Link::Doc(DocRef::new("phase", "auth/phase-1-design"))
         );
-    }
-
-    #[test]
-    fn parse_plan_item_ref() {
-        let link = parse("rdm:plan/impl-auth-v2").unwrap();
-        assert_eq!(link, Link::Doc(DocRef::new("plan", "impl-auth-v2")));
-        assert_eq!(link.to_string(), "rdm:plan/impl-auth-v2");
     }
 
     #[test]

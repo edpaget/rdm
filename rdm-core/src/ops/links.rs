@@ -2206,7 +2206,7 @@ fn check_body(
 /// Returns the not-found error of `target`'s kind
 /// ([`crate::kind_links::missing`]: [`crate::error::Error::RoadmapNotFound`],
 /// [`crate::error::Error::PhaseNotFound`],
-/// [`crate::error::Error::PlanNotFound`], …) if the target doesn't exist or
+/// [`crate::error::Error::DocumentNotFound`], …) if the target doesn't exist or
 /// its aliased ID value matches no document,
 /// [`crate::error::Error::UnregisteredKind`] for a kind `kinds` does not
 /// register, [`crate::error::Error::Io`] on a read failure, or the error

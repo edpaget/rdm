@@ -4,8 +4,9 @@
 use chrono::{DateTime, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Plan, PlanStatus, Review, ReviewTarget, Verdict};
+use rdm_core::model::{Review, ReviewTarget, Verdict};
 use rdm_core::ops::history::HistoryEntry;
+use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_runs::model::Run;
 
 use super::corpus::Outcome;
@@ -272,7 +273,7 @@ mod tests {
     }
 
     fn outcome_of(s: &MemoryStore, item: &ItemRef) -> Outcome {
-        let plans = rdm_core::io::plans_implementing(crate::kinds(), s, "p", item).unwrap();
+        let plans = rdm_ext_plans::io::plans_implementing(crate::kinds(), s, "p", item).unwrap();
         let reviews = rdm_core::io::list_reviews(s, "p").unwrap();
         let mut out = Outcome::default();
         review_outcome(item, &plans, &reviews, &mut out);

@@ -221,7 +221,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         | E::ProjectNotFound(_)
         | E::RoadmapNotFound(_)
         | E::PhaseNotFound(_)
-        | E::PlanNotFound(_)
         | E::DocumentNotFound(_)
         | E::ReviewNotFound(_)
         | E::SourceRevisionNotFound { .. }

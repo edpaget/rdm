@@ -194,7 +194,7 @@ mod tests {
     use super::*;
     use crate::model::TaskStatus;
     use chrono::NaiveDate;
-    use rdm_core::model::{PlanStatus, Priority};
+    use rdm_core::model::Priority;
 
     fn make_task_doc(
         title: &str,
@@ -390,8 +390,8 @@ mod tests {
         assert_eq!(empty, format_task_detail_md("fix-login", &doc, None));
 
         let plans = vec![
-            plan_ref("design-auth", "Design auth", PlanStatus::Draft),
-            plan_ref("design-auth-v2", "Design auth v2", PlanStatus::Superseded),
+            plan_ref("design-auth", "Design auth", "draft"),
+            plan_ref("design-auth-v2", "Design auth v2", "superseded"),
         ];
         let populated = format_task_detail_md_with_plans("fix-login", &doc, None, &plans);
         assert!(
@@ -400,7 +400,7 @@ mod tests {
         );
     }
 
-    fn plan_ref(slug: &str, title: &str, status: PlanStatus) -> PlanRefJson {
+    fn plan_ref(slug: &str, title: &str, status: &str) -> PlanRefJson {
         PlanRefJson {
             slug: slug.to_string(),
             title: title.to_string(),

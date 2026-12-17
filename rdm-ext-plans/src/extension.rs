@@ -2,8 +2,9 @@
 //! [`crate::ops`].
 
 use crate::json;
+use crate::model::PlanStatus;
 use crate::ops::{CreatePlan, PlanFilter};
-use rdm_core::model::{PlanStatus, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, enum_of, object, object_with, project, slug, string};
@@ -237,6 +238,10 @@ impl Extension for PlansExtension {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
     }
 
+    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+        vec![crate::kind::PLAN_KIND]
+    }
+
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
         match op {
@@ -292,7 +297,8 @@ impl Extension for PlansExtension {
                     .map(|raw| item_ref(raw, "implements"))
                     .transpose()?;
                 let status = KIT.parse::<PlanStatus>(status)?;
-                let all = rdm_core::io::list_plans(&store, &project).map_err(|e| KIT.core(e))?;
+                let all = crate::io::list_plans(&store, &project)
+                    .map_err(crate::Error::into_extension_error)?;
                 let filtered = crate::ops::filter_plans(
                     store.host_ref().kinds(),
                     &store,
