@@ -4,6 +4,7 @@
 use std::sync::LazyLock;
 
 use rdm_core::builtin_kinds::ACTIVE;
+use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::store::RelPath;
@@ -45,9 +46,120 @@ pub const RUN_KIND: KindSpec = KindSpec {
     },
     references: &[],
     view_check: Some(run_check),
-    hooks: KindHooks::NONE,
+    hooks: KindHooks {
+        describe: Some(run_entity),
+        ..KindHooks::NONE
+    },
     parts: None,
 };
+
+/// The run record's entry in `rdm describe`: the run kind's
+/// [`describe`](rdm_core::kind::KindHooks::describe) hook.
+#[must_use]
+pub fn run_entity() -> EntityInfo {
+    EntityInfo {
+        name: "run",
+        description: "A record of one autonomous-lane run: which driver drove which roadmap or task, in which session, and each dispatched unit's time window and outcome.",
+        fields: vec![
+            FieldInfo {
+                name: "id",
+                type_name: "string",
+                required: true,
+                enum_values: &[],
+                description: "Timestamp-based identifier, unique within the project (also the file stem under runs/).",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "project",
+                type_name: "string",
+                required: true,
+                enum_values: &[],
+                description: "Project this run belongs to.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "driver",
+                type_name: "enum",
+                required: true,
+                enum_values: &["autopilot", "dispatch-phase"],
+                description: "Which lane driver opened the run.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "roadmap",
+                type_name: "string",
+                required: false,
+                enum_values: &[],
+                description: "Slug of the roadmap the run drives. Exactly one of roadmap / task is present; not validated on load, so a run whose roadmap was deleted still loads.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "task",
+                type_name: "string",
+                required: false,
+                enum_values: &[],
+                description: "Slug of the task the run drives. Exactly one of roadmap / task is present.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "session_uuid",
+                type_name: "string",
+                required: false,
+                enum_values: &[],
+                description: "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "args",
+                type_name: "string",
+                required: false,
+                enum_values: &[],
+                description: "Free-form invocation arguments of the driver.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "status",
+                type_name: "enum",
+                required: true,
+                enum_values: &["open", "closed", "abandoned"],
+                description: "Lifecycle status. A run is open until closed or abandoned; an open run is reported as incomplete.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "started",
+                type_name: "datetime (RFC 3339)",
+                required: true,
+                enum_values: &[],
+                description: "When the run was recorded.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "ended",
+                type_name: "datetime (RFC 3339)",
+                required: false,
+                enum_values: &[],
+                description: "When the run was closed or abandoned; absent while open.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "stop_reason",
+                type_name: "string",
+                required: false,
+                enum_values: &[],
+                description: "Why the run stopped; absent while open.",
+                ..FieldInfo::default()
+            },
+            FieldInfo {
+                name: "units",
+                type_name: "list of {unit, attempt, started, ended, outcome}",
+                required: true,
+                enum_values: &[],
+                description: "Dispatched units in start order: phase stem (or task slug), 1-based attempt ordinal per unit, start time, and — once ended — end time and free-form outcome. A unit without an end time is incomplete.",
+                ..FieldInfo::default()
+            },
+        ],
+    }
+}
 
 /// Parses `text`, stored at `path`, as a run record. A refusal carries the
 /// error loading the run would raise.

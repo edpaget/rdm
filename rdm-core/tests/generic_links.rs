@@ -139,6 +139,7 @@ const TICKET: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(ticket_missing),
         commit_refs: Some(ticket_commits),
+        describe: None,
     },
     parts: None,
 };

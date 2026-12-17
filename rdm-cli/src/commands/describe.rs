@@ -8,7 +8,7 @@ use crate::OutputFormat;
 ///
 /// Returns an error if serialization fails or an unknown entity name is given.
 pub fn run(format: OutputFormat, entity: Option<String>) -> Result<()> {
-    let entities = rdm_core::describe::all_entities();
+    let entities = rdm_core::describe::all_entities(crate::extensions::kinds());
     match entity {
         None => {
             let output = match format {

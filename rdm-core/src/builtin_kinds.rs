@@ -107,6 +107,7 @@ static ROADMAP_KIND: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(roadmap_missing),
         commit_refs: None,
+        describe: Some(<crate::model::Roadmap as crate::describe::Describe>::describe),
     },
     parts: None,
 };
@@ -147,6 +148,7 @@ static PHASE_KIND: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(phase_missing),
         commit_refs: None,
+        describe: Some(<crate::model::Phase as crate::describe::Describe>::describe),
     },
     parts: None,
 };
@@ -172,6 +174,7 @@ static TASK_KIND: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(task_missing),
         commit_refs: None,
+        describe: Some(<crate::model::Task as crate::describe::Describe>::describe),
     },
     parts: None,
 };
@@ -212,6 +215,7 @@ static PLAN_KIND: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(plan_missing),
         commit_refs: None,
+        describe: None,
     },
     parts: None,
 };
@@ -243,6 +247,7 @@ static REVIEW_KIND: KindSpec = KindSpec {
     hooks: KindHooks {
         missing: Some(review_missing),
         commit_refs: Some(review_field_commits),
+        describe: Some(<crate::model::Review as crate::describe::Describe>::describe),
     },
     parts: Some(Parts {
         field: "comments",

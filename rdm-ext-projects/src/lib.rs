@@ -405,7 +405,7 @@ impl Extension for ProjectsExtension {
             }
             "describe.show" => {
                 let DescribeInput { entity } = KIT.input(raw)?;
-                let entities = rdm_core::describe::all_entities();
+                let entities = rdm_core::describe::all_entities(store.host_ref().kinds());
                 match entity {
                     None => KIT.output(entities),
                     Some(name) => match entities.iter().find(|e| e.name == name) {

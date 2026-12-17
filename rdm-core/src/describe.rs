@@ -1,90 +1,15 @@
 /// Model introspection: discover what rdm tracks and the shape of each entity.
 ///
-/// The [`Describe`] trait and supporting types let agents and tools inspect
-/// rdm's data model at runtime without reading source code.
-use std::str::FromStr;
-
-use serde::Serialize;
-
+/// The supporting types are the kernel's ([`rdm_kernel::describe`]),
+/// re-exported here. Each kind declares its entry through its
+/// [`KindHooks::describe`](crate::kind::KindHooks::describe) hook, and
+/// [`all_entities`] lists the project and then every registered kind's
+/// entry, so agents and tools inspect rdm's data model at runtime without
+/// reading source code.
+use crate::kind::KindRegistry;
 use crate::model::{PhaseStatus, ReviewCommentStatus, StatusNote, TaskStatus};
 
-/// Metadata about a single field on an entity.
-///
-/// Status fields also carry rdm's declared status metadata —
-/// `terminal_values` and `value_flags` — computed from the status type
-/// itself, so a client reads which statuses are terminal and which record a
-/// note instead of copying those rules. Every other field leaves both empty
-/// (and they are omitted from JSON).
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct FieldInfo {
-    /// Field name (matches the serde/YAML key).
-    pub name: &'static str,
-    /// Human-readable type description (e.g. "string", "date (YYYY-MM-DD)").
-    pub type_name: &'static str,
-    /// Whether the field is always present (not optional).
-    pub required: bool,
-    /// Allowed values for enum fields (empty slice for free-form fields).
-    pub enum_values: &'static [&'static str],
-    /// Short description of what the field represents.
-    pub description: &'static str,
-    /// The subset of `enum_values` that are terminal statuses (empty for a
-    /// non-status field).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub terminal_values: Vec<&'static str>,
-    /// For each of `enum_values` that records a note, the CLI flag that
-    /// records it (empty for a non-status field).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub value_flags: Vec<ValueFlagInfo>,
-}
-
-/// A status value and the CLI flag recording the note it takes (e.g.
-/// `blocked` → `reason`, for `--reason`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ValueFlagInfo {
-    /// The status value (one of the field's `enum_values`).
-    pub value: &'static str,
-    /// The CLI long flag, without the leading `--` ([`StatusNote::flag`]).
-    pub flag: &'static str,
-}
-
-impl FieldInfo {
-    /// Fills `terminal_values` and `value_flags` from the status type `S`:
-    /// each of `enum_values` is parsed with `S`'s `FromStr`, and `meta`
-    /// reports whether it is terminal and which note it records. A value
-    /// that does not parse gets no metadata.
-    fn with_status_metadata<S: FromStr>(
-        mut self,
-        meta: impl Fn(&S) -> (bool, Option<StatusNote>),
-    ) -> Self {
-        for &value in self.enum_values {
-            let Ok(status) = S::from_str(value) else {
-                continue;
-            };
-            let (terminal, note) = meta(&status);
-            if terminal {
-                self.terminal_values.push(value);
-            }
-            if let Some(note) = note {
-                self.value_flags.push(ValueFlagInfo {
-                    value,
-                    flag: note.flag(),
-                });
-            }
-        }
-        self
-    }
-}
-
-/// Metadata about an entity type (project, roadmap, phase, or task).
-#[derive(Debug, Clone, Serialize)]
-pub struct EntityInfo {
-    /// Entity name (lowercase, e.g. "project").
-    pub name: &'static str,
-    /// One-line description of this entity.
-    pub description: &'static str,
-    /// Fields in the entity's frontmatter.
-    pub fields: Vec<FieldInfo>,
-}
+pub use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 
 /// Trait for types that can describe their schema.
 pub trait Describe {
@@ -232,7 +157,9 @@ impl Describe for crate::model::Phase {
                     description: "Current status.",
                     ..FieldInfo::default()
                 }
-                .with_status_metadata(|s: &PhaseStatus| (s.is_terminal(), s.note())),
+                .with_status_metadata(|s: &PhaseStatus| {
+                    (s.is_terminal(), s.note().map(StatusNote::flag))
+                }),
                 FieldInfo {
                     name: "tags",
                     type_name: "list of strings",
@@ -332,7 +259,9 @@ impl Describe for crate::model::Task {
                     description: "Current status.",
                     ..FieldInfo::default()
                 }
-                .with_status_metadata(|s: &TaskStatus| (s.is_terminal(), s.note())),
+                .with_status_metadata(|s: &TaskStatus| {
+                    (s.is_terminal(), s.note().map(StatusNote::flag))
+                }),
                 FieldInfo {
                     name: "priority",
                     type_name: "enum",
@@ -488,132 +417,35 @@ impl Describe for crate::model::Review {
                     description: "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
                     ..FieldInfo::default()
                 }
-                .with_status_metadata(|s: &ReviewCommentStatus| (s.is_terminal(), s.note())),
+                .with_status_metadata(|s: &ReviewCommentStatus| (s.is_terminal(), s.note().map(StatusNote::flag))),
             ],
         }
     }
 }
 
-/// The run record's entry: help text alone, since the run kind and its typed
-/// view belong to the runs extension.
+/// The entity descriptions `rdm describe` lists: the project, then each
+/// kind registered in `kinds` that declares a
+/// [`describe`](crate::kind::KindHooks::describe) hook, in registry order.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::describe::all_entities;
+///
+/// let names: Vec<&str> = all_entities(builtin()).iter().map(|e| e.name).collect();
+/// assert_eq!(names[0], "project");
+/// assert!(names.contains(&"task"));
+/// ```
 #[must_use]
-pub fn run_entity() -> EntityInfo {
-    EntityInfo {
-        name: "run",
-        description: "A record of one autonomous-lane run: which driver drove which roadmap or task, in which session, and each dispatched unit's time window and outcome.",
-        fields: vec![
-            FieldInfo {
-                name: "id",
-                type_name: "string",
-                required: true,
-                enum_values: &[],
-                description: "Timestamp-based identifier, unique within the project (also the file stem under runs/).",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "project",
-                type_name: "string",
-                required: true,
-                enum_values: &[],
-                description: "Project this run belongs to.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "driver",
-                type_name: "enum",
-                required: true,
-                enum_values: &["autopilot", "dispatch-phase"],
-                description: "Which lane driver opened the run.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "roadmap",
-                type_name: "string",
-                required: false,
-                enum_values: &[],
-                description: "Slug of the roadmap the run drives. Exactly one of roadmap / task is present; not validated on load, so a run whose roadmap was deleted still loads.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "task",
-                type_name: "string",
-                required: false,
-                enum_values: &[],
-                description: "Slug of the task the run drives. Exactly one of roadmap / task is present.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "session_uuid",
-                type_name: "string",
-                required: false,
-                enum_values: &[],
-                description: "Raw Claude Code session uuid (from --session-uuid, else CLAUDE_CODE_SESSION_ID). Absent when neither was set; such a run cannot be joined to spend.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "args",
-                type_name: "string",
-                required: false,
-                enum_values: &[],
-                description: "Free-form invocation arguments of the driver.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "status",
-                type_name: "enum",
-                required: true,
-                enum_values: &["open", "closed", "abandoned"],
-                description: "Lifecycle status. A run is open until closed or abandoned; an open run is reported as incomplete.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "started",
-                type_name: "datetime (RFC 3339)",
-                required: true,
-                enum_values: &[],
-                description: "When the run was recorded.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "ended",
-                type_name: "datetime (RFC 3339)",
-                required: false,
-                enum_values: &[],
-                description: "When the run was closed or abandoned; absent while open.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "stop_reason",
-                type_name: "string",
-                required: false,
-                enum_values: &[],
-                description: "Why the run stopped; absent while open.",
-                ..FieldInfo::default()
-            },
-            FieldInfo {
-                name: "units",
-                type_name: "list of {unit, attempt, started, ended, outcome}",
-                required: true,
-                enum_values: &[],
-                description: "Dispatched units in start order: phase stem (or task slug), 1-based attempt ordinal per unit, start time, and — once ended — end time and free-form outcome. A unit without an end time is incomplete.",
-                ..FieldInfo::default()
-            },
-        ],
-    }
-}
-
-/// Returns entity descriptions for all model types, and for run records.
-#[must_use]
-pub fn all_entities() -> Vec<EntityInfo> {
-    use crate::model::{Phase, Project, Review, Roadmap, Task};
-    vec![
-        Project::describe(),
-        Roadmap::describe(),
-        Phase::describe(),
-        Task::describe(),
-        Review::describe(),
-        run_entity(),
-    ]
+pub fn all_entities(kinds: &KindRegistry) -> Vec<EntityInfo> {
+    std::iter::once(crate::model::Project::describe())
+        .chain(
+            kinds
+                .kinds()
+                .filter_map(|kind| kind.hooks().describe.map(|describe| describe())),
+        )
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -882,20 +714,83 @@ mod tests {
         assert_eq!(parsed.len(), 3, "no duplicate or extra values");
     }
 
+    /// A kind named `name`, stored under `layouts`, whose `describe` hook
+    /// is `describe`.
+    fn fixture(
+        name: &'static str,
+        layouts: &'static [crate::kind::Layout],
+        describe: Option<fn() -> EntityInfo>,
+    ) -> crate::kind::KindSpec {
+        use crate::kind::{KindHooks, KindSpec, Roles};
+        KindSpec {
+            name,
+            id: "{id}",
+            layouts,
+            aliases: &[],
+            roles: Roles::default(),
+            references: &[],
+            view_check: None,
+            hooks: KindHooks {
+                describe,
+                ..KindHooks::NONE
+            },
+            parts: None,
+        }
+    }
+
+    fn gadget() -> EntityInfo {
+        EntityInfo {
+            name: "gadget",
+            description: "A gadget.",
+            fields: Vec::new(),
+        }
+    }
+
+    fn widget() -> EntityInfo {
+        EntityInfo {
+            name: "widget",
+            description: "A widget.",
+            fields: Vec::new(),
+        }
+    }
+
     #[test]
-    fn all_entities_returns_six() {
-        let entities = all_entities();
-        assert_eq!(entities.len(), 6);
-        let names: Vec<&str> = entities.iter().map(|e| e.name).collect();
-        assert_eq!(
-            names,
-            vec!["project", "roadmap", "phase", "task", "review", "run"]
-        );
+    fn all_entities_lists_the_project_then_each_kind_hook_in_registry_order() {
+        use crate::kind::Layout;
+        static W: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/w/{id}.md",
+        }];
+        static SILENT: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/silent/{id}.md",
+        }];
+        static G: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/g/{id}.md",
+        }];
+        let mut kinds = KindRegistry::new();
+        // Registered widget-first under other names, so the order read back
+        // is the registry's, not the entries' names.
+        for spec in [
+            fixture("w", &W, Some(widget)),
+            fixture("silent", &SILENT, None),
+            fixture("g", &G, Some(gadget)),
+        ] {
+            kinds.register(spec).unwrap();
+        }
+        let names: Vec<&str> = all_entities(&kinds).iter().map(|e| e.name).collect();
+        assert_eq!(names, ["project", "widget", "gadget"]);
+        let names: Vec<&str> = all_entities(&KindRegistry::new())
+            .iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(names, ["project"]);
     }
 
     #[test]
     fn format_entity_list_contains_all_names() {
-        let entities = all_entities();
+        let entities = all_entities(crate::builtin_kinds::builtin());
         let output = format_entity_list(&entities);
         for e in &entities {
             assert!(output.contains(e.name), "missing entity: {}", e.name);
@@ -1026,7 +921,7 @@ mod tests {
 
     #[test]
     fn non_status_fields_carry_no_status_metadata() {
-        for entity in all_entities() {
+        for entity in all_entities(crate::builtin_kinds::builtin()) {
             for f in &entity.fields {
                 if matches!(
                     (entity.name, f.name),
@@ -1042,7 +937,7 @@ mod tests {
 
     #[test]
     fn format_entity_list_md_has_heading() {
-        let entities = all_entities();
+        let entities = all_entities(crate::builtin_kinds::builtin());
         let output = format_entity_list_md(&entities);
         assert!(output.contains("## Entity Types"));
         assert!(output.contains("**project**"));

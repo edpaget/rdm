@@ -238,7 +238,7 @@ impl RunUnit {
 /// precision, because spend is attributed to units by time window.
 ///
 /// `rdm describe run` lists its keys from
-/// [`rdm_core::describe::run_entity`].
+/// [`crate::kind::run_entity`], the run kind's `describe` hook.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     /// Timestamp-based identifier, unique within the project (e.g.
@@ -478,7 +478,7 @@ mod tests {
                 serde_keys.insert(k.clone());
             }
         }
-        let describe_keys: HashSet<String> = rdm_core::describe::run_entity()
+        let describe_keys: HashSet<String> = crate::kind::run_entity()
             .fields
             .iter()
             .map(|f| f.name.to_string())

@@ -100,6 +100,9 @@ pub struct KindHooks {
     pub missing: Option<fn(&DocRef) -> ViewError>,
     /// The documents' structural source-commit references.
     pub commit_refs: Option<CommitRefs>,
+    /// What the kind's documents look like, as `rdm describe` lists it. A
+    /// kind without one is not listed.
+    pub describe: Option<fn() -> crate::describe::EntityInfo>,
 }
 
 /// The structural source-commit references of the document stored at a path
@@ -111,6 +114,7 @@ impl KindHooks {
     pub const NONE: KindHooks = KindHooks {
         missing: None,
         commit_refs: None,
+        describe: None,
     };
 }
 

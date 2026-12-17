@@ -14,6 +14,9 @@
 //! them, live in `rdm-core`, which registers its kinds on this crate's
 //! registry.
 
+/// What each kind's documents look like: the entry a kind declares through
+/// its `describe` hook.
+pub mod describe;
 /// The generic document: top-level frontmatter entries as source text plus
 /// a markdown body.
 pub mod doc;
