@@ -197,6 +197,16 @@ fn plan_show_lists_reviews_only_the_host_knows() {
 }
 
 #[test]
+fn without_review_operations_plan_show_lists_no_reviews() {
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut store = store_with_a_plan();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let view = rdm_ext_plans::ops::plan_view(&mut hosted, "demo", "the-plan", None, false).unwrap();
+    assert!(view.reviews.is_empty(), "{view:?}");
+    assert!(view.change_reviews.is_empty(), "{view:?}");
+}
+
+#[test]
 fn a_review_that_cannot_be_read_fails_plan_show_with_the_reviews_error() {
     use rdm_extkit::test_support::{PlanReviewStub, unreadable_record_error};
     let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
