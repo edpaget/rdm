@@ -364,7 +364,7 @@ fn seed_degraded_review(plan: &Path, head: &str) {
         .unwrap();
     }
     rdm_ext_reviews::ops::submit_review(
-        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::reviewing_host()),
+        &mut rdm_server::host::hosted(&mut store, &mut rdm_server::host::host()),
         PROJECT,
         DEGRADED_REVIEW_ID,
         Some(Verdict::Comment),

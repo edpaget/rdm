@@ -723,7 +723,7 @@ pub async fn submit_review_form(
             }
         },
     };
-    let mut host = crate::host::reviewing_host();
+    let mut host = crate::host::host();
     let result = rdm_core::ops::mutate_with(&mut store, |s| {
         if !req.summary.trim().is_empty() {
             rdm_ext_reviews::ops::set_summary(

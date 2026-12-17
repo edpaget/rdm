@@ -1832,7 +1832,7 @@ mod tests {
             .unwrap();
         }
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             "demo",
             &id,
             Some(Verdict::Comment),

@@ -423,9 +423,9 @@ pub async fn update_phase(
         stem: stem.clone(),
     };
     // The gate reads plans and reviews through `plan.list` and
-    // `review.records`, which only the reviewing host offers.
+    // `review.records`.
     let gate_override = rdm_ext_gates::decide(
-        &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+        &mut crate::host::hosted(&mut store, &mut crate::host::host()),
         &project,
         &item,
         status == Some(PhaseStatus::Reviewed),
@@ -1459,7 +1459,7 @@ mod tests {
         }
         if submit {
             rdm_ext_reviews::ops::submit_review(
-                &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
                 "demo",
                 &id,
                 Some(Verdict::RequestChanges),

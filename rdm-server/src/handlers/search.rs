@@ -140,9 +140,9 @@ pub async fn search_items(
         min_score_ratio: params.min_score_ratio,
     };
 
-    // The reviewing host, whose `review.records` the search reads reviews
-    // through; the registry stays `kinds()`.
-    let mut host = crate::host::reviewing_host();
+    // The search reads reviews through the host's `review.records`; the
+    // registry stays `kinds()`.
+    let mut host = crate::host::host();
     let results = search(
         &mut crate::host::hosted(&mut store, &mut host),
         crate::host::kinds(),

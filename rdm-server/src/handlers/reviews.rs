@@ -639,7 +639,7 @@ pub async fn submit_review(
         ));
     }
     let mut store = state.store();
-    let mut host = crate::host::reviewing_host();
+    let mut host = crate::host::host();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         if let Some(summary) = &req.summary {
             rdm_ext_reviews::ops::set_summary(

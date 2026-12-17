@@ -446,9 +446,9 @@ pub async fn update_task(
         slug: task_slug.clone(),
     };
     // The gate reads plans and reviews through `plan.list` and
-    // `review.records`, which only the reviewing host offers.
+    // `review.records`.
     let gate_override = rdm_ext_gates::decide(
-        &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+        &mut crate::host::hosted(&mut store, &mut crate::host::host()),
         &project,
         &item,
         status == Some(TaskStatus::Reviewed),
@@ -1489,7 +1489,7 @@ mod tests {
         .unwrap();
         if submit {
             rdm_ext_reviews::ops::submit_review(
-                &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
                 "demo",
                 &id,
                 Some(Verdict::Approve),
@@ -1643,7 +1643,7 @@ mod tests {
         )
         .unwrap();
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             "demo",
             &id,
             Some(Verdict::Comment),
@@ -1710,7 +1710,7 @@ mod tests {
         )
         .unwrap();
         rdm_ext_reviews::ops::submit_review(
-            &mut crate::host::hosted(&mut store, &mut crate::host::reviewing_host()),
+            &mut crate::host::hosted(&mut store, &mut crate::host::host()),
             "demo",
             &id,
             Some(Verdict::Comment),
