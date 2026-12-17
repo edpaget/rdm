@@ -735,10 +735,36 @@ const PLAN_REVIEW_STUB: Kit = Kit::new("plan-review-stub");
 /// [`reviews`](Self::reviews), sorted by id. Each call is recorded as
 /// `<op> <input>`. A plan or review it knows exists only in its lists,
 /// never on disk.
+///
+/// A plan or review whose label (`plan/<slug>`, `review/<id>`) is
+/// [`unreadable`](Self::unreadable) exists but does not parse. The
+/// extension owning it reads every plan or review before it filters, so
+/// an unreadable plan fails every `plan.list`, and an unreadable review
+/// every `review.records`, with [`unreadable_record_error`].
 pub struct PlanReviewStub {
     pub plans: Vec<StubPlan>,
     pub reviews: Vec<StubReview>,
+    pub unreadable: Vec<&'static str>,
     pub calls: Arc<Mutex<Vec<String>>>,
+}
+
+/// The error [`PlanReviewStub`] fails a read of the unreadable plan or
+/// review `label` with: what a document that does not parse reports
+/// through the extension owning it — `plans.frontmatter-parse` for a
+/// `plan/<slug>`, `reviews.frontmatter-parse` for a `review/<id>` (class
+/// `internal`).
+#[must_use]
+pub fn unreadable_record_error(label: &str) -> ExtensionError {
+    let owner = if label.starts_with("plan/") {
+        "plans"
+    } else {
+        "reviews"
+    };
+    ExtensionError::new(
+        format!("{owner}.frontmatter-parse"),
+        format!("failed to parse {label}.md"),
+        ErrorClass::Internal,
+    )
 }
 
 impl PlanReviewStub {
@@ -753,13 +779,29 @@ impl PlanReviewStub {
             PlanReviewStub {
                 plans,
                 reviews,
+                unreadable: Vec::new(),
                 calls: Arc::clone(&calls),
             },
             calls,
         )
     }
 
-    fn plan_list(&self, input: &Value) -> Value {
+    /// Reading every plan or review (`kind` `plan` or `review`):
+    /// [`unreadable_record_error`] for the first unreadable one.
+    fn read_every(&self, kind: &str) -> Result<(), ExtensionError> {
+        let prefix = format!("{kind}/");
+        match self
+            .unreadable
+            .iter()
+            .find(|label| label.starts_with(&prefix))
+        {
+            Some(label) => Err(unreadable_record_error(label)),
+            None => Ok(()),
+        }
+    }
+
+    fn plan_list(&self, input: &Value) -> Result<Value, ExtensionError> {
+        self.read_every("plan")?;
         let implements = input["implements"].as_str();
         let status = input["status"].as_str();
         let mut plans: Vec<&StubPlan> = self
@@ -769,7 +811,9 @@ impl PlanReviewStub {
             .filter(|plan| status.is_none_or(|status| plan.status.to_string() == status))
             .collect();
         plans.sort_by_key(|plan| plan.slug);
-        Value::Array(plans.into_iter().map(StubPlan::summary).collect())
+        Ok(Value::Array(
+            plans.into_iter().map(StubPlan::summary).collect(),
+        ))
     }
 
     fn plan_apply_verdict(&self, input: &Value) -> Result<Value, ExtensionError> {
@@ -781,16 +825,17 @@ impl PlanReviewStub {
             .ok_or_else(|| not_found("plans.plan-not-found", format!("plan not found: {slug}")))
     }
 
-    fn review_records(&self, input: &Value) -> Value {
+    fn review_records(&self, input: &Value) -> Result<Value, ExtensionError> {
+        self.read_every("review")?;
         let with_bodies = !input["no_body"].as_bool().unwrap_or(false);
         let mut reviews: Vec<&StubReview> = self.reviews.iter().collect();
         reviews.sort_by_key(|review| review.id);
-        Value::Array(
+        Ok(Value::Array(
             reviews
                 .into_iter()
                 .map(|review| review.record(with_bodies))
                 .collect(),
-        )
+        ))
     }
 }
 
@@ -829,9 +874,9 @@ impl Extension for PlanReviewStub {
             .expect("the call log is not poisoned")
             .push(format!("{op} {raw}"));
         match op {
-            "plan.list" => Ok(self.plan_list(&raw)),
+            "plan.list" => self.plan_list(&raw),
             "plan.apply-verdict" => self.plan_apply_verdict(&raw),
-            "review.records" => Ok(self.review_records(&raw)),
+            "review.records" => self.review_records(&raw),
             other => Err(PLAN_REVIEW_STUB.unknown_operation(other)),
         }
     }

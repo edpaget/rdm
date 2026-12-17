@@ -1,13 +1,14 @@
 //! `phase.show` lists the plans implementing a phase as the host's
 //! `plan.list` reports them: the plan here exists only in the
-//! `test-support` stand-in, never in the store.
+//! `test-support` stand-in, never in the store. A plan `plan.list` cannot
+//! read fails `phase.show` with that operation's error.
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::PlanStatus;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
-use rdm_extkit::test_support::{PlanReviewStub, StubPlan};
+use rdm_extkit::test_support::{PlanReviewStub, StubPlan, unreadable_record_error};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
 use serde_json::{Value, json};
 
@@ -87,6 +88,19 @@ fn phase_show_lists_a_plan_only_the_host_knows() {
         *calls.lock().unwrap(),
         [r#"plan.list {"implements":"phase/rm/phase-1-one","project":"demo"}"#]
     );
+}
+
+#[test]
+fn a_plan_that_cannot_be_read_fails_phase_show_with_the_plans_error() {
+    let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
+    stub.unreadable = vec!["plan/broken"];
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(RoadmapsExtension::new()))
+        .extension(Box::new(stub))
+        .build();
+    let err = phase_show(&mut host).unwrap_err();
+    assert_eq!(err.code, "plans.frontmatter-parse", "{err:?}");
+    assert_eq!(err, unreadable_record_error("plan/broken"));
 }
 
 #[test]

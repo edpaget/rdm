@@ -252,3 +252,27 @@ fn search_finds_a_review_only_the_host_knows_by_a_comment_body() {
         [r#"review.records {"project":"demo"}"#]
     );
 }
+
+#[test]
+fn a_review_that_cannot_be_read_fails_search_query_with_the_reviews_error() {
+    use rdm_extkit::test_support::{PlanReviewStub, unreadable_record_error};
+    let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
+    stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
+    let mut host = ExtensionHost::builder(builtin())
+        .extension(Box::new(rdm_ext_search::SearchExtension::new()))
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store();
+    let context = CallContext::new(None);
+    let err = host
+        .call(
+            rdm_host::Ports::new(&mut store, &context),
+            "search.query",
+            serde_json::json!({ "query": "gasket" }),
+        )
+        .map(|outcome| outcome.output)
+        .map_err(rdm_host::ExtensionError::from)
+        .unwrap_err();
+    assert_eq!(err.code, "reviews.frontmatter-parse", "{err:?}");
+    assert_eq!(err, unreadable_record_error("review/2026-09-13-1000-brkn"));
+}

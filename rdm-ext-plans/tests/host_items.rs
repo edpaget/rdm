@@ -195,3 +195,24 @@ fn plan_show_lists_reviews_only_the_host_knows() {
         [r#"review.records {"no_body":true,"project":"demo"}"#]
     );
 }
+
+#[test]
+fn a_review_that_cannot_be_read_fails_plan_show_with_the_reviews_error() {
+    use rdm_extkit::test_support::{PlanReviewStub, unreadable_record_error};
+    let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
+    stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
+    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(stub))
+        .build();
+    let mut store = store_with_a_plan();
+    let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+    let err =
+        rdm_ext_plans::ops::plan_view(&mut hosted, "demo", "the-plan", None, false).unwrap_err();
+    // What `plan.show` reports.
+    let reported = err.into_extension_error();
+    assert_eq!(reported.code, "reviews.frontmatter-parse", "{reported:?}");
+    assert_eq!(
+        reported,
+        unreadable_record_error("review/2026-09-13-1000-brkn")
+    );
+}
