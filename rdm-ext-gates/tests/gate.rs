@@ -1227,6 +1227,10 @@ fn a_plan_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
         expected,
         "an unreadable plan fails the gate with its own read error: {err:?}"
     );
+    // Read through `plan.list`, so the code is the plans extension's.
+    let reported = err.into_extension_error();
+    assert_eq!(reported.code, "plans.frontmatter-parse", "{reported:?}");
+    assert_eq!(reported.message, expected);
 }
 
 #[test]
@@ -1246,6 +1250,10 @@ fn a_review_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
         expected,
         "an unreadable review fails the gate with its own read error: {err:?}"
     );
+    // Read through `review.records`, so the code is the reviews extension's.
+    let reported = err.into_extension_error();
+    assert_eq!(reported.code, "reviews.frontmatter-parse", "{reported:?}");
+    assert_eq!(reported.message, expected);
 }
 
 #[test]
