@@ -1610,6 +1610,93 @@ mod tests {
         assert!(location.contains("approve"), "{location}");
     }
 
+    /// The plan file `slug` in the demo project, as on disk.
+    fn plan_file(dir: &TempDir, slug: &str) -> std::path::PathBuf {
+        dir.path().join(format!("projects/demo/plans/{slug}.md"))
+    }
+
+    /// The review file `id` in the demo project, as on disk.
+    fn review_file(dir: &TempDir, id: &str) -> std::path::PathBuf {
+        dir.path().join(format!("projects/demo/reviews/{id}.md"))
+    }
+
+    #[tokio::test]
+    async fn submit_review_form_on_a_plan_applies_the_verdict_to_the_plan() {
+        let (dir, state) = setup();
+        {
+            let mut store = state.store();
+            rdm_ext_plans::ops::create_plan(
+                &mut crate::host::hosted(&mut store, &mut crate::host::host()),
+                rdm_ext_plans::ops::CreatePlan {
+                    project: "demo",
+                    slug: "p1",
+                    title: "P1",
+                    implements: rdm_core::model::ReviewTarget::from(
+                        rdm_core::item_ref::ItemRef::Task {
+                            slug: "fix-login".to_string(),
+                        },
+                    ),
+                    supersedes: None,
+                    body: None,
+                },
+            )
+            .unwrap();
+            rdm_core::store::Store::commit(&mut store).unwrap();
+        }
+        let id = start_draft(&state, "plan/p1", "ed").await;
+        let response = send(
+            &state,
+            post_form(
+                &format!("/projects/demo/reviews/{id}/form/submit"),
+                "verdict=approve&summary=Looks%20right.",
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), 303);
+        assert_eq!(
+            decoded_location(&response),
+            format!("/projects/demo#review-{id}")
+        );
+        let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", &id).unwrap();
+        assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
+        let plan_md = std::fs::read_to_string(plan_file(&dir, "p1")).unwrap();
+        assert!(plan_md.contains("status: approved"), "{plan_md}");
+    }
+
+    #[tokio::test]
+    async fn submit_review_form_whose_plan_cannot_be_read_changes_neither_file() {
+        let (dir, state) = setup();
+        {
+            let mut store = state.store();
+            rdm_core::store::Store::write(
+                &mut store,
+                &rdm_core::paths::plan_path("demo", "p1"),
+                "---\nplan: [unclosed\n---\n".to_string(),
+            )
+            .unwrap();
+            rdm_core::store::Store::commit(&mut store).unwrap();
+        }
+        let id = start_draft(&state, "plan/p1", "ed").await;
+        let plan_before = std::fs::read(plan_file(&dir, "p1")).unwrap();
+        let review_before = std::fs::read(review_file(&dir, &id)).unwrap();
+        let response = send(
+            &state,
+            post_form(
+                &format!("/projects/demo/reviews/{id}/form/submit"),
+                "verdict=approve&summary=Looks%20right.",
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), 303);
+        let location = decoded_location(&response);
+        assert!(location.ends_with("#review-draft"), "{location}");
+        assert_eq!(std::fs::read(plan_file(&dir, "p1")).unwrap(), plan_before);
+        assert_eq!(
+            std::fs::read(review_file(&dir, &id)).unwrap(),
+            review_before
+        );
+    }
+
     // -- dismiss --
 
     #[tokio::test]
