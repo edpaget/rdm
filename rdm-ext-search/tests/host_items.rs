@@ -276,3 +276,53 @@ fn a_review_that_cannot_be_read_fails_search_query_with_the_reviews_error() {
     assert_eq!(err.code, "reviews.frontmatter-parse", "{err:?}");
     assert_eq!(err, unreadable_record_error("review/2026-09-13-1000-brkn"));
 }
+
+#[test]
+fn a_filter_that_leaves_reviews_out_never_reads_them() {
+    use rdm_core::item_ref::ItemKind;
+    use rdm_core::model::TaskStatus;
+    use rdm_ext_search::search::ItemStatus;
+    use rdm_extkit::test_support::PlanReviewStub;
+    // An unreadable review fails every search that reads reviews, so a
+    // search whose filter leaves reviews out succeeds only by never reading
+    // them.
+    let filters = [
+        (
+            "--type task",
+            SearchFilter {
+                kinds: vec![ItemKind::Task],
+                ..every_hit()
+            },
+        ),
+        (
+            "--status open",
+            SearchFilter {
+                status: Some(ItemStatus::Task(TaskStatus::Open)),
+                ..every_hit()
+            },
+        ),
+        (
+            "--tag bug",
+            SearchFilter {
+                tags: Some(vec!["bug".to_string()]),
+                ..every_hit()
+            },
+        ),
+    ];
+    for (name, filter) in filters {
+        let (mut stub, calls) = PlanReviewStub::new(Vec::new(), Vec::new());
+        stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
+        let mut host = ExtensionHost::builder(builtin())
+            .extension(Box::new(stub))
+            .build();
+        let mut store = store();
+        let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+        search(&mut hosted, builtin(), "gasket", &filter)
+            .unwrap_or_else(|e| panic!("{name} reads no review, so it must not fail: {e:?}"));
+        let calls = calls.lock().unwrap();
+        assert!(
+            !calls.iter().any(|call| call.starts_with("review.records ")),
+            "{name} read reviews: {calls:?}"
+        );
+    }
+}
