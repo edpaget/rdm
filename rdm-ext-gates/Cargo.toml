@@ -21,3 +21,5 @@ rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 # `review.records`; its tests run against the real extensions serving them.
 rdm-ext-plans = { path = "../rdm-ext-plans" }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
+# The task kind the gated task files are read through.
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }

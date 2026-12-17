@@ -42,61 +42,17 @@ pub mod state;
 /// Askama template structs for HTML pages.
 pub mod templates;
 
-/// Tasks written as the task kind's typed view, for tests that need one
-/// without the tasks extension.
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what the unit tests read task and plan files through.
 #[cfg(test)]
-pub(crate) mod test_task {
-    /// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-    /// none and `body` to empty.
-    #[derive(Debug, Clone)]
-    pub(crate) struct SeedTask<'a> {
-        pub(crate) project: &'a str,
-        pub(crate) slug: &'a str,
-        pub(crate) title: &'a str,
-        pub(crate) priority: rdm_core::model::Priority,
-        pub(crate) tags: Option<Vec<String>>,
-        pub(crate) body: Option<&'a str>,
-    }
-
-    impl Default for SeedTask<'_> {
-        fn default() -> Self {
-            SeedTask {
-                project: "",
-                slug: "",
-                title: "",
-                priority: rdm_core::model::Priority::Medium,
-                tags: None,
-                body: None,
-            }
-        }
-    }
-
-    /// Writes `req` as an open task created today, straight through the task
-    /// kind's typed view: the task operations live in the tasks extension.
-    pub(crate) fn seed_task(
-        store: &mut impl rdm_core::store::Store,
-        req: SeedTask<'_>,
-    ) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-        let doc = rdm_core::document::Document {
-            frontmatter: rdm_core::model::Task {
-                project: req.project.to_string(),
-                title: req.title.to_string(),
-                status: rdm_core::model::TaskStatus::Open,
-                priority: req.priority,
-                created: chrono::Local::now().date_naive(),
-                tags: rdm_core::tags::normalize_optional_tags(req.tags),
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
-            },
-            body: req.body.unwrap_or_default().to_string(),
-            unknown: rdm_core::document::UnknownKeys::default(),
-        };
-        rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-        Ok(doc)
-    }
+pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
 }

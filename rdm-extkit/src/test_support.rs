@@ -282,6 +282,11 @@ fn not_found(code: &str, message: String) -> ExtensionError {
     ExtensionError::new(code, message, ErrorClass::NotFound)
 }
 
+/// What the tasks extension answers for a task `slug` that does not exist.
+fn task_not_found(slug: &str) -> ExtensionError {
+    not_found("tasks.task-not-found", format!("task not found: {slug}"))
+}
+
 /// A stand-in for the roadmaps and tasks extensions over [`Items`], which
 /// records each call as `<op> <input>`.
 pub struct ItemsStub {
@@ -723,7 +728,8 @@ impl StubReview {
 pub struct StubPlan {
     pub slug: &'static str,
     pub title: &'static str,
-    pub status: rdm_core::model::PlanStatus,
+    /// The plan's status, as its file spells it (`draft`, `approved`, …).
+    pub status: &'static str,
     pub implements: rdm_core::item_ref::ItemRef,
 }
 
@@ -733,7 +739,7 @@ impl StubPlan {
         json!({
             "slug": self.slug,
             "title": self.title,
-            "status": self.status.to_string(),
+            "status": self.status,
             "implements": format!("rdm:{}", self.implements.label()),
             "created": "2026-01-01",
             "updated": "2026-01-01",
@@ -824,7 +830,7 @@ impl PlanReviewStub {
             .plans
             .iter()
             .filter(|plan| implements.is_none_or(|label| plan.implements.label() == label))
-            .filter(|plan| status.is_none_or(|status| plan.status.to_string() == status))
+            .filter(|plan| status.is_none_or(|status| plan.status == status))
             .collect();
         plans.sort_by_key(|plan| plan.slug);
         Ok(Value::Array(
@@ -898,50 +904,92 @@ impl Extension for PlanReviewStub {
     }
 }
 
-/// A store that also answers the item operations from its own typed view
-/// of the roadmap, phase and task kinds, as a host with the roadmaps and
-/// tasks extensions would — a stand-in for tests whose items are written
-/// to the store (see [`seed`]) rather than listed in [`Items`]. It answers
-/// `task.get`, `task.records`, `task.list` (the non-terminal tasks, every
-/// one with `status: all`, or the active ones), `task.stamp-review`,
-/// `task.fold-into`, `roadmap.get`, `roadmap.show` (the progress counts),
-/// `roadmap.records`, `phase.get` (a number resolved through
-/// `rdm_core::io::resolve_phase_stem`), `phase.stamp-review` and, from the
-/// review kind's typed view, `review.records`; any other
-/// operation is the host's `host.unknown-operation`. Each call is logged in
+/// A store that also answers the item operations from the store itself, as
+/// a host with the roadmaps and tasks extensions would — a stand-in for
+/// tests whose items are written to the store (see [`seed`]) rather than
+/// listed in [`Items`]. It answers `task.get`, `task.records`, `task.list`
+/// (the non-terminal tasks, every one with `status: all`, or the active
+/// ones), `task.stamp-review`, `task.fold-into`, `roadmap.get`,
+/// `roadmap.show` (the progress counts), `roadmap.records`, `phase.get` (a
+/// number resolved through `rdm_core::io::resolve_phase_stem`),
+/// `phase.stamp-review` and `review.records`; any other operation is the
+/// host's `host.unknown-operation`. Each call is logged in
 /// [`StoreItems::calls`] as `<op> <input>`.
+///
+/// The task operations read and write task files generically, at the path
+/// the registry it is given places them, through no typed view: this crate
+/// depends on no extension. The roadmap, phase and review operations read
+/// those kinds' typed views.
 pub struct StoreItems<'a, S> {
     /// The store answered from, and read and written through.
     pub store: &'a mut S,
     /// Every operation called, as `<op> <input>`.
     pub calls: Vec<String>,
-    /// The registry [`Calls::kinds`](crate::items::Calls::kinds) answers.
+    /// The registry [`Calls::kinds`](crate::items::Calls::kinds) answers,
+    /// and the task operations place and read task files through.
     kinds: &'a rdm_core::kind::KindRegistry,
 }
 
 impl<'a, S> StoreItems<'a, S> {
-    /// Items answered from `store`, with an empty call log, over the
-    /// builtin registry.
-    pub fn new(store: &'a mut S) -> StoreItems<'a, S> {
+    /// Items answered from `store`, with an empty call log, over `kinds`.
+    pub fn new(store: &'a mut S, kinds: &'a rdm_core::kind::KindRegistry) -> StoreItems<'a, S> {
         StoreItems {
             store,
             calls: Vec::new(),
-            kinds: rdm_core::builtin_kinds::builtin(),
+            kinds,
         }
-    }
-
-    /// The same items, with [`Calls::kinds`](crate::items::Calls::kinds)
-    /// answering `kinds`.
-    #[must_use]
-    pub fn with_kinds(self, kinds: &'a rdm_core::kind::KindRegistry) -> StoreItems<'a, S> {
-        StoreItems { kinds, ..self }
     }
 }
 
+/// A task's frontmatter fields `task.get` answers, read from the file
+/// generically: this crate depends on no extension, so it names no task
+/// type.
+#[derive(serde::Deserialize)]
+struct TaskFields {
+    project: String,
+    title: String,
+    status: String,
+    priority: rdm_core::model::Priority,
+    created: chrono::NaiveDate,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    completed: Option<chrono::NaiveDate>,
+    #[serde(default)]
+    commit: Option<String>,
+    #[serde(default)]
+    review_sha: Option<String>,
+    #[serde(default)]
+    review_branch: Option<String>,
+    #[serde(default)]
+    started_head: Option<String>,
+    #[serde(default)]
+    close_reason: Option<String>,
+    #[serde(default)]
+    gate_override: Option<rdm_core::model::GateOverride>,
+}
+
+/// The frontmatter of `doc` read as `T`.
+fn read_fields<T: serde::de::DeserializeOwned>(
+    doc: &rdm_core::doc::Doc,
+) -> rdm_core::error::Result<T> {
+    use rdm_core::error::Error;
+    let text = rdm_core::kernel::frontmatter::write_entries(doc.entries())
+        .map_err(Error::FrontmatterParse)?;
+    let yaml = text.strip_suffix('\n').unwrap_or(&text);
+    rdm_core::kernel::frontmatter::from_frontmatter::<T>(yaml)
+        .map_err(|err| Error::FrontmatterParse(err.after_lines(1)))
+}
+
 /// The keys `task.get` answers (`rdm_ext_tasks::json::TaskRecordJson`),
-/// built here because this crate depends on no extension.
-fn task_record(slug: &str, doc: &rdm_core::document::Document<rdm_core::model::Task>) -> Value {
-    let fm = &doc.frontmatter;
+/// built here because this crate depends on no extension; `lifecycle` is
+/// the stage `kinds`' task kind declares for the stored status.
+fn task_record(
+    kinds: &rdm_core::kind::KindRegistry,
+    slug: &str,
+    doc: &rdm_core::doc::Doc,
+) -> rdm_core::error::Result<Value> {
+    let fm: TaskFields = read_fields(doc)?;
     let mut out = json!({
         "kind": "task",
         "slug": slug,
@@ -949,11 +997,11 @@ fn task_record(slug: &str, doc: &rdm_core::document::Document<rdm_core::model::T
         "review_ref": format!("task/{slug}"),
         "project": fm.project,
         "title": fm.title,
-        "status": fm.status.to_string(),
-        "lifecycle": fm.status.lifecycle(),
+        "status": fm.status,
+        "lifecycle": task_stage(kinds, &fm.status),
         "priority": fm.priority.to_string(),
         "created": fm.created.to_string(),
-        "body": doc.body,
+        "body": doc.body(),
     });
     if let Some(tags) = &fm.tags {
         out["tags"] = json!(tags);
@@ -979,7 +1027,111 @@ fn task_record(slug: &str, doc: &rdm_core::document::Document<rdm_core::model::T
     if let Some(branch) = &fm.review_branch {
         out["review_branch"] = json!(branch);
     }
-    out
+    Ok(out)
+}
+
+/// The stage `kinds`' task kind declares for `status`, if any.
+pub(crate) fn task_stage(
+    kinds: &rdm_core::kind::KindRegistry,
+    status: &str,
+) -> Option<rdm_core::kind::Lifecycle> {
+    kinds
+        .kind(rdm_core::vocabulary::TASK)
+        .and_then(|kind| kind.stage_of(status))
+}
+
+/// Where task `slug` of `project` lives, as `kinds` places it.
+fn task_path(
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    slug: &str,
+) -> Option<rdm_core::store::RelPath> {
+    let doc = rdm_core::item_ref::ItemRef::Task {
+        slug: slug.to_string(),
+    }
+    .doc_ref();
+    kinds.doc_path(&doc, project)
+}
+
+/// Task `slug` of `project`, read raw at the path `kinds` places it; `None`
+/// when no file is there.
+fn read_task(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    slug: &str,
+) -> rdm_core::error::Result<Option<(rdm_core::store::RelPath, rdm_core::doc::Doc)>> {
+    let Some(path) = task_path(kinds, project, slug).filter(|path| store.exists(path)) else {
+        return Ok(None);
+    };
+    let content = store.read(&path)?;
+    let doc =
+        rdm_core::doc::Doc::parse(&content).map_err(|err| {
+            match rdm_core::error::Error::from(err) {
+                rdm_core::error::Error::FrontmatterParse(problem) => {
+                    rdm_core::error::Error::FrontmatterParse(problem.in_document(path.as_str()))
+                }
+                other => other,
+            }
+        })?;
+    Ok(Some((path, doc)))
+}
+
+/// One change [`rewrite_task`] makes to a task's frontmatter: the key, and
+/// its new value, or `None` to drop it.
+pub(crate) type TaskEdit<'a> = (&'a str, Option<Value>);
+
+/// Rewrites task `slug` of `project` in place, the way the tasks
+/// extension's typed write lays it out: each key of `edits` takes its new
+/// value, or is dropped; the keys `kinds`' task kind declares are then
+/// ordered as it declares them, and the other keys follow in their order.
+/// An entry not edited keeps its source text. With `body`, the body is
+/// replaced by what it makes of the old one. `None` when the task does not
+/// exist.
+///
+/// # Errors
+///
+/// The read's, the parse's, the write's, or
+/// [`rdm_core::error::Error::FrontmatterParse`] when an edited value cannot
+/// be written.
+pub(crate) fn rewrite_task(
+    store: &mut impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    slug: &str,
+    edits: &[TaskEdit<'_>],
+    body: Option<&dyn Fn(&str) -> String>,
+) -> rdm_core::error::Result<Option<rdm_core::doc::Doc>> {
+    use rdm_core::error::Error;
+    let Some((path, doc)) = read_task(&*store, kinds, project, slug)? else {
+        return Ok(None);
+    };
+    let (mut entries, old_body) = doc.into_parts();
+    for (key, value) in edits {
+        entries.retain(|entry| entry.key() != *key);
+        if let Some(value) = value {
+            let mut one = serde_json::Map::new();
+            one.insert((*key).to_string(), value.clone());
+            entries.extend(
+                rdm_core::kernel::frontmatter::serialized_entries(&one)
+                    .map_err(Error::FrontmatterParse)?,
+            );
+        }
+    }
+    let declared: &[&str] = kinds
+        .kind(rdm_core::vocabulary::TASK)
+        .and_then(|kind| kind.hooks().declared_keys)
+        .map_or(&[], |keys| keys());
+    let position = |key: &str| declared.iter().position(|declared| *declared == key);
+    let (mut known, unknown): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|entry| position(entry.key()).is_some());
+    known.sort_by_key(|entry| position(entry.key()));
+    known.extend(unknown);
+    let body = body.map_or(old_body.clone(), |edit| edit(&old_body));
+    let doc = rdm_core::doc::Doc::from_parts(known, body);
+    store.write(&path, doc.render()?)?;
+    Ok(Some(doc))
 }
 
 /// A phase's keys, as `phase.get` and `roadmap.records` answer them, built
@@ -1091,61 +1243,111 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
         let project = input["project"].as_str().unwrap_or_default();
         let slug = input["slug"].as_str().unwrap_or_default();
         let roadmap = input["roadmap"].as_str().unwrap_or_default();
+        let kinds = self.kinds;
         let store = &mut *self.store;
         match op {
-            "task.get" => rdm_core::io::load_task(&*store, project, slug)
-                .map(|doc| task_record(slug, &doc))
-                .map_err(Self::tasks),
+            "task.get" => {
+                let (_, doc) = read_task(&*store, kinds, project, slug)
+                    .map_err(Self::tasks)?
+                    .ok_or_else(|| task_not_found(slug))?;
+                task_record(kinds, slug, &doc).map_err(Self::tasks)
+            }
             "task.records" | "task.list" => {
-                let tasks = rdm_core::io::list_tasks(&*store, project).map_err(Self::tasks)?;
+                if !store.exists(&rdm_core::paths::project_md_path(project)) {
+                    return Err(Self::tasks(rdm_core::error::Error::ProjectNotFound(
+                        project.to_string(),
+                    )));
+                }
                 let active = input["active"].as_bool().unwrap_or(false);
                 let all = input["status"] == "all";
-                Ok(Value::Array(
-                    tasks
-                        .iter()
-                        .filter(|(_, doc)| {
-                            let status = doc.frontmatter.status;
-                            match (op, active) {
-                                ("task.records", _) => true,
-                                (_, false) if all => true,
-                                (_, true) => matches!(
-                                    status,
-                                    rdm_core::model::TaskStatus::InProgress
-                                        | rdm_core::model::TaskStatus::NeedsReview
-                                        | rdm_core::model::TaskStatus::Reviewed
-                                ),
-                                (_, false) => !status.is_terminal(),
-                            }
-                        })
-                        .map(|(slug, doc)| task_record(slug, doc))
+                let mut slugs: Vec<String> = match kinds.kind(rdm_core::vocabulary::TASK) {
+                    Some(_) => kinds
+                        .enumerate(
+                            &*store,
+                            rdm_core::vocabulary::TASK,
+                            Some(rdm_core::vocabulary::ACTIVE),
+                            &[("project", project)],
+                        )
+                        .map_err(|err| Self::tasks(err.into()))?
+                        .into_iter()
+                        .map(|found| found.at.id().to_string())
                         .collect(),
-                ))
+                    None => Vec::new(),
+                };
+                slugs.sort();
+                let mut records = Vec::new();
+                for slug in slugs {
+                    let (_, doc) = read_task(&*store, kinds, project, &slug)
+                        .map_err(Self::tasks)?
+                        .ok_or_else(|| task_not_found(&slug))?;
+                    let record = task_record(kinds, &slug, &doc).map_err(Self::tasks)?;
+                    let stage: Option<rdm_core::kind::Lifecycle> =
+                        serde_json::from_value(record["lifecycle"].clone()).ok();
+                    let keep = match (op, active) {
+                        ("task.records", _) => true,
+                        (_, false) if all => true,
+                        (_, true) => matches!(
+                            stage,
+                            Some(
+                                rdm_core::kind::Lifecycle::InProgress
+                                    | rdm_core::kind::Lifecycle::NeedsReview
+                                    | rdm_core::kind::Lifecycle::Reviewed
+                            )
+                        ),
+                        (_, false) => !stage.is_some_and(rdm_core::kind::Lifecycle::is_terminal),
+                    };
+                    if keep {
+                        records.push(record);
+                    }
+                }
+                Ok(Value::Array(records))
             }
             "task.stamp-review" => {
-                let mut doc =
-                    rdm_core::io::load_task(&*store, project, slug).map_err(Self::tasks)?;
-                doc.frontmatter.status = rdm_core::model::TaskStatus::NeedsReview;
-                doc.frontmatter.completed = None;
-                doc.frontmatter.commit = None;
-                doc.frontmatter.review_sha = input["sha"].as_str().map(str::to_string);
-                doc.frontmatter.review_branch = input["branch"].as_str().map(str::to_string);
-                rdm_core::io::write_task(store, project, slug, &doc).map_err(Self::tasks)?;
-                Ok(task_record(slug, &doc))
+                let doc = rewrite_task(
+                    store,
+                    kinds,
+                    project,
+                    slug,
+                    &[
+                        ("status", Some(json!("needs-review"))),
+                        ("completed", None),
+                        ("commit", None),
+                        ("review_sha", input["sha"].as_str().map(|sha| json!(sha))),
+                        (
+                            "review_branch",
+                            input["branch"].as_str().map(|branch| json!(branch)),
+                        ),
+                        ("gate_override", None),
+                    ],
+                    None,
+                )
+                .map_err(Self::tasks)?
+                .ok_or_else(|| task_not_found(slug))?;
+                task_record(kinds, slug, &doc).map_err(Self::tasks)
             }
             "task.fold-into" => {
-                let mut doc =
-                    rdm_core::io::load_task(&*store, project, slug).map_err(Self::tasks)?;
-                doc.frontmatter.status = rdm_core::model::TaskStatus::Done;
-                doc.frontmatter.completed = Some(chrono::Local::now().date_naive());
-                doc.frontmatter.review_sha = None;
-                doc.frontmatter.review_branch = None;
-                doc.body = folded_body(
-                    &doc.body,
-                    roadmap,
-                    input["stem"].as_str().unwrap_or_default(),
-                );
-                rdm_core::io::write_task(store, project, slug, &doc).map_err(Self::tasks)?;
-                Ok(task_record(slug, &doc))
+                let stem = input["stem"].as_str().unwrap_or_default();
+                let doc = rewrite_task(
+                    store,
+                    kinds,
+                    project,
+                    slug,
+                    &[
+                        ("status", Some(json!("done"))),
+                        (
+                            "completed",
+                            Some(json!(chrono::Local::now().date_naive().to_string())),
+                        ),
+                        ("commit", None),
+                        ("review_sha", None),
+                        ("review_branch", None),
+                        ("gate_override", None),
+                    ],
+                    Some(&|body: &str| folded_body(body, roadmap, stem)),
+                )
+                .map_err(Self::tasks)?
+                .ok_or_else(|| task_not_found(slug))?;
+                task_record(kinds, slug, &doc).map_err(Self::tasks)
             }
             "roadmap.get" => rdm_core::io::load_roadmap(&*store, project, slug)
                 .map(|doc| json!({ "slug": slug, "title": doc.frontmatter.title }))

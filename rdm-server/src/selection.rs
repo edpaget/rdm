@@ -424,31 +424,21 @@ mod tests {
     /// `rdm_ext_reviews::anchor::body_for_comment`) rejects that same text.
     #[test]
     fn web_path_anchors_current_body_where_cli_pinned_path_rejects() {
-        use rdm_core::document::Document;
-        use rdm_core::model::{Priority, Review, ReviewState, ReviewTarget, Task, TaskStatus};
+        use rdm_core::model::{Review, ReviewState, ReviewTarget};
         use rdm_core::store::{MemoryStore, Store, VersionedStore};
 
         fn seed_task(store: &mut MemoryStore, body: &str) {
-            let doc = Document {
-                frontmatter: Task {
-                    project: "test".to_string(),
-                    title: "Fix".to_string(),
-                    status: TaskStatus::Open,
-                    priority: Priority::Medium,
-                    created: chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
-                    tags: None,
-                    completed: None,
-                    commit: None,
-                    review_sha: None,
-                    review_branch: None,
-                    started_head: None,
-                    close_reason: None,
-                    gate_override: None,
+            rdm_extkit::test_support::seed::seed_task(
+                store,
+                rdm_extkit::test_support::seed::SeedTask {
+                    project: "test",
+                    slug: "fix",
+                    title: "Fix",
+                    body: Some(body),
+                    ..Default::default()
                 },
-                body: body.to_string(),
-                unknown: rdm_core::document::UnknownKeys::default(),
-            };
-            rdm_core::io::write_task(store, "test", "fix", &doc).unwrap();
+            )
+            .unwrap();
         }
 
         let mut store = MemoryStore::new();
@@ -479,7 +469,7 @@ mod tests {
         // WEB path: the browser selected "Added since review" in the
         // rendered current body; the anchor derives and round-trips.
         let current = rdm_ext_reviews::anchor::current_body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             &review,
@@ -497,7 +487,7 @@ mod tests {
         // CLI-semantics path: the created_commit-pinned body predates the
         // text, so a blind quote for it is rejected outright.
         let (pinned, at) = rdm_ext_reviews::anchor::body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             &review,

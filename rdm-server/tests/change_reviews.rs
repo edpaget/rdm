@@ -26,6 +26,7 @@
 //! source repository is a real temp git checkout, exactly as
 //! `tests/reviewed_gate.rs` seeds its fixtures.
 
+use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::process::Command;
@@ -997,58 +998,4 @@ async fn a_follow_up_review_detail_carries_follows_and_a_link_to_the_followed_re
     assert_eq!(followed["id"], REVIEW_ID);
     assert!(followed.get("follows").is_none(), "{followed}");
     assert!(followed["_links"].get("follows").is_none(), "{followed}");
-}
-
-/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-/// none and `body` to empty.
-#[derive(Debug, Clone)]
-struct SeedTask<'a> {
-    project: &'a str,
-    slug: &'a str,
-    title: &'a str,
-    priority: rdm_core::model::Priority,
-    tags: Option<Vec<String>>,
-    body: Option<&'a str>,
-}
-
-impl Default for SeedTask<'_> {
-    fn default() -> Self {
-        SeedTask {
-            project: "",
-            slug: "",
-            title: "",
-            priority: rdm_core::model::Priority::Medium,
-            tags: None,
-            body: None,
-        }
-    }
-}
-
-/// Writes `req` as an open task created today, straight through the task
-/// kind's typed view: the task operations live in the tasks extension.
-fn seed_task(
-    store: &mut impl rdm_core::store::Store,
-    req: SeedTask<'_>,
-) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-    let doc = rdm_core::document::Document {
-        frontmatter: rdm_core::model::Task {
-            project: req.project.to_string(),
-            title: req.title.to_string(),
-            status: rdm_core::model::TaskStatus::Open,
-            priority: req.priority,
-            created: chrono::Local::now().date_naive(),
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-    Ok(doc)
 }

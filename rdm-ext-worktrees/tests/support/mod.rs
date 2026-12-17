@@ -23,6 +23,19 @@ pub use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_err
 use rdm_host::{CallContext, ExtensionHost};
 use tempfile::TempDir;
 
+/// The registry of the kinds core and the tasks extension declare: what
+/// these tests read task references through.
+pub fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 /// Runs `git` in `dir`, isolated from the developer's git config and from
 /// any inherited variable that would point it at another repository.
 ///
@@ -72,7 +85,7 @@ pub fn repo_fixture() -> (PathBuf, TempDir) {
 /// `items`, with the stand-in's call log.
 pub fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
     let (stub, calls) = ItemsStub::new(items);
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -83,7 +96,7 @@ pub fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
 /// A host over the worktrees extension alone: no extension offers the item
 /// operations, as in a build without the roadmaps and tasks extensions.
 pub fn host_without_items() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(rdm_ext_worktrees::WorktreesExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

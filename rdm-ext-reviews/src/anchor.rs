@@ -1481,8 +1481,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let res =
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         match res {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
@@ -1508,8 +1507,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha1));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
                 let orig = rdm_core::io::load_task_at(&store, "test", "fix", &sha1)
@@ -1535,8 +1533,7 @@ mod tests {
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
 
         // Resolved against the body the reviewer saw, with no drift.
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
                 let body = rdm_core::io::load_plan(&store, "test", "impl-fix")
@@ -1550,8 +1547,7 @@ mod tests {
         // Edit the plan body: the same anchor now reports drift.
         seed_plan(&mut store, "intro. the reworded span here. outro.");
         store.commit().unwrap();
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { drifted, .. } => assert!(drifted),
             other => panic!("expected Original, got {other:?}"),
         }
@@ -1567,7 +1563,7 @@ mod tests {
         let rev = review(plan_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
         assert!(matches!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         ));
     }
@@ -1580,8 +1576,7 @@ mod tests {
 
         let rev = review(task_target(), Some("mem-nope"));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
                 let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
@@ -1602,7 +1597,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         );
     }
@@ -1617,8 +1612,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&pre));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
                 let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
@@ -1635,8 +1629,7 @@ mod tests {
 
         let rev = review(task_target(), None);
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
                 let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "quoted span");
@@ -1660,8 +1653,7 @@ mod tests {
         // span must still resolve from history — flagged as drifted.
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(drifted);
                 let content = store
@@ -1695,7 +1687,7 @@ mod tests {
             }),
         );
         assert_eq!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         );
     }
@@ -1716,7 +1708,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         );
     }
@@ -1731,7 +1723,7 @@ mod tests {
         let rev = review(task_target(), Some(&sha));
         let c = comment(None, None);
         assert_eq!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         );
     }
@@ -1757,8 +1749,7 @@ mod tests {
                 stem: "phase-1-one".to_string(),
             }),
         );
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original { range, drifted, .. } => {
                 assert!(!drifted);
                 let body =
@@ -1779,8 +1770,7 @@ mod tests {
 
         let rev = review(task_target(), Some("mem-nope"));
         let c = comment(Some(tq("résumé", "the ", " draft")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
                 let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert!(cur.is_char_boundary(range.start));
@@ -1802,8 +1792,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let res =
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: false, .. }));
         let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
         assert_eq!(&cur[res.current_range().unwrap()], "quoted span");
@@ -1824,8 +1813,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha1));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let res =
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(res, Resolution::Original { drifted: true, .. }));
         let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
         assert_eq!(&cur[res.current_range().unwrap()], "reworded span");
@@ -1844,8 +1832,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let res =
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(
             res,
             Resolution::Original {
@@ -1865,8 +1852,7 @@ mod tests {
 
         let rev = review(task_target(), None);
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let res =
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let res = resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c);
         let Resolution::Current { range } = res.clone() else {
             panic!("expected Current, got {res:?}");
         };
@@ -1882,7 +1868,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let resolved = resolve_comment(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             &rev,
@@ -2118,14 +2104,7 @@ mod tests {
         store.commit().unwrap();
 
         let rev = review(task_target(), Some(&sha));
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap();
+        let (body, at) = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap();
         assert_eq!(body, "original body\n");
         assert_eq!(at.as_deref(), Some(sha.as_str()));
     }
@@ -2137,14 +2116,7 @@ mod tests {
         store.commit().unwrap();
 
         let rev = review(task_target(), Some("mem-nope"));
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap();
+        let (body, at) = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap();
         assert_eq!(body, "current body\n");
         assert_eq!(at, None);
     }
@@ -2163,14 +2135,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         assert_eq!(
-            current_body_for_comment(
-                rdm_core::builtin_kinds::builtin(),
-                &store,
-                "test",
-                &rev,
-                None
-            )
-            .unwrap(),
+            current_body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap(),
             "edited body\n"
         );
     }
@@ -2182,14 +2147,7 @@ mod tests {
         store.commit().unwrap();
 
         let rev = review(task_target(), None);
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap();
+        let (body, at) = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap();
         assert_eq!(body, "current body\n");
         assert_eq!(at, None);
     }
@@ -2212,14 +2170,8 @@ mod tests {
             kind: CommentDocKind::Phase,
             stem: "phase-1-one".to_string(),
         };
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            Some(&doc),
-        )
-        .unwrap();
+        let (body, at) =
+            body_for_comment(crate::test_kinds(), &store, "test", &rev, Some(&doc)).unwrap();
         assert_eq!(body, "phase body\n");
         assert_eq!(at.as_deref(), Some(sha.as_str()));
     }
@@ -2230,14 +2182,7 @@ mod tests {
         store.commit().unwrap();
 
         let rev = review(task_target(), None);
-        let err = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap_err();
+        let err = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap_err();
         assert!(
             matches!(err, Error::Core(CoreError::TaskNotFound(_))),
             "got {err:?}"
@@ -2255,8 +2200,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(
             resolved.resolution,
             Resolution::Original { drifted: false, .. }
@@ -2275,8 +2219,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(
             resolved.resolution,
             Resolution::Original { drifted: true, .. }
@@ -2293,8 +2236,7 @@ mod tests {
 
         let rev = review(task_target(), Some("mem-nope"));
         let c = comment(Some(tq("quoted span", "the ", " here")), None);
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(resolved.resolution, Resolution::Current { .. }));
         assert_eq!(resolved.quote.as_deref(), Some("quoted span"));
     }
@@ -2308,8 +2250,7 @@ mod tests {
 
         let rev = review(task_target(), Some(&sha));
         let c = comment(None, None); // whole-document comment
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         assert_eq!(resolved.resolution, Resolution::Unresolved);
         assert_eq!(resolved.quote, None);
     }
@@ -2329,7 +2270,7 @@ mod tests {
         whole_doc.id = 2;
         rev.comments = vec![anchored, whole_doc];
 
-        let resolved = resolve_comments(rdm_core::builtin_kinds::builtin(), &store, "test", &rev);
+        let resolved = resolve_comments(crate::test_kinds(), &store, "test", &rev);
         assert_eq!(resolved.len(), 2);
         // Parallel to `rev.comments`: the anchored comment first, then the
         // whole-document one.
@@ -2349,9 +2290,7 @@ mod tests {
         store.commit().unwrap();
 
         let rev = review(task_target(), None);
-        assert!(
-            resolve_comments(rdm_core::builtin_kinds::builtin(), &store, "test", &rev).is_empty()
-        );
+        assert!(resolve_comments(crate::test_kinds(), &store, "test", &rev).is_empty());
     }
 
     // -- line-range anchors --
@@ -2495,19 +2434,11 @@ mod tests {
         let sha = store.head_sha().unwrap();
 
         let rev = review(plan_target(), Some(&sha));
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap();
+        let (body, at) = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap();
         assert_eq!(at.as_deref(), Some(sha.as_str()));
         let anchor = derive_line_range(&body, lr(3, 4), at.as_deref()).unwrap();
         let c = comment(Some(anchor), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Original {
                 range,
                 drifted,
@@ -2529,14 +2460,7 @@ mod tests {
         store.commit().unwrap();
         let sha = store.head_sha().unwrap();
         let rev = review(plan_target(), Some(&sha));
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            None,
-        )
-        .unwrap();
+        let (body, at) = body_for_comment(crate::test_kinds(), &store, "test", &rev, None).unwrap();
         let c = comment(
             Some(derive_line_range(&body, lr(3, 3), at.as_deref()).unwrap()),
             None,
@@ -2547,8 +2471,7 @@ mod tests {
         seed_plan(&mut store, "# Plan\n\ninserted\nstep one\nstep two\n");
         store.commit().unwrap();
 
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         // Drifted and never remapped: no current placement.
         assert!(matches!(
             resolved.resolution,
@@ -2570,8 +2493,7 @@ mod tests {
 
         let rev = review(task_target(), None);
         let c = comment(Some(line_anchor(2, 2, "beta")), None);
-        match resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c)
-        {
+        match resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c) {
             Resolution::Current { range } => {
                 let cur = rdm_core::io::load_task(&store, "test", "fix").unwrap().body;
                 assert_eq!(&cur[range], "beta");
@@ -2582,7 +2504,7 @@ mod tests {
         seed_task(&mut store, "alpha\nBETA\ngamma\n");
         store.commit().unwrap();
         assert_eq!(
-            resolve_against_history(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c),
+            resolve_against_history(crate::test_kinds(), &store, "test", &rev, &c),
             Resolution::Unresolved
         );
     }
@@ -2605,20 +2527,13 @@ mod tests {
             kind: CommentDocKind::Phase,
             stem: "phase-1-one".to_string(),
         };
-        let (body, at) = body_for_comment(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &rev,
-            Some(&doc),
-        )
-        .unwrap();
+        let (body, at) =
+            body_for_comment(crate::test_kinds(), &store, "test", &rev, Some(&doc)).unwrap();
         let anchor = derive_line_range(&body, lr(2, 2), at.as_deref()).unwrap();
         assert_eq!(anchor, line_anchor(2, 2, "phase line two"));
 
         let c = comment(Some(anchor), Some(doc));
-        let resolved =
-            resolve_comment(rdm_core::builtin_kinds::builtin(), &store, "test", &rev, &c);
+        let resolved = resolve_comment(crate::test_kinds(), &store, "test", &rev, &c);
         assert!(matches!(
             resolved.resolution,
             Resolution::Original { drifted: false, .. }

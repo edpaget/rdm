@@ -1316,6 +1316,41 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
+    /// Core's kinds, with a `task` kind on the file-format layout
+    /// (`projects/{project}/tasks/{task}.md`) and no view check in place of
+    /// whichever `task` kind core declares: what these tests label a stale
+    /// task write through. A store sits below every extension, so its tests
+    /// name none of the extensions that declare kinds.
+    fn kinds() -> &'static rdm_core::kind::KindRegistry {
+        use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+        static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
+            let mut kinds = KindRegistry::new();
+            for kind in rdm_core::builtin_kinds::builtin().kinds() {
+                if kind.name() != "task" {
+                    kinds.register(*kind.spec()).unwrap();
+                }
+            }
+            kinds
+                .register(KindSpec {
+                    name: "task",
+                    id: "{task}",
+                    layouts: &[Layout {
+                        name: "active",
+                        template: "projects/{project}/tasks/{task}.md",
+                    }],
+                    aliases: &[],
+                    roles: Roles::default(),
+                    references: &[],
+                    view_check: None,
+                    hooks: KindHooks::NONE,
+                    parts: None,
+                })
+                .unwrap();
+            kinds
+        });
+        &KINDS
+    }
+
     // GitStore must be Send + Sync so it can be boxed for rdm-server's
     // async handlers. These assertions catch regressions at the store
     // crate level rather than downstream in rdm-server.
@@ -3046,9 +3081,7 @@ mod tests {
     /// commit assertion built on this helper.
     fn store_on_fresh_repo(dir: &TempDir) -> GitStore {
         gix::init(dir.path()).unwrap();
-        GitStore::new(dir.path())
-            .unwrap()
-            .with_kinds(rdm_core::builtin_kinds::builtin())
+        GitStore::new(dir.path()).unwrap().with_kinds(kinds())
     }
 
     /// Reads `path` through `store`, stages an edit, lets another session
@@ -3076,9 +3109,7 @@ mod tests {
         assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
 
         let dir = TempDir::new().unwrap();
-        let mut store = GitStore::init(dir.path())
-            .unwrap()
-            .with_kinds(rdm_core::builtin_kinds::builtin());
+        let mut store = GitStore::init(dir.path()).unwrap().with_kinds(kinds());
         assert_eq!(stale_write_item(&dir, &mut store, task), "task/fix-bug");
     }
 
@@ -3432,9 +3463,7 @@ with its new content identity: {after:?}"
 
         let dir = TempDir::new().unwrap();
         gix::init(dir.path()).unwrap();
-        let mut labelled = GitStore::new(dir.path())
-            .unwrap()
-            .with_kinds(rdm_core::builtin_kinds::builtin());
+        let mut labelled = GitStore::new(dir.path()).unwrap().with_kinds(kinds());
         assert_eq!(refused_item(&mut labelled, &dir), "task/fix-bug");
     }
 
@@ -4178,41 +4207,64 @@ with its new content identity: {after:?}"
     /// Like [`make_task`], but in a named project — the cross-changeset tests
     /// need a project whose `project.md` is *not* in HEAD.
     fn make_task_in(store: &mut GitStore, project: &str, slug: &str) {
-        rdm_core::ops::mutate(store, |s| {
-            let doc = rdm_core::document::Document {
-                frontmatter: rdm_core::model::Task {
-                    project: project.to_string(),
-                    title: slug.to_string(),
-                    status: rdm_core::model::TaskStatus::Open,
-                    priority: rdm_core::model::Priority::Medium,
-                    created: chrono::Local::now().date_naive(),
-                    tags: None,
-                    completed: None,
-                    commit: None,
-                    review_sha: None,
-                    review_branch: None,
-                    started_head: None,
-                    close_reason: None,
-                    gate_override: None,
-                },
-                body: "body".to_string(),
-                unknown: rdm_core::document::UnknownKeys::default(),
-            };
-            rdm_core::io::write_task(s, project, slug, &doc)
-        })
-        .unwrap();
+        let created = chrono::Local::now().date_naive();
+        let text = format!(
+            "---\nproject: {project}\ntitle: {slug}\nstatus: open\npriority: medium\ncreated: {created}\n---\n\nbody\n"
+        );
+        rdm_core::ops::mutate(store, |s| Ok(s.write(&task_path(project, slug), text)?)).unwrap();
     }
 
-    /// Rewrites task `slug` of project `demo` through the task kind's typed
-    /// view, with `edit` applied to its document.
+    /// Where task `slug` of `project` lives, on the file-format layout.
+    fn task_path(project: &str, slug: &str) -> RelPath {
+        RelPath::new(&format!("projects/{project}/tasks/{slug}.md")).unwrap()
+    }
+
+    /// The parts of a task file [`edit_task`] edits.
+    struct TaskText {
+        /// The `title` entry's value.
+        title: String,
+        /// The markdown body below the frontmatter.
+        body: String,
+    }
+
+    /// Rewrites task `slug` of project `demo`, as rdm writes it, with
+    /// `edit` applied to its title and body; every other entry keeps its
+    /// text.
     fn edit_task(
         store: &mut impl rdm_core::store::Store,
         slug: &str,
-        edit: impl FnOnce(&mut rdm_core::document::Document<rdm_core::model::Task>),
+        edit: impl FnOnce(&mut TaskText),
     ) -> rdm_core::error::Result<()> {
-        let mut doc = rdm_core::io::load_task(store, "demo", slug)?;
-        edit(&mut doc);
-        rdm_core::io::write_task(store, "demo", slug, &doc)
+        let path = task_path("demo", slug);
+        let text = store.read(&path)?;
+        let (head, body) = text.split_once("\n---\n").expect("a task file");
+        let mut task = TaskText {
+            title: head
+                .lines()
+                .find_map(|line| line.strip_prefix("title: "))
+                .expect("a title")
+                .to_string(),
+            body: body.strip_prefix('\n').unwrap_or(body).to_string(),
+        };
+        edit(&mut task);
+        let mut out = String::new();
+        for line in head.lines() {
+            if line.starts_with("title: ") {
+                out.push_str(&format!("title: {}", task.title));
+            } else {
+                out.push_str(line);
+            }
+            out.push('\n');
+        }
+        out.push_str("---\n");
+        if !task.body.is_empty() {
+            out.push('\n');
+            out.push_str(&task.body);
+            if !task.body.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        Ok(store.write(&path, out)?)
     }
 
     /// Every path in HEAD's tree — not just the ones the tip commit changed.
@@ -4378,9 +4430,9 @@ with its new content identity: {after:?}"
         // Idempotent update: `rdm task update t1 --title t1` re-sets the
         // title to its own existing value, so the serialized content is
         // byte-identical to what's already at HEAD.
-        let path = rdm_core::paths::task_path("demo", "t1");
+        let path = task_path("demo", "t1");
         rdm_core::ops::mutate(&mut store_a, |s| {
-            edit_task(s, "t1", |doc| doc.frontmatter.title = "t1".to_string())
+            edit_task(s, "t1", |doc| doc.title = "t1".to_string())
         })
         .unwrap();
 
@@ -4434,7 +4486,7 @@ with its new content identity: {after:?}"
         store_a.commit_changeset(Some("land t1"), &[]).unwrap();
 
         rdm_core::ops::mutate(&mut store_a, |s| {
-            edit_task(s, "t1", |doc| doc.frontmatter.title = "t1".to_string())
+            edit_task(s, "t1", |doc| doc.title = "t1".to_string())
         })
         .unwrap();
 
@@ -4484,7 +4536,7 @@ with its new content identity: {after:?}"
         make_task(&mut store_a, "shared");
         store_a.commit_changeset(Some("land shared"), &[]).unwrap();
 
-        let path = rdm_core::paths::task_path("demo", "shared");
+        let path = task_path("demo", "shared");
         store_a.delete(&path).unwrap();
         store_a.commit().unwrap();
 
@@ -5184,7 +5236,7 @@ with its new content identity: {after:?}"
         let mut mine = scoped_repo(&dir, "unit-disc-recreate-a");
         make_task(&mut mine, "deleted-then-recreated");
         mine.commit_changeset(Some("seed"), &[]).unwrap();
-        let task_path = rdm_core::paths::task_path("demo", "deleted-then-recreated");
+        let task_path = task_path("demo", "deleted-then-recreated");
         rdm_core::ops::mutate(&mut mine, |s| Ok(s.delete(&task_path)?)).unwrap();
         drop(mine);
 
@@ -5248,7 +5300,7 @@ with its new content identity: {after:?}"
         // path only, discarding the real digest just recorded above.
         let paths = mine.session_paths().unwrap().clone();
         let id = mine.session().unwrap().id.clone();
-        let task_path = rdm_core::paths::task_path("demo", "legacy-contested");
+        let task_path = task_path("demo", "legacy-contested");
         let line = format!(
             "{{\"paths\":[{{\"path\":\"{}\",\"kind\":\"write\"}}]}}\n",
             task_path.as_str()

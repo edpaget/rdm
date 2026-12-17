@@ -96,7 +96,7 @@ fn repo_with_one_commit(name: &str) -> (PathBuf, String, TempDir) {
 /// `sha` validated against the explicit source `path` through the host,
 /// with the checkout's worktrees attached over `attached`.
 fn validate(attached: &Path, path: &Path, sha: &str) -> Result<String, String> {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(support::kinds())
         .extension(Box::new(StartCommit))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

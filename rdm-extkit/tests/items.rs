@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::Lifecycle;
-use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
+use rdm_core::model::{PhaseStatus, Priority};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_error};
@@ -491,7 +491,7 @@ fn folding_a_task_into_a_phase_is_written_through_task_fold_into() {
     let folded = items
         .fold_task_into("proj", "t", "rm", "phase-3-t")
         .unwrap();
-    assert_eq!(folded.status, TaskStatus::Done.to_string());
+    assert_eq!(folded.status, "done");
     assert_eq!(folded.lifecycle, Lifecycle::Done);
     assert_eq!(
         folded.body,

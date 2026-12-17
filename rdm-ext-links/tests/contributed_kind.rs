@@ -3,7 +3,6 @@
 //! their tags, and refuse a malformed one with the error an equally
 //! malformed task gets, apart from the path it names.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::document::DeclaredKeys;
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{KindHooks, KindSpec, Layout, Roles};
@@ -14,6 +13,20 @@ use rdm_extkit::Kit;
 use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest, Ports};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const PROJECT: &str = "demo";
 const WIDGET: &str = "projects/demo/widgets/w.md";
@@ -102,7 +115,7 @@ fn seed(widget: &str, task: &str) -> MemoryStore {
 /// Operation `op` over the project in `store`, through a host over the core
 /// kinds and the extension declaring `widget`.
 fn call(store: &mut MemoryStore, op: &str) -> Result<Value, rdm_host::Error> {
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(LinksExtension::new()))
         .extension(Box::new(Widgets))
         .build();

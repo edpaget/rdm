@@ -4,13 +4,26 @@
 //! read fails `phase.show` with that operation's error.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::PlanStatus;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_extkit::test_support::{PlanReviewStub, StubPlan, unreadable_record_error};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
 use serde_json::{Value, json};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const PROJECT: &str = "demo";
 
@@ -67,7 +80,7 @@ fn phase_show_lists_a_plan_only_the_host_knows() {
         vec![StubPlan {
             slug: "hosted-plan",
             title: "Hosted plan",
-            status: PlanStatus::Approved,
+            status: "approved",
             implements: ItemRef::Phase {
                 roadmap: "rm".to_string(),
                 stem: "phase-1-one".to_string(),
@@ -75,7 +88,7 @@ fn phase_show_lists_a_plan_only_the_host_knows() {
         }],
         Vec::new(),
     );
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(RoadmapsExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -94,7 +107,7 @@ fn phase_show_lists_a_plan_only_the_host_knows() {
 fn a_plan_that_cannot_be_read_fails_phase_show_with_the_plans_error() {
     let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
     stub.unreadable = vec!["plan/broken"];
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(RoadmapsExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -105,7 +118,7 @@ fn a_plan_that_cannot_be_read_fails_phase_show_with_the_plans_error() {
 
 #[test]
 fn without_plan_operations_phase_show_lists_no_plans() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(RoadmapsExtension::new()))
         .build();
     let shown = phase_show(&mut host).unwrap();

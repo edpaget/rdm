@@ -18,3 +18,5 @@ chrono = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
+# The task kind its tests read task files through.
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }

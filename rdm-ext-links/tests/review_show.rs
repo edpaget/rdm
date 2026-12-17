@@ -14,6 +14,20 @@ use rdm_host::{
 };
 use serde_json::{Value, json};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 const PROJECT: &str = "demo";
 const REVIEW_PATH: &str = "projects/demo/reviews/r1.md";
 
@@ -74,8 +88,7 @@ impl Extension for FailingReviewShow {
 /// `link.resolve` of `uri` through a host over [`LinksExtension`], plus
 /// `stub` when given, in a project holding [`REVIEW`].
 fn resolve(stub: Option<FailingReviewShow>, uri: &str) -> Result<Value, rdm_host::Error> {
-    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
-        .extension(Box::new(LinksExtension::new()));
+    let mut builder = ExtensionHost::builder(kinds()).extension(Box::new(LinksExtension::new()));
     if let Some(stub) = stub {
         builder = builder.extension(Box::new(stub));
     }

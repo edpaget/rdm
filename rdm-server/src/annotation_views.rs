@@ -253,13 +253,13 @@ fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_task::{SeedTask, seed_task};
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::{
         Anchor, AnchorState, Plan, PlanStatus, Review, ReviewComment, ReviewCommentStatus,
         ReviewState, ReviewTarget, Verdict,
     };
     use rdm_core::source::MemorySourceRepo;
+    use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use rdm_store_fs::FsStore;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";

@@ -24,7 +24,7 @@ fn kinds() -> &'static KindRegistry {
 }
 
 use rdm_core::error::Error;
-use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::store::MemoryStore;
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 
@@ -45,6 +45,7 @@ fn task(store: &mut MemoryStore, slug: &str, tags: Option<Vec<String>>) {
             priority: Priority::Medium,
             tags,
             body: None,
+            close_reason: None,
         },
     )
     .unwrap();
@@ -143,7 +144,7 @@ fn ordering_is_count_desc_then_tag_asc() {
 fn terminal_tasks_are_still_counted() {
     let mut store = setup_store();
     task(&mut store, "t1", tags(&["legacy"]));
-    set_task_status(&mut store, "acme", "t1", TaskStatus::Done).unwrap();
+    set_task_status(&mut store, kinds(), "acme", "t1", "done").unwrap();
 
     let out = tag_list(kinds(), &store, "acme").unwrap();
     assert_eq!(out.len(), 1);

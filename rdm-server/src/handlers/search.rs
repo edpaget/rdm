@@ -213,9 +213,9 @@ pub async fn search_items(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_task::{SeedTask, seed_task};
     use axum::body::to_bytes;
     use axum::http::Request;
+    use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use tempfile::TempDir;
     use tower::ServiceExt;
 
@@ -262,6 +262,7 @@ mod tests {
                 priority: Priority::High,
                 tags: None,
                 body: Some("Users cannot log in with special characters."),
+                close_reason: None,
             },
         )
         .unwrap();

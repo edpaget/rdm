@@ -3,12 +3,13 @@
 
 mod measure_support;
 
+use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use measure_support::{fails, fixture, ok, run, run_with};
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, Priority, ReviewTarget, TaskStatus, Verdict};
+use rdm_core::model::{PhaseStatus, Priority, ReviewTarget, Verdict};
 use rdm_core::ops::{self, BodyUpdate};
 use rdm_core::store::Store;
 use rdm_devtools::measure::estimate_history::corpus::{
@@ -114,6 +115,7 @@ fn plan_repo() -> tempfile::TempDir {
             priority: Priority::Low,
             tags: None,
             body: Some("task body"),
+            close_reason: None,
         },
     )
     .expect("task");
@@ -125,7 +127,7 @@ fn plan_repo() -> tempfile::TempDir {
         stem: bouncy.clone(),
     };
     rdm_ext_plans::ops::create_plan(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, rdm_devtools::kinds()),
         CreatePlan {
             project: "p",
             slug: "bouncy-plan",
@@ -142,7 +144,7 @@ fn plan_repo() -> tempfile::TempDir {
     });
     let review = |store: &mut GitStore, target: ReviewTarget, implements, verdict, comment| {
         let doc = rdm_ext_reviews::ops::create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, rdm_devtools::kinds()),
             rdm_ext_reviews::ops::CreateReview {
                 project: "p",
                 author: "t",
@@ -157,7 +159,7 @@ fn plan_repo() -> tempfile::TempDir {
         let id = doc.frontmatter.id;
         if comment {
             rdm_ext_reviews::ops::add_comment(
-                &mut rdm_extkit::test_support::StoreItems::new(store),
+                &mut rdm_extkit::test_support::StoreItems::new(store, rdm_devtools::kinds()),
                 rdm_ext_reviews::ops::AddComment {
                     project: "p",
                     review_id: &id,
@@ -222,7 +224,7 @@ fn plan_repo() -> tempfile::TempDir {
         false,
     );
     let run = rdm_ext_runs::ops::create_run(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, rdm_devtools::kinds()),
         CreateRun {
             project: "p",
             driver: RunDriver::Autopilot,
@@ -236,7 +238,7 @@ fn plan_repo() -> tempfile::TempDir {
     .frontmatter
     .id;
     rdm_ext_runs::ops::start_unit(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, rdm_devtools::kinds()),
         "p",
         &run,
         &bouncy,
@@ -270,8 +272,8 @@ fn plan_repo() -> tempfile::TempDir {
     );
     set_phase(&mut store, &clean, PhaseStatus::Done, BodyUpdate::Keep);
 
-    for st in [TaskStatus::InProgress, TaskStatus::Done] {
-        set_task_status(&mut store, "p", "chore", st).expect("task update");
+    for st in ["in-progress", "done"] {
+        set_task_status(&mut store, rdm_devtools::kinds(), "p", "chore", st).expect("task update");
         land(&mut store, "task");
     }
     dir
@@ -584,76 +586,4 @@ fn score_of_the_baseline_matches_the_golden() {
     let want = std::fs::read_to_string(fixture("estimate-history/expected/baseline-score.json"))
         .expect("golden");
     assert_eq!(got, want);
-}
-
-/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-/// none and `body` to empty.
-#[derive(Debug, Clone)]
-struct SeedTask<'a> {
-    project: &'a str,
-    slug: &'a str,
-    title: &'a str,
-    priority: rdm_core::model::Priority,
-    tags: Option<Vec<String>>,
-    body: Option<&'a str>,
-}
-
-impl Default for SeedTask<'_> {
-    fn default() -> Self {
-        SeedTask {
-            project: "",
-            slug: "",
-            title: "",
-            priority: rdm_core::model::Priority::Medium,
-            tags: None,
-            body: None,
-        }
-    }
-}
-
-/// Writes `req` as an open task created today, straight through the task
-/// kind's typed view: the task operations live in the tasks extension.
-fn seed_task(
-    store: &mut impl rdm_core::store::Store,
-    req: SeedTask<'_>,
-) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-    let doc = rdm_core::document::Document {
-        frontmatter: rdm_core::model::Task {
-            project: req.project.to_string(),
-            title: req.title.to_string(),
-            status: rdm_core::model::TaskStatus::Open,
-            priority: req.priority,
-            created: chrono::Local::now().date_naive(),
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-    Ok(doc)
-}
-
-/// Moves task `slug` of `project` to `status` through the task kind's typed
-/// view, stamping `completed` today on a terminal status and clearing it
-/// otherwise.
-fn set_task_status(
-    store: &mut impl rdm_core::store::Store,
-    project: &str,
-    slug: &str,
-    status: rdm_core::model::TaskStatus,
-) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-    let mut doc = rdm_core::io::load_task(store, project, slug)?;
-    doc.frontmatter.status = status;
-    doc.frontmatter.completed = status
-        .is_terminal()
-        .then(|| chrono::Local::now().date_naive());
-    rdm_core::io::write_task(store, project, slug, &doc)?;
-    Ok(doc)
 }

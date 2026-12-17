@@ -179,6 +179,7 @@ fn a_deleted_task_ends_with_a_removed_entry() {
             priority: Priority::Low,
             tags: None,
             body: None,
+            close_reason: None,
         },
     )
     .unwrap();

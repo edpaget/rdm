@@ -604,9 +604,44 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Core's kinds, with a `task` kind on the file-format layout
+    /// (`projects/{project}/tasks/{task}.md`) and no view check in place of
+    /// whichever `task` kind core declares: what these tests label a stale
+    /// task write through. A store sits below every extension, so its tests
+    /// name none of the extensions that declare kinds.
+    fn kinds() -> &'static rdm_core::kind::KindRegistry {
+        use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+        static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
+            let mut kinds = KindRegistry::new();
+            for kind in rdm_core::builtin_kinds::builtin().kinds() {
+                if kind.name() != "task" {
+                    kinds.register(*kind.spec()).unwrap();
+                }
+            }
+            kinds
+                .register(KindSpec {
+                    name: "task",
+                    id: "{task}",
+                    layouts: &[Layout {
+                        name: "active",
+                        template: "projects/{project}/tasks/{task}.md",
+                    }],
+                    aliases: &[],
+                    roles: Roles::default(),
+                    references: &[],
+                    view_check: None,
+                    hooks: KindHooks::NONE,
+                    parts: None,
+                })
+                .unwrap();
+            kinds
+        });
+        &KINDS
+    }
+
     fn setup() -> (TempDir, FsStore) {
         let dir = TempDir::new().unwrap();
-        let store = FsStore::new(dir.path()).with_kinds(rdm_core::builtin_kinds::builtin());
+        let store = FsStore::new(dir.path()).with_kinds(kinds());
         (dir, store)
     }
 

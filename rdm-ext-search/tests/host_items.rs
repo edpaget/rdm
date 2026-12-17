@@ -4,13 +4,26 @@
 //! stand-in, never in the store. A host that offers no such operations
 //! leaves those items out rather than failing.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::store::MemoryStore;
 use rdm_ext_search::backlog::{ReportOptions, report};
 use rdm_ext_search::search::{SearchFilter, search};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 fn store() -> MemoryStore {
     let mut store = MemoryStore::new();
@@ -35,12 +48,12 @@ fn every_hit() -> SearchFilter {
 #[test]
 fn search_finds_a_task_only_the_host_knows_by_its_body() {
     let (stub, calls) = ItemsStub::new(Items::tasks(vec![hosted_task()]));
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let results = search(&mut hosted, builtin(), "wick", &every_hit()).unwrap();
+    let results = search(&mut hosted, kinds(), "wick", &every_hit()).unwrap();
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0].kind, "task");
     assert_eq!(results[0].identifier, "lantern");
@@ -56,12 +69,12 @@ fn search_finds_a_task_only_the_host_knows_by_its_body() {
 #[test]
 fn the_backlog_reports_a_task_only_the_host_knows_as_stale() {
     let (stub, calls) = ItemsStub::new(Items::tasks(vec![hosted_task()]));
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let report = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap();
+    let report = report(&mut hosted, kinds(), "demo", &ReportOptions::default()).unwrap();
     assert_eq!(report.stale_tasks.len(), 1, "{report:?}");
     assert_eq!(report.stale_tasks[0].slug, "lantern");
     assert_eq!(report.stale_tasks[0].title, "Polish the brass");
@@ -77,15 +90,15 @@ fn the_backlog_reports_a_task_only_the_host_knows_as_stale() {
 
 #[test]
 fn a_host_without_task_operations_searches_and_reports_no_tasks() {
-    let mut host = ExtensionHost::builder(builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     assert!(
-        search(&mut hosted, builtin(), "", &every_hit())
+        search(&mut hosted, kinds(), "", &every_hit())
             .unwrap()
             .is_empty()
     );
-    let report = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap();
+    let report = report(&mut hosted, kinds(), "demo", &ReportOptions::default()).unwrap();
     assert!(report.stale_tasks.is_empty());
     assert!(report.tag_clusters.is_empty());
 }
@@ -95,12 +108,12 @@ fn a_failing_task_read_fails_the_backlog_with_the_operation_s_error() {
     let mut items = Items::tasks(vec![hosted_task()]);
     items.unreadable.push("task/lantern");
     let (stub, _) = ItemsStub::new(items);
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let err = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap_err();
+    let err = report(&mut hosted, kinds(), "demo", &ReportOptions::default()).unwrap_err();
     let rdm_ext_search::Error::Host(err) = err else {
         panic!("a host error, not {err:?}");
     };
@@ -127,12 +140,12 @@ fn search_finds_a_roadmap_and_phase_only_the_host_knows_by_their_bodies() {
         ("roadmap/harbor", "Keep the lighthouse wick trimmed."),
         ("phase/harbor/phase-1-lamp", "Trim the wick before dusk."),
     ];
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let results = search(&mut hosted, builtin(), "wick", &every_hit()).unwrap();
+    let results = search(&mut hosted, kinds(), "wick", &every_hit()).unwrap();
     let mut hits: Vec<(&str, &str, Option<&str>)> = results
         .iter()
         .map(|r| (r.kind.as_str(), r.identifier.as_str(), r.status.as_deref()))
@@ -166,12 +179,12 @@ fn a_roadmap_whose_phases_cannot_be_read_is_searched_without_them() {
         ("roadmap/harbor", "Keep the lighthouse wick trimmed."),
         ("phase/harbor/phase-1-lamp", "Trim the wick before dusk."),
     ];
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let results = search(&mut hosted, builtin(), "wick", &every_hit()).unwrap();
+    let results = search(&mut hosted, kinds(), "wick", &every_hit()).unwrap();
     let hits: Vec<(&str, &str)> = results
         .iter()
         .map(|r| (r.kind.as_str(), r.identifier.as_str()))
@@ -190,12 +203,12 @@ fn the_backlog_reports_a_done_roadmap_only_the_host_knows_as_archivable() {
         empty_roadmaps: vec!["empty"],
         ..Items::default()
     });
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let report = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap();
+    let report = report(&mut hosted, kinds(), "demo", &ReportOptions::default()).unwrap();
     assert_eq!(report.archivable_roadmaps.len(), 1, "{report:?}");
     assert_eq!(report.archivable_roadmaps[0].roadmap, "finished");
     assert_eq!(report.archivable_roadmaps[0].title, "finished");
@@ -209,12 +222,12 @@ fn a_failing_roadmap_read_fails_the_backlog_with_the_operation_s_error() {
         unreadable: vec!["phase/finished/phase-1-built"],
         ..Items::default()
     });
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let err = report(&mut hosted, builtin(), "demo", &ReportOptions::default()).unwrap_err();
+    let err = report(&mut hosted, kinds(), "demo", &ReportOptions::default()).unwrap_err();
     let rdm_ext_search::Error::Host(err) = err else {
         panic!("a host error, not {err:?}");
     };
@@ -237,12 +250,12 @@ fn search_finds_a_review_only_the_host_knows_by_a_comment_body() {
         )
     };
     let (stub, calls) = PlanReviewStub::new(Vec::new(), vec![review]);
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-    let results = search(&mut hosted, builtin(), "gasket", &every_hit()).unwrap();
+    let results = search(&mut hosted, kinds(), "gasket", &every_hit()).unwrap();
     assert_eq!(results.len(), 1, "{results:?}");
     assert_eq!(results[0].kind, "review");
     assert_eq!(results[0].identifier, "2026-09-13-1000-host");
@@ -258,7 +271,7 @@ fn a_review_that_cannot_be_read_fails_search_query_with_the_reviews_error() {
     use rdm_extkit::test_support::{PlanReviewStub, unreadable_record_error};
     let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
     stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
-    let mut host = ExtensionHost::builder(builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(rdm_ext_search::SearchExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -315,12 +328,12 @@ fn a_filter_that_leaves_reviews_out_never_reads_them() {
     for (name, filter) in filters {
         let (mut stub, calls) = PlanReviewStub::new(Vec::new(), Vec::new());
         stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
-        let mut host = ExtensionHost::builder(builtin())
+        let mut host = ExtensionHost::builder(kinds())
             .extension(Box::new(stub))
             .build();
         let mut store = store();
         let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
-        search(&mut hosted, builtin(), "gasket", &filter)
+        search(&mut hosted, kinds(), "gasket", &filter)
             .unwrap_or_else(|e| panic!("{name} reads no review, so it must not fail: {e:?}"));
         let calls = calls.lock().unwrap();
         assert!(

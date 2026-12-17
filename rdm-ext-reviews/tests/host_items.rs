@@ -20,6 +20,20 @@ use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 const PROJECT: &str = "demo";
 
 fn store() -> MemoryStore {
@@ -36,7 +50,7 @@ fn host(tasks: Vec<Task>) -> (ExtensionHost<'static>, CallLog) {
 
 fn host_over(items: Items) -> (ExtensionHost<'static>, CallLog) {
     let (stub, calls) = ItemsStub::new(items);
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -139,7 +153,7 @@ fn assert_unoffered(err: rdm_ext_reviews::Error, op: &str) {
 
 #[test]
 fn a_review_on_a_task_fails_in_a_host_without_task_operations() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     let err = create_review(&mut hosted, review_on("hosted")).unwrap_err();
@@ -148,7 +162,7 @@ fn a_review_on_a_task_fails_in_a_host_without_task_operations() {
 
 #[test]
 fn the_needs_review_queue_fails_in_a_host_without_item_operations() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     let err = pending_review_items(&mut hosted, PROJECT).unwrap_err();
@@ -380,17 +394,14 @@ fn the_blocked_queue_lists_a_phase_only_the_host_knows() {
 /// exist only there.
 fn plans_host(plans: Vec<rdm_extkit::test_support::StubPlan>) -> (ExtensionHost<'static>, CallLog) {
     let (stub, calls) = rdm_extkit::test_support::PlanReviewStub::new(plans, Vec::new());
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
     (host, calls)
 }
 
-fn stub_plan(
-    slug: &'static str,
-    status: rdm_core::model::PlanStatus,
-) -> rdm_extkit::test_support::StubPlan {
+fn stub_plan(slug: &'static str, status: &'static str) -> rdm_extkit::test_support::StubPlan {
     rdm_extkit::test_support::StubPlan {
         slug,
         title: slug,
@@ -403,10 +414,7 @@ fn stub_plan(
 
 #[test]
 fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
-    let (mut host, calls) = plans_host(vec![stub_plan(
-        "hosted-plan",
-        rdm_core::model::PlanStatus::Approved,
-    )]);
+    let (mut host, calls) = plans_host(vec![stub_plan("hosted-plan", "approved")]);
     let mut store = store();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     let item = ItemRef::Task {
@@ -466,10 +474,7 @@ fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
 
 #[test]
 fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
-    let (mut host, calls) = plans_host(vec![stub_plan(
-        "hosted-plan",
-        rdm_core::model::PlanStatus::Draft,
-    )]);
+    let (mut host, calls) = plans_host(vec![stub_plan("hosted-plan", "draft")]);
     let mut store = store();
     let id = "2026-09-13-1000-plan";
     write_draft_plan_review(&mut store, id, "hosted-plan");
@@ -507,7 +512,7 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
 fn a_plan_review_submits_in_a_host_without_plan_operations() {
     use rdm_core::model::{PlanStatus, ReviewState, Verdict};
     for verdict in [Verdict::Approve, Verdict::RequestChanges, Verdict::Comment] {
-        let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+        let mut host = ExtensionHost::builder(kinds()).build();
         let mut store = store();
         let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
         rdm_core::io::write_plan(

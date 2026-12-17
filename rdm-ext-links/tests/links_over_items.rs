@@ -574,6 +574,7 @@ fn resolve_item_link_existing_task() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -994,6 +995,7 @@ fn backlinks_of_a_bare_phase_include_its_legacy_and_numeric_spellings() {
                 priority: Priority::Medium,
                 tags: None,
                 body: Some(&body),
+                close_reason: None,
             },
         )
         .unwrap();
@@ -1135,6 +1137,7 @@ fn resolve_link_dispatches_item_links_to_resolve_item_link() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1469,6 +1472,7 @@ fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1481,6 +1485,7 @@ fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Also mentions [fix](rdm:task/fix-login) in passing."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1525,6 +1530,7 @@ fn backlinks_does_not_deduplicate_repeated_references_in_one_document() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1537,6 +1543,7 @@ fn backlinks_does_not_deduplicate_repeated_references_in_one_document() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [fix](rdm:task/fix-login) and again [fix](rdm:task/fix-login)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1563,6 +1570,7 @@ fn backlinks_scopes_a_comment_doc_pointer_without_error() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1635,6 +1643,7 @@ fn backlinks_finds_reference_in_review_summary_body() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1724,6 +1733,7 @@ fn backlinks_matches_bare_number_phase_link_against_canonical_stem_target() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [the phase](rdm:phase/auth/1) for background."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1750,6 +1760,7 @@ fn backlinks_matches_bare_number_phase_link_against_canonical_stem_target() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [the phase](rdm:phase/auth/phase-1-design) for background."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -1878,6 +1889,7 @@ fn seed_implements_chain(store: &mut MemoryStore) {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2207,6 +2219,7 @@ fn check_document_collects_commit_links_separately() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Landed in [landed](rdm:src@a1b2c3d)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2316,6 +2329,7 @@ fn seed_commit_reviews(store: &mut MemoryStore) {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2486,6 +2500,7 @@ fn backlinks_commit_target_matches_abbreviations_case_insensitively() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Landed in [fix](rdm:src@ccccccc3)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2522,6 +2537,7 @@ fn backlinks_commit_target_finds_body_commit_links() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Landed in [c](rdm:src@a1b2c3d)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2581,6 +2597,7 @@ fn parse_backlink_target_accepts_commit_and_item_forms() {
             priority: Priority::Medium,
             tags: None,
             body: None,
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2719,6 +2736,7 @@ fn verify_source_links_records_missing_paths_and_unresolved_commits() {
             priority: Priority::Medium,
             tags: None,
             body: Some(&body),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2767,6 +2785,7 @@ fn verify_source_links_uses_the_default_rev_only_for_unpinned_links() {
             priority: Priority::Medium,
             tags: None,
             body: Some("[a](rdm:src/gone.rs) [b](rdm:src/gone.rs@main)"),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2845,6 +2864,7 @@ fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [x](rdm:src/src/lib.rs#L10)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -2997,6 +3017,7 @@ fn check_document_clean_task_reports_zero_broken() {
             priority: Priority::Medium,
             tags: None,
             body: Some("No links here."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3026,6 +3047,7 @@ fn check_document_finds_dangling_link_with_uri_and_target() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [ghost](rdm:task/does-not-exist) for context."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3056,6 +3078,7 @@ fn check_document_existing_target_is_not_dangling() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Body."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3068,6 +3091,7 @@ fn check_document_existing_target_is_not_dangling() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [fix](rdm:task/fix-login)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3195,6 +3219,7 @@ fn check_project_aggregates_dangling_links_and_code_links_across_documents() {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [ghost](rdm:task/missing) and [src](rdm:src/a/b.rs@abc#L5)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3207,6 +3232,7 @@ fn check_project_aggregates_dangling_links_and_code_links_across_documents() {
             priority: Priority::Medium,
             tags: None,
             body: Some("Also [ghost2](rdm:task/missing2)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -3232,6 +3258,7 @@ fn check_project_collects_parse_diagnostics() {
             priority: Priority::Medium,
             tags: None,
             body: Some("A [bad](rdm:foo/bar) link."),
+            close_reason: None,
         },
     )
     .unwrap();

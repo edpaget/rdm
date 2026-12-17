@@ -806,8 +806,8 @@ pub async fn delete_review_form(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_task::{SeedTask, seed_task};
     use axum::http::Request;
+    use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use tempfile::TempDir;
     use tower::ServiceExt;
 

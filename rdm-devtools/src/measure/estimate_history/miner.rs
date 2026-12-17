@@ -710,7 +710,7 @@ mod tests {
             s.commit().unwrap();
         }
         let run = rdm_ext_runs::ops::create_run(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut s),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut s, crate::kinds()),
             CreateRun {
                 project: "p",
                 driver: RunDriver::Autopilot,
@@ -724,7 +724,7 @@ mod tests {
         .frontmatter
         .id;
         rdm_ext_runs::ops::start_unit(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut s),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut s, crate::kinds()),
             "p",
             &run,
             &spent,

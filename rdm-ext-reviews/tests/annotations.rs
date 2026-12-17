@@ -16,6 +16,20 @@ use rdm_ext_reviews::change::MemoryChangeSource;
 use rdm_host::{CallContext, ExtensionHost, Ports, RepoPorts, Workspace};
 use serde_json::{Value, json};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 const PROJECT: &str = "demo";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const LIB: &str = "src/lib.rs";
@@ -93,7 +107,7 @@ fn source() -> MemorySourceRepo {
 /// The parts `review.annotations` answers for `query`, through a host over
 /// [`ReviewsExtension`] with [`source`] attached as the source repository.
 fn through_the_host(store: &mut MemoryStore, query: &AnnotationQuery) -> Value {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(ReviewsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -141,14 +155,9 @@ fn the_annotations_operation_answers_what_comment_annotations_computes() {
         },
     ] {
         let mut store = seed();
-        let computed = rdm_ext_reviews::comment_annotations(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            &source(),
-            PROJECT,
-            &query,
-        )
-        .unwrap();
+        let computed =
+            rdm_ext_reviews::comment_annotations(kinds(), &store, &source(), PROJECT, &query)
+                .unwrap();
         assert!(!computed.is_empty(), "{query:?} finds parts");
         let answered = through_the_host(&mut store, &query);
         assert_eq!(answered, as_output(&computed), "{query:?}");

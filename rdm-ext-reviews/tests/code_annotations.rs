@@ -5,7 +5,6 @@
 //! cases moved here, with their names, when review logic left `rdm-core`.
 
 use chrono::{TimeZone, Utc};
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
@@ -21,6 +20,21 @@ use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::{Error, Result};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
+use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const BASE_SHA: &str = "bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2bbbbbbb2";
 
@@ -38,12 +52,12 @@ fn code_annotations(
     project: &str,
     target: &BacklinkTarget,
 ) -> Result<Vec<CodeAnnotation>> {
-    rdm_ext_reviews::code_annotations(builtin(), store, source, project, target)
+    rdm_ext_reviews::code_annotations(kinds(), store, source, project, target)
 }
 
 /// The referring document of builtin kind `kind`, or its part `part`.
 fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> ReferringDoc {
-    ReferringDoc::new(builtin(), &DocRef::new(kind, id), part).unwrap()
+    ReferringDoc::new(kinds(), &DocRef::new(kind, id), part).unwrap()
 }
 
 fn field_ref(field: &'static str) -> BacklinkRef {
@@ -171,6 +185,7 @@ fn seed_code_annotations(store: &mut MemoryStore) {
             priority: Priority::Medium,
             tags: None,
             body: Some("See [x](rdm:src/src/lib.rs#L10)."),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -609,6 +624,7 @@ fn seed_linking_task(store: &mut MemoryStore, slug: &str, uri: &str) {
             priority: Priority::Medium,
             tags: None,
             body: Some(&body),
+            close_reason: None,
         },
     )
     .unwrap();
@@ -711,58 +727,4 @@ fn revision_query_propagates_a_document_revision_git_failure() {
     let err =
         code_annotations(&store, &source, "demo", &code_target(LIB, Some(H1), None)).unwrap_err();
     assert!(matches!(&err, Error::Core(CoreError::Git(_))), "{err:?}");
-}
-
-/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-/// none and `body` to empty.
-#[derive(Debug, Clone)]
-struct SeedTask<'a> {
-    project: &'a str,
-    slug: &'a str,
-    title: &'a str,
-    priority: rdm_core::model::Priority,
-    tags: Option<Vec<String>>,
-    body: Option<&'a str>,
-}
-
-impl Default for SeedTask<'_> {
-    fn default() -> Self {
-        SeedTask {
-            project: "",
-            slug: "",
-            title: "",
-            priority: rdm_core::model::Priority::Medium,
-            tags: None,
-            body: None,
-        }
-    }
-}
-
-/// Writes `req` as an open task created today, straight through the task
-/// kind's typed view: the task operations live in the tasks extension.
-fn seed_task(
-    store: &mut impl rdm_core::store::Store,
-    req: SeedTask<'_>,
-) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-    let doc = rdm_core::document::Document {
-        frontmatter: rdm_core::model::Task {
-            project: req.project.to_string(),
-            title: req.title.to_string(),
-            status: rdm_core::model::TaskStatus::Open,
-            priority: req.priority,
-            created: chrono::Local::now().date_naive(),
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-    Ok(doc)
 }

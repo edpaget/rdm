@@ -111,19 +111,18 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
         doc.frontmatter.blocked_reason = Some("waiting on\nanother team\n".to_string());
     })
     .unwrap();
-    let mut fix_it = seed_task(
+    seed_task(
         &mut store,
         SeedTask {
             project: "p",
             slug: "fix-it",
             title: "Fix it: now",
             body: Some("Details.\n"),
+            close_reason: Some("done\nhere"),
             ..Default::default()
         },
     )
     .unwrap();
-    fix_it.frontmatter.close_reason = Some("done\nhere".to_string());
-    rdm_core::io::write_task(&mut store, "p", "fix-it", &fix_it).unwrap();
     write_plan(
         &mut store,
         "p",

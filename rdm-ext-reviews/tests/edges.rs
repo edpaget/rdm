@@ -7,7 +7,6 @@
 //! annotates code as that comment. Each is labelled
 //! `review/<id>#comment-<n>`.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::kernel::edge::{EdgeFilter, LINKS_TO, Locator};
 use rdm_core::kind::DocRef;
 use rdm_core::link::Link;
@@ -20,6 +19,21 @@ use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, UpdateComment, add_comment,
     add_comment_with_anchor, create_review, submit_review, update_comment,
 };
+use rdm_extkit::test_support::seed::{SeedTask, seed_task};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const PROJECT: &str = "demo";
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -48,7 +62,7 @@ fn setup() -> MemoryStore {
 /// A draft review of `target`, by the extension's own `create_review`.
 fn start(store: &mut MemoryStore, target: ReviewTarget) -> String {
     create_review(
-        &mut rdm_extkit::test_support::StoreItems::new(store),
+        &mut rdm_extkit::test_support::StoreItems::new(store, kinds()),
         CreateReview {
             project: PROJECT,
             author: "tester",
@@ -67,7 +81,7 @@ fn start(store: &mut MemoryStore, target: ReviewTarget) -> String {
 /// Adds an unanchored comment with `body` to draft review `id`.
 fn comment(store: &mut MemoryStore, id: &str, body: &str) {
     add_comment(
-        &mut rdm_extkit::test_support::StoreItems::new(store),
+        &mut rdm_extkit::test_support::StoreItems::new(store, kinds()),
         AddComment {
             project: PROJECT,
             review_id: id,
@@ -94,7 +108,7 @@ fn review_linking_the_task(store: &mut MemoryStore) -> String {
 fn a_link_in_a_comment_body_is_an_edge_at_that_comment() {
     let mut store = setup();
     let id = review_linking_the_task(&mut store);
-    let table = rdm_core::ops::links::project_edges(builtin(), &store, PROJECT).unwrap();
+    let table = rdm_core::ops::links::project_edges(kinds(), &store, PROJECT).unwrap();
     let edges: Vec<_> = table
         .read(&EdgeFilter::new().source_kind("review").rel(LINKS_TO))
         .into_iter()
@@ -114,7 +128,7 @@ fn backlinks_name_the_comment_a_link_sits_in() {
     let mut store = setup();
     let id = review_linking_the_task(&mut store);
     let entries = rdm_core::ops::links::backlinks(
-        builtin(),
+        kinds(),
         &store,
         PROJECT,
         &BacklinkTarget::Item(DocRef::new("task", "fix-it")),
@@ -145,7 +159,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
         comment(&mut store, &id, body);
     }
     submit_review(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
         PROJECT,
         &id,
         Some(Verdict::RequestChanges),
@@ -156,7 +170,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
         (2, PLAN_FIX, CommitRepo::Plan),
     ] {
         update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
             UpdateComment {
                 project: PROJECT,
                 review_id: &id,
@@ -171,7 +185,7 @@ fn a_source_applied_commit_is_a_reference_of_its_comment() {
     }
     let backlinks = |rev: &str| {
         rdm_core::ops::links::backlinks(
-            builtin(),
+            kinds(),
             &store,
             PROJECT,
             &BacklinkTarget::Commit {
@@ -225,7 +239,7 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
         .with_head(HEAD);
     let changes = MemoryChangeSource::new(source.clone());
     add_comment_with_anchor(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
         Some(&changes),
         AddComment {
             project: PROJECT,
@@ -242,7 +256,7 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
     )
     .unwrap();
     let annotations = rdm_ext_reviews::code_annotations(
-        builtin(),
+        kinds(),
         &store,
         &source,
         PROJECT,
@@ -263,58 +277,4 @@ fn a_comment_anchor_annotates_code_as_its_comment() {
         annotations[0].level,
         rdm_core::kind_links::TargetLevel::Range
     );
-}
-
-/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-/// none and `body` to empty.
-#[derive(Debug, Clone)]
-struct SeedTask<'a> {
-    project: &'a str,
-    slug: &'a str,
-    title: &'a str,
-    priority: rdm_core::model::Priority,
-    tags: Option<Vec<String>>,
-    body: Option<&'a str>,
-}
-
-impl Default for SeedTask<'_> {
-    fn default() -> Self {
-        SeedTask {
-            project: "",
-            slug: "",
-            title: "",
-            priority: rdm_core::model::Priority::Medium,
-            tags: None,
-            body: None,
-        }
-    }
-}
-
-/// Writes `req` as an open task created today, straight through the task
-/// kind's typed view: the task operations live in the tasks extension.
-fn seed_task(
-    store: &mut impl rdm_core::store::Store,
-    req: SeedTask<'_>,
-) -> rdm_core::error::Result<rdm_core::document::Document<rdm_core::model::Task>> {
-    let doc = rdm_core::document::Document {
-        frontmatter: rdm_core::model::Task {
-            project: req.project.to_string(),
-            title: req.title.to_string(),
-            status: rdm_core::model::TaskStatus::Open,
-            priority: req.priority,
-            created: chrono::Local::now().date_naive(),
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: rdm_core::document::UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-    Ok(doc)
 }

@@ -21,4 +21,6 @@ rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
 # served by the real extension in tests; the crate itself depends on no
 # other extension.
 rdm-ext-plans = { path = "../rdm-ext-plans" }
+# The task kind its tests read task files through.
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 tempfile = { workspace = true }

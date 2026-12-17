@@ -15,6 +15,20 @@ use rdm_ext_roadmaps::promote::{consolidate_task, promote_task};
 use rdm_extkit::test_support::StoreItems;
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 const PROJECT: &str = "fbm";
 
 /// Top-level keys no frontmatter type declares, as another tool might
@@ -101,7 +115,7 @@ fn promote_task_to_roadmap() {
     );
 
     let roadmap_doc = promote_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "big-feature",
         "big-feature-rm",
@@ -135,7 +149,12 @@ fn promote_task_to_roadmap() {
 #[test]
 fn promote_task_not_found() {
     let mut store = setup();
-    let result = promote_task(&mut StoreItems::new(&mut store), PROJECT, "nope", "rm-slug");
+    let result = promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "nope",
+        "rm-slug",
+    );
     assert!(matches!(
         result,
         Err(Error::Core(CoreError::TaskNotFound(_)))
@@ -152,7 +171,7 @@ fn promote_task_duplicate_roadmap() {
     );
     roadmap(&mut store, "existing-rm");
     let result = promote_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "my-task",
         "existing-rm",
@@ -183,7 +202,13 @@ fn promote_task_moves_unknown_frontmatter_onto_the_phase() {
     );
     store.write(&path, content).unwrap();
 
-    promote_task(&mut StoreItems::new(&mut store), PROJECT, "fix", "fix-map").unwrap();
+    promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "fix",
+        "fix-map",
+    )
+    .unwrap();
 
     let phase_path = rdm_core::paths::phase_path(PROJECT, "fix-map", "fix");
     let frontmatter = stored_frontmatter(&store, &phase_path);
@@ -203,7 +228,13 @@ fn promote_task_writes_links_and_raises_min_rdm_version() {
         &task("fix", TaskStatus::Open, None, "Body.\n"),
     );
 
-    promote_task(&mut StoreItems::new(&mut store), PROJECT, "fix", "fix-map").unwrap();
+    promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "fix",
+        "fix-map",
+    )
+    .unwrap();
 
     let roadmap = store
         .read(&rdm_core::paths::roadmap_path(PROJECT, "fix-map"))
@@ -237,9 +268,12 @@ fn promote_task_refuses_an_unknown_alias_to_a_key_the_phase_declares_and_writes_
     store.write(&path, content.clone()).unwrap();
     store.commit().unwrap();
 
-    let Err(Error::Core(CoreError::FrontmatterParse(err))) =
-        promote_task(&mut StoreItems::new(&mut store), PROJECT, "fix", "fix-map")
-    else {
+    let Err(Error::Core(CoreError::FrontmatterParse(err))) = promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "fix",
+        "fix-map",
+    ) else {
         panic!("expected a FrontmatterParse error");
     };
     assert!(err.problem().contains("`copy`"), "{err}");
@@ -274,10 +308,10 @@ fn promote_task_refuses_a_task_kind_that_declares_no_keys() {
     store.commit().unwrap();
     let path = rdm_core::paths::task_path(PROJECT, "fix");
     let content = store.read(&path).unwrap();
-    let kinds = without_task_keys(rdm_core::builtin_kinds::builtin());
+    let kinds = without_task_keys(kinds());
 
     let result = promote_task(
-        &mut StoreItems::new(&mut store).with_kinds(&kinds),
+        &mut StoreItems::new(&mut store, &kinds),
         PROJECT,
         "fix",
         "fix-map",
@@ -320,7 +354,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
         ),
     );
 
-    let mut items = StoreItems::new(&mut store);
+    let mut items = StoreItems::new(&mut store, kinds());
     let (phase_doc, task_record) =
         consolidate_task(&mut items, PROJECT, "fold-me", "theme-rm", None).unwrap();
     // The task's write is the host's `task.fold-into`, and the last call.
@@ -367,7 +401,7 @@ fn consolidate_into_empty_roadmap_creates_phase_1() {
     );
 
     let (phase_doc, _) = consolidate_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "solo-task",
         "empty-rm",
@@ -388,7 +422,7 @@ fn consolidate_with_body_override() {
     );
 
     let (phase_doc, _) = consolidate_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "override-task",
         "theme-rm",
@@ -415,7 +449,7 @@ fn consolidate_preserves_no_tags() {
     );
 
     let (phase_doc, _) = consolidate_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "no-tags-task",
         "theme-rm",
@@ -431,7 +465,7 @@ fn consolidate_missing_task_errors() {
     roadmap(&mut store, "theme-rm");
 
     let result = consolidate_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "nope",
         "theme-rm",
@@ -455,7 +489,7 @@ fn consolidate_missing_roadmap_errors() {
         &task("Untouched Task", TaskStatus::Open, None, "Keep me."),
     );
 
-    let mut items = StoreItems::new(&mut store);
+    let mut items = StoreItems::new(&mut store, kinds());
     let result = consolidate_task(
         &mut items,
         PROJECT,
@@ -485,7 +519,7 @@ fn consolidate_already_terminal_task_errors() {
             &task("Terminal Task", status, None, "Body."),
         );
 
-        let mut items = StoreItems::new(&mut store);
+        let mut items = StoreItems::new(&mut store, kinds());
         let result = consolidate_task(&mut items, PROJECT, "terminal-task", "theme-rm", None);
         assert!(
             matches!(result, Err(Error::TaskAlreadyConsolidated(_))),
@@ -512,7 +546,7 @@ fn promote_writes_the_phase_under_the_task_slug() {
         &task("Big Feature", TaskStatus::Open, None, "Body.\n"),
     );
     let doc = promote_task(
-        &mut StoreItems::new(&mut store),
+        &mut StoreItems::new(&mut store, kinds()),
         PROJECT,
         "big-feature",
         "rm",
@@ -531,7 +565,12 @@ fn promoting_a_task_named_roadmap_is_refused_and_writes_nothing() {
         "roadmap",
         &task("Roadmap", TaskStatus::Open, None, "Body.\n"),
     );
-    let result = promote_task(&mut StoreItems::new(&mut store), PROJECT, "roadmap", "rm");
+    let result = promote_task(
+        &mut StoreItems::new(&mut store, kinds()),
+        PROJECT,
+        "roadmap",
+        "rm",
+    );
     assert!(
         matches!(
             result,
@@ -549,7 +588,7 @@ fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_not
     let mut store = setup();
     roadmap(&mut store, "theme-rm");
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: PROJECT,
@@ -570,12 +609,17 @@ fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_not
         );
     }
     for slug in ["7", "1"] {
-        let promoted = promote_task(&mut StoreItems::new(&mut store), PROJECT, slug, "rm");
+        let promoted = promote_task(
+            &mut StoreItems::new(&mut store, kinds()),
+            PROJECT,
+            slug,
+            "rm",
+        );
         assert!(
             matches!(promoted, Err(Error::NumericPhaseSlug(ref s)) if s == slug),
             "promote {slug}: {promoted:?}"
         );
-        let mut items = StoreItems::new(&mut store);
+        let mut items = StoreItems::new(&mut store, kinds());
         let consolidated = consolidate_task(&mut items, PROJECT, slug, "theme-rm", None);
         assert!(
             matches!(consolidated, Err(Error::NumericPhaseSlug(ref s)) if s == slug),
@@ -599,7 +643,7 @@ fn consolidate_writes_the_phase_under_the_task_slug() {
         "fold-me",
         &task("Fold Me", TaskStatus::Open, None, "Body."),
     );
-    let mut items = StoreItems::new(&mut store);
+    let mut items = StoreItems::new(&mut store, kinds());
     consolidate_task(&mut items, PROJECT, "fold-me", "theme-rm", None).unwrap();
     assert_eq!(
         items.calls.last().map(String::as_str),
@@ -627,7 +671,7 @@ fn consolidate_refuses_a_taken_slug_and_a_legacy_stem_claiming_it_distinctly() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: PROJECT,
@@ -645,7 +689,7 @@ fn consolidate_refuses_a_taken_slug_and_a_legacy_stem_claiming_it_distinctly() {
             &task("T", TaskStatus::Open, None, "Body."),
         );
     }
-    let mut items = StoreItems::new(&mut store);
+    let mut items = StoreItems::new(&mut store, kinds());
 
     let taken = consolidate_task(&mut items, PROJECT, "fresh", "theme-rm", None);
     assert!(

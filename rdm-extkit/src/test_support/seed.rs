@@ -1,17 +1,17 @@
-//! Roadmaps, phases and tasks written straight through their kinds' typed
-//! view (`rdm_core::io`), for tests whose subject is not a roadmap, phase
-//! or task operation: those operations live in the roadmaps and tasks
-//! extensions, which no other extension depends on.
+//! Roadmaps, phases and tasks written straight to the store, for tests
+//! whose subject is not a roadmap, phase or task operation: those
+//! operations live in the roadmaps and tasks extensions, which no other
+//! extension depends on. Roadmaps and phases are written through their
+//! kinds' typed view (`rdm_core::io`); a task is written as the text the
+//! task kind's file format holds, through no typed view.
 
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::error::Result;
-use rdm_core::model::{
-    Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus,
-};
-use rdm_core::store::Store;
+use rdm_core::model::{Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
+use rdm_core::store::{RelPath, Store};
 
-/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
-/// none and `body` to empty.
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` and
+/// `close_reason` to none and `body` to empty.
 #[derive(Debug, Clone)]
 pub struct SeedTask<'a> {
     /// Project the task belongs to.
@@ -26,6 +26,8 @@ pub struct SeedTask<'a> {
     pub tags: Option<Vec<String>>,
     /// Markdown body; `None` is empty.
     pub body: Option<&'a str>,
+    /// Why the task was closed, if it was.
+    pub close_reason: Option<&'a str>,
 }
 
 impl Default for SeedTask<'_> {
@@ -37,59 +39,86 @@ impl Default for SeedTask<'_> {
             priority: Priority::Medium,
             tags: None,
             body: None,
+            close_reason: None,
         }
     }
 }
 
-/// Writes `req` as an open task created today.
-///
-/// # Errors
-///
-/// The write's error.
-pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<Document<Task>> {
-    let doc = Document {
-        frontmatter: Task {
-            project: req.project.to_string(),
-            title: req.title.to_string(),
-            status: TaskStatus::Open,
-            priority: req.priority,
-            created: chrono::Local::now().date_naive(),
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            close_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: UnknownKeys::default(),
-    };
-    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
-    Ok(doc)
+/// A seeded task's frontmatter, in the order the task file format writes
+/// its keys.
+#[derive(serde::Serialize)]
+struct SeededTask<'a> {
+    project: &'a str,
+    title: &'a str,
+    status: &'a str,
+    priority: Priority,
+    created: chrono::NaiveDate,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    close_reason: Option<&'a str>,
 }
 
-/// Moves task `slug` of `project` to `status`, stamping `completed` today
-/// on a terminal status and clearing it otherwise.
+/// Writes `req` as an open task created today, at
+/// `projects/<project>/tasks/<slug>.md`, as the text the tasks extension
+/// writes for it, and returns the path.
 ///
 /// # Errors
 ///
-/// [`rdm_core::error::Error::TaskNotFound`] if the task does not exist, or
-/// the write's error.
+/// [`rdm_core::error::Error::InvalidPath`] for a slug that names no file,
+/// [`rdm_core::error::Error::FrontmatterParse`] if the frontmatter cannot be
+/// written, or the write's error.
+pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<RelPath> {
+    let frontmatter = SeededTask {
+        project: req.project,
+        title: req.title,
+        status: "open",
+        priority: req.priority,
+        created: chrono::Local::now().date_naive(),
+        tags: rdm_core::tags::normalize_optional_tags(req.tags),
+        close_reason: req.close_reason,
+    };
+    let entries = rdm_core::kernel::frontmatter::serialized_entries(&frontmatter)
+        .map_err(rdm_core::error::Error::FrontmatterParse)?;
+    let doc = rdm_core::doc::Doc::from_parts(entries, req.body.unwrap_or_default().to_string());
+    let path = RelPath::new(&format!("projects/{}/tasks/{}.md", req.project, req.slug))?;
+    store.write(&path, doc.render()?)?;
+    Ok(path)
+}
+
+/// Moves task `slug` of `project`, at the path `kinds` places it, to
+/// `status`, stamping `completed` today on a status whose stage the task
+/// kind declares terminal and clearing it otherwise. The file is edited in
+/// place, as the tasks extension writes it.
+///
+/// # Errors
+///
+/// [`rdm_core::error::Error::DocumentNotFound`] if the task does not exist,
+/// or the read's, the parse's or the write's error.
 pub fn set_task_status(
-    store: &mut impl Store,
+    store: &mut impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
     project: &str,
     slug: &str,
-    status: TaskStatus,
-) -> Result<Document<Task>> {
-    let mut doc = rdm_core::io::load_task(store, project, slug)?;
-    doc.frontmatter.status = status;
-    doc.frontmatter.completed = status
-        .is_terminal()
-        .then(|| chrono::Local::now().date_naive());
-    rdm_core::io::write_task(store, project, slug, &doc)?;
-    Ok(doc)
+    status: &str,
+) -> rdm_core::error::Result<()> {
+    let terminal =
+        super::task_stage(kinds, status).is_some_and(rdm_core::kind::Lifecycle::is_terminal);
+    let completed =
+        terminal.then(|| serde_json::json!(chrono::Local::now().date_naive().to_string()));
+    super::rewrite_task(
+        store,
+        kinds,
+        project,
+        slug,
+        &[
+            ("status", Some(serde_json::json!(status))),
+            ("completed", completed),
+        ],
+        None,
+    )?
+    .map(drop)
+    .ok_or_else(|| rdm_core::error::Error::DocumentNotFound(format!("task/{slug}")))
 }
 
 /// A roadmap [`seed_roadmap`] writes; every optional field defaults to

@@ -140,10 +140,12 @@ impl<'a> Gate<'a> {
     }
 }
 
-/// A host of the built-in kinds and the real plans and reviews extensions,
-/// whose `plan.list` and `review.records` the gate reads.
+/// A host of the built-in kinds, the tasks extension declaring the task
+/// kind, and the real plans and reviews extensions, whose `plan.list` and
+/// `review.records` the gate reads.
 fn gate_host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
         .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
         .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
         .build();

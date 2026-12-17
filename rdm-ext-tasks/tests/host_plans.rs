@@ -4,7 +4,6 @@
 //! read fails `task.show` with that operation's error.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::PlanStatus;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_tasks::TasksExtension;
 use rdm_extkit::test_support::{PlanReviewStub, StubPlan, unreadable_record_error};
@@ -51,7 +50,7 @@ fn task_show_lists_a_plan_only_the_host_knows() {
         vec![StubPlan {
             slug: "hosted-plan",
             title: "Hosted plan",
-            status: PlanStatus::Draft,
+            status: "draft",
             implements: ItemRef::Task {
                 slug: "solo".to_string(),
             },

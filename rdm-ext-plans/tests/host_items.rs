@@ -11,6 +11,20 @@ use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 fn plan_for(slug: &str) -> CreatePlan<'static> {
     CreatePlan {
         project: "demo",
@@ -27,7 +41,7 @@ fn plan_for(slug: &str) -> CreatePlan<'static> {
 #[test]
 fn a_plan_implements_a_task_only_the_host_knows() {
     let (stub, calls) = ItemsStub::new(Items::tasks(vec![Task::new("hosted", "open")]));
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = MemoryStore::new();
@@ -51,7 +65,7 @@ fn a_plan_implements_a_task_only_the_host_knows() {
 
 #[test]
 fn a_plan_implementing_a_task_fails_in_a_host_without_task_operations() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
@@ -88,7 +102,7 @@ fn a_plan_implements_a_phase_only_the_host_knows() {
         }],
         ..Items::default()
     });
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = MemoryStore::new();
@@ -173,7 +187,7 @@ fn plan_show_lists_reviews_only_the_host_knows() {
             change("2026-09-13-1200-othr", "another-plan"),
         ],
     );
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store_with_a_plan();
@@ -198,7 +212,7 @@ fn plan_show_lists_reviews_only_the_host_knows() {
 
 #[test]
 fn without_review_operations_plan_show_lists_no_reviews() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = store_with_a_plan();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     let view = rdm_ext_plans::ops::plan_view(&mut hosted, "demo", "the-plan", None, false).unwrap();
@@ -211,7 +225,7 @@ fn a_review_that_cannot_be_read_fails_plan_show_with_the_reviews_error() {
     use rdm_extkit::test_support::{PlanReviewStub, unreadable_record_error};
     let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
     stub.unreadable = vec!["review/2026-09-13-1000-brkn"];
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = store_with_a_plan();

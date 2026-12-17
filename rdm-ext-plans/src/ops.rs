@@ -459,7 +459,7 @@ pub fn delete_plan(store: &mut impl Store, project: &str, slug: &str) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{Phase, PhaseStatus, Priority, Project, Roadmap, Task, TaskStatus};
+    use rdm_core::model::{Phase, PhaseStatus, Project, Roadmap};
     use rdm_core::store::MemoryStore;
 
     /// A project with one roadmap (`auth`, phase 2 `phase-2-ship`) and one
@@ -527,28 +527,13 @@ mod tests {
             },
         )
         .unwrap();
-        rdm_core::io::write_task(
+        rdm_extkit::test_support::seed::seed_task(
             &mut store,
-            "test",
-            "fix-login",
-            &Document {
-                frontmatter: Task {
-                    project: "test".to_string(),
-                    title: "Fix login".to_string(),
-                    status: TaskStatus::Open,
-                    priority: Priority::Medium,
-                    created: chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
-                    tags: None,
-                    completed: None,
-                    commit: None,
-                    review_sha: None,
-                    review_branch: None,
-                    started_head: None,
-                    close_reason: None,
-                    gate_override: None,
-                },
-                body: String::new(),
-                unknown: rdm_core::document::UnknownKeys::default(),
+            rdm_extkit::test_support::seed::SeedTask {
+                project: "test",
+                slug: "fix-login",
+                title: "Fix login",
+                ..Default::default()
             },
         )
         .unwrap();
@@ -563,7 +548,7 @@ mod tests {
 
     fn create(store: &mut MemoryStore, slug: &str, implements: ItemRef) -> Result<Document<Plan>> {
         create_plan(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             CreatePlan {
                 project: "test",
                 slug,
@@ -703,7 +688,7 @@ mod tests {
         create(&mut store, "plan-a", task_ref()).unwrap();
         create(&mut store, "plan-b", task_ref()).unwrap();
         create_plan(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreatePlan {
                 project: "test",
                 slug: "plan-c",
@@ -729,7 +714,7 @@ mod tests {
     fn create_plan_rejects_self_supersede() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreatePlan {
                 project: "test",
                 slug: "plan-a",
@@ -750,7 +735,7 @@ mod tests {
     fn create_plan_rejects_missing_supersede_target() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",
@@ -771,7 +756,7 @@ mod tests {
     fn create_plan_rejects_a_non_plan_supersede_kind() {
         let mut store = setup_store();
         let err = create_plan(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreatePlan {
                 project: "test",
                 slug: "plan-b",
@@ -804,7 +789,7 @@ mod tests {
         b.frontmatter.status = PlanStatus::Approved;
         rdm_core::io::write_plan(&mut store, "test", "plan-b", &b).unwrap();
         let kept = filter_plans(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             rdm_core::io::list_plans(&store, "test").unwrap(),

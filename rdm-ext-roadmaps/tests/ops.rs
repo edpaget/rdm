@@ -6,6 +6,20 @@ use rdm_core::model::*;
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_roadmaps::Error;
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 /// A path an old `rdm index` (now removed) used to write, spelled here rather
 /// than built by a `paths::` helper since rdm has no generated-path builders.
 /// Used only to assert that nothing writes it any more.
@@ -551,7 +565,7 @@ fn setup_with_roadmap() -> MemoryStore {
 fn create_phase_auto_number() {
     let mut store = setup_with_roadmap();
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -566,7 +580,7 @@ fn create_phase_auto_number() {
     assert_eq!(doc.frontmatter.status, PhaseStatus::NotStarted);
 
     let doc2 = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -588,7 +602,7 @@ fn create_phase_auto_number() {
 fn create_phase_explicit_number() {
     let mut store = setup_with_roadmap();
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -614,7 +628,7 @@ fn create_in_two_way(
     number: Option<u32>,
 ) -> Result<Document<Phase>, Error> {
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -766,14 +780,8 @@ fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() 
     .unwrap();
     create_in_two_way(&mut store, "b", None).unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "two-way",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "two-way", true)
+        .unwrap();
     for stem in ["phase-1-a", "b"] {
         assert!(store.exists(&rdm_core::paths::archived_phase_path(
             "fbm", "two-way", stem
@@ -794,13 +802,8 @@ fn an_archived_mixed_roadmap_resolves_both_stem_shapes_and_survives_unarchive() 
     assert_eq!(either("2"), "b");
     assert_eq!(either("phase-1-a"), "phase-1-a");
 
-    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "two-way",
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "two-way")
+        .unwrap();
     let active = |id: &str| rdm_core::io::resolve_phase_stem(&store, "fbm", "two-way", id).unwrap();
     assert_eq!(active("phase-4-b"), "b");
     assert_eq!(active("1"), "phase-1-a");
@@ -818,7 +821,7 @@ fn create_phase_with_body() {
     let mut store = setup_with_roadmap();
     let body = "## Acceptance Criteria\n\n- [ ] Criterion one\n- [ ] Criterion two\n";
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -841,7 +844,7 @@ fn create_phase_with_body() {
 fn create_phase_with_tags() {
     let mut store = setup_with_roadmap();
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -870,7 +873,7 @@ fn create_phase_with_tags() {
 fn update_phase_replace_tags() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -909,7 +912,7 @@ fn update_phase_replace_tags() {
 fn update_phase_clear_tags() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -947,7 +950,7 @@ fn create_phase_roadmap_not_found() {
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "fbm", "FBM").unwrap();
     let result = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -967,7 +970,7 @@ fn create_phase_roadmap_not_found() {
 fn list_phases_sorted() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -980,7 +983,7 @@ fn list_phases_sorted() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1002,7 +1005,7 @@ fn list_phases_sorted() {
 fn update_phase_to_done_sets_completed() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1037,7 +1040,7 @@ fn update_phase_to_done_sets_completed() {
 fn update_phase_to_done_with_commit_stores_sha() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1076,7 +1079,7 @@ fn update_phase_to_done_with_commit_stores_sha() {
 fn update_phase_to_needs_review_stamps_review_sha() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1114,7 +1117,7 @@ fn update_phase_to_needs_review_stamps_review_sha() {
 fn update_phase_leaving_needs_review_clears_review_sha() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1163,7 +1166,7 @@ fn update_phase_leaving_needs_review_clears_review_sha() {
 fn update_phase_already_needs_review_restamps_on_reapply() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1224,7 +1227,7 @@ fn update_phase_already_needs_review_restamps_on_reapply() {
 fn update_phase_status_none_preserves_review_sha() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1277,7 +1280,7 @@ fn update_phase_status_none_preserves_review_sha() {
 fn update_phase_to_needs_review_stamps_review_branch() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1320,7 +1323,7 @@ fn update_phase_to_needs_review_stamps_review_branch() {
 fn update_phase_leaving_needs_review_clears_review_branch() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1372,7 +1375,7 @@ fn update_phase_leaving_needs_review_clears_review_branch() {
 fn update_phase_start_commit_records_started_head_independent_of_status() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1419,7 +1422,7 @@ fn update_phase_start_commit_records_started_head_independent_of_status() {
 fn update_phase_start_commit_combines_with_status_transition() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1459,7 +1462,7 @@ fn update_phase_start_commit_combines_with_status_transition() {
 fn update_phase_start_commit_refuses_to_overwrite() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1518,7 +1521,7 @@ fn update_phase_start_commit_refuses_to_overwrite() {
 fn update_phase_started_head_none_supplied_leaves_field_untouched() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1560,7 +1563,7 @@ fn update_phase_started_head_none_supplied_leaves_field_untouched() {
 fn update_phase_status_transitions_alone_never_touch_started_head() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1606,7 +1609,7 @@ fn update_phase_status_transitions_alone_never_touch_started_head() {
 fn update_phase_from_done_clears_completed() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1656,7 +1659,7 @@ fn update_phase_from_done_clears_completed() {
 fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1738,7 +1741,7 @@ fn blocked_reason_is_recorded_then_preserved_across_resume_then_clearable() {
 fn update_phase_body_replaces_existing() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1776,7 +1779,7 @@ fn update_phase_body_replaces_existing() {
 fn update_phase_none_body_preserves_existing() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1834,7 +1837,7 @@ fn update_phase_not_found() {
 fn set_phase_estimate_sets_and_persists_both() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1868,7 +1871,7 @@ fn set_phase_estimate_sets_and_persists_both() {
 fn set_phase_estimate_clears_one_keeps_other() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1937,7 +1940,7 @@ fn set_phase_estimate_not_found() {
 fn set_phase_estimate_difficulty_only_derives_model_tier() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -1971,7 +1974,7 @@ fn set_phase_estimate_difficulty_only_derives_model_tier() {
 fn set_phase_estimate_explicit_model_overrides_derive() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2001,7 +2004,7 @@ fn set_phase_estimate_explicit_model_overrides_derive() {
 fn set_phase_estimate_preserves_existing_model_on_difficulty_change() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2042,7 +2045,7 @@ fn set_phase_estimate_preserves_existing_model_on_difficulty_change() {
 fn set_phase_estimate_rederives_stale_tier_on_repeated_difficulty_change() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2085,7 +2088,7 @@ fn set_phase_estimate_rederives_stale_tier_on_repeated_difficulty_change() {
 fn set_phase_estimate_clear_model_prevents_derive() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2116,7 +2119,7 @@ fn set_phase_estimate_clear_model_prevents_derive() {
 fn update_phase_done_to_done_with_new_commit_updates_sha() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2168,7 +2171,7 @@ fn update_phase_done_to_done_with_new_commit_updates_sha() {
 fn update_phase_done_to_done_without_commit_is_noop() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2220,7 +2223,7 @@ fn update_phase_done_to_done_without_commit_is_noop() {
 fn update_phase_to_wont_fix_sets_completed() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2260,7 +2263,7 @@ fn update_phase_to_wont_fix_sets_completed() {
 fn update_phase_wont_fix_to_not_started_clears_completed() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2310,7 +2313,7 @@ fn update_phase_wont_fix_to_not_started_clears_completed() {
 fn resolve_by_number() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2323,7 +2326,7 @@ fn resolve_by_number() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2350,7 +2353,7 @@ fn resolve_by_stem_passthrough() {
 fn resolve_number_not_found() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2729,7 +2732,7 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         )
         .unwrap();
         phase::create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            kinds(),
             &mut store,
             rdm_ext_roadmaps::ops::CreatePhase {
                 project: "p",
@@ -2768,14 +2771,7 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         unknown: rdm_core::document::UnknownKeys::default(),
     };
     rdm_core::io::write_review(&mut store, "p", &review_id, &review).unwrap();
-    roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "p",
-        "old",
-        true,
-    )
-    .unwrap();
+    roadmap::archive_roadmap(kinds(), &mut store, "p", "old", true).unwrap();
 
     let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {
         ConflictItem {
@@ -2863,16 +2859,8 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     assert_eq!(written, expected_paths);
 
     for (path, label, conflict) in expected {
-        assert_eq!(
-            describe_path(rdm_core::builtin_kinds::builtin(), &path),
-            label,
-            "{path}"
-        );
-        assert_eq!(
-            classify_path(rdm_core::builtin_kinds::builtin(), &path),
-            conflict,
-            "{path}"
-        );
+        assert_eq!(describe_path(kinds(), &path), label, "{path}");
+        assert_eq!(classify_path(kinds(), &path), conflict, "{path}");
     }
 }
 
@@ -2907,9 +2895,7 @@ fn migrate_links_lists_documents_in_file_name_order() {
         &roadmap("two-way"),
     );
 
-    let migration =
-        rdm_core::ops::migrate::plan_link_migration(rdm_core::builtin_kinds::builtin(), &store)
-            .unwrap();
+    let migration = rdm_core::ops::migrate::plan_link_migration(kinds(), &store).unwrap();
     let documents: Vec<String> = migration
         .documents
         .iter()
@@ -2933,7 +2919,7 @@ fn migrate_links_lists_documents_in_file_name_order() {
 fn remove_phase_deletes_file() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2955,7 +2941,7 @@ fn remove_phase_deletes_file() {
 fn remove_phase_updates_roadmap() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -2967,7 +2953,7 @@ fn remove_phase_updates_roadmap() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3023,7 +3009,7 @@ fn the_roadmap_file_is_never_a_phase() {
     for identifier in ["roadmap", "phase-1-roadmap"] {
         // A host of no extension: the phase is refused before its plans
         // are read.
-        let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+        let mut host = rdm_host::ExtensionHost::builder(kinds()).build();
         let shown = rdm_ext_roadmaps::ops::phase::phase_view(
             &mut rdm_extkit::items::Hosted::new(
                 &mut store.clone(),
@@ -3481,7 +3467,7 @@ fn delete_roadmap_removes_files() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3611,7 +3597,7 @@ fn setup_with_four_phases() -> MemoryStore {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3623,7 +3609,7 @@ fn setup_with_four_phases() -> MemoryStore {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3635,7 +3621,7 @@ fn setup_with_four_phases() -> MemoryStore {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3647,7 +3633,7 @@ fn setup_with_four_phases() -> MemoryStore {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -3898,14 +3884,7 @@ fn split_roadmap_renumbers_a_mixed_roadmap_in_place_and_never_renames_a_phase() 
     // reference is not rewritten and no longer resolves.
     let exists = |id: &str| {
         let target = rdm_core::kind::DocRef::new("phase", id);
-        match rdm_core::ops::links::resolve_item_link(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "fbm",
-            &target,
-        )
-        .unwrap()
-        {
+        match rdm_core::ops::links::resolve_item_link(kinds(), &store, "fbm", &target).unwrap() {
             rdm_core::ops::links::Resolved::Item { exists, .. } => exists,
             other => panic!("{other:?}"),
         }
@@ -4098,7 +4077,7 @@ fn archive_roadmap_moves_files() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4125,14 +4104,8 @@ fn archive_roadmap_moves_files() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
+        .unwrap();
 
     // Gone from active
     assert!(!store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
@@ -4206,7 +4179,7 @@ fn archivable() -> Flushes {
     .unwrap();
     for slug in ["one", "two"] {
         let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            kinds(),
             &mut store,
             rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: "fbm",
@@ -4258,14 +4231,8 @@ fn files_under(store: &impl Store, dir: &str) -> Vec<(String, String)> {
 fn archiving_a_roadmap_is_one_changeset_the_caller_flushes() {
     let mut store = archivable();
     let before = files_under(&store, "projects/fbm/roadmaps/alpha");
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
+        .unwrap();
     assert_eq!(store.commits, 0, "archiving stages; it never commits");
     store.commit().unwrap();
     assert_eq!(store.commits, 1);
@@ -4295,24 +4262,12 @@ fn archiving_a_roadmap_is_one_changeset_the_caller_flushes() {
 fn unarchiving_a_roadmap_is_one_changeset_the_caller_flushes() {
     let mut store = archivable();
     let before = files_under(&store, "projects/fbm/roadmaps/alpha");
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
+        .unwrap();
     store.commit().unwrap();
     store.commits = 0;
     store.landed.clear();
-    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "alpha").unwrap();
     assert_eq!(store.commits, 0, "unarchiving stages; it never commits");
     store.commit().unwrap();
     assert_eq!(store.landed.len(), 1);
@@ -4325,7 +4280,7 @@ fn unarchiving_a_roadmap_is_one_changeset_the_caller_flushes() {
 fn archive_roadmap_not_found() {
     let mut store = setup_with_project();
     let result = rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         "fbm",
         "nonexistent",
@@ -4350,7 +4305,7 @@ fn archive_roadmap_rejects_incomplete_phases() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4362,13 +4317,8 @@ fn archive_roadmap_rejects_incomplete_phases() {
     )
     .unwrap();
 
-    let result = rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    );
+    let result =
+        rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false);
     assert!(matches!(
         result,
         Err(Error::RoadmapHasIncompletePhases(ref s)) if s == "alpha"
@@ -4389,7 +4339,7 @@ fn archive_roadmap_force_overrides_check() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4402,14 +4352,8 @@ fn archive_roadmap_force_overrides_check() {
     .unwrap();
 
     // force=true succeeds even with incomplete phases
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
     assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
 }
 
@@ -4427,7 +4371,7 @@ fn archive_roadmap_all_done_no_force_needed() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4455,14 +4399,8 @@ fn archive_roadmap_all_done_no_force_needed() {
     .unwrap();
 
     // All phases done, force=false should succeed
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
+        .unwrap();
     assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
 }
 
@@ -4480,7 +4418,7 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4492,7 +4430,7 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4535,14 +4473,8 @@ fn archive_succeeds_with_mixed_done_and_wont_fix() {
     .unwrap();
 
     // Mixed done + wont-fix is all-terminal; force=false should succeed
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        false,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", false)
+        .unwrap();
     assert!(store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
 }
 
@@ -4584,14 +4516,8 @@ fn archive_roadmap_cleans_up_dependencies() {
     rdm_ext_roadmaps::ops::roadmap::add_dependency(&mut store, "fbm", "gamma", "alpha").unwrap();
     rdm_ext_roadmaps::ops::roadmap::add_dependency(&mut store, "fbm", "gamma", "beta").unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
 
     // beta should have no dependencies left
     let beta = rdm_core::io::load_roadmap(&store, "fbm", "beta").unwrap();
@@ -4629,14 +4555,8 @@ fn archive_roadmap_not_in_active_list() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
 
     let roadmaps =
         rdm_ext_roadmaps::ops::roadmap::list_roadmaps(&store, "fbm", None, None).unwrap();
@@ -4661,14 +4581,8 @@ fn list_archived_roadmaps_returns_archived() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
 
     let archived = rdm_core::io::list_archived_roadmaps(&store, "fbm").unwrap();
     assert_eq!(archived.len(), 1);
@@ -4696,7 +4610,7 @@ fn list_archived_phases_returns_archived_phases() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4708,7 +4622,7 @@ fn list_archived_phases_returns_archived_phases() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4720,14 +4634,8 @@ fn list_archived_phases_returns_archived_phases() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
 
     let phases = rdm_core::io::list_archived_phases(&store, "fbm", "alpha").unwrap();
     assert_eq!(phases.len(), 2);
@@ -4754,7 +4662,7 @@ fn unarchive_roadmap_restores_files() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4766,23 +4674,11 @@ fn unarchive_roadmap_restores_files() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
     assert!(!store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
 
-    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "alpha").unwrap();
     assert!(store.exists(&rdm_core::paths::roadmap_path("fbm", "alpha")));
     assert!(!store.exists(&rdm_core::paths::archived_roadmap_path("fbm", "alpha")));
 }
@@ -4791,7 +4687,7 @@ fn unarchive_roadmap_restores_files() {
 fn unarchive_roadmap_not_found() {
     let mut store = setup_with_project();
     let result = rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         "fbm",
         "nonexistent",
@@ -4815,7 +4711,7 @@ fn unarchive_roadmap_duplicate_slug() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4827,14 +4723,8 @@ fn unarchive_roadmap_duplicate_slug() {
     )
     .unwrap();
 
-    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-        true,
-    )
-    .unwrap();
+    rdm_ext_roadmaps::ops::roadmap::archive_roadmap(kinds(), &mut store, "fbm", "alpha", true)
+        .unwrap();
 
     // Create a new active roadmap with the same slug
     rdm_ext_roadmaps::ops::roadmap::create_roadmap(
@@ -4848,12 +4738,8 @@ fn unarchive_roadmap_duplicate_slug() {
     )
     .unwrap();
 
-    let result = rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
-        rdm_core::builtin_kinds::builtin(),
-        &mut store,
-        "fbm",
-        "alpha",
-    );
+    let result =
+        rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(kinds(), &mut store, "fbm", "alpha");
     assert!(matches!(result, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "alpha"));
 }
 
@@ -4875,7 +4761,7 @@ fn update_phase_empty_body_refused_when_existing_nonempty() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4926,7 +4812,7 @@ fn update_phase_empty_body_allowed_when_existing_empty() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -4972,7 +4858,7 @@ fn update_phase_empty_body_allowed_with_flag() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5074,7 +4960,7 @@ use rdm_ext_roadmaps::ops::next::{NextActionable, next_actionable};
 fn make_phases(store: &mut MemoryStore, roadmap: &str, count: u32) {
     for n in 1..=count {
         rdm_ext_roadmaps::ops::phase::create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            kinds(),
             store,
             rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: "fbm",
@@ -5288,7 +5174,7 @@ fn next_actionable_carries_difficulty_and_model() {
 fn create_phase_with_estimate_applies_estimate_in_one_op() {
     let mut store = setup_with_roadmap();
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5324,7 +5210,7 @@ fn create_phase_with_estimate_explicit_model_wins_over_derive() {
     let mut store = setup_with_roadmap();
     // Hard would derive Large, but an explicit Small wins.
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5347,7 +5233,7 @@ fn create_phase_with_estimate_explicit_model_wins_over_derive() {
 fn create_phase_with_estimate_keep_keep_matches_plain_create() {
     let mut store = setup_with_roadmap();
     let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5375,7 +5261,7 @@ fn create_phase_with_estimate_keep_keep_matches_plain_create() {
 fn update_phase_with_estimate_applies_status_review_and_estimate_in_one_op() {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5436,7 +5322,7 @@ fn update_phase_with_estimate_keep_keep_matches_plain_update() {
     // update_phase_with_estimate(Keep, Keep, rdm_core::ops::TitleUpdate::Keep) to the other with the same args.
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5448,7 +5334,7 @@ fn update_phase_with_estimate_keep_keep_matches_plain_update() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5575,7 +5461,7 @@ impl Store for CountingStore {
 fn update_phase_with_estimate_writes_phase_file_exactly_once() {
     let mut store = CountingStore::new(setup_with_roadmap());
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5624,7 +5510,7 @@ fn conditional_estimate_checks_entire_snapshot_and_unset_fields_before_writing()
     for change in ["body", "tags", "title", "difficulty", "model", "review_sha"] {
         let mut store = CountingStore::new(setup_with_roadmap());
         let original = rdm_ext_roadmaps::ops::phase::create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            kinds(),
             &mut store,
             rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: "fbm",
@@ -5696,7 +5582,7 @@ fn conditional_estimate_preserves_metadata_and_writes_once() {
     use rdm_ext_roadmaps::ops::phase::{apply_unset_phase_estimate, phase_estimate_snapshot};
     let mut store = CountingStore::new(setup_with_roadmap());
     let original = rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5794,7 +5680,7 @@ fn update_roadmap_keep_title_preserves_existing() {
 fn setup_with_phase() -> MemoryStore {
     let mut store = setup_with_roadmap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",
@@ -5921,7 +5807,7 @@ fn seed_every_status() -> MemoryStore {
     for (i, status) in phase_statuses.iter().enumerate() {
         let slug = status.to_string();
         let doc = rdm_ext_roadmaps::ops::phase::create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            kinds(),
             &mut store,
             rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: "fbm",
@@ -5962,7 +5848,7 @@ fn seed_every_status() -> MemoryStore {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
-        rdm_core::builtin_kinds::builtin(),
+        kinds(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: "fbm",

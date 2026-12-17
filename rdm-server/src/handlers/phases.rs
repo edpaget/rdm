@@ -482,10 +482,10 @@ pub async fn update_phase(
 
 #[cfg(test)]
 mod tests {
-    use crate::test_task::{SeedTask, seed_task};
     use axum::body::to_bytes;
     use axum::http::Request;
     use rdm_core::item_ref::ItemRef;
+    use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use tempfile::TempDir;
     use tower::ServiceExt;
 

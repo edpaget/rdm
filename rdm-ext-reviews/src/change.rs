@@ -2139,8 +2139,7 @@ mod tests {
     fn permalinks_round_trip_through_link_parse() {
         let link = permalink_for("abc123", &anchor()).unwrap();
         assert_eq!(
-            rdm_core::link::parse_in(rdm_core::builtin_kinds::builtin(), &link.to_string())
-                .unwrap(),
+            rdm_core::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap(),
             link
         );
     }
@@ -2171,8 +2170,7 @@ mod tests {
                 };
                 let link = permalink_for(head, &anchor).unwrap();
                 let parsed =
-                    rdm_core::link::parse_in(rdm_core::builtin_kinds::builtin(), &link.to_string())
-                        .unwrap();
+                    rdm_core::link::parse_in(crate::test_kinds(), &link.to_string()).unwrap();
                 let Link::Code {
                     path: got_path,
                     rev: got_rev,

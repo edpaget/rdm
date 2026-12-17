@@ -817,13 +817,13 @@ impl SearchResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_task::{SeedTask, seed_task, set_task_status};
-    use rdm_core::builtin_kinds::builtin;
-    use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
+    use crate::test_kinds;
+    use rdm_core::model::{PhaseStatus, Priority};
     use rdm_core::store::MemoryStore;
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
     };
+    use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 
     fn status(value: &str, phase: bool, task: bool) -> ItemStatus {
         ItemStatus {
@@ -849,24 +849,24 @@ mod tests {
     fn item_status_from_str_resolves_kind() {
         // "done" is valid for both phases and tasks → kind-agnostic.
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("done", &[], test_kinds()).unwrap(),
             either("done")
         );
         // "blocked" is valid for both phases and tasks → kind-agnostic.
         assert_eq!(
-            ItemStatus::parse_for_kinds("blocked", &[], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("blocked", &[], test_kinds()).unwrap(),
             either("blocked")
         );
         // "not-started" is phase-only; "open" is task-only.
         assert_eq!(
-            ItemStatus::parse_for_kinds("not-started", &[], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("not-started", &[], test_kinds()).unwrap(),
             phase_only("not-started")
         );
         assert_eq!(
-            ItemStatus::parse_for_kinds("open", &[], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("open", &[], test_kinds()).unwrap(),
             task_only("open")
         );
-        assert!(ItemStatus::parse_for_kinds("nonsense", &[], builtin()).is_err());
+        assert!(ItemStatus::parse_for_kinds("nonsense", &[], test_kinds()).is_err());
     }
 
     /// Sets up a store with sample data for testing.
@@ -938,6 +938,7 @@ mod tests {
                 priority: Priority::Medium,
                 tags: None,
                 body: Some("Users cannot log in when password contains special characters."),
+                close_reason: None,
             },
         )
         .unwrap();
@@ -950,12 +951,13 @@ mod tests {
                 priority: Priority::Medium,
                 tags: None,
                 body: Some("Implement full-text search across all content."),
+                close_reason: None,
             },
         )
         .unwrap();
 
         // Mark one task as done
-        set_task_status(&mut store, "acme", "fix-login-bug", TaskStatus::Done).unwrap();
+        set_task_status(&mut store, test_kinds(), "acme", "fix-login-bug", "done").unwrap();
 
         store
     }
@@ -965,8 +967,8 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Fix Login Bug",
             &filter,
         )
@@ -980,8 +982,8 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "fx logn bg",
             &filter,
         )
@@ -997,8 +999,8 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "special characters",
             &filter,
         )
@@ -1014,8 +1016,8 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "xyzzy-nonexistent-qqq",
             &filter,
         )
@@ -1031,8 +1033,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "widget",
             &filter,
         )
@@ -1050,8 +1052,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "widget",
             &filter,
         )
@@ -1070,8 +1072,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "bug",
             &filter,
         )
@@ -1106,8 +1108,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "widget",
             &filter,
         )
@@ -1125,15 +1127,15 @@ mod tests {
         let mut store = setup_test_store();
 
         // Move the add-search task to reviewed.
-        set_task_status(&mut store, "acme", "add-search", TaskStatus::Reviewed).unwrap();
+        set_task_status(&mut store, test_kinds(), "acme", "add-search", "reviewed").unwrap();
 
         let filter = SearchFilter {
             status: Some(task_only("reviewed")),
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "search",
             &filter,
         )
@@ -1157,15 +1159,22 @@ mod tests {
             PhaseStatus::NeedsReview,
         )
         .unwrap();
-        set_task_status(&mut store, "acme", "add-search", TaskStatus::NeedsReview).unwrap();
+        set_task_status(
+            &mut store,
+            test_kinds(),
+            "acme",
+            "add-search",
+            "needs-review",
+        )
+        .unwrap();
 
         let filter = SearchFilter {
             status: Some(either("needs-review")),
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "",
             &filter,
         )
@@ -1192,8 +1201,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "",
             &filter,
         )
@@ -1219,6 +1228,7 @@ mod tests {
                 priority: Priority::Medium,
                 tags: None,
                 body: Some("Something else."),
+                close_reason: None,
             },
         )
         .unwrap();
@@ -1228,8 +1238,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "task",
             &filter,
         )
@@ -1246,8 +1256,8 @@ mod tests {
         // "search" appears in the title of "Add Search Feature" and in the body
         // The title match should score higher.
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "search",
             &filter,
         )
@@ -1270,8 +1280,8 @@ mod tests {
         let mut store = setup_test_store();
         let filter = SearchFilter::default();
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Widget Launch",
             &filter,
         )
@@ -1312,6 +1322,7 @@ mod tests {
                 priority: Priority::Medium,
                 tags: None,
                 body: Some("This has nothing to do with anything but mentions auth once."),
+                close_reason: None,
             },
         )
         .unwrap();
@@ -1322,8 +1333,8 @@ mod tests {
             ..Default::default()
         };
         let results_default = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "authentication",
             &filter_default,
         )
@@ -1336,8 +1347,8 @@ mod tests {
             ..Default::default()
         };
         let results_all = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "authentication",
             &filter_no_cutoff,
         )
@@ -1361,8 +1372,8 @@ mod tests {
         };
         // A vague query that matches many items with varying scores
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "w",
             &filter,
         )
@@ -1375,8 +1386,8 @@ mod tests {
             ..Default::default()
         };
         let strict_results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "w",
             &strict_filter,
         )
@@ -1397,8 +1408,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Widget",
             &filter_high,
         )
@@ -1415,8 +1426,8 @@ mod tests {
             ..Default::default()
         };
         let results_neg = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Widget",
             &filter_neg,
         )
@@ -1426,8 +1437,8 @@ mod tests {
             ..Default::default()
         };
         let results_zero = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Widget",
             &filter_zero,
         )
@@ -1449,8 +1460,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Widget",
             &filter,
         )
@@ -1578,8 +1589,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "task",
             &filter,
         )
@@ -1603,8 +1614,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "rust",
             &filter,
         )
@@ -1645,8 +1656,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "rust",
             &filter,
         )
@@ -1679,8 +1690,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "task",
             &filter,
         )
@@ -1703,8 +1714,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "",
             &filter,
         )
@@ -1727,8 +1738,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "task",
             &filter,
         )
@@ -1753,8 +1764,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "task",
             &filter,
         )
@@ -1774,8 +1785,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Design",
             &filter,
         )
@@ -1884,8 +1895,8 @@ mod tests {
         };
         for query in ["aardvark", "wombat"] {
             let results = search(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-                builtin(),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+                test_kinds(),
                 query,
                 &filter,
             )
@@ -1897,8 +1908,8 @@ mod tests {
         }
         // The title names the change target like any other kind.
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "aardvark",
             &filter,
         )
@@ -1930,8 +1941,8 @@ mod tests {
             )
             .unwrap();
         let err = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Review",
             &SearchFilter::default(),
         )
@@ -1956,8 +1967,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "zanzibar",
             &filter,
         )
@@ -1977,8 +1988,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "quokka",
             &filter,
         )
@@ -2002,8 +2013,8 @@ mod tests {
         };
         // "widget" matches roadmap/phase content but no review text.
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "widget",
             &filter,
         )
@@ -2019,8 +2030,8 @@ mod tests {
         let mut store = setup_test_store();
         add_review(&mut store);
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "zanzibar",
             &SearchFilter::default(),
         )
@@ -2042,8 +2053,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "zanzibar",
             &filter,
         )
@@ -2059,8 +2070,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "zanzibar",
             &filter,
         )
@@ -2086,8 +2097,8 @@ mod tests {
         )
         .unwrap();
         let unfiltered = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "quokka",
             &SearchFilter::default(),
         )
@@ -2102,8 +2113,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "quokka",
             &filter,
         )
@@ -2131,32 +2142,33 @@ mod tests {
         use ItemKind::*;
         // Every kind, or phases and tasks together: kind-agnostic.
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("done", &[], test_kinds()).unwrap(),
             either("done")
         );
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Phase, Task, Roadmap], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("done", &[Phase, Task, Roadmap], test_kinds()).unwrap(),
             either("done")
         );
         // One of the two: that kind's vocabulary.
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Phase, Roadmap], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("done", &[Phase, Roadmap], test_kinds()).unwrap(),
             phase_only("done")
         );
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Task], builtin()).unwrap(),
+            ItemStatus::parse_for_kinds("done", &[Task], test_kinds()).unwrap(),
             task_only("done")
         );
         assert!(matches!(
-            ItemStatus::parse_for_kinds("open", &[Phase], builtin()),
+            ItemStatus::parse_for_kinds("open", &[Phase], test_kinds()),
             Err(StatusFilterError::Invalid(_))
         ));
         // Neither: refused with the kind's own message.
-        let err = ItemStatus::parse_for_kinds("done", &[Roadmap], builtin()).unwrap_err();
+        let err = ItemStatus::parse_for_kinds("done", &[Roadmap], test_kinds()).unwrap_err();
         assert!(err.to_string().starts_with("roadmaps do not have a status"));
-        let err = ItemStatus::parse_for_kinds("done", &[Review], builtin()).unwrap_err();
+        let err = ItemStatus::parse_for_kinds("done", &[Review], test_kinds()).unwrap_err();
         assert!(err.to_string().contains("rdm review list --state"));
-        let err = ItemStatus::parse_for_kinds("done", &[Roadmap, Review], builtin()).unwrap_err();
+        let err =
+            ItemStatus::parse_for_kinds("done", &[Roadmap, Review], test_kinds()).unwrap_err();
         assert!(matches!(err, StatusFilterError::NoStatus { .. }));
     }
 
@@ -2169,8 +2181,8 @@ mod tests {
             ..Default::default()
         };
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "widget",
             &filter,
         )
@@ -2200,8 +2212,8 @@ mod tests {
         );
 
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "Fix Login Bug",
             &filter,
         )
@@ -2216,8 +2228,8 @@ mod tests {
         );
 
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, test_kinds()),
+            test_kinds(),
             "zanzibar",
             &filter,
         )

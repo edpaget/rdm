@@ -2365,44 +2365,6 @@ pub(crate) mod test_plan {
     }
 }
 
-/// Tasks written as the task kind's typed view, for tests that need one
-/// without the tasks extension.
-#[cfg(test)]
-pub(crate) mod test_task {
-    use rdm_core::document::{Document, UnknownKeys};
-    use rdm_core::model::{Priority, Task, TaskStatus};
-    use rdm_core::store::Store;
-
-    /// Writes open task `slug` of `project`, titled `title`, created today.
-    pub(crate) fn write(store: &mut impl Store, project: &str, slug: &str, title: &str) {
-        rdm_core::io::write_task(
-            store,
-            project,
-            slug,
-            &Document {
-                frontmatter: Task {
-                    project: project.to_string(),
-                    title: title.to_string(),
-                    status: TaskStatus::Open,
-                    priority: Priority::Medium,
-                    created: chrono::Local::now().date_naive(),
-                    tags: None,
-                    completed: None,
-                    commit: None,
-                    review_sha: None,
-                    review_branch: None,
-                    started_head: None,
-                    close_reason: None,
-                    gate_override: None,
-                },
-                body: String::new(),
-                unknown: UnknownKeys::default(),
-            },
-        )
-        .expect("write the task");
-    }
-}
-
 #[cfg(test)]
 mod start_target_tests {
     use super::*;
@@ -2478,7 +2440,16 @@ mod start_target_tests {
                 project.render().unwrap(),
             )
             .unwrap();
-        test_task::write(&mut store, "test", "fix-login", "Fix login");
+        rdm_extkit::test_support::seed::seed_task(
+            &mut store,
+            rdm_extkit::test_support::seed::SeedTask {
+                project: "test",
+                slug: "fix-login",
+                title: "Fix login",
+                ..Default::default()
+            },
+        )
+        .expect("write the task");
         test_plan::write(
             &mut store,
             "test",
@@ -3333,20 +3304,24 @@ mod tests {
             },
         )
         .unwrap();
-        test_task::write(&mut store, "test", "fix-login", "Fix login");
+        rdm_extkit::test_support::seed::seed_task(
+            &mut store,
+            rdm_extkit::test_support::seed::SeedTask {
+                project: "test",
+                slug: "fix-login",
+                title: "Fix login",
+                ..Default::default()
+            },
+        )
+        .expect("write the task");
         store
     }
 
     #[test]
     fn parse_target_ref_roadmap() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            "roadmap/alpha",
-        )
-        .unwrap();
+        let target =
+            parse_review_target_ref(crate::test_kinds(), &store, "test", "roadmap/alpha").unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Roadmap {
@@ -3358,13 +3333,8 @@ mod tests {
     #[test]
     fn parse_target_ref_task() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            "task/fix-login",
-        )
-        .unwrap();
+        let target =
+            parse_review_target_ref(crate::test_kinds(), &store, "test", "task/fix-login").unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Task {
@@ -3377,7 +3347,7 @@ mod tests {
     fn parse_target_ref_phase_by_stem() {
         let store = setup_store_with_items();
         let target = parse_review_target_ref(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             "phase/alpha/phase-1-one",
@@ -3395,13 +3365,8 @@ mod tests {
     #[test]
     fn parse_target_ref_phase_by_number() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            "phase/alpha/1",
-        )
-        .unwrap();
+        let target =
+            parse_review_target_ref(crate::test_kinds(), &store, "test", "phase/alpha/1").unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Phase {
@@ -3428,8 +3393,7 @@ mod tests {
             "widget/alpha",
         ] {
             let err =
-                parse_review_target_ref(rdm_core::builtin_kinds::builtin(), &store, "test", bad)
-                    .unwrap_err();
+                parse_review_target_ref(crate::test_kinds(), &store, "test", bad).unwrap_err();
             assert!(
                 matches!(err, CoreError::InvalidReviewTargetRef(_)),
                 "{bad:?} should be invalid, got {err:?}"
@@ -3458,13 +3422,8 @@ mod tests {
     #[test]
     fn parse_target_ref_unknown_phase_number_errors() {
         let store = setup_store_with_items();
-        let err = parse_review_target_ref(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            "phase/alpha/9",
-        )
-        .unwrap_err();
+        let err = parse_review_target_ref(crate::test_kinds(), &store, "test", "phase/alpha/9")
+            .unwrap_err();
         assert!(matches!(err, CoreError::PhaseNotFound(_)), "got {err:?}");
     }
 
@@ -3472,7 +3431,7 @@ mod tests {
     fn parse_comment_doc_ref_by_stem_and_number() {
         let mut store = setup_store_with_items();
         let doc = parse_comment_doc_ref(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             "alpha",
             "phase/phase-1-one",
@@ -3480,7 +3439,7 @@ mod tests {
         .unwrap();
         assert_eq!(doc.stem, "phase-1-one");
         let doc = parse_comment_doc_ref(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             "alpha",
             "phase/1",
@@ -3507,7 +3466,7 @@ mod tests {
         .unwrap();
         // The legacy spelling's number is ignored: phase 1 is `phase-1-one`.
         let doc = parse_comment_doc_ref(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             "alpha",
             "phase/phase-1-build",
@@ -3520,7 +3479,7 @@ mod tests {
     fn parse_comment_doc_ref_leaves_a_legacy_stem_naming_no_phase_to_the_scope_check() {
         let mut store = setup_store_with_items();
         let doc = parse_comment_doc_ref(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             "alpha",
             "phase/phase-9-ghost",
@@ -3531,7 +3490,7 @@ mod tests {
             roadmap: "alpha".to_string(),
         });
         let err = validate_comment_doc(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             &target,
             &doc,
@@ -3552,7 +3511,7 @@ mod tests {
         let mut store = setup_store_with_items();
         for bad in ["", "phase-1-one", "phase/", "phase/a/b", "task/x"] {
             let err = parse_comment_doc_ref(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
                 "test",
                 "alpha",
                 bad,
@@ -3571,7 +3530,7 @@ mod tests {
     fn set_summary_replaces_draft_body() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3600,7 +3559,7 @@ mod tests {
     fn set_summary_rejects_empty_clobber_without_clear() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3636,7 +3595,7 @@ mod tests {
     fn set_summary_rejects_submitted_review() {
         let mut store = setup_store_with_items();
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3652,7 +3611,7 @@ mod tests {
         .unwrap();
         let id = doc.frontmatter.id.clone();
         submit_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             "test",
             &id,
             Some(Verdict::Approve),
@@ -3710,7 +3669,7 @@ mod tests {
         verdict: Verdict,
     ) -> rdm_core::model::PlanStatus {
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3752,7 +3711,7 @@ mod tests {
             let mut store = setup_store_with_items();
             seed_plan(&mut store, "impl-login");
             let doc = create_review(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
                 CreateReview {
                     project: "test",
                     author,
@@ -3836,7 +3795,7 @@ mod tests {
         let mut store = setup_store_with_items();
         seed_plan(&mut store, "impl-login");
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3865,7 +3824,7 @@ mod tests {
     fn review_start_on_a_missing_plan_reports_a_missing_target() {
         let mut store = setup_store_with_items();
         let err = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3890,7 +3849,7 @@ mod tests {
         let mut store = setup_store_with_items();
         seed_plan(&mut store, "impl-login");
         let doc = create_review(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             CreateReview {
                 project: "test",
                 author: "ed",
@@ -3905,7 +3864,7 @@ mod tests {
         )
         .unwrap();
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: &doc.frontmatter.id,
@@ -4173,7 +4132,10 @@ mod tests {
                 is_expected(count_open_reviews(&store, "test").unwrap_err());
                 is_expected(
                     add_comment(
-                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(
+                            &mut store,
+                            crate::test_kinds(),
+                        ),
                         AddComment {
                             project: "test",
                             review_id: "bad",
@@ -4187,7 +4149,10 @@ mod tests {
                 );
                 is_expected(
                     update_comment(
-                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(
+                            &mut store,
+                            crate::test_kinds(),
+                        ),
                         UpdateComment {
                             project: "test",
                             review_id: "bad",
@@ -4206,7 +4171,10 @@ mod tests {
                 is_expected(remove_comment(&mut store, "test", "bad", 1).unwrap_err());
                 is_expected(
                     submit_review(
-                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(
+                            &mut store,
+                            crate::test_kinds(),
+                        ),
                         "test",
                         "bad",
                         Some(Verdict::Approve),
@@ -4229,7 +4197,10 @@ mod tests {
                 is_expected(delete_review(&mut store, "test", "bad", true).unwrap_err());
                 is_expected(
                     create_review(
-                        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                        &mut rdm_extkit::test_support::StoreItems::new(
+                            &mut store,
+                            crate::test_kinds(),
+                        ),
                         CreateReview {
                             project: "test",
                             author: "test",
@@ -4326,7 +4297,7 @@ mod tests {
             ("a".repeat(40), Some("--all".into()), "base"),
         ] {
             assert!(
-                matches!(create_review(&mut rdm_extkit::test_support::StoreItems::new(&mut NoPlanAccess), CreateReview {
+                matches!(create_review(&mut rdm_extkit::test_support::StoreItems::new(&mut NoPlanAccess, crate::test_kinds()), CreateReview {
                 project: "test", author: "test", target: ReviewTarget::Change { head, base },
                 body: None, implements: None, change_branch: None, follows: None,
             }), Err(Error::Core(CoreError::InvalidStoredChangeRevision { field: f, .. })) if f == field)
@@ -4560,7 +4531,7 @@ mod tests {
         add_unknown_keys(&mut store, &path);
 
         add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4584,7 +4555,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4611,7 +4582,7 @@ mod tests {
             (None, Some("src/lib.rs")),
         ] {
             let err = add_comment(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
                 AddComment {
                     project: "test",
                     review_id: "r1",
@@ -4633,7 +4604,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4653,7 +4624,7 @@ mod tests {
     fn add_comment_stores_a_normalized_intended_path_with_its_reason() {
         let mut store = store_with_change_review("r1");
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4696,7 +4667,7 @@ mod tests {
         document: ReviewTarget,
     ) -> Result<Document<Review>> {
         add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4729,7 +4700,7 @@ mod tests {
     fn add_comment_accepts_an_explicit_whole_document_state_with_a_document() {
         let mut store = store_with_change_review_and_items("r1");
         let doc = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4789,7 +4760,7 @@ mod tests {
         for (anchor, anchor_state, intended_path) in cases {
             let mut store = store_with_change_review_and_items("r1");
             let err = add_comment(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
                 AddComment {
                     project: "test",
                     review_id: "r1",
@@ -4857,7 +4828,7 @@ mod tests {
     fn add_comment_with_anchor_rejects_a_requested_anchor_alongside_a_document() {
         let mut store = store_with_change_review_and_items("r1");
         let err = add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             Some(&anchor_source()),
             AddComment {
                 project: "test",
@@ -4882,7 +4853,7 @@ mod tests {
     fn add_comment_with_anchor_passes_a_document_through_when_no_anchor_is_requested() {
         let mut store = store_with_change_review_and_items("r1");
         let added = add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None::<&rdm_core::source::MemorySourceRepo>,
             AddComment {
                 project: "test",
@@ -4907,7 +4878,7 @@ mod tests {
         let mut store = store_with_change_review_and_items("r1");
         add_document_comment(&mut store, phase_one()).unwrap();
         let doc = update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -4933,7 +4904,7 @@ mod tests {
     fn update_comment_set_clears_and_clear_restamps_the_anchor_state() {
         let mut store = store_with_change_review("r1");
         add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -4952,7 +4923,7 @@ mod tests {
             end_line: 2,
         };
         let doc = update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -4969,7 +4940,7 @@ mod tests {
             (None, None)
         );
         let doc = update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -5090,7 +5061,7 @@ mod tests {
         mode: OnAnchorFailure,
     ) -> Result<AddedComment> {
         add_comment_with_anchor(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             Some(source),
             AddComment {
                 project: "test",
@@ -5222,7 +5193,7 @@ mod tests {
     fn add_comment_with_anchor_needs_a_source_for_a_change_anchor() {
         let mut store = store_with_change_review("r1");
         let err = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
                 project: "test",
@@ -5248,7 +5219,7 @@ mod tests {
         let doc = sample_review("r1");
         rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
                 project: "test",
@@ -5278,7 +5249,7 @@ mod tests {
         rdm_core::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         rdm_core::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
             AddComment {
                 project: "test",
@@ -5323,7 +5294,7 @@ mod tests {
         mode: OnAnchorFailure,
     ) -> Result<AddedComment> {
         add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
-            &mut rdm_extkit::test_support::StoreItems::new(store),
+            &mut rdm_extkit::test_support::StoreItems::new(store, crate::test_kinds()),
             None,
             AddComment {
                 project: "test",
@@ -5421,7 +5392,7 @@ mod tests {
             snippet: "not what line one says".to_string(),
         };
         let err = add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -5434,7 +5405,7 @@ mod tests {
         assert!(matches!(err, Error::LineAnchorMustBeDerived), "{err}");
 
         add_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
                 project: "test",
                 review_id: "r1",
@@ -5444,7 +5415,7 @@ mod tests {
         )
         .unwrap();
         let err = update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -5518,7 +5489,7 @@ Summary.
 
         // This build resolves the comment, which rewrites the whole file.
         update_comment(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             UpdateComment {
                 project: "test",
                 review_id: "r1",
@@ -5810,16 +5781,10 @@ mod resolve_review_tests {
             }),
             vec![anchored, body_only],
         );
-        let reading = resolve_review(
-            rdm_core::builtin_kinds::builtin(),
-            &store,
-            "test",
-            &r,
-            none(),
-        );
+        let reading = resolve_review(crate::test_kinds(), &store, "test", &r, none());
         assert_eq!(
             reading.resolutions,
-            crate::anchor::resolve_comments(rdm_core::builtin_kinds::builtin(), &store, "test", &r)
+            crate::anchor::resolve_comments(crate::test_kinds(), &store, "test", &r)
         );
         assert!(reading.comment_notes.is_empty());
         assert_eq!(reading.source_note, None);
@@ -5836,7 +5801,7 @@ mod resolve_review_tests {
     #[test]
     fn a_change_review_with_no_source_fails_open_on_every_comment() {
         let reading = resolve_review(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &MemoryStore::new(),
             "test",
             &change_review(),
@@ -5876,7 +5841,7 @@ mod resolve_review_tests {
             .with_head(&"c".repeat(40))
             .with_missing_rev(HEAD);
         let reading = resolve_review(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &MemoryStore::new(),
             "test",
             &change_review(),
@@ -5897,7 +5862,7 @@ mod resolve_review_tests {
             "fn main() {}\n",
         );
         let reading = resolve_review(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &MemoryStore::new(),
             "test",
             &change_review(),
@@ -5917,7 +5882,7 @@ mod resolve_review_tests {
             .with_file(HEAD, "src/lib.rs", "fn main() {}\n");
         let r = change_review();
         let reading = resolve_review(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &MemoryStore::new(),
             "test",
             &r,

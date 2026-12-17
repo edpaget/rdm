@@ -13,10 +13,24 @@ use rdm_extkit::test_support::seed::{
 };
 use rdm_host::{CallContext, ExtensionHost};
 
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 const PROJECT: &str = "demo";
 
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(RoadmapsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

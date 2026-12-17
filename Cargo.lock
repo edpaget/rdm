@@ -2314,6 +2314,7 @@ dependencies = [
  "rdm-core",
  "rdm-ext-plans",
  "rdm-ext-reviews",
+ "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
  "serde",
@@ -2356,6 +2357,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
  "serde",
@@ -2380,6 +2382,7 @@ dependencies = [
  "chrono",
  "rdm-core",
  "rdm-ext-plans",
+ "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
  "serde",
@@ -2409,6 +2412,7 @@ version = "0.25.0"
 dependencies = [
  "chrono",
  "rdm-core",
+ "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-host",
  "rdm-transcript",
@@ -2451,6 +2455,7 @@ name = "rdm-ext-worktrees"
 version = "0.25.0"
 dependencies = [
  "rdm-core",
+ "rdm-ext-tasks",
  "rdm-extkit",
  "rdm-git",
  "rdm-host",

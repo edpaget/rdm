@@ -656,9 +656,9 @@ fn review_ref_view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_task::SeedTask;
     use rdm_core::item_ref::ItemRef;
     use rdm_core::model::Priority;
+    use rdm_extkit::test_support::seed::SeedTask;
     use rdm_store_fs::FsStore;
 
     fn tmp_store() -> (tempfile::TempDir, FsStore) {
@@ -671,7 +671,7 @@ mod tests {
     }
 
     fn seed_task(store: &mut FsStore, slug: &str, title: &str) {
-        crate::test_task::seed_task(
+        rdm_extkit::test_support::seed::seed_task(
             store,
             SeedTask {
                 project: "demo",

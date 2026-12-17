@@ -11,6 +11,19 @@ use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
+/// The registry of the kinds core and the tasks extension declare: what
+/// these tests read task files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
 fn run_on(slug: &str) -> CreateRun<'static> {
     CreateRun {
         project: "demo",
@@ -25,7 +38,7 @@ fn run_on(slug: &str) -> CreateRun<'static> {
 #[test]
 fn a_run_drives_a_task_only_the_host_knows() {
     let (stub, calls) = ItemsStub::new(Items::tasks(vec![Task::new("hosted", "open")]));
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = MemoryStore::new();
@@ -52,7 +65,7 @@ fn a_run_drives_a_task_only_the_host_knows() {
 
 #[test]
 fn a_run_on_a_task_fails_in_a_host_without_task_operations() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+    let mut host = ExtensionHost::builder(kinds()).build();
     let mut store = MemoryStore::new();
     rdm_core::ops::project::create_project(&mut store, "demo", "Demo").unwrap();
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
@@ -85,7 +98,7 @@ fn a_run_drives_a_roadmap_and_phase_only_the_host_knows() {
         }],
         ..Items::default()
     });
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(kinds())
         .extension(Box::new(stub))
         .build();
     let mut store = MemoryStore::new();

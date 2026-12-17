@@ -5,13 +5,27 @@
 //! would find none.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PlanStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{ReviewState, ReviewTarget, Verdict};
 use rdm_core::store::MemoryStore;
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, check_reviewed_gate};
 use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{PlanReviewStub, StubPlan, StubReview};
 use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest};
 use serde_json::Value;
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const PROJECT: &str = "demo";
 
@@ -37,7 +51,7 @@ fn host(
     ExtensionHost<'static>,
     std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) {
-    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
+    let mut builder = ExtensionHost::builder(kinds());
     let calls = match stand_in {
         Some((plans, reviews)) => {
             let (stub, calls) = PlanReviewStub::new(plans, reviews);
@@ -76,7 +90,7 @@ fn plans_only_host(
     std::sync::Arc<std::sync::Mutex<Vec<String>>>,
 ) {
     let (stub, calls) = PlanReviewStub::new(plans, Vec::new());
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(kinds())
         .extension(Box::new(PlansOnly(stub)))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -98,7 +112,7 @@ fn approved_plan() -> StubPlan {
     StubPlan {
         slug: "hosted-plan",
         title: "Hosted plan",
-        status: PlanStatus::Approved,
+        status: "approved",
         implements: item(),
     }
 }

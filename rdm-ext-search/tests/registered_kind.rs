@@ -3,15 +3,28 @@
 //! through the extension host's `search.query`, whose registry is the one
 //! the host was built over.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::item_ref::ItemKind;
 use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
-use rdm_core::model::{Priority, TaskStatus};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_ext_search::SearchExtension;
 use rdm_ext_search::search::{ItemStatus, SearchFilter, SearchResult, search};
 use rdm_host::{CallContext, ExtensionHost, Ports};
 use serde_json::{Value, json};
+
+/// The registry of the kinds core and the tasks and plans extensions
+/// declare: what these tests read task and plan files through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
 
 const WIDGETS: &[Layout] = &[Layout {
     name: "active",
@@ -57,7 +70,7 @@ fn spec(
 /// The built-in registry plus a searchable `widget`, a non-searchable
 /// `gadget`, and a searchable `note` with no title role.
 fn registry() -> KindRegistry {
-    let mut registry = builtin().clone();
+    let mut registry = kinds().clone();
     registry
         .register(spec("widget", "{widget}", WIDGETS, Some("title"), true))
         .unwrap();
@@ -76,30 +89,14 @@ fn store() -> MemoryStore {
     let mut store = MemoryStore::new();
     rdm_core::ops::init::init(&mut store).unwrap();
     rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
-    // The task is written as its kind's typed view: the task operations
-    // live in the tasks extension.
-    rdm_core::io::write_task(
+    rdm_extkit::test_support::seed::seed_task(
         &mut store,
-        "p",
-        "buy-oil",
-        &rdm_core::document::Document {
-            frontmatter: rdm_core::model::Task {
-                project: "p".to_string(),
-                title: "Buy lantern oil".to_string(),
-                status: TaskStatus::Open,
-                priority: Priority::Medium,
-                created: chrono::Local::now().date_naive(),
-                tags: None,
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
-            },
-            body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
+        rdm_extkit::test_support::seed::SeedTask {
+            project: "p",
+            slug: "buy-oil",
+            title: "Buy lantern oil",
+            priority: Priority::Medium,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -139,7 +136,7 @@ fn hit<'a>(results: &'a [SearchResult], kind: &str) -> Option<&'a SearchResult> 
 fn a_searchable_registered_kind_is_searched_and_a_non_searchable_one_is_not() {
     let mut store = store();
     let results = search(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
         &registry(),
         "lantern",
         &every_hit(),
@@ -189,7 +186,7 @@ fn the_host_s_registry_brings_the_kind_into_search_query() {
     assert_eq!(widget["identifier"], "w1");
     assert_eq!(widget["title"], "Lantern widget");
 
-    let hits = query_through_the_host(builtin());
+    let hits = query_through_the_host(kinds());
     assert!(hits.iter().any(|h| h["kind"] == "task"), "{hits:?}");
     assert!(!hits.iter().any(|h| h["kind"] == "widget"), "{hits:?}");
 }
@@ -200,7 +197,7 @@ fn kind_and_status_filters_leave_a_registered_kind_out_and_tags_select_it() {
     let registry = registry();
     let mut found = |filter: SearchFilter| {
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
             &registry,
             "lantern",
             &filter,
@@ -254,7 +251,7 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
         let mut store = store_with_widget(text);
         assert!(
             search(
-                &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+                &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
                 &registry(),
                 "lantern",
                 &every_hit()
@@ -265,8 +262,8 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
         // Over the built-in registry the widget is not searched, so the
         // same store searches cleanly.
         let results = search(
-            &mut rdm_extkit::test_support::StoreItems::new(&mut store),
-            builtin(),
+            &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
+            kinds(),
             "lantern",
             &every_hit(),
         )
@@ -279,7 +276,7 @@ fn a_registered_kind_s_unreadable_document_fails_the_search() {
 fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
     let mut store = store_with_widget("---\ntitle:\n- Lantern\nstatus: open\n---\n\nA lantern.\n");
     let results = search(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
         &registry(),
         "lantern",
         &every_hit(),
@@ -296,7 +293,7 @@ fn a_title_that_is_not_a_scalar_is_read_as_no_title() {
 fn a_kind_without_a_title_role_is_titled_by_its_label() {
     let mut store = store();
     let results = search(
-        &mut rdm_extkit::test_support::StoreItems::new(&mut store),
+        &mut rdm_extkit::test_support::StoreItems::new(&mut store, kinds()),
         &registry(),
         "lantern",
         &every_hit(),
