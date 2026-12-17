@@ -57,7 +57,7 @@ fn a_folded_task_is_done_and_points_at_its_phase() {
         .unwrap();
     drop(calls);
 
-    assert_eq!(record.status, TaskStatus::Done);
+    assert_eq!(record.status, TaskStatus::Done.to_string());
     let task = rdm_core::io::load_task(&store, PROJECT, "fix").unwrap();
     assert_eq!(
         task.body,

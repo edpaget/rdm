@@ -14,7 +14,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
-use rdm_core::model::{Plan, PlanStatus, ReviewTarget, Verdict};
+use rdm_core::model::{Plan, PlanStatus, ReviewTarget};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, is_unoffered};
@@ -377,31 +377,60 @@ pub fn set_plan_status(
     Ok(doc)
 }
 
+/// A review verdict, as `plan.apply-verdict` takes it: the operation's own
+/// input vocabulary, spelled as a review stores its verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanVerdict {
+    /// `approve`: the plan is approved.
+    Approve,
+    /// `request-changes`: changes are requested.
+    RequestChanges,
+    /// `comment`: the plan's status is left alone.
+    Comment,
+}
+
+impl std::str::FromStr for PlanVerdict {
+    type Err = rdm_core::model::ParseError;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "approve" => Ok(PlanVerdict::Approve),
+            "request-changes" => Ok(PlanVerdict::RequestChanges),
+            "comment" => Ok(PlanVerdict::Comment),
+            other => Err(rdm_core::model::ParseError::new(
+                "verdict",
+                other,
+                "approve, request-changes, or comment",
+            )),
+        }
+    }
+}
+
 /// Applies a submitted review's `verdict` to plan `slug`'s status — the
 /// `plan.apply-verdict` operation, which the reviews extension calls when
 /// an `approve` or `request-changes` review of `plan/<slug>` is submitted.
 ///
-/// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
-/// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
-/// [`Verdict::Comment`] writes nothing; a superseded plan is never changed
-/// ([`set_plan_status`]). Returns the plan as it now is.
+/// [`PlanVerdict::Approve`] sets [`PlanStatus::Approved`],
+/// [`PlanVerdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`],
+/// and [`PlanVerdict::Comment`] writes nothing; a superseded plan is never
+/// changed ([`set_plan_status`]). Returns the plan as it now is.
 ///
 /// # Errors
 ///
-/// As [`set_plan_status`]; for [`Verdict::Comment`], as
+/// As [`set_plan_status`]; for [`PlanVerdict::Comment`], as
 /// [`rdm_core::io::load_plan`].
 pub fn apply_verdict(
     store: &mut impl Store,
     project: &str,
     slug: &str,
-    verdict: Verdict,
+    verdict: PlanVerdict,
 ) -> Result<Document<Plan>> {
     match verdict {
-        Verdict::Approve => set_plan_status(store, project, slug, PlanStatus::Approved),
-        Verdict::RequestChanges => {
+        PlanVerdict::Approve => set_plan_status(store, project, slug, PlanStatus::Approved),
+        PlanVerdict::RequestChanges => {
             set_plan_status(store, project, slug, PlanStatus::ChangesRequested)
         }
-        Verdict::Comment => Ok(rdm_core::io::load_plan(store, project, slug)?),
+        PlanVerdict::Comment => Ok(rdm_core::io::load_plan(store, project, slug)?),
     }
 }
 
@@ -925,14 +954,20 @@ mod tests {
                 .frontmatter
                 .status
         };
-        assert_eq!(status(&mut store, Verdict::Comment), PlanStatus::Draft);
+        assert_eq!(status(&mut store, PlanVerdict::Comment), PlanStatus::Draft);
         assert_eq!(
-            status(&mut store, Verdict::RequestChanges),
+            status(&mut store, PlanVerdict::RequestChanges),
             PlanStatus::ChangesRequested
         );
-        assert_eq!(status(&mut store, Verdict::Approve), PlanStatus::Approved);
-        assert_eq!(status(&mut store, Verdict::Comment), PlanStatus::Approved);
-        let err = apply_verdict(&mut store, "test", "gone", Verdict::Approve).unwrap_err();
+        assert_eq!(
+            status(&mut store, PlanVerdict::Approve),
+            PlanStatus::Approved
+        );
+        assert_eq!(
+            status(&mut store, PlanVerdict::Comment),
+            PlanStatus::Approved
+        );
+        let err = apply_verdict(&mut store, "test", "gone", PlanVerdict::Approve).unwrap_err();
         assert!(
             matches!(err, Error::Core(CoreError::PlanNotFound(ref slug)) if slug == "gone"),
             "{err:?}"

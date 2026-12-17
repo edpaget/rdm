@@ -667,10 +667,10 @@ fn a_follow_up_chain_refusal_is_a_409_with_a_detail() {
             implements: None,
         },
         Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges),
+            verdict: Some(Verdict::RequestChanges.to_string()),
         },
         Problem::NotAddressed {
-            state: ReviewState::Submitted,
+            state: ReviewState::Submitted.to_string(),
         },
         Problem::Discontinuous {
             follower: "2026-09-13-1100-tipp".to_string(),

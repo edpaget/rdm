@@ -10,6 +10,7 @@
 use std::sync::{Arc, Mutex};
 
 use rdm_core::item_ref::ItemRef;
+use rdm_core::kind::Lifecycle;
 use rdm_core::model::{PhaseStatus, Priority, TaskStatus};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
@@ -226,7 +227,8 @@ fn a_task_is_read_through_task_get_with_its_stamps() {
         TaskRecord {
             slug: "stamped".to_string(),
             title: "Stamped".to_string(),
-            status: TaskStatus::NeedsReview,
+            status: "needs-review".to_string(),
+            lifecycle: Lifecycle::NeedsReview,
             priority: Priority::High,
             created: "2026-01-02".parse().unwrap(),
             tags: Some(vec!["bug".to_string()]),
@@ -411,7 +413,8 @@ fn a_projects_roadmaps_are_read_in_one_call_with_the_leniency_forwarded() {
     let stems: Vec<&str> = phases.iter().map(|p| p.stem.as_str()).collect();
     assert_eq!(stems, ["phase-1-done", "phase-2-open"]);
     assert_eq!(phases[0].number, 1);
-    assert_eq!(phases[0].status, PhaseStatus::Done);
+    assert_eq!(phases[0].status, PhaseStatus::Done.to_string());
+    assert_eq!(phases[0].lifecycle, Lifecycle::Done);
     assert_eq!(roadmaps[1].status, "done");
     assert_eq!(roadmaps[0].status, "not-started");
     items.roadmaps("proj", true).unwrap();
@@ -488,7 +491,8 @@ fn folding_a_task_into_a_phase_is_written_through_task_fold_into() {
     let folded = items
         .fold_task_into("proj", "t", "rm", "phase-3-t")
         .unwrap();
-    assert_eq!(folded.status, TaskStatus::Done);
+    assert_eq!(folded.status, TaskStatus::Done.to_string());
+    assert_eq!(folded.lifecycle, Lifecycle::Done);
     assert_eq!(
         folded.body,
         "Fix it.\n\n\nConsolidated into roadmap `rm` as `phase-3-t`."

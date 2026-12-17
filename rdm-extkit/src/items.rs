@@ -40,10 +40,8 @@
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json::PlanRefJson;
-use rdm_core::model::{
-    Difficulty, ModelTier, PhaseStatus, PlanStatus, Priority, ReviewState, ReviewTarget,
-    TaskStatus, Verdict,
-};
+use rdm_core::kind::Lifecycle;
+use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewTarget};
 use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
 use serde::Deserialize;
@@ -300,8 +298,10 @@ pub struct TaskRecord {
     pub slug: String,
     /// Its title.
     pub title: String,
-    /// Its status.
-    pub status: TaskStatus,
+    /// Its status, as the task's document stores it (`open`, `done`, ...).
+    pub status: String,
+    /// The stage its status stands for, as the task kind declares it.
+    pub lifecycle: Lifecycle,
     /// Its priority.
     pub priority: Priority,
     /// When it was created.
@@ -384,8 +384,11 @@ pub struct PhaseRecord {
     pub number: u32,
     /// Its title.
     pub title: String,
-    /// Its status.
-    pub status: PhaseStatus,
+    /// Its status, as the phase's document stores it (`not-started`,
+    /// `done`, ...).
+    pub status: String,
+    /// The stage its status stands for, as the phase kind declares it.
+    pub lifecycle: Lifecycle,
     /// Its tags, if any.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
@@ -429,11 +432,13 @@ pub struct ReviewRecord {
     pub author: String,
     /// What it reviews.
     pub target: ReviewTarget,
-    /// Its lifecycle state.
-    pub state: ReviewState,
-    /// Its verdict, once submitted.
+    /// Its state, as the review's document stores it (`draft`,
+    /// `submitted`, `addressed`, `dismissed`).
+    pub state: String,
+    /// Its verdict, once submitted, as stored (`approve`,
+    /// `request-changes`, `comment`).
     #[serde(default)]
-    pub verdict: Option<Verdict>,
+    pub verdict: Option<String>,
     /// When it was submitted.
     #[serde(default)]
     pub submitted: Option<chrono::DateTime<chrono::Utc>>,
@@ -824,7 +829,8 @@ impl<C: Calls> PlanItems<C> {
     }
 
     /// The plans implementing `item` in `project`, sorted by slug, and with
-    /// `status` only those of that status (`plan.list`). A phase given by
+    /// `status` (a plan status as stored: `draft`, `approved`, ...) only
+    /// those of that status (`plan.list`). A phase given by
     /// its number and a plan recorded against the number name the same
     /// phase.
     ///
@@ -836,18 +842,18 @@ impl<C: Calls> PlanItems<C> {
         &mut self,
         project: &str,
         item: &ItemRef,
-        status: Option<PlanStatus>,
+        status: Option<&str>,
     ) -> Result<Vec<PlanRefJson>, ExtensionError> {
         let mut input = json!({ "project": project, "implements": item.label() });
         if let Some(status) = status {
-            input["status"] = json!(status.to_string());
+            input["status"] = json!(status);
         }
         let read = self.calls.call("plan.list", input)?;
         serde_json::from_value(read).map_err(|err| malformed("plan.list", &err))
     }
 
-    /// Applies a submitted review's `verdict` to plan `slug`'s status in
-    /// `project` (`plan.apply-verdict`): `approve` approves it,
+    /// Applies a submitted review's `verdict`, as stored, to plan `slug`'s
+    /// status in `project` (`plan.apply-verdict`): `approve` approves it,
     /// `request-changes` requests changes, `comment` changes nothing, and a
     /// superseded plan is never changed.
     ///
@@ -860,12 +866,12 @@ impl<C: Calls> PlanItems<C> {
         &mut self,
         project: &str,
         slug: &str,
-        verdict: Verdict,
+        verdict: &str,
     ) -> Result<(), ExtensionError> {
         self.calls
             .call(
                 "plan.apply-verdict",
-                json!({ "project": project, "slug": slug, "verdict": verdict.to_string() }),
+                json!({ "project": project, "slug": slug, "verdict": verdict }),
             )
             .map(|_| ())
     }
@@ -969,8 +975,8 @@ mod tests {
             id: "r1".to_string(),
             author: "ed".to_string(),
             target,
-            state: ReviewState::Submitted,
-            verdict: Some(Verdict::Approve),
+            state: "submitted".to_string(),
+            verdict: Some("approve".to_string()),
             submitted: None,
             implements,
             follows: None,

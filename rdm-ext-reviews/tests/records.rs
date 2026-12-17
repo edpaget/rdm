@@ -121,8 +121,8 @@ fn a_follow_up_change_review_round_trips_through_review_records() {
                 head: "b".repeat(40),
                 base: Some("a".repeat(40)),
             },
-            state: ReviewState::Submitted,
-            verdict: Some(Verdict::Approve),
+            state: ReviewState::Submitted.to_string(),
+            verdict: Some(Verdict::Approve.to_string()),
             submitted: Some(Utc.with_ymd_and_hms(2026, 9, 13, 12, 30, 0).unwrap()),
             implements: Some(ItemRef::Plan {
                 slug: "plan-one".to_string(),

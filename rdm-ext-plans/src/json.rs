@@ -10,7 +10,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 
 use rdm_core::document::Document;
-use rdm_core::model::{Plan, PlanStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Plan, PlanStatus, ReviewTarget};
 use rdm_extkit::items::ReviewRecord;
 
 /// Full implementation-plan detail with body and the reviews on it.
@@ -93,11 +93,11 @@ pub struct PlanReviewRefJson {
     pub id: String,
     /// Who authored the review.
     pub author: String,
-    /// Lifecycle state.
-    pub state: ReviewState,
-    /// Verdict stamped on submit; absent on drafts.
+    /// Lifecycle state, as the review stores it.
+    pub state: String,
+    /// Verdict stamped on submit, as stored; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<Verdict>,
+    pub verdict: Option<String>,
     /// When the review was submitted; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted: Option<DateTime<Utc>>,
@@ -111,11 +111,11 @@ pub struct PlanChangeReviewJson {
     pub id: String,
     /// The reviewed change's head SHA.
     pub head: String,
-    /// Lifecycle state.
-    pub state: ReviewState,
-    /// Verdict stamped on submit; absent on drafts.
+    /// Lifecycle state, as the review stores it.
+    pub state: String,
+    /// Verdict stamped on submit, as stored; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verdict: Option<Verdict>,
+    pub verdict: Option<String>,
     /// When the review was submitted; absent on drafts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submitted: Option<DateTime<Utc>>,
@@ -134,8 +134,8 @@ pub fn plan_change_review_to_json(review: &ReviewRecord) -> Option<PlanChangeRev
     Some(PlanChangeReviewJson {
         id: review.id.clone(),
         head: head.clone(),
-        state: review.state,
-        verdict: review.verdict,
+        state: review.state.clone(),
+        verdict: review.verdict.clone(),
         submitted: review.submitted,
     })
 }
@@ -169,8 +169,8 @@ pub fn plan_to_json(
             .map(|review| PlanReviewRefJson {
                 id: review.id.clone(),
                 author: review.author.clone(),
-                state: review.state,
-                verdict: review.verdict,
+                state: review.state.clone(),
+                verdict: review.verdict.clone(),
                 submitted: review.submitted,
             })
             .collect(),

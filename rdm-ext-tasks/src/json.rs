@@ -9,6 +9,7 @@ use chrono::NaiveDate;
 use rdm_core::document::Document;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::json::{PlanRefJson, refs};
+use rdm_core::kind::Lifecycle;
 use rdm_core::model::{GateOverride, Priority, ReviewTarget, Task, TaskStatus};
 use serde::Serialize;
 
@@ -171,6 +172,8 @@ pub struct TaskRecordJson {
     /// The branch stamped when the task entered `needs-review`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_branch: Option<String>,
+    /// The stage the task's status stands for, as the task kind declares it.
+    pub lifecycle: Lifecycle,
 }
 
 /// The record of task `slug`.
@@ -180,6 +183,7 @@ pub fn task_record_to_json(slug: &str, doc: &Document<Task>) -> TaskRecordJson {
         task: task_to_json(slug, doc, None),
         review_sha: doc.frontmatter.review_sha.clone(),
         review_branch: doc.frontmatter.review_branch.clone(),
+        lifecycle: doc.frontmatter.status.lifecycle(),
     }
 }
 

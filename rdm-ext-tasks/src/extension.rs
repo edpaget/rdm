@@ -99,6 +99,11 @@ fn record_schema() -> Value {
     schema["properties"]["review_sha"] = string();
     schema["properties"]["review_branch"] = string();
     schema["properties"]["started_head"] = string();
+    schema["properties"]["lifecycle"] = json!({ "enum": ["pending", "in-progress", "needs-review", "reviewed", "done", "blocked", "wont-fix"] });
+    schema["required"]
+        .as_array_mut()
+        .expect("the task schema lists its required keys")
+        .push(json!("lifecycle"));
     schema
 }
 

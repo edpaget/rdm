@@ -15,8 +15,8 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{
-    Anchor, AnchorState, CommentDoc, CommentDocKind, CommitRepo, ParseError, PlanStatus, Review,
-    ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, ReviewTargetKind, Verdict,
+    Anchor, AnchorState, CommentDoc, CommentDocKind, CommitRepo, ParseError, Review, ReviewComment,
+    ReviewCommentStatus, ReviewState, ReviewTarget, ReviewTargetKind, Verdict,
 };
 use rdm_core::source::SourceRepo;
 use rdm_core::store::{Store, VersionedStore};
@@ -46,6 +46,9 @@ pub fn source_default_branch(
         .or_else(|| config_default.map(str::to_string))
         .unwrap_or_else(|| "main".to_string())
 }
+
+/// The status an approved plan stores, as `plan.list` filters on it.
+const APPROVED_PLAN: &str = "approved";
 
 /// Parses a comment document reference (`phase/<stem-or-number>`) into a
 /// [`CommentDoc`] scoped to `roadmap`.
@@ -1179,7 +1182,7 @@ pub fn submit_review<S: Store + Calls>(
     if let ReviewTarget::Item(ItemRef::Plan { slug }) = &review_doc.frontmatter.target
         && verdict != Verdict::Comment
     {
-        match PlanItems::new(&mut *store).apply_verdict(project, slug, verdict) {
+        match PlanItems::new(&mut *store).apply_verdict(project, slug, &verdict.to_string()) {
             Ok(()) => {}
             // Neither a deleted plan target nor a host without the plans
             // extension leaves a plan to update; neither fails the submit.
@@ -2257,7 +2260,7 @@ pub fn infer_implemented_plan(
     target: &ItemRef,
 ) -> Result<ItemRef> {
     let approved: Vec<String> = PlanItems::new(&mut *calls)
-        .plans_implementing(project, target, Some(PlanStatus::Approved))?
+        .plans_implementing(project, target, Some(APPROVED_PLAN))?
         .into_iter()
         .map(|plan| plan.slug)
         .collect();
@@ -2617,7 +2620,7 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use rdm_core::model::parse_review_target_ref;
-    use rdm_core::model::{Project, ReviewCommitRef, ReviewState, ReviewTarget};
+    use rdm_core::model::{PlanStatus, Project, ReviewCommitRef, ReviewState, ReviewTarget};
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
 

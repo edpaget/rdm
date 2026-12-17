@@ -2,7 +2,7 @@
 //! print with `--format json`.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, ReviewTarget, TaskStatus};
+use rdm_core::model::ReviewTarget;
 use rdm_git::worktree::{PruneAction, PruneResult, WorktreeInfo};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -73,13 +73,13 @@ impl ItemRefJson {
 pub enum ItemStateJson {
     /// A phase's status.
     Phase {
-        /// Current status.
-        status: PhaseStatus,
+        /// Current status, as the phase stores it.
+        status: String,
     },
     /// A task's status.
     Task {
-        /// Current status.
-        status: TaskStatus,
+        /// Current status, as the task stores it.
+        status: String,
     },
     /// A roadmap's progress.
     Roadmap {
@@ -101,10 +101,10 @@ impl ItemStateJson {
     pub fn from_show(target: &ReviewTarget, shown: &Value) -> Option<ItemStateJson> {
         match target {
             ReviewTarget::Item(ItemRef::Phase { .. }) => Some(ItemStateJson::Phase {
-                status: serde_json::from_value(shown["status"].clone()).ok()?,
+                status: shown["status"].as_str()?.to_string(),
             }),
             ReviewTarget::Item(ItemRef::Task { .. }) => Some(ItemStateJson::Task {
-                status: serde_json::from_value(shown["status"].clone()).ok()?,
+                status: shown["status"].as_str()?.to_string(),
             }),
             ReviewTarget::Item(ItemRef::Roadmap { .. }) => Some(ItemStateJson::Roadmap {
                 total_phases: usize::try_from(shown["total_phases"].as_u64()?).ok()?,
@@ -376,14 +376,14 @@ mod tests {
         assert_eq!(
             ItemStateJson::from_show(&phase, &json!({ "status": "in-progress" })),
             Some(ItemStateJson::Phase {
-                status: PhaseStatus::InProgress
+                status: "in-progress".to_string()
             })
         );
         let task = ReviewTarget::Item(ItemRef::Task { slug: "fix".into() });
         assert_eq!(
             ItemStateJson::from_show(&task, &json!({ "status": "open" })),
             Some(ItemStateJson::Task {
-                status: TaskStatus::Open
+                status: "open".to_string()
             })
         );
         let roadmap = ReviewTarget::Item(ItemRef::Roadmap {

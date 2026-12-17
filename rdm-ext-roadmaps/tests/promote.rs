@@ -301,7 +301,7 @@ fn consolidate_appends_phase_with_number_body_tags_and_provenance() {
         vec!["phase-1-existing".to_string(), "fold-me".to_string()]
     );
 
-    assert_eq!(task_record.status, TaskStatus::Done);
+    assert_eq!(task_record.status, TaskStatus::Done.to_string());
     assert!(task_record.completed.is_some());
     assert!(task_record.body.contains("Original task body."));
     assert!(task_record.body.contains("as `fold-me`"));

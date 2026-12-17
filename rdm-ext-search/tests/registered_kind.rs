@@ -214,7 +214,11 @@ fn kind_and_status_filters_leave_a_registered_kind_out_and_tags_select_it() {
         ..every_hit()
     }));
     assert!(!found(SearchFilter {
-        status: Some(ItemStatus::Task(TaskStatus::Open)),
+        status: Some(ItemStatus {
+            value: "open".to_string(),
+            phase: false,
+            task: true,
+        }),
         ..every_hit()
     }));
     assert!(found(SearchFilter {

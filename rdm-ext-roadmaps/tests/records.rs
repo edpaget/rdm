@@ -135,7 +135,8 @@ fn every_roadmap_is_listed_with_its_computed_status_and_its_phases_in_order() {
     assert_eq!(mixed.body, "About it.\n");
     let late = &mixed.phases.as_ref().unwrap()[1];
     assert_eq!(late.number, 10);
-    assert_eq!(late.status, PhaseStatus::Blocked);
+    assert_eq!(late.status, PhaseStatus::Blocked.to_string());
+    assert_eq!(late.lifecycle, rdm_core::kind::Lifecycle::Blocked);
     assert_eq!(late.blocked_reason.as_deref(), Some("waiting"));
     assert_eq!(late.body, "Do it.\n");
 }

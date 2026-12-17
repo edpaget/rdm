@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 use crate::error::Result;
-use rdm_core::model::{PhaseStatus, TaskStatus};
+use rdm_core::kind::Lifecycle;
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems};
 
@@ -222,7 +222,7 @@ pub fn pending_review_items<S: Store + Calls>(
 
     for roadmap in PlanItems::new(&mut *store).roadmaps(project, false)? {
         for phase in roadmap.phases.unwrap_or_default() {
-            if phase.status == PhaseStatus::NeedsReview {
+            if phase.lifecycle.awaits_review() {
                 items.push(PendingReviewItem {
                     kind: PendingReviewKind::Phase,
                     identifier: format!("{}/{}", roadmap.slug, phase.stem),
@@ -236,7 +236,7 @@ pub fn pending_review_items<S: Store + Calls>(
     }
 
     for task in PlanItems::new(&mut *store).tasks(project)? {
-        if task.status == TaskStatus::NeedsReview {
+        if task.lifecycle.awaits_review() {
             items.push(PendingReviewItem {
                 kind: PendingReviewKind::Task,
                 identifier: task.slug,
@@ -291,7 +291,7 @@ pub fn blocked_phases<S: Store + Calls>(
 
     for roadmap in PlanItems::new(&mut *store).roadmaps(project, false)? {
         for phase in roadmap.phases.unwrap_or_default() {
-            if phase.status == PhaseStatus::Blocked {
+            if phase.lifecycle == Lifecycle::Blocked {
                 items.push(BlockedPhaseItem {
                     identifier: format!("{}/{}", roadmap.slug, phase.stem),
                     project: project.to_string(),

@@ -159,7 +159,7 @@ impl Extension for SearchExtension {
                     .collect::<Result<Vec<_>, _>>()?;
                 let status = status
                     .as_deref()
-                    .map(|s| ItemStatus::parse_for_kinds(s, &kinds))
+                    .map(|s| ItemStatus::parse_for_kinds(s, &kinds, store.host_ref().kinds()))
                     .transpose()
                     .map_err(|err| KIT.invalid_input(err.to_string()))?;
                 let filter = SearchFilter {

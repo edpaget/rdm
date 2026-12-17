@@ -403,7 +403,7 @@ mod tests {
         PlanRefJson {
             slug: slug.to_string(),
             title: title.to_string(),
-            status,
+            status: status.to_string(),
         }
     }
 }

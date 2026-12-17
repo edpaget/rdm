@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::ResolvedValue;
 use crate::document::Document;
-use crate::model::{PlanStatus, Project, ReviewTarget};
+use crate::model::{Project, ReviewTarget};
 use crate::ops::links::{BacklinkEntry, ReferringDoc, Resolved};
 
 /// A back-reference to a plan, embedded in the phase or task it implements.
@@ -21,8 +21,9 @@ pub struct PlanRefJson {
     pub slug: String,
     /// Human-readable title.
     pub title: String,
-    /// Current status.
-    pub status: PlanStatus,
+    /// Current status, as the plan's document stores it (`draft`,
+    /// `approved`, ...).
+    pub status: String,
 }
 
 // ---------------------------------------------------------------------------

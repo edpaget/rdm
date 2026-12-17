@@ -79,7 +79,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{GateOverride, PlanStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{GateOverride, ReviewTarget};
 use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::worktree::WorktreeObservation;
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord};
@@ -88,6 +88,19 @@ use rdm_host::CallContext;
 use crate::error::{Error, Result};
 
 pub use rdm_extkit::status::GATE_OVERRIDE;
+
+// The stored spellings the gate's evidence is read in. They are the plan
+// repo's file format, so the gate compares them as stored rather than
+// through the plan and review kinds' own types.
+
+/// The verdict an approving review stores.
+pub(crate) const APPROVE: &str = "approve";
+/// The state of a review submitted and not yet closed.
+pub(crate) const SUBMITTED: &str = "submitted";
+/// The state of a review whose comments were worked and that was closed.
+pub(crate) const ADDRESSED: &str = "addressed";
+/// The status of an approved plan.
+const APPROVED: &str = "approved";
 
 /// What is wrong with one link of a follow-up review's chain.
 ///
@@ -117,13 +130,13 @@ pub enum FollowUpChainProblem {
     },
     /// The link's verdict is not `approve`.
     NotApproving {
-        /// The link's verdict, or `None` when it has none.
-        verdict: Option<Verdict>,
+        /// The link's verdict as stored, or `None` when it has none.
+        verdict: Option<String>,
     },
     /// The link is not `addressed`.
     NotAddressed {
-        /// The link's state.
-        state: ReviewState,
+        /// The link's state as stored.
+        state: String,
     },
     /// The review that follows the link does not start where the link
     /// ended: its recorded base is not the link's head.
@@ -190,15 +203,17 @@ fn follow_up_chain_failure(
             return broken(wrong_plan());
         }
         // 4. The link approved.
-        if link.verdict != Some(Verdict::Approve) {
+        if link.verdict.as_deref() != Some(APPROVE) {
             return broken(FollowUpChainProblem::NotApproving {
-                verdict: link.verdict,
+                verdict: link.verdict.clone(),
             });
         }
         // 5. The link is addressed: its comments were worked and it was
         //    closed, not left open and not dismissed.
-        if link.state != ReviewState::Addressed {
-            return broken(FollowUpChainProblem::NotAddressed { state: link.state });
+        if link.state != ADDRESSED {
+            return broken(FollowUpChainProblem::NotAddressed {
+                state: link.state.clone(),
+            });
         }
         // 6. The follower starts where the link ended.
         let follower_base = match &follower.target {
@@ -222,15 +237,15 @@ fn follow_up_chain_failure(
 ///
 /// The change reviews of the plan
 /// ([`ReviewRecord::is_change_review_of_plan`]), narrowed to reviews
-/// carrying [`Verdict::Approve`] whose state is `submitted` or `addressed`.
+/// carrying an `approve` verdict whose state is `submitted` or `addressed`.
 ///
 /// The state filter is an **allowlist**, not a `!= draft` denylist, for two
 /// reasons. A `dismissed` review is closed *without having been acted on*,
 /// which retracts its approval as gate evidence — an approval someone
 /// deliberately threw away must not keep satisfying the gate — while
 /// `addressed` means the approval stood and its comments were worked, so it
-/// still counts. And an allowlist fails closed: a future [`ReviewState`]
-/// variant is excluded until someone decides it should count, rather than
+/// still counts. And an allowlist fails closed: a future review state is
+/// excluded until someone decides it should count, rather than
 /// silently counting.
 ///
 /// This is the record precondition (b) of the `reviewed` transition gate
@@ -244,11 +259,8 @@ fn approving_change_reviews_for_plan<'r>(
 ) -> impl Iterator<Item = &'r ReviewRecord> {
     reviews.iter().filter(move |review| {
         review.is_change_review_of_plan(slug)
-            && review.verdict == Some(Verdict::Approve)
-            && matches!(
-                review.state,
-                ReviewState::Submitted | ReviewState::Addressed
-            )
+            && review.verdict.as_deref() == Some(APPROVE)
+            && [SUBMITTED, ADDRESSED].contains(&review.state.as_str())
     })
 }
 
@@ -522,7 +534,7 @@ pub fn check_reviewed_gate(
     } else {
         // (a) an approved plan implements the item.
         let approved: Vec<String> = PlanItems::new(&mut *calls)
-            .plans_implementing(project, item, Some(PlanStatus::Approved))?
+            .plans_implementing(project, item, Some(APPROVED))?
             .into_iter()
             .map(|plan| plan.slug)
             .collect();

@@ -205,7 +205,7 @@ pub fn consolidate_task<S: Store + Calls>(
     body_override: Option<&str>,
 ) -> Result<(Document<Phase>, TaskRecord)> {
     let task = read_task(store, project, task_slug)?;
-    if task.status.is_terminal() {
+    if task.lifecycle.is_terminal() {
         return Err(Error::TaskAlreadyConsolidated(task_slug.to_string()));
     }
 

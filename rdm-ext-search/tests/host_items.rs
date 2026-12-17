@@ -280,7 +280,6 @@ fn a_review_that_cannot_be_read_fails_search_query_with_the_reviews_error() {
 #[test]
 fn a_filter_that_leaves_reviews_out_never_reads_them() {
     use rdm_core::item_ref::ItemKind;
-    use rdm_core::model::TaskStatus;
     use rdm_ext_search::search::ItemStatus;
     use rdm_extkit::test_support::PlanReviewStub;
     // An unreadable review fails every search that reads reviews, so a
@@ -297,7 +296,11 @@ fn a_filter_that_leaves_reviews_out_never_reads_them() {
         (
             "--status open",
             SearchFilter {
-                status: Some(ItemStatus::Task(TaskStatus::Open)),
+                status: Some(ItemStatus {
+                    value: "open".to_string(),
+                    phase: false,
+                    task: true,
+                }),
                 ..every_hit()
             },
         ),

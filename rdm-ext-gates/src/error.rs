@@ -11,7 +11,6 @@
 
 use std::fmt;
 
-use rdm_core::model::ReviewState;
 use rdm_extkit::status::OverrideShapeError;
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
@@ -267,9 +266,7 @@ impl fmt::Display for Error {
                                    --on change/HEAD --implements plan/<slug>` (without \
                                    `--follows`) then `rdm review submit <id> --verdict approve`";
                 let remedy = match problem.as_ref() {
-                    Problem::NotAddressed {
-                        state: ReviewState::Submitted,
-                    } => format!(
+                    Problem::NotAddressed { state } if state == crate::gate::SUBMITTED => format!(
                         "resolve its comments and close it with `rdm review update {link} \
                          --state addressed`, then retry, or {full_review}"
                     ),
@@ -557,7 +554,7 @@ mod tests {
             (
                 "GateFollowUpChain (verdict)",
                 follow_up_chain(Problem::NotApproving {
-                    verdict: Some(rdm_core::model::Verdict::RequestChanges),
+                    verdict: Some("request-changes".to_string()),
                 }),
             ),
             (
@@ -567,13 +564,13 @@ mod tests {
             (
                 "GateFollowUpChain (submitted)",
                 follow_up_chain(Problem::NotAddressed {
-                    state: rdm_core::model::ReviewState::Submitted,
+                    state: "submitted".to_string(),
                 }),
             ),
             (
                 "GateFollowUpChain (dismissed)",
                 follow_up_chain(Problem::NotAddressed {
-                    state: rdm_core::model::ReviewState::Dismissed,
+                    state: "dismissed".to_string(),
                 }),
             ),
             (

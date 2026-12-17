@@ -113,7 +113,7 @@ pub async fn search_items(
     };
 
     let status_filter = match &params.status {
-        Some(s) => match ItemStatus::parse_for_kinds(s, &kinds) {
+        Some(s) => match ItemStatus::parse_for_kinds(s, &kinds, crate::host::kinds()) {
             Ok(status) => Some(status),
             Err(e) => {
                 return Err(problem_detail_into_response(ProblemDetail {

@@ -3,7 +3,7 @@
 
 use crate::json;
 use crate::ops::{CreatePlan, PlanFilter};
-use rdm_core::model::{PlanStatus, ReviewTarget, Verdict};
+use rdm_core::model::{PlanStatus, ReviewTarget};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{array_of, boolean, enum_of, object, object_with, project, slug, string};
@@ -328,7 +328,7 @@ impl Extension for PlansExtension {
                     verdict,
                 } = KIT.input(raw)?;
                 let verdict = verdict
-                    .parse::<Verdict>()
+                    .parse::<crate::ops::PlanVerdict>()
                     .map_err(|err| KIT.invalid_input(err.to_string()))?;
                 let doc = crate::ops::apply_verdict(&mut store, &project, &slug, verdict)
                     .map_err(crate::Error::into_extension_error)?;

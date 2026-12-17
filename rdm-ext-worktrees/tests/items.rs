@@ -10,7 +10,7 @@ mod support;
 use std::path::{Path, PathBuf};
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{PhaseStatus, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::status_write::{SourceBinding, SourceStamp, WorktreeStatus};
 use rdm_core::source::{LinkedWorktree, WorktreeRepo};
 use rdm_core::store::MemoryStore;
@@ -130,7 +130,7 @@ fn a_sibling_phase_that_does_not_parse_leaves_the_item_itself_readable() {
     assert_eq!(
         state(&mut items, "proj", &ReviewTarget::Item(open.clone())),
         Some(ItemStateJson::Phase {
-            status: PhaseStatus::InProgress
+            status: "in-progress".to_string()
         })
     );
     assert_eq!(

@@ -13,7 +13,7 @@ use serde::Serialize;
 use rdm_core::error::Result;
 use rdm_core::item_ref::ItemKind;
 use rdm_core::kind::KindRegistry;
-use rdm_core::model::TaskStatus;
+use rdm_core::kind::Lifecycle;
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, RoadmapRecord, TaskRecord, is_unoffered};
 
@@ -66,8 +66,8 @@ pub struct StaleTask {
     pub slug: String,
     /// Task title.
     pub title: String,
-    /// Current status (always `open` or `in-progress`).
-    pub status: TaskStatus,
+    /// Current status, as stored (always `open` or `in-progress`).
+    pub status: String,
     /// Date the task was created.
     pub created: NaiveDate,
     /// Age of the task in days, as of today.
@@ -234,7 +234,7 @@ fn stale_tasks(tasks: &[TaskRecord], older_than_days: i64) -> Vec<StaleTask> {
         .iter()
         .filter_map(|t| {
             let slug = &t.slug;
-            if !matches!(t.status, TaskStatus::Open | TaskStatus::InProgress) {
+            if !matches!(t.lifecycle, Lifecycle::Pending | Lifecycle::InProgress) {
                 return None;
             }
             let age_days = today.signed_duration_since(t.created).num_days();
@@ -244,7 +244,7 @@ fn stale_tasks(tasks: &[TaskRecord], older_than_days: i64) -> Vec<StaleTask> {
             Some(StaleTask {
                 slug: slug.clone(),
                 title: t.title.clone(),
-                status: t.status,
+                status: t.status.clone(),
                 created: t.created,
                 age_days,
                 tags: t.tags.clone(),
@@ -271,7 +271,7 @@ fn duplicate_clusters(
 ) -> Result<Vec<DuplicateCluster>> {
     let candidates: Vec<&TaskRecord> = tasks
         .iter()
-        .filter(|task| !task.status.is_terminal())
+        .filter(|task| !task.lifecycle.is_terminal())
         .collect();
     let projects = [project.to_string()];
 
@@ -382,7 +382,7 @@ fn tag_clusters(tasks: &[TaskRecord]) -> Vec<TagCluster> {
         std::collections::BTreeMap::new();
     for t in tasks {
         let slug = &t.slug;
-        if t.status.is_terminal() {
+        if t.lifecycle.is_terminal() {
             continue;
         }
         let Some(tags) = &t.tags else { continue };

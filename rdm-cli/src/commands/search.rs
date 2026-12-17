@@ -32,7 +32,7 @@ pub fn run(
     let kinds: Vec<ItemKind> = kinds.into_iter().map(ItemKind::from).collect();
     let item_status = status
         .as_deref()
-        .map(|s| ItemStatus::parse_for_kinds(s, &kinds))
+        .map(|s| ItemStatus::parse_for_kinds(s, &kinds, crate::extensions::kinds()))
         .transpose()?;
     let filter = SearchFilter {
         kinds,

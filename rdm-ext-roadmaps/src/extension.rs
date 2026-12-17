@@ -653,6 +653,7 @@ fn phase_record(stem: &str, doc: &rdm_core::document::Document<rdm_core::model::
         "number": fm.phase,
         "title": fm.title,
         "status": fm.status,
+        "lifecycle": fm.status.lifecycle(),
         "body": doc.body,
     });
     if let Some(tags) = &fm.tags {

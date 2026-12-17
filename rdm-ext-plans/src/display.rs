@@ -90,7 +90,7 @@ fn reviews_label(reviews: &[ReviewRecord]) -> Option<String> {
     Some(
         reviews
             .iter()
-            .map(|review| match review.verdict {
+            .map(|review| match &review.verdict {
                 Some(v) => format!("{} ({}/{v})", review.id, review.state),
                 None => format!("{} ({})", review.id, review.state),
             })
@@ -221,8 +221,8 @@ mod tests {
             target: ReviewTarget::Item(ItemRef::Plan {
                 slug: plan_slug.to_string(),
             }),
-            state: ReviewState::Submitted,
-            verdict: Some(Verdict::Approve),
+            state: ReviewState::Submitted.to_string(),
+            verdict: Some(Verdict::Approve.to_string()),
             submitted: Some(DateTime::from_timestamp(1_770_000_100, 0).unwrap()),
             implements: None,
             follows: None,

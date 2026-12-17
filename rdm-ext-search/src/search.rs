@@ -9,13 +9,11 @@ use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use serde::Serialize;
 
-use std::str::FromStr;
-
 use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_core::error::Result;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::kind::{Kind, KindRegistry};
-use rdm_core::model::{ParseError, PhaseStatus, TaskStatus};
+use rdm_core::model::ParseError;
 use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, RoadmapRecord, TaskRecord, is_unoffered};
@@ -103,52 +101,48 @@ impl From<ParseError> for StatusFilterError {
     }
 }
 
-/// Unified status across phases and tasks for filtering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemStatus {
-    /// A phase status.
-    Phase(PhaseStatus),
-    /// A task status.
-    Task(TaskStatus),
-    /// Match a phase or task whose status equals the given value — produced
-    /// when a status string is valid for both kinds and no `--type` is given.
-    Either(PhaseStatus, TaskStatus),
+/// A status filter over phases and tasks: the stored status value a hit
+/// must carry, and which of the two kinds it applies to.
+///
+/// The values each kind takes are the ones its declaration lists
+/// ([`Kind::status_values`]), so this type names no kind's own status type.
+/// A value both kinds declare (`done`, `blocked`, ...) applies to both when
+/// the search names neither or both of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemStatus {
+    /// The status value, as a document stores it.
+    pub value: String,
+    /// Whether the filter applies to phases.
+    pub phase: bool,
+    /// Whether the filter applies to tasks.
+    pub task: bool,
 }
 
 impl ItemStatus {
-    /// Returns `true` if this filter matches a phase in `status`.
-    ///
-    /// `Phase(s)` matches only when `s == status`; `Task(_)` never matches a
-    /// phase; `Either(p, _)` matches when `p == status`.
-    pub fn matches_phase(self, status: PhaseStatus) -> bool {
-        match self {
-            ItemStatus::Phase(s) => s == status,
-            ItemStatus::Task(_) => false,
-            ItemStatus::Either(p, _) => p == status,
-        }
+    /// Returns `true` if this filter matches a phase whose stored status is
+    /// `status`.
+    #[must_use]
+    pub fn matches_phase(&self, status: &str) -> bool {
+        self.phase && self.value == status
     }
 
-    /// Returns `true` if this filter matches a task in `status`.
-    ///
-    /// `Task(s)` matches only when `s == status`; `Phase(_)` never matches a
-    /// task; `Either(_, t)` matches when `t == status`.
-    pub fn matches_task(self, status: TaskStatus) -> bool {
-        match self {
-            ItemStatus::Task(s) => s == status,
-            ItemStatus::Phase(_) => false,
-            ItemStatus::Either(_, t) => t == status,
-        }
+    /// Returns `true` if this filter matches a task whose stored status is
+    /// `status`.
+    #[must_use]
+    pub fn matches_task(&self, status: &str) -> bool {
+        self.task && self.value == status
     }
 }
 
 impl ItemStatus {
-    /// Parses a status filter for a search over `kinds` (empty = every kind).
+    /// Parses a status filter for a search over `kinds` (empty = every
+    /// kind), against the status values the phase and task kinds of
+    /// `registry` declare.
     ///
-    /// - Every kind, or a set holding both phases and tasks: parsed as
-    ///   [`ItemStatus`]'s `FromStr` does, so a value valid for both kinds
-    ///   becomes [`ItemStatus::Either`].
-    /// - Phases but not tasks: parsed as a [`PhaseStatus`].
-    /// - Tasks but not phases: parsed as a [`TaskStatus`].
+    /// - Every kind, or a set holding both phases and tasks: the filter
+    ///   applies to each of the two kinds that declares `s`.
+    /// - Phases but not tasks: `s` must be a phase status.
+    /// - Tasks but not phases: `s` must be a task status.
     /// - Only roadmaps and/or reviews: refused, since neither carries a
     ///   status a search filters on.
     ///
@@ -162,53 +156,77 @@ impl ItemStatus {
     ///
     /// ```
     /// use rdm_core::item_ref::ItemKind;
-    /// use rdm_core::model::TaskStatus;
     /// use rdm_ext_search::search::ItemStatus;
     ///
-    /// assert_eq!(
-    ///     ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap, ItemKind::Task]).unwrap(),
-    ///     ItemStatus::Task(TaskStatus::Open)
-    /// );
-    /// assert!(ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap]).is_err());
+    /// let registry = rdm_core::builtin_kinds::builtin();
+    /// let status =
+    ///     ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap, ItemKind::Task], registry)
+    ///         .unwrap();
+    /// assert_eq!((status.value.as_str(), status.phase, status.task), ("open", false, true));
+    /// assert!(ItemStatus::parse_for_kinds("open", &[ItemKind::Roadmap], registry).is_err());
     /// ```
     pub fn parse_for_kinds(
         s: &str,
         kinds: &[ItemKind],
+        registry: &KindRegistry,
     ) -> std::result::Result<Self, StatusFilterError> {
-        if kinds.is_empty() {
-            return Ok(s.parse()?);
-        }
-        match (
-            kinds.contains(&ItemKind::Phase),
-            kinds.contains(&ItemKind::Task),
-        ) {
-            (true, true) => Ok(s.parse()?),
-            (true, false) => Ok(ItemStatus::Phase(s.parse()?)),
-            (false, true) => Ok(ItemStatus::Task(s.parse()?)),
-            (false, false) => Err(StatusFilterError::NoStatus {
+        let (phases, tasks) = if kinds.is_empty() {
+            (true, true)
+        } else {
+            (
+                kinds.contains(&ItemKind::Phase),
+                kinds.contains(&ItemKind::Task),
+            )
+        };
+        if !phases && !tasks {
+            return Err(StatusFilterError::NoStatus {
                 kinds: kinds.to_vec(),
-            }),
+            });
         }
+        let declares = |kind: &str| {
+            registry
+                .kind(kind)
+                .is_some_and(|kind| kind.stage_of(s).is_some())
+        };
+        let status = ItemStatus {
+            value: s.to_string(),
+            phase: phases && declares(PHASE),
+            task: tasks && declares(TASK),
+        };
+        if status.phase || status.task {
+            return Ok(status);
+        }
+        let values = |kind: &str| {
+            registry
+                .kind(kind)
+                .map(|kind| or_list(kind.status_values().iter().map(|status| status.value)))
+                .unwrap_or_default()
+        };
+        let (what, expected) = match (phases, tasks) {
+            (true, false) => ("phase status", values(PHASE)),
+            (false, true) => ("task status", values(TASK)),
+            _ => (
+                "status",
+                format!(
+                    "a phase status ({}) or a task status ({})",
+                    values(PHASE),
+                    values(TASK)
+                ),
+            ),
+        };
+        Err(StatusFilterError::Invalid(ParseError::new(
+            what, s, expected,
+        )))
     }
 }
 
-impl FromStr for ItemStatus {
-    type Err = ParseError;
-
-    /// Parses a status string. A value valid for both phases and tasks yields
-    /// [`ItemStatus::Either`]; one valid for only a single kind yields the
-    /// corresponding variant.
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
-        match (PhaseStatus::from_str(s).ok(), TaskStatus::from_str(s).ok()) {
-            (Some(ps), Some(ts)) => Ok(ItemStatus::Either(ps, ts)),
-            (Some(ps), None) => Ok(ItemStatus::Phase(ps)),
-            (None, Some(ts)) => Ok(ItemStatus::Task(ts)),
-            (None, None) => Err(ParseError::new(
-                "status",
-                s,
-                "a phase status (not-started, in-progress, needs-review, reviewed, done, blocked, or wont-fix) or a task status (open, in-progress, needs-review, reviewed, done, blocked, or wont-fix)",
-            )),
-        }
+/// `values` joined as `a, b, or c`.
+fn or_list<'a>(values: impl Iterator<Item = &'a str>) -> String {
+    let values: Vec<&str> = values.collect();
+    match values.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [init @ .., last] => format!("{}, or {last}", init.join(", ")),
     }
 }
 
@@ -550,8 +568,8 @@ fn search_phases<S: Store>(
             continue;
         };
         for phase in phases {
-            if let Some(fs) = filter.status
-                && !fs.matches_phase(phase.status)
+            if let Some(fs) = &filter.status
+                && !fs.matches_phase(&phase.status)
             {
                 continue;
             }
@@ -596,8 +614,8 @@ fn search_tasks<S: Store>(
         return;
     }
     for task in tasks {
-        if let Some(fs) = filter.status
-            && !fs.matches_task(task.status)
+        if let Some(fs) = &filter.status
+            && !fs.matches_task(&task.status)
         {
             continue;
         }
@@ -807,28 +825,48 @@ mod tests {
         SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
     };
 
+    fn status(value: &str, phase: bool, task: bool) -> ItemStatus {
+        ItemStatus {
+            value: value.to_string(),
+            phase,
+            task,
+        }
+    }
+
+    fn either(value: &str) -> ItemStatus {
+        status(value, true, true)
+    }
+
+    fn phase_only(value: &str) -> ItemStatus {
+        status(value, true, false)
+    }
+
+    fn task_only(value: &str) -> ItemStatus {
+        status(value, false, true)
+    }
+
     #[test]
     fn item_status_from_str_resolves_kind() {
         // "done" is valid for both phases and tasks → kind-agnostic.
         assert_eq!(
-            "done".parse::<ItemStatus>().unwrap(),
-            ItemStatus::Either(PhaseStatus::Done, TaskStatus::Done)
+            ItemStatus::parse_for_kinds("done", &[], builtin()).unwrap(),
+            either("done")
         );
         // "blocked" is valid for both phases and tasks → kind-agnostic.
         assert_eq!(
-            "blocked".parse::<ItemStatus>().unwrap(),
-            ItemStatus::Either(PhaseStatus::Blocked, TaskStatus::Blocked)
+            ItemStatus::parse_for_kinds("blocked", &[], builtin()).unwrap(),
+            either("blocked")
         );
         // "not-started" is phase-only; "open" is task-only.
         assert_eq!(
-            "not-started".parse::<ItemStatus>().unwrap(),
-            ItemStatus::Phase(PhaseStatus::NotStarted)
+            ItemStatus::parse_for_kinds("not-started", &[], builtin()).unwrap(),
+            phase_only("not-started")
         );
         assert_eq!(
-            "open".parse::<ItemStatus>().unwrap(),
-            ItemStatus::Task(TaskStatus::Open)
+            ItemStatus::parse_for_kinds("open", &[], builtin()).unwrap(),
+            task_only("open")
         );
-        assert!("nonsense".parse::<ItemStatus>().is_err());
+        assert!(ItemStatus::parse_for_kinds("nonsense", &[], builtin()).is_err());
     }
 
     /// Sets up a store with sample data for testing.
@@ -1028,7 +1066,7 @@ mod tests {
     fn filter_by_status() {
         let mut store = setup_test_store();
         let filter = SearchFilter {
-            status: Some(ItemStatus::Task(TaskStatus::Done)),
+            status: Some(task_only("done")),
             ..Default::default()
         };
         let results = search(
@@ -1064,7 +1102,7 @@ mod tests {
         .unwrap();
 
         let filter = SearchFilter {
-            status: Some(ItemStatus::Phase(PhaseStatus::NeedsReview)),
+            status: Some(phase_only("needs-review")),
             ..Default::default()
         };
         let results = search(
@@ -1090,7 +1128,7 @@ mod tests {
         set_task_status(&mut store, "acme", "add-search", TaskStatus::Reviewed).unwrap();
 
         let filter = SearchFilter {
-            status: Some(ItemStatus::Task(TaskStatus::Reviewed)),
+            status: Some(task_only("reviewed")),
             ..Default::default()
         };
         let results = search(
@@ -1122,10 +1160,7 @@ mod tests {
         set_task_status(&mut store, "acme", "add-search", TaskStatus::NeedsReview).unwrap();
 
         let filter = SearchFilter {
-            status: Some(ItemStatus::Either(
-                PhaseStatus::NeedsReview,
-                TaskStatus::NeedsReview,
-            )),
+            status: Some(either("needs-review")),
             ..Default::default()
         };
         let results = search(
@@ -1153,10 +1188,7 @@ mod tests {
 
         // fix-login-bug is done; an Either(_, NeedsReview) filter must exclude it.
         let filter = SearchFilter {
-            status: Some(ItemStatus::Either(
-                PhaseStatus::NeedsReview,
-                TaskStatus::NeedsReview,
-            )),
+            status: Some(either("needs-review")),
             ..Default::default()
         };
         let results = search(
@@ -2005,7 +2037,7 @@ mod tests {
         add_review(&mut store);
         // A status filter uses phase/task vocabulary — reviews are skipped.
         let filter = SearchFilter {
-            status: Some(ItemStatus::Task(TaskStatus::Open)),
+            status: Some(task_only("open")),
             min_score_ratio: Some(0.0),
             ..Default::default()
         };
@@ -2099,32 +2131,32 @@ mod tests {
         use ItemKind::*;
         // Every kind, or phases and tasks together: kind-agnostic.
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[]).unwrap(),
-            ItemStatus::Either(PhaseStatus::Done, TaskStatus::Done)
+            ItemStatus::parse_for_kinds("done", &[], builtin()).unwrap(),
+            either("done")
         );
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Phase, Task, Roadmap]).unwrap(),
-            ItemStatus::Either(PhaseStatus::Done, TaskStatus::Done)
+            ItemStatus::parse_for_kinds("done", &[Phase, Task, Roadmap], builtin()).unwrap(),
+            either("done")
         );
         // One of the two: that kind's vocabulary.
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Phase, Roadmap]).unwrap(),
-            ItemStatus::Phase(PhaseStatus::Done)
+            ItemStatus::parse_for_kinds("done", &[Phase, Roadmap], builtin()).unwrap(),
+            phase_only("done")
         );
         assert_eq!(
-            ItemStatus::parse_for_kinds("done", &[Task]).unwrap(),
-            ItemStatus::Task(TaskStatus::Done)
+            ItemStatus::parse_for_kinds("done", &[Task], builtin()).unwrap(),
+            task_only("done")
         );
         assert!(matches!(
-            ItemStatus::parse_for_kinds("open", &[Phase]),
+            ItemStatus::parse_for_kinds("open", &[Phase], builtin()),
             Err(StatusFilterError::Invalid(_))
         ));
         // Neither: refused with the kind's own message.
-        let err = ItemStatus::parse_for_kinds("done", &[Roadmap]).unwrap_err();
+        let err = ItemStatus::parse_for_kinds("done", &[Roadmap], builtin()).unwrap_err();
         assert!(err.to_string().starts_with("roadmaps do not have a status"));
-        let err = ItemStatus::parse_for_kinds("done", &[Review]).unwrap_err();
+        let err = ItemStatus::parse_for_kinds("done", &[Review], builtin()).unwrap_err();
         assert!(err.to_string().contains("rdm review list --state"));
-        let err = ItemStatus::parse_for_kinds("done", &[Roadmap, Review]).unwrap_err();
+        let err = ItemStatus::parse_for_kinds("done", &[Roadmap, Review], builtin()).unwrap_err();
         assert!(matches!(err, StatusFilterError::NoStatus { .. }));
     }
 

@@ -1823,7 +1823,12 @@ fn a_followed_review_that_did_not_approve_breaks_the_chain() {
         let (tip, broken, problem, message) = chain_refusal(gate_at(&store, 'b'));
         assert_eq!(tip, TIP);
         assert_eq!(broken, ROOT);
-        assert_eq!(problem, Problem::NotApproving { verdict });
+        assert_eq!(
+            problem,
+            Problem::NotApproving {
+                verdict: verdict.map(|verdict| verdict.to_string())
+            }
+        );
         assert!(message.contains(ROOT), "the link is not named: {message}");
         if let Some(verdict) = verdict {
             assert!(
@@ -1852,7 +1857,7 @@ fn a_followed_review_left_submitted_breaks_the_chain_and_names_the_fix() {
     assert_eq!(
         problem,
         Problem::NotAddressed {
-            state: ReviewState::Submitted
+            state: ReviewState::Submitted.to_string()
         }
     );
     assert!(message.contains("`submitted`"), "{message}");
@@ -1876,7 +1881,12 @@ fn a_followed_review_that_was_dismissed_or_never_submitted_breaks_the_chain() {
         amend(&mut store, ROOT, |r| r.state = state);
         let (_, broken, problem, message) = chain_refusal(gate_at(&store, 'b'));
         assert_eq!(broken, ROOT);
-        assert_eq!(problem, Problem::NotAddressed { state });
+        assert_eq!(
+            problem,
+            Problem::NotAddressed {
+                state: state.to_string()
+            }
+        );
         assert!(message.contains(&format!("`{state}`")), "{message}");
         assert!(
             !message.contains("--state addressed"),
@@ -1896,7 +1906,7 @@ fn a_broken_middle_link_is_the_one_named_not_the_root() {
     assert_eq!(
         problem,
         Problem::NotAddressed {
-            state: ReviewState::Submitted
+            state: ReviewState::Submitted.to_string()
         }
     );
 }
@@ -1914,7 +1924,7 @@ fn a_broken_root_is_found_through_a_valid_middle_link() {
     assert_eq!(
         problem,
         Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges)
+            verdict: Some(Verdict::RequestChanges.to_string())
         }
     );
 }
@@ -2180,7 +2190,7 @@ fn with_no_probe_a_follow_up_still_needs_its_chain() {
     assert_eq!(
         problem,
         Problem::NotApproving {
-            verdict: Some(Verdict::RequestChanges)
+            verdict: Some(Verdict::RequestChanges.to_string())
         }
     );
 
