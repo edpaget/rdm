@@ -683,12 +683,39 @@ pub fn check_reviewed_gate(
     })
 }
 
+/// The [`GateOverrideUpdate`] a write stamps when the gate does not guard
+/// it, or `None` when it does: `lands_on_reviewed` says whether the write
+/// sets status `reviewed`, the only transition the gate guards.
+///
+/// A write that does not land on `reviewed` is not gated and clears any
+/// override only as it leaves `reviewed` — the update [`decide`] stamps on
+/// it, reading nothing. A caller that builds what [`decide`] reads through
+/// only when the gate has something to read asks this first, so it never
+/// builds the reads for a write that needs none, nor names the update
+/// itself.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_core::ops::GateOverrideUpdate;
+///
+/// assert_eq!(
+///     rdm_ext_gates::ungated(false),
+///     Some(GateOverrideUpdate::ClearOnLeavingReviewed)
+/// );
+/// assert_eq!(rdm_ext_gates::ungated(true), None);
+/// ```
+#[must_use]
+pub fn ungated(lands_on_reviewed: bool) -> Option<GateOverrideUpdate> {
+    (!lands_on_reviewed).then_some(GateOverrideUpdate::ClearOnLeavingReviewed)
+}
+
 /// The [`GateOverrideUpdate`] one write of `item` stamps, from the gate's
 /// decision: `lands_on_reviewed` says whether the write sets status
 /// `reviewed`, the only transition the gate guards.
 ///
-/// A write that does not land on `reviewed` is not gated and clears any
-/// override only as it leaves `reviewed`. Otherwise the gate runs
+/// A write that does not land on `reviewed` is not gated ([`ungated`]) and
+/// clears any override only as it leaves `reviewed`. Otherwise the gate runs
 /// ([`check_reviewed_gate`]): an override is stamped, a satisfied gate
 /// drops any override the item was carrying (the write is authorized by
 /// real records now, so a stale bypass must stop claiming otherwise), and a
@@ -708,8 +735,8 @@ pub fn decide(
     lands_on_reviewed: bool,
     gate: &ReviewedGate,
 ) -> Result<GateOverrideUpdate> {
-    if !lands_on_reviewed {
-        return Ok(GateOverrideUpdate::ClearOnLeavingReviewed);
+    if let Some(update) = ungated(lands_on_reviewed) {
+        return Ok(update);
     }
     Ok(match check_reviewed_gate(calls, project, item, gate)? {
         GateDecision::Overridden(o) => GateOverrideUpdate::Set(o),

@@ -25,8 +25,8 @@ use rdm_core::ops::GateOverrideUpdate;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
-use rdm_extkit::items::Hosted;
-use rdm_host::{CallContext, ExtensionHost};
+use rdm_extkit::items::{Calls, Hosted};
+use rdm_host::{CallContext, ExtensionError, ExtensionHost};
 use serde_json::json;
 
 /// The worktree observations a test seeds, per item: what the worktrees
@@ -911,6 +911,39 @@ fn the_gate_only_fires_on_a_transition_to_reviewed() {
         )
         .unwrap_or_else(|e| panic!("{status} must not be gated, got {e}"));
     }
+}
+
+/// Calls that offer no operation: a read through them fails the test, so
+/// a caller handed them proves it read nothing.
+struct NoCalls;
+
+impl Calls for NoCalls {
+    fn call(
+        &mut self,
+        op: &str,
+        _input: serde_json::Value,
+    ) -> Result<serde_json::Value, ExtensionError> {
+        panic!("`{op}` was called, but a write the gate does not guard reads nothing");
+    }
+}
+
+#[test]
+fn ungated_gives_the_update_decide_stamps_on_a_write_that_reads_nothing() {
+    // A write that does not land on `reviewed` is not gated: `ungated`
+    // answers it with nothing to read, and `decide` stamps the same update
+    // without calling an operation, enabled gate or not.
+    assert_eq!(
+        rdm_ext_gates::ungated(false),
+        Some(GateOverrideUpdate::ClearOnLeavingReviewed)
+    );
+    for gate in [ReviewedGate::enforcing(None), ReviewedGate::disabled()] {
+        assert_eq!(
+            rdm_ext_gates::decide(&mut NoCalls, PROJECT, &phase_item(), false, &gate).unwrap(),
+            GateOverrideUpdate::ClearOnLeavingReviewed
+        );
+    }
+    // A write that lands on `reviewed` is the gate's to decide, over reads.
+    assert_eq!(rdm_ext_gates::ungated(true), None);
 }
 
 #[test]

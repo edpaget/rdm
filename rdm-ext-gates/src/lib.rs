@@ -44,5 +44,5 @@ pub use error::{Error, Result};
 pub use extension::GatesExtension;
 pub use gate::{
     FollowUpChainProblem, GATE_OVERRIDE, GateDecision, GateOverrideRequest, ReviewedGate,
-    check_reviewed_gate, decide,
+    check_reviewed_gate, decide, ungated,
 };

@@ -419,7 +419,8 @@ pub(crate) fn prepare_status_write<E: std::fmt::Display>(
 /// `review.records`, so a write that lands on `reviewed` builds this
 /// build's host ([`crate::extensions::host`], from `global`) and runs the
 /// gate joined to `store` ([`hosted`]); a write that does not land there is
-/// never gated and builds none. The host is a second one, beside the one
+/// never gated and builds none, stamping the update the gate gives it
+/// without reads (`rdm_ext_gates::ungated`). The host is a second one, beside the one
 /// [`prepare_status_write`]'s [`CommandSite`] builds for the worktree side:
 /// that one is the site's own, consumed with it, and is built only when the
 /// worktree side is asked something.
@@ -457,8 +458,8 @@ pub(crate) fn reviewed_gate_update(
             )?;
         }
         let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
-        if !reviewed {
-            return Ok(rdm_core::ops::GateOverrideUpdate::ClearOnLeavingReviewed);
+        if let Some(update) = rdm_ext_gates::ungated(reviewed) {
+            return Ok(update);
         }
         let mut host = crate::extensions::host(global);
         Ok(rdm_ext_gates::decide(
