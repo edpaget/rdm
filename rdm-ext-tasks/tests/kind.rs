@@ -222,6 +222,227 @@ fn a_rewrite_keeps_every_field_and_the_keys_rdm_does_not_declare() {
     );
 }
 
+/// Strings a YAML reader could take for something else: other types,
+/// syntax, indentation, line breaks. In
+/// [`a_task_with_awkward_strings_reads_back_as_written`] none is the last
+/// value of its document; [`strings_for_every_position`] puts them there
+/// too.
+fn awkward_strings() -> Vec<String> {
+    let mut strings: Vec<String> = [
+        "",
+        " ",
+        "plain",
+        // Other types' spellings.
+        "yes",
+        "No",
+        "on",
+        "OFF",
+        "y",
+        "n",
+        "true",
+        "False",
+        "null",
+        "~",
+        "0",
+        "-1",
+        "123",
+        "007",
+        "0755",
+        "0o17",
+        "0x1F",
+        "1_000",
+        "1.0",
+        ".5",
+        "1e3",
+        "1e999",
+        "12345e6789012345678901234567890123456789",
+        ".inf",
+        "-.inf",
+        ".nan",
+        "12:30:45",
+        "2026-03-13",
+        "2026-03-13T10:00:00Z",
+        "18446744073709551616",
+        // Syntax.
+        "- foo",
+        "-",
+        "---",
+        "...",
+        "a: b",
+        "x:",
+        "key: value # comment",
+        "#hash",
+        "@at",
+        "`tick`",
+        "!bang",
+        "!!str x",
+        "*star",
+        "&amp",
+        "%pct",
+        "'single",
+        "it's",
+        "\"double",
+        "a \"q\" b",
+        "\\back",
+        "?",
+        "|",
+        "> x",
+        "[a]",
+        "{a}",
+        "a, b",
+        "<<",
+        // Whitespace and line breaks.
+        " leading",
+        "trailing ",
+        "\ttab",
+        "a\tb",
+        "multi\nline",
+        "multi\n\nline\n",
+        "\nlead-nl",
+        "trail-nl\n",
+        "trail-nls\n\n",
+        "  indented first\nsecond",
+        "a\n  b\n c",
+        "trailing space \nnext",
+        "crlf\r\nline",
+        "nel\u{85}x",
+        "nul\u{0}x",
+        // Text.
+        "héllo",
+        "日本語",
+        "emoji 🎉",
+        "naïve—dash",
+        "## Acceptance Criteria",
+        "```rust\nfn x() {}\n```",
+        "rdm:phase/auth/phase-1-design",
+        "http://x.y/z?a=b#c",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    strings.push("word ".repeat(60));
+    strings.push(format!("{}\n{}", "long ".repeat(40), "second ".repeat(40)));
+    strings
+}
+
+/// A task with every string-valued field, its tags and its gate override's
+/// reason and actor set to `s`.
+fn task_of(s: &str, status: TaskStatus) -> Task {
+    let date = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+    Task {
+        project: s.to_string(),
+        title: s.to_string(),
+        status,
+        priority: Priority::High,
+        created: date,
+        tags: Some(vec![s.to_string(), "z".to_string()]),
+        completed: Some(date),
+        commit: Some(s.to_string()),
+        review_sha: Some(s.to_string()),
+        review_branch: Some(s.to_string()),
+        started_head: Some(s.to_string()),
+        close_reason: Some(s.to_string()),
+        gate_override: Some(GateOverride {
+            reason: s.to_string(),
+            actor: s.to_string(),
+            at: date,
+        }),
+    }
+}
+
+#[test]
+fn a_task_with_awkward_strings_reads_back_as_written() {
+    for s in awkward_strings() {
+        // The gate override's date is the last value.
+        let doc = Document {
+            frontmatter: task_of(&s, TaskStatus::Reviewed),
+            body: "Body.\n".to_string(),
+            unknown: UnknownKeys::default(),
+        };
+        let rendered = doc.render().unwrap();
+        assert_eq!(parse(&rendered), doc, "task strings {s:?}\n{rendered}");
+    }
+}
+
+/// [`awkward_strings`], and the strings that decide how a value is laid
+/// out or what happens to it at the end of the frontmatter.
+fn strings_for_every_position() -> Vec<String> {
+    let mut strings = awkward_strings();
+    strings.extend(
+        [
+            // One line break at the end, two, and nothing but line breaks.
+            "a\n",
+            "a\nb\n",
+            "a\nb\n\n",
+            "\n",
+            "\n\n",
+            // Lines that end in spaces and tabs.
+            "a \nb",
+            "a\nb ",
+            "a\nb \n",
+            "a\t\nb",
+            "a\nb\t",
+            "trail\t",
+            // A multi-line string that starts with a space, a tab and a
+            // line break.
+            " a\nb",
+            "\ta\nb",
+            "\n\na",
+            "a\r\nb\r\n",
+            // Characters a block scalar cannot carry.
+            "a\u{85}b",
+            "a\nb\u{85}",
+            "a\u{2028}b",
+            "a\nb\u{2028}",
+            "a\u{2028}\n",
+            "a\u{2029}b",
+            "\u{2029}",
+            "\u{feff}a",
+            "a\nb\u{feff}",
+            // Quotes and backslashes.
+            "'",
+            "''",
+            "\"",
+            "\"a\"",
+            "a'b\"c",
+            "\\",
+            "a\\nb",
+            "C:\\x",
+        ]
+        .map(String::from),
+    );
+    strings.push("x".repeat(250));
+    strings.push(format!("{}  {}", "a".repeat(120), "b".repeat(120)));
+    strings
+}
+
+#[test]
+fn a_task_is_read_back_whole_and_written_the_same_twice() {
+    for s in strings_for_every_position() {
+        // Without a gate override, `close_reason` is the last value.
+        let closed = Task {
+            gate_override: None,
+            ..task_of(&s, TaskStatus::WontFix)
+        };
+        let overridden = task_of(&s, TaskStatus::Reviewed);
+        for (what, task) in [("won't-fix task", closed), ("overridden task", overridden)] {
+            let doc = Document {
+                frontmatter: task,
+                body: "Body.\n".to_string(),
+                unknown: UnknownKeys::default(),
+            };
+            let first = doc.render().unwrap();
+            let read = parse(&first);
+            assert_eq!(read, doc, "{what} {s:?}\n{first}");
+            assert_eq!(
+                read.render().unwrap(),
+                first,
+                "{what} {s:?}: written a second time"
+            );
+        }
+    }
+}
+
 #[test]
 fn kernel_tags_read_as_the_typed_view_reads_them() {
     let mut untagged = Doc::parse(CANONICAL).unwrap();
