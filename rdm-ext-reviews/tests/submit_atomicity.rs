@@ -167,30 +167,35 @@ fn has_staged(store: &mut MemoryStore) -> bool {
     store.head_sha().unwrap() != head
 }
 
-/// `review.submit` approving the review, as a top-level call.
-fn submit_op(host: &mut ExtensionHost<'static>, store: &mut MemoryStore) -> Result<Value, String> {
+/// `review.submit` of the review with `verdict`, as a top-level call.
+fn submit_op(
+    host: &mut ExtensionHost<'static>,
+    store: &mut MemoryStore,
+    verdict: Verdict,
+) -> Result<Value, String> {
     let context = CallContext::new(Some("reviewer".to_string()));
     host.call(
         Ports::new(store, &context),
         "review.submit",
-        json!({ "project": PROJECT, "review_id": REVIEW, "verdict": "approve" }),
+        json!({ "project": PROJECT, "review_id": REVIEW, "verdict": verdict.to_string() }),
     )
     .map(|outcome| outcome.output)
     .map_err(|err| err.to_string())
 }
 
-/// `submit_review` approving the review, joined to `host` inside the
-/// caller's own mutation, as `rdm review submit` and rdm-server run it.
+/// `submit_review` of the review with `verdict`, joined to `host` inside
+/// the caller's own mutation, as `rdm review submit` and rdm-server run it.
 fn submit_hosted(
     host: &mut ExtensionHost<'static>,
     store: &mut MemoryStore,
+    verdict: Verdict,
 ) -> Result<Document<Review>, rdm_ext_reviews::Error> {
     rdm_core::ops::mutate_with(store, |s| {
         rdm_ext_reviews::ops::submit_review(
             &mut Hosted::new(s, host, CallContext::new(None)),
             PROJECT,
             REVIEW,
-            Some(Verdict::Approve),
+            Some(verdict),
         )
     })
 }
@@ -207,14 +212,14 @@ fn a_refused_plan_write_fails_review_submit_and_writes_nothing() {
     let mut store = seeded();
     let before = files(&store);
     let head = store.head_sha().unwrap();
-    let err = submit_op(&mut host(true), &mut store).unwrap_err();
+    let err = submit_op(&mut host(true), &mut store, Verdict::Approve).unwrap_err();
     assert!(err.contains("plans are frozen"), "{err}");
     assert_eq!(store.head_sha().unwrap(), head, "nothing was committed");
     assert_eq!(files(&store), before);
     assert!(!has_staged(&mut store), "nothing is left staged");
 
     // The same submit with nothing refusing it approves the plan.
-    submit_op(&mut host(false), &mut store).unwrap();
+    submit_op(&mut host(false), &mut store, Verdict::Approve).unwrap();
     assert_eq!(plan_status(&store), PlanStatus::Approved);
 }
 
@@ -223,14 +228,14 @@ fn a_refused_plan_write_fails_a_hosted_submit_and_nothing_is_committed() {
     let mut store = seeded();
     let before = files(&store);
     let head = store.head_sha().unwrap();
-    let err = submit_hosted(&mut host(true), &mut store).unwrap_err();
+    let err = submit_hosted(&mut host(true), &mut store, Verdict::Approve).unwrap_err();
     assert!(err.to_string().contains("plans are frozen"), "{err}");
     assert_eq!(store.head_sha().unwrap(), head, "nothing was committed");
     store.discard();
     assert_eq!(files(&store), before);
 
     // The same submit with nothing refusing it approves the plan.
-    submit_hosted(&mut host(false), &mut store).unwrap();
+    submit_hosted(&mut host(false), &mut store, Verdict::Approve).unwrap();
     assert_eq!(plan_status(&store), PlanStatus::Approved);
 }
 
@@ -240,7 +245,7 @@ fn a_plan_that_cannot_be_read_fails_the_submit_and_writes_nothing() {
     let mut store = seeded_with_an_unreadable_plan();
     let before = files(&store);
     let head = store.head_sha().unwrap();
-    let err = submit_op(&mut host(false), &mut store).unwrap_err();
+    let err = submit_op(&mut host(false), &mut store, Verdict::Approve).unwrap_err();
     assert!(
         err.contains(PLAN),
         "the plan's read error is reported: {err}"
@@ -253,11 +258,36 @@ fn a_plan_that_cannot_be_read_fails_the_submit_and_writes_nothing() {
     let mut store = seeded_with_an_unreadable_plan();
     let before = files(&store);
     let head = store.head_sha().unwrap();
-    let err = submit_hosted(&mut host(false), &mut store).unwrap_err();
+    let err = submit_hosted(&mut host(false), &mut store, Verdict::Approve).unwrap_err();
     assert!(err.to_string().contains(PLAN), "{err}");
     assert_eq!(store.head_sha().unwrap(), head);
     store.discard();
     assert_eq!(files(&store), before);
+}
+
+/// A `comment` verdict leaves a plan's status alone, so submitting one
+/// never reads the plan: a plan that does not parse is no reason to fail.
+#[test]
+fn a_comment_on_a_plan_that_cannot_be_read_submits_and_leaves_the_plan_alone() {
+    // Through the operation.
+    let mut store = seeded_with_an_unreadable_plan();
+    let (_, plan_before) = files(&store);
+    let head = store.head_sha().unwrap();
+    let output = submit_op(&mut host(false), &mut store, Verdict::Comment).unwrap();
+    assert_eq!(output["state"], "submitted");
+    assert_eq!(output["verdict"], "comment");
+    assert_ne!(store.head_sha().unwrap(), head, "the review was committed");
+    assert_eq!(files(&store).1, plan_before, "the plan is untouched");
+    assert!(!has_staged(&mut store));
+
+    // Joined to the caller's mutation.
+    let mut store = seeded_with_an_unreadable_plan();
+    let (_, plan_before) = files(&store);
+    let doc = submit_hosted(&mut host(false), &mut store, Verdict::Comment).unwrap();
+    assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
+    assert_eq!(doc.frontmatter.verdict, Some(Verdict::Comment));
+    assert_eq!(files(&store).1, plan_before, "the plan is untouched");
+    assert!(!has_staged(&mut store));
 }
 
 #[test]
@@ -265,7 +295,7 @@ fn an_approving_submit_writes_the_review_and_the_plan_in_one_changeset() {
     let mut store = seeded();
     let commits_before = store.revisions_of(&review_path()).unwrap().len();
     let head = store.head_sha().unwrap();
-    let output = submit_op(&mut host(false), &mut store).unwrap();
+    let output = submit_op(&mut host(false), &mut store, Verdict::Approve).unwrap();
     assert_eq!(output["state"], "submitted");
     let new_head = store.head_sha().unwrap();
     assert_ne!(new_head, head, "the submit committed");

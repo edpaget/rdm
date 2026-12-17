@@ -888,15 +888,17 @@ independently revertible. The operator has committed to the whole sequence
    `plan.apply-verdict`, which holds the verdict-derived status rule
    (`rdm_ext_plans::ops::set_plan_status`, superseded is terminal); the
    reviews extension offers the operation-only `review.records`, each
-   review as recorded. Review submit applies a plan review's verdict
-   through `plan.apply-verdict` in the review's changeset, and a plan
-   that exists but cannot be read or written fails the submit; review
-   start infers `--implements` through `plan.list`; the `reviewed` gate
-   reads `plan.list` and one `review.records`; `plan show` reads
+   review as recorded. Review submit applies an `approve` or
+   `request-changes` plan review's verdict through `plan.apply-verdict`
+   in the review's changeset (a `comment` never reaches the plan), and a
+   plan that exists but cannot be read or written fails the submit;
+   review start infers `--implements` through `plan.list`; the `reviewed`
+   gate reads `plan.list` and one `review.records`; `plan show` reads
    `review.records`; `phase show` and `task show` read `plan.list`; and
    search reads `review.records`. A display read with no extension
-   offering its operation shows none; the gate, inference and submit
-   fail. rdm-server registers the plans and reviews extensions in a
+   offering its operation shows none, and a submit with no extension
+   offering `plan.apply-verdict` lands the review alone, as for a plan
+   that no longer exists; the gate and inference fail. rdm-server registers the plans and reviews extensions in a
    second host, `host::reviewing_host`, for the handlers that reach these
    operations, leaving `host()` and the `kinds()` built from it as they
    were. Deferred: running `rdm review` and `rdm phase update` wholly as

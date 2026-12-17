@@ -432,19 +432,12 @@ fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
     );
 }
 
-#[test]
-fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
-    let (mut host, calls) = plans_host(vec![stub_plan(
-        "hosted-plan",
-        rdm_core::model::PlanStatus::Draft,
-    )]);
-    let mut store = store();
-    // The review is written straight to the store: starting one checks
-    // that the plan's file exists, and this plan exists only in the
-    // stand-in.
-    let id = "2026-09-13-1000-plan";
+/// Writes draft review `id` of plan `slug`, with a summary, straight to
+/// the store: starting one checks that the plan's file exists, and a plan
+/// here may exist only in a stand-in.
+fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
     rdm_core::io::write_review(
-        &mut store,
+        store,
         PROJECT,
         id,
         &rdm_core::document::Document {
@@ -452,7 +445,7 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
                 id: id.to_string(),
                 author: "tester".to_string(),
                 target: ReviewTarget::Item(ItemRef::Plan {
-                    slug: "hosted-plan".to_string(),
+                    slug: slug.to_string(),
                 }),
                 state: rdm_core::model::ReviewState::Draft,
                 verdict: None,
@@ -469,6 +462,17 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
+    let (mut host, calls) = plans_host(vec![stub_plan(
+        "hosted-plan",
+        rdm_core::model::PlanStatus::Draft,
+    )]);
+    let mut store = store();
+    let id = "2026-09-13-1000-plan";
+    write_draft_plan_review(&mut store, id, "hosted-plan");
     let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
     let doc = rdm_ext_reviews::ops::submit_review(
         &mut hosted,
@@ -492,4 +496,55 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
         ),
         "the plan exists only in the stand-in"
     );
+}
+
+/// A build with the reviews extension and not the plans extension: with
+/// no extension offering `plan.apply-verdict`, a plan review submits as a
+/// review of a plan that no longer exists does — the review lands alone,
+/// and the plan file, which nothing here applies a verdict to, is left as
+/// it is.
+#[test]
+fn a_plan_review_submits_in_a_host_without_plan_operations() {
+    use rdm_core::model::{PlanStatus, ReviewState, Verdict};
+    for verdict in [Verdict::Approve, Verdict::RequestChanges, Verdict::Comment] {
+        let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build();
+        let mut store = store();
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 9, 13).unwrap();
+        rdm_core::io::write_plan(
+            &mut store,
+            PROJECT,
+            "the-plan",
+            &rdm_core::document::Document {
+                frontmatter: rdm_core::model::Plan {
+                    project: PROJECT.to_string(),
+                    plan: "the-plan".to_string(),
+                    title: "The plan".to_string(),
+                    implements: ItemRef::Task {
+                        slug: "hosted".to_string(),
+                    },
+                    supersedes: None,
+                    status: PlanStatus::Draft,
+                    created: day,
+                    updated: day,
+                },
+                body: String::new(),
+                unknown: rdm_core::document::UnknownKeys::default(),
+            },
+        )
+        .unwrap();
+        let plan_path = rdm_core::paths::plan_path(PROJECT, "the-plan");
+        let plan_before = rdm_core::store::Store::read(&store, &plan_path).unwrap();
+        let id = "2026-09-13-1000-plan";
+        write_draft_plan_review(&mut store, id, "the-plan");
+        let mut hosted = Hosted::new(&mut store, &mut host, CallContext::new(None));
+        let doc = rdm_ext_reviews::ops::submit_review(&mut hosted, PROJECT, id, Some(verdict))
+            .unwrap_or_else(|err| panic!("{verdict}: {err:?}"));
+        assert_eq!(doc.frontmatter.state, ReviewState::Submitted, "{verdict}");
+        assert_eq!(doc.frontmatter.verdict, Some(verdict));
+        assert_eq!(
+            rdm_core::store::Store::read(&store, &plan_path).unwrap(),
+            plan_before,
+            "{verdict}: the plan is left as it is"
+        );
+    }
 }

@@ -20,7 +20,7 @@ use rdm_core::model::{
 };
 use rdm_core::source::SourceRepo;
 use rdm_core::store::{Store, VersionedStore};
-use rdm_extkit::items::{Calls, PlanItems};
+use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
 
 /// The branch a `change/` review's merge base is computed against.
 ///
@@ -79,7 +79,7 @@ pub fn parse_comment_doc_ref<S: Store + Calls>(
     let mut items = PlanItems::new(&mut *store);
     let stem = match items.resolve_phase_stem(project, roadmap, phase) {
         Ok(stem) => stem,
-        Err(err) if rdm_extkit::items::is_absent(&err) => {
+        Err(err) if is_absent(&err) => {
             return Err(if items.roadmap_exists(project, roadmap)? {
                 CoreError::PhaseNotFound(phase.to_string())
             } else {
@@ -1124,19 +1124,21 @@ pub fn remove_comment(
 ///
 /// # Plan status derivation
 ///
-/// When the review targets a plan (`plan/<slug>`), submitting it derives
-/// the plan's status from the verdict in the same changeset, through the
-/// plans extension's `plan.apply-verdict` on `store`'s host
-/// ([`PlanItems::apply_verdict`]): `approve` approves the plan,
-/// `request-changes` requests changes on it, `comment` leaves its status
-/// alone, and a superseded plan is never downgraded. The review is written
-/// first, so every refusal of the review comes before any plan write, and
-/// the plan write is the last thing the submit does.
+/// When the review targets a plan (`plan/<slug>`), submitting it with
+/// `approve` or `request-changes` derives the plan's status from the
+/// verdict in the same changeset, through the plans extension's
+/// `plan.apply-verdict` on `store`'s host ([`PlanItems::apply_verdict`]):
+/// `approve` approves the plan, `request-changes` requests changes on it,
+/// and a superseded plan is never downgraded. A `comment` leaves the
+/// plan's status alone, so its submit never reads or writes the plan. The
+/// review is written first, so every refusal of the review comes before
+/// any plan write, and the plan write is the last thing the submit does.
 ///
-/// A plan that no longer exists is skipped: the review is the durable
-/// record of the feedback, so the submit lands it alone. Any other failure
-/// of the plan write — the plan cannot be read, its write is refused, no
-/// extension offers `plan.apply-verdict` — fails the submit with
+/// A plan that no longer exists, or a host where no extension offers
+/// `plan.apply-verdict` (a build without the plans extension), leaves no
+/// plan to update: the review is the durable record of the feedback, so
+/// the submit lands it alone. Any other failure of the plan write — the
+/// plan cannot be read, or its write is refused — fails the submit with
 /// [`Error::Host`], and the caller discards the staged review with it, so
 /// both documents stay as they were.
 ///
@@ -1172,12 +1174,16 @@ pub fn submit_review<S: Store + Calls>(
     rdm_core::io::write_review(store, project, review_id, &review_doc)?;
 
     // Derive a plan's status from the verdict — see this function's
-    // "Plan status derivation" section.
-    if let ReviewTarget::Item(ItemRef::Plan { slug }) = &review_doc.frontmatter.target {
+    // "Plan status derivation" section. A `comment` leaves the status
+    // alone, so it never reaches the plan.
+    if let ReviewTarget::Item(ItemRef::Plan { slug }) = &review_doc.frontmatter.target
+        && verdict != Verdict::Comment
+    {
         match PlanItems::new(&mut *store).apply_verdict(project, slug, verdict) {
             Ok(()) => {}
-            // A deleted plan target never fails the submit.
-            Err(err) if rdm_extkit::items::is_absent(&err) => {}
+            // Neither a deleted plan target nor a host without the plans
+            // extension leaves a plan to update; neither fails the submit.
+            Err(err) if is_absent(&err) || is_unoffered(&err) => {}
             Err(err) => return Err(Error::Host(err)),
         }
     }

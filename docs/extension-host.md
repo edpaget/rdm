@@ -828,8 +828,10 @@ from the verdict of a review submitted on it — `approve` approves it,
 `request-changes` requests changes, `comment` writes nothing, and a
 `superseded` plan is never changed — and returns the plan as `plan.update`
 does; a plan that does not exist is `plans.plan-not-found` (class
-`not-found`). It is what `review.submit` and `rdm review submit` call on a
-plan review, in the same changeset as the review.
+`not-found`). It is what `review.submit` and `rdm review submit` call on an
+`approve` or `request-changes` plan review, in the same changeset as the
+review; a `comment` one never calls it, and with no extension offering
+it the review lands alone.
 
 ### Excluded (33)
 

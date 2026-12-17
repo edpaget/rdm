@@ -15,8 +15,8 @@
 //! operations (phases and tasks list theirs through `plan.list`), and this
 //! crate reads reviews through the reviews extension's `review.records`. A plan's
 //! verdict-derived status is written here ([`ops::set_plan_status`]), when
-//! the reviews extension calls `plan.apply-verdict` on submitting a review
-//! of the plan.
+//! the reviews extension calls `plan.apply-verdict` on submitting an
+//! `approve` or `request-changes` review of the plan.
 //!
 //! The crate is reached two ways:
 //!

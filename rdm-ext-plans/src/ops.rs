@@ -379,7 +379,7 @@ pub fn set_plan_status(
 
 /// Applies a submitted review's `verdict` to plan `slug`'s status — the
 /// `plan.apply-verdict` operation, which the reviews extension calls when
-/// a review of `plan/<slug>` is submitted.
+/// an `approve` or `request-changes` review of `plan/<slug>` is submitted.
 ///
 /// [`Verdict::Approve`] sets [`PlanStatus::Approved`],
 /// [`Verdict::RequestChanges`] sets [`PlanStatus::ChangesRequested`], and
