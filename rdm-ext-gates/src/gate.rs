@@ -220,9 +220,9 @@ fn follow_up_chain_failure(
 /// The `change/<sha>` reviews among `reviews` that **approve** the change
 /// implementing `plan/<slug>`, in `reviews`' (review-id) order.
 ///
-/// The `change/` reviews whose `implements` names `plan/<slug>`, narrowed to
-/// reviews carrying [`Verdict::Approve`] whose state is `submitted` or
-/// `addressed`.
+/// The change reviews of the plan
+/// ([`ReviewRecord::is_change_review_of_plan`]), narrowed to reviews
+/// carrying [`Verdict::Approve`] whose state is `submitted` or `addressed`.
 ///
 /// The state filter is an **allowlist**, not a `!= draft` denylist, for two
 /// reasons. A `dismissed` review is closed *without having been acted on*,
@@ -242,12 +242,8 @@ fn approving_change_reviews_for_plan<'r>(
     reviews: &'r [ReviewRecord],
     slug: &str,
 ) -> impl Iterator<Item = &'r ReviewRecord> {
-    let wanted = ItemRef::Plan {
-        slug: slug.to_string(),
-    };
     reviews.iter().filter(move |review| {
-        matches!(review.target, ReviewTarget::Change { .. })
-            && review.implements.as_ref() == Some(&wanted)
+        review.is_change_review_of_plan(slug)
             && review.verdict == Some(Verdict::Approve)
             && matches!(
                 review.state,

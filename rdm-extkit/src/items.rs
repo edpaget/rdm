@@ -451,6 +451,23 @@ pub struct ReviewRecord {
     pub comments: Vec<String>,
 }
 
+impl ReviewRecord {
+    /// Whether this is a `change/` review of the code written against plan
+    /// `slug`: its target is a change and its `implements` names
+    /// `plan/<slug>`.
+    ///
+    /// This is the one rule for which change reviews implement a plan. The
+    /// plans extension's `plan show` lists every review it holds for; the
+    /// `reviewed` gate counts the approving ones among them. A review *on*
+    /// the plan document (targeting `plan/<slug>`) is not one, whatever its
+    /// `implements` says.
+    #[must_use]
+    pub fn is_change_review_of_plan(&self, slug: &str) -> bool {
+        matches!(self.target, ReviewTarget::Change { .. })
+            && matches!(&self.implements, Some(ItemRef::Plan { slug: plan }) if plan == slug)
+    }
+}
+
 /// An item operation's output that is not the shape its caller reads.
 fn malformed(op: &str, err: &serde_json::Error) -> ExtensionError {
     ExtensionError::new(
@@ -937,5 +954,46 @@ mod tests {
             "tasks.task-not-found",
             ErrorClass::NotFound
         )));
+    }
+
+    #[test]
+    fn a_change_review_of_a_plan_is_a_change_target_whose_implements_names_that_plan() {
+        let plan = |slug: &str| ItemRef::Plan {
+            slug: slug.to_string(),
+        };
+        let change = ReviewTarget::Change {
+            head: "abc".to_string(),
+            base: Some("def".to_string()),
+        };
+        let review = |target: ReviewTarget, implements: Option<ItemRef>| ReviewRecord {
+            id: "r1".to_string(),
+            author: "ed".to_string(),
+            target,
+            state: ReviewState::Submitted,
+            verdict: Some(Verdict::Approve),
+            submitted: None,
+            implements,
+            follows: None,
+            body: String::new(),
+            comments: Vec::new(),
+        };
+
+        let of_p1 = review(change.clone(), Some(plan("p1")));
+        assert!(of_p1.is_change_review_of_plan("p1"));
+        assert!(!of_p1.is_change_review_of_plan("p2"));
+        assert!(!review(change.clone(), None).is_change_review_of_plan("p1"));
+        assert!(
+            !review(
+                change,
+                Some(ItemRef::Task {
+                    slug: "p1".to_string()
+                })
+            )
+            .is_change_review_of_plan("p1")
+        );
+        assert!(
+            !review(ReviewTarget::Item(plan("p1")), Some(plan("p1")))
+                .is_change_review_of_plan("p1")
+        );
     }
 }

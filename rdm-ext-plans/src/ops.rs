@@ -245,8 +245,8 @@ pub fn filter_plans(
 
 /// The reviews of plan `slug`, as `plan show` lists them: first the reviews
 /// *on* the plan document (targeting `plan/<slug>`), then the `change/`
-/// reviews of the code written against it (whose `implements` names
-/// `plan/<slug>`), each in id order.
+/// reviews of the code written against it
+/// ([`ReviewRecord::is_change_review_of_plan`]), each in id order.
 ///
 /// Both come from one `review.records` read through `calls`, without
 /// bodies. With no extension offering it, the plan has no reviews to list.
@@ -265,19 +265,15 @@ pub fn plan_reviews(
         Err(err) if is_unoffered(&err) => Vec::new(),
         Err(err) => return Err(Error::Host(err)),
     };
-    let plan = ItemRef::Plan {
+    let on_plan = ReviewTarget::Item(ItemRef::Plan {
         slug: slug.to_string(),
-    };
-    let on_plan = ReviewTarget::Item(plan.clone());
+    });
     let (reviews, rest): (Vec<_>, Vec<_>) = records
         .into_iter()
         .partition(|review| review.target.same_item(&on_plan));
     let change_reviews = rest
         .into_iter()
-        .filter(|review| {
-            matches!(review.target, ReviewTarget::Change { .. })
-                && review.implements.as_ref() == Some(&plan)
-        })
+        .filter(|review| review.is_change_review_of_plan(slug))
         .collect();
     Ok((reviews, change_reviews))
 }
