@@ -4,12 +4,12 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
-use rdm_core::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, ROADMAP, builtin, is_reserved_roadmap_slug};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::{ParseError, Phase, PhaseStatus, Priority, Roadmap};
 use rdm_core::ops::update::{BodyUpdate, PriorityUpdate, TagsUpdate, TitleUpdate};
 use rdm_core::store::{DirEntryKind, RelPath, Store};
+use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, ROADMAP, is_reserved_roadmap_slug};
 
 /// Sort order for roadmap listings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -518,6 +518,7 @@ pub fn delete_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Resu
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
 /// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
 pub fn archive_roadmap(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &mut impl Store,
     project: &str,
     slug: &str,
@@ -551,7 +552,7 @@ pub fn archive_roadmap(
         }
     }
 
-    move_roadmap(store, project, slug, ACTIVE, ARCHIVE)
+    move_roadmap(kinds, store, project, slug, ACTIVE, ARCHIVE)
 }
 
 /// Restores an archived roadmap back to active status.
@@ -563,7 +564,12 @@ pub fn archive_roadmap(
 /// Returns [`CoreError::RoadmapNotFound`] if the archived roadmap doesn't exist,
 /// [`CoreError::DuplicateSlug`] if an active roadmap with the same slug exists,
 /// or [`CoreError::Io`] on file I/O failures.
-pub fn unarchive_roadmap(store: &mut impl Store, project: &str, slug: &str) -> Result<()> {
+pub fn unarchive_roadmap(
+    kinds: &rdm_core::kind::KindRegistry,
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+) -> Result<()> {
     let archived_file = rdm_core::paths::archived_roadmap_path(project, slug);
     if !store.exists(&archived_file) {
         return Err(CoreError::RoadmapNotFound(slug.to_string()).into());
@@ -574,7 +580,7 @@ pub fn unarchive_roadmap(store: &mut impl Store, project: &str, slug: &str) -> R
         return Err(CoreError::DuplicateSlug(slug.to_string()).into());
     }
 
-    move_roadmap(store, project, slug, ARCHIVE, ACTIVE)
+    move_roadmap(kinds, store, project, slug, ARCHIVE, ACTIVE)
 }
 
 /// Moves roadmap `slug` from layout `from` to layout `to`, staged in the
@@ -584,13 +590,14 @@ pub fn unarchive_roadmap(store: &mut impl Store, project: &str, slug: &str) -> R
 /// directory holds (a file no kind declares, say) with a path-level move.
 /// Nothing is committed; the whole move lands with the caller's one flush.
 fn move_roadmap(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &mut impl Store,
     project: &str,
     slug: &str,
     from: &str,
     to: &str,
 ) -> Result<()> {
-    let registry = builtin();
+    let registry = kinds;
     let phases = registry.enumerate(
         store,
         PHASE,
@@ -1205,6 +1212,7 @@ mod tests {
         .unwrap();
         for (number, slug) in [(1, "a"), (2, "b"), (3, "c")] {
             crate::ops::phase::create_phase(
+                rdm_core::builtin_kinds::builtin(),
                 &mut store,
                 crate::ops::phase::CreatePhase {
                     project: "acme",

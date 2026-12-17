@@ -27,56 +27,17 @@ use crate::document::DeclaredKeys;
 use crate::error::{Error, Result};
 use crate::kernel::error::ViewError;
 use crate::kind::{
-    Alias, AliasForm, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout,
-    Parts, ReferenceField, Roles,
+    Alias, Backlink, DocRef, FieldCommit, KindHooks, KindRegistry, KindSpec, Layout, Parts,
+    ReferenceField, Roles,
 };
 use crate::model::{PHASE_STATUSES, Phase, Plan, Review, Roadmap, TASK_STATUSES, Task};
 use crate::store::RelPath;
 
-/// The roadmap kind's name.
-pub const ROADMAP: &str = "roadmap";
-/// The phase kind's name.
-pub const PHASE: &str = "phase";
-/// The task kind's name.
-pub const TASK: &str = "task";
-/// The implementation-plan kind's name.
-pub const PLAN: &str = "plan";
-/// The review kind's name.
-pub const REVIEW: &str = "review";
-
-/// The `implements` reference field of plans and reviews, and the relation
-/// its entries express.
-pub const IMPLEMENTS: &str = "implements";
-
-/// The name reserved for code-change review targets (`change/<sha>`): never
-/// a kind, so never a link.
-pub const CHANGE: &str = "change";
-
-/// What [`CHANGE`] names, for a link that names it.
-const CHANGE_NOTE: &str = "a change/<sha> review target, not a linkable document — link the commit with rdm:src@<sha>, or code at it with rdm:src/<path>@<sha>";
-
-/// Roadmap slugs reserved for rdm's own use — never a valid roadmap slug.
-///
-/// `task` is the `task/<slug>` item-reference prefix (`rdm worktree`,
-/// `rdm review --on task/<slug>`); `plan` is the implementation-plan
-/// reference kind (`rdm:plan/<slug>`, `rdm review --on plan/<slug>`); `src` is
-/// the `rdm:src/` code-link and `rdm:src@<sha>` commit-link prefix; `change` is the code-change review-target kind
-/// (`rdm review --on change/<sha>`), which is deliberately *not* a link kind
-/// (see [`CHANGE`]). They are part of the roadmap kind's ID grammar, which
-/// item-reference parsing and `rdm verify` read too; creating a roadmap
-/// refuses them.
-pub const RESERVED_ROADMAP_SLUGS: &[&str] = &["task", "plan", "src", "change"];
-
-/// Whether `slug` is reserved and therefore invalid as a roadmap slug.
-#[must_use]
-pub fn is_reserved_roadmap_slug(slug: &str) -> bool {
-    RESERVED_ROADMAP_SLUGS.contains(&slug)
-}
-
-/// The layout of every kind's live documents.
-pub const ACTIVE: &str = "active";
-/// The layout of archived roadmaps and their phases.
-pub const ARCHIVE: &str = "archive";
+pub use crate::vocabulary::{
+    ACTIVE, ARCHIVE, CHANGE, IMPLEMENTS, PHASE, PLAN, RESERVED_ROADMAP_SLUGS, REVIEW, ROADMAP,
+    TASK, is_reserved_roadmap_slug, legacy_phase_remainder, phase_stem_alias_form,
+};
+use crate::vocabulary::{PHASE_LEGACY, PHASE_NUMBER};
 
 /// Parses `text`, stored at `path`, as a document of `T`, the check alias
 /// resolution runs on every document it reads. A refusal carries the
@@ -166,11 +127,11 @@ static PHASE_KIND: KindSpec = KindSpec {
     aliases: &[
         Alias {
             var: "stem",
-            form: AliasForm::U32 { field: "phase" },
+            form: PHASE_NUMBER,
         },
         Alias {
             var: "stem",
-            form: AliasForm::NumberedPrefix { prefix: "phase-" },
+            form: PHASE_LEGACY,
         },
     ],
     roles: Roles {
@@ -345,15 +306,12 @@ fn review_missing(doc: &DocRef) -> ViewError {
 }
 
 static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
-    let mut registry = KindRegistry::new();
+    let mut registry = crate::vocabulary::base_registry().clone();
     for spec in [ROADMAP_KIND, PHASE_KIND, TASK_KIND, PLAN_KIND, REVIEW_KIND] {
         registry
             .register(spec)
             .expect("every builtin kind spec is well formed");
     }
-    registry
-        .reserve(CHANGE, CHANGE_NOTE)
-        .expect("no builtin kind is named change");
     registry
 });
 
@@ -380,57 +338,6 @@ static BUILTIN: LazyLock<KindRegistry> = LazyLock::new(|| {
 #[must_use]
 pub fn builtin() -> &'static KindRegistry {
     &BUILTIN
-}
-
-/// The `<slug>` a legacy `phase-<n>-<slug>` phase stem stands for, or `None`
-/// when `stem` is not spelled that way: the remainder of the phase kind's
-/// numbered-prefix alias ([`AliasForm::remainder`]), so nothing outside
-/// the kind declaration spells the prefix.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::builtin_kinds::legacy_phase_remainder;
-///
-/// assert_eq!(legacy_phase_remainder("phase-3-ship"), Some("ship"));
-/// assert_eq!(legacy_phase_remainder("ship"), None);
-/// assert_eq!(legacy_phase_remainder("3"), None);
-/// ```
-#[must_use]
-pub fn legacy_phase_remainder(stem: &str) -> Option<&str> {
-    PHASE_KIND
-        .aliases
-        .iter()
-        .find_map(|alias| alias.form.remainder(stem))
-}
-
-/// The form of the phase kind's `stem` alias `identifier` is spelled in —
-/// [`AliasForm::U32`] for a phase number, which stands for the phase whose
-/// `phase:` field holds it, [`AliasForm::NumberedPrefix`] for a legacy
-/// `phase-<n>-<slug>` stem — or `None` for an identifier that stands for
-/// itself. The one reading of which alias a phase identifier is in, so
-/// nothing outside the kind declaration asks the phase kind for its `stem`
-/// alias.
-///
-/// # Examples
-///
-/// ```
-/// use rdm_core::builtin_kinds::phase_stem_alias_form;
-/// use rdm_core::kind::AliasForm;
-///
-/// assert!(matches!(phase_stem_alias_form("3"), Some(AliasForm::U32 { .. })));
-/// assert!(matches!(
-///     phase_stem_alias_form("phase-3-ship"),
-///     Some(AliasForm::NumberedPrefix { .. })
-/// ));
-/// assert_eq!(phase_stem_alias_form("ship"), None);
-/// ```
-#[must_use]
-pub fn phase_stem_alias_form(identifier: &str) -> Option<AliasForm> {
-    builtin()
-        .kind(PHASE)
-        .and_then(|kind| kind.alias_for("stem", identifier))
-        .map(|alias| alias.form)
 }
 
 /// Task documents written straight through the task kind's typed view, for
@@ -495,23 +402,6 @@ pub(crate) mod task_seed_support {
             unknown: UnknownKeys::default(),
         };
         crate::io::write_task(store, req.project, req.slug, &doc)?;
-        Ok(doc)
-    }
-
-    /// Moves task `slug` of `project` to `status`, stamping `completed`
-    /// today on a terminal status and clearing it otherwise.
-    pub(crate) fn set_task_status(
-        store: &mut impl Store,
-        project: &str,
-        slug: &str,
-        status: TaskStatus,
-    ) -> Result<Document<Task>> {
-        let mut doc = crate::io::load_task(store, project, slug)?;
-        doc.frontmatter.status = status;
-        doc.frontmatter.completed = status
-            .is_terminal()
-            .then(|| chrono::Local::now().date_naive());
-        crate::io::write_task(store, project, slug, &doc)?;
         Ok(doc)
     }
 }
@@ -606,14 +496,6 @@ pub(crate) mod roadmap_seed_support {
         req: SeedPhase<'_>,
     ) -> Result<Document<Phase>> {
         seed_phase_as(store, req, |number, slug| format!("phase-{number}-{slug}"))
-    }
-
-    /// As [`seed_phase`], but the phase's stem is its bare slug.
-    pub(crate) fn seed_bare_phase(
-        store: &mut impl Store,
-        req: SeedPhase<'_>,
-    ) -> Result<Document<Phase>> {
-        seed_phase_as(store, req, |_, slug| slug.to_string())
     }
 
     /// Writes `req` as a phase under the stem `stem` makes of its number
@@ -1152,7 +1034,10 @@ mod tests {
     #[test]
     fn change_is_reserved_and_never_a_kind() {
         assert!(builtin().kind(CHANGE).is_none());
-        assert_eq!(builtin().reserved(CHANGE), Some(CHANGE_NOTE));
+        assert_eq!(
+            builtin().reserved(CHANGE),
+            Some(crate::vocabulary::CHANGE_NOTE)
+        );
     }
 
     #[test]
@@ -1198,14 +1083,14 @@ mod tests {
         for value in ["1", "+2", "0"] {
             assert_eq!(
                 phase_stem_alias_form(value),
-                Some(AliasForm::U32 { field: "phase" }),
+                Some(crate::kind::AliasForm::U32 { field: "phase" }),
                 "{value}"
             );
         }
         for value in ["phase-1-a", "phase-10-a-b"] {
             assert_eq!(
                 phase_stem_alias_form(value),
-                Some(AliasForm::NumberedPrefix { prefix: "phase-" }),
+                Some(crate::kind::AliasForm::NumberedPrefix { prefix: "phase-" }),
                 "{value}"
             );
         }

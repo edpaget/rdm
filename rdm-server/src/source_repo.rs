@@ -57,15 +57,17 @@ pub fn resolve_review_for_project(
     // `MemorySourceRepo` only names the type of `None`; it is never built.
     let no_source = None::<&MemorySourceRepo>;
     if !matches!(review.target, rdm_core::model::ReviewTarget::Change { .. }) {
-        return resolve_review(store, project, review, no_source);
+        return resolve_review(crate::host::kinds(), store, project, review, no_source);
     }
     #[cfg(feature = "git")]
     {
         match source_for(store, project) {
-            Ok(source) => resolve_review(store, project, review, Some(&source)),
+            Ok(source) => {
+                resolve_review(crate::host::kinds(), store, project, review, Some(&source))
+            }
             Err(note) => ReviewResolution {
                 source_note: Some(note),
-                ..resolve_review(store, project, review, no_source)
+                ..resolve_review(crate::host::kinds(), store, project, review, no_source)
             },
         }
     }
@@ -77,7 +79,7 @@ pub fn resolve_review_for_project(
             source_note: Some(format!(
                 "{NO_RESOLUTION_NOTE} — this build has no git support"
             )),
-            ..resolve_review(store, project, review, no_source)
+            ..resolve_review(crate::host::kinds(), store, project, review, no_source)
         }
     }
 }

@@ -79,7 +79,7 @@ pub fn resolved_config(
     env: &BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, ResolvedSetting>> {
     use rdm_core::config::{GlobalConfig, PROJECT_SCOPABLE_KEYS, resolve_scoped_value};
-    let store = rdm_store_fs::FsStore::new(dir).with_kinds(rdm_core::builtin_kinds::builtin());
+    let store = rdm_store_fs::FsStore::new(dir).with_kinds(crate::kinds());
     let repo = rdm_core::io::load_config(&store).ok()?;
     let global = GlobalConfig::default();
     let mut out = BTreeMap::new();
@@ -228,7 +228,7 @@ pub fn classify(prev: &[PhaseState], cur: &[PhaseState]) -> Classification {
 ///
 /// rdm-core's error when the plan repo cannot be read.
 pub fn read_phases(dir: &Path, project: &str) -> Result<Vec<PhaseState>, String> {
-    let store = rdm_store_fs::FsStore::new(dir).with_kinds(rdm_core::builtin_kinds::builtin());
+    let store = rdm_store_fs::FsStore::new(dir).with_kinds(crate::kinds());
     match rdm_core::io::list_phases(&store, project, ROADMAP) {
         Ok(phases) => Ok(phases
             .into_iter()

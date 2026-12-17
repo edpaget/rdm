@@ -544,7 +544,8 @@ fn resolve_alias_in(
         .ok_or_else(|| Error::PhaseNotFound(identifier.to_string()))
 }
 
-/// Lists the plans implementing `target`, slug-sorted.
+/// Lists the plans implementing `target`, slug-sorted, folding phase
+/// numbers through the phase kind of `kinds`.
 ///
 /// Both the caller's `target` and each plan's stored `implements` are
 /// folded by [`crate::item_ref::canonical_item_ref`] first, so
@@ -561,15 +562,20 @@ fn resolve_alias_in(
 /// Same as [`list_plans`], plus any genuine store failure while folding a
 /// numeric phase stem.
 pub fn plans_implementing(
+    kinds: &crate::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     target: &crate::item_ref::ItemRef,
 ) -> Result<Vec<(String, Document<Plan>)>> {
-    let wanted = crate::item_ref::canonical_item_ref(store, project, target)?;
+    let wanted = crate::item_ref::canonical_item_ref(kinds, store, project, target)?;
     let mut kept = Vec::new();
     for (slug, doc) in list_plans(store, project)? {
-        let actual =
-            crate::item_ref::canonical_item_ref(store, project, &doc.frontmatter.implements)?;
+        let actual = crate::item_ref::canonical_item_ref(
+            kinds,
+            store,
+            project,
+            &doc.frontmatter.implements,
+        )?;
         if actual == wanted {
             kept.push((slug, doc));
         }
@@ -2704,6 +2710,7 @@ Draft in progress.
 
             for query in ["2", "phase-2-ship"] {
                 let found = plans_implementing(
+                    crate::builtin_kinds::builtin(),
                     &store,
                     "test",
                     &ItemRef::Phase {
@@ -2722,6 +2729,7 @@ Draft in progress.
             let mut store = setup_store();
             create(&mut store, "impl-login", task_ref()).unwrap();
             let found = plans_implementing(
+                crate::builtin_kinds::builtin(),
                 &store,
                 "test",
                 &ItemRef::Phase {

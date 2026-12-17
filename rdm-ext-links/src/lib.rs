@@ -246,7 +246,7 @@ impl Extension for LinksExtension {
                 let CheckInput { project, on } = KIT.input(raw)?;
                 let target = on
                     .as_deref()
-                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
+                    .map(|r| rdm_core::model::parse_review_target_ref(kinds, &store, &project, r))
                     .transpose()
                     .map_err(core)?;
                 let mut report = match &target {
@@ -306,7 +306,7 @@ impl Extension for LinksExtension {
             }
             "link.list" => {
                 let ListInput { project, on } = KIT.input(raw)?;
-                let target = rdm_core::model::parse_review_target_ref(&store, &project, &on)
+                let target = rdm_core::model::parse_review_target_ref(kinds, &store, &project, &on)
                     .map_err(core)?;
                 let (_doc_ref, edges, containing_commit) = target
                     .document()
@@ -364,9 +364,11 @@ impl Extension for LinksExtension {
                 let target =
                     rdm_core::ops::links::parse_backlink_target(kinds, &reference, |item| {
                         Ok(
-                            rdm_core::model::parse_review_target_ref(&store, &project, item)?
-                                .document()?
-                                .doc_ref(),
+                            rdm_core::model::parse_review_target_ref(
+                                kinds, &store, &project, item,
+                            )?
+                            .document()?
+                            .doc_ref(),
                         )
                     })
                     .map_err(core)?;
@@ -400,11 +402,12 @@ impl Extension for LinksExtension {
             }
             "migrate.links" => {
                 let MigrateInput { dry_run } = KIT.input(raw)?;
-                let planned = rdm_core::ops::migrate::plan_link_migration(&store).map_err(core)?;
+                let planned =
+                    rdm_core::ops::migrate::plan_link_migration(kinds, &store).map_err(core)?;
                 let migration = if dry_run || planned.is_empty() {
                     planned
                 } else {
-                    rdm_core::ops::migrate::migrate_links(&mut store).map_err(core)?
+                    rdm_core::ops::migrate::migrate_links(kinds, &mut store).map_err(core)?
                 };
                 KIT.output(MigrateLinksJson::new(&migration, dry_run))
             }

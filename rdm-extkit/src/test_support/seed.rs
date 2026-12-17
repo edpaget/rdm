@@ -1,12 +1,96 @@
-//! Roadmaps and phases written straight through their kinds' typed view
-//! (`rdm_core::io`), for tests whose subject is not a roadmap or phase
-//! operation: those operations live in the roadmaps extension, which no
-//! other extension depends on.
+//! Roadmaps, phases and tasks written straight through their kinds' typed
+//! view (`rdm_core::io`), for tests whose subject is not a roadmap, phase
+//! or task operation: those operations live in the roadmaps and tasks
+//! extensions, which no other extension depends on.
 
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::error::Result;
-use rdm_core::model::{Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
+use rdm_core::model::{
+    Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap, Task, TaskStatus,
+};
 use rdm_core::store::Store;
+
+/// A task [`seed_task`] writes. `priority` defaults to medium, `tags` to
+/// none and `body` to empty.
+#[derive(Debug, Clone)]
+pub struct SeedTask<'a> {
+    /// Project the task belongs to.
+    pub project: &'a str,
+    /// Slug (file name) of the task.
+    pub slug: &'a str,
+    /// Human-readable title.
+    pub title: &'a str,
+    /// Priority level.
+    pub priority: Priority,
+    /// Tags, normalized on write.
+    pub tags: Option<Vec<String>>,
+    /// Markdown body; `None` is empty.
+    pub body: Option<&'a str>,
+}
+
+impl Default for SeedTask<'_> {
+    fn default() -> Self {
+        SeedTask {
+            project: "",
+            slug: "",
+            title: "",
+            priority: Priority::Medium,
+            tags: None,
+            body: None,
+        }
+    }
+}
+
+/// Writes `req` as an open task created today.
+///
+/// # Errors
+///
+/// The write's error.
+pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<Document<Task>> {
+    let doc = Document {
+        frontmatter: Task {
+            project: req.project.to_string(),
+            title: req.title.to_string(),
+            status: TaskStatus::Open,
+            priority: req.priority,
+            created: chrono::Local::now().date_naive(),
+            tags: rdm_core::tags::normalize_optional_tags(req.tags),
+            completed: None,
+            commit: None,
+            review_sha: None,
+            review_branch: None,
+            started_head: None,
+            close_reason: None,
+            gate_override: None,
+        },
+        body: req.body.unwrap_or_default().to_string(),
+        unknown: UnknownKeys::default(),
+    };
+    rdm_core::io::write_task(store, req.project, req.slug, &doc)?;
+    Ok(doc)
+}
+
+/// Moves task `slug` of `project` to `status`, stamping `completed` today
+/// on a terminal status and clearing it otherwise.
+///
+/// # Errors
+///
+/// [`rdm_core::error::Error::TaskNotFound`] if the task does not exist, or
+/// the write's error.
+pub fn set_task_status(
+    store: &mut impl Store,
+    project: &str,
+    slug: &str,
+    status: TaskStatus,
+) -> Result<Document<Task>> {
+    let mut doc = rdm_core::io::load_task(store, project, slug)?;
+    doc.frontmatter.status = status;
+    doc.frontmatter.completed = status
+        .is_terminal()
+        .then(|| chrono::Local::now().date_naive());
+    rdm_core::io::write_task(store, project, slug, &doc)?;
+    Ok(doc)
+}
 
 /// A roadmap [`seed_roadmap`] writes; every optional field defaults to
 /// none and `body` to empty.

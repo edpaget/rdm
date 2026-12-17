@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 
 use crate::anchor::LineRange;
 use crate::error::{Error, Result};
-use rdm_core::builtin_kinds::{ACTIVE, REVIEW, builtin};
+use rdm_core::builtin_kinds::{ACTIVE, REVIEW};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
@@ -135,6 +135,16 @@ fn phase_stem_exists<S: Store + Calls>(
 /// Validates that a review target currently exists in the plan repo. A
 /// roadmap, phase or task is read through the host's `roadmap.get`,
 /// `phase.get` or `task.get`, whoever serves it; a plan by its path.
+/// Whether `item`'s document is stored in `project`, at the path the
+/// host's kind registry gives it ([`Calls::kinds`]): how this extension
+/// finds a document of a kind it does not own.
+fn item_exists(store: &(impl Store + Calls), project: &str, item: &ItemRef) -> bool {
+    store
+        .kinds()
+        .doc_path(&item.doc_ref(), project)
+        .is_some_and(|path| store.exists(&path))
+}
+
 fn validate_target_exists<S: Store + Calls>(
     store: &mut S,
     project: &str,
@@ -158,8 +168,8 @@ fn validate_target_exists<S: Store + Calls>(
                 return Err(Error::ReviewTargetMissing(format!("task '{slug}'")));
             }
         }
-        ReviewTarget::Item(ItemRef::Plan { slug }) => {
-            if !store.exists(&rdm_core::paths::plan_path(project, slug)) {
+        ReviewTarget::Item(item @ ItemRef::Plan { slug }) => {
+            if !item_exists(store, project, item) {
                 return Err(Error::ReviewTargetMissing(format!("plan '{slug}'")));
             }
         }
@@ -352,10 +362,10 @@ pub fn create_review<S: VersionedStore + Calls>(
             if !matches!(target, ReviewTarget::Change { .. }) {
                 return Err(Error::ReviewImplementsNotApplicable(target.label()));
             }
-            let ReviewTarget::Item(ItemRef::Plan { slug }) = &plan_ref else {
+            let ReviewTarget::Item(plan @ ItemRef::Plan { slug }) = &plan_ref else {
                 return Err(Error::ReviewImplementsInvalidKind(plan_ref.label()));
             };
-            if !store.exists(&rdm_core::paths::plan_path(project, slug)) {
+            if !item_exists(store, project, plan) {
                 return Err(Error::ReviewImplementsMissing(slug.clone()));
             }
             Some(ItemRef::Plan { slug: slug.clone() })
@@ -826,6 +836,7 @@ pub fn add_comment_with_anchor<S: SourceRepo>(
                 Ok(None)
             } else {
                 let (body, at) = crate::anchor::body_for_comment(
+                    store.kinds(),
                     store,
                     req.project,
                     &review.frontmatter,
@@ -1621,12 +1632,13 @@ fn review_annotations(
 /// What loading a review raises when its stored text does not parse, or
 /// the store's read errors.
 pub fn comment_annotations(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &impl Store,
     source: &dyn rdm_core::source::SourceRepo,
     project: &str,
     query: &rdm_core::kind_links::AnnotationQuery,
 ) -> Result<Vec<rdm_core::kind_links::PartAnnotation>> {
-    let mut found = builtin().enumerate(store, REVIEW, Some(ACTIVE), &[("project", project)])?;
+    let mut found = kinds.enumerate(store, REVIEW, Some(ACTIVE), &[("project", project)])?;
     found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
     let mut out = Vec::new();
     for doc in found {
@@ -1660,7 +1672,7 @@ pub fn code_annotations(
     target: &rdm_core::ops::links::BacklinkTarget,
 ) -> Result<Vec<rdm_core::ops::links::CodeAnnotation>> {
     let query = rdm_core::ops::links::annotation_query(source, target)?;
-    let parts = comment_annotations(store, source, project, &query)?;
+    let parts = comment_annotations(kinds, store, source, project, &query)?;
     Ok(rdm_core::ops::links::code_annotations(
         kinds, store, source, project, target, parts,
     )?)
@@ -1756,7 +1768,7 @@ pub struct ReviewResolution {
 ///     comments: vec![comment],
 /// };
 ///
-/// let reading = resolve_review(&MemoryStore::new(), "demo", &review, None::<&MemorySourceRepo>);
+/// let reading = resolve_review(rdm_core::builtin_kinds::builtin(), &MemoryStore::new(), "demo", &review, None::<&MemorySourceRepo>);
 /// assert_eq!(reading.source_note, None);
 /// assert_eq!(reading.targets[0].level, TargetLevel::File);
 /// assert_eq!(reading.targets[0].link.to_string(), format!("rdm:src/src/lib.rs@{head}"));
@@ -1764,6 +1776,7 @@ pub struct ReviewResolution {
 /// ```
 #[must_use]
 pub fn resolve_review(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review: &Review,
@@ -1772,7 +1785,7 @@ pub fn resolve_review(
     let targets = crate::comment_target::comment_targets(source, review);
     if !matches!(review.target, ReviewTarget::Change { .. }) {
         return ReviewResolution {
-            resolutions: crate::anchor::resolve_comments(store, project, review),
+            resolutions: crate::anchor::resolve_comments(kinds, store, project, review),
             comment_notes: Vec::new(),
             source_note: None,
             targets,
@@ -1810,6 +1823,7 @@ pub fn resolve_review(
 /// reported as the read's `source_note`. A review of any other target reads
 /// no source, whatever `source` is.
 pub fn read_review<S: SourceRepo>(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review: &Review,
@@ -1817,13 +1831,13 @@ pub fn read_review<S: SourceRepo>(
 ) -> ReviewResolution {
     let no_source = None::<&S>;
     if !matches!(review.target, ReviewTarget::Change { .. }) {
-        return resolve_review(store, project, review, no_source);
+        return resolve_review(kinds, store, project, review, no_source);
     }
     match source {
-        Ok(source) => resolve_review(store, project, review, source),
+        Ok(source) => resolve_review(kinds, store, project, review, source),
         Err(note) => ReviewResolution {
             source_note: Some(note),
-            ..resolve_review(store, project, review, no_source)
+            ..resolve_review(kinds, store, project, review, no_source)
         },
     }
 }
@@ -1836,6 +1850,7 @@ pub fn read_review<S: SourceRepo>(
 ///
 /// As [`get_review`].
 pub fn review_view<S: SourceRepo>(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &impl VersionedStore,
     project: &str,
     review_id: &str,
@@ -1843,7 +1858,7 @@ pub fn review_view<S: SourceRepo>(
     source: std::result::Result<Option<&S>, String>,
 ) -> Result<crate::json::ReviewJson> {
     let mut doc = get_review(store, project, review_id)?;
-    let reading = read_review(store, project, &doc.frontmatter, source);
+    let reading = read_review(kinds, store, project, &doc.frontmatter, source);
     if no_body {
         doc.body = String::new();
         for comment in &mut doc.frontmatter.comments {
@@ -3325,7 +3340,13 @@ mod tests {
     #[test]
     fn parse_target_ref_roadmap() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(&store, "test", "roadmap/alpha").unwrap();
+        let target = parse_review_target_ref(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            "roadmap/alpha",
+        )
+        .unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Roadmap {
@@ -3337,7 +3358,13 @@ mod tests {
     #[test]
     fn parse_target_ref_task() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(&store, "test", "task/fix-login").unwrap();
+        let target = parse_review_target_ref(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            "task/fix-login",
+        )
+        .unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Task {
@@ -3349,7 +3376,13 @@ mod tests {
     #[test]
     fn parse_target_ref_phase_by_stem() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(&store, "test", "phase/alpha/phase-1-one").unwrap();
+        let target = parse_review_target_ref(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            "phase/alpha/phase-1-one",
+        )
+        .unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Phase {
@@ -3362,7 +3395,13 @@ mod tests {
     #[test]
     fn parse_target_ref_phase_by_number() {
         let store = setup_store_with_items();
-        let target = parse_review_target_ref(&store, "test", "phase/alpha/1").unwrap();
+        let target = parse_review_target_ref(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            "phase/alpha/1",
+        )
+        .unwrap();
         assert_eq!(
             target,
             ReviewTarget::Item(ItemRef::Phase {
@@ -3388,7 +3427,9 @@ mod tests {
             "phase/alpha/1/extra",
             "widget/alpha",
         ] {
-            let err = parse_review_target_ref(&store, "test", bad).unwrap_err();
+            let err =
+                parse_review_target_ref(rdm_core::builtin_kinds::builtin(), &store, "test", bad)
+                    .unwrap_err();
             assert!(
                 matches!(err, CoreError::InvalidReviewTargetRef(_)),
                 "{bad:?} should be invalid, got {err:?}"
@@ -3417,7 +3458,13 @@ mod tests {
     #[test]
     fn parse_target_ref_unknown_phase_number_errors() {
         let store = setup_store_with_items();
-        let err = parse_review_target_ref(&store, "test", "phase/alpha/9").unwrap_err();
+        let err = parse_review_target_ref(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            "phase/alpha/9",
+        )
+        .unwrap_err();
         assert!(matches!(err, CoreError::PhaseNotFound(_)), "got {err:?}");
     }
 
@@ -5763,10 +5810,16 @@ mod resolve_review_tests {
             }),
             vec![anchored, body_only],
         );
-        let reading = resolve_review(&store, "test", &r, none());
+        let reading = resolve_review(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            &r,
+            none(),
+        );
         assert_eq!(
             reading.resolutions,
-            crate::anchor::resolve_comments(&store, "test", &r)
+            crate::anchor::resolve_comments(rdm_core::builtin_kinds::builtin(), &store, "test", &r)
         );
         assert!(reading.comment_notes.is_empty());
         assert_eq!(reading.source_note, None);
@@ -5782,7 +5835,13 @@ mod resolve_review_tests {
 
     #[test]
     fn a_change_review_with_no_source_fails_open_on_every_comment() {
-        let reading = resolve_review(&MemoryStore::new(), "test", &change_review(), none());
+        let reading = resolve_review(
+            rdm_core::builtin_kinds::builtin(),
+            &MemoryStore::new(),
+            "test",
+            &change_review(),
+            none(),
+        );
         assert!(
             reading
                 .resolutions
@@ -5816,7 +5875,13 @@ mod resolve_review_tests {
         let source = MemorySourceRepo::new()
             .with_head(&"c".repeat(40))
             .with_missing_rev(HEAD);
-        let reading = resolve_review(&MemoryStore::new(), "test", &change_review(), Some(&source));
+        let reading = resolve_review(
+            rdm_core::builtin_kinds::builtin(),
+            &MemoryStore::new(),
+            "test",
+            &change_review(),
+            Some(&source),
+        );
         let note = reading.source_note.expect("a head-not-in-source note");
         assert!(note.contains(HEAD), "{note}");
         assert_unverified_file(&reading.targets[0]);
@@ -5831,7 +5896,13 @@ mod resolve_review_tests {
             "src/lib.rs",
             "fn main() {}\n",
         );
-        let reading = resolve_review(&MemoryStore::new(), "test", &change_review(), Some(&source));
+        let reading = resolve_review(
+            rdm_core::builtin_kinds::builtin(),
+            &MemoryStore::new(),
+            "test",
+            &change_review(),
+            Some(&source),
+        );
         let note = reading.source_note.expect("a tip note");
         assert!(note.contains("no resolvable HEAD"), "{note}");
         assert_eq!(reading.targets[0].level, TargetLevel::File);
@@ -5845,7 +5916,13 @@ mod resolve_review_tests {
             .with_head(HEAD)
             .with_file(HEAD, "src/lib.rs", "fn main() {}\n");
         let r = change_review();
-        let reading = resolve_review(&MemoryStore::new(), "test", &r, Some(&source));
+        let reading = resolve_review(
+            rdm_core::builtin_kinds::builtin(),
+            &MemoryStore::new(),
+            "test",
+            &r,
+            Some(&source),
+        );
         let (resolutions, comment_notes, source_note) =
             crate::change::resolve_change_review(&source, &r);
         let expected_targets: Vec<CommentTarget> = r

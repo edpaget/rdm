@@ -164,6 +164,7 @@ pub fn run(
             };
             let all = rdm_core::io::list_plans(store, &project).context("failed to list plans")?;
             let filtered = rdm_ext_plans::ops::filter_plans(
+                crate::extensions::kinds(),
                 store,
                 &project,
                 all,

@@ -39,11 +39,14 @@ pub fn run(
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
     let parsed = rdm_core::ops::links::parse_backlink_target(kinds(), &reference, |item| {
-        Ok(
-            rdm_core::model::parse_review_target_ref(store, &project, item)?
-                .document()?
-                .doc_ref(),
-        )
+        Ok(rdm_core::model::parse_review_target_ref(
+            crate::extensions::kinds(),
+            store,
+            &project,
+            item,
+        )?
+        .document()?
+        .doc_ref())
     });
     let target = match parsed {
         Ok(target) => target,

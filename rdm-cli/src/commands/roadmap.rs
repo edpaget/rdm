@@ -257,14 +257,25 @@ pub fn run(
         } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to archive roadmap", |s| {
-                rdm_ext_roadmaps::ops::roadmap::archive_roadmap(s, &project, &slug, force)
+                rdm_ext_roadmaps::ops::roadmap::archive_roadmap(
+                    crate::extensions::kinds(),
+                    s,
+                    &project,
+                    &slug,
+                    force,
+                )
             })?;
             println!("Archived roadmap '{slug}' from project '{project}'");
         }
         RoadmapCommand::Unarchive { slug, project } => {
             let project = paths::resolve_project(project, repo_config)?;
             commit_mutation(store, "failed to unarchive roadmap", |s| {
-                rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(s, &project, &slug)
+                rdm_ext_roadmaps::ops::roadmap::unarchive_roadmap(
+                    crate::extensions::kinds(),
+                    s,
+                    &project,
+                    &slug,
+                )
             })?;
             println!("Restored roadmap '{slug}' to project '{project}'");
         }

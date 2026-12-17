@@ -40,7 +40,7 @@
 use chrono::NaiveDate;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::json::PlanRefJson;
-use rdm_core::kind::Lifecycle;
+use rdm_core::kind::{KindRegistry, Lifecycle};
 use rdm_core::model::{Difficulty, ModelTier, Priority, ReviewTarget};
 use rdm_core::store::{DirEntry, RelPath, Revision, Store, VersionedStore};
 use rdm_host::{CallContext, ErrorClass, ExtensionError, ExtensionHost, HostStore, Ports};
@@ -55,11 +55,21 @@ pub trait Calls {
     ///
     /// The operation's failure, as an operation reports it.
     fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError>;
+
+    /// The registry of the kinds the host these calls reach assembled: how
+    /// a caller that is not a kind's owner finds that kind's documents
+    /// (`kinds().doc_path(&item.doc_ref(), project)`) without naming the
+    /// owner's path builders.
+    fn kinds(&self) -> &KindRegistry;
 }
 
 impl<T: Calls + ?Sized> Calls for &mut T {
     fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
         (**self).call(op, input)
+    }
+
+    fn kinds(&self) -> &KindRegistry {
+        (**self).kinds()
     }
 }
 
@@ -67,6 +77,10 @@ impl<T: Calls + ?Sized> Calls for &mut T {
 impl Calls for HostStore<'_> {
     fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
         self.host().call(op, input).map_err(ExtensionError::from)
+    }
+
+    fn kinds(&self) -> &KindRegistry {
+        self.host_ref().kinds()
     }
 }
 
@@ -100,6 +114,10 @@ impl<S: VersionedStore> Calls for TopLevel<'_, '_, S> {
             .call(Ports::new(&mut *self.store, &self.context), op, input)
             .map(|outcome| outcome.output)
             .map_err(ExtensionError::from)
+    }
+
+    fn kinds(&self) -> &KindRegistry {
+        self.host.kinds()
     }
 }
 
@@ -141,6 +159,10 @@ impl<S: VersionedStore> Calls for Hosted<'_, '_, S> {
             .call(Ports::new(&mut joined, &self.context), op, input)
             .map(|outcome| outcome.output)
             .map_err(ExtensionError::from)
+    }
+
+    fn kinds(&self) -> &KindRegistry {
+        self.host.kinds()
     }
 }
 
@@ -257,7 +279,7 @@ impl<S: VersionedStore> VersionedStore for Joined<'_, S> {
 /// must be resolved through `phase.get` before it names a file.
 #[must_use]
 pub fn is_stem_alias(identifier: &str) -> bool {
-    rdm_core::builtin_kinds::phase_stem_alias_form(identifier).is_some()
+    rdm_core::vocabulary::phase_stem_alias_form(identifier).is_some()
 }
 
 /// Whether `identifier` is a phase number: the `phase` kind's numeric
@@ -266,7 +288,7 @@ pub fn is_stem_alias(identifier: &str) -> bool {
 #[must_use]
 pub fn is_phase_number(identifier: &str) -> bool {
     matches!(
-        rdm_core::builtin_kinds::phase_stem_alias_form(identifier),
+        rdm_core::vocabulary::phase_stem_alias_form(identifier),
         Some(rdm_core::kind::AliasForm::U32 { .. })
     )
 }

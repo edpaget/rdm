@@ -9,11 +9,11 @@
 //! the path the kind registry gives it, never through the task kind's typed
 //! view.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::doc::Doc;
 use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
+use rdm_core::kind::KindRegistry;
 use rdm_core::model::{Phase, PhaseStatus, Roadmap, Task};
 use rdm_core::store::{RelPath, Store};
 use rdm_extkit::items::{Calls, PlanItems, TaskRecord};
@@ -28,15 +28,16 @@ fn read_task<S: Store + Calls>(store: &mut S, project: &str, slug: &str) -> Resu
         .ok_or_else(|| CoreError::TaskNotFound(slug.to_string()).into())
 }
 
-/// Where the task `slug`'s document lives, as the kind registry places it.
-fn task_path(project: &str, slug: &str) -> Result<RelPath> {
+/// Where the task `slug`'s document lives, as the host's kind registry
+/// places it.
+fn task_path(kinds: &KindRegistry, project: &str, slug: &str) -> Result<RelPath> {
     let doc = ItemRef::Task {
         slug: slug.to_string(),
     }
     .doc_ref();
-    builtin()
+    kinds
         .doc_path(&doc, project)
-        .ok_or_else(|| rdm_core::kind_links::missing(builtin(), &doc).into())
+        .ok_or_else(|| rdm_core::kind_links::missing(kinds, &doc).into())
 }
 
 /// The task's document, read raw at `path`.
@@ -82,7 +83,7 @@ pub fn promote_task<S: Store + Calls>(
     roadmap_slug: &str,
 ) -> Result<Document<Roadmap>> {
     let task = read_task(store, project, task_slug)?;
-    let task_path = task_path(project, task_slug)?;
+    let task_path = task_path(store.kinds(), project, task_slug)?;
     let task_doc = read_doc(store, &task_path)?;
 
     let roadmap_file = rdm_core::paths::roadmap_path(project, roadmap_slug);
@@ -91,7 +92,13 @@ pub fn promote_task<S: Store + Calls>(
     }
 
     // The task's slug is the phase's: refused before anything is written.
-    crate::ops::phase::validate_new_phase_slug(store, project, roadmap_slug, task_slug)?;
+    crate::ops::phase::validate_new_phase_slug(
+        store.kinds(),
+        store,
+        project,
+        roadmap_slug,
+        task_slug,
+    )?;
     let phase_slug = crate::ops::phase::phase_stem(task_slug);
 
     let mut roadmap_body = String::new();
@@ -212,7 +219,9 @@ pub fn consolidate_task<S: Store + Calls>(
     let source_body = body_override.unwrap_or(&task.body);
     let phase_body = format!("Consolidated from task `{task_slug}`.\n\n{source_body}");
 
+    let kinds = store.kinds().clone();
     let phase_doc = crate::ops::phase::create_phase(
+        &kinds,
         store,
         crate::ops::phase::CreatePhase {
             project,

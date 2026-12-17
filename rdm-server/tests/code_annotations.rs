@@ -371,11 +371,14 @@ fn core_annotations_json(f: &Fixture, reference: &str) -> Vec<Value> {
         rdm_core::builtin_kinds::builtin(),
         reference,
         |item| {
-            Ok(
-                rdm_core::model::parse_review_target_ref(&store, PROJECT, item)?
-                    .document()?
-                    .doc_ref(),
-            )
+            Ok(rdm_core::model::parse_review_target_ref(
+                rdm_core::builtin_kinds::builtin(),
+                &store,
+                PROJECT,
+                item,
+            )?
+            .document()?
+            .doc_ref())
         },
     )
     .unwrap();

@@ -915,15 +915,26 @@ pub struct StoreItems<'a, S> {
     pub store: &'a mut S,
     /// Every operation called, as `<op> <input>`.
     pub calls: Vec<String>,
+    /// The registry [`Calls::kinds`](crate::items::Calls::kinds) answers.
+    kinds: &'a rdm_core::kind::KindRegistry,
 }
 
 impl<'a, S> StoreItems<'a, S> {
-    /// Items answered from `store`, with an empty call log.
+    /// Items answered from `store`, with an empty call log, over the
+    /// builtin registry.
     pub fn new(store: &'a mut S) -> StoreItems<'a, S> {
         StoreItems {
             store,
             calls: Vec::new(),
+            kinds: rdm_core::builtin_kinds::builtin(),
         }
+    }
+
+    /// The same items, with [`Calls::kinds`](crate::items::Calls::kinds)
+    /// answering `kinds`.
+    #[must_use]
+    pub fn with_kinds(self, kinds: &'a rdm_core::kind::KindRegistry) -> StoreItems<'a, S> {
+        StoreItems { kinds, ..self }
     }
 }
 
@@ -1236,6 +1247,10 @@ impl<S: rdm_core::store::Store> crate::items::Calls for StoreItems<'_, S> {
     fn call(&mut self, op: &str, input: Value) -> Result<Value, ExtensionError> {
         self.calls.push(format!("{op} {input}"));
         self.answer(op, &input)
+    }
+
+    fn kinds(&self) -> &rdm_core::kind::KindRegistry {
+        self.kinds
     }
 }
 

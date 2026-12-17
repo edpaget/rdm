@@ -1213,13 +1213,15 @@ impl Extension for RoadmapsExtension {
                     slug,
                     force,
                 } = KIT.input(raw)?;
-                crate::ops::roadmap::archive_roadmap(&mut store, &project, &slug, force)
+                let kinds = store.host_ref().kinds().clone();
+                crate::ops::roadmap::archive_roadmap(&kinds, &mut store, &project, &slug, force)
                     .map_err(core)?;
                 Ok(json!({ "archived": format!("roadmap/{slug}") }))
             }
             "roadmap.unarchive" => {
                 let SlugInput { project, slug } = KIT.input(raw)?;
-                crate::ops::roadmap::unarchive_roadmap(&mut store, &project, &slug)
+                let kinds = store.host_ref().kinds().clone();
+                crate::ops::roadmap::unarchive_roadmap(&kinds, &mut store, &project, &slug)
                     .map_err(core)?;
                 Ok(json!({ "unarchived": format!("roadmap/{slug}") }))
             }
@@ -1241,7 +1243,9 @@ impl Extension for RoadmapsExtension {
                         .map_err(core)?;
                 let model = ModelTierUpdate::from_args(KIT.parse::<ModelTier>(model)?, false)
                     .map_err(core)?;
+                let kinds = store.host_ref().kinds().clone();
                 let doc = crate::ops::phase::create_phase(
+                    &kinds,
                     &mut store,
                     CreatePhase {
                         project: &project,
@@ -1361,7 +1365,9 @@ impl Extension for RoadmapsExtension {
                 let source = rdm_core::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
                     .map_err(core)?;
                 let source_body = BodyUpdate::from_args(source_body, false).map_err(core)?;
+                let kinds = store.host_ref().kinds().clone();
                 let doc = crate::ops::reorder::split_phase(
+                    &kinds,
                     &mut store,
                     crate::ops::reorder::SplitPhase {
                         project: &project,

@@ -226,7 +226,11 @@ impl Default for SplitPhase<'_> {
 /// [`BodyUpdate::Set("")`](BodyUpdate::Set) over a non-empty body (use
 /// [`BodyUpdate::Clear`]); or a store or frontmatter error reading or
 /// writing a phase or the roadmap.
-pub fn split_phase(store: &mut impl Store, req: SplitPhase<'_>) -> Result<Document<Phase>> {
+pub fn split_phase(
+    kinds: &rdm_core::kind::KindRegistry,
+    store: &mut impl Store,
+    req: SplitPhase<'_>,
+) -> Result<Document<Phase>> {
     let SplitPhase {
         project,
         roadmap,
@@ -249,7 +253,7 @@ pub fn split_phase(store: &mut impl Store, req: SplitPhase<'_>) -> Result<Docume
             status,
         });
     }
-    crate::ops::phase::validate_new_phase_slug(store, project, roadmap, slug)?;
+    crate::ops::phase::validate_new_phase_slug(kinds, store, project, roadmap, slug)?;
     let stem = crate::ops::phase::phase_stem(slug);
     if rdm_core::io::phase_exists(store, project, roadmap, &stem) {
         return Err(CoreError::DuplicateSlug(stem).into());
@@ -321,6 +325,7 @@ mod tests {
         .unwrap();
         for slug in ["a", "b", "c"] {
             crate::ops::phase::create_phase(
+                rdm_core::builtin_kinds::builtin(),
                 &mut store,
                 crate::ops::phase::CreatePhase {
                     project: "acme",

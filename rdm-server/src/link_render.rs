@@ -5,7 +5,7 @@
 //! established `link resolve`/`link list` vocabulary).
 //!
 //! [`resolve_body_links`] is the one entry point: it walks a body's `rdm:`
-//! links (via `rdm_core::link::extract_links`), resolves each against the
+//! links (via `rdm_core::link::extract_links_in`), resolves each against the
 //! store (via `rdm_core::ops::links::resolve_link`), and classifies the
 //! result into a [`BodyLink`] carrying both views. Resolution of a repeated
 //! link to the same item target is memoized per call, since a body may

@@ -446,17 +446,16 @@ fn references_that_name_no_item_are_refused_in_plan_and_review_frontmatter() {
     for (raw, expected) in [
         ("rdm:review/r1", not_an_item("rdm:review/r1", "review")),
         ("review/r1", not_an_item("review/r1", "review")),
-        // One comment of a review is no more an item than the review is; a
-        // reference that names no comment, or no review, is malformed.
-        ("rdm:review/r1#c1", not_an_item("rdm:review/r1#c1", "review")),
+        // One comment of a review is no more an item than the review is,
+        // and neither is a review reference that names no comment, or no
+        // review: frontmatter is read with no registry, so the review
+        // kind's own grammar is not applied to it.
         (
-            "rdm:review/r1#x",
-            "invalid fragment '#x' in 'rdm:review/r1#x' — expected #c<n>, with <n> a number from 1, or no fragment".to_string(),
+            "rdm:review/r1#c1",
+            not_an_item("rdm:review/r1#c1", "review"),
         ),
-        (
-            "rdm:review/",
-            "invalid item reference in 'rdm:review/': expected review/<review>".to_string(),
-        ),
+        ("rdm:review/r1#x", not_an_item("rdm:review/r1#x", "review")),
+        ("rdm:review/", not_an_item("rdm:review/", "review")),
         // A kind core does not declare is unknown to it, whether nothing
         // declares it (a typing mistake) or an extension does (`run`).
         ("my-slug", unknown("my-slug", "rdm:my-slug")),

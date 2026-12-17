@@ -20,15 +20,16 @@ pub fn run(command: MigrateCommand, store: &mut AppStore, format: OutputFormat) 
     match command {
         MigrateCommand::Links { dry_run } => {
             let migration = if dry_run {
-                migrate::plan_link_migration(store).context("failed to plan the link migration")?
+                migrate::plan_link_migration(crate::extensions::kinds(), store)
+                    .context("failed to plan the link migration")?
             } else {
-                let planned =
-                    migrate::plan_link_migration(store).context("failed to migrate links")?;
+                let planned = migrate::plan_link_migration(crate::extensions::kinds(), store)
+                    .context("failed to migrate links")?;
                 if planned.is_empty() {
                     planned
                 } else {
                     commands::commit_mutation(store, "failed to migrate links", |store| {
-                        migrate::migrate_links(store)
+                        migrate::migrate_links(crate::extensions::kinds(), store)
                     })?
                 }
             };

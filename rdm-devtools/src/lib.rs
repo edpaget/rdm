@@ -26,3 +26,20 @@ pub mod ext_fixture;
 pub mod measure;
 pub mod process;
 pub mod workflow;
+
+/// The kinds of plan document the measurement tools read: the host
+/// builder's base with the kinds the tasks, roadmaps, plans and reviews
+/// extensions declare, assembled once as `rdm` assembles its own.
+pub fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+                .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+                .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}

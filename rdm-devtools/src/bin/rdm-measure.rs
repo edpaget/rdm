@@ -888,7 +888,7 @@ fn mine_estimate_cmd(a: &MineEstimateArgs) -> Result<(), String> {
         exclusions.push(est_miner::parse_window_flag(w)?);
     }
     let store = rdm_store_git::GitStore::new(&root)
-        .map(|s| s.with_kinds(rdm_core::builtin_kinds::builtin()))
+        .map(|s| s.with_kinds(rdm_devtools::kinds()))
         .map_err(|e| format!("cannot open the plan repo {}: {e}", root.display()))?;
     let source = if a.with_tokens {
         Some(

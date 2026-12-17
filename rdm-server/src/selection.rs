@@ -478,9 +478,14 @@ mod tests {
 
         // WEB path: the browser selected "Added since review" in the
         // rendered current body; the anchor derives and round-trips.
-        let current =
-            rdm_ext_reviews::anchor::current_body_for_comment(&store, "test", &review, None)
-                .unwrap();
+        let current = rdm_ext_reviews::anchor::current_body_for_comment(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            &review,
+            None,
+        )
+        .unwrap();
         let (s, e) = range_of(&current, "Added since review");
         match anchor_from_selection(&current, s, e, "Added since review") {
             SelectionOutcome::Anchored(anchor) => {
@@ -491,8 +496,14 @@ mod tests {
 
         // CLI-semantics path: the created_commit-pinned body predates the
         // text, so a blind quote for it is rejected outright.
-        let (pinned, at) =
-            rdm_ext_reviews::anchor::body_for_comment(&store, "test", &review, None).unwrap();
+        let (pinned, at) = rdm_ext_reviews::anchor::body_for_comment(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            "test",
+            &review,
+            None,
+        )
+        .unwrap();
         assert_eq!(at.as_deref(), Some(created_sha.as_str()));
         assert!(!pinned.contains("Added since review"));
         let err = rdm_ext_reviews::anchor::derive_text_quote(

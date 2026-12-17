@@ -198,8 +198,8 @@ impl Extension for SearchExtension {
             }
             "tag.list" => {
                 let TagInput { project } = KIT.input(raw)?;
-                let tags =
-                    rdm_core::ops::tag::tag_list(&store, &project).map_err(|e| KIT.core(e))?;
+                let tags = rdm_core::ops::tag::tag_list(store.host_ref().kinds(), &store, &project)
+                    .map_err(|e| KIT.core(e))?;
                 KIT.output(tags)
             }
             other => Err(KIT.unknown_operation(other)),

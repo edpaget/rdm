@@ -507,6 +507,7 @@ fn promoting_or_consolidating_a_task_named_by_a_number_is_refused_and_writes_not
     let mut store = setup();
     roadmap(&mut store, "theme-rm");
     rdm_ext_roadmaps::ops::phase::create_phase(
+        rdm_core::builtin_kinds::builtin(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: PROJECT,
@@ -584,6 +585,7 @@ fn consolidate_refuses_a_taken_slug_and_a_legacy_stem_claiming_it_distinctly() {
     )
     .unwrap();
     rdm_ext_roadmaps::ops::phase::create_phase(
+        rdm_core::builtin_kinds::builtin(),
         &mut store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: PROJECT,

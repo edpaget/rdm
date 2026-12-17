@@ -33,7 +33,11 @@ clap = { workspace = true }
 flate2 = { workspace = true }
 rdm-core = { path = "../rdm-core" }
 rdm-ext-models = { path = "../rdm-ext-models" }
+rdm-ext-plans = { path = "../rdm-ext-plans" }
+rdm-ext-reviews = { path = "../rdm-ext-reviews" }
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }
 rdm-ext-runs = { path = "../rdm-ext-runs" }
+rdm-ext-tasks = { path = "../rdm-ext-tasks" }
 rdm-host = { path = "../rdm-host" }
 rdm-kernel = { path = "../rdm-kernel" }
 rdm-store-fs = { path = "../rdm-store-fs" }
@@ -50,7 +54,4 @@ toml = { workspace = true }
 
 [dev-dependencies]
 rdm-extkit = { path = "../rdm-extkit", features = ["test-support"] }
-rdm-ext-plans = { path = "../rdm-ext-plans" }
 minijinja = { workspace = true }
-rdm-ext-reviews = { path = "../rdm-ext-reviews" }
-rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }

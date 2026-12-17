@@ -51,8 +51,13 @@ fn check(
     let project = paths::resolve_project(project, repo_config)?;
     let target = match &on {
         Some(reference) => Some(
-            rdm_core::model::parse_review_target_ref(store, &project, reference)
-                .context("failed to resolve --on target")?,
+            rdm_core::model::parse_review_target_ref(
+                crate::extensions::kinds(),
+                store,
+                &project,
+                reference,
+            )
+            .context("failed to resolve --on target")?,
         ),
         None => None,
     };
@@ -186,8 +191,9 @@ fn list(
     project: Option<String>,
 ) -> Result<()> {
     let project = paths::resolve_project(project, repo_config)?;
-    let target = rdm_core::model::parse_review_target_ref(store, &project, &on)
-        .context("failed to resolve --on target")?;
+    let target =
+        rdm_core::model::parse_review_target_ref(crate::extensions::kinds(), store, &project, &on)
+            .context("failed to resolve --on target")?;
     let (_doc_ref, edges, containing_commit) = target
         .document()
         .and_then(|item| {

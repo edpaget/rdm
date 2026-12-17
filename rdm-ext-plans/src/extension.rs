@@ -294,6 +294,7 @@ impl Extension for PlansExtension {
                 let status = KIT.parse::<PlanStatus>(status)?;
                 let all = rdm_core::io::list_plans(&store, &project).map_err(|e| KIT.core(e))?;
                 let filtered = crate::ops::filter_plans(
+                    store.host_ref().kinds(),
                     &store,
                     &project,
                     all,

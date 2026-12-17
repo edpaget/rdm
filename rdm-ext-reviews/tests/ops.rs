@@ -383,7 +383,12 @@ fn create_review_target_missing_for_roadmap_phase_and_task() {
 /// Starts a draft review on `on`, parsed as `rdm review start --on` parses
 /// it, by `ed` in project `fbm`.
 fn start_review_on(store: &mut MemoryStore, on: &str) -> Result<Document<Review>, Error> {
-    let target = rdm_core::model::parse_review_target_ref(&*store, "fbm", on)?;
+    let target = rdm_core::model::parse_review_target_ref(
+        rdm_core::builtin_kinds::builtin(),
+        &*store,
+        "fbm",
+        on,
+    )?;
     rdm_ext_reviews::ops::create_review(
         &mut rdm_extkit::test_support::StoreItems::new(store),
         CreateReview {

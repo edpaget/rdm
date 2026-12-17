@@ -14,6 +14,7 @@ use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::item_ref::canonical_item_ref;
+use rdm_core::kind::KindRegistry;
 use rdm_core::model::{Plan, PlanStatus, ReviewTarget};
 use rdm_core::ops::{BodyUpdate, TitleUpdate};
 use rdm_core::store::Store;
@@ -116,7 +117,7 @@ pub fn create_plan<S: Store + Calls>(store: &mut S, req: CreatePlan<'_>) -> Resu
     // (v) present on disk.
     let implements = match implements {
         ReviewTarget::Item(item @ (ItemRef::Phase { .. } | ItemRef::Task { .. })) => {
-            canonical_item_ref(store, project, &item)?
+            canonical_item_ref(store.kinds(), store, project, &item)?
         }
         other => return Err(Error::PlanImplementsInvalidKind(other.label())),
     };
@@ -196,8 +197,9 @@ fn mark_superseded(store: &mut impl Store, project: &str, slug: &str) -> Result<
 /// # Errors
 ///
 /// Returns an error only for a genuine store failure while normalizing a
-/// numeric phase stem — see [`rdm_core::io::resolve_phase_stem`].
+/// numeric phase stem — see [`rdm_core::item_ref::resolve_phase_stem_in`].
 pub fn plan_matches(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     plan: &Plan,
@@ -212,8 +214,8 @@ pub fn plan_matches(
         // A plan implements a phase or task, never a change.
         Some(ReviewTarget::Change { .. }) => Ok(false),
         Some(ReviewTarget::Item(target)) => {
-            let wanted = canonical_item_ref(store, project, target)?;
-            let actual = canonical_item_ref(store, project, &plan.implements)?;
+            let wanted = canonical_item_ref(kinds, store, project, target)?;
+            let actual = canonical_item_ref(kinds, store, project, &plan.implements)?;
             Ok(wanted == actual)
         }
     }
@@ -229,6 +231,7 @@ pub fn plan_matches(
 ///
 /// Same as [`plan_matches`].
 pub fn filter_plans(
+    kinds: &KindRegistry,
     store: &impl Store,
     project: &str,
     plans: Vec<(String, Document<Plan>)>,
@@ -236,7 +239,7 @@ pub fn filter_plans(
 ) -> Result<Vec<(String, Document<Plan>)>> {
     let mut kept = Vec::new();
     for (slug, doc) in plans {
-        if plan_matches(store, project, &doc.frontmatter, filter)? {
+        if plan_matches(kinds, store, project, &doc.frontmatter, filter)? {
             kept.push((slug, doc));
         }
     }
@@ -801,6 +804,7 @@ mod tests {
         b.frontmatter.status = PlanStatus::Approved;
         rdm_core::io::write_plan(&mut store, "test", "plan-b", &b).unwrap();
         let kept = filter_plans(
+            rdm_core::builtin_kinds::builtin(),
             &store,
             "test",
             rdm_core::io::list_plans(&store, "test").unwrap(),

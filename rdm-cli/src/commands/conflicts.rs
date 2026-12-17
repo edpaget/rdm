@@ -33,7 +33,7 @@ pub fn run(root: &Path) -> Result<()> {
                 unmerged.len()
             );
             for path in &unmerged {
-                let item = rdm_core::conflict::classify_path(path);
+                let item = rdm_core::conflict::classify_path(crate::extensions::kinds(), path);
                 println!("  {path} — {item}");
             }
             println!();

@@ -188,11 +188,15 @@ pub struct CommentTarget {
     pub unverified: bool,
 }
 
-/// `serde` for a [`Link`] as its `rdm:` string, parsed back with
-/// [`crate::link::parse`].
+/// `serde` for a [`Link`] as its `rdm:` string. A target is a source
+/// link or a plan item, so it is parsed back with no registry: an item by
+/// the item-reference grammar ([`crate::item_ref::ItemRef::from_uri`]), a
+/// code or commit link by the link grammar over the
+/// [base registry](crate::vocabulary::base_registry).
 mod link_string {
     use serde::{Deserialize, Deserializer, Serializer};
 
+    use crate::item_ref::ItemRef;
     use crate::link::Link;
 
     pub(super) fn serialize<S: Serializer>(link: &Link, serializer: S) -> Result<S::Ok, S::Error> {
@@ -203,7 +207,11 @@ mod link_string {
         deserializer: D,
     ) -> Result<Link, D::Error> {
         let text = String::deserialize(deserializer)?;
-        crate::link::parse(&text).map_err(serde::de::Error::custom)
+        if let Some(item) = ItemRef::from_uri(&text) {
+            return Ok(Link::Doc(item.doc_ref()));
+        }
+        crate::link::parse_in(crate::vocabulary::base_registry(), &text)
+            .map_err(serde::de::Error::custom)
     }
 }
 

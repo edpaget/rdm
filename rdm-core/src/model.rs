@@ -825,63 +825,108 @@ impl FromStr for PlanStatus {
 /// URI string (`rdm:phase/auth/phase-1-design`) rather than as a tagged
 /// mapping.
 ///
-/// Deserialization routes through [`crate::link::parse`], so a plan's
-/// `implements`/`supersedes` frontmatter shares exactly one grammar with
-/// `rdm:` body links, narrowed to the four plan-item kinds. A bare
+/// Deserialization reads the item-reference grammar itself
+/// ([`ItemRef::from_uri`]), with no registry: frontmatter is read without
+/// the registry a host assembles. A plan's `implements`/`supersedes` and a
+/// review's `implements` and comment `document` share it. A bare
 /// `phase/auth/phase-1-design` (no `rdm:` prefix) is also accepted, for
 /// hand-edited files; serialization always emits the `rdm:` form.
-pub(crate) mod plan_ref {
+pub mod item_ref_uri {
     use crate::item_ref::ItemRef;
-    use crate::link::Link;
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Parses either the canonical `rdm:<kind>/…` form or a bare
     /// `<kind>/…` item reference.
-    pub(crate) fn parse_ref<E: serde::de::Error>(raw: &str) -> Result<ItemRef, E> {
+    ///
+    /// # Errors
+    ///
+    /// `E::custom` naming what `raw` is instead: a source-code or review
+    /// reference, a malformed item reference, or what the link grammar
+    /// refuses in it.
+    pub fn parse_ref<E: serde::de::Error>(raw: &str) -> Result<ItemRef, E> {
+        use crate::link::LinkParseError;
+        use crate::vocabulary::{PHASE, PLAN, REVIEW, ROADMAP, TASK};
+
         let uri = if raw.starts_with("rdm:") {
             raw.to_string()
         } else {
             format!("rdm:{raw}")
         };
+        if let Some(item) = ItemRef::from_uri(&uri) {
+            return Ok(item);
+        }
         let refused = |what: &str| {
             E::custom(format!(
                 "'{raw}' is a {what} reference; expected an item reference like rdm:phase/<roadmap>/<stem>, rdm:task/<slug>, or rdm:plan/<slug>"
             ))
         };
-        match crate::link::parse(&uri) {
-            Ok(Link::Doc(doc)) => ItemRef::from_doc_ref(&doc).ok_or_else(|| refused(doc.kind())),
-            Ok(Link::Part { doc, .. }) => Err(refused(doc.kind())),
-            Ok(Link::Code { .. } | Link::Commit { .. }) => Err(refused("source-code")),
-            // A kind an extension declares is as unknown here as a misspelt
-            // one: frontmatter is read without the registry a host assembles.
-            Err(e) => Err(E::custom(e.to_string())),
-        }
+        let rest = &uri["rdm:".len()..];
+        let kind = rest.split_once('/').map_or(rest, |(kind, _)| kind);
+        let shape = match kind {
+            ROADMAP => "<roadmap>",
+            PHASE => "<roadmap>/<stem>",
+            TASK => "<task>",
+            PLAN => "<plan>",
+            REVIEW => return Err(refused(REVIEW)),
+            _ => {
+                // A source link, a reserved name or a kind no item names:
+                // what the link grammar says of it, over the base registry
+                // (no kind) and naming the kinds the grammar spells.
+                return Err(
+                    match crate::link::parse_in(crate::vocabulary::base_registry(), &uri) {
+                        Ok(_) => refused("source-code"),
+                        Err(LinkParseError::UnknownKind { uri, kind, .. }) => {
+                            E::custom(LinkParseError::UnknownKind {
+                                uri,
+                                kind,
+                                known: [ROADMAP, PHASE, TASK, PLAN, REVIEW]
+                                    .map(str::to_string)
+                                    .to_vec(),
+                            })
+                        }
+                        Err(e) => E::custom(e),
+                    },
+                );
+            }
+        };
+        Err(E::custom(LinkParseError::InvalidDocRef {
+            uri: uri.clone(),
+            kind: kind.to_string(),
+            expected: format!("{kind}/{shape}"),
+        }))
     }
 
     /// Serializes a reference as `rdm:<kind>/…`.
-    pub(crate) fn serialize<S: Serializer>(
-        value: &ItemRef,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
+    ///
+    /// # Errors
+    ///
+    /// The serializer's.
+    pub fn serialize<S: Serializer>(value: &ItemRef, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format!("rdm:{}", value.label()))
     }
 
     /// Deserializes a reference from either accepted string form.
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<ItemRef, D::Error> {
+    ///
+    /// # Errors
+    ///
+    /// The deserializer's, or [`parse_ref`]'s.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ItemRef, D::Error> {
         let raw = String::deserialize(deserializer)?;
         parse_ref(&raw)
     }
 
     /// The `Option` flavor, for the optional `supersedes` field.
-    pub(crate) mod option {
+    pub mod option {
         use crate::item_ref::ItemRef;
         use serde::{Deserialize, Deserializer, Serializer};
 
         /// Serializes `Some(ref)` as `rdm:<kind>/…`; `None` is skipped by
         /// the field's `skip_serializing_if`.
-        pub(crate) fn serialize<S: Serializer>(
+        ///
+        /// # Errors
+        ///
+        /// The serializer's.
+        pub fn serialize<S: Serializer>(
             value: &Option<ItemRef>,
             serializer: S,
         ) -> Result<S::Ok, S::Error> {
@@ -892,7 +937,11 @@ pub(crate) mod plan_ref {
         }
 
         /// Deserializes an optional reference from either accepted string form.
-        pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
+        ///
+        /// # Errors
+        ///
+        /// The deserializer's, or [`parse_ref`](super::parse_ref)'s.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
             deserializer: D,
         ) -> Result<Option<ItemRef>, D::Error> {
             let raw: Option<String> = Option::deserialize(deserializer)?;
@@ -914,7 +963,7 @@ pub(crate) mod plan_ref {
 /// `implements` is required and names exactly one phase or task;
 /// `supersedes`, when present, names the earlier plan this one replaces.
 /// Both round-trip through the shared `rdm:` item-reference grammar (see
-/// [`plan_ref`]). Neither is validated at parse time — a plan whose target
+/// [`item_ref_uri`]). Neither is validated at parse time — a plan whose target
 /// was renamed or deleted still loads, mirroring [`ReviewTarget`]'s
 /// dangling-target policy. Existence is checked when a plan is *created*,
 /// by the operations layer.
@@ -927,12 +976,12 @@ pub struct Plan {
     /// Human-readable title.
     pub title: String,
     /// The phase or task this plan implements. Exactly one target.
-    #[serde(with = "crate::model::plan_ref")]
+    #[serde(with = "crate::model::item_ref_uri")]
     pub implements: ItemRef,
     /// The earlier plan this one replaces, if any.
     #[serde(
         default,
-        with = "crate::model::plan_ref::option",
+        with = "crate::model::item_ref_uri::option",
         skip_serializing_if = "Option::is_none"
     )]
     pub supersedes: Option<ItemRef>,
@@ -999,11 +1048,8 @@ fn phase_entry_from_disk(roadmap: &str, entry: String) -> String {
     if !entry.starts_with("rdm:") {
         return entry;
     }
-    match crate::link::parse(&entry) {
-        Ok(crate::link::Link::Doc(doc)) => match ItemRef::from_doc_ref(&doc) {
-            Some(ItemRef::Phase { roadmap: r, stem }) if r == roadmap => stem,
-            _ => entry,
-        },
+    match ItemRef::from_uri(&entry) {
+        Some(ItemRef::Phase { roadmap: r, stem }) if r == roadmap => stem,
         _ => entry,
     }
 }
@@ -1014,11 +1060,8 @@ fn dependency_entry_from_disk(entry: String) -> String {
     if !entry.starts_with("rdm:") {
         return entry;
     }
-    match crate::link::parse(&entry) {
-        Ok(crate::link::Link::Doc(doc)) => match ItemRef::from_doc_ref(&doc) {
-            Some(ItemRef::Roadmap { roadmap }) => roadmap,
-            _ => entry,
-        },
+    match ItemRef::from_uri(&entry) {
+        Some(ItemRef::Roadmap { roadmap }) => roadmap,
         _ => entry,
     }
 }
@@ -1617,7 +1660,7 @@ impl FromStr for ReviewTarget {
             )
         };
         let (kind, rest) = s.split_once('/').ok_or_else(invalid)?;
-        if kind == crate::builtin_kinds::CHANGE {
+        if kind == crate::vocabulary::CHANGE {
             // Purely syntactic, like a numeric phase stem: `<rev>` is kept
             // verbatim and the resulting target carries no `base`. The CLI
             // rev-parses the revision against the source repo and fills the
@@ -1630,9 +1673,7 @@ impl FromStr for ReviewTarget {
                 base: None,
             });
         }
-        crate::builtin_kinds::builtin()
-            .doc_ref(kind, rest)
-            .and_then(|doc| ItemRef::from_doc_ref(&doc))
+        ItemRef::from_doc_ref(&crate::kind::DocRef::new(kind, rest))
             .map(ReviewTarget::Item)
             .ok_or_else(invalid)
     }
@@ -2197,7 +2238,7 @@ pub struct ReviewComment {
     /// on every other review kind.
     #[serde(
         default,
-        with = "crate::model::plan_ref::option",
+        with = "crate::model::item_ref_uri::option",
         skip_serializing_if = "Option::is_none"
     )]
     pub document: Option<ItemRef>,
@@ -2264,7 +2305,7 @@ pub struct Review {
     /// so every pre-existing review file still loads.
     #[serde(
         default,
-        with = "crate::model::plan_ref::option",
+        with = "crate::model::item_ref_uri::option",
         skip_serializing_if = "Option::is_none"
     )]
     pub implements: Option<ItemRef>,
@@ -2512,7 +2553,10 @@ impl Review {
         candidates
             .filter(|(_, _, rev)| {
                 matches!(
-                    crate::link::parse(&format!("rdm:src@{rev}")),
+                    crate::link::parse_in(
+                        crate::vocabulary::base_registry(),
+                        &format!("rdm:src@{rev}")
+                    ),
                     Ok(crate::link::Link::Commit { .. })
                 )
             })
@@ -2533,9 +2577,9 @@ impl Review {
 ///
 /// - `roadmap/<slug>`
 /// - `phase/<roadmap-slug>/<stem-or-number>` — the phase may be named by its
-///   file stem or its number, resolved the same way phase identifiers are
-///   everywhere else (via
-///   [`resolve_phase_stem`](crate::io::resolve_phase_stem))
+///   file stem or its number, resolved through the phase kind's aliases in
+///   `kinds` (via
+///   [`resolve_phase_stem_in`](crate::item_ref::resolve_phase_stem_in))
 /// - `task/<slug>`
 /// - `plan/<slug>`
 /// - `change/<head-sha>`
@@ -2548,10 +2592,13 @@ impl Review {
 /// # Errors
 ///
 /// Returns [`Error::InvalidReviewTargetRef`](crate::error::Error::InvalidReviewTargetRef)
-/// when `reference` matches none of the accepted forms, or whatever
-/// [`resolve_phase_stem`](crate::io::resolve_phase_stem) returns for
-/// an unresolvable phase number.
+/// when `reference` matches none of the accepted forms; for a phase number,
+/// the error its kind in `kinds` names a missing roadmap or phase with
+/// ([`crate::kind_links::missing`]), or whatever
+/// [`resolve_phase_stem_in`](crate::item_ref::resolve_phase_stem_in)
+/// returns.
 pub fn parse_review_target_ref(
+    kinds: &crate::kind::KindRegistry,
     store: &impl crate::store::Store,
     project: &str,
     reference: &str,
@@ -2561,8 +2608,10 @@ pub fn parse_review_target_ref(
         .map_err(|_| crate::error::Error::InvalidReviewTargetRef(reference.to_string()))?;
     match target {
         ReviewTarget::Item(ItemRef::Phase { roadmap, stem }) => {
-            let stem = crate::io::resolve_phase_stem(store, project, &roadmap, &stem)?;
-            Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem }))
+            match crate::item_ref::resolve_phase_stem_in(kinds, store, project, &roadmap, &stem)? {
+                Ok(stem) => Ok(ReviewTarget::Item(ItemRef::Phase { roadmap, stem })),
+                Err(missing) => Err(crate::kind_links::missing(kinds, &missing)),
+            }
         }
         other => Ok(other),
     }

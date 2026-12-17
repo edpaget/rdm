@@ -141,8 +141,14 @@ fn the_annotations_operation_answers_what_comment_annotations_computes() {
         },
     ] {
         let mut store = seed();
-        let computed =
-            rdm_ext_reviews::comment_annotations(&store, &source(), PROJECT, &query).unwrap();
+        let computed = rdm_ext_reviews::comment_annotations(
+            rdm_core::builtin_kinds::builtin(),
+            &store,
+            &source(),
+            PROJECT,
+            &query,
+        )
+        .unwrap();
         assert!(!computed.is_empty(), "{query:?} finds parts");
         let answered = through_the_host(&mut store, &query);
         assert_eq!(answered, as_output(&computed), "{query:?}");

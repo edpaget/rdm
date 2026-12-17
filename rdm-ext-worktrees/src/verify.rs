@@ -458,6 +458,10 @@ mod tests {
                 _ => Err(missing()),
             }
         }
+
+        fn kinds(&self) -> &rdm_core::kind::KindRegistry {
+            rdm_core::builtin_kinds::builtin()
+        }
     }
 
     #[test]

@@ -81,6 +81,7 @@ pub fn run(
             let model_update = ModelTierUpdate::from_args(model, false)?;
             let doc = commit_mutation(store, "failed to create phase", |s| {
                 rdm_ext_roadmaps::ops::phase::create_phase(
+                    crate::extensions::kinds(),
                     s,
                     rdm_ext_roadmaps::ops::phase::CreatePhase {
                         project: &project,
@@ -496,6 +497,7 @@ pub fn run(
             let source_body = BodyUpdate::from_args(source_body, false)?;
             let doc = commit_mutation(store, "failed to split phase", |s| {
                 rdm_ext_roadmaps::ops::reorder::split_phase(
+                    crate::extensions::kinds(),
                     s,
                     rdm_ext_roadmaps::ops::reorder::SplitPhase {
                         project: &project,

@@ -327,6 +327,7 @@ pub async fn create_phase(
     let mut store = state.store();
     let doc = rdm_core::ops::mutate_with(&mut store, |s| {
         rdm_ext_roadmaps::ops::phase::create_phase(
+            crate::host::kinds(),
             s,
             rdm_ext_roadmaps::ops::phase::CreatePhase {
                 project: &project,

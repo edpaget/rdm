@@ -2138,14 +2138,18 @@ mod tests {
     #[test]
     fn permalinks_round_trip_through_link_parse() {
         let link = permalink_for("abc123", &anchor()).unwrap();
-        assert_eq!(rdm_core::link::parse(&link.to_string()).unwrap(), link);
+        assert_eq!(
+            rdm_core::link::parse_in(rdm_core::builtin_kinds::builtin(), &link.to_string())
+                .unwrap(),
+            link
+        );
     }
 
     // --- path normalization ---
 
     /// AC1: the invariant the refusal buys — every path
     /// `normalize_source_path` accepts survives `Link::Code` →
-    /// `to_string()` → `link::parse` byte for byte.
+    /// `to_string()` → `link::parse_in` byte for byte.
     #[test]
     fn source_paths_round_trip_through_the_code_link_grammar() {
         let head = "abc123";
@@ -2166,7 +2170,9 @@ mod tests {
                     end_line,
                 };
                 let link = permalink_for(head, &anchor).unwrap();
-                let parsed = rdm_core::link::parse(&link.to_string()).unwrap();
+                let parsed =
+                    rdm_core::link::parse_in(rdm_core::builtin_kinds::builtin(), &link.to_string())
+                        .unwrap();
                 let Link::Code {
                     path: got_path,
                     rev: got_rev,

@@ -55,23 +55,22 @@ pub fn phase_stem(slug: &str) -> String {
 /// stored under a legacy `phase-<n>-<slug>` stem, which `slug` would then
 /// shadow; or a store error listing the roadmap's phases.
 pub fn validate_new_phase_slug(
+    kinds: &rdm_core::kind::KindRegistry,
     store: &impl Store,
     project: &str,
     roadmap: &str,
     slug: &str,
 ) -> Result<()> {
-    use rdm_core::builtin_kinds::{
-        ACTIVE, PHASE, builtin, legacy_phase_remainder, phase_stem_alias_form,
-    };
     use rdm_core::kind::AliasForm;
+    use rdm_core::vocabulary::{ACTIVE, PHASE, legacy_phase_remainder, phase_stem_alias_form};
     let stem = phase_stem(slug);
-    let at = builtin()
+    let at = kinds
         .path(
             PHASE,
             ACTIVE,
             &[("project", project), ("roadmap", roadmap), ("stem", &stem)],
         )
-        .and_then(|path| builtin().classify(path.as_str()));
+        .and_then(|path| kinds.classify(path.as_str()));
     match at {
         Some(at) if at.kind() != PHASE => {
             return Err(Error::ReservedPhaseSlug {
@@ -91,7 +90,7 @@ pub fn validate_new_phase_slug(
         }
         None => {}
     }
-    for found in builtin().enumerate(
+    for found in kinds.enumerate(
         store,
         PHASE,
         Some(ACTIVE),
@@ -214,7 +213,11 @@ pub struct CreatePhase<'a> {
 /// `rdm.toml` is not valid TOML, so its `min_rdm_version` cannot be raised
 /// for the link-spelled roadmap, or [`CoreError::InvalidConfigValue`] if its
 /// `min_rdm_version` is malformed (see [`rdm_core::io::write_roadmap`]).
-pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Document<Phase>> {
+pub fn create_phase(
+    kinds: &rdm_core::kind::KindRegistry,
+    store: &mut impl Store,
+    req: CreatePhase<'_>,
+) -> Result<Document<Phase>> {
     let CreatePhase {
         project,
         roadmap,
@@ -231,7 +234,7 @@ pub fn create_phase(store: &mut impl Store, req: CreatePhase<'_>) -> Result<Docu
     if !store.exists(&roadmap_file) {
         return Err(CoreError::RoadmapNotFound(roadmap.to_string()).into());
     }
-    validate_new_phase_slug(store, project, roadmap, slug)?;
+    validate_new_phase_slug(kinds, store, project, roadmap, slug)?;
 
     let stem = phase_stem(slug);
     let existing = list_phases(store, project, roadmap)?;
@@ -1184,6 +1187,7 @@ mod tests {
         )
         .unwrap();
         create_phase(
+            rdm_core::builtin_kinds::builtin(),
             &mut store,
             CreatePhase {
                 project: "acme",
@@ -1238,6 +1242,7 @@ mod tests {
         )
         .unwrap();
         create_phase(
+            rdm_core::builtin_kinds::builtin(),
             &mut store,
             CreatePhase {
                 project: "acme",

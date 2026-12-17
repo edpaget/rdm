@@ -78,7 +78,7 @@ pub async fn get_annotations(
     let store = state.store();
     let target = rdm_core::ops::links::parse_backlink_target(crate::host::kinds(), &raw, |item| {
         Ok(
-            rdm_core::model::parse_review_target_ref(&store, &project, item)?
+            rdm_core::model::parse_review_target_ref(crate::host::kinds(), &store, &project, item)?
                 .document()?
                 .doc_ref(),
         )

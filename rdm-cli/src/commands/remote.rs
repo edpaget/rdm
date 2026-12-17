@@ -76,7 +76,8 @@ pub fn run(command: RemoteCommand, store: &mut AppStore, repo_config: &Config) -
                     );
                     eprintln!();
                     for path in &conflict.conflicted_files {
-                        let item = rdm_core::conflict::classify_path(path);
+                        let item =
+                            rdm_core::conflict::classify_path(crate::extensions::kinds(), path);
                         eprintln!("  conflict: {path} — {item}");
                     }
                     eprintln!();

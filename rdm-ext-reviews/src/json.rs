@@ -180,7 +180,7 @@ pub struct ReviewCommentJson {
     pub resolution: ResolutionJson,
     /// For a `change/<sha>` review's anchored comment: the head-pinned
     /// `rdm:src/<path>@<head>#L<start>[-L<end>]` permalink, exactly as
-    /// [`rdm_core::link::parse`] accepts it. Absent on every other comment, and
+    /// [`rdm_core::link::parse_in`] accepts it. Absent on every other comment, and
     /// on a comment whose anchor is not (or no longer) eligible to anchor at
     /// all (see [`Self::unresolved_reason`]). For every comment's link,
     /// including whole-document and degraded ones, see [`Self::target`].
@@ -327,7 +327,7 @@ pub struct ReviewJson {
     /// `ref` string.
     pub target: ReviewTargetJson,
     /// For a `change/<sha>` review: the target's `head` as an
-    /// `rdm:src@<sha>` commit link, exactly as [`rdm_core::link::parse`]
+    /// `rdm:src@<sha>` commit link, exactly as [`rdm_core::link::parse_in`]
     /// accepts it. Derived on read from the stored SHA (see
     /// [`Review::commit_refs`](rdm_core::model::Review::commit_refs)); absent on every other
     /// review kind.

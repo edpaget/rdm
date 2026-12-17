@@ -243,8 +243,13 @@ pub fn run(
             let project = paths::resolve_project(project, repo_config)?;
             let author = paths::resolve_review_author(author)?;
             let body = resolve_review_body(body, no_edit)?;
-            let parsed = rdm_core::model::parse_review_target_ref(store, &project, &on)
-                .context("failed to resolve review target")?;
+            let parsed = rdm_core::model::parse_review_target_ref(
+                crate::extensions::kinds(),
+                store,
+                &project,
+                &on,
+            )
+            .context("failed to resolve review target")?;
             let mut start = rdm_ext_reviews::ops::start_target(
                 store,
                 &project,
@@ -351,8 +356,13 @@ pub fn run(
             let document = document
                 .as_deref()
                 .map(|reference| {
-                    rdm_core::model::parse_review_target_ref(store, &project, reference)
-                        .context("failed to resolve --document")
+                    rdm_core::model::parse_review_target_ref(
+                        crate::extensions::kinds(),
+                        store,
+                        &project,
+                        reference,
+                    )
+                    .context("failed to resolve --document")
                 })
                 .transpose()?;
             let Some(body) = rdm_ext_reviews::ops::nonblank(resolve_review_body(body, no_edit)?)
@@ -484,8 +494,13 @@ pub fn run(
             };
             let target = match &on {
                 Some(reference) => Some(
-                    rdm_core::model::parse_review_target_ref(store, &project, reference)
-                        .context("failed to resolve --on target")?,
+                    rdm_core::model::parse_review_target_ref(
+                        crate::extensions::kinds(),
+                        store,
+                        &project,
+                        reference,
+                    )
+                    .context("failed to resolve --on target")?,
                 ),
                 None => None,
             };
@@ -711,13 +726,26 @@ pub(super) fn resolve_all(
     // `MemorySourceRepo` only names the type of `None`; it is never built.
     let no_source: std::result::Result<Option<&MemorySourceRepo>, String> = Ok(None);
     if !matches!(review.target, ReviewTarget::Change { .. }) {
-        return read_review(store, project, review, no_source);
+        return read_review(
+            crate::extensions::kinds(),
+            store,
+            project,
+            review,
+            no_source,
+        );
     }
     #[cfg(feature = "git")]
     {
         match crate::source_repo::discover_source_repo(store, project) {
-            Ok(source) => read_review(store, project, review, Ok(Some(&source))),
+            Ok(source) => read_review(
+                crate::extensions::kinds(),
+                store,
+                project,
+                review,
+                Ok(Some(&source)),
+            ),
             Err(e) => read_review(
+                crate::extensions::kinds(),
                 store,
                 project,
                 review,
@@ -728,6 +756,7 @@ pub(super) fn resolve_all(
     #[cfg(not(feature = "git"))]
     {
         read_review(
+            crate::extensions::kinds(),
             store,
             project,
             review,

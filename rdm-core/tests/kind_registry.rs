@@ -217,7 +217,7 @@ fn a_kind_registered_after_startup_is_linkable() {
     }
     // The builtin registry never learned the kind.
     assert!(matches!(
-        link::parse("rdm:widget/top/a"),
+        link::parse_in(rdm_core::builtin_kinds::builtin(), "rdm:widget/top/a"),
         Err(LinkParseError::UnknownKind { .. })
     ));
 

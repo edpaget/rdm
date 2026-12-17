@@ -2,41 +2,29 @@
 //!
 //! The grammar itself — [`Link`], [`LinkParseError`], [`parse_in`],
 //! [`extract_links_in`] and [`LinkDiagnostic`] — is the kernel's
-//! (`rdm_kernel::link`), re-exported here. [`parse`] and [`extract_links`]
-//! check a document reference against the
-//! [builtin registry](crate::builtin_kinds::builtin).
+//! (`rdm_kernel::link`), re-exported here. A caller parses a document
+//! reference against the registry its host assembled.
 //!
 //! What a link resolves to, and which documents link to a target, are
 //! answered by [`ops::links`](crate::ops::links) over the
 //! [edge table](crate::edge).
 
-use std::ops::Range;
-
 pub use rdm_kernel::link::*;
-
-/// Parses an `rdm:` URI into a [`Link`] against the
-/// [builtin registry](crate::builtin_kinds::builtin) — [`parse_in`] with
-/// that registry.
-///
-/// # Errors
-///
-/// See [`parse_in`].
-pub fn parse(uri: &str) -> Result<Link, LinkParseError> {
-    parse_in(crate::builtin_kinds::builtin(), uri)
-}
-
-/// Walks a markdown body and finds every `rdm:` link destination, parsing
-/// each against the [builtin registry](crate::builtin_kinds::builtin) —
-/// [`extract_links_in`] with that registry.
-#[must_use]
-pub fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnostic>) {
-    extract_links_in(crate::builtin_kinds::builtin(), body)
-}
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use super::*;
     use crate::kind::{DocRef, KindRegistry};
+
+    fn parse(uri: &str) -> Result<Link, LinkParseError> {
+        parse_in(crate::builtin_kinds::builtin(), uri)
+    }
+
+    fn extract_links(body: &str) -> (Vec<(Range<usize>, Link)>, Vec<LinkDiagnostic>) {
+        extract_links_in(crate::builtin_kinds::builtin(), body)
+    }
 
     #[test]
     fn parse_roadmap_item_ref() {

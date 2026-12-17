@@ -482,6 +482,7 @@ fn review_now(
     let source = anchor_source(store.host_ref());
     KIT.output(
         crate::ops::review_view(
+            store.host_ref().kinds(),
             store,
             project,
             review_id,
@@ -510,6 +511,7 @@ fn review_list(
                     id,
                     doc,
                     crate::ops::read_review(
+                        store.host_ref().kinds(),
                         store,
                         project,
                         &doc.frontmatter,
@@ -568,7 +570,14 @@ impl Extension for ReviewsExtension {
                 };
                 let target = on
                     .as_deref()
-                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
+                    .map(|r| {
+                        rdm_core::model::parse_review_target_ref(
+                            store.host_ref().kinds(),
+                            &store,
+                            &project,
+                            r,
+                        )
+                    })
                     .transpose()
                     .map_err(core)?;
                 let filtered = crate::ops::query_reviews(
@@ -613,8 +622,13 @@ impl Extension for ReviewsExtension {
                 let author = author.or(actor).ok_or_else(|| {
                     KIT.invalid_input("no review author: pass author, or call with an actor")
                 })?;
-                let parsed = rdm_core::model::parse_review_target_ref(&store, &project, &on)
-                    .map_err(core)?;
+                let parsed = rdm_core::model::parse_review_target_ref(
+                    store.host_ref().kinds(),
+                    &store,
+                    &project,
+                    &on,
+                )
+                .map_err(core)?;
                 let mut start = crate::ops::start_target(
                     &store,
                     &project,
@@ -744,7 +758,14 @@ impl Extension for ReviewsExtension {
                 };
                 let document = document
                     .as_deref()
-                    .map(|r| rdm_core::model::parse_review_target_ref(&store, &project, r))
+                    .map(|r| {
+                        rdm_core::model::parse_review_target_ref(
+                            store.host_ref().kinds(),
+                            &store,
+                            &project,
+                            r,
+                        )
+                    })
                     .transpose()
                     .map_err(core)?;
                 let Some(body) = crate::ops::nonblank(Some(body)) else {
@@ -970,8 +991,14 @@ impl Extension for ReviewsExtension {
                 // unanswerable, and the comment-target rungs choose
                 // fail-open, as they do for a reader with no source.
                 let source = HostChangeSource::new(store.host_ref(), RepoRole::Source);
-                let parts = crate::ops::comment_annotations(&store, &source, &project, &query)
-                    .map_err(core)?;
+                let parts = crate::ops::comment_annotations(
+                    store.host_ref().kinds(),
+                    &store,
+                    &source,
+                    &project,
+                    &query,
+                )
+                .map_err(core)?;
                 let parts = parts
                     .into_iter()
                     .map(|found| {

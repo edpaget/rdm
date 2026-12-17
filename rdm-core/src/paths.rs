@@ -78,19 +78,21 @@ pub fn project_path(project: &str) -> RelPath {
 /// # Examples
 ///
 /// ```
+/// use rdm_core::builtin_kinds::builtin;
 /// use rdm_core::paths::describe_path;
 ///
-/// assert_eq!(describe_path("projects/rdm/tasks/fix-bug.md"), "task/fix-bug");
-/// assert_eq!(describe_path("projects/rdm/roadmaps/auth/roadmap.md"), "roadmap/auth");
+/// let kinds = builtin();
+/// assert_eq!(describe_path(kinds, "projects/rdm/tasks/fix-bug.md"), "task/fix-bug");
+/// assert_eq!(describe_path(kinds, "projects/rdm/roadmaps/auth/roadmap.md"), "roadmap/auth");
 /// assert_eq!(
-///     describe_path("projects/rdm/roadmaps/auth/phase-1-design.md"),
+///     describe_path(kinds, "projects/rdm/roadmaps/auth/phase-1-design.md"),
 ///     "phase/auth/phase-1-design"
 /// );
-/// assert_eq!(describe_path("rdm.toml"), "rdm.toml");
+/// assert_eq!(describe_path(kinds, "rdm.toml"), "rdm.toml");
 /// ```
 #[must_use]
-pub fn describe_path(path: &str) -> String {
-    builtin().label_path(path)
+pub fn describe_path(kinds: &crate::kind::KindRegistry, path: &str) -> String {
+    kinds.label_path(path)
 }
 
 /// Returns the path to a project's `project.md` file.
@@ -292,44 +294,50 @@ mod tests {
         use crate::model::ReviewTarget;
 
         assert_eq!(
-            describe_path(task_path("rdm", "fix-bug").as_str()),
+            describe_path(builtin(), task_path("rdm", "fix-bug").as_str()),
             "task/fix-bug"
         );
         assert_eq!(
-            describe_path(roadmap_path("rdm", "auth").as_str()),
+            describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
             "roadmap/auth"
         );
         assert_eq!(
-            describe_path(phase_path("rdm", "auth", "phase-1-design").as_str()),
+            describe_path(
+                builtin(),
+                phase_path("rdm", "auth", "phase-1-design").as_str()
+            ),
             "phase/auth/phase-1-design"
         );
         assert_eq!(
-            describe_path(review_path("rdm", "rv-abc123").as_str()),
+            describe_path(builtin(), review_path("rdm", "rv-abc123").as_str()),
             "review/rv-abc123"
         );
         assert_eq!(
-            describe_path(plan_path("rdm", "impl-auth-v2").as_str()),
+            describe_path(builtin(), plan_path("rdm", "impl-auth-v2").as_str()),
             "plan/impl-auth-v2"
         );
 
         // The spellings must match `ReviewTarget::label` exactly, or the CLI
         // ends up with two vocabularies for the same items.
         assert_eq!(
-            describe_path(task_path("rdm", "fix-bug").as_str()),
+            describe_path(builtin(), task_path("rdm", "fix-bug").as_str()),
             ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-bug".to_string()
             })
             .label()
         );
         assert_eq!(
-            describe_path(roadmap_path("rdm", "auth").as_str()),
+            describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
             ReviewTarget::Item(ItemRef::Roadmap {
                 roadmap: "auth".to_string()
             })
             .label()
         );
         assert_eq!(
-            describe_path(phase_path("rdm", "auth", "phase-1-design").as_str()),
+            describe_path(
+                builtin(),
+                phase_path("rdm", "auth", "phase-1-design").as_str()
+            ),
             ReviewTarget::Item(ItemRef::Phase {
                 roadmap: "auth".to_string(),
                 stem: "phase-1-design".to_string()
@@ -337,7 +345,7 @@ mod tests {
             .label()
         );
         assert_eq!(
-            describe_path(plan_path("rdm", "impl-auth-v2").as_str()),
+            describe_path(builtin(), plan_path("rdm", "impl-auth-v2").as_str()),
             ReviewTarget::Item(ItemRef::Plan {
                 slug: "impl-auth-v2".to_string()
             })
@@ -348,11 +356,14 @@ mod tests {
     #[test]
     fn describe_path_maps_archived_items_to_their_own_names() {
         assert_eq!(
-            describe_path(archived_roadmap_path("rdm", "auth").as_str()),
+            describe_path(builtin(), archived_roadmap_path("rdm", "auth").as_str()),
             "roadmap/auth"
         );
         assert_eq!(
-            describe_path(archived_phase_path("rdm", "auth", "phase-2-ship").as_str()),
+            describe_path(
+                builtin(),
+                archived_phase_path("rdm", "auth", "phase-2-ship").as_str()
+            ),
             "phase/auth/phase-2-ship"
         );
     }
@@ -374,7 +385,11 @@ mod tests {
             "projects/rdm/roadmaps/auth/nested/deep.md",
             "projects/../rdm/tasks/x.md",
         ] {
-            assert_eq!(describe_path(path), path, "unrecognized shape: {path:?}");
+            assert_eq!(
+                describe_path(builtin(), path),
+                path,
+                "unrecognized shape: {path:?}"
+            );
         }
     }
 
@@ -387,10 +402,13 @@ mod tests {
             "projects/rdm/archive/plans/impl.md",
             "projects/rdm/archive/reviews/rv.md",
         ] {
-            assert_eq!(describe_path(path), path);
+            assert_eq!(describe_path(builtin(), path), path);
         }
         // A layout's `.md` suffix is stripped once.
-        assert_eq!(describe_path("projects/rdm/tasks/x.md.md"), "task/x.md");
+        assert_eq!(
+            describe_path(builtin(), "projects/rdm/tasks/x.md.md"),
+            "task/x.md"
+        );
     }
 
     #[test]

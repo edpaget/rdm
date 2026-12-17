@@ -410,6 +410,7 @@ fn create(
     number: Option<u32>,
 ) -> Result<Document<Phase>, Error> {
     rdm_ext_roadmaps::ops::phase::create_phase(
+        rdm_core::builtin_kinds::builtin(),
         store,
         rdm_ext_roadmaps::ops::phase::CreatePhase {
             project: PROJECT,
@@ -573,7 +574,12 @@ fn splitting_phase_two_of_five_puts_the_new_phase_at_three() {
     let before = files_beneath(&store, &project_dir());
     let source_before = phase(&store, "b");
 
-    let doc = split_phase(&mut store, split_req("b", "b-two")).unwrap();
+    let doc = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("b", "b-two"),
+    )
+    .unwrap();
 
     let expected = pairs(&[
         ("a", 1),
@@ -613,6 +619,7 @@ fn a_split_can_replace_the_source_body_and_go_before_it() {
     let mut store = five();
     let fields = without_numbers(&store);
     let doc = split_phase(
+        rdm_core::builtin_kinds::builtin(),
         &mut store,
         SplitPhase {
             source_body: rdm_core::ops::BodyUpdate::Set("First half.\n".to_string()),
@@ -650,7 +657,11 @@ fn splitting_a_done_or_wont_fix_phase_is_refused_unchanged() {
         let mut store = five();
         set_status(&mut store, "b", status);
         let before = files_beneath(&store, &project_dir());
-        let err = split_phase(&mut store, split_req("b", "b-two"));
+        let err = split_phase(
+            rdm_core::builtin_kinds::builtin(),
+            &mut store,
+            split_req("b", "b-two"),
+        );
         assert!(
             matches!(
                 err,
@@ -668,27 +679,44 @@ fn splitting_a_done_or_wont_fix_phase_is_refused_unchanged() {
 fn a_split_refuses_what_create_and_update_refuse_unchanged() {
     let mut store = seeded(&[(1, "a", true), (2, "b", true), (3, "legacy", false)]);
     let before = files_beneath(&store, &project_dir());
-    let reserved = split_phase(&mut store, split_req("b", "roadmap"));
+    let reserved = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("b", "roadmap"),
+    );
     assert!(
         matches!(reserved, Err(Error::ReservedPhaseSlug { .. })),
         "{reserved:?}"
     );
-    let legacy_shaped = split_phase(&mut store, split_req("b", "phase-4-x"));
+    let legacy_shaped = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("b", "phase-4-x"),
+    );
     assert!(
         matches!(legacy_shaped, Err(Error::LegacyShapedPhaseSlug(_))),
         "{legacy_shaped:?}"
     );
-    let shadowing = split_phase(&mut store, split_req("b", "legacy"));
+    let shadowing = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("b", "legacy"),
+    );
     assert!(
         matches!(shadowing, Err(Error::PhaseSlugShadowsLegacyStem { .. })),
         "{shadowing:?}"
     );
-    let taken = split_phase(&mut store, split_req("b", "a"));
+    let taken = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("b", "a"),
+    );
     assert!(
         matches!(taken, Err(Error::Core(CoreError::DuplicateSlug(ref s))) if s == "a"),
         "{taken:?}"
     );
     let clobber = split_phase(
+        rdm_core::builtin_kinds::builtin(),
         &mut store,
         SplitPhase {
             source_body: rdm_core::ops::BodyUpdate::Set(String::new()),
@@ -699,7 +727,11 @@ fn a_split_refuses_what_create_and_update_refuse_unchanged() {
         matches!(clobber, Err(Error::Core(CoreError::BodyClobberRefused))),
         "{clobber:?}"
     );
-    let missing = split_phase(&mut store, split_req("zz", "b-two"));
+    let missing = split_phase(
+        rdm_core::builtin_kinds::builtin(),
+        &mut store,
+        split_req("zz", "b-two"),
+    );
     assert!(
         matches!(missing, Err(Error::Core(CoreError::PhaseNotFound(ref s))) if s == "zz"),
         "{missing:?}"

@@ -15,9 +15,9 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::builtin_kinds::{PHASE, PLAN, ROADMAP, TASK, builtin};
-use crate::kind::DocRef;
+use crate::kind::{AliasForm, DocRef, KindRegistry};
 use crate::model::{ParseError, ReviewTargetKind};
+use crate::vocabulary::{ACTIVE, PHASE, PLAN, ROADMAP, TASK};
 
 /// A reference to a roadmap, phase, task or implementation plan.
 ///
@@ -138,29 +138,70 @@ impl ItemRef {
     }
 
     /// The typed view of `doc`, or `None` when it names a kind other than
-    /// roadmap, phase, task or plan, or an ID that kind's ID template does
-    /// not bind.
+    /// roadmap, phase, task or plan, or an ID that kind's shape does not
+    /// take.
+    ///
+    /// This is the item-reference grammar itself, read with no registry: a
+    /// roadmap, task or plan ID is one non-empty segment, and a phase ID is
+    /// two (`<roadmap>/<stem>`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::item_ref::ItemRef;
+    /// use rdm_core::kind::DocRef;
+    ///
+    /// assert_eq!(
+    ///     ItemRef::from_doc_ref(&DocRef::new("task", "fix")),
+    ///     Some(ItemRef::Task { slug: "fix".into() })
+    /// );
+    /// assert_eq!(ItemRef::from_doc_ref(&DocRef::new("task", "a/b")), None);
+    /// assert_eq!(ItemRef::from_doc_ref(&DocRef::new("phase", "a/")), None);
+    /// assert_eq!(ItemRef::from_doc_ref(&DocRef::new("review", "r1")), None);
+    /// ```
     #[must_use]
     pub fn from_doc_ref(doc: &DocRef) -> Option<ItemRef> {
-        let bindings = builtin().id_bindings(doc)?;
-        let var = |name: &str| {
-            bindings
-                .iter()
-                .find(|(var, _)| *var == name)
-                .map(|(_, value)| value.clone())
-        };
+        let segment =
+            |value: &str| (!value.is_empty() && !value.contains('/')).then(|| value.to_string());
+        let id = doc.id();
         Some(match doc.kind() {
             ROADMAP => ItemRef::Roadmap {
-                roadmap: var("roadmap")?,
+                roadmap: segment(id)?,
             },
-            PHASE => ItemRef::Phase {
-                roadmap: var("roadmap")?,
-                stem: var("stem")?,
-            },
-            TASK => ItemRef::Task { slug: var("task")? },
-            PLAN => ItemRef::Plan { slug: var("plan")? },
+            PHASE => {
+                let (roadmap, stem) = id.split_once('/')?;
+                ItemRef::Phase {
+                    roadmap: segment(roadmap)?,
+                    stem: segment(stem)?,
+                }
+            }
+            TASK => ItemRef::Task { slug: segment(id)? },
+            PLAN => ItemRef::Plan { slug: segment(id)? },
             _ => return None,
         })
+    }
+
+    /// The item an `rdm:<kind>/<id>` URI names, by [`from_doc_ref`]'s
+    /// grammar, or `None` when it names no roadmap, phase, task or plan.
+    ///
+    /// [`from_doc_ref`]: ItemRef::from_doc_ref
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_core::item_ref::ItemRef;
+    ///
+    /// assert_eq!(
+    ///     ItemRef::from_uri("rdm:phase/auth/phase-1-design").map(|item| item.label()),
+    ///     Some("phase/auth/phase-1-design".to_string())
+    /// );
+    /// assert_eq!(ItemRef::from_uri("task/fix"), None);
+    /// assert_eq!(ItemRef::from_uri("rdm:src/main.rs"), None);
+    /// ```
+    #[must_use]
+    pub fn from_uri(uri: &str) -> Option<ItemRef> {
+        let (kind, id) = uri.strip_prefix("rdm:")?.split_once('/')?;
+        ItemRef::from_doc_ref(&DocRef::new(kind, id))
     }
 }
 
@@ -173,8 +214,8 @@ impl fmt::Display for ItemRef {
 /// Folds an [`ItemRef`] to the form references compare in, resolving a
 /// numeric phase identifier (`phase/auth/2`), or a legacy
 /// `phase-<n>-<slug>` one naming a bare `<slug>` phase, to the roadmap's
-/// canonical stem through the phase kind's aliases
-/// ([`crate::io::resolve_phase_stem`]).
+/// canonical stem through the phase kind's aliases in `kinds`
+/// ([`resolve_phase_stem_in`]).
 ///
 /// Mirrors [`crate::ops::links::backlinks`]'s own normalization policy so
 /// `phase/auth/2` and `phase/auth/phase-2-ship` are one target. An
@@ -185,26 +226,75 @@ impl fmt::Display for ItemRef {
 /// # Errors
 ///
 /// Returns an error only for a genuine store failure while resolving a
-/// numeric phase stem — see [`crate::io::resolve_phase_stem`].
+/// numeric phase stem — see [`resolve_phase_stem_in`].
 pub fn canonical_item_ref(
+    kinds: &KindRegistry,
     store: &impl crate::store::Store,
     project: &str,
     item: &ItemRef,
 ) -> crate::error::Result<ItemRef> {
-    use crate::error::Error;
     match item {
         ItemRef::Phase { roadmap, stem } => {
-            match crate::io::resolve_phase_stem(store, project, roadmap, stem) {
+            match resolve_phase_stem_in(kinds, store, project, roadmap, stem)? {
                 Ok(resolved) => Ok(ItemRef::Phase {
                     roadmap: roadmap.clone(),
                     stem: resolved,
                 }),
-                Err(Error::RoadmapNotFound(_) | Error::PhaseNotFound(_)) => Ok(item.clone()),
-                Err(e) => Err(e),
+                Err(_) => Ok(item.clone()),
             }
         }
         other => Ok(other.clone()),
     }
+}
+
+/// The file stem phase identifier `identifier` of roadmap `roadmap` names,
+/// resolved through the `stem` aliases the phase kind of `kinds` declares
+/// over its active layout ([`KindRegistry::resolve_alias`]): a phase
+/// number by the phase whose `phase:` field holds it, a legacy
+/// `phase-<n>-<slug>` stem by the file stored under it, else the bare
+/// `<slug>`; any other identifier is itself. When the identifier is a
+/// number and the roadmap does not exist, or no phase of it holds the
+/// number, the inner `Err` is the document that is missing: the roadmap, or
+/// the phase as named.
+///
+/// A store read, never an operation call.
+///
+/// # Errors
+///
+/// A store failure, or a phase document of the roadmap that does not pass
+/// the phase kind's view check, while a number is resolved.
+pub fn resolve_phase_stem_in(
+    kinds: &KindRegistry,
+    store: &impl crate::store::Store,
+    project: &str,
+    roadmap: &str,
+    identifier: &str,
+) -> crate::error::Result<Result<String, DocRef>> {
+    match crate::vocabulary::phase_stem_alias_form(identifier) {
+        None => return Ok(Ok(identifier.to_string())),
+        Some(AliasForm::U32 { .. }) => {
+            let exists = kinds
+                .path(
+                    ROADMAP,
+                    ACTIVE,
+                    &[("project", project), ("roadmap", roadmap)],
+                )
+                .is_some_and(|path| store.exists(&path));
+            if !exists {
+                return Ok(Err(DocRef::new(ROADMAP, roadmap)));
+            }
+        }
+        Some(AliasForm::NumberedPrefix { .. }) => {}
+    }
+    let resolved = kinds.resolve_alias(
+        store,
+        PHASE,
+        ACTIVE,
+        &[("project", project), ("roadmap", roadmap)],
+        "stem",
+        identifier,
+    )?;
+    Ok(resolved.ok_or_else(|| DocRef::new(PHASE, format!("{roadmap}/{identifier}"))))
 }
 
 /// The kind of plan item: the `kind` a roadmap, phase or task JSON view
@@ -335,50 +425,5 @@ mod tests {
                 item
             );
         }
-    }
-
-    #[test]
-    fn a_legacy_phase_reference_folds_to_the_bare_stem() {
-        use crate::builtin_kinds::roadmap_seed_support::{
-            SeedPhase, SeedRoadmap, seed_bare_phase, seed_roadmap,
-        };
-        use crate::model::{ReviewTarget, parse_review_target_ref};
-        let mut store = crate::store::MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
-        crate::ops::project::create_project(&mut store, "p", "P").unwrap();
-        seed_roadmap(
-            &mut store,
-            SeedRoadmap {
-                project: "p",
-                slug: "r",
-                title: "R",
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        seed_bare_phase(
-            &mut store,
-            SeedPhase {
-                project: "p",
-                roadmap: "r",
-                slug: "foo",
-                title: "Foo",
-                number: Some(1),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let phase = |stem: &str| ItemRef::Phase {
-            roadmap: "r".to_string(),
-            stem: stem.to_string(),
-        };
-        assert_eq!(
-            canonical_item_ref(&store, "p", &phase("phase-1-foo")).unwrap(),
-            phase("foo")
-        );
-        assert_eq!(
-            parse_review_target_ref(&store, "p", "phase/r/phase-1-foo").unwrap(),
-            ReviewTarget::Item(phase("foo"))
-        );
     }
 }

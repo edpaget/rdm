@@ -272,7 +272,7 @@ mod tests {
     }
 
     fn outcome_of(s: &MemoryStore, item: &ItemRef) -> Outcome {
-        let plans = rdm_core::io::plans_implementing(s, "p", item).unwrap();
+        let plans = rdm_core::io::plans_implementing(crate::kinds(), s, "p", item).unwrap();
         let reviews = rdm_core::io::list_reviews(s, "p").unwrap();
         let mut out = Outcome::default();
         review_outcome(item, &plans, &reviews, &mut out);

@@ -21,7 +21,8 @@ pub fn run(
     match command {
         TagCommand::List { project } => {
             let project = paths::resolve_project(project, repo_config)?;
-            let tags = tag::tag_list(store, &project).context("failed to list tags")?;
+            let tags = tag::tag_list(crate::extensions::kinds(), store, &project)
+                .context("failed to list tags")?;
 
             match format {
                 OutputFormat::Json => {

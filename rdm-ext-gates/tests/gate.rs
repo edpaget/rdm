@@ -925,6 +925,10 @@ impl Calls for NoCalls {
     ) -> Result<serde_json::Value, ExtensionError> {
         panic!("`{op}` was called, but a write the gate does not guard reads nothing");
     }
+
+    fn kinds(&self) -> &rdm_core::kind::KindRegistry {
+        rdm_core::builtin_kinds::builtin()
+    }
 }
 
 #[test]

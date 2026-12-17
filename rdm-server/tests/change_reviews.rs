@@ -492,8 +492,13 @@ async fn rest_change_review_matches_cli_resolution_when_a_source_resolves() {
     let store = FsStore::new(plan.path());
     let doc = rdm_ext_reviews::ops::get_review(&store, PROJECT, REVIEW_ID).unwrap();
     let source = rdm_git::GitSourceRepo::new(src.path());
-    let reading =
-        rdm_ext_reviews::ops::resolve_review(&store, PROJECT, &doc.frontmatter, Some(&source));
+    let reading = rdm_ext_reviews::ops::resolve_review(
+        rdm_core::builtin_kinds::builtin(),
+        &store,
+        PROJECT,
+        &doc.frontmatter,
+        Some(&source),
+    );
     let expected = serde_json::to_value(
         rdm_ext_reviews::json::review_to_json(
             REVIEW_ID,

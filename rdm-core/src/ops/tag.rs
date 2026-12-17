@@ -24,10 +24,11 @@
 
 use serde::Serialize;
 
-use crate::builtin_kinds::{ROADMAP, TASK, builtin};
 use crate::error::{Error, Result};
+use crate::kind::KindRegistry;
 use crate::store::Store;
 use crate::tags;
+use crate::vocabulary::{ROADMAP, TASK};
 
 /// One tag in use, with the number of items carrying it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -42,7 +43,8 @@ pub struct TagCount {
     pub tasks: usize,
 }
 
-/// Lists every tag in use across `project`'s roadmaps and tasks, with counts.
+/// Lists every tag in use across `project`'s roadmaps and tasks, with counts,
+/// reading each through its kind in `kinds`.
 ///
 /// A tag listed more than once within a single document's frontmatter is
 /// counted once for that document. The returned vec is sorted by `count`
@@ -59,14 +61,14 @@ pub struct TagCount {
 /// [`crate::error::Error::FrontmatterMissing`] /
 /// [`crate::error::Error::FrontmatterParse`] from malformed documents rather
 /// than silently skipping them.
-pub fn tag_list(store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
+pub fn tag_list(kinds: &KindRegistry, store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
     // An unknown project fails before any document is read.
     if !store.exists(&crate::paths::project_md_path(project)) {
         return Err(Error::ProjectNotFound(project.to_string()));
     }
     // Tasks first, as they always were read, so the first malformed
     // document reported is the same one.
-    let used = tags::tag_counts(builtin(), store, project, &[TASK, ROADMAP])?;
+    let used = tags::tag_counts(kinds, store, project, &[TASK, ROADMAP])?;
     Ok(used
         .into_iter()
         .map(|used| TagCount {
@@ -76,148 +78,4 @@ pub fn tag_list(store: &impl Store, project: &str) -> Result<Vec<TagCount>> {
             tag: used.tag,
         })
         .collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::builtin_kinds::task_seed_support::{SeedTask, seed_task, set_task_status};
-    use crate::error::Error;
-    use crate::model::{Priority, TaskStatus};
-    use crate::store::MemoryStore;
-
-    fn setup_store() -> MemoryStore {
-        let mut store = MemoryStore::new();
-        crate::ops::init::init(&mut store).unwrap();
-        crate::ops::project::create_project(&mut store, "acme", "Acme Corp").unwrap();
-        store
-    }
-
-    fn task(store: &mut MemoryStore, slug: &str, tags: Option<Vec<String>>) {
-        seed_task(
-            store,
-            SeedTask {
-                project: "acme",
-                slug,
-                title: slug,
-                priority: Priority::Medium,
-                tags,
-                body: None,
-            },
-        )
-        .unwrap();
-    }
-
-    fn roadmap(store: &mut MemoryStore, slug: &str, tags: Option<Vec<String>>) {
-        crate::builtin_kinds::roadmap_seed_support::seed_roadmap(
-            store,
-            crate::builtin_kinds::roadmap_seed_support::SeedRoadmap {
-                project: "acme",
-                slug,
-                title: slug,
-                tags,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    }
-
-    fn tags(v: &[&str]) -> Option<Vec<String>> {
-        Some(v.iter().map(|s| (*s).to_string()).collect())
-    }
-
-    #[test]
-    fn counts_tags_across_roadmaps_and_tasks() {
-        let mut store = setup_store();
-        roadmap(&mut store, "alpha", tags(&["cli"]));
-        task(&mut store, "t1", tags(&["cli", "bug"]));
-        task(&mut store, "t2", tags(&["cli"]));
-
-        let out = tag_list(&store, "acme").unwrap();
-        assert_eq!(
-            out,
-            vec![
-                TagCount {
-                    tag: "cli".to_string(),
-                    count: 3,
-                    roadmaps: 1,
-                    tasks: 2,
-                },
-                TagCount {
-                    tag: "bug".to_string(),
-                    count: 1,
-                    roadmaps: 0,
-                    tasks: 1,
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn untagged_items_contribute_nothing() {
-        let mut store = setup_store();
-        roadmap(&mut store, "alpha", None);
-        task(&mut store, "t1", None);
-        assert!(tag_list(&store, "acme").unwrap().is_empty());
-    }
-
-    #[test]
-    fn duplicate_tag_within_one_item_counts_once() {
-        let mut store = setup_store();
-        task(&mut store, "t1", tags(&["cli", "cli"]));
-        let out = tag_list(&store, "acme").unwrap();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].count, 1);
-        assert_eq!(out[0].tasks, 1);
-    }
-
-    #[test]
-    fn empty_project_returns_empty_vec() {
-        let store = setup_store();
-        assert!(tag_list(&store, "acme").unwrap().is_empty());
-    }
-
-    #[test]
-    fn unknown_project_is_project_not_found() {
-        let store = MemoryStore::new();
-        let err = tag_list(&store, "nope").unwrap_err();
-        assert!(matches!(err, Error::ProjectNotFound(_)));
-    }
-
-    #[test]
-    fn ordering_is_count_desc_then_tag_asc() {
-        let mut store = setup_store();
-        // zeta: 2, alpha: 2, solo: 1 — the 2s must come first, tie-broken
-        // alphabetically (alpha before zeta).
-        task(&mut store, "t1", tags(&["zeta", "alpha"]));
-        task(&mut store, "t2", tags(&["zeta", "alpha", "solo"]));
-
-        let out = tag_list(&store, "acme").unwrap();
-        let order: Vec<(&str, usize)> = out.iter().map(|t| (t.tag.as_str(), t.count)).collect();
-        assert_eq!(order, vec![("alpha", 2), ("zeta", 2), ("solo", 1)]);
-    }
-
-    #[test]
-    fn terminal_tasks_are_still_counted() {
-        let mut store = setup_store();
-        task(&mut store, "t1", tags(&["legacy"]));
-        set_task_status(&mut store, "acme", "t1", TaskStatus::Done).unwrap();
-
-        let out = tag_list(&store, "acme").unwrap();
-        assert_eq!(out.len(), 1);
-        assert_eq!(out[0].tag, "legacy");
-        assert_eq!(out[0].count, 1);
-    }
-
-    #[test]
-    fn tags_are_compared_verbatim_without_case_folding() {
-        let mut store = setup_store();
-        task(&mut store, "t1", tags(&["CLI"]));
-        task(&mut store, "t2", tags(&["cli"]));
-
-        let out = tag_list(&store, "acme").unwrap();
-        let names: Vec<&str> = out.iter().map(|t| t.tag.as_str()).collect();
-        assert_eq!(names, vec!["CLI", "cli"]);
-        assert!(out.iter().all(|t| t.count == 1));
-    }
 }

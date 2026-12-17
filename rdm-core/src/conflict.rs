@@ -7,7 +7,8 @@
 //! (`MergeConflictResult::conflicted_files` from `GitRepo::git_pull`, and
 //! `GitRepo::git_list_unmerged`); callers apply [`classify_path`] to them.
 
-use crate::builtin_kinds::{ACTIVE, PHASE, ROADMAP, TASK, builtin};
+use crate::kind::KindRegistry;
+use crate::vocabulary::{ACTIVE, PHASE, ROADMAP, TASK};
 
 /// The kind of rdm item a conflicted path belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +40,7 @@ pub struct ConflictItem {
 
 /// Classifies a repository-relative file path into an rdm item type.
 ///
-/// The kind comes from the [kind registry](crate::builtin_kinds::builtin):
+/// The kind comes from `kinds`, the registry the caller's host assembled:
 /// an active roadmap, phase or task is classified as one only when its
 /// layout renders the path back exactly. Everything else — archived items,
 /// plans, reviews, runs, and any path no layout renders, including one
@@ -49,14 +50,15 @@ pub struct ConflictItem {
 /// # Examples
 ///
 /// ```
+/// use rdm_core::builtin_kinds::builtin;
 /// use rdm_core::conflict::{classify_path, ConflictItemKind};
 ///
-/// let item = classify_path("projects/myproj/roadmaps/auth/roadmap.md");
+/// let item = classify_path(builtin(), "projects/myproj/roadmaps/auth/roadmap.md");
 /// assert_eq!(item.kind, ConflictItemKind::Roadmap);
 /// assert_eq!(item.project.as_deref(), Some("myproj"));
 /// assert_eq!(item.roadmap.as_deref(), Some("auth"));
 /// ```
-pub fn classify_path(path: &str) -> ConflictItem {
+pub fn classify_path(kinds: &KindRegistry, path: &str) -> ConflictItem {
     let other = ConflictItem {
         path: path.to_string(),
         kind: ConflictItemKind::Other,
@@ -64,7 +66,7 @@ pub fn classify_path(path: &str) -> ConflictItem {
         roadmap: None,
         slug: None,
     };
-    let Some(at) = builtin().classify(path) else {
+    let Some(at) = kinds.classify(path) else {
         return other;
     };
     let (kind, slug_var) = match (at.kind(), at.layout()) {
@@ -81,7 +83,7 @@ pub fn classify_path(path: &str) -> ConflictItem {
         .iter()
         .map(|(var, value)| (*var, value.as_str()))
         .collect();
-    let round_trips = builtin()
+    let round_trips = kinds
         .path(at.kind(), at.layout(), &bindings)
         .is_some_and(|rendered| rendered.as_str() == path);
     if !round_trips {
@@ -140,121 +142,5 @@ impl std::fmt::Display for ConflictItem {
             }
             ConflictItemKind::Other => write!(f, "{}", self.path),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::paths;
-
-    #[test]
-    fn classify_roadmap_path() {
-        let item = classify_path(paths::roadmap_path("myproj", "auth").as_str());
-        assert_eq!(item.kind, ConflictItemKind::Roadmap);
-        assert_eq!(item.project.as_deref(), Some("myproj"));
-        assert_eq!(item.roadmap.as_deref(), Some("auth"));
-        assert_eq!(item.slug.as_deref(), Some("auth"));
-    }
-
-    #[test]
-    fn classify_phase_path() {
-        let item = classify_path(paths::phase_path("myproj", "auth", "01-design").as_str());
-        assert_eq!(item.kind, ConflictItemKind::Phase);
-        assert_eq!(item.project.as_deref(), Some("myproj"));
-        assert_eq!(item.roadmap.as_deref(), Some("auth"));
-        assert_eq!(item.slug.as_deref(), Some("01-design"));
-    }
-
-    #[test]
-    fn classify_task_path() {
-        let item = classify_path(paths::task_path("myproj", "fix-login").as_str());
-        assert_eq!(item.kind, ConflictItemKind::Task);
-        assert_eq!(item.project.as_deref(), Some("myproj"));
-        assert_eq!(item.roadmap, None);
-        assert_eq!(item.slug.as_deref(), Some("fix-login"));
-    }
-
-    #[test]
-    fn classify_other_path() {
-        let item = classify_path("rdm.toml");
-        assert_eq!(item.kind, ConflictItemKind::Other);
-        assert_eq!(item.project, None);
-        assert_eq!(item.roadmap, None);
-        assert_eq!(item.slug, None);
-    }
-
-    #[test]
-    fn roadmap_md_is_roadmap_not_phase() {
-        // `paths::phase_path(p, r, "roadmap")` reconstructs the same `roadmap.md`
-        // path as `paths::roadmap_path`, so the roadmap arm must win. This pins
-        // the roadmap-before-phase ordering invariant.
-        let item = classify_path(paths::phase_path("p", "r", "roadmap").as_str());
-        assert_eq!(item.kind, ConflictItemKind::Roadmap);
-        assert_eq!(item.roadmap.as_deref(), Some("r"));
-    }
-
-    #[test]
-    fn classify_archived_roadmap_path() {
-        // Archived roadmaps live under an `archive/` segment that no classify arm
-        // reconstructs, so they fall through to `Other`.
-        let item = classify_path(paths::archived_roadmap_path("p", "old").as_str());
-        assert_eq!(item.kind, ConflictItemKind::Other);
-        assert_eq!(item.project, None);
-    }
-
-    #[test]
-    fn classify_index_file_is_an_ordinary_unrecognized_path() {
-        // `Other` is correct here for a structural reason, not because rdm
-        // treats an index specially: `projects/<p>/INDEX.md` round-trips
-        // through none of the roadmap/phase/task builders, so it is not a
-        // plan item. Now that rdm has no generated-path class, an `INDEX.md`
-        // someone committed is an ordinary user file that can genuinely
-        // conflict — and `rdm conflicts` showing it as a plain path is
-        // exactly right for one.
-        let item = classify_path("projects/myproj/INDEX.md");
-        assert_eq!(item.kind, ConflictItemKind::Other);
-        assert_eq!(item.project, None);
-    }
-
-    #[test]
-    fn a_path_no_layout_renders_back_is_other_and_never_panics() {
-        for path in [
-            "projects/../roadmaps/r/roadmap.md",
-            "projects/p/roadmaps/../phase-1-a.md",
-            "projects/p/tasks/a\\b.md",
-            "projects//tasks/x.md",
-            "projects/p/roadmaps/./x.md",
-            "",
-        ] {
-            assert_eq!(classify_path(path).kind, ConflictItemKind::Other, "{path}");
-        }
-    }
-
-    #[test]
-    fn display_roadmap() {
-        let item = classify_path(paths::roadmap_path("p", "r").as_str());
-        assert_eq!(format!("{item}"), "Roadmap (project: p, roadmap: r)");
-    }
-
-    #[test]
-    fn display_phase() {
-        let item = classify_path(paths::phase_path("p", "r", "01-foo").as_str());
-        assert_eq!(
-            format!("{item}"),
-            "Phase (project: p, roadmap: r, phase: 01-foo)"
-        );
-    }
-
-    #[test]
-    fn display_task() {
-        let item = classify_path(paths::task_path("p", "fix-bug").as_str());
-        assert_eq!(format!("{item}"), "Task (project: p, task: fix-bug)");
-    }
-
-    #[test]
-    fn display_other() {
-        let item = classify_path("README.md");
-        assert_eq!(format!("{item}"), "README.md");
     }
 }

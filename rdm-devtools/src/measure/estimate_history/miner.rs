@@ -15,7 +15,6 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{Phase, PhaseStatus, Plan, Review, Task, TaskStatus};
@@ -362,7 +361,7 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
                 stem: stem.clone(),
             };
             let history =
-                ops::history::history::<Phase>(builtin(), store, project, &item.doc_ref())
+                ops::history::history::<Phase>(crate::kinds(), store, project, &item.doc_ref())
                     .map_err(e(&format!("reading the history of {id}")))?;
             candidates.push(Candidate {
                 item,
@@ -392,8 +391,9 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
             _ => continue,
         }
         let item = ItemRef::Task { slug: slug.clone() };
-        let history = ops::history::history::<Task>(builtin(), store, project, &item.doc_ref())
-            .map_err(e(&format!("reading the history of {id}")))?;
+        let history =
+            ops::history::history::<Task>(crate::kinds(), store, project, &item.doc_ref())
+                .map_err(e(&format!("reading the history of {id}")))?;
         candidates.push(Candidate {
             item,
             id,
@@ -411,8 +411,9 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
     for c in &candidates {
         match place(c, &opts.exclusions) {
             Ok((pre, dispatch)) => {
-                let plans = rdm_core::io::plans_implementing(store, project, &c.item)
-                    .map_err(e(&format!("listing plans for {}", c.id)))?;
+                let plans =
+                    rdm_core::io::plans_implementing(crate::kinds(), store, project, &c.item)
+                        .map_err(e(&format!("listing plans for {}", c.id)))?;
                 let tokens = match &c.item {
                     ItemRef::Phase { roadmap, stem } => {
                         phase_tokens.get(roadmap).and_then(|m| m.get(stem)).copied()

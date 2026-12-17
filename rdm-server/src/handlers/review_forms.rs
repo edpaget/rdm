@@ -253,7 +253,12 @@ pub async fn start_review_form(
     let mut store = state.store();
     // A bad target reference means a tampered or stale hidden field — there
     // is no trustworthy page to bounce back to, so error page it is.
-    let target = match rdm_core::model::parse_review_target_ref(&store, &project, &req.target) {
+    let target = match rdm_core::model::parse_review_target_ref(
+        crate::host::kinds(),
+        &store,
+        &project,
+        &req.target,
+    ) {
         Ok(t) => t,
         Err(e) => return error_response(e, ResponseFormat::Html),
     };
@@ -478,6 +483,7 @@ pub async fn anchor_comment_form(
     // (`derive_text_quote` runs with `commit: None` inside
     // `anchor_from_selection`).
     let anchor_body = match rdm_ext_reviews::anchor::current_body_for_comment(
+        crate::host::kinds(),
         &store,
         &project,
         &review.frontmatter,
