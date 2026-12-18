@@ -207,7 +207,8 @@ pub(crate) mod unknown_keys_support {
     pub(crate) const BLOCK: &str =
         "other_tool: 1.10\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n";
 
-    /// Canonical files of every kind: what rdm itself writes.
+    /// Canonical files of the project and the test fixture kind: what rdm
+    /// itself writes.
     pub(crate) const CANONICAL: &[(&str, &str)] = &[
         (
             "project",
@@ -216,10 +217,6 @@ pub(crate) mod unknown_keys_support {
         (
             "ticket",
             "---\nproject: p\ntitle: Fix bug\nstatus: open\npriority: high\ncreated: 2026-03-14\ntags:\n- data\n---\n\nDetails.\n",
-        ),
-        (
-            "review",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: submitted\nverdict: comment\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:55:00Z\ncomments:\n- id: 1\n  status: open\n  body: |\n    Line one.\n    Line two.\n\n---\n\nSummary.\n",
         ),
     ];
 
@@ -240,8 +237,7 @@ pub(crate) mod unknown_keys_support {
 mod tests {
     use super::unknown_keys_support::CANONICAL;
     use super::*;
-    use crate::item_ref::ItemRef;
-    use crate::model::{Priority, ReviewTarget};
+    use crate::model::Priority;
     use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
     use chrono::NaiveDate;
 
@@ -274,458 +270,6 @@ mod tests {
         let content = "No frontmatter here.";
         let result = Document::<Step>::parse(content);
         assert!(result.is_err());
-    }
-
-    // -- Review document tests --
-
-    use crate::model::{
-        Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewCommentStatus,
-        ReviewState, Verdict,
-    };
-    use chrono::{TimeZone, Utc};
-
-    #[test]
-    fn parse_review_document_phase_target_submitted() {
-        let content = r###"---
-id: 2026-07-01-1430-a1b2
-author: ed.paget@gmail.com
-target:
-  kind: phase
-  roadmap: comments-and-llm-edits
-  stem: core-review-model
-state: submitted
-verdict: request-changes
-created: 2026-07-01T14:30:00Z
-submitted: 2026-07-01T14:55:00Z
-created_commit: a1b2c3d
-comments:
-  - id: 1
-    status: open
-    anchor:
-      anchor_type: text-quote
-      quote: "## Acceptance Criteria"
-      prefix: "right?\n\n"
-      suffix: "\n\n- [ ] Criterion"
-    body: |
-      This criterion contradicts step 3 — tighten it.
----
-
-Overall review summary markdown goes here.
-"###;
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        let review = &doc.frontmatter;
-        assert_eq!(review.id, "2026-07-01-1430-a1b2");
-        assert_eq!(review.author, "ed.paget@gmail.com");
-        assert_eq!(
-            review.target,
-            ReviewTarget::Item(ItemRef::Phase {
-                roadmap: "comments-and-llm-edits".to_string(),
-                stem: "core-review-model".to_string(),
-            })
-        );
-        assert_eq!(review.state, ReviewState::Submitted);
-        assert_eq!(review.verdict, Some(Verdict::RequestChanges));
-        assert_eq!(
-            review.created,
-            Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap()
-        );
-        assert_eq!(
-            review.submitted,
-            Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap())
-        );
-        assert_eq!(review.created_commit.as_deref(), Some("a1b2c3d"));
-        assert_eq!(review.comments.len(), 1);
-        let comment = &review.comments[0];
-        assert_eq!(comment.id, 1);
-        assert_eq!(comment.doc, None);
-        assert_eq!(comment.status, ReviewCommentStatus::Open);
-        assert_eq!(comment.applied_commit, None);
-        assert_eq!(
-            comment.anchor,
-            Some(Anchor::TextQuote {
-                quote: "## Acceptance Criteria".to_string(),
-                prefix: "right?\n\n".to_string(),
-                suffix: "\n\n- [ ] Criterion".to_string(),
-            })
-        );
-        // Note: the block scalar's trailing newline is clipped because the
-        // frontmatter splitter cuts the YAML at the closing `---` delimiter.
-        assert_eq!(
-            comment.body,
-            "This criterion contradicts step 3 — tighten it."
-        );
-        assert_eq!(comment.reply, None);
-        assert_eq!(doc.body, "Overall review summary markdown goes here.\n");
-    }
-
-    #[test]
-    fn parse_review_document_draft_omits_verdict_and_submitted() {
-        let content = r#"---
-id: 2026-07-01-0900-c3d4
-author: reviewer-agent
-target:
-  kind: task
-  slug: fix-login
-state: draft
-created: 2026-07-01T09:00:00Z
-comments: []
----
-
-Draft in progress.
-"#;
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        assert_eq!(doc.frontmatter.state, ReviewState::Draft);
-        assert_eq!(doc.frontmatter.verdict, None);
-        assert_eq!(doc.frontmatter.submitted, None);
-        assert_eq!(doc.frontmatter.created_commit, None);
-        assert!(doc.frontmatter.comments.is_empty());
-    }
-
-    #[test]
-    fn parse_review_document_roadmap_target_with_doc_scoped_comment() {
-        let content = r#"---
-id: 2026-07-01-1000-e5f6
-author: ed
-target:
-  kind: roadmap
-  roadmap: comments-and-llm-edits
-state: submitted
-verdict: comment
-created: 2026-07-01T10:00:00Z
-submitted: 2026-07-01T10:05:00Z
-comments:
-  - id: 1
-    doc:
-      kind: phase
-      stem: phase-2-ops
-    status: addressed
-    applied_commit: f00dfeed
-    body: Scoped to a phase of the roadmap.
-    reply: Done in f00dfeed.
-  - id: 2
-    status: wont-fix
-    body: Whole-roadmap comment without doc or anchor.
----
-
-Roadmap-level review.
-"#;
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        assert_eq!(
-            doc.frontmatter.target,
-            ReviewTarget::Item(ItemRef::Roadmap {
-                roadmap: "comments-and-llm-edits".to_string()
-            })
-        );
-        let first = &doc.frontmatter.comments[0];
-        assert_eq!(
-            first.doc,
-            Some(CommentDoc {
-                kind: CommentDocKind::Phase,
-                stem: "phase-2-ops".to_string(),
-            })
-        );
-        assert_eq!(first.status, ReviewCommentStatus::Addressed);
-        assert_eq!(first.applied_commit.as_deref(), Some("f00dfeed"));
-        // A file with no `applied_commit_repo` key loads as "not recorded",
-        // and that absence is not written back.
-        assert_eq!(first.applied_commit_repo, None);
-        assert!(!doc.render().unwrap().contains("applied_commit_repo"));
-        assert_eq!(first.reply.as_deref(), Some("Done in f00dfeed."));
-        let second = &doc.frontmatter.comments[1];
-        assert_eq!(second.doc, None);
-        assert_eq!(second.anchor, None);
-        assert_eq!(second.status, ReviewCommentStatus::WontFix);
-    }
-
-    #[test]
-    fn parse_review_document_unknown_anchor_round_trips_losslessly() {
-        let content = r#"---
-id: 2026-07-01-1100-abcd
-author: future-rdm
-target:
-  kind: task
-  slug: fix-login
-state: submitted
-verdict: approve
-created: 2026-07-01T11:00:00Z
-submitted: 2026-07-01T11:01:00Z
-comments:
-  - id: 1
-    status: open
-    anchor:
-      anchor_type: heading-path
-      start: 3
-      end: 7
-    body: Anchored by a future anchor type.
----
-
-Summary.
-"#;
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        let anchor = doc.frontmatter.comments[0].anchor.as_ref().unwrap();
-        match anchor {
-            Anchor::Unknown { anchor_type, raw } => {
-                assert_eq!(anchor_type, "heading-path");
-                assert_eq!(
-                    raw.get("start").and_then(serde_json::Value::as_i64),
-                    Some(3)
-                );
-                assert_eq!(raw.get("end").and_then(serde_json::Value::as_i64), Some(7));
-            }
-            other => panic!("expected Anchor::Unknown, got {other:?}"),
-        }
-        // Render and re-parse: the unknown anchor survives verbatim.
-        let rendered = doc.render().unwrap();
-        let reparsed: Document<Review> = Document::parse(&rendered).unwrap();
-        assert_eq!(reparsed.frontmatter, doc.frontmatter);
-        assert_eq!(reparsed.body, doc.body);
-    }
-
-    /// A submitted review whose only comment carries `anchor`, a block of
-    /// YAML indented four spaces.
-    fn review_with_anchor(anchor: &str) -> String {
-        format!(
-            r#"---
-id: 2026-07-01-1100-abcd
-author: future-rdm
-target:
-  kind: task
-  slug: fix-login
-state: submitted
-verdict: approve
-created: 2026-07-01T11:00:00Z
-submitted: 2026-07-01T11:01:00Z
-comments:
-  - id: 1
-    status: open
-    anchor:
-{anchor}    body: Anchored by a shape this build does not know.
----
-
-Summary.
-"#
-        )
-    }
-
-    /// Reads a review, writes it back and reads the result: the anchor of
-    /// its first comment as it stands after a read followed by a write.
-    fn anchor_after_read_then_write(content: &str) -> (String, serde_json::Value) {
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        let rendered = doc.render().unwrap();
-        let reread: Document<Review> = Document::parse(&rendered).unwrap();
-        assert_eq!(reread.frontmatter, doc.frontmatter);
-        assert_eq!(reread.body, doc.body);
-        match reread.frontmatter.comments[0].anchor.clone() {
-            Some(Anchor::Unknown { anchor_type, raw }) => (anchor_type, raw),
-            other => panic!("expected Anchor::Unknown, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn an_unrecognised_anchor_keeps_every_field_and_value_through_read_then_write() {
-        use serde_json::json;
-
-        let content = review_with_anchor(
-            r#"      anchor_type: heading-path
-      label: 'true'
-      pinned: true
-      stale: false
-      depth: 3
-      weight: 0.5
-      parent: null
-      path:
-        - Intro
-        - '12'
-      span:
-        from: 2
-        to: 9
-        note: kept
-"#,
-        );
-        let (anchor_type, raw) = anchor_after_read_then_write(&content);
-
-        assert_eq!(anchor_type, "heading-path");
-        let fields = raw.as_object().expect("the anchor is a mapping");
-        assert_eq!(fields.len(), 9, "{raw}");
-        assert_eq!(fields.get("anchor_type"), Some(&json!("heading-path")));
-        // A string that spells a boolean stays a string.
-        assert_eq!(fields.get("label"), Some(&json!("true")));
-        // A boolean stays a boolean.
-        assert_eq!(fields.get("pinned"), Some(&json!(true)));
-        assert_eq!(fields.get("stale"), Some(&json!(false)));
-        assert_eq!(fields.get("depth"), Some(&json!(3)));
-        assert_eq!(fields.get("weight"), Some(&json!(0.5)));
-        // A null value keeps its key.
-        assert_eq!(fields.get("parent"), Some(&serde_json::Value::Null));
-        // A string that spells a number stays a string, inside a list too.
-        assert_eq!(fields.get("path"), Some(&json!(["Intro", "12"])));
-        assert_eq!(
-            fields.get("span"),
-            Some(&json!({"from": 2, "to": 9, "note": "kept"}))
-        );
-    }
-
-    #[test]
-    fn a_malformed_line_range_anchor_keeps_every_field_and_value_through_read_then_write() {
-        use serde_json::json;
-
-        let content = review_with_anchor(
-            r#"      anchor_type: line-range
-      start_line: 0
-      end_line: 4
-      snippet: 'no'
-      context:
-        - before
-        - after
-"#,
-        );
-        let (anchor_type, raw) = anchor_after_read_then_write(&content);
-
-        assert_eq!(anchor_type, "line-range");
-        let fields = raw.as_object().expect("the anchor is a mapping");
-        assert_eq!(fields.len(), 5, "{raw}");
-        assert_eq!(fields.get("anchor_type"), Some(&json!("line-range")));
-        assert_eq!(fields.get("start_line"), Some(&json!(0)));
-        assert_eq!(fields.get("end_line"), Some(&json!(4)));
-        assert_eq!(fields.get("snippet"), Some(&json!("no")));
-        assert_eq!(fields.get("context"), Some(&json!(["before", "after"])));
-    }
-
-    #[test]
-    fn parse_review_document_dangling_target_parses_without_error() {
-        // The target roadmap/stem need not exist anywhere — parsing never
-        // consults the store, so renames/deletions cannot corrupt reviews.
-        let content = r#"---
-id: 2026-07-01-1200-dead
-author: ed
-target:
-  kind: phase
-  roadmap: renamed-away
-  stem: phase-9-gone
-state: submitted
-verdict: request-changes
-created: 2026-07-01T12:00:00Z
-submitted: 2026-07-01T12:10:00Z
-comments: []
----
-
-Still loads.
-"#;
-        let doc: Document<Review> = Document::parse(content).unwrap();
-        assert_eq!(
-            doc.frontmatter.target,
-            ReviewTarget::Item(ItemRef::Phase {
-                roadmap: "renamed-away".to_string(),
-                stem: "phase-9-gone".to_string(),
-            })
-        );
-    }
-
-    #[test]
-    fn render_review_document_round_trip() {
-        let original = Document {
-            frontmatter: Review {
-                id: "2026-07-01-1430-a1b2".to_string(),
-                author: "ed.paget@gmail.com".to_string(),
-                target: ReviewTarget::Item(ItemRef::Phase {
-                    roadmap: "comments-and-llm-edits".to_string(),
-                    stem: "core-review-model".to_string(),
-                }),
-                state: ReviewState::Submitted,
-                verdict: Some(Verdict::RequestChanges),
-                created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
-                created_commit: Some("a1b2c3d".to_string()),
-                comments: vec![
-                    ReviewComment {
-                        anchor_state: None,
-                        intended_path: None,
-                        document: None,
-                        id: 1,
-                        doc: None,
-                        status: ReviewCommentStatus::Open,
-                        applied_commit: None,
-                        applied_commit_repo: None,
-                        anchor: Some(Anchor::TextQuote {
-                            quote: "## Acceptance Criteria".to_string(),
-                            prefix: "right?\n\n".to_string(),
-                            suffix: "\n\n- [ ] Criterion".to_string(),
-                        }),
-                        body: "Multi-line comment body.\n\nSecond paragraph.\n".to_string(),
-                        reply: None,
-                    },
-                    ReviewComment {
-                        anchor_state: None,
-                        intended_path: None,
-                        document: Some(ItemRef::Plan {
-                            slug: "review-model-plan".to_string(),
-                        }),
-                        id: 2,
-                        doc: Some(CommentDoc {
-                            kind: CommentDocKind::Phase,
-                            stem: "phase-2-ops".to_string(),
-                        }),
-                        status: ReviewCommentStatus::Addressed,
-                        applied_commit: Some("beefcafe".to_string()),
-                        applied_commit_repo: Some(crate::model::CommitRepo::Source),
-                        anchor: None,
-                        body: "Whole-document comment.".to_string(),
-                        reply: Some("Addressed.".to_string()),
-                    },
-                ],
-                implements: None,
-                change_branch: None,
-                follows: None,
-            },
-            body: "Overall summary.\n".to_string(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        let rendered = original.render().unwrap();
-        assert!(
-            rendered.contains("applied_commit_repo: source"),
-            "{rendered}"
-        );
-        // A comment's document is written as an `rdm:` reference, and only
-        // on the comment that has one.
-        assert_eq!(
-            rendered
-                .matches("document: rdm:plan/review-model-plan")
-                .count(),
-            1,
-            "{rendered}"
-        );
-        assert_eq!(rendered.matches("document:").count(), 1, "{rendered}");
-        let parsed: Document<Review> = Document::parse(&rendered).unwrap();
-        assert_eq!(parsed.frontmatter, original.frontmatter);
-        assert_eq!(parsed.body, original.body);
-    }
-
-    #[test]
-    fn render_review_document_omits_absent_optionals() {
-        let doc = Document {
-            frontmatter: Review {
-                id: "2026-07-01-0900-c3d4".to_string(),
-                author: "ed".to_string(),
-                target: ReviewTarget::Item(ItemRef::Task {
-                    slug: "fix-login".to_string(),
-                }),
-                state: ReviewState::Draft,
-                verdict: None,
-                created: Utc.with_ymd_and_hms(2026, 7, 1, 9, 0, 0).unwrap(),
-                submitted: None,
-                created_commit: None,
-                comments: vec![],
-                implements: None,
-                change_branch: None,
-                follows: None,
-            },
-            body: String::new(),
-            unknown: crate::document::UnknownKeys::default(),
-        };
-        let rendered = doc.render().unwrap();
-        assert!(!rendered.contains("verdict"));
-        assert!(!rendered.contains("submitted"));
-        assert!(!rendered.contains("created_commit"));
     }
 
     // -- what today's writer emits, the reader gives back --
@@ -865,84 +409,6 @@ Still loads.
         }
     }
 
-    #[test]
-    fn a_review_with_awkward_strings_reads_back_as_written() {
-        let comment =
-            |id: u32, anchor: Option<Anchor>, body: &str, reply: Option<&str>| ReviewComment {
-                anchor_state: None,
-                intended_path: None,
-                id,
-                doc: None,
-                status: ReviewCommentStatus::Open,
-                applied_commit: None,
-                applied_commit_repo: None,
-                anchor,
-                document: None,
-                body: body.to_string(),
-                reply: reply.map(str::to_string),
-            };
-        for s in awkward_strings() {
-            let unknown = Anchor::Unknown {
-                anchor_type: "heading-path".to_string(),
-                raw: serde_json::json!({
-                    "anchor_type": "heading-path",
-                    "label": s,
-                    "path": [s, "z"],
-                    "depth": 3,
-                    "nested": {"values": [1, 2.5, null, true, s]},
-                }),
-            };
-            let anchors = [
-                Anchor::TextQuote {
-                    quote: s.clone(),
-                    prefix: s.clone(),
-                    suffix: s.clone(),
-                },
-                Anchor::LineRange {
-                    start_line: 3,
-                    end_line: 4,
-                    snippet: s.clone(),
-                },
-                Anchor::FileQuote {
-                    path: s.clone(),
-                    quote: s.clone(),
-                    occurrence: 1,
-                    start_line: 1,
-                    end_line: 2,
-                },
-                unknown,
-            ];
-            let mut comments: Vec<ReviewComment> = anchors
-                .into_iter()
-                .zip(1..)
-                .map(|(anchor, id)| comment(id, Some(anchor), &s, Some(&s)))
-                .collect();
-            comments.push(comment(5, None, "The last comment.", Some("Its reply.")));
-            let doc = Document {
-                frontmatter: Review {
-                    id: "2026-07-01-1430-a1b2".to_string(),
-                    author: s.clone(),
-                    target: ReviewTarget::Change {
-                        head: s.clone(),
-                        base: Some(s.clone()),
-                    },
-                    state: ReviewState::Submitted,
-                    verdict: Some(Verdict::RequestChanges),
-                    created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                    submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
-                    created_commit: Some(s.clone()),
-                    comments,
-                    implements: None,
-                    change_branch: Some(s.clone()),
-                    follows: Some(s.clone()),
-                },
-                body: "Summary.\n".to_string(),
-                unknown: crate::document::UnknownKeys::default(),
-            };
-            assert_written_then_read(&doc, &format!("review strings {s:?}"));
-        }
-    }
-
     // -- a document is read back whole, and written the same a second time --
     //
     // Each string goes in every string position of each kind of document,
@@ -1058,87 +524,6 @@ Still loads.
         }
     }
 
-    #[test]
-    fn a_review_is_read_back_whole_and_written_the_same_twice() {
-        use crate::model::{AnchorState, CommitRepo};
-
-        for s in strings_for_every_position() {
-            let anchors = [
-                Anchor::TextQuote {
-                    quote: s.clone(),
-                    prefix: s.clone(),
-                    suffix: s.clone(),
-                },
-                Anchor::LineRange {
-                    start_line: 3,
-                    end_line: 4,
-                    snippet: s.clone(),
-                },
-                Anchor::FileQuote {
-                    path: s.clone(),
-                    quote: s.clone(),
-                    occurrence: 2,
-                    start_line: 1,
-                    end_line: 2,
-                },
-                Anchor::Unknown {
-                    anchor_type: "heading-path".to_string(),
-                    raw: serde_json::json!({
-                        "anchor_type": "heading-path",
-                        "label": s,
-                        "path": [s, 5, 1.5, true, null, {"deep": s}],
-                        "none": [],
-                        "nothing": {},
-                    }),
-                },
-            ];
-            // The last comment has no reply, so its body is the last value.
-            let comments = anchors
-                .into_iter()
-                .zip(1..)
-                .map(|(anchor, id)| ReviewComment {
-                    id,
-                    doc: Some(CommentDoc {
-                        kind: CommentDocKind::Phase,
-                        stem: s.clone(),
-                    }),
-                    status: ReviewCommentStatus::Addressed,
-                    applied_commit: Some(s.clone()),
-                    applied_commit_repo: Some(CommitRepo::Plan),
-                    anchor: Some(anchor),
-                    anchor_state: Some(AnchorState::Unknown(s.clone())),
-                    intended_path: Some(s.clone()),
-                    document: Some(ItemRef::Phase {
-                        roadmap: "r".to_string(),
-                        stem: "phase-1-a".to_string(),
-                    }),
-                    body: s.clone(),
-                    reply: (id < 4).then(|| s.clone()),
-                })
-                .collect();
-            let review = Review {
-                id: "2026-07-01-1430-a1b2".to_string(),
-                author: s.clone(),
-                target: ReviewTarget::Change {
-                    head: s.clone(),
-                    base: Some(s.clone()),
-                },
-                state: ReviewState::Submitted,
-                verdict: Some(Verdict::RequestChanges),
-                created: Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap(),
-                submitted: Some(Utc.with_ymd_and_hms(2026, 7, 1, 14, 55, 0).unwrap()),
-                created_commit: Some(s.clone()),
-                implements: Some(ItemRef::Plan {
-                    slug: "impl".to_string(),
-                }),
-                change_branch: Some(s.clone()),
-                follows: Some(s.clone()),
-                comments,
-            };
-            assert_stable(review, "Summary.\n", &format!("review {s:?}"));
-        }
-    }
-
     // -- a document with no unknown keys is written as before --
     //
     // Pinned against the writer as it stood before unknown keys were kept:
@@ -1162,7 +547,6 @@ Still loads.
         match kind {
             "project" => rewritten::<Project>(content),
             "ticket" => rewritten::<Ticket>(content),
-            "review" => rewritten::<Review>(content),
             other => panic!("no such kind {other}"),
         }
     }
@@ -1179,18 +563,11 @@ Still loads.
         // Keys out of order, single-quoted strings, flow lists, explicit
         // nulls, and a block scalar ending the frontmatter with and without
         // the empty line after it.
-        let cases: &[(&str, &str, &str)] = &[
-            (
-                "project",
-                "---\ntitle: 'P'\nname: p\n---\n\nBody.\n",
-                "---\nname: p\ntitle: P\n---\n\nBody.\n",
-            ),
-            (
-                "review",
-                "---\nauthor: 'ed'\nid: 2026-07-01-1430-a1b2\ntarget: {kind: task, slug: fix-login}\nstate: draft\ncreated: 2026-07-01T14:30:00Z\nverdict: ~\ncomments:\n  - id: 1\n    status: open\n    body: |\n      Line one.\n---\n\nSummary.\n",
-                "---\nid: 2026-07-01-1430-a1b2\nauthor: ed\ntarget:\n  kind: task\n  slug: fix-login\nstate: draft\ncreated: 2026-07-01T14:30:00Z\ncomments:\n- id: 1\n  status: open\n  body: Line one.\n---\n\nSummary.\n",
-            ),
-        ];
+        let cases: &[(&str, &str, &str)] = &[(
+            "project",
+            "---\ntitle: 'P'\nname: p\n---\n\nBody.\n",
+            "---\nname: p\ntitle: P\n---\n\nBody.\n",
+        )];
         for (kind, content, expected) in cases {
             assert_eq!(&rewritten_as(kind, content), expected, "{kind}");
         }
@@ -1312,18 +689,15 @@ Still loads.
         assert_eq!(reread.render().unwrap(), rendered, "{what}");
     }
 
-    /// One frontmatter of every kind core declares, each with every field
-    /// set.
+    /// The project frontmatter, with every field set.
     struct FullFixtures {
         project: crate::model::Project,
-        review: Review,
     }
 
     /// The fully populated fixture of every kind.
     fn full_fixtures() -> FullFixtures {
-        use crate::model::{AnchorState, CommitRepo, Project, Source};
+        use crate::model::{Project, Source};
 
-        let at = Utc.with_ymd_and_hms(2026, 7, 1, 14, 30, 0).unwrap();
         let s = || "s".to_string();
         let project = Project {
             name: "p".to_string(),
@@ -1333,56 +707,13 @@ Still loads.
                 default_branch: Some(s()),
             }),
         };
-
-        let review = Review {
-            id: "2026-07-01-1430-a1b2".to_string(),
-            author: s(),
-            target: ReviewTarget::Change {
-                head: s(),
-                base: Some(s()),
-            },
-            state: ReviewState::Submitted,
-            verdict: Some(Verdict::RequestChanges),
-            created: at,
-            submitted: Some(at),
-            created_commit: Some(s()),
-            comments: vec![ReviewComment {
-                id: 1,
-                doc: Some(CommentDoc {
-                    kind: CommentDocKind::Phase,
-                    stem: s(),
-                }),
-                status: ReviewCommentStatus::Open,
-                applied_commit: Some(s()),
-                applied_commit_repo: Some(CommitRepo::Source),
-                anchor: Some(Anchor::TextQuote {
-                    quote: s(),
-                    prefix: s(),
-                    suffix: s(),
-                }),
-                anchor_state: Some(AnchorState::Unknown(s())),
-                intended_path: Some(s()),
-                document: Some(ItemRef::Task { slug: s() }),
-                body: s(),
-                reply: Some(s()),
-            }],
-            implements: Some(ItemRef::Plan { slug: s() }),
-            change_branch: Some(s()),
-            follows: Some(s()),
-        };
-
-        FullFixtures { project, review }
+        FullFixtures { project }
     }
 
     #[test]
     fn an_unknown_key_is_kept_through_a_rewrite_for_every_kind() {
-        let FullFixtures { project, review } = full_fixtures();
+        let FullFixtures { project } = full_fixtures();
         assert_unknown_kept_through_a_rewrite(project, |p| p.title = "New".to_string(), "project");
-        assert_unknown_kept_through_a_rewrite(
-            review,
-            |r| r.state = ReviewState::Addressed,
-            "review",
-        );
     }
 
     // -- what every kind is written as --
@@ -1448,19 +779,13 @@ Still loads.
 
     /// Every case of every kind, named.
     fn rendering_cases() -> Vec<(String, String)> {
-        let FullFixtures { project, review } = full_fixtures();
+        let FullFixtures { project } = full_fixtures();
         let mut cases = Vec::new();
         rendering_cases_of(
             &mut cases,
             "project",
             &project,
             Some(|p, v| p.source.as_mut().unwrap().default_branch = Some(v)),
-        );
-        rendering_cases_of(
-            &mut cases,
-            "review",
-            &review,
-            Some(|r, v| r.follows = Some(v)),
         );
         cases
     }
@@ -1495,34 +820,6 @@ Still loads.
         (
             "project with a declared |+ last",
             "---\nname: p\ntitle: s\nsource:\n  repo: s\n  default_branch: |+\n    a\n    b\n\n\n---\n\nBody.\n",
-        ),
-        (
-            "review as it is",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
-        ),
-        (
-            "review with the unknown block",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nver: 1.10\nsci: 1e3\nsha_like: 0123456\nflag: yes\nwhen: 2026-03-14\ndq: \"quoted: string\"\nsq: 'it''s quoted'\npair: [x, y]\nmeta:\n  owner: other-tool\n  ids: [1.10, 0123]\n  note: |\n    two\n    lines\n---\n\nBody.\n",
-        ),
-        (
-            "review with an unknown | last",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nnote: |\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "review with an unknown |- last",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: s\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\nnote: |-\n  two\n  lines\n---\n\nBody.\n",
-        ),
-        (
-            "review with a declared | last",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |\n  a\n  b\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
-        ),
-        (
-            "review with a declared |- last",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |-\n  a\n  b\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
-        ),
-        (
-            "review with a declared |+ last",
-            "---\nid: 2026-07-01-1430-a1b2\nauthor: s\ntarget:\n  kind: change\n  head: s\n  base: s\nstate: submitted\nverdict: request-changes\ncreated: 2026-07-01T14:30:00Z\nsubmitted: 2026-07-01T14:30:00Z\ncreated_commit: s\nimplements: rdm:plan/s\nchange_branch: s\nfollows: |+\n  a\n  b\n\ncomments:\n- id: 1\n  doc:\n    kind: phase\n    stem: s\n  status: open\n  applied_commit: s\n  applied_commit_repo: source\n  anchor:\n    anchor_type: text-quote\n    quote: s\n    prefix: s\n    suffix: s\n  anchor_state: s\n  intended_path: s\n  document: rdm:task/s\n  body: s\n  reply: s\n---\n\nBody.\n",
         ),
     ];
 
@@ -1575,9 +872,8 @@ Still loads.
 
     #[test]
     fn every_kind_converts_to_a_doc_and_back_without_loss() {
-        let FullFixtures { project, review } = full_fixtures();
+        let FullFixtures { project } = full_fixtures();
         assert_converts_without_loss(project, "project");
-        assert_converts_without_loss(review, "review");
     }
 
     /// `content` read as a `T` from a [`Doc`] writes the same document, and
@@ -1609,7 +905,6 @@ Still loads.
         match kind {
             "project" => assert_viewed_through_a_doc::<Project>(content, what),
             "ticket" => assert_viewed_through_a_doc::<Ticket>(content, what),
-            "review" => assert_viewed_through_a_doc::<Review>(content, what),
             other => panic!("no such kind {other}"),
         }
     }
@@ -1957,5 +1252,64 @@ Still loads.
             "---\nproject: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
              ver: 1.10\npair: [x, y]\n---\n\nBody.\n"
         );
+    }
+
+    // -- every canonical document renders back from a `Doc` --
+
+    /// `content` read into a [`Doc`] and rendered back.
+    fn rendered_back(content: &str) -> String {
+        Doc::parse(content)
+            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+            .render()
+            .unwrap_or_else(|err| panic!("{err}\n{content}"))
+    }
+
+    #[test]
+    fn the_canonical_document_of_every_kind_renders_back_byte_for_byte() {
+        for (kind, content) in CANONICAL {
+            assert_eq!(&rendered_back(content), content, "{kind}");
+            let with_block = unknown_keys_support::with_unknown_keys(content);
+            assert!(with_block.contains(unknown_keys_support::BLOCK), "{kind}");
+            assert_eq!(
+                rendered_back(&with_block),
+                with_block,
+                "{kind} with unknown keys"
+            );
+        }
+    }
+
+    #[test]
+    fn every_unknown_spelling_renders_back_byte_for_byte() {
+        let task = CANONICAL
+            .iter()
+            .find(|(kind, _)| *kind == "ticket")
+            .map(|(_, content)| *content)
+            .unwrap();
+        let close = task[3..].find("\n---\n").unwrap() + 4;
+        for block in [
+            "ver: 1.10\n",
+            "sci: 1e3\n",
+            "sha_like: 0123456\n",
+            "flag: yes\n",
+            "when: 2026-03-14\n",
+            "dq: \"quoted: string\"\n",
+            "sq: 'it''s quoted'\n",
+            "pair: [x, y]\n",
+            "meta:\n  owner: other-tool\n  ids: [1.10, 0123]\n",
+            // A repeated key, a merge key, an anchor and an alias to it,
+            // and an empty value.
+            "dup: 1\n<<: {x: 1}\ndup: 2\n",
+            "base: &b [p, q]\ncopy: *b\n",
+            "empty:\n",
+            // A block scalar last, running into the closing delimiter, and
+            // followed by the empty line rdm writes after one.
+            "note: |\n  two\n  lines\n",
+            "note: |-\n  two\n  lines\n",
+            "note: |\n  two\n  lines\n\n",
+            "note: |+\n  two\n  lines\n\n\n",
+        ] {
+            let content = format!("{}{block}{}", &task[..close], &task[close..]);
+            assert_eq!(rendered_back(&content), content, "{block:?}");
+        }
     }
 }

@@ -624,7 +624,7 @@ fn review_ref_view(
 ) -> Option<ReferencedByEntry> {
     let id = doc.doc().id();
     let comment = doc.part();
-    let d = rdm_core::io::load_review(store, project, id).ok()?;
+    let d = rdm_ext_reviews::io::load_review(store, project, id).ok()?;
     // Reviews render inline on their *target*'s detail page (see
     // `review_views::cross_link`), never at a standalone HTML
     // route -- `/projects/{project}/reviews/{id}` is JSON-only

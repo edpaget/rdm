@@ -5,23 +5,12 @@
 //! the store and can be used with any [`Store`] implementation.
 //!
 //! A document's path comes from its kind's layout in the
-//! [kind registry](crate::kind); the builders here are thin wrappers over
-//! the layouts of the kinds core declares. Only the scope paths — `rdm.toml`
-//! and a project's directory and `project.md` — are spelled here, because a
+//! [kind registry](crate::kind), through the path builders of the extension
+//! that declares the kind. Only the scope paths — `rdm.toml` and a
+//! project's directory and `project.md` — are spelled here, because a
 //! project is the scope documents live in, not a kind.
 
-use crate::builtin_kinds::{ACTIVE, REVIEW, builtin};
 use crate::store::RelPath;
-
-/// The path of the document of `kind` in `layout` that `bindings` names.
-///
-/// # Panics
-///
-/// Panics if the bindings do not make a valid [`RelPath`]: a `.` or `..`
-/// component, a `\\`, or a leading `/`.
-fn document_path(kind: &str, layout: &str, bindings: &[(&str, &str)]) -> RelPath {
-    builtin().path(kind, layout, bindings).expect("valid path")
-}
 
 /// Returns the path to `rdm.toml`.
 pub fn config_path() -> RelPath {
@@ -115,15 +104,6 @@ pub fn describe_path(kinds: &crate::kind::KindRegistry, path: &str) -> String {
 /// starts with `/`.
 pub fn project_md_path(project: &str) -> RelPath {
     RelPath::new(&format!("projects/{project}/project.md")).expect("valid path")
-}
-
-/// Returns the path to a review file.
-pub fn review_path(project: &str, review_id: &str) -> RelPath {
-    document_path(
-        REVIEW,
-        ACTIVE,
-        &[("project", project), ("review", review_id)],
-    )
 }
 
 /// Returns whether `name` is a single, non-escaping path component — not
@@ -292,14 +272,6 @@ mod tests {
     #[test]
     fn project_md_path_is_correct() {
         assert_eq!(project_md_path("fbm").as_str(), "projects/fbm/project.md");
-    }
-
-    #[test]
-    fn review_path_is_correct() {
-        assert_eq!(
-            review_path("fbm", "2026-07-01-1430-a1b2").as_str(),
-            "projects/fbm/reviews/2026-07-01-1430-a1b2.md"
-        );
     }
 
     // --- source path normalization ---

@@ -26,6 +26,7 @@ use rdm_core::store::{MemoryStore, Store};
 use rdm_core::worktree::{WorktreeCheck, WorktreeObservation};
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_reviews::model::*;
 use rdm_ext_roadmaps::model::*;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_extkit::items::{Calls, Hosted};
@@ -459,7 +460,7 @@ fn add_change_review(
     verdict: Option<Verdict>,
     state: ReviewState,
 ) {
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         store,
         PROJECT,
         id,
@@ -1286,9 +1287,9 @@ fn a_review_file_that_does_not_parse_fails_the_gate_with_the_read_error() {
     // A link that cannot be read fails closed: never as a satisfied gate and
     // never as a chain problem.
     let mut store = seed_two_link_chain();
-    let path = rdm_core::paths::review_path(PROJECT, ROOT);
+    let path = rdm_ext_reviews::kind::review_path(PROJECT, ROOT);
     store.write(&path, MALFORMED.to_string()).unwrap();
-    let expected = rdm_core::io::load_review(&store, PROJECT, ROOT)
+    let expected = rdm_ext_reviews::io::load_review(&store, PROJECT, ROOT)
         .unwrap_err()
         .to_string();
     assert!(expected.contains(ROOT), "{expected}");
@@ -1328,12 +1329,12 @@ fn gate_rejects_stale_head_and_accepts_matching_later_review() {
         Some(Verdict::Approve),
         ReviewState::Submitted,
     );
-    let mut review = rdm_core::io::load_review(&store, PROJECT, "new").unwrap();
+    let mut review = rdm_ext_reviews::io::load_review(&store, PROJECT, "new").unwrap();
     review.frontmatter.target = ReviewTarget::Change {
         head: "b".repeat(40),
         base: None,
     };
-    rdm_core::io::write_review(&mut store, PROJECT, "new", &review).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, PROJECT, "new", &review).unwrap();
     assert!(
         matches!(check_reviewed_gate(&store, PROJECT, &item, &gate).unwrap(), GateDecision::Satisfied { review_id, .. } if review_id == "new")
     );
@@ -1636,12 +1637,13 @@ fn a_fresh_approval_wins_over_a_stale_one_across_plans() {
         Some(Verdict::Approve),
         ReviewState::Submitted,
     );
-    let mut fresh = rdm_core::io::load_review(&store, PROJECT, "2026-09-13-1001-bbbb").unwrap();
+    let mut fresh =
+        rdm_ext_reviews::io::load_review(&store, PROJECT, "2026-09-13-1001-bbbb").unwrap();
     fresh.frontmatter.target = ReviewTarget::Change {
         head: "b".repeat(40),
         base: None,
     };
-    rdm_core::io::write_review(&mut store, PROJECT, "2026-09-13-1001-bbbb", &fresh).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, PROJECT, "2026-09-13-1001-bbbb", &fresh).unwrap();
 
     let probe = MemoryWorktreeProbe::new()
         .with_worktree(&phase_item(), "/wt/gates", &[])
@@ -1721,7 +1723,7 @@ fn link(id: &str, head: char, base: Option<char>, follows: Option<&str>) -> Revi
 
 fn put(store: &mut MemoryStore, review: Review) {
     let id = review.id.clone();
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         store,
         PROJECT,
         &id,
@@ -1798,9 +1800,9 @@ fn seed_three_link_chain() -> MemoryStore {
 
 /// Rewrites one stored review in place.
 fn amend(store: &mut MemoryStore, id: &str, change: impl FnOnce(&mut Review)) {
-    let mut doc = rdm_core::io::load_review(store, PROJECT, id).unwrap();
+    let mut doc = rdm_ext_reviews::io::load_review(store, PROJECT, id).unwrap();
     change(&mut doc.frontmatter);
-    rdm_core::io::write_review(store, PROJECT, id, &doc).unwrap();
+    rdm_ext_reviews::io::write_review(store, PROJECT, id, &doc).unwrap();
 }
 
 #[test]

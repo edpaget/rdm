@@ -4,7 +4,7 @@
 //! Two layers:
 //!
 //! - [`resolve`](crate::anchor::resolve) is pure text resolution: given a
-//!   body and an [`Anchor`](rdm_core::model::Anchor), find the byte range the
+//!   body and an [`Anchor`](crate::model::Anchor), find the byte range the
 //!   anchor points at.
 //! - [`resolve_against_history`](crate::anchor::resolve_against_history)
 //!   is history-aware: it resolves against the body the reviewer actually
@@ -15,7 +15,7 @@
 //!
 //! # Resolution algorithm
 //!
-//! For an [`Anchor::TextQuote`](rdm_core::model::Anchor) `{ quote, prefix,
+//! For an [`Anchor::TextQuote`](crate::model::Anchor) `{ quote, prefix,
 //! suffix }`, [`resolve`](crate::anchor::resolve) walks a decision ladder:
 //!
 //! 1. **Exact, unique** — if `quote` occurs exactly once in the body, that
@@ -54,7 +54,7 @@
 //!
 //! # Line-range anchors
 //!
-//! An [`Anchor::LineRange`](rdm_core::model::Anchor) names 1-based lines of a
+//! An [`Anchor::LineRange`](crate::model::Anchor) names 1-based lines of a
 //! document body (frontmatter excluded) as numbered by [`body_lines`] — the
 //! one line model shared by capture ([`derive_line_range`]), resolution and
 //! the `show --numbered` renderer
@@ -72,13 +72,12 @@ use std::ops::Range;
 use std::str::FromStr;
 
 use crate::error::{Error, Result};
+use crate::model::{Anchor, CommentDoc, CommentDocKind, Review, ReviewComment};
 use rdm_core::display::body_lines;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::KindRegistry;
-use rdm_core::model::{
-    Anchor, CommentDoc, CommentDocKind, ParseError, Review, ReviewComment, ReviewTarget,
-};
+use rdm_core::model::{ParseError, ReviewTarget};
 use rdm_core::store::VersionedStore;
 
 /// The byte span of lines `start..=end` (1-based) of `body`: from the start
@@ -210,7 +209,7 @@ impl FromStr for LineRange {
 ///
 /// ```
 /// use rdm_ext_reviews::anchor::derive_line_range;
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let body = "one\ntwo\nthree\n";
 /// let anchor = derive_line_range(body, "2-3".parse().unwrap(), None).unwrap();
@@ -268,7 +267,7 @@ pub struct QuoteOccurrence {
 ///
 /// ```
 /// use rdm_ext_reviews::anchor::{derive_text_quote, QuoteSelector};
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let body = "dup\nother\nother\ndup\n";
 /// // Line 3 is nearer the second `dup` (line 4) than the first (line 1).
@@ -394,7 +393,7 @@ pub(crate) fn select_occurrence(
 ///
 /// ```
 /// use rdm_ext_reviews::anchor::{derive_text_quote, QuoteSelector};
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let body = "Alpha beta gamma.";
 /// let anchor = derive_text_quote(body, "beta", None, None).unwrap();
@@ -484,7 +483,7 @@ fn occurrence_context(body: &str, start: usize, quote_len: usize) -> String {
 ///
 /// ```
 /// use rdm_ext_reviews::anchor::resolve;
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let body = "Alpha beta gamma.";
 /// let anchor = Anchor::TextQuote {
@@ -1166,8 +1165,9 @@ pub fn resolve_comments(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ReviewCommentStatus, ReviewState};
     use rdm_core::document::Document;
-    use rdm_core::model::{Priority, ReviewCommentStatus, ReviewState};
+    use rdm_core::model::Priority;
     use rdm_core::store::{MemoryStore, Store};
     use rdm_ext_plans::io::write_plan;
     use rdm_ext_plans::model::{Plan, PlanStatus};

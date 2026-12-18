@@ -10,7 +10,7 @@
 
 use std::fmt;
 
-use rdm_core::model::ReviewState;
+use crate::model::ReviewState;
 use rdm_extkit::{Kit, kebab};
 use rdm_host::{ErrorClass, ExtensionError};
 
@@ -134,6 +134,8 @@ pub enum Error {
     /// No phase of the roadmap has this stem or number; the text is the
     /// roadmaps extension's own.
     PhaseNotFound(String),
+    /// No review of the project has this id.
+    ReviewNotFound(String),
     /// The referenced comment does not exist within the review.
     CommentNotFound {
         /// The review the comment was looked up in.
@@ -218,7 +220,7 @@ pub enum Error {
     /// write. Its snippet is only trustworthy when rdm captures it, so line
     /// anchors are accepted only as a line range to derive from.
     ///
-    /// [`Anchor::LineRange`]: rdm_core::model::Anchor::LineRange
+    /// [`Anchor::LineRange`]: crate::model::Anchor::LineRange
     LineAnchorMustBeDerived,
     /// A `--path --quote` comment on a `change/<sha>` review quoted text
     /// that lies outside every hunk the reviewed change touches in that
@@ -353,6 +355,7 @@ impl fmt::Display for Error {
                 "roadmap not found: {name} — create it with `rdm roadmap create`"
             ),
             Error::PhaseNotFound(name) => write!(f, "phase not found: {name}"),
+            Error::ReviewNotFound(id) => write!(f, "review not found: {id}"),
             Error::Host(err) => f.write_str(&err.message),
             Error::ReviewImplementsMissing(slug) => {
                 write!(
@@ -780,6 +783,7 @@ impl Error {
             | Error::CommentNotFound { .. }
             | Error::RoadmapNotFound(..)
             | Error::PhaseNotFound(..)
+            | Error::ReviewNotFound(..)
             | Error::ChangeRevisionNotFound(..)
             | Error::ChangeBaseNotFound(..) => ErrorClass::NotFound,
             Error::ReviewNotDraft(..)
@@ -867,7 +871,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::ReviewNotFound("x".to_string());
+        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -895,6 +899,7 @@ mod tests {
                 ErrorClass::NotFound,
             ),
             (Error::PhaseNotFound("x".to_string()), ErrorClass::NotFound),
+            (Error::ReviewNotFound("x".to_string()), ErrorClass::NotFound),
             (
                 Error::ReviewImplementsInvalidKind("x".to_string()),
                 ErrorClass::InvalidInput,
@@ -1149,13 +1154,21 @@ mod tests {
 
     #[test]
     fn a_core_error_keeps_the_kit_code_and_class() {
-        let core = rdm_core::error::Error::ReviewNotFound("r1".to_string());
+        let core = rdm_core::error::Error::ProjectNotFound("r1".to_string());
         let expected =
-            Kit::new("reviews").core(rdm_core::error::Error::ReviewNotFound("r1".to_string()));
+            Kit::new("reviews").core(rdm_core::error::Error::ProjectNotFound("r1".to_string()));
         let got = Error::from(core).into_extension_error();
         assert_eq!(got.code, expected.code);
         assert_eq!(got.class, expected.class);
         assert_eq!(got.message, expected.message);
+    }
+
+    #[test]
+    fn a_missing_review_is_a_not_found_review_refusal() {
+        let ext = Error::ReviewNotFound("r1".to_string()).into_extension_error();
+        assert_eq!(ext.code, "reviews.review-not-found");
+        assert_eq!(ext.class, ErrorClass::NotFound);
+        assert_eq!(ext.message, "review not found: r1");
     }
 
     /// Wrapping a long `write!` literal across source lines without a `\`

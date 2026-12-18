@@ -2604,7 +2604,7 @@ fn listing_skips_what_is_not_a_document_of_the_kind() {
         .map(|(slug, _)| slug)
         .collect();
     assert_eq!(listed, expected, "io::list_plans");
-    let listed: Vec<String> = rdm_core::io::list_reviews(&store, "fbm")
+    let listed: Vec<String> = rdm_ext_reviews::io::list_reviews(&store, "fbm")
         .unwrap()
         .into_iter()
         .map(|(id, _)| id)
@@ -2745,13 +2745,13 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
     // live in the reviews extension, outside rdm-core.
     let review_id = "2026-09-24-1529-c3d4".to_string();
     let review = Document {
-        frontmatter: rdm_core::model::Review {
+        frontmatter: rdm_ext_reviews::model::Review {
             id: review_id.clone(),
             author: "ed".to_string(),
             target: ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-it".to_string(),
             }),
-            state: rdm_core::model::ReviewState::Draft,
+            state: rdm_ext_reviews::model::ReviewState::Draft,
             verdict: None,
             created: Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap(),
             submitted: None,
@@ -2764,7 +2764,7 @@ fn describe_path_and_classify_path_for_every_path_rdm_writes() {
         body: String::new(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(&mut store, "p", &review_id, &review).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, "p", &review_id, &review).unwrap();
     roadmap::archive_roadmap(kinds(), &mut store, "p", "old", true).unwrap();
 
     let item = |path: &str, kind: ConflictItemKind, roadmap: Option<&str>, slug: Option<&str>| {

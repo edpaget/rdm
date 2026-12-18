@@ -241,7 +241,7 @@ fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> 
     let (true, Some(n)) = (document.doc().kind() == "review", document.part()) else {
         return None;
     };
-    let review = rdm_core::io::load_review(store, project, document.doc().id()).ok()?;
+    let review = rdm_ext_reviews::io::load_review(store, project, document.doc().id()).ok()?;
     review
         .frontmatter
         .comments
@@ -254,12 +254,12 @@ fn intended_path(store: &impl Store, project: &str, document: &ReferringDoc) -> 
 mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{
-        Anchor, AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget,
-        Verdict,
-    };
+    use rdm_core::model::{AnchorState, ReviewTarget};
     use rdm_core::source::MemorySourceRepo;
     use rdm_ext_plans::model::{Plan, PlanStatus};
+    use rdm_ext_reviews::model::{
+        Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
+    };
     use rdm_extkit::test_support::seed::{SeedTask, seed_task};
     use rdm_store_fs::FsStore;
 
@@ -404,7 +404,7 @@ mod tests {
         .unwrap();
         let mut file_comment = comment(2, None, Some(AnchorState::OutsideHunk));
         file_comment.intended_path = Some("src/lib.rs".to_string());
-        rdm_core::io::write_review(
+        rdm_ext_reviews::io::write_review(
             &mut store,
             "demo",
             "r1",

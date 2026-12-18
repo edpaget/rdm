@@ -19,8 +19,8 @@ use crate::GitSourceRepo;
 
 /// One repository [`resolve_commit_in_candidates`] may look in.
 ///
-/// `R` is the caller's name for each repository's role (rdm-core's
-/// `CommitRepo` in rdm's callers).
+/// `R` is the caller's name for each repository's role
+/// (`rdm_ext_reviews::model::CommitRepo` in rdm's callers).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitCandidate<R> {
     /// Which of the repositories this is.
@@ -147,9 +147,15 @@ pub fn resolve_commit_in_candidates<R: Copy>(
 mod tests {
     use super::*;
     use crate::git_test_support::git;
-    use rdm_core::model::CommitRepo;
     use std::path::Path;
     use tempfile::TempDir;
+
+    /// The role of each repository a test looks in.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Repo {
+        Source,
+        Plan,
+    }
 
     /// A git repository with one commit; returns it and that commit's SHA.
     fn repo_with_commit(file: &str) -> (TempDir, String) {
@@ -163,7 +169,7 @@ mod tests {
         (dir, sha)
     }
 
-    fn at(repo: CommitRepo, path: &Path) -> CommitCandidate<CommitRepo> {
+    fn at(repo: Repo, path: &Path) -> CommitCandidate<Repo> {
         CommitCandidate {
             repo,
             location: Ok(path.to_path_buf()),
@@ -174,15 +180,12 @@ mod tests {
     fn a_sha_resolves_in_the_first_candidate_that_has_it() {
         let (source, source_sha) = repo_with_commit("source.txt");
         let (plan, plan_sha) = repo_with_commit("plan.txt");
-        let candidates = [
-            at(CommitRepo::Source, source.path()),
-            at(CommitRepo::Plan, plan.path()),
-        ];
+        let candidates = [at(Repo::Source, source.path()), at(Repo::Plan, plan.path())];
         assert_eq!(
             resolve_commit_in_candidates(&candidates, &source_sha).unwrap(),
             CommitLookup::Found {
                 sha: source_sha,
-                repo: CommitRepo::Source
+                repo: Repo::Source
             }
         );
         // An abbreviated SHA found only in the second candidate is expanded.
@@ -190,7 +193,7 @@ mod tests {
             resolve_commit_in_candidates(&candidates, &plan_sha[..10]).unwrap(),
             CommitLookup::Found {
                 sha: plan_sha,
-                repo: CommitRepo::Plan
+                repo: Repo::Plan
             }
         );
     }
@@ -200,18 +203,18 @@ mod tests {
         let (plan, plan_sha) = repo_with_commit("plan.txt");
         let not_git = TempDir::new().unwrap();
         for first in [
-            at(CommitRepo::Source, not_git.path()),
+            at(Repo::Source, not_git.path()),
             CommitCandidate {
-                repo: CommitRepo::Source,
+                repo: Repo::Source,
                 location: Err("no source configured".to_string()),
             },
         ] {
-            let candidates = [first, at(CommitRepo::Plan, plan.path())];
+            let candidates = [first, at(Repo::Plan, plan.path())];
             assert_eq!(
                 resolve_commit_in_candidates(&candidates, &plan_sha).unwrap(),
                 CommitLookup::Found {
                     sha: plan_sha.clone(),
-                    repo: CommitRepo::Plan
+                    repo: Repo::Plan
                 }
             );
         }
@@ -222,8 +225,8 @@ mod tests {
         let (source, _) = repo_with_commit("source.txt");
         let not_git = TempDir::new().unwrap();
         let candidates = [
-            at(CommitRepo::Source, source.path()),
-            at(CommitRepo::Plan, not_git.path()),
+            at(Repo::Source, source.path()),
+            at(Repo::Plan, not_git.path()),
         ];
         let missing = "0123456789abcdef0123456789abcdef01234567";
         assert_eq!(
@@ -231,11 +234,11 @@ mod tests {
             CommitLookup::NotFound {
                 misses: vec![
                     (
-                        CommitRepo::Source,
+                        Repo::Source,
                         CandidateMiss::DidNotResolve(source.path().to_path_buf())
                     ),
                     (
-                        CommitRepo::Plan,
+                        Repo::Plan,
                         CandidateMiss::NotAGitCheckout(not_git.path().to_path_buf())
                     ),
                 ],
@@ -252,28 +255,25 @@ mod tests {
         let (plan, _) = repo_with_commit("plan.txt");
         let not_git = TempDir::new().unwrap();
 
-        let both = [
-            at(CommitRepo::Source, source.path()),
-            at(CommitRepo::Plan, plan.path()),
-        ];
+        let both = [at(Repo::Source, source.path()), at(Repo::Plan, plan.path())];
         assert_eq!(
             resolve_commit_in_candidates(&both, "HEAD").unwrap(),
             CommitLookup::Found {
                 sha: source_sha,
-                repo: CommitRepo::Source
+                repo: Repo::Source
             }
         );
 
         let primary_missing = [
-            at(CommitRepo::Source, not_git.path()),
-            at(CommitRepo::Plan, plan.path()),
+            at(Repo::Source, not_git.path()),
+            at(Repo::Plan, plan.path()),
         ];
         for rev in ["HEAD", "main"] {
             assert_eq!(
                 resolve_commit_in_candidates(&primary_missing, rev).unwrap(),
                 CommitLookup::NotFound {
                     misses: vec![(
-                        CommitRepo::Source,
+                        Repo::Source,
                         CandidateMiss::NotAGitCheckout(not_git.path().to_path_buf())
                     )],
                     primary_only: true,
@@ -296,10 +296,7 @@ mod tests {
         };
         assert!(is_commit_shaped(name));
         git(plan.path(), &["branch", name]);
-        let candidates = [
-            at(CommitRepo::Source, source.path()),
-            at(CommitRepo::Plan, plan.path()),
-        ];
+        let candidates = [at(Repo::Source, source.path()), at(Repo::Plan, plan.path())];
         assert!(matches!(
             resolve_commit_in_candidates(&candidates, name).unwrap(),
             CommitLookup::NotFound {

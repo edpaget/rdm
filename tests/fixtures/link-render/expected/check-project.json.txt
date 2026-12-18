@@ -73,7 +73,7 @@ status: 1
       "range_start": 2,
       "range_end": 20,
       "uri": "rdm:foo/bar",
-      "error": "unknown link kind 'foo' in 'rdm:foo/bar' — expected review, roadmap, phase, task, plan, run, or src"
+      "error": "unknown link kind 'foo' in 'rdm:foo/bar' — expected roadmap, phase, task, plan, review, run, or src"
     }
   ],
   "missing_at_rev": [],

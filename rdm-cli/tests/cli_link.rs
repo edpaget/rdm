@@ -1554,13 +1554,13 @@ fn backlinks_find_every_reference_form_as_before() {
     let review = started.split('\'').nth(1).unwrap().to_string();
 
     let expected = json!([
-        {"kind": "review", "id": review, "comment": null, "field": "implements",
-         "via": "rdm:plan/p"},
         {"kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 4, "range_end": 43},
         {"kind": "phase", "roadmap": "auth", "stem": "design",
          "range_start": 4, "range_end": 27},
         {"kind": "plan", "slug": "p", "field": "implements"},
+        {"kind": "review", "id": review, "comment": null, "field": "implements",
+         "via": "rdm:plan/p"},
     ]);
     for target in ["phase/auth/1", "phase/auth/phase-1-design"] {
         let json = json_stdout(&mut rdm_in(
@@ -1960,17 +1960,17 @@ fn backlinks_list_every_referring_document_as_before() {
     let p = plan.path();
 
     let design = json!([
-        {"kind": "review", "id": review, "comment": null,
-         "range_start": 9, "range_end": 35},
-        {"kind": "review", "id": review, "comment": 1,
-         "range_start": 7, "range_end": 46},
         {"kind": "phase", "roadmap": "auth", "stem": "build",
          "range_start": 6, "range_end": 32},
         {"kind": "task", "slug": "t", "range_start": 4, "range_end": 43},
         {"kind": "plan", "slug": "p", "field": "implements"},
+        {"kind": "review", "id": review, "comment": null,
+         "range_start": 9, "range_end": 35},
+        {"kind": "review", "id": review, "comment": 1,
+         "range_start": 7, "range_end": 46},
     ]);
     let design_text = format!(
-        "phase/auth/design: 5 backlink(s)\n  review/{review}\n  review/{review}#comment-1\n  phase/auth/build\n  task/t\n  plan/p  [implements]\n"
+        "phase/auth/design: 5 backlink(s)\n  phase/auth/build\n  task/t\n  plan/p  [implements]\n  review/{review}\n  review/{review}#comment-1\n"
     );
     let cases = [
         ("phase/auth/1", design.clone(), design_text.clone()),
@@ -1986,8 +1986,6 @@ fn backlinks_list_every_referring_document_as_before() {
         (
             "task/t",
             json!([
-                {"kind": "review", "id": review, "comment": 2,
-                 "range_start": 8, "range_end": 23},
                 {"kind": "roadmap", "roadmap": "auth", "range_start": 6, "range_end": 21},
                 {"kind": "phase", "roadmap": "auth", "stem": "design",
                  "range_start": 3, "range_end": 18},
@@ -1995,10 +1993,12 @@ fn backlinks_list_every_referring_document_as_before() {
                  "range_start": 25, "range_end": 46},
                 {"kind": "plan", "slug": "p", "range_start": 7, "range_end": 22},
                 {"kind": "plan", "slug": "q", "field": "implements"},
+                {"kind": "review", "id": review, "comment": 2,
+                 "range_start": 8, "range_end": 23},
                 {"kind": "run", "run": EDGE_RUN_ID, "range_start": 4, "range_end": 19},
             ]),
             format!(
-                "task/t: 7 backlink(s)\n  review/{review}#comment-2\n  roadmap/auth\n  phase/auth/design\n  phase/auth/design\n  plan/p\n  plan/q  [implements]\n  run/{EDGE_RUN_ID}\n"
+                "task/t: 7 backlink(s)\n  roadmap/auth\n  phase/auth/design\n  phase/auth/design\n  plan/p\n  plan/q  [implements]\n  review/{review}#comment-2\n  run/{EDGE_RUN_ID}\n"
             ),
         ),
         (

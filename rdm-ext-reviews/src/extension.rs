@@ -18,12 +18,13 @@
 
 use crate::anchor::{LineRange, QuoteSelector};
 use crate::json;
+use crate::model::{ReviewCommentStatus, ReviewState, Verdict};
 use crate::ops::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, ReviewTransition,
     UpdateComment,
 };
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{AnchorState, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_core::ops::BodyUpdate;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
@@ -417,7 +418,7 @@ fn applied_commit_in(
     store: &HostStore<'_>,
     target: &ReviewTarget,
     sha: &str,
-) -> Result<(String, rdm_core::model::CommitRepo), ExtensionError> {
+) -> Result<(String, crate::model::CommitRepo), ExtensionError> {
     use crate::ops::AppliedCommitCandidate;
     use rdm_core::store::VersionedStore;
 
@@ -497,10 +498,7 @@ fn review_now(
 fn review_list(
     store: &HostStore<'_>,
     project: &str,
-    reviews: &[(
-        String,
-        rdm_core::document::Document<rdm_core::model::Review>,
-    )],
+    reviews: &[(String, rdm_core::document::Document<crate::model::Review>)],
 ) -> Result<Value, ExtensionError> {
     let source = anchor_source(store.host_ref());
     KIT.output(
@@ -526,6 +524,10 @@ fn review_list(
 impl Extension for ReviewsExtension {
     fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
         KIT.manifest(env!("CARGO_PKG_VERSION"), operations())
+    }
+
+    fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
+        vec![crate::kind::REVIEW_KIND]
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1014,7 +1016,7 @@ impl Extension for ReviewsExtension {
             }
             "review.records" => {
                 let RecordsInput { project, no_body } = KIT.input(raw)?;
-                let reviews = rdm_core::io::list_reviews(&store, &project).map_err(core)?;
+                let reviews = crate::io::list_reviews(&store, &project).map_err(core)?;
                 KIT.output(
                     reviews
                         .iter()

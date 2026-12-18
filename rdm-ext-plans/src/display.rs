@@ -190,7 +190,7 @@ mod tests {
     use crate::model::PlanStatus;
     use chrono::{DateTime, NaiveDate};
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{ReviewState, ReviewTarget, Verdict};
+    use rdm_core::model::ReviewTarget;
 
     fn make_plan_doc(
         slug: &str,
@@ -222,8 +222,8 @@ mod tests {
             target: ReviewTarget::Item(ItemRef::Plan {
                 slug: plan_slug.to_string(),
             }),
-            state: ReviewState::Submitted.to_string(),
-            verdict: Some(Verdict::Approve.to_string()),
+            state: "submitted".to_string(),
+            verdict: Some("approve".to_string()),
             submitted: Some(DateTime::from_timestamp(1_770_000_100, 0).unwrap()),
             implements: None,
             follows: None,

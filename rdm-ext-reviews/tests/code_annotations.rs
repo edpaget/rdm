@@ -11,13 +11,11 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::DocRef;
 use rdm_core::kind_links::{TargetLevel, TargetReason};
 use rdm_core::link::Link;
-use rdm_core::model::{
-    Anchor, AnchorState, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
-    ReviewTarget,
-};
+use rdm_core::model::{AnchorState, Priority, ReviewTarget};
 use rdm_core::ops::links::{BacklinkRef, BacklinkTarget, CodeAnnotation, ReferringDoc};
 use rdm_core::source::{MemorySourceRepo, SourceObjectKind, SourceRepo};
 use rdm_core::store::MemoryStore;
+use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
 use rdm_ext_reviews::{Error, Result};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
@@ -100,7 +98,7 @@ fn write_review_with(
         body: "Summary.".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(store, "demo", id, &doc).unwrap();
+    rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
 
 const H1: &str = "1111111111111111111111111111111111111111";
@@ -269,13 +267,13 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
     let body = |e: &CodeAnnotation| matches!(e.reference, BacklinkRef::Body { .. });
     assert_eq!(
         entries.iter().map(body).collect::<Vec<_>>(),
-        [false, false, true, true]
+        [true, true, false, false]
     );
     assert_eq!(
-        entries[3],
+        entries[1],
         CodeAnnotation {
             document: phase_doc(),
-            reference: entries[3].reference.clone(),
+            reference: entries[1].reference.clone(),
             link: lib_link(Some(H2), None),
             level: TargetLevel::File,
             reason: None,
@@ -283,10 +281,10 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[2],
+        entries[0],
         CodeAnnotation {
             document: floating_doc(),
-            reference: entries[2].reference.clone(),
+            reference: entries[0].reference.clone(),
             link: lib_link(None, Some((10, None))),
             level: TargetLevel::Range,
             reason: None,
@@ -294,7 +292,7 @@ fn path_query_returns_range_and_file_comments_and_document_links() {
         }
     );
     assert_eq!(
-        entries[0..2],
+        entries[2..4],
         [
             CodeAnnotation {
                 document: review_doc(REVIEW_H1, Some(1)),
@@ -498,15 +496,15 @@ fn line_narrowing() {
     assert_eq!(
         docs((4, Some(8))),
         vec![
+            phase_doc(),
             review_doc(REVIEW_H1, Some(1)),
             review_doc(REVIEW_H1, Some(2)),
-            phase_doc(),
         ]
     );
     // L20 overlaps neither L3-L4 nor the floating L10.
     assert_eq!(
         docs((20, None)),
-        vec![review_doc(REVIEW_H1, Some(2)), phase_doc()]
+        vec![phase_doc(), review_doc(REVIEW_H1, Some(2))]
     );
 }
 
@@ -697,8 +695,8 @@ fn revision_query_omits_a_document_whose_revision_does_not_resolve() {
     )
     .unwrap();
     let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-    let mut expected = lib_comments_at_h1();
-    expected.push(task_doc("on-main"));
+    let mut expected = vec![task_doc("on-main")];
+    expected.extend(lib_comments_at_h1());
     assert_eq!(docs, expected);
 }
 
@@ -716,8 +714,8 @@ fn revision_query_omits_a_document_whose_revision_is_option_shaped() {
     )
     .unwrap();
     let docs: Vec<ReferringDoc> = entries.into_iter().map(|e| e.document).collect();
-    let mut expected = lib_comments_at_h1();
-    expected.push(task_doc("on-main"));
+    let mut expected = vec![task_doc("on-main")];
+    expected.extend(lib_comments_at_h1());
     assert_eq!(docs, expected);
 }
 

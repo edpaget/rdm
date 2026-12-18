@@ -34,11 +34,11 @@ use std::process::Command;
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    Anchor, AnchorState, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
-    ReviewTarget, Verdict,
-};
+use rdm_core::model::{AnchorState, Priority, ReviewTarget};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_reviews::model::{
+    Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
+};
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -276,7 +276,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
         body: format!("A finding about {quote}."),
         reply: None,
     };
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         REVIEW_ID,
@@ -318,7 +318,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
 /// core's own `add_comment`.
 fn seed_degraded_review(plan: &Path, head: &str) {
     let mut store = FsStore::new(plan);
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         DEGRADED_REVIEW_ID,
@@ -599,7 +599,7 @@ async fn rest_plan_repo_review_still_resolves_against_the_plan_store() {
     let plan = seed_plan_repo(&base, &head);
     let mut store = FsStore::new(plan.path());
     let id = "2026-09-19-0901-beef";
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         id,
@@ -860,7 +860,7 @@ async fn applied_commit_document_review_records_the_source_repo_for_a_source_sha
     set_project_source(plan.path(), Some(&src.path().to_string_lossy()));
     {
         let mut store = FsStore::new(plan.path());
-        rdm_core::io::write_review(
+        rdm_ext_reviews::io::write_review(
             &mut store,
             PROJECT,
             DOC_REVIEW_ID,
@@ -933,7 +933,7 @@ const FOLLOW_UP_REVIEW_ID: &str = "2026-09-19-0930-f00d";
 /// base is that review's head.
 fn seed_follow_up_review(plan: &Path, followed_head: &str) {
     let mut store = FsStore::new(plan);
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         FOLLOW_UP_REVIEW_ID,

@@ -19,13 +19,13 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use rdm_core::document::Document;
-use rdm_core::model::{
-    Anchor, AnchorState, CommentDoc, Review, ReviewCommentStatus, ReviewState, ReviewTarget,
-    Verdict,
-};
+use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_core::ops::BodyUpdate;
 use rdm_ext_reviews::anchor::LineRange;
 use rdm_ext_reviews::json::ReviewJson;
+use rdm_ext_reviews::model::{
+    Anchor, CommentDoc, Review, ReviewCommentStatus, ReviewState, Verdict,
+};
 use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, AnchorUpdate, CreateReview, DocUpdate, OnAnchorFailure,
     ReviewFilter, ReviewResolution, ReviewTransition, UpdateComment,
@@ -2105,7 +2105,7 @@ mod tests {
                 &plan_head,
             )
             .unwrap(),
-            (plan_head, rdm_core::model::CommitRepo::Plan)
+            (plan_head, rdm_ext_reviews::model::CommitRepo::Plan)
         );
     }
 
@@ -2445,7 +2445,7 @@ mod tests {
             let (dir, state) = setup();
             let id = create_draft(&state, "task/fix-login", "tester").await;
             let path = dir.path().join(format!("projects/demo/reviews/{id}.md"));
-            let mut doc = rdm_core::document::Document::<rdm_core::model::Review>::parse(
+            let mut doc = rdm_core::document::Document::<rdm_ext_reviews::model::Review>::parse(
                 &std::fs::read_to_string(&path).unwrap(),
             )
             .unwrap();

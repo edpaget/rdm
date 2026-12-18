@@ -9,6 +9,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::model::*;
 use rdm_core::store::{MemoryStore, Store, VersionedStore};
 use rdm_ext_reviews::Error;
+use rdm_ext_reviews::model::*;
 use rdm_ext_reviews::ops::{
     AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewTransition, UpdateComment,
 };
@@ -525,7 +526,12 @@ fn create_review_ids_are_unique_across_calls() {
     let a = draft_task_review(&mut store);
     let b = draft_task_review(&mut store);
     assert_ne!(a, b);
-    assert_eq!(rdm_core::io::list_reviews(&store, "fbm").unwrap().len(), 2);
+    assert_eq!(
+        rdm_ext_reviews::io::list_reviews(&store, "fbm")
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 #[test]
@@ -624,10 +630,7 @@ fn add_comment_review_not_found() {
             ..Default::default()
         },
     );
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::ReviewNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::ReviewNotFound(_))));
 }
 
 #[test]
@@ -934,7 +937,7 @@ fn update_comment_status_applied_commit_reply_while_submitted() {
 /// commit's repository.
 #[test]
 fn update_comment_stores_the_applied_commit_repo_and_overwrites_it_on_correction() {
-    use rdm_core::model::CommitRepo;
+    use rdm_ext_reviews::model::CommitRepo;
 
     let mut store = setup_with_project();
     add_task_fix_login(&mut store);
@@ -1647,10 +1650,7 @@ fn delete_review_draft_succeeds() {
     let id = draft_task_review(&mut store);
     rdm_ext_reviews::ops::delete_review(&mut store, "fbm", &id, false).unwrap();
     let result = rdm_ext_reviews::ops::get_review(&store, "fbm", &id);
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::ReviewNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::ReviewNotFound(_))));
 }
 
 #[test]
@@ -1685,20 +1685,14 @@ fn delete_review_non_draft_succeeds_with_force() {
     .unwrap();
     rdm_ext_reviews::ops::delete_review(&mut store, "fbm", &id, true).unwrap();
     let result = rdm_ext_reviews::ops::get_review(&store, "fbm", &id);
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::ReviewNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::ReviewNotFound(_))));
 }
 
 #[test]
 fn delete_review_not_found() {
     let mut store = setup_with_project();
     let result = rdm_ext_reviews::ops::delete_review(&mut store, "fbm", "ghost", false);
-    assert!(matches!(
-        result,
-        Err(Error::Core(CoreError::ReviewNotFound(_)))
-    ));
+    assert!(matches!(result, Err(Error::ReviewNotFound(_))));
 }
 
 /// `implements` records the plan a reviewed *change* realizes, so it is
@@ -1857,7 +1851,7 @@ fn create_review_records_follows_and_inherits_the_followed_reviews_plan() {
     assert_eq!(review.state, ReviewState::Draft);
 
     // What was written is what was returned.
-    let stored = rdm_core::io::load_review(&store, "fbm", &review.id).unwrap();
+    let stored = rdm_ext_reviews::io::load_review(&store, "fbm", &review.id).unwrap();
     assert_eq!(&stored.frontmatter, review);
 }
 
@@ -1981,7 +1975,7 @@ fn create_review_refuses_to_follow_a_missing_review() {
     for missing in ["2026-01-01-0000-nope", "../escape", ""] {
         let err = start_follow_up(&mut store, missing, None, None).unwrap_err();
         assert!(
-            matches!(&err, Error::Core(CoreError::ReviewNotFound(id)) if id == missing),
+            matches!(&err, Error::ReviewNotFound(id) if id == missing),
             "for {missing:?}: {err:?}"
         );
     }
@@ -2009,10 +2003,14 @@ fn create_review_refuses_to_follow_a_review_that_is_not_a_change_review() {
 #[test]
 fn a_refused_follow_up_writes_no_review() {
     let (mut store, full) = store_with_a_full_change_review();
-    let before = rdm_core::io::list_reviews(&store, "fbm").unwrap().len();
+    let before = rdm_ext_reviews::io::list_reviews(&store, "fbm")
+        .unwrap()
+        .len();
     start_follow_up(&mut store, &full, None, Some(plan_ref("other-plan"))).unwrap_err();
     start_follow_up(&mut store, "2026-01-01-0000-nope", None, None).unwrap_err();
-    let after = rdm_core::io::list_reviews(&store, "fbm").unwrap().len();
+    let after = rdm_ext_reviews::io::list_reviews(&store, "fbm")
+        .unwrap()
+        .len();
     assert_eq!(before, after);
 }
 
@@ -2025,7 +2023,7 @@ fn followed_review_head_reports_the_head_a_follow_up_starts_from() {
     );
     assert!(matches!(
         rdm_ext_reviews::ops::followed_review_head(&store, "fbm", "2026-01-01-0000-nope"),
-        Err(Error::Core(CoreError::ReviewNotFound(_)))
+        Err(Error::ReviewNotFound(_))
     ));
     let task_review = draft_task_review(&mut store);
     assert!(matches!(

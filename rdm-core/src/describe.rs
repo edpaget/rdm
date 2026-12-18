@@ -7,7 +7,6 @@
 /// entry, so agents and tools inspect rdm's data model at runtime without
 /// reading source code.
 use crate::kind::KindRegistry;
-use crate::model::{ReviewCommentStatus, StatusNote};
 
 pub use rdm_kernel::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 
@@ -47,106 +46,6 @@ impl Describe for crate::model::Project {
                     description: "Optional source repo ({ repo, default_branch }) that rdm:src/ links in this project's documents resolve against.",
                     ..FieldInfo::default()
                 },
-            ],
-        }
-    }
-}
-
-impl Describe for crate::model::Review {
-    fn describe() -> EntityInfo {
-        EntityInfo {
-            name: "review",
-            description: "A structured review of a roadmap, phase, or task, with anchored inline comments.",
-            fields: vec![
-                FieldInfo {
-                    name: "id",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Timestamp-based identifier, unique within the project (also the file stem under reviews/).",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "author",
-                    type_name: "string",
-                    required: true,
-                    enum_values: &[],
-                    description: "Who authored the review (free-form: email, agent name, etc.).",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "target",
-                    type_name: "tagged mapping (kind: roadmap | phase | task | plan | change)",
-                    required: true,
-                    enum_values: &[],
-                    description: "The plan item, or source-repo change, under review. The CLI reference syntax is roadmap/<slug>, phase/<roadmap-slug>/<stem>, task/<slug>, plan/<slug>, or change/<head-sha>.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "state",
-                    type_name: "enum",
-                    required: true,
-                    enum_values: &["draft", "submitted", "addressed", "dismissed"],
-                    description: "Lifecycle state. Drafts accept comments; submission locks comment structure; addressed and dismissed are terminal.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "verdict",
-                    type_name: "enum",
-                    required: false,
-                    enum_values: &["approve", "request-changes", "comment"],
-                    description: "Overall verdict stamped on submit; absent while the review is a draft.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "created",
-                    type_name: "datetime (RFC 3339)",
-                    required: true,
-                    enum_values: &[],
-                    description: "When the review was started.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "submitted",
-                    type_name: "datetime (RFC 3339)",
-                    required: false,
-                    enum_values: &[],
-                    description: "When the review was submitted; absent on drafts.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "created_commit",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Plan-repo HEAD when the review started — the version of the target the reviewer saw. Quote anchors are derived against this version.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "follows",
-                    type_name: "string",
-                    required: false,
-                    enum_values: &[],
-                    description: "Id of the change review this one follows (change reviews only). A follow-up covers the commits from the followed review's head, recorded as its target base, to its own head. Set with `rdm review start --follows <id>` and never changed afterwards; absent on a review that follows nothing.",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "comments",
-                    type_name: "list of comment objects",
-                    required: true,
-                    enum_values: &[],
-                    description: "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor).",
-                    ..FieldInfo::default()
-                },
-                FieldInfo {
-                    name: "comments.status",
-                    type_name: "enum",
-                    required: true,
-                    enum_values: &["open", "addressed", "wont-fix"],
-                    description: "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
-                    ..FieldInfo::default()
-                }
-                .with_status_metadata(|s: &ReviewCommentStatus| (s.is_terminal(), s.note().map(StatusNote::flag))),
             ],
         }
     }
@@ -289,7 +188,6 @@ pub fn format_entity_detail_md(entity: &EntityInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::item_ref::ItemRef;
     use std::collections::HashSet;
 
     /// Asserts that the field names returned by `Describe` match the keys
@@ -335,65 +233,6 @@ mod tests {
             }),
         };
         assert_fields_match(&sample);
-    }
-
-    // Not named `drift_review` like its siblings: in the review domain
-    // "drift" means anchor drift, and this test checks serde/Describe
-    // field agreement, not anchors.
-    #[test]
-    fn describe_review_fields_match() {
-        let sample = crate::model::Review {
-            id: "2026-07-01-1430-a1b2".to_string(),
-            author: "ed".to_string(),
-            target: crate::model::ReviewTarget::Item(ItemRef::Task {
-                slug: "fix-login".to_string(),
-            }),
-            state: crate::model::ReviewState::Submitted,
-            verdict: Some(crate::model::Verdict::RequestChanges),
-            created: chrono::Utc::now(),
-            submitted: Some(chrono::Utc::now()),
-            created_commit: Some("abc123".to_string()),
-            comments: vec![],
-            implements: None,
-            change_branch: None,
-            // Set so the optional key is serialized and compared against
-            // the described `follows` field.
-            follows: Some("2026-06-30-0900-c3d4".to_string()),
-        };
-        assert_fields_match(&sample);
-    }
-
-    #[test]
-    fn describe_review_comment_status_covers_every_variant() {
-        use crate::model::ReviewCommentStatus;
-        use std::str::FromStr;
-        let entity = crate::model::Review::describe();
-        let field = entity
-            .fields
-            .iter()
-            .find(|f| f.name == "comments.status")
-            .expect("review describes comments.status");
-        let parsed: Vec<ReviewCommentStatus> = field
-            .enum_values
-            .iter()
-            .map(|v| ReviewCommentStatus::from_str(v).expect("value parses"))
-            .collect();
-        // Exhaustive: adding a variant fails to compile this match until it
-        // is added to the list below, and so must be described.
-        let variants = |s: ReviewCommentStatus| match s {
-            ReviewCommentStatus::Open
-            | ReviewCommentStatus::Addressed
-            | ReviewCommentStatus::WontFix => {}
-        };
-        for status in [
-            ReviewCommentStatus::Open,
-            ReviewCommentStatus::Addressed,
-            ReviewCommentStatus::WontFix,
-        ] {
-            variants(status);
-            assert!(parsed.contains(&status), "{status} missing");
-        }
-        assert_eq!(parsed.len(), 3, "no duplicate or extra values");
     }
 
     /// A kind named `name`, stored under `layouts`, whose `describe` hook
@@ -542,62 +381,6 @@ mod tests {
         for e in &entities {
             assert!(output.contains(e.name), "missing entity: {}", e.name);
         }
-    }
-
-    /// The field `name` of `entity`.
-    fn field(entity: &EntityInfo, name: &str) -> FieldInfo {
-        entity
-            .fields
-            .iter()
-            .find(|f| f.name == name)
-            .unwrap_or_else(|| panic!("{} describes {name}", entity.name))
-            .clone()
-    }
-
-    /// Asserts `field`'s enum values are exactly `variants` (as strings), its
-    /// `terminal_values` exactly the terminal ones, and its `value_flags`
-    /// exactly the ones with a note.
-    fn assert_status_metadata<S: std::fmt::Display>(
-        field: &FieldInfo,
-        variants: &[S],
-        meta: impl Fn(&S) -> (bool, Option<crate::model::StatusNote>),
-    ) {
-        let names: Vec<String> = variants.iter().map(ToString::to_string).collect();
-        assert_eq!(field.enum_values, names.as_slice(), "{}", field.name);
-        let terminal: Vec<String> = variants
-            .iter()
-            .filter(|s| meta(s).0)
-            .map(ToString::to_string)
-            .collect();
-        assert_eq!(field.terminal_values, terminal, "{}", field.name);
-        let flags: Vec<(String, &str)> = variants
-            .iter()
-            .filter_map(|s| meta(s).1.map(|n| (s.to_string(), n.flag())))
-            .collect();
-        let got: Vec<(String, &str)> = field
-            .value_flags
-            .iter()
-            .map(|vf| (vf.value.to_string(), vf.flag))
-            .collect();
-        assert_eq!(got, flags, "{}", field.name);
-    }
-
-    #[test]
-    fn review_comment_status_metadata_matches_the_status_type() {
-        use crate::model::ReviewCommentStatus as S;
-        let _ = |s: S| match s {
-            S::Open | S::Addressed | S::WontFix => {}
-        };
-        let all = [S::Open, S::Addressed, S::WontFix];
-        let f = field(&crate::model::Review::describe(), "comments.status");
-        assert_status_metadata(&f, &all, |s| (s.is_terminal(), s.note()));
-        assert_eq!(
-            f.value_flags,
-            vec![ValueFlagInfo {
-                value: "addressed",
-                flag: "applied-commit"
-            }]
-        );
     }
 
     #[test]

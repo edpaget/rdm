@@ -3,6 +3,17 @@ status: 0
 --- stdout
 [
   {
+    "kind": "task",
+    "slug": "pinned",
+    "found_in": "body",
+    "range_start": 83,
+    "range_end": 141,
+    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "level": "commit",
+    "unverified": false
+  },
+  {
     "kind": "review",
     "id": "2026-01-10-1000-aaaa",
     "comment": null,
@@ -33,17 +44,6 @@ status: 0
     "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
     "level": "commit",
     "reason": "whole-document",
-    "unverified": false
-  },
-  {
-    "kind": "task",
-    "slug": "pinned",
-    "found_in": "body",
-    "range_start": 83,
-    "range_end": 141,
-    "link": "rdm:src@02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "level": "commit",
     "unverified": false
   }
 ]

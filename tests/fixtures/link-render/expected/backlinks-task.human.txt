@@ -2,10 +2,10 @@ $ rdm backlinks task/stamped --format human --project test
 status: 0
 --- stdout
 task/stamped: 6 backlink(s)
-  review/2026-01-10-1000-aaaa  [implements via rdm:plan/plan-a]
-  review/2026-01-10-1000-aaaa#comment-1
   roadmap/alpha
   phase/alpha/phase-2-two
   task/pinned
   plan/plan-a  [implements]
+  review/2026-01-10-1000-aaaa  [implements via rdm:plan/plan-a]
+  review/2026-01-10-1000-aaaa#comment-1
 --- stderr

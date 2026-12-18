@@ -51,8 +51,9 @@ use crate::selection::{SelectionOutcome, anchor_from_selection};
 use crate::state::AppState;
 use crate::templates::DraftPanelFragment;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{CommentDoc, CommentDocKind, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::BodyUpdate;
+use rdm_ext_reviews::model::{CommentDoc, CommentDocKind, ReviewState, Verdict};
 use rdm_ext_reviews::ops::{
     AddComment, AnchorUpdate, CreateReview, DocUpdate, ReviewFilter, ReviewTransition,
     UpdateComment,
@@ -275,7 +276,7 @@ pub async fn start_review_form(
     }
 
     // Resume semantics: one open draft per (document, author).
-    let existing = match rdm_core::io::list_reviews(&store, &project) {
+    let existing = match rdm_ext_reviews::io::list_reviews(&store, &project) {
         Ok(all) => rdm_ext_reviews::ops::filter_reviews(
             all,
             &ReviewFilter {
@@ -812,7 +813,7 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
-    use rdm_core::model::ReviewState;
+    use rdm_ext_reviews::model::ReviewState;
 
     use super::read_author_cookie;
     use crate::router::build_router;
@@ -918,9 +919,9 @@ mod tests {
         state: &AppState,
     ) -> Vec<(
         String,
-        rdm_core::document::Document<rdm_core::model::Review>,
+        rdm_core::document::Document<rdm_ext_reviews::model::Review>,
     )> {
-        rdm_core::io::list_reviews(&state.store(), "demo").unwrap()
+        rdm_ext_reviews::io::list_reviews(&state.store(), "demo").unwrap()
     }
 
     /// Starts a draft on `target` by `author` via the form route; returns
@@ -1564,7 +1565,7 @@ mod tests {
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
         assert_eq!(
             doc.frontmatter.verdict,
-            Some(rdm_core::model::Verdict::RequestChanges)
+            Some(rdm_ext_reviews::model::Verdict::RequestChanges)
         );
         assert_eq!(doc.body, "Overall summary.\n");
     }
@@ -1844,7 +1845,7 @@ mod tests {
         assert_eq!(doc.frontmatter.state, ReviewState::Submitted);
         assert_eq!(
             doc.frontmatter.verdict,
-            Some(rdm_core::model::Verdict::RequestChanges)
+            Some(rdm_ext_reviews::model::Verdict::RequestChanges)
         );
         assert_eq!(doc.body, "Needs work.\n");
         assert_eq!(doc.frontmatter.comments.len(), 2);
@@ -1861,10 +1862,10 @@ mod tests {
         // `rdm review requests` lists submitted request-changes reviews:
         // pin the same filter the CLI applies.
         let requests = rdm_ext_reviews::ops::filter_reviews(
-            rdm_core::io::list_reviews(&store, "demo").unwrap(),
+            rdm_ext_reviews::io::list_reviews(&store, "demo").unwrap(),
             &rdm_ext_reviews::ops::ReviewFilter {
                 state: Some(ReviewState::Submitted),
-                verdict: Some(rdm_core::model::Verdict::RequestChanges),
+                verdict: Some(rdm_ext_reviews::model::Verdict::RequestChanges),
                 ..Default::default()
             },
         );
@@ -1874,10 +1875,10 @@ mod tests {
 
     // -- anchored comments (select-to-anchor) --
 
-    use rdm_core::model::Anchor;
+    use rdm_ext_reviews::model::Anchor;
 
     /// The one comment of review `id`, straight from core.
-    fn only_comment(state: &AppState, id: &str) -> rdm_core::model::ReviewComment {
+    fn only_comment(state: &AppState, id: &str) -> rdm_ext_reviews::model::ReviewComment {
         let doc = rdm_ext_reviews::ops::get_review(&state.store(), "demo", id).unwrap();
         assert_eq!(doc.frontmatter.comments.len(), 1);
         doc.frontmatter.comments[0].clone()

@@ -220,7 +220,6 @@ pub fn class_of(err: &CoreError) -> ErrorClass {
         E::ConfigNotFound
         | E::ProjectNotFound(_)
         | E::DocumentNotFound(_)
-        | E::ReviewNotFound(_)
         | E::SourceRevisionNotFound { .. }
         | E::SourcePathNotFound { .. }
         | E::BodyAtRevisionMissing { .. }

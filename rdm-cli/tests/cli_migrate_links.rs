@@ -480,9 +480,9 @@ fn migrate_links_dry_run_reports_and_stages_nothing() {
             "Would rewrite 5 document(s):\n  \
              {GAMMA} (phases)\n  \
              {PLAN} (implements)\n  \
-             {REVIEW} (implements)\n  \
              {ALPHA} (phases, dependencies)\n  \
-             {ARCHIVED} (phases, dependencies)\n\
+             {ARCHIVED} (phases, dependencies)\n  \
+             {REVIEW} (implements)\n\
              Would raise min_rdm_version in rdm.toml to {floor}\n"
         )
     );
@@ -497,9 +497,9 @@ fn migrate_links_dry_run_reports_and_stages_nothing() {
             "documents": [
                 {"path": GAMMA, "project": "other", "kind": "roadmap", "id": "gamma", "fields": ["phases"]},
                 {"path": PLAN, "project": "other", "kind": "plan", "id": "p1", "fields": ["implements"]},
-                {"path": REVIEW, "project": "test", "kind": "review", "id": "2026-07-01-1200-ffff", "fields": ["implements"]},
                 {"path": ALPHA, "project": "test", "kind": "roadmap", "id": "alpha", "fields": ["phases", "dependencies"]},
                 {"path": ARCHIVED, "project": "test", "kind": "roadmap", "id": "old", "fields": ["phases", "dependencies"]},
+                {"path": REVIEW, "project": "test", "kind": "review", "id": "2026-07-01-1200-ffff", "fields": ["implements"]},
             ],
             "min_rdm_version": floor,
             "skipped": [],
@@ -537,9 +537,9 @@ fn migrate_links_reports_the_references_it_leaves_as_written() {
     };
     let rewritten = format!(
         "  {PLAN} (implements)\n  \
-         {REVIEW} (implements)\n  \
          {ALPHA} (phases, dependencies)\n  \
-         {ARCHIVED} (phases, dependencies)\n"
+         {ARCHIVED} (phases, dependencies)\n  \
+         {REVIEW} (implements)\n"
     );
 
     assert_eq!(

@@ -6,7 +6,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use assert_cmd::Command;
-use rdm_core::paths;
 use rdm_core::store::RelPath;
 use serde_json::Value;
 use tempfile::TempDir;
@@ -148,7 +147,7 @@ fn a_rewriting_command_keeps_unknown_frontmatter_for_every_kind() {
     let phase = rdm_ext_roadmaps::kind::phase_path("test", "auth", "design");
     let task = rdm_ext_tasks::kind::task_path("test", "fix");
     let plan = rdm_ext_plans::kind::plan_path("test", "impl");
-    let review = paths::review_path("test", &review_id);
+    let review = rdm_ext_reviews::kind::review_path("test", &review_id);
     let run = rdm_ext_runs::ops::run_path("test", &run_id);
     for path in [&roadmap, &phase, &task, &plan, &review, &run] {
         repo.add_unknown_keys(path);

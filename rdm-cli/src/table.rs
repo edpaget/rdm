@@ -6,10 +6,10 @@
     all(feature = "git", feature = "ext-reviews")
 ))]
 use rdm_core::document::Document;
-#[cfg(all(feature = "git", feature = "ext-reviews"))]
-use rdm_core::model::Review;
 #[cfg(feature = "ext-plans")]
 use rdm_ext_plans::model::Plan;
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
+use rdm_ext_reviews::model::Review;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
 #[cfg(feature = "ext-roadmaps")]
@@ -281,8 +281,9 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{
-        Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget, Verdict,
+    use rdm_core::model::ReviewTarget;
+    use rdm_ext_reviews::model::{
+        Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
     };
 
     #[cfg(feature = "ext-tasks")]

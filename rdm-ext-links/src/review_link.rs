@@ -57,9 +57,11 @@ pub struct ReviewLinkCommentJson {
 /// use rdm_core::store::{MemoryStore, RelPath, Store};
 /// use rdm_ext_links::review_link::named_review;
 ///
-/// // The roadmaps extension declares the roadmap kind the last link names.
+/// // The reviews extension declares the review kind, and the roadmaps
+/// // extension the roadmap kind the last link names.
 /// let kinds = rdm_host::ExtensionHost::builder(builtin())
 ///     .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+///     .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
 ///     .build()
 ///     .into_kinds();
 /// let mut store = MemoryStore::new();

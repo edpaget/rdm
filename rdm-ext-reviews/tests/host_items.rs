@@ -7,8 +7,8 @@
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::ReviewTarget;
-use rdm_core::model::{CommentDoc, CommentDocKind};
 use rdm_core::store::MemoryStore;
+use rdm_ext_reviews::model::{CommentDoc, CommentDocKind};
 use rdm_ext_reviews::ops::{
     AddComment, CreateReview, DocUpdate, UpdateComment, add_comment, create_review,
     parse_comment_doc_ref, update_comment,
@@ -446,18 +446,18 @@ fn the_implemented_plan_is_inferred_from_a_plan_only_the_host_knows() {
 /// the store: starting one checks that the plan's file exists, and a plan
 /// here may exist only in a stand-in.
 fn write_draft_plan_review(store: &mut MemoryStore, id: &str, slug: &str) {
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         store,
         PROJECT,
         id,
         &rdm_core::document::Document {
-            frontmatter: rdm_core::model::Review {
+            frontmatter: rdm_ext_reviews::model::Review {
                 id: id.to_string(),
                 author: "tester".to_string(),
                 target: ReviewTarget::Item(ItemRef::Plan {
                     slug: slug.to_string(),
                 }),
-                state: rdm_core::model::ReviewState::Draft,
+                state: rdm_ext_reviews::model::ReviewState::Draft,
                 verdict: None,
                 created: chrono::Utc::now(),
                 submitted: None,
@@ -485,12 +485,12 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
         &mut hosted,
         PROJECT,
         id,
-        Some(rdm_core::model::Verdict::Approve),
+        Some(rdm_ext_reviews::model::Verdict::Approve),
     )
     .unwrap();
     assert_eq!(
         doc.frontmatter.state,
-        rdm_core::model::ReviewState::Submitted
+        rdm_ext_reviews::model::ReviewState::Submitted
     );
     assert_eq!(
         *calls.lock().unwrap(),
@@ -512,8 +512,8 @@ fn submitting_a_plan_review_applies_its_verdict_through_the_host() {
 /// it is.
 #[test]
 fn a_plan_review_submits_in_a_host_without_plan_operations() {
-    use rdm_core::model::{ReviewState, Verdict};
     use rdm_ext_plans::model::PlanStatus;
+    use rdm_ext_reviews::model::{ReviewState, Verdict};
     for verdict in [Verdict::Approve, Verdict::RequestChanges, Verdict::Comment] {
         let mut host = ExtensionHost::builder(kinds()).build();
         let mut store = store();

@@ -3,20 +3,6 @@ status: 0
 --- stdout
 [
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": null,
-    "field": "implements",
-    "via": "rdm:plan/plan-a"
-  },
-  {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": 1,
-    "range_start": 43,
-    "range_end": 70
-  },
-  {
     "kind": "roadmap",
     "roadmap": "alpha",
     "range_start": 6,
@@ -39,6 +25,20 @@ status: 0
     "kind": "plan",
     "slug": "plan-a",
     "field": "implements"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": null,
+    "field": "implements",
+    "via": "rdm:plan/plan-a"
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 1,
+    "range_start": 43,
+    "range_end": 70
   }
 ]
 --- stderr

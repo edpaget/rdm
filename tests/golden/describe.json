@@ -27,112 +27,6 @@
     ]
   },
   {
-    "name": "review",
-    "description": "A structured review of a roadmap, phase, or task, with anchored inline comments.",
-    "fields": [
-      {
-        "name": "id",
-        "type_name": "string",
-        "required": true,
-        "enum_values": [],
-        "description": "Timestamp-based identifier, unique within the project (also the file stem under reviews/)."
-      },
-      {
-        "name": "author",
-        "type_name": "string",
-        "required": true,
-        "enum_values": [],
-        "description": "Who authored the review (free-form: email, agent name, etc.)."
-      },
-      {
-        "name": "target",
-        "type_name": "tagged mapping (kind: roadmap | phase | task | plan | change)",
-        "required": true,
-        "enum_values": [],
-        "description": "The plan item, or source-repo change, under review. The CLI reference syntax is roadmap/<slug>, phase/<roadmap-slug>/<stem>, task/<slug>, plan/<slug>, or change/<head-sha>."
-      },
-      {
-        "name": "state",
-        "type_name": "enum",
-        "required": true,
-        "enum_values": [
-          "draft",
-          "submitted",
-          "addressed",
-          "dismissed"
-        ],
-        "description": "Lifecycle state. Drafts accept comments; submission locks comment structure; addressed and dismissed are terminal."
-      },
-      {
-        "name": "verdict",
-        "type_name": "enum",
-        "required": false,
-        "enum_values": [
-          "approve",
-          "request-changes",
-          "comment"
-        ],
-        "description": "Overall verdict stamped on submit; absent while the review is a draft."
-      },
-      {
-        "name": "created",
-        "type_name": "datetime (RFC 3339)",
-        "required": true,
-        "enum_values": [],
-        "description": "When the review was started."
-      },
-      {
-        "name": "submitted",
-        "type_name": "datetime (RFC 3339)",
-        "required": false,
-        "enum_values": [],
-        "description": "When the review was submitted; absent on drafts."
-      },
-      {
-        "name": "created_commit",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Plan-repo HEAD when the review started — the version of the target the reviewer saw. Quote anchors are derived against this version."
-      },
-      {
-        "name": "follows",
-        "type_name": "string",
-        "required": false,
-        "enum_values": [],
-        "description": "Id of the change review this one follows (change reviews only). A follow-up covers the commits from the followed review's head, recorded as its target base, to its own head. Set with `rdm review start --follows <id>` and never changed afterwards; absent on a review that follows nothing."
-      },
-      {
-        "name": "comments",
-        "type_name": "list of comment objects",
-        "required": true,
-        "enum_values": [],
-        "description": "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor)."
-      },
-      {
-        "name": "comments.status",
-        "type_name": "enum",
-        "required": true,
-        "enum_values": [
-          "open",
-          "addressed",
-          "wont-fix"
-        ],
-        "description": "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
-        "terminal_values": [
-          "addressed",
-          "wont-fix"
-        ],
-        "value_flags": [
-          {
-            "value": "addressed",
-            "flag": "applied-commit"
-          }
-        ]
-      }
-    ]
-  },
-  {
     "name": "roadmap",
     "description": "An ordered sequence of phases tracking a multi-step initiative.",
     "fields": [
@@ -396,6 +290,112 @@
         "required": false,
         "enum_values": [],
         "description": "An operator's recorded bypass of the reviewed transition gate (reason, actor, date), if one authorized this task's current status."
+      }
+    ]
+  },
+  {
+    "name": "review",
+    "description": "A structured review of a roadmap, phase, or task, with anchored inline comments.",
+    "fields": [
+      {
+        "name": "id",
+        "type_name": "string",
+        "required": true,
+        "enum_values": [],
+        "description": "Timestamp-based identifier, unique within the project (also the file stem under reviews/)."
+      },
+      {
+        "name": "author",
+        "type_name": "string",
+        "required": true,
+        "enum_values": [],
+        "description": "Who authored the review (free-form: email, agent name, etc.)."
+      },
+      {
+        "name": "target",
+        "type_name": "tagged mapping (kind: roadmap | phase | task | plan | change)",
+        "required": true,
+        "enum_values": [],
+        "description": "The plan item, or source-repo change, under review. The CLI reference syntax is roadmap/<slug>, phase/<roadmap-slug>/<stem>, task/<slug>, plan/<slug>, or change/<head-sha>."
+      },
+      {
+        "name": "state",
+        "type_name": "enum",
+        "required": true,
+        "enum_values": [
+          "draft",
+          "submitted",
+          "addressed",
+          "dismissed"
+        ],
+        "description": "Lifecycle state. Drafts accept comments; submission locks comment structure; addressed and dismissed are terminal."
+      },
+      {
+        "name": "verdict",
+        "type_name": "enum",
+        "required": false,
+        "enum_values": [
+          "approve",
+          "request-changes",
+          "comment"
+        ],
+        "description": "Overall verdict stamped on submit; absent while the review is a draft."
+      },
+      {
+        "name": "created",
+        "type_name": "datetime (RFC 3339)",
+        "required": true,
+        "enum_values": [],
+        "description": "When the review was started."
+      },
+      {
+        "name": "submitted",
+        "type_name": "datetime (RFC 3339)",
+        "required": false,
+        "enum_values": [],
+        "description": "When the review was submitted; absent on drafts."
+      },
+      {
+        "name": "created_commit",
+        "type_name": "string",
+        "required": false,
+        "enum_values": [],
+        "description": "Plan-repo HEAD when the review started — the version of the target the reviewer saw. Quote anchors are derived against this version."
+      },
+      {
+        "name": "follows",
+        "type_name": "string",
+        "required": false,
+        "enum_values": [],
+        "description": "Id of the change review this one follows (change reviews only). A follow-up covers the commits from the followed review's head, recorded as its target base, to its own head. Set with `rdm review start --follows <id>` and never changed afterwards; absent on a review that follows nothing."
+      },
+      {
+        "name": "comments",
+        "type_name": "list of comment objects",
+        "required": true,
+        "enum_values": [],
+        "description": "Inline comments: id, optional doc scope (roadmap reviews only), status (see comments.status), optional applied_commit with applied_commit_repo (source or plan: the repository that commit lives in), optional text-quote anchor (quote/prefix/suffix), optional anchor_state on an anchorless comment (whole-document, or why the anchor was lost; absent means not recorded), optional intended_path (the source file an anchorless change-review comment was about), optional document (the plan-repo document an anchorless change-review comment is about, as rdm:<kind>/<id>), body, and optional reply; JSON output adds target (every comment's coarsest true link: link, level, reason, reason_note, unverified) and the review-level anchors_degraded (how many comments lost their anchor)."
+      },
+      {
+        "name": "comments.status",
+        "type_name": "enum",
+        "required": true,
+        "enum_values": [
+          "open",
+          "addressed",
+          "wont-fix"
+        ],
+        "description": "Each comment's resolution status. addressed and wont-fix are terminal (the comment is closed); each comment's JSON carries closed: true for them, false for open.",
+        "terminal_values": [
+          "addressed",
+          "wont-fix"
+        ],
+        "value_flags": [
+          {
+            "value": "addressed",
+            "flag": "applied-commit"
+          }
+        ]
       }
     ]
   },

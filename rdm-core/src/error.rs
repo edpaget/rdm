@@ -32,8 +32,6 @@ pub enum Error {
     /// not-found error of its own (see [`crate::kind_links::missing`]).
     /// Carries the reference's label, `<kind>/<id>`.
     DocumentNotFound(String),
-    /// The specified review was not found.
-    ReviewNotFound(String),
     /// A review target reference did not match `roadmap/<slug>`,
     /// `phase/<roadmap-slug>/<stem-or-number>`, `task/<slug>`,
     /// `plan/<slug>`, or `change/<head-sha>`.
@@ -356,9 +354,6 @@ impl std::fmt::Display for Error {
                 )
             }
             Error::DocumentNotFound(label) => write!(f, "document not found: {label}"),
-            Error::ReviewNotFound(id) => {
-                write!(f, "review not found: {id}")
-            }
             Error::InvalidReviewTargetRef(reference) => {
                 write!(
                     f,

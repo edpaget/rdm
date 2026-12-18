@@ -10,11 +10,12 @@
 use rdm_core::kernel::edge::{EdgeFilter, LINKS_TO, Locator};
 use rdm_core::kind::DocRef;
 use rdm_core::link::Link;
-use rdm_core::model::{CommitRepo, ReviewCommentStatus, ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::links::{BacklinkRef, BacklinkTarget};
 use rdm_core::source::MemorySourceRepo;
 use rdm_core::store::MemoryStore;
 use rdm_ext_reviews::change::MemoryChangeSource;
+use rdm_ext_reviews::model::{CommitRepo, ReviewCommentStatus, Verdict};
 use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, UpdateComment, add_comment,
     add_comment_with_anchor, create_review, submit_review, update_comment,

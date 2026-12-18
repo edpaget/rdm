@@ -76,9 +76,10 @@ use std::ops::Range;
 
 use crate::anchor::{QuoteSelector, Resolution, ResolvedComment, select_occurrence};
 use crate::error::{Error, Result};
+use crate::model::{Anchor, Review, ReviewComment};
 use rdm_core::error::Error as CoreError;
 use rdm_core::link::Link;
-use rdm_core::model::{Anchor, Review, ReviewComment, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::source::{SourceEntry, SourceObjectKind, SourceObjectLookup, SourceRepo};
 
 /// A contiguous run of head-side lines a change touches, 1-based and
@@ -1234,7 +1235,8 @@ pub(crate) fn ineligibility_note(
 ///
 /// ```
 /// use rdm_ext_reviews::change::resolve_change_review;
-/// use rdm_core::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
+/// use rdm_core::model::ReviewTarget;
+/// use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
 /// use rdm_core::source::MemorySourceRepo;
 ///
 /// let head = "a".repeat(40);
@@ -1379,7 +1381,7 @@ pub fn resolve_change_review(
 ///
 /// ```
 /// use rdm_ext_reviews::change::permalink_for;
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let anchor = Anchor::FileQuote {
 ///     path: "src/lib.rs".to_string(),
@@ -1421,9 +1423,9 @@ pub fn permalink_for(head: &str, anchor: &Anchor) -> Option<Link> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ReviewCommentStatus, ReviewState};
     use chrono::Utc;
     use rdm_core::item_ref::ItemRef;
-    use rdm_core::model::{ReviewCommentStatus, ReviewState};
     use rdm_core::source::{MemorySourceRepo, SourceObjectKind};
 
     /// AC1: the drift-tip ladder lives in core and covers every branch

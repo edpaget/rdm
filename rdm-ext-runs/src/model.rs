@@ -64,7 +64,7 @@ impl RunStatus {
     /// Returns `true` for terminal states (`Closed` or `Abandoned`).
     ///
     /// A terminal run accepts no further unit or close writes. Mirrors
-    /// [`ReviewState::is_terminal`](rdm_core::model::ReviewState::is_terminal).
+    /// `rdm_ext_reviews::model::ReviewState::is_terminal`.
     #[must_use]
     pub fn is_terminal(&self) -> bool {
         matches!(self, RunStatus::Closed | RunStatus::Abandoned)

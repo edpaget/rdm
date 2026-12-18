@@ -6,25 +6,37 @@
 use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
 use rdm_core::kind_links::{AnnotationQuery, PartAnnotation};
-use rdm_core::model::{
-    Anchor, AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget,
-};
+use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_core::source::MemorySourceRepo;
 use rdm_core::store::{MemoryStore, Store};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::change::MemoryChangeSource;
+use rdm_ext_reviews::model::{Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState};
 use rdm_host::{CallContext, ExtensionHost, Ports, RepoPorts, Workspace};
 use serde_json::{Value, json};
 
-/// The registry of the kinds core and the extensions that own them
-/// declare: what these tests read plan-repo files through.
-fn kinds() -> &'static rdm_core::kind::KindRegistry {
+/// The registry of the kinds the other owning extensions declare: what
+/// [`through_the_host`] registers [`ReviewsExtension`] over.
+fn others() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .build()
+                .into_kinds()
+        });
+    &KINDS
+}
+
+/// [`others`] with the review kind: what these tests read plan-repo files
+/// through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| {
+            ExtensionHost::builder(others())
+                .extension(Box::new(ReviewsExtension::new()))
                 .build()
                 .into_kinds()
         });
@@ -94,7 +106,7 @@ fn seed() -> MemoryStore {
         body: String::new(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(&mut store, PROJECT, REVIEW, &review).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, PROJECT, REVIEW, &review).unwrap();
     store.commit().unwrap();
     store
 }
@@ -108,7 +120,7 @@ fn source() -> MemorySourceRepo {
 /// The parts `review.annotations` answers for `query`, through a host over
 /// [`ReviewsExtension`] with [`source`] attached as the source repository.
 fn through_the_host(store: &mut MemoryStore, query: &AnnotationQuery) -> Value {
-    let mut host = ExtensionHost::builder(kinds())
+    let mut host = ExtensionHost::builder(others())
         .extension(Box::new(ReviewsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

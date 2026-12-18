@@ -19,7 +19,8 @@ use support::kinds;
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind_links::TargetReason;
-use rdm_core::model::{Anchor, ReviewTarget};
+use rdm_core::model::ReviewTarget;
+use rdm_ext_reviews::model::Anchor;
 
 // The operations over the builtin registry, in the shape these tests
 // were written against.
@@ -106,12 +107,12 @@ fn builtin_referring(kind: &str, id: impl Into<String>, part: Option<u32>) -> Re
 
 use chrono::{TimeZone, Utc};
 use rdm_core::document::Document;
-use rdm_core::model::{
-    CommentDoc, CommentDocKind, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
-    Source,
-};
+use rdm_core::model::{Priority, Source};
 use rdm_core::source::MemorySourceRepo;
 use rdm_core::store::MemoryStore;
+use rdm_ext_reviews::model::{
+    CommentDoc, CommentDocKind, Review, ReviewComment, ReviewCommentStatus, ReviewState,
+};
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 
 /// [`backlinks`] over an item target — what every pre-commit-target
@@ -347,36 +348,6 @@ fn project_edges_cover_every_builtin_reference_source() {
         4..body.len() - 1
     };
     let expected = vec![
-        field(
-            "review",
-            change,
-            IMPLEMENTS,
-            &["implements"],
-            doc("plan", "fix-it-plan"),
-        ),
-        Edge {
-            source: doc("review", change),
-            target: Link::Doc(doc("plan", "fix-it-plan")),
-            rel: REFERS_TO,
-            locator: Locator::Field {
-                path: field_path(&["comments", "1", "document"]),
-                part: Some(2),
-            },
-        },
-        Edge {
-            source: doc("review", change),
-            target: to_task(),
-            rel: LINKS_TO,
-            locator: Locator::Part {
-                number: 2,
-                byte_range: comment_link,
-            },
-        },
-        body(
-            "review",
-            &review,
-            &format!("projects/p/reviews/{review}.md"),
-        ),
         body("task", "fix-it", "projects/p/tasks/fix-it.md"),
         body("roadmap", "live", "projects/p/roadmaps/live/roadmap.md"),
         field(
@@ -426,6 +397,36 @@ fn project_edges_cover_every_builtin_reference_source() {
             "supersedes",
             &["supersedes"],
             doc("plan", "fix-it-plan"),
+        ),
+        field(
+            "review",
+            change,
+            IMPLEMENTS,
+            &["implements"],
+            doc("plan", "fix-it-plan"),
+        ),
+        Edge {
+            source: doc("review", change),
+            target: Link::Doc(doc("plan", "fix-it-plan")),
+            rel: REFERS_TO,
+            locator: Locator::Field {
+                path: field_path(&["comments", "1", "document"]),
+                part: Some(2),
+            },
+        },
+        Edge {
+            source: doc("review", change),
+            target: to_task(),
+            rel: LINKS_TO,
+            locator: Locator::Part {
+                number: 2,
+                byte_range: comment_link,
+            },
+        },
+        body(
+            "review",
+            &review,
+            &format!("projects/p/reviews/{review}.md"),
         ),
     ];
     let table = project_edges(&store, "p").unwrap();
@@ -1431,7 +1432,7 @@ fn write_review_fixture(store: &mut MemoryStore, project: &str, id: &str, target
         body: "Whole-document summary, no link here.".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(store, project, id, &doc).unwrap();
+    rdm_ext_reviews::io::write_review(store, project, id, &doc).unwrap();
 }
 
 #[test]
@@ -1506,10 +1507,10 @@ fn backlinks_finds_references_across_all_document_kinds_with_stable_order() {
     assert_eq!(
         docs,
         vec![
-            &builtin_referring("review", "2026-07-01-1430-a1b2".to_string(), Some(1)),
             &builtin_referring("task", "other-task".to_string(), None),
             &builtin_referring("roadmap", "auth".to_string(), None),
             &builtin_referring("phase", "auth/phase-1-design", None),
+            &builtin_referring("review", "2026-07-01-1430-a1b2".to_string(), Some(1)),
         ]
     );
 
@@ -1613,7 +1614,7 @@ fn backlinks_scopes_a_comment_doc_pointer_without_error() {
         body: String::new(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(&mut store, "demo", "2026-07-01-0800-cccc", &doc).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, "demo", "2026-07-01-0800-cccc", &doc).unwrap();
 
     let target = ItemRef::Task {
         slug: "fix-login".to_string(),
@@ -1679,7 +1680,7 @@ fn backlinks_finds_reference_in_review_summary_body() {
         body: "Summary references [the fix](rdm:task/fix-login) directly.".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(&mut store, "demo", "2026-07-01-0900-dddd", &doc).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, "demo", "2026-07-01-0900-dddd", &doc).unwrap();
 
     let target = ItemRef::Task {
         slug: "fix-login".to_string(),
@@ -1928,7 +1929,7 @@ fn write_change_review(store: &mut MemoryStore, id: &str, implements: Option<Ite
         body: "Summary.".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(store, "demo", id, &doc).unwrap();
+    rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
 
 #[test]
@@ -2301,7 +2302,7 @@ fn write_review_with(
         body: "Summary.".to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(store, "demo", id, &doc).unwrap();
+    rdm_ext_reviews::io::write_review(store, "demo", id, &doc).unwrap();
 }
 
 /// A change review with head, base, an open comment and an addressed
@@ -2424,7 +2425,7 @@ fn seed_commit_reviews_with_source_fix_on_task_review(store: &mut MemoryStore) {
             slug: "fix-login".to_string(),
         }),
         vec![ReviewComment {
-            applied_commit_repo: Some(rdm_core::model::CommitRepo::Source),
+            applied_commit_repo: Some(rdm_ext_reviews::model::CommitRepo::Source),
             ..comment(1, Some(FIX_SHA), "Source fix.")
         }],
     );
@@ -2513,12 +2514,12 @@ fn backlinks_commit_target_matches_abbreviations_case_insensitively() {
     // A full query matches an abbreviated body link and the stored SHA.
     let entries = backlinks(&store, "demo", &commit_target(FIX_SHA)).unwrap();
     assert_eq!(entries.len(), 2, "{entries:?}");
-    assert_eq!(entries[0].reference, field_ref("applied_commit"));
     assert_eq!(
-        entries[1].document,
+        entries[0].document,
         builtin_referring("task", "abbrev".to_string(), None)
     );
-    assert!(matches!(entries[1].reference, BacklinkRef::Body { .. }));
+    assert!(matches!(entries[0].reference, BacklinkRef::Body { .. }));
+    assert_eq!(entries[1].reference, field_ref("applied_commit"));
 
     // A commit sharing no prefix matches nothing.
     let entries = backlinks(&store, "demo", &commit_target("ddddddd4")).unwrap();
@@ -2554,8 +2555,8 @@ fn backlinks_commit_target_finds_body_commit_links() {
     assert_eq!(
         docs,
         vec![
-            &review_doc("2026-07-01-1432-body", Some(1)),
             &builtin_referring("task", "landed".to_string(), None),
+            &review_doc("2026-07-01-1432-body", Some(1)),
         ]
     );
     assert!(
@@ -2897,14 +2898,14 @@ fn code_annotations_labels_each_given_part_and_sorts_it_among_document_links() {
     assert_eq!(
         summary,
         [
+            ("task/linking".to_string(), false),
             ("review/r1#comment-2".to_string(), true),
             ("review/r2#comment-1".to_string(), true),
-            ("task/linking".to_string(), false),
         ]
     );
-    assert_eq!(entries[0].link, range);
-    assert_eq!(entries[0].reason, Some(TargetReason::NotRecorded));
-    assert!(entries[0].unverified);
+    assert_eq!(entries[1].link, range);
+    assert_eq!(entries[1].reason, Some(TargetReason::NotRecorded));
+    assert!(entries[1].unverified);
 
     // A line query keeps a range part only where it overlaps.
     let parts = vec![stand_in("r1", 2, range.clone(), TargetLevel::Range)];

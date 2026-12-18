@@ -10,13 +10,16 @@
 //! ([`pending`]), their refusals ([`Error`]), and their JSON ([`json`]) and
 //! human output ([`display`]).
 //!
-//! What stays in `rdm-core` is the `review` kind's declaration and its
-//! typed view as data — `rdm_core::model::Review` and its accessors,
-//! `rdm_core::io::{load_review, write_review, list_reviews}`, the shared
-//! item-reference grammar `rdm_core::model::parse_review_target_ref` and
-//! the code-annotation vocabulary in `rdm_core::kind_links` — because
-//! core's kind registry, link parser, edge table and search read it, and
-//! no extension can contribute a kind yet.
+//! The crate also owns the `review` kind: its declaration ([`kind`]: the
+//! [`KindSpec`](rdm_core::kind::KindSpec), its view check, its
+//! commit-reference hook, its `rdm describe` entry and its path), its typed
+//! view as data ([`model`]: [`Review`](model::Review) and its comments,
+//! anchors, states and verdicts) and the reading and writing of review
+//! files ([`io`]). What stays in `rdm-core` is what crates that do not
+//! depend on this one share: the item-reference grammar
+//! (`rdm_core::model::ReviewTarget` and
+//! `rdm_core::model::parse_review_target_ref`) and the code-annotation
+//! vocabulary in `rdm_core::kind_links`.
 //!
 //! The crate is reached three ways:
 //!
@@ -43,7 +46,10 @@ pub mod comment_target;
 pub mod display;
 pub mod error;
 mod extension;
+pub mod io;
 pub mod json;
+pub mod kind;
+pub mod model;
 pub mod ops;
 pub mod pending;
 

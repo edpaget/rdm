@@ -10,10 +10,11 @@ use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kernel::{Doc, DocRef};
-use rdm_core::model::{Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_gates::GatesExtension;
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
@@ -194,7 +195,7 @@ fn approve_the_phase(store: &mut MemoryStore) {
         },
     )
     .unwrap();
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         store,
         PROJECT,
         "2026-09-13-1000-aaaa",

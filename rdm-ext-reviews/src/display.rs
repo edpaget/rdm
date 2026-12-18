@@ -3,10 +3,10 @@
 //! document builder.
 
 use crate::anchor::{Resolution, ResolvedComment};
+use crate::model::{Anchor, Review};
 use rdm_core::ast;
 use rdm_core::display::{RenderFlavor, header_cells, meta_bullet};
 use rdm_core::document::Document;
-use rdm_core::model::{Anchor, Review};
 
 /// The human label for a line-range anchor's range — `line 3` or
 /// `lines 3-5` — or `None` for any other anchor kind.
@@ -18,7 +18,7 @@ use rdm_core::model::{Anchor, Review};
 ///
 /// ```
 /// use rdm_ext_reviews::display::anchor_line_label;
-/// use rdm_core::model::Anchor;
+/// use rdm_ext_reviews::model::Anchor;
 ///
 /// let anchor = Anchor::LineRange {
 ///     start_line: 3,
@@ -351,11 +351,12 @@ mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
 
-    use chrono::{TimeZone, Utc};
-    use rdm_core::model::{
+    use crate::model::{
         Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewCommentStatus,
-        ReviewState, ReviewTarget, Verdict,
+        ReviewState, Verdict,
     };
+    use chrono::{TimeZone, Utc};
+    use rdm_core::model::ReviewTarget;
 
     /// A submitted review with two comments: #1 is doc-scoped, addressed
     /// with an applied commit and reply; #2 is open with a multiline quote.

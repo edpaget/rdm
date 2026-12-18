@@ -1818,13 +1818,13 @@ mod tests {
         // live in the reviews extension, which this crate does not link.
         let id = "2026-07-01-1100-rvw1".to_string();
         let doc = rdm_core::document::Document {
-            frontmatter: rdm_core::model::Review {
+            frontmatter: rdm_ext_reviews::model::Review {
                 id: id.clone(),
                 author: "ed".to_string(),
                 target: rdm_core::model::ReviewTarget::Item(ItemRef::Task {
                     slug: "fix-login-bug".to_string(),
                 }),
-                state: rdm_core::model::ReviewState::Draft,
+                state: rdm_ext_reviews::model::ReviewState::Draft,
                 verdict: None,
                 created: chrono::Utc::now(),
                 submitted: None,
@@ -1832,13 +1832,13 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
-                comments: vec![rdm_core::model::ReviewComment {
+                comments: vec![rdm_ext_reviews::model::ReviewComment {
                     anchor_state: Some(rdm_core::model::AnchorState::WholeDocument),
                     intended_path: None,
                     document: None,
                     id: 1,
                     doc: None,
-                    status: rdm_core::model::ReviewCommentStatus::Open,
+                    status: rdm_ext_reviews::model::ReviewCommentStatus::Open,
                     applied_commit: None,
                     applied_commit_repo: None,
                     anchor: None,
@@ -1849,7 +1849,7 @@ mod tests {
             body: "Summary mentions zanzibar explicitly.".to_string(),
             unknown: rdm_core::document::UnknownKeys::default(),
         };
-        rdm_core::io::write_review(store, "acme", &id, &doc).unwrap();
+        rdm_ext_reviews::io::write_review(store, "acme", &id, &doc).unwrap();
         id
     }
 
@@ -1858,14 +1858,14 @@ mod tests {
     fn add_change_review(store: &mut MemoryStore) -> String {
         let id = "2026-07-01-1200-cccc".to_string();
         let doc = rdm_core::document::Document {
-            frontmatter: rdm_core::model::Review {
+            frontmatter: rdm_ext_reviews::model::Review {
                 id: id.clone(),
                 author: "ed".to_string(),
                 target: rdm_core::model::ReviewTarget::Change {
                     head: "a".repeat(40),
                     base: Some("b".repeat(40)),
                 },
-                state: rdm_core::model::ReviewState::Draft,
+                state: rdm_ext_reviews::model::ReviewState::Draft,
                 verdict: None,
                 created: chrono::Utc::now(),
                 submitted: None,
@@ -1873,13 +1873,13 @@ mod tests {
                 implements: None,
                 change_branch: None,
                 follows: None,
-                comments: vec![rdm_core::model::ReviewComment {
+                comments: vec![rdm_ext_reviews::model::ReviewComment {
                     anchor_state: None,
                     intended_path: None,
                     document: None,
                     id: 1,
                     doc: None,
-                    status: rdm_core::model::ReviewCommentStatus::Open,
+                    status: rdm_ext_reviews::model::ReviewCommentStatus::Open,
                     applied_commit: None,
                     applied_commit_repo: None,
                     anchor: None,
@@ -1890,7 +1890,7 @@ mod tests {
             body: "Summary mentions aardvark explicitly.".to_string(),
             unknown: rdm_core::document::UnknownKeys::default(),
         };
-        rdm_core::io::write_review(store, "acme", &id, &doc).unwrap();
+        rdm_ext_reviews::io::write_review(store, "acme", &id, &doc).unwrap();
         id
     }
 
@@ -1936,8 +1936,8 @@ mod tests {
     fn a_malformed_change_identity_fails_the_search() {
         let mut store = setup_test_store();
         let id = add_change_review(&mut store);
-        let mut doc =
-            rdm_core::io::load_review(&store, "acme", &id).expect("the valid change review loads");
+        let mut doc = rdm_ext_reviews::io::load_review(&store, "acme", &id)
+            .expect("the valid change review loads");
         doc.frontmatter.id = "bad".to_string();
         doc.frontmatter.target = rdm_core::model::ReviewTarget::Change {
             head: "abc123".to_string(),
@@ -1945,7 +1945,7 @@ mod tests {
         };
         store
             .write(
-                &rdm_core::paths::review_path("acme", "bad"),
+                &rdm_ext_reviews::kind::review_path("acme", "bad"),
                 doc.render().unwrap(),
             )
             .unwrap();

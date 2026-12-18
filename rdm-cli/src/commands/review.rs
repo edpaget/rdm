@@ -3,9 +3,10 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use rdm_core::config::{Config, GlobalConfig};
 use rdm_core::document::Document;
-use rdm_core::model::{Review, ReviewState, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::ops::BodyUpdate;
 use rdm_ext_reviews::anchor::QuoteSelector;
+use rdm_ext_reviews::model::{Review, ReviewState};
 use rdm_ext_reviews::ops::{
     AddComment, AnchorRequest, CreateReview, OnAnchorFailure, ReviewFilter, UpdateComment,
 };

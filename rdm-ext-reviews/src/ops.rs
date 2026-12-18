@@ -10,14 +10,15 @@ use chrono::{DateTime, Utc};
 
 use crate::anchor::LineRange;
 use crate::error::{Error, Result};
+use crate::model::{
+    Anchor, CommentDoc, CommentDocKind, CommitRepo, Review, ReviewComment, ReviewCommentStatus,
+    ReviewState, Verdict,
+};
 use rdm_core::builtin_kinds::{ACTIVE, REVIEW};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    Anchor, AnchorState, CommentDoc, CommentDocKind, CommitRepo, ParseError, Review, ReviewComment,
-    ReviewCommentStatus, ReviewState, ReviewTarget, ReviewTargetKind, Verdict,
-};
+use rdm_core::model::{AnchorState, ParseError, ReviewTarget, ReviewTargetKind};
 use rdm_core::source::SourceRepo;
 use rdm_core::store::{Store, VersionedStore};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
@@ -112,7 +113,7 @@ fn next_available_review_id(
     candidate: impl FnMut() -> String,
 ) -> Result<String> {
     rdm_core::ops::id::next_available_id(
-        |id| store.exists(&rdm_core::paths::review_path(project, id)),
+        |id| store.exists(&crate::kind::review_path(project, id)),
         candidate,
         Error::ReviewIdExhausted,
     )
@@ -268,9 +269,9 @@ fn load_followed_review(
 ) -> Result<(Review, String)> {
     // An id that is not a single path component can name no review file.
     if !rdm_core::paths::is_single_component(followed_id) {
-        return Err(CoreError::ReviewNotFound(followed_id.to_string()).into());
+        return Err(Error::ReviewNotFound(followed_id.to_string()));
     }
-    let followed = rdm_core::io::load_review(store, project, followed_id)?.frontmatter;
+    let followed = crate::io::load_review(store, project, followed_id)?.frontmatter;
     let ReviewTarget::Change { head, .. } = &followed.target else {
         return Err(Error::ReviewFollowsNotAChange {
             followed: followed_id.to_string(),
@@ -289,7 +290,7 @@ fn load_followed_review(
 ///
 /// # Errors
 ///
-/// Returns [`CoreError::ReviewNotFound`] if no such review exists,
+/// Returns [`Error::ReviewNotFound`] if no such review exists,
 /// [`Error::ReviewFollowsNotAChange`] if it does not review a change, or
 /// whatever [`get_review`] returns for a review file that cannot be read.
 pub fn followed_review_head(
@@ -328,7 +329,7 @@ pub fn followed_review_head(
 /// it names something other than `plan/<slug>`,
 /// [`Error::ReviewImplementsMissing`] if that plan doesn't exist,
 /// [`Error::ReviewFollowsNotApplicable`] if `follows` is set on anything but
-/// a change review, [`CoreError::ReviewNotFound`] if the followed review doesn't
+/// a change review, [`Error::ReviewNotFound`] if the followed review doesn't
 /// exist, [`Error::ReviewFollowsNotAChange`] if it does not review a change,
 /// [`Error::ReviewFollowsImplementsMismatch`] if `implements` is set and
 /// differs from what the followed review implements,
@@ -425,7 +426,7 @@ pub fn create_review<S: VersionedStore + Calls>(
         body: body.unwrap_or_default().to_string(),
         unknown: rdm_core::document::UnknownKeys::default(),
     };
-    rdm_core::io::write_review(store, project, &id, &doc)?;
+    crate::io::write_review(store, project, &id, &doc)?;
     Ok(doc)
 }
 
@@ -491,7 +492,7 @@ pub struct AddComment<'a> {
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewNotDraft`] if the review has been submitted (comment
 /// structure is immutable after submit), [`Error::CommentDocNotApplicable`]
 /// if `doc` is set on a phase or task review, [`Error::CommentDocOutOfScope`]
@@ -550,7 +551,7 @@ fn insert_comment<S: Store + Calls>(
     {
         return Err(Error::CommentDocumentWithAnchor);
     }
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
     }
@@ -607,7 +608,7 @@ fn insert_comment<S: Store + Calls>(
         body: body.to_string(),
         reply: None,
     });
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
     Ok(review_doc)
 }
 
@@ -803,7 +804,7 @@ pub fn add_comment_with_anchor<S: SourceRepo>(
     if req.document.is_some() {
         return Err(Error::CommentDocumentWithAnchor);
     }
-    let review = rdm_core::io::load_review(store, req.project, req.review_id)?;
+    let review = crate::io::load_review(store, req.project, req.review_id)?;
     if review.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(req.review_id.to_string()));
     }
@@ -974,7 +975,7 @@ pub struct UpdateComment<'a> {
 /// Returns [`Error::InvalidAppliedCommit`] if `applied_commit` is not exactly
 /// 40 lowercase ASCII hex characters.
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::CommentNotFound`] if the comment id isn't in the review,
 /// [`Error::LineAnchorMustBeDerived`] if `anchor` sets a caller-built
 /// [`Anchor::LineRange`],
@@ -1013,7 +1014,7 @@ pub fn update_comment<S: Store + Calls>(
     {
         return Err(Error::InvalidAppliedCommit(sha.to_string()));
     }
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if !review_doc
         .frontmatter
         .comments
@@ -1086,7 +1087,7 @@ pub fn update_comment<S: Store + Calls>(
         comment.reply = Some(r.to_string());
     }
 
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
     Ok(review_doc)
 }
 
@@ -1099,7 +1100,7 @@ pub fn update_comment<S: Store + Calls>(
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewNotDraft`] if the review has been submitted,
 /// [`Error::CommentNotFound`] if the comment id isn't in the review,
 /// [`CoreError::Io`] on read/write failure, or [`CoreError::FrontmatterMissing`]/
@@ -1110,7 +1111,7 @@ pub fn remove_comment(
     review_id: &str,
     comment_id: u32,
 ) -> Result<Document<Review>> {
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
     }
@@ -1125,7 +1126,7 @@ pub fn remove_comment(
             comment_id,
         });
     }
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
     Ok(review_doc)
 }
 
@@ -1160,7 +1161,7 @@ pub fn remove_comment(
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewNotDraft`] if the review was already submitted or is
 /// terminal, [`Error::ReviewMissingVerdict`] if `verdict` is `None`,
 /// [`Error::ReviewEmpty`] if the review has no comments and no summary,
@@ -1173,7 +1174,7 @@ pub fn submit_review<S: Store + Calls>(
     review_id: &str,
     verdict: Option<Verdict>,
 ) -> Result<Document<Review>> {
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
     }
@@ -1184,7 +1185,7 @@ pub fn submit_review<S: Store + Calls>(
     review_doc.frontmatter.verdict = Some(verdict);
     review_doc.frontmatter.state = ReviewState::Submitted;
     review_doc.frontmatter.submitted = Some(Utc::now());
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
 
     // Derive a plan's status from the verdict — see this function's
     // "Plan status derivation" section. A `comment` leaves the status
@@ -1218,7 +1219,7 @@ pub fn submit_review<S: Store + Calls>(
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewNotDraft`] if the review has been submitted,
 /// [`CoreError::BodyClobberRefused`] if an empty `Set` would clobber a non-empty
 /// summary, [`CoreError::Io`] on read/write failure, or
@@ -1230,12 +1231,12 @@ pub fn set_summary(
     review_id: &str,
     body: rdm_core::ops::BodyUpdate,
 ) -> Result<Document<Review>> {
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     if review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
     }
     body.apply(&mut review_doc.body)?;
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
     Ok(review_doc)
 }
 
@@ -1265,7 +1266,7 @@ pub enum ReviewTransition {
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewInvalidTransition`] if the state machine forbids the move,
 /// [`Error::ReviewOpenComments`] if `Addressed` is requested while comments
 /// remain open, [`CoreError::Io`] on read/write failure, or
@@ -1277,7 +1278,7 @@ pub fn update_review(
     review_id: &str,
     transition: ReviewTransition,
 ) -> Result<Document<Review>> {
-    let mut review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let mut review_doc = crate::io::load_review(store, project, review_id)?;
     let from = review_doc.frontmatter.state;
     match transition {
         ReviewTransition::Addressed => {
@@ -1308,7 +1309,7 @@ pub fn update_review(
             review_doc.frontmatter.state = ReviewState::Dismissed;
         }
     }
-    rdm_core::io::write_review(store, project, review_id, &review_doc)?;
+    crate::io::write_review(store, project, review_id, &review_doc)?;
     Ok(review_doc)
 }
 
@@ -1360,7 +1361,7 @@ pub fn review_matches(review: &Review, filter: &ReviewFilter) -> bool {
 /// Filters `reviews` to those satisfying `filter`, preserving order.
 ///
 /// An owned convenience wrapper over [`review_matches`] for callers holding
-/// [`list_reviews`](rdm_core::io::list_reviews) output.
+/// [`list_reviews`](crate::io::list_reviews) output.
 #[must_use]
 pub fn filter_reviews(
     reviews: Vec<(String, Document<Review>)>,
@@ -1393,7 +1394,7 @@ pub fn change_requests(
     project: &str,
 ) -> Result<Vec<(String, Document<Review>)>> {
     Ok(filter_reviews(
-        rdm_core::io::list_reviews(store, project)?,
+        crate::io::list_reviews(store, project)?,
         &ReviewFilter {
             state: Some(ReviewState::Submitted),
             verdict: Some(Verdict::RequestChanges),
@@ -1409,11 +1410,11 @@ pub fn change_requests(
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`CoreError::Io`] on read failure, or [`CoreError::FrontmatterMissing`]/
 /// [`CoreError::FrontmatterParse`] on a malformed review file.
 pub fn get_review(store: &impl Store, project: &str, review_id: &str) -> Result<Document<Review>> {
-    Ok(rdm_core::io::load_review(store, project, review_id)?)
+    crate::io::load_review(store, project, review_id)
 }
 
 /// Deletes a review file.
@@ -1427,7 +1428,7 @@ pub fn get_review(store: &impl Store, project: &str, review_id: &str) -> Result<
 /// Returns [`CoreError::InvalidStoredChangeRevision`] for malformed resolved change
 /// identities (head or present base must be 40 lowercase ASCII hex characters).
 ///
-/// Returns [`CoreError::ReviewNotFound`] if the review doesn't exist,
+/// Returns [`Error::ReviewNotFound`] if the review doesn't exist,
 /// [`Error::ReviewNotDraft`] if the review is not a draft and `force` is
 /// `false`, [`CoreError::Io`] on read/delete failure, or
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] on a malformed
@@ -1438,11 +1439,11 @@ pub fn delete_review(
     review_id: &str,
     force: bool,
 ) -> Result<()> {
-    let review_doc = rdm_core::io::load_review(store, project, review_id)?;
+    let review_doc = crate::io::load_review(store, project, review_id)?;
     if !force && review_doc.frontmatter.state != ReviewState::Draft {
         return Err(Error::ReviewNotDraft(review_id.to_string()));
     }
-    store.delete(&rdm_core::paths::review_path(project, review_id))?;
+    store.delete(&crate::kind::review_path(project, review_id))?;
     Ok(())
 }
 
@@ -1453,17 +1454,17 @@ pub fn delete_review(
 /// `created` timestamp, most recent first, with ties broken by review id
 /// (descending), so the first entry is always the newest match. Callers
 /// that need the stable id order (links, search, the change-request queue)
-/// use [`list_reviews`](rdm_core::io::list_reviews) instead.
+/// use [`list_reviews`](crate::io::list_reviews) instead.
 ///
 /// # Errors
 ///
-/// Returns whatever [`list_reviews`](rdm_core::io::list_reviews) returns.
+/// Returns whatever [`list_reviews`](crate::io::list_reviews) returns.
 pub fn query_reviews(
     store: &impl Store,
     project: &str,
     filter: &ReviewFilter,
 ) -> Result<Vec<(String, Document<Review>)>> {
-    let mut reviews = filter_reviews(rdm_core::io::list_reviews(store, project)?, filter);
+    let mut reviews = filter_reviews(crate::io::list_reviews(store, project)?, filter);
     reviews.sort_by(|(a_id, a), (b_id, b)| {
         b.frontmatter
             .created
@@ -1520,7 +1521,7 @@ pub struct OpenReviewCounts {
 /// [`CoreError::FrontmatterMissing`]/[`CoreError::FrontmatterParse`] if a review
 /// file is malformed.
 pub fn count_open_reviews(store: &impl Store, project: &str) -> Result<OpenReviewCounts> {
-    Ok(count_open_reviews_in(&rdm_core::io::list_reviews(
+    Ok(count_open_reviews_in(&crate::io::list_reviews(
         store, project,
     )?))
 }
@@ -1641,7 +1642,7 @@ pub fn comment_annotations(
     found.sort_by(|a, b| a.at.id().cmp(b.at.id()));
     let mut out = Vec::new();
     for doc in found {
-        let review = rdm_core::io::load_review(store, project, doc.at.id())?.frontmatter;
+        let review = crate::io::load_review(store, project, doc.at.id())?.frontmatter;
         for (part, target) in review_annotations(&review, source, query) {
             out.push(rdm_core::kind_links::PartAnnotation {
                 document: doc.at.doc_ref(),
@@ -1733,7 +1734,8 @@ pub struct ReviewResolution {
 ///
 /// ```
 /// use rdm_core::kind_links::TargetLevel;
-/// use rdm_core::model::{AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
+/// use rdm_core::model::{AnchorState, ReviewTarget};
+/// use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState};
 /// use rdm_ext_reviews::ops::resolve_review;
 /// use rdm_core::source::MemorySourceRepo;
 /// use rdm_core::store::MemoryStore;
@@ -1941,7 +1943,7 @@ pub fn resolve_applied_commit(
     plan: AppliedCommitCandidate<'_>,
     source: AppliedCommitCandidate<'_>,
 ) -> Result<std::result::Result<(String, CommitRepo), String>> {
-    let candidates = match target.implied_commit_repo() {
+    let candidates = match crate::model::CommitRepo::implied_by(target) {
         CommitRepo::Source => [(CommitRepo::Source, source), (CommitRepo::Plan, plan)],
         CommitRepo::Plan => [(CommitRepo::Plan, plan), (CommitRepo::Source, source)],
     };
@@ -2604,9 +2606,10 @@ mod start_target_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ReviewCommitRef, ReviewState};
     use chrono::TimeZone;
     use rdm_core::model::parse_review_target_ref;
-    use rdm_core::model::{Project, ReviewCommitRef, ReviewState, ReviewTarget};
+    use rdm_core::model::{Project, ReviewTarget};
     use rdm_core::ops::id::MAX_ID_ATTEMPTS;
     use rdm_core::store::MemoryStore;
     use rdm_ext_plans::model::PlanStatus;
@@ -2718,9 +2721,9 @@ mod tests {
             "2026-07-01-0800-mm55",
         ] {
             let doc = sample_review(id);
-            rdm_core::io::write_review(&mut store, "test", id, &doc).unwrap();
+            crate::io::write_review(&mut store, "test", id, &doc).unwrap();
         }
-        let reviews = rdm_core::io::list_reviews(&store, "test").unwrap();
+        let reviews = crate::io::list_reviews(&store, "test").unwrap();
         assert_eq!(reviews.len(), 3);
         assert_eq!(reviews[0].0, "2026-06-30-0900-aa11");
         assert_eq!(reviews[1].0, "2026-07-01-0800-mm55");
@@ -2737,7 +2740,7 @@ mod tests {
         let mut doc = sample_review(id);
         doc.frontmatter.author = author.to_string();
         doc.frontmatter.created = created;
-        rdm_core::io::write_review(store, "test", id, &doc).unwrap();
+        crate::io::write_review(store, "test", id, &doc).unwrap();
     }
 
     fn query_ids(store: &MemoryStore, filter: &ReviewFilter) -> Vec<String> {
@@ -2810,7 +2813,7 @@ mod tests {
         statuses: &[ReviewCommentStatus],
     ) {
         let (_, doc) = counted_review(id, target, state, statuses);
-        rdm_core::io::write_review(store, "test", id, &doc).unwrap();
+        crate::io::write_review(store, "test", id, &doc).unwrap();
     }
 
     fn plan_target(slug: &str) -> ReviewTarget {
@@ -2890,15 +2893,18 @@ mod tests {
     #[test]
     fn list_reviews_missing_dir_is_empty() {
         let store = setup_store();
-        let reviews = rdm_core::io::list_reviews(&store, "test").unwrap();
+        let reviews = crate::io::list_reviews(&store, "test").unwrap();
         assert!(reviews.is_empty());
     }
 
     #[test]
     fn list_reviews_project_not_found() {
         let store = MemoryStore::new();
-        let result = rdm_core::io::list_reviews(&store, "nonexistent");
-        assert!(matches!(result, Err(CoreError::ProjectNotFound(_))));
+        let result = crate::io::list_reviews(&store, "nonexistent");
+        assert!(matches!(
+            result,
+            Err(Error::Core(CoreError::ProjectNotFound(_)))
+        ));
     }
 
     // -- id generation --
@@ -2927,7 +2933,7 @@ mod tests {
     #[test]
     fn next_available_review_id_returns_first_free_candidate() {
         let mut store = setup_store();
-        rdm_core::io::write_review(&mut store, "test", "taken", &sample_review("taken")).unwrap();
+        crate::io::write_review(&mut store, "test", "taken", &sample_review("taken")).unwrap();
         let mut calls = 0;
         let id = next_available_review_id(&store, "test", || {
             calls += 1;
@@ -2941,7 +2947,7 @@ mod tests {
     #[test]
     fn next_available_review_id_exhausted_after_repeated_collisions() {
         let mut store = setup_store();
-        rdm_core::io::write_review(&mut store, "test", "stuck", &sample_review("stuck")).unwrap();
+        crate::io::write_review(&mut store, "test", "stuck", &sample_review("stuck")).unwrap();
         let mut calls = 0;
         let result = next_available_review_id(&store, "test", || {
             calls += 1;
@@ -3200,7 +3206,7 @@ mod tests {
         let mut doc = sample_review(id);
         doc.frontmatter.state = state;
         doc.frontmatter.verdict = verdict;
-        rdm_core::io::write_review(store, "test", id, &doc).unwrap();
+        crate::io::write_review(store, "test", id, &doc).unwrap();
     }
 
     #[test]
@@ -4063,9 +4069,9 @@ mod tests {
             ReviewState::Submitted,
             &[ReviewCommentStatus::Open],
         );
-        rdm_core::io::write_review(&mut store, "test", &id, &doc).unwrap();
+        crate::io::write_review(&mut store, "test", &id, &doc).unwrap();
         let via_store = count_open_reviews(&store, "test").unwrap();
-        let via_slice = count_open_reviews_in(&rdm_core::io::list_reviews(&store, "test").unwrap());
+        let via_slice = count_open_reviews_in(&crate::io::list_reviews(&store, "test").unwrap());
         assert_eq!(via_store.tasks.get("fix"), via_slice.tasks.get("fix"));
         assert_eq!(via_store.tasks.get("fix").unwrap().open_reviews, 1);
     }
@@ -4084,7 +4090,7 @@ mod tests {
                 "HEAD~1",
             ] {
                 let mut store = setup_store();
-                rdm_core::io::write_review(&mut store, "test", "valid", &sample_review("valid"))
+                crate::io::write_review(&mut store, "test", "valid", &sample_review("valid"))
                     .unwrap();
                 let mut doc = sample_review("bad");
                 doc.frontmatter.target = ReviewTarget::Change {
@@ -4104,31 +4110,19 @@ mod tests {
                         matches!(err, Error::Core(CoreError::InvalidStoredChangeRevision { field: f, value: v }) if f == field && v == value)
                     );
                 };
-                is_expected(
-                    rdm_core::io::write_review(&mut store, "test", "bad", &doc)
-                        .unwrap_err()
-                        .into(),
-                );
-                assert!(!store.exists(&rdm_core::paths::review_path("test", "bad")));
+                is_expected(crate::io::write_review(&mut store, "test", "bad", &doc).unwrap_err());
+                assert!(!store.exists(&crate::kind::review_path("test", "bad")));
                 // Structural serialization/deserialization deliberately accepts it;
                 // the trusted loading boundary must reject it consistently.
                 store
                     .write(
-                        &rdm_core::paths::review_path("test", "bad"),
+                        &crate::kind::review_path("test", "bad"),
                         doc.render().unwrap(),
                     )
                     .unwrap();
-                is_expected(
-                    rdm_core::io::load_review(&store, "test", "bad")
-                        .unwrap_err()
-                        .into(),
-                );
+                is_expected(crate::io::load_review(&store, "test", "bad").unwrap_err());
                 is_expected(get_review(&store, "test", "bad").unwrap_err());
-                is_expected(
-                    rdm_core::io::list_reviews(&store, "test")
-                        .unwrap_err()
-                        .into(),
-                );
+                is_expected(crate::io::list_reviews(&store, "test").unwrap_err());
                 is_expected(change_requests(&store, "test").unwrap_err());
                 is_expected(count_open_reviews(&store, "test").unwrap_err());
                 is_expected(
@@ -4228,11 +4222,11 @@ mod tests {
                 head: "a".repeat(40),
                 base,
             };
-            rdm_core::io::write_review(&mut store, "test", "valid", &doc).unwrap();
+            crate::io::write_review(&mut store, "test", "valid", &doc).unwrap();
             assert_eq!(get_review(&store, "test", "valid").unwrap(), doc);
         }
         // Deleted non-change targets still load.
-        rdm_core::io::write_review(&mut store, "test", "dangling", &sample_review("dangling"))
+        crate::io::write_review(&mut store, "test", "dangling", &sample_review("dangling"))
             .unwrap();
         assert!(get_review(&store, "test", "dangling").is_ok());
         for rev in ["HEAD", "abc123", "topic"] {
@@ -4468,7 +4462,7 @@ mod tests {
             head: HEAD.to_string(),
             base: Some(BASE.to_string()),
         };
-        rdm_core::io::write_review(&mut store, "test", id, &doc).unwrap();
+        crate::io::write_review(&mut store, "test", id, &doc).unwrap();
         store
     }
 
@@ -4527,8 +4521,8 @@ mod tests {
         use unknown_keys_support::{BLOCK, add_unknown_keys, stored_frontmatter};
 
         let mut store = setup_store_with_items();
-        rdm_core::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
-        let path = rdm_core::paths::review_path("test", "r1");
+        crate::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
+        let path = crate::kind::review_path("test", "r1");
         add_unknown_keys(&mut store, &path);
 
         add_comment(
@@ -4554,7 +4548,7 @@ mod tests {
     fn add_comment_stamps_whole_document_on_an_anchorless_comment() {
         let mut store = setup_store_with_items();
         let doc = sample_review("r1");
-        rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let doc = add_comment(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
@@ -4603,7 +4597,7 @@ mod tests {
     fn add_comment_rejects_an_intended_path_on_a_task_review() {
         let mut store = setup_store_with_items();
         let doc = sample_review("r1");
-        rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let err = add_comment(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             AddComment {
@@ -4652,7 +4646,7 @@ mod tests {
             head: HEAD.to_string(),
             base: Some(BASE.to_string()),
         };
-        rdm_core::io::write_review(&mut store, "test", id, &doc).unwrap();
+        crate::io::write_review(&mut store, "test", id, &doc).unwrap();
         store
     }
 
@@ -4726,7 +4720,7 @@ mod tests {
     fn add_comment_rejects_a_document_on_a_review_that_is_not_a_change_review() {
         let mut store = setup_store_with_items();
         let doc = sample_review("r1");
-        rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let err = add_document_comment(&mut store, phase_one()).unwrap_err();
         assert!(
             matches!(&err, Error::CommentDocumentNotApplicable(label) if label == "task/fix-login"),
@@ -5118,7 +5112,7 @@ mod tests {
         assert_eq!(c.anchor_state, Some(AnchorState::OutsideHunk));
         assert_eq!(c.intended_path.as_deref(), Some("src/lib.rs"));
         // The persisted review agrees with the returned document.
-        let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+        let stored = crate::io::load_review(&store, "test", "r1").unwrap();
         assert_eq!(only_comment(&stored), c);
     }
 
@@ -5167,7 +5161,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::ChangeQuoteNeedsPath), "{err}");
-        let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+        let stored = crate::io::load_review(&store, "test", "r1").unwrap();
         assert!(stored.frontmatter.comments.is_empty(), "nothing is written");
     }
 
@@ -5186,7 +5180,7 @@ mod tests {
             matches!(err, Error::QuoteOutsideChangedHunks { .. }),
             "{err}"
         );
-        let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+        let stored = crate::io::load_review(&store, "test", "r1").unwrap();
         assert!(stored.frontmatter.comments.is_empty(), "nothing is written");
     }
 
@@ -5218,7 +5212,7 @@ mod tests {
     fn add_comment_with_anchor_falls_back_on_a_plan_document_quote() {
         let mut store = setup_store_with_items();
         let doc = sample_review("r1");
-        rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
@@ -5248,7 +5242,7 @@ mod tests {
         let mut task = rdm_ext_tasks::io::load_task(&store, "test", "fix-login").unwrap();
         task.body = "dup\none\ntwo\ndup\n".to_string();
         rdm_ext_tasks::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
-        rdm_core::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &sample_review("r1")).unwrap();
         let added = add_comment_with_anchor::<rdm_core::source::MemorySourceRepo>(
             &mut rdm_extkit::test_support::StoreItems::new(&mut store, crate::test_kinds()),
             None,
@@ -5284,7 +5278,7 @@ mod tests {
         task.body = "one\ntwo\nthree\nfour\n".to_string();
         rdm_ext_tasks::io::write_task(&mut store, "test", "fix-login", &task).unwrap();
         let doc = sample_review("r1");
-        rdm_core::io::write_review(&mut store, "test", "r1", &doc).unwrap();
+        crate::io::write_review(&mut store, "test", "r1", &doc).unwrap();
         store
     }
 
@@ -5339,7 +5333,7 @@ mod tests {
                 matches!(&err, Error::LineAnchorNotApplicable(label) if label.starts_with("change/")),
                 "{err}"
             );
-            let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+            let stored = crate::io::load_review(&store, "test", "r1").unwrap();
             assert!(stored.frontmatter.comments.is_empty(), "nothing is written");
         }
     }
@@ -5368,7 +5362,7 @@ mod tests {
             ),
             "{err}"
         );
-        let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+        let stored = crate::io::load_review(&store, "test", "r1").unwrap();
         assert!(stored.frontmatter.comments.is_empty(), "nothing is written");
     }
 
@@ -5427,7 +5421,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, Error::LineAnchorMustBeDerived), "{err}");
-        let stored = rdm_core::io::load_review(&store, "test", "r1").unwrap();
+        let stored = crate::io::load_review(&store, "test", "r1").unwrap();
         assert_eq!(only_comment(&stored).anchor, None);
     }
 
@@ -5485,7 +5479,7 @@ comments:
 
 Summary.
 "#;
-        let path = rdm_core::paths::review_path("test", "r1");
+        let path = crate::kind::review_path("test", "r1");
         store.write(&path, stored.to_string()).unwrap();
 
         // This build resolves the comment, which rewrites the whole file.

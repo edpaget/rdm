@@ -252,7 +252,7 @@ pub async fn get_phase(
                 },
                 filters.at.is_none(),
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| crate::error::review_error_response(e, format))?;
             let draft_panel = if filters.at.is_none() {
                 Some(
                     crate::review_views::draft_panel(
@@ -265,7 +265,7 @@ pub async fn get_phase(
                         &[],
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
-                    .map_err(|e| error_response(e, format))?,
+                    .map_err(|e| crate::error::review_error_response(e, format))?,
                 )
             } else {
                 None
@@ -1409,7 +1409,8 @@ mod tests {
 
     // -- reviews section --
 
-    use rdm_core::model::{Anchor, CommentDoc, ReviewTarget, Verdict};
+    use rdm_core::model::ReviewTarget;
+    use rdm_ext_reviews::model::{Anchor, CommentDoc, Verdict};
 
     /// Text-quote anchor with empty context (fine for unique quotes).
     fn tq(quote: &str) -> Anchor {
@@ -1618,7 +1619,7 @@ mod tests {
                 (
                     Some(tq("Some **bold** text.")),
                     Some(CommentDoc {
-                        kind: rdm_core::model::CommentDocKind::Phase,
+                        kind: rdm_ext_reviews::model::CommentDocKind::Phase,
                         stem: "phase-2-second".to_string(),
                     }),
                     "Phase-scoped remark.",
@@ -1663,7 +1664,7 @@ mod tests {
                 body: None,
                 anchor: rdm_ext_reviews::ops::AnchorUpdate::Keep,
                 doc: rdm_ext_reviews::ops::DocUpdate::Keep,
-                status: Some(rdm_core::model::ReviewCommentStatus::Addressed),
+                status: Some(rdm_ext_reviews::model::ReviewCommentStatus::Addressed),
                 applied_commit: Some("c2d9db220824277d2518d7cbeab8560ddd7f9448"),
                 applied_commit_repo: None,
                 reply: Some("Fixed in c2d9db2."),

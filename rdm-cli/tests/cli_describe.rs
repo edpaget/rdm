@@ -45,7 +45,7 @@ fn describe_unknown_entity_errors() {
         .failure()
         .stderr(predicate::str::contains("unknown entity 'foo'"))
         .stderr(predicate::str::contains(
-            "project, review, roadmap, phase, task, run",
+            "project, roadmap, phase, task, review, run",
         ));
 }
 
@@ -62,7 +62,7 @@ fn describe_json_format() {
     let names: Vec<&str> = arr.iter().map(|e| e["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        vec!["project", "review", "roadmap", "phase", "task", "run"]
+        vec!["project", "roadmap", "phase", "task", "review", "run"]
     );
 }
 

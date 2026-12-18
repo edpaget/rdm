@@ -278,7 +278,7 @@ pub async fn get_task(
                 &crate::review_views::PageDoc::Task { slug: &task_slug },
                 filters.at.is_none(),
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| crate::error::review_error_response(e, format))?;
             let draft_panel = if filters.at.is_none() {
                 Some(
                     crate::review_views::draft_panel(
@@ -290,7 +290,7 @@ pub async fn get_task(
                         &[],
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
-                    .map_err(|e| error_response(e, format))?,
+                    .map_err(|e| crate::error::review_error_response(e, format))?,
                 )
             } else {
                 None
@@ -1454,7 +1454,8 @@ mod tests {
 
     // -- reviews section & open-review counts --
 
-    use rdm_core::model::{Anchor, ReviewTarget, Verdict};
+    use rdm_core::model::ReviewTarget;
+    use rdm_ext_reviews::model::{Anchor, Verdict};
 
     /// Authors a review of the `bug-fix` task via core ops; returns its id.
     fn author_review(state: &AppState, anchor: Option<Anchor>, submit: bool) -> String {

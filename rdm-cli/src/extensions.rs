@@ -26,13 +26,16 @@ use rdm_host::{
 };
 
 /// A builder over `rdm_core::builtin_kinds::builtin()` with every built-in
-/// extension this build compiled in: the `kernel` extension always,
-/// `reviews` under `ext-reviews`, `roadmaps` under `ext-roadmaps`, `links`
-/// under `ext-links`, `runs` under `ext-runs`, `plans` under `ext-plans`,
-/// `search` under `ext-search`, `tasks` under the `ext-tasks` feature,
-/// `projects` under `ext-projects`, `models` under `ext-models`,
-/// `agent-config` under `ext-agent-config`, `gates` under `ext-gates` and
-/// `worktrees` under `ext-worktrees`.
+/// extension this build compiled in: the `kernel` extension always, then,
+/// in this order, `roadmaps` under
+/// `ext-roadmaps`, `tasks` under the `ext-tasks` feature, `projects` under
+/// `ext-projects`, `models` under `ext-models`, `search` under `ext-search`,
+/// `plans` under `ext-plans`, `reviews` under `ext-reviews`, `runs` under
+/// `ext-runs`, `links` under `ext-links`, `agent-config` under
+/// `ext-agent-config`, `gates` under `ext-gates` and `worktrees` under
+/// `ext-worktrees`. The kind registry lists the kinds in the order the
+/// extensions declaring them are registered: `roadmap`, `phase`, `task`,
+/// `plan`, `review`, `run`.
 fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
     #[cfg(feature = "ext-roadmaps")]
@@ -47,12 +50,12 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     let builder = builder.extension(Box::new(rdm_ext_search::SearchExtension::new()));
     #[cfg(feature = "ext-plans")]
     let builder = builder.extension(Box::new(rdm_ext_plans::PlansExtension::new()));
+    #[cfg(feature = "ext-reviews")]
+    let builder = builder.extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
     #[cfg(feature = "ext-runs")]
     let builder = builder.extension(Box::new(rdm_ext_runs::RunsExtension::new()));
     #[cfg(feature = "ext-links")]
     let builder = builder.extension(Box::new(rdm_ext_links::LinksExtension::new()));
-    #[cfg(feature = "ext-reviews")]
-    let builder = builder.extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()));
     #[cfg(feature = "ext-agent-config")]
     let builder = builder.extension(Box::new(rdm_ext_agent_config::AgentConfigExtension::new()));
     #[cfg(feature = "ext-gates")]

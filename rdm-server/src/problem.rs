@@ -42,13 +42,6 @@ impl From<&Error> for ProblemDetail {
                 detail: Some(err.to_string()),
                 instance: None,
             },
-            Error::ReviewNotFound(id) => ProblemDetail {
-                problem_type: "about:blank".to_string(),
-                title: "Not Found".to_string(),
-                status: 404,
-                detail: Some(format!("review not found: {id}")),
-                instance: None,
-            },
             Error::DocumentNotFound(_) => ProblemDetail {
                 problem_type: "about:blank".to_string(),
                 title: "Not Found".to_string(),
@@ -522,7 +515,7 @@ mod tests {
     fn from_review_closed() {
         let err = rdm_ext_reviews::Error::ReviewClosed {
             review_id: "2026-09-23-1234-abcd".to_string(),
-            state: rdm_core::model::ReviewState::Addressed,
+            state: rdm_ext_reviews::model::ReviewState::Addressed,
         };
         let pd = ProblemDetail::from(&err.into_extension_error());
         assert_eq!(pd.status, 409);

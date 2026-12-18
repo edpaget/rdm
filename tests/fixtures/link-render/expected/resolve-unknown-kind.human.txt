@@ -2,4 +2,4 @@ $ rdm link resolve rdm:nope/x --format human --project test
 status: 1
 --- stdout
 --- stderr
-error: 'rdm:nope/x' is not a valid rdm: link: unknown link kind 'nope' in 'rdm:nope/x' — expected review, roadmap, phase, task, plan, run, or src
+error: 'rdm:nope/x' is not a valid rdm: link: unknown link kind 'nope' in 'rdm:nope/x' — expected roadmap, phase, task, plan, review, run, or src

@@ -17,8 +17,9 @@ use std::path::Path;
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Priority, Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::{Priority, ReviewTarget};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
 use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_tasks::model::TaskStatus;
 use rdm_store_fs::FsStore;
@@ -153,7 +154,7 @@ fn add_approved_plan(dir: &Path, slug: &str, item: &ItemRef) {
 /// names `plan_slug` — precondition (b).
 fn add_approving_change_review(dir: &Path, id: &str, plan_slug: &str) {
     let mut store = store_at(dir);
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         id,
@@ -570,7 +571,7 @@ fn add_chain_review(
     state: ReviewState,
 ) {
     let mut store = store_at(dir);
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         id,

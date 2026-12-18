@@ -263,9 +263,7 @@ mod tests {
                 StatusCode::BAD_REQUEST,
             ),
             (
-                rdm_ext_reviews::Error::Core(rdm_core::error::Error::ReviewNotFound(
-                    "r1".to_string(),
-                )),
+                rdm_ext_reviews::Error::ReviewNotFound("r1".to_string()),
                 StatusCode::NOT_FOUND,
             ),
             (

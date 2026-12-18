@@ -10,9 +10,10 @@ use chrono::{TimeZone, Utc};
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::{DocRef, KindRegistry};
-use rdm_core::model::{ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::store::MemoryStore;
 use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP};
+use rdm_ext_reviews::model::Verdict;
 use rdm_extkit::test_support::seed::{
     SeedPhase, SeedRoadmap, SeedTask, edit_phase, seed_phase, seed_roadmap, seed_task,
 };
@@ -146,13 +147,13 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
     let review_id = "2026-09-24-1529-c3d4".to_string();
     let written_at = Utc.with_ymd_and_hms(2026, 9, 24, 15, 29, 0).unwrap();
     let review = Document {
-        frontmatter: rdm_core::model::Review {
+        frontmatter: rdm_ext_reviews::model::Review {
             id: review_id.clone(),
             author: "ed".to_string(),
             target: ReviewTarget::Item(ItemRef::Task {
                 slug: "fix-it".to_string(),
             }),
-            state: rdm_core::model::ReviewState::Submitted,
+            state: rdm_ext_reviews::model::ReviewState::Submitted,
             verdict: Some(Verdict::Comment),
             created: written_at,
             submitted: Some(written_at),
@@ -160,10 +161,10 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
             implements: None,
             change_branch: None,
             follows: None,
-            comments: vec![rdm_core::model::ReviewComment {
+            comments: vec![rdm_ext_reviews::model::ReviewComment {
                 id: 1,
                 doc: None,
-                status: rdm_core::model::ReviewCommentStatus::Open,
+                status: rdm_ext_reviews::model::ReviewCommentStatus::Open,
                 applied_commit: None,
                 applied_commit_repo: None,
                 anchor: None,
@@ -177,7 +178,7 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
         body: "Summary.\n".to_string(),
         unknown: UnknownKeys::default(),
     };
-    rdm_core::io::write_review(&mut store, "p", &review_id, &review).unwrap();
+    rdm_ext_reviews::io::write_review(&mut store, "p", &review_id, &review).unwrap();
     for doc in [
         DocRef::new(PHASE, "old/phase-1-first"),
         DocRef::new(ROADMAP, "old"),

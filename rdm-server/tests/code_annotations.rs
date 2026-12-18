@@ -29,11 +29,11 @@ use std::process::Command;
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    Anchor, AnchorState, Priority, Review, ReviewComment, ReviewCommentStatus, ReviewState,
-    ReviewTarget, Verdict,
-};
+use rdm_core::model::{AnchorState, Priority, ReviewTarget};
 use rdm_ext_plans::model::{Plan, PlanStatus};
+use rdm_ext_reviews::model::{
+    Anchor, Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
+};
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use serde_json::Value;
@@ -225,7 +225,7 @@ fn seed_plan_repo(base: &str, head: &str) -> TempDir {
     let c3 = comment(3, None, Some(AnchorState::WholeDocument));
     let mut c4 = comment(4, None, Some(AnchorState::PathMissing));
     c4.intended_path = Some("src/gone.rs".to_string());
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         REVIEW_ID,

@@ -423,7 +423,7 @@ pub async fn get_roadmap(
                 },
                 filters.at.is_none(),
             )
-            .map_err(|e| error_response(e, format))?;
+            .map_err(|e| crate::error::review_error_response(e, format))?;
             let draft_panel = match panel_phases {
                 Some(ref all_phases) => Some(
                     crate::review_views::draft_panel(
@@ -435,7 +435,7 @@ pub async fn get_roadmap(
                         all_phases,
                         crate::handlers::review_forms::read_author_cookie(&headers).as_deref(),
                     )
-                    .map_err(|e| error_response(e, format))?,
+                    .map_err(|e| crate::error::review_error_response(e, format))?,
                 ),
                 None => None,
             };
@@ -1787,7 +1787,8 @@ mod tests {
 
     // -- reviews section & open-review counts --
 
-    use rdm_core::model::{Anchor, CommentDoc, CommentDocKind, ReviewTarget, Verdict};
+    use rdm_core::model::ReviewTarget;
+    use rdm_ext_reviews::model::{Anchor, CommentDoc, CommentDocKind, Verdict};
 
     /// Text-quote anchor with empty context (fine for unique quotes).
     fn tq(quote: &str) -> Anchor {

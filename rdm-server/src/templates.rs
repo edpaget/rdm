@@ -146,58 +146,58 @@ pub fn task_status_options(current: &rdm_ext_tasks::model::TaskStatus) -> Vec<St
 ///
 /// `Draft` is included for totality but never reaches a template: the web
 /// pages render only non-draft reviews.
-pub fn review_state_label(state: &rdm_core::model::ReviewState) -> &'static str {
+pub fn review_state_label(state: &rdm_ext_reviews::model::ReviewState) -> &'static str {
     match state {
-        rdm_core::model::ReviewState::Draft => "Draft",
-        rdm_core::model::ReviewState::Submitted => "Submitted",
-        rdm_core::model::ReviewState::Addressed => "Addressed",
-        rdm_core::model::ReviewState::Dismissed => "Dismissed",
+        rdm_ext_reviews::model::ReviewState::Draft => "Draft",
+        rdm_ext_reviews::model::ReviewState::Submitted => "Submitted",
+        rdm_ext_reviews::model::ReviewState::Addressed => "Addressed",
+        rdm_ext_reviews::model::ReviewState::Dismissed => "Dismissed",
     }
 }
 
 /// Helper to map a review lifecycle state to its CSS badge class.
-pub fn review_state_class(state: &rdm_core::model::ReviewState) -> &'static str {
+pub fn review_state_class(state: &rdm_ext_reviews::model::ReviewState) -> &'static str {
     match state {
-        rdm_core::model::ReviewState::Draft => "draft",
-        rdm_core::model::ReviewState::Submitted => "submitted",
-        rdm_core::model::ReviewState::Addressed => "addressed",
-        rdm_core::model::ReviewState::Dismissed => "dismissed",
+        rdm_ext_reviews::model::ReviewState::Draft => "draft",
+        rdm_ext_reviews::model::ReviewState::Submitted => "submitted",
+        rdm_ext_reviews::model::ReviewState::Addressed => "addressed",
+        rdm_ext_reviews::model::ReviewState::Dismissed => "dismissed",
     }
 }
 
 /// Helper to map a review verdict to its display label.
-pub fn verdict_label(verdict: &rdm_core::model::Verdict) -> &'static str {
+pub fn verdict_label(verdict: &rdm_ext_reviews::model::Verdict) -> &'static str {
     match verdict {
-        rdm_core::model::Verdict::Approve => "Approve",
-        rdm_core::model::Verdict::RequestChanges => "Request changes",
-        rdm_core::model::Verdict::Comment => "Comment",
+        rdm_ext_reviews::model::Verdict::Approve => "Approve",
+        rdm_ext_reviews::model::Verdict::RequestChanges => "Request changes",
+        rdm_ext_reviews::model::Verdict::Comment => "Comment",
     }
 }
 
 /// Helper to map a review verdict to its CSS badge class.
-pub fn verdict_class(verdict: &rdm_core::model::Verdict) -> &'static str {
+pub fn verdict_class(verdict: &rdm_ext_reviews::model::Verdict) -> &'static str {
     match verdict {
-        rdm_core::model::Verdict::Approve => "approve",
-        rdm_core::model::Verdict::RequestChanges => "request-changes",
-        rdm_core::model::Verdict::Comment => "verdict-comment",
+        rdm_ext_reviews::model::Verdict::Approve => "approve",
+        rdm_ext_reviews::model::Verdict::RequestChanges => "request-changes",
+        rdm_ext_reviews::model::Verdict::Comment => "verdict-comment",
     }
 }
 
 /// Helper to map a review comment status to its display label.
-pub fn comment_status_label(status: &rdm_core::model::ReviewCommentStatus) -> &'static str {
+pub fn comment_status_label(status: &rdm_ext_reviews::model::ReviewCommentStatus) -> &'static str {
     match status {
-        rdm_core::model::ReviewCommentStatus::Open => "Open",
-        rdm_core::model::ReviewCommentStatus::Addressed => "Addressed",
-        rdm_core::model::ReviewCommentStatus::WontFix => "Won't fix",
+        rdm_ext_reviews::model::ReviewCommentStatus::Open => "Open",
+        rdm_ext_reviews::model::ReviewCommentStatus::Addressed => "Addressed",
+        rdm_ext_reviews::model::ReviewCommentStatus::WontFix => "Won't fix",
     }
 }
 
 /// Helper to map a review comment status to its CSS badge class.
-pub fn comment_status_class(status: &rdm_core::model::ReviewCommentStatus) -> &'static str {
+pub fn comment_status_class(status: &rdm_ext_reviews::model::ReviewCommentStatus) -> &'static str {
     match status {
-        rdm_core::model::ReviewCommentStatus::Open => "open",
-        rdm_core::model::ReviewCommentStatus::Addressed => "addressed",
-        rdm_core::model::ReviewCommentStatus::WontFix => "wont-fix",
+        rdm_ext_reviews::model::ReviewCommentStatus::Open => "open",
+        rdm_ext_reviews::model::ReviewCommentStatus::Addressed => "addressed",
+        rdm_ext_reviews::model::ReviewCommentStatus::WontFix => "wont-fix",
     }
 }
 
@@ -1097,7 +1097,7 @@ mod tests {
 
     #[test]
     fn review_state_labels_and_classes_cover_all_variants() {
-        use rdm_core::model::ReviewState::*;
+        use rdm_ext_reviews::model::ReviewState::*;
         for (state, label, class) in [
             (Draft, "Draft", "draft"),
             (Submitted, "Submitted", "submitted"),
@@ -1111,7 +1111,7 @@ mod tests {
 
     #[test]
     fn verdict_labels_and_classes_cover_all_variants() {
-        use rdm_core::model::Verdict::*;
+        use rdm_ext_reviews::model::Verdict::*;
         for (verdict, label, class) in [
             (Approve, "Approve", "approve"),
             (RequestChanges, "Request changes", "request-changes"),
@@ -1124,7 +1124,7 @@ mod tests {
 
     #[test]
     fn comment_status_labels_and_classes_cover_all_variants() {
-        use rdm_core::model::ReviewCommentStatus::*;
+        use rdm_ext_reviews::model::ReviewCommentStatus::*;
         for (status, label, class) in [
             (Open, "Open", "open"),
             (Addressed, "Addressed", "addressed"),

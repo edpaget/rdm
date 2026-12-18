@@ -3,37 +3,6 @@ status: 0
 --- stdout
 [
   {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": 1,
-    "found_in": "body",
-    "range_start": 4,
-    "range_end": 38,
-    "link": "rdm:src/src/lib.rs#L4",
-    "path": "src/lib.rs",
-    "lines": {
-      "start": 4,
-      "end": 4
-    },
-    "level": "range",
-    "unverified": false
-  },
-  {
-    "kind": "review",
-    "id": "2026-01-10-1000-aaaa",
-    "comment": 2,
-    "found_in": "anchor",
-    "link": "rdm:src/src/lib.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96#L4",
-    "path": "src/lib.rs",
-    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
-    "lines": {
-      "start": 4,
-      "end": 4
-    },
-    "level": "range",
-    "unverified": false
-  },
-  {
     "kind": "phase",
     "roadmap": "alpha",
     "stem": "phase-10-ten",
@@ -72,6 +41,37 @@ status: 0
     "path": "src/lib.rs",
     "rev": "fecbcc45ba003595deba02c80490165c1ca177c3",
     "level": "file",
+    "unverified": false
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 1,
+    "found_in": "body",
+    "range_start": 4,
+    "range_end": 38,
+    "link": "rdm:src/src/lib.rs#L4",
+    "path": "src/lib.rs",
+    "lines": {
+      "start": 4,
+      "end": 4
+    },
+    "level": "range",
+    "unverified": false
+  },
+  {
+    "kind": "review",
+    "id": "2026-01-10-1000-aaaa",
+    "comment": 2,
+    "found_in": "anchor",
+    "link": "rdm:src/src/lib.rs@02e5ccc709debb289c2e58be6b4016176cd9ac96#L4",
+    "path": "src/lib.rs",
+    "rev": "02e5ccc709debb289c2e58be6b4016176cd9ac96",
+    "lines": {
+      "start": 4,
+      "end": 4
+    },
+    "level": "range",
     "unverified": false
   }
 ]

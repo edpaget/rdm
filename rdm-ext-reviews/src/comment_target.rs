@@ -41,9 +41,10 @@
 use rdm_core::kind_links::{CommentTarget, TargetLevel, TargetReason};
 
 use crate::change::{ineligibility_note, permalink_for};
+use crate::model::{Anchor, CommentDocKind, Review, ReviewComment};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::link::Link;
-use rdm_core::model::{Anchor, CommentDocKind, Review, ReviewComment, ReviewTarget};
+use rdm_core::model::ReviewTarget;
 use rdm_core::source::{SourceObjectKind, SourceObjectLookup, SourceRepo};
 
 /// Whether a path exists as a file at the reviewed head — the one question
@@ -81,7 +82,8 @@ enum Existence {
 /// ```
 /// use rdm_ext_reviews::comment_target::comment_target;
 /// use rdm_core::kind_links::{TargetLevel, TargetReason};
-/// use rdm_core::model::{AnchorState, Review, ReviewComment, ReviewCommentStatus, ReviewState, ReviewTarget};
+/// use rdm_core::model::{AnchorState, ReviewTarget};
+/// use rdm_ext_reviews::model::{Review, ReviewComment, ReviewCommentStatus, ReviewState};
 /// use rdm_core::source::MemorySourceRepo;
 ///
 /// let head = "a".repeat(40);
@@ -266,7 +268,8 @@ fn plan_item_target(target: &ItemRef, comment: &ReviewComment) -> CommentTarget 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rdm_core::model::{AnchorState, CommentDoc, ReviewCommentStatus, ReviewState};
+    use crate::model::{CommentDoc, ReviewCommentStatus, ReviewState};
+    use rdm_core::model::AnchorState;
     use rdm_core::source::MemorySourceRepo;
 
     const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

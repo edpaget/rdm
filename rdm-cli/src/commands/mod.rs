@@ -918,7 +918,7 @@ pub fn resolve_applied_commit(
     root: &Path,
     target: &rdm_core::model::ReviewTarget,
     sha: &str,
-) -> Result<(String, rdm_core::model::CommitRepo)> {
+) -> Result<(String, rdm_ext_reviews::model::CommitRepo)> {
     use rdm_core::source::SourceRepo;
     use rdm_ext_reviews::ops::AppliedCommitCandidate;
 

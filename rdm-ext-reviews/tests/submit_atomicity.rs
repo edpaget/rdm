@@ -11,11 +11,12 @@
 use chrono::Utc;
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{Review, ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_plans::PlansExtension;
 use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_ext_reviews::ReviewsExtension;
+use rdm_ext_reviews::model::{Review, ReviewState, Verdict};
 use rdm_extkit::items::Hosted;
 use rdm_host::{
     CallContext, Event, EventDetail, EventName, Extension, ExtensionError, ExtensionHost, Host,
@@ -83,7 +84,7 @@ fn plan_path() -> RelPath {
 }
 
 fn review_path() -> RelPath {
-    rdm_core::paths::review_path(PROJECT, REVIEW)
+    rdm_ext_reviews::kind::review_path(PROJECT, REVIEW)
 }
 
 /// A committed project with a draft plan and a draft review of it.
@@ -113,7 +114,7 @@ fn seeded() -> MemoryStore {
         },
     )
     .unwrap();
-    rdm_core::io::write_review(
+    rdm_ext_reviews::io::write_review(
         &mut store,
         PROJECT,
         REVIEW,

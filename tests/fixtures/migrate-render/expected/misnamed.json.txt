@@ -14,15 +14,6 @@ status: 0
       ]
     },
     {
-      "path": "projects/test/reviews/2026-03-03-1000-aaaa.md",
-      "project": "test",
-      "kind": "review",
-      "id": "2026-03-03-1000-aaaa",
-      "fields": [
-        "implements"
-      ]
-    },
-    {
       "path": "projects/test/roadmaps/alpha/roadmap.md",
       "project": "test",
       "kind": "roadmap",
@@ -60,6 +51,15 @@ status: 0
       "fields": [
         "implements",
         "supersedes"
+      ]
+    },
+    {
+      "path": "projects/test/reviews/2026-03-03-1000-aaaa.md",
+      "project": "test",
+      "kind": "review",
+      "id": "2026-03-03-1000-aaaa",
+      "fields": [
+        "implements"
       ]
     }
   ],

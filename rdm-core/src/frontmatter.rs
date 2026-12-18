@@ -14,7 +14,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{Anchor, ReviewTarget};
+    use crate::model::ReviewTarget;
     use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
 
     /// Scalars the old writer left bare and the old reader gave back as
@@ -62,22 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_word_stays_a_string_in_an_anchor() {
-        for word in BARE_WORDS {
-            let yaml =
-                format!("anchor_type: text-quote\nquote: {word}\nprefix: {word}\nsuffix: {word}\n");
-            assert_eq!(
-                from_str::<Anchor>(&yaml).unwrap(),
-                Anchor::TextQuote {
-                    quote: word.to_string(),
-                    prefix: word.to_string(),
-                    suffix: word.to_string(),
-                }
-            );
-        }
-    }
-
-    #[test]
     fn a_bare_word_stays_a_string_where_the_type_is_guessed() {
         // Nothing here expects a string, so a misread word does not fail to
         // load: it would quietly come back as a number.
@@ -96,15 +80,8 @@ mod tests {
                 roadmap: word.to_string(),
                 stem: word.to_string(),
             });
-            let anchor = Anchor::TextQuote {
-                quote: word.to_string(),
-                prefix: word.to_string(),
-                suffix: word.to_string(),
-            };
             let written = to_string(&target).unwrap();
             assert_eq!(from_str::<ReviewTarget>(&written).unwrap(), target);
-            let written = to_string(&anchor).unwrap();
-            assert_eq!(from_str::<Anchor>(&written).unwrap(), anchor);
         }
     }
 
@@ -528,47 +505,5 @@ mod tests {
             "project: p\ntitle: T\nstatus: open\npriority: high\ncreated: 2026-03-14\n\
              tags:\n- yes\n"
         );
-    }
-
-    #[test]
-    fn an_unrecognised_anchor_with_awkward_keys_and_values_reads_back_as_written() {
-        let raw = json!({
-            "anchor_type": "heading-path",
-            "yes": "yes",
-            "null": "null",
-            "1": "1",
-            "": "",
-            "a: b": "a: b",
-            "list": ["yes", "null", "1", "", "a: b", 1, null, true],
-        });
-        let anchor = Anchor::Unknown {
-            anchor_type: "heading-path".to_string(),
-            raw: raw.clone(),
-        };
-
-        let text = to_string(&anchor).unwrap();
-        assert_eq!(
-            text,
-            r#""": ""
-"1": "1"
-"a: b": "a: b"
-anchor_type: heading-path
-list:
-- yes
-- "null"
-- "1"
-- ""
-- "a: b"
-- 1
-- null
-- true
-"null": "null"
-yes: yes
-"#
-        );
-        let Anchor::Unknown { raw: read, .. } = from_str::<Anchor>(&text).unwrap() else {
-            panic!("expected Anchor::Unknown");
-        };
-        assert_eq!(read, raw);
     }
 }

@@ -17,10 +17,10 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::Review;
 use rdm_core::ops;
 use rdm_core::store::VersionedStore;
 use rdm_ext_plans::model::Plan;
+use rdm_ext_reviews::model::Review;
 use rdm_ext_roadmaps::model::{Phase, PhaseStatus};
 use rdm_ext_runs::model::Run;
 use rdm_ext_tasks::model::{Task, TaskStatus};
@@ -309,7 +309,12 @@ pub fn mine(store: &impl VersionedStore, opts: &MineOptions<'_>) -> Result<MineR
         let what = what.to_owned();
         move |err: rdm_ext_roadmaps::Error| format!("{what}: {err}")
     };
-    let reviews = rdm_core::io::list_reviews(store, project).map_err(e("listing reviews"))?;
+    let erv = |what: &str| {
+        let what = what.to_owned();
+        move |err: rdm_ext_reviews::Error| format!("{what}: {err}")
+    };
+    let reviews =
+        rdm_ext_reviews::io::list_reviews(store, project).map_err(erv("listing reviews"))?;
     let runs: Vec<Run> = rdm_ext_runs::ops::list_runs(store, project)
         .map_err(|err| format!("listing runs: {err}"))?
         .into_iter()

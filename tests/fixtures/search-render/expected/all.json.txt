@@ -1,13 +1,5 @@
 [
   {
-    "kind": "review",
-    "identifier": "2026-01-09-1000-abcd",
-    "project": "test",
-    "title": "review of task/buy-oil",
-    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
-    "score": 192
-  },
-  {
     "kind": "roadmap",
     "identifier": "lantern",
     "project": "test",
@@ -104,6 +96,14 @@
     "slug": "lantern-hook",
     "ref": "task/lantern-hook",
     "review_ref": "task/lantern-hook"
+  },
+  {
+    "kind": "review",
+    "identifier": "2026-01-09-1000-abcd",
+    "project": "test",
+    "title": "review of task/buy-oil",
+    "snippet": "Looks fine.\n\n\nThe lantern takes a smaller can.",
+    "score": 192
   },
   {
     "kind": "task",

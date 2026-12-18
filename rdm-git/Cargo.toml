@@ -11,7 +11,7 @@ rdm-kernel = { path = "../rdm-kernel" }
 gix = { version = "0.87", default-features = false, features = ["basic", "index", "revision", "parallel", "sha1"] }
 
 [dev-dependencies]
-# The tests check these primitives against rdm-core's errors and commit
-# lookups; the library itself depends on the kernel only.
+# The tests check these primitives against rdm-core's errors; the library
+# itself depends on the kernel only.
 rdm-core = { path = "../rdm-core" }
 tempfile = { workspace = true }

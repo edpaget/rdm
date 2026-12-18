@@ -21,7 +21,7 @@
 //! a surface which cannot verify anchors says so — which is why the build
 //! *without* the `git` feature still returns a note rather than nothing.
 
-use rdm_core::model::Review;
+use rdm_ext_reviews::model::Review;
 use rdm_ext_reviews::ops::ReviewResolution;
 
 /// The note a surface reports when this server cannot resolve change-review
@@ -268,8 +268,8 @@ pub fn resolve_applied_commit(
     plan_root: &std::path::Path,
     target: &rdm_core::model::ReviewTarget,
     sha: &str,
-) -> Result<(String, rdm_core::model::CommitRepo), String> {
-    use rdm_core::model::CommitRepo;
+) -> Result<(String, rdm_ext_reviews::model::CommitRepo), String> {
+    use rdm_ext_reviews::model::CommitRepo;
     use rdm_git::{CommitCandidate, CommitLookup};
 
     let plan = CommitCandidate {
@@ -280,7 +280,7 @@ pub fn resolve_applied_commit(
         repo: CommitRepo::Source,
         location: source_for(store, project).map(|repo| repo.root().to_path_buf()),
     };
-    let candidates = match target.implied_commit_repo() {
+    let candidates = match CommitRepo::implied_by(target) {
         CommitRepo::Source => [source, plan],
         CommitRepo::Plan => [plan, source],
     };
@@ -298,10 +298,10 @@ pub fn resolve_applied_commit(
 #[cfg(feature = "git")]
 fn applied_commit_refusal(
     sha: &str,
-    misses: &[(rdm_core::model::CommitRepo, rdm_git::CandidateMiss)],
+    misses: &[(rdm_ext_reviews::model::CommitRepo, rdm_git::CandidateMiss)],
     primary_only: bool,
 ) -> String {
-    use rdm_core::model::CommitRepo;
+    use rdm_ext_reviews::model::CommitRepo;
     use rdm_git::CandidateMiss;
 
     let role = |repo: &CommitRepo| match repo {
@@ -355,7 +355,7 @@ pub fn resolve_applied_commit(
     _plan_root: &std::path::Path,
     _target: &rdm_core::model::ReviewTarget,
     _sha: &str,
-) -> Result<(String, rdm_core::model::CommitRepo), String> {
+) -> Result<(String, rdm_ext_reviews::model::CommitRepo), String> {
     Err("applied_commit requires git support".to_string())
 }
 

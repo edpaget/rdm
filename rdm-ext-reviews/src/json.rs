@@ -10,12 +10,13 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::anchor::{Resolution, ResolvedComment};
+use crate::model::{
+    Anchor, CommentDoc, CommitRepo, Review, ReviewComment, ReviewCommentStatus, ReviewState,
+    Verdict,
+};
 use rdm_core::document::Document;
 use rdm_core::json::{ANCHOR_STATE_NOT_RECORDED, target_reason_json};
-use rdm_core::model::{
-    Anchor, AnchorState, CommentDoc, CommitRepo, Review, ReviewComment, ReviewCommentStatus,
-    ReviewState, ReviewTarget, Verdict,
-};
+use rdm_core::model::{AnchorState, ReviewTarget};
 
 /// Which body a resolved anchor range indexes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -139,11 +140,11 @@ pub struct ReviewCommentJson {
     /// present whenever `applied_commit` is. A record written before the
     /// repository was stored reports the one its review's target kind
     /// implies (see
-    /// [`ReviewComment::effective_applied_commit_repo`](rdm_core::model::ReviewComment::effective_applied_commit_repo)).
+    /// [`ReviewComment::effective_applied_commit_repo`](crate::model::ReviewComment::effective_applied_commit_repo)).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applied_commit_repo: Option<CommitRepo>,
     /// `applied_commit` as an `rdm:src@<sha>` commit link, derived on read
-    /// (see [`Review::commit_refs`](rdm_core::model::Review::commit_refs)), when
+    /// (see [`Review::commit_refs`](crate::model::Review::commit_refs)), when
     /// `applied_commit_repo` is `source` — on a review of any kind. Absent
     /// when it is `plan` (there is no link form for a plan-repo commit) and
     /// for a legacy `applied_commit` that is not commit-shaped.
@@ -188,7 +189,7 @@ pub struct ReviewCommentJson {
     pub source_link: Option<String>,
     /// Why a `change/<sha>` review's anchor cannot resolve, when the reason
     /// is more specific than "drifted" or "not found" — currently, a stored
-    /// [`Anchor::FileQuote`](rdm_core::model::Anchor::FileQuote) whose path
+    /// [`Anchor::FileQuote`](crate::model::Anchor::FileQuote) whose path
     /// names a directory or a submodule rather than a file at the review's
     /// head. Absent whenever there is nothing more specific to say (Unlike
     /// [`ReviewJson::source_verification_skipped`], this is per-comment: it
@@ -329,7 +330,7 @@ pub struct ReviewJson {
     /// For a `change/<sha>` review: the target's `head` as an
     /// `rdm:src@<sha>` commit link, exactly as [`rdm_core::link::parse_in`]
     /// accepts it. Derived on read from the stored SHA (see
-    /// [`Review::commit_refs`](rdm_core::model::Review::commit_refs)); absent on every other
+    /// [`Review::commit_refs`](crate::model::Review::commit_refs)); absent on every other
     /// review kind.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_link: Option<String>,
@@ -516,7 +517,7 @@ pub fn comment_added_to_json(
 /// A `change/<sha>` review also carries `head_link` and `base_link`, and a
 /// comment of any review whose applied commit lives in the source repository
 /// carries `applied_commit_link` — all taken from one
-/// [`Review::commit_refs`](rdm_core::model::Review::commit_refs) call, so the rules for which
+/// [`Review::commit_refs`](crate::model::Review::commit_refs) call, so the rules for which
 /// stored values become links live in one place.
 pub fn review_to_json(
     id: &str,
@@ -696,8 +697,8 @@ mod tests {
     use super::*;
     use rdm_core::item_ref::ItemRef;
 
+    use crate::model::{ReviewComment, ReviewState};
     use chrono::TimeZone;
-    use rdm_core::model::{ReviewComment, ReviewState};
 
     fn make_review_doc() -> Document<Review> {
         Document {

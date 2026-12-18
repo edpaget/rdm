@@ -16,10 +16,11 @@ use crate::templates::{
 };
 use rdm_core::document::Document;
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{
-    Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewState, ReviewTarget,
-};
+use rdm_core::model::ReviewTarget;
 use rdm_ext_reviews::anchor::Resolution;
+use rdm_ext_reviews::model::{
+    Anchor, CommentDoc, CommentDocKind, Review, ReviewComment, ReviewState,
+};
 use rdm_ext_roadmaps::model::Phase;
 
 /// Detail-page path for a review target (the page its reviews render on).
@@ -150,7 +151,7 @@ impl PageReviews {
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::io::list_reviews` failures (project not
+/// Propagates `rdm_ext_reviews::io::list_reviews` failures (project not
 /// found, unreadable reviews directory, malformed review file) and
 /// `crate::link_render::resolve_body_links` failures for any comment,
 /// reply, or summary body.
@@ -159,8 +160,8 @@ pub fn page_reviews(
     project: &str,
     page: &PageDoc<'_>,
     allow_highlight: bool,
-) -> Result<PageReviews, rdm_core::error::Error> {
-    let all = rdm_core::io::list_reviews(store, project)?;
+) -> rdm_ext_reviews::Result<PageReviews> {
+    let all = rdm_ext_reviews::io::list_reviews(store, project)?;
     let mut selected: Vec<(String, Document<Review>)> = all
         .into_iter()
         .filter(|(_, doc)| {
@@ -297,7 +298,7 @@ pub fn page_reviews(
 /// is `Some` when the comment has one.
 ///
 /// A value core derives a source-commit reference for (`commit_refs`, from
-/// [`Review::commit_refs`](rdm_core::model::Review::commit_refs)) renders as the same link a
+/// [`Review::commit_refs`](rdm_ext_reviews::model::Review::commit_refs)) renders as the same link a
 /// body `rdm:src@<sha>` gets, its first seven characters as link text —
 /// that is a commit recorded in the source repository, on a review of any
 /// kind. Any other value stays inert and verbatim: a commit recorded in the
@@ -306,7 +307,7 @@ pub fn page_reviews(
 fn applied_commit_view(
     store: &impl rdm_core::store::Store,
     project: &str,
-    commit_refs: &[rdm_core::model::ReviewCommitRef],
+    commit_refs: &[rdm_ext_reviews::model::ReviewCommitRef],
     comment: &ReviewComment,
 ) -> Result<(Option<String>, Option<String>), rdm_core::error::Error> {
     let Some(applied) = &comment.applied_commit else {
@@ -343,7 +344,7 @@ fn applied_commit_view(
 ///
 /// # Errors
 ///
-/// Propagates `rdm_core::io::list_reviews` failures (project not
+/// Propagates `rdm_ext_reviews::io::list_reviews` failures (project not
 /// found, unreadable reviews directory, malformed review file).
 pub fn draft_panel(
     store: &impl rdm_core::store::Store,
@@ -351,11 +352,11 @@ pub fn draft_panel(
     target: &ReviewTarget,
     phases: &[(String, Document<Phase>)],
     author: Option<&str>,
-) -> Result<DraftPanelView, rdm_core::error::Error> {
+) -> rdm_ext_reviews::Result<DraftPanelView> {
     let draft = match author {
         None => None,
         Some(author) => {
-            let all = rdm_core::io::list_reviews(store, project)?;
+            let all = rdm_ext_reviews::io::list_reviews(store, project)?;
             let matches = rdm_ext_reviews::ops::filter_reviews(
                 all,
                 &rdm_ext_reviews::ops::ReviewFilter {
@@ -640,7 +641,7 @@ mod tests {
             comments: vec![ReviewComment {
                 id: 1,
                 doc: None,
-                status: rdm_core::model::ReviewCommentStatus::Addressed,
+                status: rdm_ext_reviews::model::ReviewCommentStatus::Addressed,
                 applied_commit: Some(applied_commit.to_string()),
                 applied_commit_repo: None,
                 anchor: None,
@@ -701,7 +702,7 @@ mod tests {
     /// plan-repo commit on a change review stays inert.
     #[test]
     fn applied_commit_link_follows_the_recorded_repository() {
-        use rdm_core::model::CommitRepo;
+        use rdm_ext_reviews::model::CommitRepo;
 
         let (_dir, store) = demo_store();
         let sha = "0123456789abcdef0123456789abcdef01234567";

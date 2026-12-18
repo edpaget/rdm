@@ -252,18 +252,19 @@ fn link_backlinks_merges_the_parts_an_annotations_operation_reports() {
         calls: Arc::clone(&calls),
         reply: Ok(well_formed()),
     }));
-    // Sorted like every backlink: by kind in registry order (review before
-    // task, which the tasks extension registers after core's kinds), then id.
+    // Sorted like every backlink: by kind in registry order (task before
+    // review, as the tasks extension is registered before the reviews
+    // extension), then id.
     assert_eq!(
         summarize(&entries),
         [
-            ("review/r1#comment-2".to_string(), "anchor".to_string()),
             ("task/a-first".to_string(), "body".to_string()),
             ("task/z-last".to_string(), "body".to_string()),
+            ("review/r1#comment-2".to_string(), "anchor".to_string()),
         ]
     );
-    assert_eq!(entries[0]["link"], format!("rdm:src/{LIB}@{HEAD}#L3-L4"));
-    assert_eq!(entries[0]["level"], "range");
+    assert_eq!(entries[2]["link"], format!("rdm:src/{LIB}@{HEAD}#L3-L4"));
+    assert_eq!(entries[2]["level"], "range");
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1, "{calls:?}");
     assert_eq!(

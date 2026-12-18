@@ -965,16 +965,16 @@ fn change_review_reports_a_stored_tree_anchor_as_unresolved_with_no_permalink() 
     );
 
     edit_review_frontmatter(plan.path(), &id, |v| {
-        v.comments.push(rdm_core::model::ReviewComment {
+        v.comments.push(rdm_ext_reviews::model::ReviewComment {
             anchor_state: None,
             intended_path: None,
             document: None,
             id: 1,
             doc: None,
-            status: rdm_core::model::ReviewCommentStatus::Open,
+            status: rdm_ext_reviews::model::ReviewCommentStatus::Open,
             applied_commit: None,
             applied_commit_repo: None,
-            anchor: Some(rdm_core::model::Anchor::FileQuote {
+            anchor: Some(rdm_ext_reviews::model::Anchor::FileQuote {
                 path: "sub".to_string(),
                 quote: "a.txt".to_string(),
                 occurrence: 1,
@@ -1883,10 +1883,15 @@ fn change_review_start_names_what_to_do_when_no_checkout_is_reachable() {
 }
 
 // Malicious values are confined to three retained, independent fixtures.
-fn edit_review_frontmatter(plan: &Path, id: &str, edit: impl FnOnce(&mut rdm_core::model::Review)) {
+fn edit_review_frontmatter(
+    plan: &Path,
+    id: &str,
+    edit: impl FnOnce(&mut rdm_ext_reviews::model::Review),
+) {
     let path = plan.join("projects/demo/reviews").join(format!("{id}.md"));
     let content = std::fs::read_to_string(&path).unwrap();
-    let mut doc = rdm_core::document::Document::<rdm_core::model::Review>::parse(&content).unwrap();
+    let mut doc =
+        rdm_core::document::Document::<rdm_ext_reviews::model::Review>::parse(&content).unwrap();
     edit(&mut doc.frontmatter);
     std::fs::write(path, doc.render().unwrap()).unwrap();
 }
@@ -4123,6 +4128,18 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
         entries,
         serde_json::json!([
             {
+                "kind": "task",
+                "slug": "a-floating",
+                "found_in": "body",
+                "range_start": link_start,
+                "range_end": link_end,
+                "link": "rdm:src/src/lib.rs#L1",
+                "path": "src/lib.rs",
+                "lines": { "start": 1, "end": 1 },
+                "level": "range",
+                "unverified": false,
+            },
+            {
                 "kind": "review",
                 "id": id,
                 "comment": 1,
@@ -4144,18 +4161,6 @@ fn backlinks_on_a_source_path_returns_its_comments_and_documents() {
                 "rev": topic,
                 "level": "file",
                 "reason": "outside-hunk",
-                "unverified": false,
-            },
-            {
-                "kind": "task",
-                "slug": "a-floating",
-                "found_in": "body",
-                "range_start": link_start,
-                "range_end": link_end,
-                "link": "rdm:src/src/lib.rs#L1",
-                "path": "src/lib.rs",
-                "lines": { "start": 1, "end": 1 },
-                "level": "range",
                 "unverified": false,
             },
         ])
@@ -4251,7 +4256,7 @@ fn backlinks_narrow_by_revision_and_line_range() {
             &["backlinks", reference],
         ))
     };
-    let all = ["comment-1", "comment-2", "a-floating", "c-main"];
+    let all = ["a-floating", "c-main", "comment-1", "comment-2"];
     assert_eq!(keys("rdm:src/src/lib.rs"), all);
     assert_eq!(
         keys(&format!("rdm:src/src/lib.rs@{topic}")),
@@ -4260,7 +4265,7 @@ fn backlinks_narrow_by_revision_and_line_range() {
     // A branch name is resolved in the source checkout.
     assert_eq!(keys("rdm:src/src/lib.rs@main"), ["c-main"]);
     assert_eq!(keys("rdm:src/src/lib.rs#L2"), ["comment-1", "comment-2"]);
-    assert_eq!(keys("rdm:src/src/lib.rs#L1"), ["comment-2", "a-floating"]);
+    assert_eq!(keys("rdm:src/src/lib.rs#L1"), ["a-floating", "comment-2"]);
     assert_eq!(keys("rdm:src/src/lib.rs#L1-L3"), all);
 }
 
@@ -5944,9 +5949,9 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
     assert_eq!(
         rdm_json(p, s, &["backlinks", "phase/auth/phase-1-design"]),
         json!([
+            {"kind": "plan", "slug": "design-plan", "field": "implements"},
             {"kind": "review", "id": id, "comment": null, "field": "implements",
              "via": "rdm:plan/design-plan"},
-            {"kind": "plan", "slug": "design-plan", "field": "implements"},
         ])
     );
     assert_eq!(
@@ -5959,6 +5964,9 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
     assert_eq!(
         rdm_json(p, s, &["backlinks", &format!("src@{topic}")]),
         json!([
+            {"kind": "task", "slug": "pinned", "found_in": "body",
+             "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
+             "level": "commit", "unverified": false},
             {"kind": "review", "id": id, "comment": null, "found_in": "field",
              "field": "head", "link": at_topic, "rev": topic, "level": "commit",
              "unverified": false},
@@ -5968,9 +5976,6 @@ fn backlinks_through_plans_and_to_code_are_reported_as_before() {
             {"kind": "review", "id": id, "comment": 1, "found_in": "anchor",
              "link": at_topic, "rev": topic, "level": "commit",
              "reason": "whole-document", "unverified": false},
-            {"kind": "task", "slug": "pinned", "found_in": "body",
-             "range_start": 87, "range_end": 140, "link": at_topic, "rev": topic,
-             "level": "commit", "unverified": false},
         ])
     );
     let on_path = json!([

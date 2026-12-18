@@ -186,7 +186,7 @@ mod tests {
 
     #[test]
     fn a_core_error_prints_and_chains_as_the_core_error_does() {
-        let core = rdm_core::error::Error::ReviewNotFound("x".to_string());
+        let core = rdm_core::error::Error::ProjectNotFound("x".to_string());
         let message = core.to_string();
         let err = Error::from(core);
         assert_eq!(err.to_string(), message);
@@ -253,10 +253,10 @@ mod tests {
 
     #[test]
     fn a_core_error_keeps_the_kits_code_and_class() {
-        let err = Error::from(rdm_core::error::Error::ReviewNotFound("x".to_string()));
+        let err = Error::from(rdm_core::error::Error::ProjectNotFound("x".to_string()));
         let got = err.into_extension_error();
         let expected =
-            Kit::new("plans").core(rdm_core::error::Error::ReviewNotFound("x".to_string()));
+            Kit::new("plans").core(rdm_core::error::Error::ProjectNotFound("x".to_string()));
         assert_eq!(got.code, expected.code);
         assert_eq!(got.class, expected.class);
         assert_eq!(got.message, expected.message);

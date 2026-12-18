@@ -414,7 +414,7 @@ fn describe_returns_schema_for_all_entities() {
     let names: Vec<&str> = arr.iter().map(|e| e["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        vec!["project", "review", "roadmap", "phase", "task", "run"]
+        vec!["project", "roadmap", "phase", "task", "review", "run"]
     );
 
     // Each entity has non-empty fields
