@@ -13,7 +13,7 @@ speaks, written down for extensions in other languages.
 
 ## Version
 
-**Protocol version: `0.1.6`.** It is the host API version,
+**Protocol version: `0.1.7`.** It is the host API version,
 `rdm_host::API_VERSION`, and is versioned separately from rdm releases.
 `0.1.1` added an operation's `renders` to the manifest and the
 [`op/render`](#oprender) method; both are additive, so an extension
@@ -63,6 +63,14 @@ declare theirs. It is additive: a `0.1.5` kind decodes to one that declares
 no statuses, and a kind that declares none encodes no `statuses`. An
 extension that reads another kind's statuses through the registry should
 require `"^0.1.6"`.
+
+`0.1.7` adds the adapter hints that state a whole command interface to an
+operation's `hints` in the manifest: `body_input`, `project`, `flags`,
+`conflicts`, `adapter_flags` and `command` (see
+[the host's Operations](extension-host.md#operations)). Each is optional and
+absent from the encoding when empty, so the change is additive: an older
+host ignores them and generates the command its older hints describe. An
+extension that relies on one should require `"^0.1.7"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a
 change to the wire is a change to the API. The version is matched in two
@@ -1136,7 +1144,7 @@ warning. `→` is the host writing to the
 child's stdin, `←` the child writing to its stdout; each is one line.
 
 ```text
-→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.6"}}
+→ {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"api":"0.1.7"}}
 ← {"jsonrpc":"2.0","id":1,"result":{"manifest":{"name":"acme","version":"1.0.0","api":"^0.1","operations":[{"name":"acme.title","summary":"A task's title","input":{"type":"object","required":["id"],"properties":{"id":{"type":"string"}}},"output":{"type":"object"},"mutates":false}]}}}
 → {"jsonrpc":"2.0","id":2,"method":"op/call","params":{"op":"acme.title","input":{"id":"fix-it"},"context":{"actor":"ed"},"deadline_ms":60000}}
 ← {"jsonrpc":"2.0","id":1,"method":"host/get","params":{"project":"rdm","doc":"task/fix-it"}}

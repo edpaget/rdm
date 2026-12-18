@@ -82,7 +82,7 @@ pub mod workspace_port;
 pub use semver;
 
 pub use adapter::{
-    CommandShape, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
+    CommandShape, Conflicting, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
 };
 pub use context::{CallContext, ContextError};
 pub use dispatch::{CallOutcome, Ports};
@@ -96,7 +96,8 @@ pub use extension::{ErrorClass, Extension, ExtensionError, Fault, RenderRequest,
 pub use host_api::{EdgeQuery, Host};
 pub use kernel_ops::KernelExtension;
 pub use manifest::{
-    API_VERSION, AdapterHints, Manifest, ManifestError, OperationSpec, RenderFormat,
+    API_VERSION, AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, FlagHint,
+    Manifest, ManifestError, OperationSpec, RenderFormat,
 };
 pub use registry::{
     ExtensionHost, ExtensionHostBuilder, Refusal, RefusalReason, Unmet, UnmetRequirement,

@@ -691,6 +691,7 @@ impl Extension for ScenarioExtension {
                         positional: vec!["name".to_string()],
                         env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
                         body: None,
+                        ..AdapterHints::default()
                     },
                     ..self.op("greet", false, greet_input, json!({ "type": "object" }))
                 },

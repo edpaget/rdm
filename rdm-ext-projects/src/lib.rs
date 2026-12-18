@@ -64,6 +64,7 @@ fn positional(positional: &[&str]) -> AdapterHints {
         positional: positional.iter().map(ToString::to_string).collect(),
         env: BTreeMap::new(),
         body: None,
+        ..AdapterHints::default()
     }
 }
 

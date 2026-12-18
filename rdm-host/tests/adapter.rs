@@ -7,9 +7,12 @@ mod support;
 use std::collections::BTreeMap;
 
 use rdm_host::adapter::{
-    CommandShape, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
+    CommandShape, Conflicting, Generic, InputError, Param, ParamKind, ParamSource, Raw, ShapeError,
 };
-use rdm_host::{AdapterHints, Error, ExtensionHost, OperationSpec};
+use rdm_host::{
+    AdapterAction, AdapterFlag, AdapterHints, BodyInput, CommandHint, Error, ExtensionHost,
+    FlagHint, OperationSpec,
+};
 use serde_json::{Value, json};
 use support::ScriptedExtension;
 
@@ -50,6 +53,7 @@ fn greet() -> OperationSpec {
             positional: vec!["name".to_string()],
             env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
             body: Some("text".to_string()),
+            ..AdapterHints::default()
         },
     )
 }
@@ -98,6 +102,10 @@ fn a_hinted_spec_is_shaped_as_a_command() {
             possible_values: None,
             env: None,
             help: Some("Who to greet".to_string()),
+            comma_separated: false,
+            multiple_values: false,
+            default: None,
+            value_name_hint: None,
         }
     );
     let body = shape.param("text").unwrap();
@@ -151,6 +159,7 @@ fn a_boolean_takes_a_value_unless_it_is_an_optional_flag_with_no_env() {
                 positional: vec!["first".to_string()],
                 env: BTreeMap::from([("from_env".to_string(), "ACME_FROM_ENV".to_string())]),
                 body: None,
+                ..AdapterHints::default()
             },
         ),
         &[],
@@ -315,6 +324,302 @@ fn each_shape_error() {
         },
     );
     CommandShape::new(&fine, &["body"]).unwrap();
+}
+
+/// A task-create-like operation stating its whole interface in hints.
+fn interface() -> OperationSpec {
+    spec(
+        "acme.create",
+        json!({
+            "type": "object",
+            "required": ["project", "slug", "from"],
+            "properties": {
+                "project": { "type": "string" },
+                "slug": { "type": "string" },
+                "priority": { "enum": ["low", "medium"], "default": "medium" },
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "labels": { "type": "array", "items": { "type": "string" } },
+                "from": { "type": "array", "items": { "type": "string" } },
+                "start_commit": { "type": "string" },
+                "quiet": { "type": "boolean", "default": false },
+                "body": { "type": "string" }
+            }
+        }),
+        AdapterHints::default()
+            .positional(&["slug"])
+            .project("project")
+            .body("body", BodyInput::Editor)
+            .flag(
+                "labels",
+                FlagHint::default().long("label").comma_separated(false),
+            )
+            .flag("from", FlagHint::default().multiple_values())
+            .flag("start_commit", FlagHint::default().value_name("SHA"))
+            .conflict("tags", "labels")
+            .conflict("quiet", "numbered")
+            .adapter_flag(AdapterFlag::ignored("no-plan-review", Some("Deprecated")))
+            .adapter_flag(AdapterFlag::context(
+                "override-gate",
+                "gate.override",
+                Some("REASON"),
+                None,
+            ))
+            .adapter_flag(AdapterFlag::numbered("numbered", "body", None))
+            .command(
+                CommandHint::default()
+                    .alias("new")
+                    .about("Long help")
+                    .group_about("Manage acme"),
+            ),
+    )
+}
+
+#[test]
+fn every_interface_hint_reaches_the_shape() {
+    let shape = CommandShape::new(&interface(), &["format", "help", "body"]).unwrap();
+    assert_eq!(shape.path, ["acme", "create"]);
+    assert_eq!(shape.verb, "create");
+    assert_eq!(shape.aliases, ["new"]);
+    assert_eq!(shape.about.as_deref(), Some("Long help"));
+    assert_eq!(shape.group_about.as_deref(), Some("Manage acme"));
+    assert_eq!(shape.body_input, BodyInput::Editor);
+    assert!(shape.is_command());
+
+    let project = shape.param("project").unwrap();
+    assert_eq!(shape.project.as_deref(), Some("project"));
+    assert!(!project.required, "the adapter resolves the project");
+    assert_eq!(project.source, ParamSource::Flag);
+
+    let priority = shape.param("priority").unwrap();
+    assert_eq!(priority.default.as_deref(), Some("medium"));
+    assert!(!priority.required);
+    assert_eq!(
+        shape.param("quiet").unwrap().default,
+        None,
+        "a switch has no default"
+    );
+
+    let tags = shape.param("tags").unwrap();
+    assert!(tags.comma_separated && !tags.multiple_values);
+    let labels = shape.param("labels").unwrap();
+    assert_eq!(labels.flag, "label");
+    assert!(!labels.comma_separated);
+    let from = shape.param("from").unwrap();
+    assert!(from.comma_separated && from.multiple_values && from.required);
+    let start = shape.param("start_commit").unwrap();
+    assert_eq!(
+        (start.flag.as_str(), start.value_name()),
+        ("start-commit", "SHA".to_string())
+    );
+    assert!(!shape.param("slug").unwrap().comma_separated);
+
+    assert_eq!(
+        shape.conflicts,
+        vec![
+            [
+                Conflicting::Property("tags".to_string()),
+                Conflicting::Property("labels".to_string())
+            ],
+            [
+                Conflicting::Property("quiet".to_string()),
+                Conflicting::AdapterFlag("numbered".to_string())
+            ],
+        ]
+    );
+    assert_eq!(shape.adapter_flags.len(), 3);
+    assert!(shape.adapter_flag("override-gate").unwrap().takes_value());
+    assert_eq!(
+        shape.adapter_flag("override-gate").unwrap().action,
+        AdapterAction::Context {
+            key: "gate.override".to_string(),
+            value_name: Some("REASON".to_string())
+        }
+    );
+    assert_eq!(
+        shape
+            .numbered()
+            .map(|(flag, property)| (flag.flag.as_str(), property)),
+        Some(("numbered", "body"))
+    );
+}
+
+#[test]
+fn a_command_hint_places_the_command() {
+    let place = |path: &[&str]| {
+        let mut spec = spec(
+            "acme.overview",
+            json!({ "type": "object", "properties": {} }),
+            AdapterHints::default().command(CommandHint::default().path(path)),
+        );
+        spec.summary = "Overview".to_string();
+        CommandShape::new(&spec, &[])
+    };
+    let top = place(&["list"]).unwrap();
+    assert_eq!(
+        (top.path.clone(), top.verb.as_str()),
+        (vec!["list".to_string()], "list")
+    );
+    let moved = place(&["board", "show"]).unwrap();
+    assert_eq!(moved.path, ["board", "show"]);
+    assert_eq!(moved.group, "acme", "the group stays the operation's");
+    let none = place(&[]).unwrap();
+    assert!(!none.is_command());
+    assert_eq!(none.verb, "overview");
+    for bad in [&["a", "b", "c"][..], &["Bad"][..], &["a b"][..]] {
+        assert_eq!(
+            place(bad).unwrap_err(),
+            ShapeError::InvalidPath {
+                op: "acme.overview".to_string(),
+                path: bad.iter().map(ToString::to_string).collect()
+            }
+        );
+    }
+}
+
+#[test]
+fn a_body_reads_as_its_requiredness_says_unless_hinted() {
+    let body_of = |required: &[&str], hints: AdapterHints| {
+        CommandShape::new(
+            &spec(
+                "acme.body",
+                json!({ "type": "object", "required": required, "properties": { "text": { "type": "string" } } }),
+                hints,
+            ),
+            &[],
+        )
+        .unwrap()
+        .body_input
+    };
+    let body = || AdapterHints {
+        body: Some("text".to_string()),
+        ..AdapterHints::default()
+    };
+    assert_eq!(body_of(&["text"], body()), BodyInput::Piped);
+    assert_eq!(body_of(&[], body()), BodyInput::Flag);
+    assert_eq!(
+        body_of(
+            &["text"],
+            AdapterHints::default().body("text", BodyInput::Flag)
+        ),
+        BodyInput::Flag
+    );
+    assert_eq!(
+        body_of(&[], AdapterHints::default().body("text", BodyInput::Editor)),
+        BodyInput::Editor
+    );
+    assert_eq!(body_of(&[], AdapterHints::default()), BodyInput::Flag);
+}
+
+#[test]
+fn each_interface_shape_error() {
+    let object = json!({
+        "type": "object",
+        "properties": { "no_edit": { "type": "boolean" }, "title": { "type": "string" }, "body": {} }
+    });
+    let case = |hints: AdapterHints| {
+        CommandShape::new(&spec("acme.x", object.clone(), hints), &["format", "help"]).unwrap_err()
+    };
+    let op = || "acme.x".to_string();
+    assert_eq!(
+        case(AdapterHints::default().adapter_flag(AdapterFlag::ignored("Bad", None))),
+        ShapeError::InvalidAdapterFlag {
+            op: op(),
+            flag: "Bad".to_string()
+        }
+    );
+    for taken in ["title", "format", "body"] {
+        assert_eq!(
+            case(AdapterHints::default().adapter_flag(AdapterFlag::ignored(taken, None))),
+            ShapeError::AdapterFlagClash {
+                op: op(),
+                flag: taken.to_string()
+            },
+            "{taken}"
+        );
+    }
+    assert_eq!(
+        case(
+            AdapterHints::default()
+                .adapter_flag(AdapterFlag::ignored("same", None))
+                .adapter_flag(AdapterFlag::ignored("same", None))
+        ),
+        ShapeError::AdapterFlagClash {
+            op: op(),
+            flag: "same".to_string()
+        }
+    );
+    assert_eq!(
+        case(
+            AdapterHints::default()
+                .body("body", BodyInput::Editor)
+                .flag("no_edit", FlagHint::default().long("skip"))
+                .adapter_flag(AdapterFlag::ignored("no-edit", None))
+        ),
+        ShapeError::AdapterFlagClash {
+            op: op(),
+            flag: "no-edit".to_string()
+        }
+    );
+    assert_eq!(
+        case(AdapterHints::default().body("body", BodyInput::Editor)),
+        ShapeError::NoEditClash {
+            op: op(),
+            property: "no_edit".to_string()
+        }
+    );
+    assert_eq!(
+        case(AdapterHints::default().conflict("title", "nope")),
+        ShapeError::UnknownConflict {
+            op: op(),
+            name: "nope".to_string()
+        }
+    );
+    for error in [
+        case(AdapterHints::default().adapter_flag(AdapterFlag::ignored("Bad", None))),
+        case(AdapterHints::default().body("body", BodyInput::Editor)),
+        case(AdapterHints::default().conflict("nope", "title")),
+    ] {
+        assert!(error.to_string().contains("acme.x"), "{error}");
+    }
+    // Respelled out of the way, the same property is fine beside an editor
+    // body.
+    CommandShape::new(
+        &spec(
+            "acme.x",
+            object.clone(),
+            AdapterHints::default()
+                .body("body", BodyInput::Editor)
+                .flag("no_edit", FlagHint::default().long("skip")),
+        ),
+        &[],
+    )
+    .unwrap();
+}
+
+#[test]
+fn hints_round_trip_and_old_hints_still_parse() {
+    let hints = interface().hints;
+    let text = serde_json::to_value(&hints).unwrap();
+    assert_eq!(
+        text["adapter_flags"][1],
+        json!({ "flag": "override-gate", "action": "context", "key": "gate.override", "value_name": "REASON" })
+    );
+    assert_eq!(text["body_input"], json!("editor"));
+    assert_eq!(serde_json::from_value::<AdapterHints>(text).unwrap(), hints);
+    let old: AdapterHints =
+        serde_json::from_value(json!({ "positional": ["a"], "body": "b" })).unwrap();
+    assert_eq!(
+        old,
+        AdapterHints {
+            positional: vec!["a".to_string()],
+            body: Some("b".to_string()),
+            ..AdapterHints::default()
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(AdapterHints::default()).unwrap(),
+        json!({})
+    );
 }
 
 #[test]

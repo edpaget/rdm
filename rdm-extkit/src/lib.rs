@@ -271,6 +271,7 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
         positional: positional.iter().map(ToString::to_string).collect(),
         env: BTreeMap::from([("project".to_string(), "RDM_PROJECT".to_string())]),
         body: body.map(ToString::to_string),
+        ..AdapterHints::default()
     }
 }
 

@@ -5,8 +5,8 @@
 mod support;
 
 use rdm_host::{
-    AdapterHints, Error, EventDetail, EventName, ExtensionHost, ManifestError, OperationSpec,
-    Ports, RefusalReason,
+    AdapterFlag, AdapterHints, BodyInput, Error, EventDetail, EventName, ExtensionHost, FlagHint,
+    Manifest, ManifestError, OperationSpec, Ports, RefusalReason,
 };
 use rdm_kernel::Store;
 use rdm_kernel::kind::{KindHooks, KindSpec, Layout, Roles};
@@ -298,6 +298,74 @@ fn an_invalid_hint_is_reported() {
             property: "name".to_string(),
         })
     );
+}
+
+#[test]
+fn every_interface_hint_must_name_what_it_hints() {
+    let spec = |hints: AdapterHints| Manifest {
+        name: "gamma".to_string(),
+        version: rdm_host::semver::Version::new(1, 0, 0),
+        api: rdm_host::semver::VersionReq::parse("^0.1").unwrap(),
+        requires: Default::default(),
+        operations: vec![OperationSpec {
+            name: "gamma.run".to_string(),
+            summary: "run".to_string(),
+            input: json!({ "type": "object", "properties": { "slug": { "type": "string" } } }),
+            output: json!({ "type": "object", "properties": { "body": { "type": "string" } } }),
+            mutates: false,
+            hints,
+            renders: Vec::new(),
+        }],
+        subscriptions: Vec::new(),
+    };
+    let invalid = |property: &str| {
+        Err(ManifestError::InvalidHint {
+            op: "gamma.run".to_string(),
+            property: property.to_string(),
+        })
+    };
+    assert_eq!(
+        spec(AdapterHints::default().project("project")).check(),
+        invalid("project")
+    );
+    assert_eq!(
+        spec(AdapterHints::default().flag("tags", FlagHint::default().long("tag"))).check(),
+        invalid("tags")
+    );
+    assert_eq!(
+        spec(AdapterHints::default().body("text", BodyInput::Flag)).check(),
+        invalid("text")
+    );
+    assert_eq!(
+        spec(AdapterHints::default().conflict("slug", "nope")).check(),
+        invalid("nope")
+    );
+    assert_eq!(
+        spec(
+            AdapterHints::default()
+                .adapter_flag(AdapterFlag::ignored("no-edit", None))
+                .conflict("slug", "no-edit")
+        )
+        .check(),
+        Ok(())
+    );
+    assert_eq!(
+        spec(AdapterHints::default().adapter_flag(AdapterFlag::numbered("numbered", "body", None)))
+            .check(),
+        Ok(())
+    );
+    let err =
+        spec(AdapterHints::default().adapter_flag(AdapterFlag::numbered("numbered", "text", None)))
+            .check()
+            .unwrap_err();
+    assert_eq!(
+        err,
+        ManifestError::InvalidOutputHint {
+            op: "gamma.run".to_string(),
+            property: "text".to_string()
+        }
+    );
+    assert!(err.to_string().contains("output schema"), "{err}");
 }
 
 #[test]

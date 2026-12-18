@@ -34,7 +34,7 @@ An extension describes itself with a `Manifest`, read once, at registration:
 - **`version`** is the extension's own semantic version.
 - **`api`** is a semver range over the host API version. The host API is
   versioned separately from rdm releases; this host implements
-  `rdm_host::API_VERSION`, `0.1.6` (`0.1.1` added an operation's
+  `rdm_host::API_VERSION`, `0.1.7` (`0.1.1` added an operation's
   `renders`, `0.1.2` the `warnings` an executable's `op/call` response may
   carry, `0.1.3` the link declarations of each wire kind — a part's
   `name`, the `ref_keys` and `commit` roles, a reference field's
@@ -42,7 +42,9 @@ An extension describes itself with a `Manifest`, read once, at registration:
   its default, `0.1.4` the `numbered-prefix` alias form the phase kind's
   legacy stems are declared in, `0.1.5` links to one part of a document —
   a kind's part `fragment` and an edge's `part` target, `0.1.6` a kind's
-  declared status values and their lifecycle stages; `^0.1` still
+  declared status values and their lifecycle stages, `0.1.7` the adapter
+  hints that state a whole command interface — `body_input`, `project`,
+  `flags`, `conflicts`, `adapter_flags` and `command`; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -162,11 +164,40 @@ renders it, with whatever it knows about how to satisfy one.
   reaches it — and the output after it returns.
 - **`mutates`** says whether the operation may stage writes. A read-only
   operation that stages one fails.
-- **`hints`** are advisory, for adapters: `positional` properties, in
-  order; `env`, a property's default taken from an environment variable;
-  `body`, the property that is the document body. Each must name a
-  top-level property of the input schema. `rdm` reads them to shape a
-  trusted extension's operation as a command: see
+- **`hints`** are advisory, for adapters, and together state a whole
+  command interface:
+  - `positional`, the properties taken positionally, in order;
+  - `env`, a property's default taken from an environment variable;
+  - `body`, the property that is the document body, and `body_input`, where
+    else it comes from: `flag` (`--body` only), `piped` (`--body`, else
+    piped stdin) or `editor` (`--body`, else piped stdin, else an editor at
+    a terminal unless `--no-edit`, which the adapter adds). Absent, a
+    required body is `piped` and an optional one `flag`;
+  - `project`, the property naming the project: an optional flag the
+    adapter fills from its own resolution when it is not given;
+  - `flags`, per property: `long` respells its flag (`{"tags": {"long":
+    "tag"}}` is `--tag`), `value_name` names its value in help, a list
+    flag's `comma_separated: false` keeps `--tag a,b` one value, and
+    `multiple_values` lets one occurrence take several (`--from a b`);
+  - `conflicts`, pairs that may not be given together, each an input
+    property or an adapter flag;
+  - `adapter_flags`, flags that are the adapter's and set no property, each
+    `{flag, help?, action}`: `ignored` (accepted, no effect — kept for
+    callers that still pass it), `context` (`{key, value_name?}`: the
+    flag's value becomes that call-context entry) or `numbered`
+    (`{property}`: print only that output property, its lines numbered;
+    refused with `--format json`/`table`);
+  - `command`, where the operation sits: `path` (its words — absent,
+    `<group> <verb>`; one word, a top-level verb; none, no command),
+    `aliases` of the last word, `about` (long help) and `group_about` (the
+    parent group's help line).
+
+  Every property a hint names must be a top-level property of the input
+  schema — a conflict's may instead be one of the operation's adapter
+  flags, and a `numbered` flag's must be one of the output schema
+  (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
+  `body` arrived in host API `0.1.7`; an extension using one should require
+  `^0.1.7`. `rdm` reads them to shape an operation as a command: see
   [The generated CLI](#the-generated-cli).
 - **`renders`** lists the output formats — `human`, `table`, `markdown` —
   the extension renders this operation's output in itself (empty, and left

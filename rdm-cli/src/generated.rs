@@ -626,6 +626,7 @@ mod tests {
                         ("req".to_string(), "ZZ_REQ".to_string()),
                     ]),
                     body: Some("body".to_string()),
+                    ..AdapterHints::default()
                 },
             ),
             spec("zz.help", object(json!({}), &[]), AdapterHints::default()),

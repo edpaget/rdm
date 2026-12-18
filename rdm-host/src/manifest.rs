@@ -16,7 +16,7 @@ use crate::schema::{Schema, SchemaError};
 
 /// The version of the host API this host implements, versioned separately
 /// from rdm releases. An extension's [`Manifest::api`] must match it.
-pub const API_VERSION: &str = "0.1.6";
+pub const API_VERSION: &str = "0.1.7";
 
 /// The host API version as a [`Version`].
 ///
@@ -118,8 +118,34 @@ impl fmt::Display for RenderFormat {
 }
 
 /// Advisory hints for an adapter rendering an operation, each naming a
-/// top-level property of the input schema. A transport that ignores them
+/// top-level property of the input schema (or, for
+/// [`conflicts`](Self::conflicts), one of its
+/// [`adapter_flags`](Self::adapter_flags)). A transport that ignores them
 /// still works.
+///
+/// Together they state a whole command interface: its positionals, where
+/// its body comes from, its flags' spellings, which of them may not be
+/// given together, the flags that are the adapter's own, and where the
+/// command sits. Every hint but `positional`, `env` and `body` was added in
+/// host API `0.1.7`; an extension using one should require `^0.1.7`.
+///
+/// # Examples
+///
+/// ```
+/// use rdm_host::{AdapterFlag, AdapterHints, BodyInput, CommandHint, FlagHint};
+///
+/// let hints = AdapterHints::default()
+///     .positional(&["slug"])
+///     .project("project")
+///     .body("body", BodyInput::Editor)
+///     .flag("tags", FlagHint::default().long("tag"))
+///     .conflict("tags", "add_tag")
+///     .adapter_flag(AdapterFlag::ignored("no-plan-review", None))
+///     .command(CommandHint::default().group_about("Manage tasks"));
+/// assert_eq!(hints.positional, ["slug"]);
+/// assert_eq!(hints.body_input, Some(BodyInput::Editor));
+/// assert_eq!(hints.flags["tags"].long.as_deref(), Some("tag"));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdapterHints {
     /// Properties taken positionally on a command line, in order.
@@ -132,6 +158,291 @@ pub struct AdapterHints {
     /// The property that is the document body, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// Where the body comes from besides `--body`. Absent, the adapter's
+    /// default: a required body may be piped on stdin, an optional one is
+    /// `--body` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_input: Option<BodyInput>,
+    /// The property naming the project: an optional flag the adapter fills,
+    /// when it is not given, from its own project resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Per-property flag spelling and value handling, by property.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub flags: BTreeMap<String, FlagHint>,
+    /// Pairs of parameters that may not be given together, each an input
+    /// property or the name of one of [`adapter_flags`](Self::adapter_flags).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<[String; 2]>,
+    /// Flags that are the adapter's, not input properties.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adapter_flags: Vec<AdapterFlag>,
+    /// Where the operation sits on a command line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<CommandHint>,
+}
+
+/// Where an operation's body comes from besides `--body`
+/// ([`AdapterHints::body_input`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BodyInput {
+    /// `--body` only: stdin is never read and no editor opens.
+    Flag,
+    /// `--body`, else piped stdin; no editor opens.
+    Piped,
+    /// `--body`, else piped stdin, else an editor at a terminal unless the
+    /// adapter's `--no-edit` is given (which the adapter adds).
+    Editor,
+}
+
+/// How one property is spelled and read as a flag
+/// ([`AdapterHints::flags`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlagHint {
+    /// The flag's spelling, without `--` (`tags` as `tag`); the property's
+    /// name, `_` read as `-`, when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub long: Option<String>,
+    /// The name of its value in help (`SHA`); the flag upper-cased when
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value_name: Option<String>,
+    /// Whether a list flag's value is split at commas (`--tags a,b`); true
+    /// when absent. False keeps `--tag a,b` one value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comma_separated: Option<bool>,
+    /// Whether one occurrence of a list flag takes several values
+    /// (`--from a b`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple_values: bool,
+}
+
+impl FlagHint {
+    /// The hint with flag spelling `long`.
+    #[must_use]
+    pub fn long(mut self, long: impl Into<String>) -> FlagHint {
+        self.long = Some(long.into());
+        self
+    }
+
+    /// The hint with value name `name`.
+    #[must_use]
+    pub fn value_name(mut self, name: impl Into<String>) -> FlagHint {
+        self.value_name = Some(name.into());
+        self
+    }
+
+    /// The hint with commas splitting a list flag's values or not.
+    #[must_use]
+    pub fn comma_separated(mut self, split: bool) -> FlagHint {
+        self.comma_separated = Some(split);
+        self
+    }
+
+    /// The hint with one occurrence taking several values.
+    #[must_use]
+    pub fn multiple_values(mut self) -> FlagHint {
+        self.multiple_values = true;
+        self
+    }
+}
+
+/// A flag that is the adapter's, not an input property
+/// ([`AdapterHints::adapter_flags`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdapterFlag {
+    /// The flag, without `--` (`no-edit`).
+    pub flag: String,
+    /// Its help text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
+    /// What the adapter does with it.
+    #[serde(flatten)]
+    pub action: AdapterAction,
+}
+
+impl AdapterFlag {
+    /// A flag accepted for callers that still pass it, with no effect.
+    #[must_use]
+    pub fn ignored(flag: impl Into<String>, help: Option<&str>) -> AdapterFlag {
+        AdapterFlag {
+            flag: flag.into(),
+            help: help.map(str::to_string),
+            action: AdapterAction::Ignored,
+        }
+    }
+
+    /// A flag whose value becomes call-context entry `key`.
+    #[must_use]
+    pub fn context(
+        flag: impl Into<String>,
+        key: impl Into<String>,
+        value_name: Option<&str>,
+        help: Option<&str>,
+    ) -> AdapterFlag {
+        AdapterFlag {
+            flag: flag.into(),
+            help: help.map(str::to_string),
+            action: AdapterAction::Context {
+                key: key.into(),
+                value_name: value_name.map(str::to_string),
+            },
+        }
+    }
+
+    /// A switch printing only output property `property`, its lines
+    /// numbered.
+    #[must_use]
+    pub fn numbered(
+        flag: impl Into<String>,
+        property: impl Into<String>,
+        help: Option<&str>,
+    ) -> AdapterFlag {
+        AdapterFlag {
+            flag: flag.into(),
+            help: help.map(str::to_string),
+            action: AdapterAction::Numbered {
+                property: property.into(),
+            },
+        }
+    }
+
+    /// Whether the flag takes a value.
+    #[must_use]
+    pub fn takes_value(&self) -> bool {
+        matches!(self.action, AdapterAction::Context { .. })
+    }
+}
+
+/// What an adapter does with one of its own flags ([`AdapterFlag`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "kebab-case")]
+pub enum AdapterAction {
+    /// Nothing: a switch accepted and ignored.
+    Ignored,
+    /// The flag's value becomes call-context entry `key`.
+    Context {
+        /// The call-context key.
+        key: String,
+        /// The name of its value in help.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value_name: Option<String>,
+    },
+    /// A switch: print only output property `property`, each line numbered;
+    /// refused with a structured output format.
+    Numbered {
+        /// The output property printed.
+        property: String,
+    },
+}
+
+/// Where an operation sits on a command line ([`AdapterHints::command`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandHint {
+    /// The command's words. Absent, `<group> <verb>`; one word, a top-level
+    /// verb; none, no command at all (the operation is callable by name
+    /// only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<String>>,
+    /// Other names of the command's last word.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
+    /// Long help, shown under the summary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    /// The help line of the command's parent group (`Manage tasks`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_about: Option<String>,
+}
+
+impl CommandHint {
+    /// The hint with command words `path`.
+    #[must_use]
+    pub fn path(mut self, path: &[&str]) -> CommandHint {
+        self.path = Some(path.iter().map(ToString::to_string).collect());
+        self
+    }
+
+    /// The hint with one more alias.
+    #[must_use]
+    pub fn alias(mut self, alias: impl Into<String>) -> CommandHint {
+        self.aliases.push(alias.into());
+        self
+    }
+
+    /// The hint with long help `about`.
+    #[must_use]
+    pub fn about(mut self, about: impl Into<String>) -> CommandHint {
+        self.about = Some(about.into());
+        self
+    }
+
+    /// The hint with parent-group help line `about`.
+    #[must_use]
+    pub fn group_about(mut self, about: impl Into<String>) -> CommandHint {
+        self.group_about = Some(about.into());
+        self
+    }
+}
+
+impl AdapterHints {
+    /// The hints with positionals `names`, in order.
+    #[must_use]
+    pub fn positional(mut self, names: &[&str]) -> AdapterHints {
+        self.positional = names.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    /// The hints with property `property` defaulting from variable `var`.
+    #[must_use]
+    pub fn env(mut self, property: impl Into<String>, var: impl Into<String>) -> AdapterHints {
+        self.env.insert(property.into(), var.into());
+        self
+    }
+
+    /// The hints with property `property` naming the project.
+    #[must_use]
+    pub fn project(mut self, property: impl Into<String>) -> AdapterHints {
+        self.project = Some(property.into());
+        self
+    }
+
+    /// The hints with property `property` the body, read as `input` says.
+    #[must_use]
+    pub fn body(mut self, property: impl Into<String>, input: BodyInput) -> AdapterHints {
+        self.body = Some(property.into());
+        self.body_input = Some(input);
+        self
+    }
+
+    /// The hints with property `property`'s flag spelt and read as `hint`.
+    #[must_use]
+    pub fn flag(mut self, property: impl Into<String>, hint: FlagHint) -> AdapterHints {
+        self.flags.insert(property.into(), hint);
+        self
+    }
+
+    /// The hints with `a` and `b` refused together.
+    #[must_use]
+    pub fn conflict(mut self, a: impl Into<String>, b: impl Into<String>) -> AdapterHints {
+        self.conflicts.push([a.into(), b.into()]);
+        self
+    }
+
+    /// The hints with one more adapter flag.
+    #[must_use]
+    pub fn adapter_flag(mut self, flag: AdapterFlag) -> AdapterHints {
+        self.adapter_flags.push(flag);
+        self
+    }
+
+    /// The hints with the command placed as `command` says.
+    #[must_use]
+    pub fn command(mut self, command: CommandHint) -> AdapterHints {
+        self.command = Some(command);
+        self
+    }
 }
 
 /// Why a manifest is invalid.
@@ -155,6 +466,14 @@ pub enum ManifestError {
     },
     /// An adapter hint names a property the input schema does not declare.
     InvalidHint {
+        /// The operation.
+        op: String,
+        /// The property hinted.
+        property: String,
+    },
+    /// An adapter hint names a property the output schema does not declare
+    /// (a numbered adapter flag's printed property).
+    InvalidOutputHint {
         /// The operation.
         op: String,
         /// The property hinted.
@@ -191,6 +510,11 @@ impl fmt::Display for ManifestError {
                 f,
                 "operation `{op}` hints property `{property}`, which its input schema does \
                  not declare under `properties`"
+            ),
+            ManifestError::InvalidOutputHint { op, property } => write!(
+                f,
+                "operation `{op}` hints output property `{property}`, which its output schema \
+                 does not declare under `properties`"
             ),
             ManifestError::EmptySubscription { event } => write!(
                 f,
@@ -257,7 +581,9 @@ impl Manifest {
     /// Checks the manifest's names, hints and subscriptions: the extension
     /// and every operation are well named, no operation name repeats, every
     /// hinted property is a top-level property of its operation's input
-    /// schema, and every subscription names a kind and an event no other
+    /// schema (a conflict's may instead be one of its adapter flags, and a
+    /// numbered adapter flag's is a top-level property of its output
+    /// schema), and every subscription names a kind and an event no other
     /// subscription names.
     ///
     /// Schemas are not compiled here; see [`OperationSpec::compile`].
@@ -289,15 +615,44 @@ impl Manifest {
                 .and_then(Value::as_object)
                 .map(|props| props.keys().map(String::as_str).collect())
                 .unwrap_or_default();
-            let hinted = op
-                .hints
+            let hints = &op.hints;
+            let adapter_flags: BTreeSet<&str> = hints
+                .adapter_flags
+                .iter()
+                .map(|flag| flag.flag.as_str())
+                .collect();
+            let conflicting = hints
+                .conflicts
+                .iter()
+                .flatten()
+                .filter(|name| !adapter_flags.contains(name.as_str()));
+            let hinted = hints
                 .positional
                 .iter()
-                .chain(op.hints.env.keys())
-                .chain(op.hints.body.iter());
+                .chain(hints.env.keys())
+                .chain(hints.body.iter())
+                .chain(hints.project.iter())
+                .chain(hints.flags.keys())
+                .chain(conflicting);
             for property in hinted {
                 if !properties.contains(property.as_str()) {
                     return Err(ManifestError::InvalidHint {
+                        op: op.name.clone(),
+                        property: property.clone(),
+                    });
+                }
+            }
+            let outputs: BTreeSet<&str> = op
+                .output
+                .get("properties")
+                .and_then(Value::as_object)
+                .map(|props| props.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            for flag in &hints.adapter_flags {
+                if let AdapterAction::Numbered { property } = &flag.action
+                    && !outputs.contains(property.as_str())
+                {
+                    return Err(ManifestError::InvalidOutputHint {
                         op: op.name.clone(),
                         property: property.clone(),
                     });

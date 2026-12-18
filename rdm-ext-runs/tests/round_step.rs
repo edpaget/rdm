@@ -58,6 +58,7 @@ impl Extension for StepStub {
                     positional: Vec::new(),
                     env: std::collections::BTreeMap::new(),
                     body: None,
+                    ..AdapterHints::default()
                 },
                 renders: Vec::new(),
             }],

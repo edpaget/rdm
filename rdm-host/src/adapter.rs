@@ -27,19 +27,45 @@
 //!   it parses and text otherwise.
 //! - **Required.** A property in `required` is required — except the
 //!   body, which an adapter may read from elsewhere (rdm reads a required
-//!   body from piped stdin) and which the host's validation then requires.
-//!   An env hint names the variable whose value stands in for an absent
-//!   argument.
+//!   body from piped stdin) and which the host's validation then requires,
+//!   the `project` hint's property, which the adapter resolves itself, and a
+//!   property whose schema gives a `default`, which stands in for it. An env
+//!   hint names the variable whose value stands in for an absent argument.
+//! - **Spelling.** A `flags` hint respells a property's flag (`long`), names
+//!   its value in help (`value_name`), keeps a list flag's commas in its
+//!   values (`comma_separated: false`) and lets one occurrence take several
+//!   values (`multiple_values`). A schema `default` is the parameter's
+//!   default value, as text.
+//! - **Body input.** The `body_input` hint says where the body comes from
+//!   besides `--body`: `flag` (nowhere), `piped` (piped stdin) or `editor`
+//!   (piped stdin, else an editor, which the adapter's `--no-edit`
+//!   suppresses). Absent, a required body is `piped` and an optional one
+//!   `flag`.
+//! - **Adapter flags and conflicts.** `adapter_flags` are flags of the
+//!   adapter's own, which set no property ([`AdapterAction`]); `conflicts`
+//!   are pairs of parameters — properties or adapter flags — that may not be
+//!   given together ([`Conflicting`]).
+//! - **Place.** The `command` hint's `path` is the command's words:
+//!   `<group> <verb>` when absent, one word for a top-level verb, none for
+//!   an operation that is no command ([`CommandShape::is_command`]); its
+//!   `aliases` name the last word too, `about` is long help and
+//!   `group_about` the parent group's help line.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde_json::{Map, Value};
 
-use crate::manifest::OperationSpec;
+use crate::manifest::{
+    AdapterAction, AdapterFlag, BodyInput, FlagHint, OperationSpec, is_kebab_case,
+};
 
 /// The flag a required or optional body is always read from.
 pub const BODY_FLAG: &str = "body";
+
+/// The switch an editor body ([`BodyInput::Editor`]) adds, suppressing the
+/// editor.
+pub const NO_EDIT_FLAG: &str = "no-edit";
 
 /// An operation as an adapter-neutral command: `<group> <verb>` and its
 /// parameters, built by [`CommandShape::new`].
@@ -72,6 +98,7 @@ pub const BODY_FLAG: &str = "body";
 /// };
 /// let shape = CommandShape::new(&spec, &["help"]).unwrap();
 /// assert_eq!((shape.group.as_str(), shape.verb.as_str()), ("acme", "greet"));
+/// assert_eq!(shape.path, ["acme", "greet"]);
 /// let name = shape.param("name").unwrap();
 /// assert_eq!(name.source, ParamSource::Positional(0));
 /// assert!(name.required);
@@ -84,13 +111,44 @@ pub struct CommandShape {
     pub op: String,
     /// The command group: the operation name's part before the dot.
     pub group: String,
-    /// The verb: the operation name's part after the dot.
+    /// The verb: the command's last word, or the operation name's part
+    /// after the dot when it is no command.
     pub verb: String,
+    /// The command's words: `[group, verb]` unless the `command` hint
+    /// places it elsewhere — one word for a top-level verb, none when it is
+    /// no command.
+    pub path: Vec<String>,
+    /// Other names of the command's last word.
+    pub aliases: Vec<String>,
+    /// Long help, under the summary.
+    pub about: Option<String>,
+    /// The help line of the command's parent group.
+    pub group_about: Option<String>,
     /// The operation's summary.
     pub summary: String,
     /// The parameters: the positionals in hint order, then the body, then
     /// the flags in property-name order.
     pub params: Vec<Param>,
+    /// Where the body comes from besides `--body`, resolved: the hint, or
+    /// [`BodyInput::Piped`] for a required body and [`BodyInput::Flag`]
+    /// otherwise.
+    pub body_input: BodyInput,
+    /// The property naming the project, which the adapter fills when it is
+    /// not given.
+    pub project: Option<String>,
+    /// The adapter's own flags.
+    pub adapter_flags: Vec<AdapterFlag>,
+    /// The pairs of parameters that may not be given together.
+    pub conflicts: Vec<[Conflicting; 2]>,
+}
+
+/// One side of a conflict ([`CommandShape::conflicts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conflicting {
+    /// The parameter of this input property.
+    Property(String),
+    /// The adapter flag of this name.
+    AdapterFlag(String),
 }
 
 /// One input property as a command parameter.
@@ -118,6 +176,16 @@ pub struct Param {
     pub env: Option<String>,
     /// Its help text: the property's `description`.
     pub help: Option<String>,
+    /// Whether a list flag's value is split at commas.
+    pub comma_separated: bool,
+    /// Whether one occurrence takes several values: a list positional, or a
+    /// list flag its hint says does.
+    pub multiple_values: bool,
+    /// Its default value, as text, from the property schema's `default`: a
+    /// string as given, anything else as its JSON.
+    pub default: Option<String>,
+    /// The name of its value in help, when a hint names it.
+    pub value_name_hint: Option<String>,
 }
 
 /// Where a parameter's value comes from on a command line.
@@ -230,6 +298,44 @@ pub enum ShapeError {
         /// The property.
         property: String,
     },
+    /// An adapter flag is not a usable flag name.
+    InvalidAdapterFlag {
+        /// The operation.
+        op: String,
+        /// The flag.
+        flag: String,
+    },
+    /// An adapter flag is already a flag of the command: a property's,
+    /// another adapter flag's, the editor body's `--no-edit`, or one the
+    /// adapter reserves.
+    AdapterFlagClash {
+        /// The operation.
+        op: String,
+        /// The flag.
+        flag: String,
+    },
+    /// A property would be `--no-edit`, which an editor body adds.
+    NoEditClash {
+        /// The operation.
+        op: String,
+        /// The property.
+        property: String,
+    },
+    /// A conflict names neither a parameter nor an adapter flag.
+    UnknownConflict {
+        /// The operation.
+        op: String,
+        /// The name.
+        name: String,
+    },
+    /// The command hint's path has more than two words, or a word that is
+    /// not lowercase kebab-case.
+    InvalidPath {
+        /// The operation.
+        op: String,
+        /// The path given.
+        path: Vec<String>,
+    },
 }
 
 impl fmt::Display for ShapeError {
@@ -280,6 +386,33 @@ impl fmt::Display for ShapeError {
                 "operation `{op}` hints `{property}` as both the body and a positional — hint \
                  it as one"
             ),
+            ShapeError::InvalidAdapterFlag { op, flag } => write!(
+                f,
+                "operation `{op}`'s adapter flag `{flag}` is not a flag name: lowercase \
+                 letters, digits and `-`, starting with a letter — rename it"
+            ),
+            ShapeError::AdapterFlagClash { op, flag } => write!(
+                f,
+                "operation `{op}`'s adapter flag `--{flag}` is already a flag of the command \
+                 (a property's, another adapter flag's, the editor body's `--no-edit`, or one \
+                 the command line reserves) — rename it"
+            ),
+            ShapeError::NoEditClash { op, property } => write!(
+                f,
+                "operation `{op}`'s input property `{property}` would be `--no-edit`, which its \
+                 editor body adds — respell its flag"
+            ),
+            ShapeError::UnknownConflict { op, name } => write!(
+                f,
+                "operation `{op}` hints a conflict with `{name}`, which is neither an input \
+                 property nor one of its adapter flags"
+            ),
+            ShapeError::InvalidPath { op, path } => write!(
+                f,
+                "operation `{op}`'s command path `{}` is not at most two lowercase kebab-case \
+                 words",
+                path.join(" ")
+            ),
         }
     }
 }
@@ -322,10 +455,14 @@ impl Param {
         }
     }
 
-    /// The name of its value in help: the flag upper-cased, `-` as `_`.
+    /// The name of its value in help: the hint's, else the flag
+    /// upper-cased, `-` as `_`.
     #[must_use]
     pub fn value_name(&self) -> String {
-        self.flag.replace('-', "_").to_uppercase()
+        match &self.value_name_hint {
+            Some(name) => name.clone(),
+            None => self.flag.replace('-', "_").to_uppercase(),
+        }
     }
 
     /// The input value `raw` gives it.
@@ -483,7 +620,8 @@ impl CommandShape {
     /// A [`ShapeError`] when the input cannot be taken as arguments: it is
     /// not an object schema, a property cannot be a flag or would be one the
     /// adapter reserves or another property's, the positionals are out of
-    /// order, or the body is also positional.
+    /// order, the body is also positional, an adapter flag is unusable or
+    /// taken, a conflict names nothing, or the command path is malformed.
     pub fn new(spec: &OperationSpec, reserved_flags: &[&str]) -> Result<CommandShape, ShapeError> {
         let op = spec.name.clone();
         let (group, verb) = spec
@@ -517,6 +655,19 @@ impl CommandShape {
         names.sort_unstable();
 
         let hints = &spec.hints;
+        let command = hints.command.clone().unwrap_or_default();
+        let path = match &command.path {
+            None => vec![group.to_string(), verb.to_string()],
+            Some(path) => {
+                if path.len() > 2 || !path.iter().all(|word| is_kebab_case(word)) {
+                    return Err(ShapeError::InvalidPath {
+                        op,
+                        path: path.clone(),
+                    });
+                }
+                path.clone()
+            }
+        };
         let body = hints.body.as_deref();
         if let Some(body) = body
             && hints.positional.iter().any(|name| name == body)
@@ -526,19 +677,27 @@ impl CommandShape {
                 property: body.to_string(),
             });
         }
+        let no_hint = FlagHint::default();
         let make = |name: &str, source: ParamSource| {
             let schema = properties.get(name).unwrap_or(&untyped);
-            let required = required.contains(name);
+            let is_project = hints.project.as_deref() == Some(name);
             let env = hints.env.get(name).cloned();
+            let default = schema.get("default").map(|value| match value {
+                Value::String(text) => text.clone(),
+                other => other.to_string(),
+            });
+            let required = required.contains(name) && !is_project && default.is_none();
             let (kind, possible_values) = kind_of(schema, source, required, env.is_some());
+            let hint = hints.flags.get(name).unwrap_or(&no_hint);
+            let list = kind.is_list();
             Param {
                 property: name.to_string(),
-                flag: match source {
-                    ParamSource::Body => BODY_FLAG.to_string(),
+                flag: match (source, &hint.long) {
+                    (ParamSource::Body, _) => BODY_FLAG.to_string(),
+                    (ParamSource::Flag, Some(long)) => long.clone(),
                     _ => name.replace('_', "-"),
                 },
                 source,
-                kind,
                 required,
                 possible_values,
                 env,
@@ -546,6 +705,18 @@ impl CommandShape {
                     .get("description")
                     .and_then(Value::as_str)
                     .map(str::to_string),
+                comma_separated: list
+                    && source == ParamSource::Flag
+                    && hint.comma_separated.unwrap_or(true),
+                multiple_values: list
+                    && (matches!(source, ParamSource::Positional(_)) || hint.multiple_values),
+                default: if kind == ParamKind::Switch {
+                    None
+                } else {
+                    default
+                },
+                value_name_hint: hint.value_name.clone(),
+                kind,
             }
         };
 
@@ -576,6 +747,15 @@ impl CommandShape {
         if let Some(body) = body {
             params.push(make(body, ParamSource::Body));
         }
+        let body_input = match (
+            hints.body_input,
+            params.iter().find(|p| p.source == ParamSource::Body),
+        ) {
+            (_, None) => BodyInput::Flag,
+            (Some(input), Some(_)) => input,
+            (None, Some(param)) if param.required => BodyInput::Piped,
+            (None, Some(_)) => BodyInput::Flag,
+        };
         let mut flags: BTreeMap<String, String> = BTreeMap::new();
         for name in names {
             if hints.positional.iter().any(|hinted| hinted == name) || body == Some(name) {
@@ -595,6 +775,12 @@ impl CommandShape {
                     flag: param.flag,
                 });
             }
+            if body_input == BodyInput::Editor && param.flag == NO_EDIT_FLAG {
+                return Err(ShapeError::NoEditClash {
+                    op,
+                    property: name.to_string(),
+                });
+            }
             if let Some(first) = flags.insert(param.flag.clone(), name.to_string()) {
                 return Err(ShapeError::FlagClash {
                     op,
@@ -605,13 +791,95 @@ impl CommandShape {
             }
             params.push(param);
         }
+        let mut taken: BTreeSet<&str> = flags.keys().map(String::as_str).collect();
+        taken.extend(reserved_flags.iter().copied());
+        if params.iter().any(|param| param.source == ParamSource::Body) {
+            taken.insert(BODY_FLAG);
+        }
+        if body_input == BodyInput::Editor {
+            taken.insert(NO_EDIT_FLAG);
+        }
+        for adapter_flag in &hints.adapter_flags {
+            let flag = adapter_flag.flag.as_str();
+            if !is_flag_name(flag) {
+                return Err(ShapeError::InvalidAdapterFlag {
+                    op,
+                    flag: flag.to_string(),
+                });
+            }
+            if !taken.insert(flag) {
+                return Err(ShapeError::AdapterFlagClash {
+                    op,
+                    flag: flag.to_string(),
+                });
+            }
+        }
+        let side = |name: &String| {
+            if params.iter().any(|param| &param.property == name) {
+                Some(Conflicting::Property(name.clone()))
+            } else if hints.adapter_flags.iter().any(|flag| &flag.flag == name) {
+                Some(Conflicting::AdapterFlag(name.clone()))
+            } else {
+                None
+            }
+        };
+        let mut conflicts = Vec::new();
+        for [a, b] in &hints.conflicts {
+            match (side(a), side(b)) {
+                (Some(a), Some(b)) => conflicts.push([a, b]),
+                (None, _) => {
+                    return Err(ShapeError::UnknownConflict {
+                        op,
+                        name: a.clone(),
+                    });
+                }
+                (_, None) => {
+                    return Err(ShapeError::UnknownConflict {
+                        op,
+                        name: b.clone(),
+                    });
+                }
+            }
+        }
         Ok(CommandShape {
             op: spec.name.clone(),
             group: group.to_string(),
-            verb: verb.to_string(),
+            verb: path.last().map_or_else(|| verb.to_string(), Clone::clone),
+            path,
+            aliases: command.aliases,
+            about: command.about,
+            group_about: command.group_about,
             summary: spec.summary.clone(),
             params,
+            body_input,
+            project: hints.project.clone(),
+            adapter_flags: hints.adapter_flags.clone(),
+            conflicts,
         })
+    }
+
+    /// Whether the operation is a command at all: its path has a word.
+    #[must_use]
+    pub fn is_command(&self) -> bool {
+        !self.path.is_empty()
+    }
+
+    /// The adapter flag `flag`.
+    #[must_use]
+    pub fn adapter_flag(&self, flag: &str) -> Option<&AdapterFlag> {
+        self.adapter_flags.iter().find(|known| known.flag == flag)
+    }
+
+    /// The numbered adapter flag and the output property it prints, if the
+    /// operation has one.
+    #[must_use]
+    pub fn numbered(&self) -> Option<(&AdapterFlag, &str)> {
+        self.adapter_flags
+            .iter()
+            .find_map(|flag| match &flag.action {
+                AdapterAction::Numbered { property } => Some((flag, property.as_str())),
+                _ => None,
+            })
     }
 
     /// The parameter for input property `property`.
