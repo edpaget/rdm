@@ -303,4 +303,26 @@ mod tests {
         assert_eq!(ext.code, "runs.project-not-found");
         assert_eq!(ext.class, ErrorClass::NotFound);
     }
+
+    #[test]
+    fn a_missing_roadmap_or_phase_is_a_not_found_run_refusal() {
+        let cases = [
+            (
+                Error::RoadmapNotFound("x".to_string()),
+                "runs.roadmap-not-found",
+                "roadmap not found: x — create it with `rdm roadmap create`",
+            ),
+            (
+                Error::PhaseNotFound("x".to_string()),
+                "runs.phase-not-found",
+                "phase not found: x",
+            ),
+        ];
+        for (err, code, message) in cases {
+            let ext = err.into_extension_error(KIT);
+            assert_eq!(ext.code, code);
+            assert_eq!(ext.class, ErrorClass::NotFound);
+            assert_eq!(ext.message, message);
+        }
+    }
 }

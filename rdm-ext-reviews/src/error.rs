@@ -891,6 +891,11 @@ mod tests {
                 ErrorClass::NotFound,
             ),
             (
+                Error::RoadmapNotFound("x".to_string()),
+                ErrorClass::NotFound,
+            ),
+            (Error::PhaseNotFound("x".to_string()), ErrorClass::NotFound),
+            (
                 Error::ReviewImplementsInvalidKind("x".to_string()),
                 ErrorClass::InvalidInput,
             ),
