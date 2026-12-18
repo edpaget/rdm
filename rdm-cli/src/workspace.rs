@@ -111,33 +111,6 @@ impl WorkspaceOwner {
         WorkspaceOwner::default()
     }
 
-    /// The environment a status write reads: the invoking checkout, with
-    /// git's ancestry check run where the commands run it.
-    #[cfg(feature = "ext-roadmaps")]
-    pub(crate) fn status_env(&self) -> rdm_core::ops::status_write::StatusWriteEnv<'_> {
-        rdm_core::ops::status_write::StatusWriteEnv {
-            #[cfg(feature = "git")]
-            checkout: self
-                .checkout
-                .as_ref()
-                .map(|r| r as &dyn rdm_core::source::ChangeSource),
-            #[cfg(not(feature = "git"))]
-            checkout: None,
-            is_ancestor: Box::new(move |ancestor: &str, descendant: &str| {
-                #[cfg(feature = "git")]
-                {
-                    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-                    rdm_git::is_ancestor_at(&cwd, ancestor, descendant).map_err(|e| e.to_string())
-                }
-                #[cfg(not(feature = "git"))]
-                {
-                    let _ = (ancestor, descendant);
-                    Err("no git checkout to read".to_string())
-                }
-            }),
-        }
-    }
-
     /// The workspace over what was discovered.
     #[allow(clippy::needless_update)]
     pub(crate) fn ports(&self) -> Workspace<'_> {

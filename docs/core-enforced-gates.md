@@ -312,16 +312,17 @@ it reads as a decision rather than an accident.
 
 A build without rdm-cli's optional `git` feature is the same case for the same
 reason: it cannot resolve a worktree at all, so (c) is never applicable there.
-`commands::prepare_status_write` is the single place the CLI builds the probe,
+The CLI reaches the probe and the gate only through the `phase.update` and
+`task.update` operations, which `rdm phase update` and `rdm task update` call,
 over the workspace `WorkspaceOwner` discovers (`rdm-cli/src/workspace.rs`,
 where the `#[cfg(feature = "git")]` split lives: without `git` there is no
-checkout to read), so the `phase update` and `task update`
-arms stay feature-agnostic and the two builds cannot drift in *when* the gate
-enforces. `commands::reviewed_gate_update` is likewise the one place that
-names `rdm_ext_gates`, behind the `ext-gates` feature. The CI feature-matrix
-step (`cargo check -p rdm-cli --no-default-features …`) keeps both honest: the
-default-feature `cargo clippy`/`cargo nextest run` gate cannot see a
-feature-only call reached from a feature-agnostic call site.
+checkout to read), so the two builds cannot drift in *when* the gate enforces:
+a build without the worktrees or gates extension simply offers no
+`worktree.status` or `gate.check` for the operations to call. The CI
+feature-matrix step (`cargo check -p rdm-cli --no-default-features …`) keeps
+the feature split honest: the default-feature `cargo clippy`/`cargo nextest
+run` gate cannot see a feature-only call reached from a feature-agnostic call
+site.
 
 ### Worktrees are per-roadmap
 
@@ -656,8 +657,8 @@ previously covered by `scripts/verify-reviewed-gate.sh` §§ A–C; that harness
 was retired (see "The ungated allowlist" above) and it is now held by code
 review rather than an automated check. The feature split (the worktree side
 taken in one place, `rdm_extkit::status::prepare_write`, through the
-`worktree.status` operation, and `rdm_ext_gates` named in one
-place, `commands::reviewed_gate_update`) lost only its static single-call-site
+`worktree.status` operation, and the gate reached only through the
+`gate.check` operation) lost only its static single-call-site
 grep (§ D) — CI's feature-matrix step (`.github/workflows/ci.yml`'s
 `cargo check -p rdm-cli --no-default-features` and its sibling checks) still
 fails the build if an update arm calls a feature-only crate without the

@@ -156,7 +156,7 @@ fn run_show(
 ) -> Result<()> {
     let view = show_view(policy, selected, presets, host);
     match format {
-        // Markdown renders identically to Human — settled precedent (next.rs:38, phase.rs, roadmap.rs).
+        // Markdown renders identically to Human — settled precedent (next.rs).
         OutputFormat::Human | OutputFormat::Markdown => {
             match selected {
                 Some(s) => println!("preset: {} (from {})", s.name, s.source.label()),

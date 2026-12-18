@@ -280,9 +280,8 @@ pub fn hints(positional: &[&str], body: Option<&str>) -> AdapterHints {
 /// entry, the one preparation of a status write ([`prepare_write`]: its
 /// worktree side reached through the host's `worktree.status` operation,
 /// then its stamp), and the `reviewed` gate reached through its
-/// `gate.check` operation — shared by `task.update` and `phase.update`, and
-/// by `rdm task update` and `rdm phase update`, which prepare their write
-/// through [`prepare_write`] too.
+/// `gate.check` operation — shared by `task.update` and `phase.update`,
+/// which `rdm task update` and `rdm phase update` call.
 pub mod status {
     use std::path::PathBuf;
 
@@ -530,10 +529,8 @@ pub mod status {
     /// it stamps from.
     ///
     /// An operation prepares its write inside its own host call, over its
-    /// [`HostStore`] (which is a site); `rdm phase update` and `rdm task
-    /// update` prepare theirs at top level, calling the operation as a
-    /// top-level call of their own. Either way [`prepare_write`] runs the
-    /// one sequence.
+    /// [`HostStore`] (which is a site), and [`prepare_write`] runs the one
+    /// sequence there.
     pub trait StatusWriteSite {
         /// The store the write reads.
         type Store: Store;

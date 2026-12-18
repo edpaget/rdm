@@ -285,6 +285,55 @@ fn a_reviewed_update_without_the_worktrees_extension_reaches_the_gate_unobserved
     assert!(text.contains("status: reviewed"), "{text}");
 }
 
+/// A stand-in for the worktrees extension whose `worktree.status` fails on
+/// a core error with a cause.
+struct FailingWorktrees;
+
+impl Extension for FailingWorktrees {
+    fn manifest(&mut self) -> Result<Manifest, ExtensionError> {
+        Kit::new("worktrees").manifest("0.1.0", vec![op(rdm_extkit::status::WORKTREE_STATUS)])
+    }
+
+    fn call(&mut self, _: &str, _: Value, _: &mut dyn Host) -> Result<Value, ExtensionError> {
+        Err(
+            Kit::new("worktrees").core(rdm_core::error::Error::PathResolutionFailed {
+                path: "/wt/alpha".into(),
+                source: std::io::Error::other("permission denied"),
+            }),
+        )
+    }
+}
+
+#[test]
+fn a_worktree_side_failure_keeps_its_cause_chain() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+        .extension(Box::new(RoadmapsExtension::new()))
+        .extension(Box::new(Stub {
+            worktree: None,
+            calls: Arc::clone(&calls),
+        }))
+        .extension(Box::new(FailingWorktrees))
+        .build();
+    assert!(host.refusals().is_empty(), "{:?}", host.refusals());
+    let mut store = seed();
+    let err = ExtensionError::from(
+        update(
+            &mut host,
+            &mut store,
+            json!({ "status": "needs-review", "source": "/wt/alpha" }),
+        )
+        .unwrap_err(),
+    );
+    assert!(
+        err.message
+            .contains("failed to resolve path: /wt/alpha: permission denied"),
+        "{err:?}"
+    );
+    assert!(calls_to(&calls, "gate.check").is_empty());
+    assert_untouched(&mut store);
+}
+
 /// A checkout on `roadmap/gates` whose every commit is already on the
 /// default branch: a `needs-review` stamp there has nothing to review. A
 /// phase's warning weighs its siblings' stamps, which needs the checkout's

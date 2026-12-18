@@ -200,20 +200,6 @@ fn run() -> Result<()> {
             commands::project::run(command, &mut store, format)?;
         }
 
-        #[cfg(feature = "ext-roadmaps")]
-        Command::Phase { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::phase::run(
-                command,
-                &mut store,
-                &root,
-                &repo_config,
-                &raw_repo_config,
-                &global_config,
-                format,
-            )?;
-        }
-
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
 
         #[cfg(feature = "ext-plans")]

@@ -11,8 +11,6 @@ use rdm_ext_plans::model::Plan;
 use rdm_ext_reviews::model::Review;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::display::RoadmapWithPhases;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_ext_roadmaps::model::Phase;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::Run;
 #[cfg(feature = "ext-search")]
@@ -68,25 +66,6 @@ pub fn format_roadmap_table(entries: &[RoadmapWithPhases]) -> String {
         headers.push("Tags");
     }
     build_table_dyn(headers, rows)
-}
-
-#[cfg(feature = "ext-roadmaps")]
-pub fn format_phase_table(phases: &[(String, Document<Phase>)]) -> String {
-    if phases.is_empty() {
-        return "No phases yet.\n".to_string();
-    }
-    let rows = phases
-        .iter()
-        .map(|(stem, doc)| {
-            [
-                doc.frontmatter.phase.to_string(),
-                doc.frontmatter.title.clone(),
-                doc.frontmatter.status.to_string(),
-                stem.clone(),
-            ]
-        })
-        .collect();
-    build_table(["#", "Phase", "Status", "Stem"], rows)
 }
 
 /// Renders implementation plans as a table.

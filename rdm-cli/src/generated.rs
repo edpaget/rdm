@@ -1750,68 +1750,6 @@ mod tests {
         }
     }
 
-    /// What each phase command needs given to parse at all.
-    #[cfg(feature = "ext-roadmaps")]
-    fn phase_baseline(verb: &str) -> Vec<&'static str> {
-        match verb {
-            "create" => vec!["a", "--roadmap", "r"],
-            "list" => vec!["--roadmap", "r"],
-            "renumber" => vec!["1", "--to", "2", "--roadmap", "r"],
-            "split" => vec!["1", "--slug", "s", "--title", "t", "--roadmap", "r"],
-            _ => vec!["1", "--roadmap", "r"],
-        }
-    }
-
-    /// The derived interface of `rdm <group> <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--status`,
-    /// `--difficulty`, `--model`) lists no values, so where `ours` lists
-    /// them the derived parser must accept each one — after `baseline(verb)`,
-    /// what the command needs to parse at all — and refuse any other, and
-    /// the fact is then the same.
-    #[cfg(feature = "ext-roadmaps")]
-    fn derived_interface(
-        group: &str,
-        baseline: fn(&str) -> Vec<&'static str>,
-        root: &Command,
-        verb: &Command,
-        ours: &Command,
-    ) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm", group, name];
-                argv.extend(baseline(name));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "{group} {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "{group} {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
-
     /// What `interface_of` cannot see of the phase commands: which
     /// arguments require or stand in for another, the conflicts of a
     /// positional, and how many values a flag's argument splits into.
@@ -1865,30 +1803,170 @@ mod tests {
         ],
     ];
 
+    /// The interface every `rdm phase` command had as a derived command,
+    /// which the generated ones keep: see [`interface_of`]. The derived
+    /// `--status`, `--difficulty` and `--model` parsed with a `FromStr`
+    /// accepting exactly the values listed here.
+    #[cfg(feature = "ext-roadmaps")]
+    const PHASE_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "create",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--difficulty takes 1 one of trivial|easy|moderate|hard",
+                "--model takes 1 one of small|medium|large|frontier",
+                "--no-edit",
+                "--number takes 1",
+                "--project takes 1",
+                "--roadmap required takes 1",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+            ],
+        ),
+        (
+            "history",
+            &[
+                "#1 required takes 1",
+                "--project takes 1",
+                "--roadmap required takes 1",
+            ],
+        ),
+        (
+            "list",
+            &[
+                "--active",
+                "--project takes 1",
+                "--roadmap required takes 1",
+            ],
+        ),
+        (
+            "remove",
+            &[
+                "#1 required takes 1",
+                "--project takes 1",
+                "--roadmap required takes 1",
+            ],
+        ),
+        (
+            "renumber",
+            &[
+                "#1 takes 1",
+                "--order takes 1.. repeatable split ','",
+                "--project takes 1",
+                "--roadmap required takes 1",
+                "--to takes 1",
+                "#1 × --order",
+            ],
+        ),
+        (
+            "show",
+            &[
+                "#1 required takes 1",
+                "--at takes 1",
+                "--no-body",
+                "--numbered",
+                "--project takes 1",
+                "--roadmap required takes 1",
+                "--no-body × --numbered",
+            ],
+        ),
+        (
+            "split",
+            &[
+                "#1 required takes 1",
+                "--before",
+                "--body takes 1",
+                "--no-edit",
+                "--project takes 1",
+                "--roadmap required takes 1",
+                "--slug required takes 1",
+                "--source-body takes 1",
+                "--title required takes 1",
+            ],
+        ),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--add-tag takes 1 repeatable split ','",
+                "--base takes 1",
+                "--body takes 1",
+                "--clear-body",
+                "--clear-difficulty",
+                "--clear-model",
+                "--clear-reason",
+                "--commit takes 1",
+                "--difficulty takes 1 one of trivial|easy|moderate|hard",
+                "--expected-branch takes 1",
+                "--expected-estimate-snapshot takes 1",
+                "--expected-head takes 1",
+                "--model takes 1 one of small|medium|large|frontier",
+                "--no-code",
+                "--no-edit",
+                "--override-gate takes 1",
+                "--project takes 1",
+                "--reason takes 1",
+                "--remove-tag takes 1 repeatable split ','",
+                "--roadmap required takes 1",
+                "--source takes 1",
+                "--start-commit takes 1",
+                "--status takes 1 one of not-started|in-progress|needs-review|reviewed|done|blocked|wont-fix",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+                "--add-tag × --expected-estimate-snapshot",
+                "--add-tag × --tags",
+                "--body × --clear-body",
+                "--clear-body × --expected-estimate-snapshot",
+                "--clear-difficulty × --difficulty",
+                "--clear-difficulty × --expected-estimate-snapshot",
+                "--clear-model × --expected-estimate-snapshot",
+                "--clear-model × --model",
+                "--clear-reason × --expected-estimate-snapshot",
+                "--clear-reason × --reason",
+                "--commit × --expected-estimate-snapshot",
+                "--expected-estimate-snapshot × --model",
+                "--expected-estimate-snapshot × --reason",
+                "--expected-estimate-snapshot × --remove-tag",
+                "--expected-estimate-snapshot × --start-commit",
+                "--expected-estimate-snapshot × --status",
+                "--expected-estimate-snapshot × --tags",
+                "--expected-estimate-snapshot × --title",
+                "--remove-tag × --tags",
+            ],
+        ),
+    ];
+
     #[cfg(feature = "ext-roadmaps")]
     #[test]
-    fn every_phase_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let derived_group = derived.find_subcommand("phase").unwrap();
-        let generated = generated_group("phase");
-        let expected: Vec<(String, Vec<String>)> = derived_group
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("phase {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface("phase", phase_baseline, &derived, verb, ours),
-                )
-            })
+    fn every_phase_command_keeps_its_interface() {
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+        let pinned: Vec<(&str, Vec<&str>)> = PHASE_INTERFACE
+            .iter()
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
-        assert_interface("phase", &generated, &expected);
+        assert_interface("phase", &generated_group("phase"), &pinned);
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
-        let generated = probe(&surface.augment(Cli::command()), PHASE_PROBES);
-        assert_eq!(generated, probe(&Cli::command(), PHASE_PROBES));
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), PHASE_PROBES),
+            [
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                Err(MissingRequiredArgument),
+                Err(ArgumentConflict),
+                given(&[("--order", 3), ("--roadmap", 1)]),
+                Err(MissingRequiredArgument),
+                Err(ArgumentConflict),
+                Err(ArgumentConflict),
+            ]
+        );
     }
 
     /// What `interface_of` cannot see of the roadmap commands: how many

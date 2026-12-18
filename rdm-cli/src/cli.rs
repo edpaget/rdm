@@ -3,7 +3,7 @@
 //! Holds the top-level [`Cli`] parser, the [`Command`] enum, every subcommand
 //! enum, and the small value-enum helpers ([`ItemKindArg`], [`OutputFormat`]).
 //! `main.rs` re-exports these (`pub(crate) use cli::*`) so command modules keep
-//! referring to `crate::PhaseCommand`, `crate::OutputFormat`, etc.
+//! referring to `crate::PlanCommand`, `crate::OutputFormat`, etc.
 
 use std::path::PathBuf;
 
@@ -12,16 +12,12 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::AnchorState;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_core::model::{Difficulty, ModelTier};
 #[cfg(feature = "ext-plans")]
 use rdm_ext_plans::model::PlanStatus;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::model::{ReviewCommentStatus, ReviewState, Verdict};
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_ext_reviews::ops::OnAnchorFailure;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_ext_roadmaps::model::PhaseStatus;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::RunDriver;
 
@@ -110,12 +106,6 @@ pub(crate) enum Command {
     Project {
         #[command(subcommand)]
         command: ProjectCommand,
-    },
-    /// Manage phases.
-    #[cfg(feature = "ext-roadmaps")]
-    Phase {
-        #[command(subcommand)]
-        command: PhaseCommand,
     },
     /// List and call the operations registered by rdm's extensions
     /// (experimental; the operation surface is not yet stable).
@@ -684,14 +674,10 @@ pub(crate) enum ProjectCommand {
 }
 
 impl Command {
-    /// Whether this is a `phase`/`plan show --numbered`, whose output is
-    /// always the numbered body and never JSON or a table.
+    /// Whether this is a `plan show --numbered`, whose output is always the
+    /// numbered body and never JSON or a table.
     pub(crate) fn is_numbered_show(&self) -> bool {
         match self {
-            #[cfg(feature = "ext-roadmaps")]
-            Command::Phase {
-                command: PhaseCommand::Show { numbered, .. },
-            } => *numbered,
             #[cfg(feature = "ext-plans")]
             Command::Plan {
                 command: PlanCommand::Show { numbered, .. },
@@ -699,263 +685,6 @@ impl Command {
             _ => false,
         }
     }
-}
-
-#[cfg(feature = "ext-roadmaps")]
-#[derive(Subcommand)]
-pub(crate) enum PhaseCommand {
-    /// Create a new phase in a roadmap.
-    Create {
-        /// Phase slug; the phase's file is `<slug>.md` (`roadmap` and `phase-<n>-…` slugs are refused).
-        slug: String,
-        /// Human-readable title.
-        #[arg(long)]
-        title: Option<String>,
-        /// Roadmap to add the phase to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Explicit phase number (auto-assigned if omitted). A number a
-        /// phase already holds inserts the new phase there, moving that
-        /// phase and every later one up by one.
-        #[arg(long)]
-        number: Option<u32>,
-        /// Comma-separated tags.
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Estimated difficulty (trivial, easy, moderate, hard).
-        #[arg(long)]
-        difficulty: Option<Difficulty>,
-        /// Model tier that should run the phase (small, medium, large, frontier).
-        #[arg(long)]
-        model: Option<ModelTier>,
-        /// Body content for the phase. Accepts any text verbatim
-        /// (backticks, em-dashes, other Unicode/punctuation included) and
-        /// always takes precedence over stdin — stdin is never read once
-        /// this is set.
-        #[arg(long)]
-        body: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// List phases in a roadmap.
-    List {
-        /// Roadmap to list phases for.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Show only active work: in-progress, needs-review, and reviewed
-        /// phases.
-        #[arg(long)]
-        active: bool,
-    },
-    /// Show a phase.
-    Show {
-        /// Phase stem or number (e.g. phase-1-core or 1).
-        stem: String,
-        /// Roadmap the phase belongs to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress body content in output.
-        #[arg(long)]
-        no_body: bool,
-        /// Read the body as it was at a specific git revision.
-        #[arg(long)]
-        at: Option<String>,
-        /// Print only the body, each line prefixed with its 1-based number
-        /// (`cat -n` style: the number right-aligned in 6 columns, a tab,
-        /// then the line) — the numbering `review comment --line` anchors
-        /// to. Composes with `--at`; refused with `--format json`/`table`.
-        #[arg(long, conflicts_with = "no_body")]
-        numbered: bool,
-    },
-    /// List every committed revision of a phase, oldest first, with its
-    /// status and difficulty at that revision (`--format json`: the full
-    /// frontmatter and body of each).
-    History {
-        /// Phase stem or number (e.g. phase-1-core or 1).
-        stem: String,
-        /// Roadmap the phase belongs to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Update a phase's status, title, and/or body.
-    Update {
-        /// Phase stem or number (e.g. phase-1-core or 1).
-        stem: String,
-        /// Apply difficulty/body only if this full phase snapshot still matches
-        /// and both difficulty and model remain unset. From phase show JSON.
-        #[arg(long, requires = "difficulty", conflicts_with_all = ["status", "title", "tags", "add_tag", "remove_tag", "clear_difficulty", "model", "clear_model", "clear_body", "reason", "clear_reason", "commit", "start_commit"])]
-        expected_estimate_snapshot: Option<String>,
-        /// New status (omit to preserve existing).
-        #[arg(long)]
-        status: Option<PhaseStatus>,
-        /// New title (renames the phase in place; the stem/number is unchanged).
-        #[arg(long)]
-        title: Option<String>,
-        /// Roadmap the phase belongs to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// New comma-separated tags (replaces existing).
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Add tag(s) to the current list; others are kept. Repeatable and
-        /// comma-separated.
-        #[arg(long = "add-tag", value_delimiter = ',', conflicts_with = "tags")]
-        add_tag: Vec<String>,
-        /// Remove tag(s) from the current list; others are kept, and removing
-        /// the last tag leaves none. Repeatable and comma-separated.
-        #[arg(long = "remove-tag", value_delimiter = ',', conflicts_with = "tags")]
-        remove_tag: Vec<String>,
-        /// New estimated difficulty (trivial, easy, moderate, hard).
-        #[arg(long, conflicts_with = "clear_difficulty")]
-        difficulty: Option<Difficulty>,
-        /// Remove the difficulty from this phase.
-        #[arg(long, conflicts_with = "difficulty")]
-        clear_difficulty: bool,
-        /// New model tier (small, medium, large, frontier).
-        #[arg(long, conflicts_with = "clear_model")]
-        model: Option<ModelTier>,
-        /// Remove the model tier from this phase.
-        #[arg(long, conflicts_with = "model")]
-        clear_model: bool,
-        /// Body content for the phase. Accepts any text verbatim
-        /// (backticks, em-dashes, other Unicode/punctuation included) and
-        /// always takes precedence over stdin — stdin is never read once
-        /// this is set.
-        #[arg(long, conflicts_with = "clear_body")]
-        body: Option<String>,
-        /// Clear an existing body (replace it with an empty string).
-        #[arg(long, conflicts_with = "body")]
-        clear_body: bool,
-        /// Escalation reason to record when parking the phase as blocked.
-        #[arg(long, conflicts_with = "clear_reason")]
-        reason: Option<String>,
-        /// Remove the recorded blocked reason from this phase.
-        #[arg(long, conflicts_with = "reason")]
-        clear_reason: bool,
-        /// Git commit SHA to associate with phase completion.
-        #[arg(long)]
-        commit: Option<String>,
-        /// Operator bypass of the `reviewed` gate's record checks, with the
-        /// reason recorded on the phase.
-        ///
-        /// Waives the approved-plan and approving-change-review preconditions
-        /// only — a dirty worktree still refuses. Requires
-        /// `--status reviewed`. Operator-only: it is for a human who has
-        /// decided to waive the record checks, and no automated lane passes
-        /// it.
-        #[arg(long, value_name = "REASON")]
-        override_gate: Option<String>,
-        /// Records this phase's write-once `started_head` — the full commit
-        /// SHA the roadmap worktree was at when this phase's own work began
-        /// — so `rdm review source`'s default base reviews exactly this
-        /// phase's commits rather than every earlier phase's too.
-        ///
-        /// Independent of `--status`: pass alone, or combined with any
-        /// status transition. Refuses to overwrite an already-recorded
-        /// value. The dispatch skill records this from its pinned head
-        /// immediately before the phase's first implementer dispatch.
-        #[arg(long, value_name = "SHA")]
-        start_commit: Option<String>,
-        #[command(flatten)]
-        source: Box<ReviewSourceArgs>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// Remove a phase from a roadmap.
-    Remove {
-        /// Phase stem or number (e.g. phase-1-core or 1).
-        stem: String,
-        /// Roadmap the phase belongs to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Reorder a roadmap's phases, numbering them 1..=N: move one phase
-    /// with `<stem> --to <n>`, or set the whole order with `--order`.
-    ///
-    /// Only each phase's `phase:` field and the roadmap's `phases` list
-    /// change; no file is renamed, so every link and review target keeps
-    /// naming the same phase.
-    Renumber {
-        /// Phase stem or number to move (with --to).
-        #[arg(
-            required_unless_present = "order",
-            conflicts_with = "order",
-            requires = "to"
-        )]
-        stem: Option<String>,
-        /// New 1-based position for the phase.
-        #[arg(long, requires = "stem")]
-        to: Option<u32>,
-        /// The whole order: every phase of the roadmap exactly once (stems
-        /// or numbers, space- or comma-separated).
-        #[arg(long, num_args = 1.., value_delimiter = ',')]
-        order: Option<Vec<String>>,
-        /// Roadmap whose phases to reorder.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Split a phase: add a new phase right after it (or before it, with
-    /// `--before`) from the bodies you give, and number the roadmap's
-    /// phases 1..=N.
-    ///
-    /// rdm never decides where to cut the prose: `--body` is the new
-    /// phase's body and `--source-body`, if given, replaces the source's.
-    /// No file is renamed; reviews and links of the source stay on it. A
-    /// `done` or `wont-fix` phase cannot be split.
-    Split {
-        /// Stem or number of the phase to split.
-        stem: String,
-        /// The new phase's slug; its file is `<slug>.md` (refused as
-        /// `phase create` refuses it).
-        #[arg(long)]
-        slug: String,
-        /// The new phase's title.
-        #[arg(long)]
-        title: String,
-        /// The new phase's body. Accepts any text verbatim (backticks,
-        /// em-dashes, other Unicode/punctuation included) and always takes
-        /// precedence over stdin — stdin is never read once this is set.
-        #[arg(long)]
-        body: Option<String>,
-        /// A new body for the source phase (kept as it is when omitted).
-        #[arg(long)]
-        source_body: Option<String>,
-        /// Insert the new phase ahead of the source instead of after it.
-        #[arg(long)]
-        before: bool,
-        /// Roadmap the phase belongs to.
-        #[arg(long)]
-        roadmap: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
 }
 
 #[cfg(feature = "ext-plans")]
@@ -1320,6 +1049,7 @@ pub(crate) enum HookCommand {
     Uninstall,
 }
 
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 #[derive(clap::Args, Debug, Clone, Default)]
 pub(crate) struct ReviewSourceArgs {
     /// Existing registered source checkout (task bindings also require --base).

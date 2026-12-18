@@ -30,8 +30,6 @@ pub mod model;
 #[cfg(feature = "ext-roadmaps")]
 pub mod next;
 pub mod op;
-#[cfg(feature = "ext-roadmaps")]
-pub mod phase;
 #[cfg(feature = "ext-plans")]
 pub mod plan;
 pub mod project;
@@ -185,28 +183,17 @@ pub fn resolve_review_body(body_flag: Option<String>, no_edit: bool) -> Result<O
 
 /// Map a [`rdm_core::error::Error::BodyClobberRefused`] into an actionable
 /// CLI error message that points at `--clear-body`.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-plans"))]
+#[cfg(feature = "ext-plans")]
 pub fn map_body_clobber(err: anyhow::Error) -> anyhow::Error {
     let refused = matches!(
         err.downcast_ref::<rdm_core::error::Error>(),
         Some(rdm_core::error::Error::BodyClobberRefused)
     );
     // `plan update`'s refusal arrives wrapped by the plans extension.
-    #[cfg(feature = "ext-plans")]
     let refused = refused
         || matches!(
             err.downcast_ref::<rdm_ext_plans::Error>(),
             Some(rdm_ext_plans::Error::Core(
-                rdm_core::error::Error::BodyClobberRefused
-            ))
-        );
-    // `roadmap update` and `phase update`'s refusal arrives wrapped by the
-    // roadmaps extension.
-    #[cfg(feature = "ext-roadmaps")]
-    let refused = refused
-        || matches!(
-            err.downcast_ref::<rdm_ext_roadmaps::Error>(),
-            Some(rdm_ext_roadmaps::Error::Core(
                 rdm_core::error::Error::BodyClobberRefused
             ))
         );
@@ -278,210 +265,8 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
     Ok(())
 }
 
-/// Where `rdm phase update`/`rdm task update` prepare a status write: the
-/// plan repo's store, the workspace the invoking environment selects, and
-/// the extension host the worktree side is called through — built only
-/// when the write asks something of it.
-#[cfg(feature = "ext-roadmaps")]
-pub(crate) struct CommandSite<'a> {
-    store: &'a mut AppStore,
-    workspace: crate::workspace::WorkspaceOwner,
-    global: &'a rdm_core::config::GlobalConfig,
-    host: Option<rdm_host::ExtensionHost<'static>>,
-}
-
-#[cfg(feature = "ext-roadmaps")]
-impl<'a> CommandSite<'a> {
-    /// The site of a write on `project` over the plan repo at `root`, with
-    /// the workspace discovered as the commands discover it.
-    pub(crate) fn new(
-        store: &'a mut AppStore,
-        root: &Path,
-        project: &str,
-        global: &'a rdm_core::config::GlobalConfig,
-    ) -> CommandSite<'a> {
-        let workspace = crate::workspace::WorkspaceOwner::discover(store, root, Some(project));
-        CommandSite {
-            store,
-            workspace,
-            global,
-            host: None,
-        }
-    }
-}
-
-/// A command's write calls the worktree side as a top-level operation call
-/// of its own, through [`crate::extensions::host`], with the workspace
-/// attached; its invoking checkout is the cwd's.
-#[cfg(feature = "ext-roadmaps")]
-impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
-    type Store = AppStore;
-
-    fn store(&self) -> &AppStore {
-        self.store
-    }
-
-    fn call(
-        &mut self,
-        op: &str,
-        input: serde_json::Value,
-    ) -> std::result::Result<serde_json::Value, rdm_host::Error> {
-        let global = self.global;
-        let host = self
-            .host
-            .get_or_insert_with(|| crate::extensions::host(global));
-        let context = rdm_host::CallContext::new(None);
-        host.call(
-            rdm_host::Ports::new(&mut *self.store, &context).with_workspace(self.workspace.ports()),
-            op,
-            input,
-        )
-        .map(|outcome| outcome.output)
-    }
-
-    fn with_env<R>(
-        &self,
-        f: impl FnOnce(&AppStore, &rdm_core::ops::status_write::StatusWriteEnv<'_>) -> R,
-    ) -> R {
-        f(self.store, &self.workspace.status_env())
-    }
-}
-
-/// Prepares a `phase update`/`task update` status write at `site` through
-/// [`rdm_extkit::status::prepare_write`], the sequence the `phase.update`
-/// and `task.update` operations run: the worktree side through the host's
-/// `worktree.status` operation (handed `started_head`, the item's recorded
-/// one, which the caller read), the stamp from the invoking checkout, then
-/// the `reviewed` gate's setting `gate_enabled`. `kit` names the extension
-/// whose operation the command mirrors, the namespace of a refusal's code.
-///
-/// # Errors
-///
-/// The worktree side's error, the write's refusal, then the gate setting's
-/// error, each with its own message.
-#[cfg(feature = "ext-roadmaps")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_status_write<E: std::fmt::Display>(
-    kit: rdm_extkit::Kit,
-    mut site: CommandSite<'_>,
-    project: &str,
-    request: &rdm_core::ops::status_write::StatusWriteRequest<'_>,
-    started_head: Option<String>,
-    start_commit: Option<String>,
-    reviewed: bool,
-    gate_enabled: std::result::Result<bool, E>,
-) -> Result<rdm_extkit::status::PreparedWrite> {
-    use rdm_core::ops::status_write::StatusWriteError;
-    use rdm_extkit::status::PrepareError;
-    rdm_extkit::status::prepare_write(
-        kit,
-        &mut site,
-        project,
-        request,
-        started_head,
-        start_commit,
-        reviewed,
-        gate_enabled,
-    )
-    .map_err(|err| match err {
-        PrepareError::Worktree(err) => anyhow::Error::new(err),
-        PrepareError::Write(StatusWriteError::Core(err)) => anyhow::Error::new(err),
-        PrepareError::Write(StatusWriteError::Refused(message)) => anyhow::anyhow!("{message}"),
-        PrepareError::GateSetting(err) => anyhow::anyhow!("{err}"),
-    })
-}
-
-/// The `gate_override` update a `phase update`/`task update` write of
-/// `item` stamps, as the `reviewed` gate decides it.
-///
-/// `reviewed` says whether the write sets status `reviewed`; `enabled`
-/// whether the gate is enabled for `project`; `observed` is the worktree
-/// observation [`prepare_status_write`] handed back, present only when the
-/// gate is enabled and the write lands on `reviewed`. The operator's
-/// `--override-gate` reason and its actor reach the gate as an operation
-/// would hand them: a `gate.override` entry in a call context of that
-/// actor.
-///
-/// The gate reads its plans and reviews through the host's `plan.list` and
-/// `review.records`, so a write that lands on `reviewed` builds this
-/// build's host ([`crate::extensions::host`], from `global`) and runs the
-/// gate joined to `store` ([`hosted`]); a write that does not land there is
-/// never gated and builds none, stamping the update the gate gives it
-/// without reads (`rdm_ext_gates::ungated`). The host is a second one, beside the one
-/// [`prepare_status_write`]'s [`CommandSite`] builds for the worktree side:
-/// that one is the site's own, consumed with it, and is built only when the
-/// worktree side is asked something.
-///
-/// This is the one place the CLI names `rdm_ext_gates`: a build without the
-/// `ext-gates` feature refuses an override (nothing is there to record it)
-/// and fails closed on an enabled gate — a path the requirement check
-/// already closes, since a repo that enables the gate requires the
-/// extension.
-///
-/// # Errors
-///
-/// The gate's refusal, as its own error; in a build without `ext-gates`,
-/// a refusal of the override or of the enabled gate.
-#[cfg(feature = "ext-roadmaps")]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reviewed_gate_update(
-    store: &mut AppStore,
-    global: &rdm_core::config::GlobalConfig,
-    project: &str,
-    item: &rdm_core::item_ref::ItemRef,
-    reviewed: bool,
-    enabled: bool,
-    observed: Option<rdm_core::worktree::WorktreeObservation>,
-    override_reason: Option<&str>,
-    actor: Option<&str>,
-) -> Result<rdm_core::ops::GateOverrideUpdate> {
-    #[cfg(feature = "ext-gates")]
-    {
-        let mut context = rdm_host::CallContext::new(actor.map(str::to_string));
-        if let Some(reason) = override_reason {
-            context = context.with_entry(
-                rdm_ext_gates::GATE_OVERRIDE,
-                serde_json::Value::String(reason.to_string()),
-            )?;
-        }
-        let gate = rdm_ext_gates::ReviewedGate::from_context(enabled, observed, &context)?;
-        if let Some(update) = rdm_ext_gates::ungated(reviewed) {
-            return Ok(update);
-        }
-        let mut host = crate::extensions::host(global);
-        Ok(rdm_ext_gates::decide(
-            &mut hosted(store, &mut host),
-            project,
-            item,
-            reviewed,
-            &gate,
-        )?)
-    }
-    #[cfg(not(feature = "ext-gates"))]
-    {
-        let _ = (store, global, item, observed, actor);
-        if override_reason.is_some() {
-            bail!(
-                "--override-gate has nothing to bypass: this rdm was built without the gates \
-                 extension"
-            );
-        }
-        if reviewed && enabled {
-            bail!(
-                "the `reviewed` gate is enabled for project `{project}` but this rdm was built \
-                 without the gates extension to enforce it — use an rdm built with the `gates` \
-                 extension"
-            );
-        }
-        Ok(rdm_core::ops::GateOverrideUpdate::ClearOnLeavingReviewed)
-    }
-}
-
 /// The source binding `args` asks for.
-#[cfg(any(
-    feature = "ext-roadmaps",
-    all(feature = "git", feature = "ext-reviews")
-))]
+#[cfg(all(feature = "git", feature = "ext-reviews"))]
 pub(crate) fn source_binding(
     args: &crate::cli::ReviewSourceArgs,
 ) -> rdm_core::ops::status_write::SourceBinding {
@@ -645,170 +430,6 @@ mod make_store_tests {
     }
 }
 
-/// `phase update`/`task update` reach the worktree side of their write
-/// through the host's `worktree.status` operation, as `phase.update` and
-/// `task.update` do. With no extension offering it — what a build without
-/// `ext-worktrees` has, here a host of the kernel alone — a binding or a
-/// start commit is refused with the operations' own refusal, and a
-/// `reviewed` write goes unobserved.
-#[cfg(test)]
-mod prepare_status_write_tests {
-    use super::*;
-    use rdm_core::item_ref::ItemRef;
-    use rdm_core::ops::status_write::{SourceBinding, StatusWriteRequest};
-
-    fn request(source: SourceBinding) -> StatusWriteRequest<'static> {
-        StatusWriteRequest {
-            item: ItemRef::Phase {
-                roadmap: "alpha".to_string(),
-                stem: "phase-1-one".to_string(),
-            },
-            status_given: true,
-            needs_review: false,
-            source,
-            default_branch: "main",
-            siblings: rdm_core::ops::status_write::Siblings::None,
-        }
-    }
-
-    /// Prepares `request` over a fresh plan repo, with no workspace
-    /// discovered and the worktree side called through a host of the
-    /// kernel alone, the gate enabled.
-    fn prepare(
-        request: &StatusWriteRequest<'_>,
-        start_commit: Option<String>,
-        reviewed: bool,
-    ) -> Result<rdm_extkit::status::PreparedWrite> {
-        prepare_with(
-            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry()).build(),
-            request,
-            start_commit,
-            reviewed,
-        )
-    }
-
-    /// [`prepare`], with the worktree side called through `host`.
-    fn prepare_with(
-        host: rdm_host::ExtensionHost<'static>,
-        request: &StatusWriteRequest<'_>,
-        start_commit: Option<String>,
-        reviewed: bool,
-    ) -> Result<rdm_extkit::status::PreparedWrite> {
-        let dir = tempfile::TempDir::new().unwrap();
-        let mut store = make_init_store(dir.path()).unwrap();
-        let global = rdm_core::config::GlobalConfig::default();
-        let site = CommandSite {
-            store: &mut store,
-            workspace: crate::workspace::WorkspaceOwner::default(),
-            global: &global,
-            host: Some(host),
-        };
-        prepare_status_write(
-            rdm_extkit::Kit::new("roadmaps"),
-            site,
-            "demo",
-            request,
-            None,
-            start_commit,
-            reviewed,
-            Ok::<bool, String>(true),
-        )
-    }
-
-    #[test]
-    fn a_source_binding_without_the_worktrees_extension_is_refused() {
-        let binding = SourceBinding {
-            path: Some("/wt/alpha".to_string()),
-            ..SourceBinding::default()
-        };
-        let Err(err) = prepare(&request(binding), None, false) else {
-            panic!("a source binding was prepared with no worktrees extension");
-        };
-        assert_eq!(
-            format!("{err:#}"),
-            "explicit source binding needs the `worktrees` extension, which is not registered"
-        );
-    }
-
-    #[test]
-    fn a_start_commit_without_the_worktrees_extension_is_refused() {
-        let Err(err) = prepare(
-            &request(SourceBinding::default()),
-            Some("d".repeat(40)),
-            false,
-        ) else {
-            panic!("a start commit was prepared with no worktrees extension");
-        };
-        assert_eq!(
-            format!("{err:#}"),
-            "--start-commit needs the `worktrees` extension, which is not registered"
-        );
-    }
-
-    #[test]
-    fn a_reviewed_write_without_the_worktrees_extension_goes_unobserved() {
-        let prepared = prepare(&request(SourceBinding::default()), None, true).unwrap();
-        assert!(prepared.gate_enabled);
-        assert!(prepared.observed.is_none());
-    }
-
-    /// A `worktrees` extension whose `worktree.status` fails on a core
-    /// error with a cause.
-    struct FailingWorktrees;
-
-    impl rdm_host::Extension for FailingWorktrees {
-        fn manifest(
-            &mut self,
-        ) -> std::result::Result<rdm_host::Manifest, rdm_host::ExtensionError> {
-            rdm_extkit::Kit::new("worktrees").manifest(
-                "1.0.0",
-                vec![rdm_host::OperationSpec {
-                    name: rdm_extkit::status::WORKTREE_STATUS.to_string(),
-                    summary: "fails".to_string(),
-                    input: serde_json::json!({ "type": "object" }),
-                    output: serde_json::json!({ "type": "object" }),
-                    mutates: false,
-                    hints: rdm_host::AdapterHints::default(),
-                    renders: Vec::new(),
-                    view: false,
-                }],
-            )
-        }
-
-        fn call(
-            &mut self,
-            _: &str,
-            _: serde_json::Value,
-            _: &mut dyn rdm_host::Host,
-        ) -> std::result::Result<serde_json::Value, rdm_host::ExtensionError> {
-            Err(rdm_extkit::Kit::new("worktrees").core(
-                rdm_core::error::Error::PathResolutionFailed {
-                    path: "/wt/alpha".into(),
-                    source: std::io::Error::other("permission denied"),
-                },
-            ))
-        }
-    }
-
-    #[test]
-    fn a_worktree_side_failure_keeps_its_cause_chain() {
-        let host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
-            .extension(Box::new(FailingWorktrees))
-            .build();
-        let binding = SourceBinding {
-            path: Some("/wt/alpha".to_string()),
-            ..SourceBinding::default()
-        };
-        let Err(err) = prepare_with(host, &request(binding), None, false) else {
-            panic!("a failing worktree side was prepared");
-        };
-        assert_eq!(
-            format!("{err:#}"),
-            "failed to resolve path: /wt/alpha: permission denied"
-        );
-    }
-}
-
 #[cfg(all(test, feature = "git"))]
 mod resolve_review_body_tests {
     use super::*;
@@ -945,29 +566,8 @@ pub fn resolve_applied_commit(
 }
 
 // No `#[cfg(not(feature = "git"))]` counterpart: unlike `--start-commit`
-// (validated by call sites in `phase.rs`/`task.rs` that exist in every
-// build), `--applied-commit` is only reachable through the `review update`
+// (validated by the `phase.update`/`task.update` operations, which exist in
+// every build), `--applied-commit` is only reachable through the `review update`
 // subcommand, which is itself gated on `git` and `ext-reviews` in its
 // entirety (see `Command::Review` in `cli.rs`) — there is no other call
 // site for a stub to serve.
-
-/// One human-readable line of `phase history` / `task history`: short sha,
-/// commit date, status, difficulty and the commit summary. `fields` is the
-/// `(status, difficulty)` of a parsed revision; an unparseable or removing
-/// revision says so instead.
-#[cfg(feature = "ext-roadmaps")]
-pub(crate) fn history_line<T>(
-    entry: &rdm_core::ops::history::HistoryEntry<T>,
-    fields: Option<(String, String)>,
-) -> String {
-    use rdm_core::ops::history::HistoryEntry;
-    let rev = entry.revision();
-    let short: String = rev.sha.chars().take(8).collect();
-    let date = rev.committed_at.format("%Y-%m-%d %H:%M");
-    let middle = match (entry, fields) {
-        (HistoryEntry::Removed { .. }, _) => "(removed)".to_string(),
-        (HistoryEntry::Unparseable { .. }, _) | (_, None) => "(unparseable)".to_string(),
-        (_, Some((status, difficulty))) => format!("{status:<13} {difficulty:<9}"),
-    };
-    format!("{short}  {date}  {middle}  {}", rev.summary)
-}
