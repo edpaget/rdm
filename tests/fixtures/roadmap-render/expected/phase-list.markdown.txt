@@ -1,10 +1,8 @@
 $ rdm phase list --roadmap alpha --format markdown --project test
 status: 0
 --- stdout
-## Phases
-
 | # | Phase | Status | Difficulty | Model | Stem |
-|---:|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- |
 | 1 | One | done | - | - | phase-1-one |
 | 2 | Two | in-progress | - | - | phase-2-two |
 | 3 | Three | not-started | moderate | large | phase-3-three |

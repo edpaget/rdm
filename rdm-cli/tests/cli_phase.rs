@@ -249,7 +249,10 @@ fn phase_create_human_output_is_exact() {
         ])
         .assert()
         .success()
-        .stdout("Created phase 'core' in roadmap 'two-way'\n");
+        .stdout(
+            "Created phase 'core' in roadmap 'two-way'.\n\n\
+             Next: rdm phase show core --project fbm --roadmap two-way\n",
+        );
 }
 
 #[test]
@@ -514,13 +517,9 @@ fn phase_list() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("| # | Phase | Status | Difficulty | Model | Stem |")
-                .and(predicate::str::contains(
-                    "| 1 | Core Valuation | not-started | - | - | core |",
-                ))
-                .and(predicate::str::contains(
-                    "| 2 | Keeper Service | not-started | - | - | service |",
-                )),
+            "#  Phase           Status       Difficulty  Model  Stem\n\
+             1  Core Valuation  not-started  -           -      core\n\
+             2  Keeper Service  not-started  -           -      service\n",
         );
 }
 
@@ -945,11 +944,8 @@ fn phase_list_shows_difficulty_and_model_columns() {
         .assert()
         .success()
         .stdout(
-            predicate::str::contains("| # | Phase | Status | Difficulty | Model | Stem |").and(
-                predicate::str::contains(
-                    "| 1 | Core Valuation | not-started | moderate | medium | core |",
-                ),
-            ),
+            "#  Phase           Status       Difficulty  Model   Stem\n\
+             1  Core Valuation  not-started  moderate    medium  core\n",
         );
 
     // JSON list carries the fields
@@ -2025,7 +2021,9 @@ fn phase_update_empty_body_refuses_clobber() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--clear-body"));
+        .stderr(predicate::str::contains(
+            "refusing to overwrite non-empty body with an empty value",
+        ));
 
     let phase_file = dir.path().join("projects/fbm/roadmaps/two-way/core.md");
     let content = fs::read_to_string(&phase_file).unwrap();

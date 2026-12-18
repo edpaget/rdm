@@ -16,5 +16,5 @@ status: 0
 | 3 | Three | not-started |
 | 4 | Four | blocked |
 
-> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
+> **Next:** `rdm phase show phase-2-two --project test --roadmap alpha`
 --- stderr

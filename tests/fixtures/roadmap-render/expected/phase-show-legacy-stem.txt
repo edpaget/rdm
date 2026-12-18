@@ -7,7 +7,7 @@ Stem: phase-1-legacy
 Status: done
 Completed: 2026-01-03
 
-Next: rdm phase show bare --roadmap mixed --project test
+Next: rdm phase show bare --project test --roadmap mixed
 --- stderr
 $ rdm phase show 1 --roadmap mixed --no-body --project test
 status: 0
@@ -18,5 +18,5 @@ Stem: phase-1-legacy
 Status: done
 Completed: 2026-01-03
 
-Next: rdm phase show bare --roadmap mixed --project test
+Next: rdm phase show bare --project test --roadmap mixed
 --- stderr

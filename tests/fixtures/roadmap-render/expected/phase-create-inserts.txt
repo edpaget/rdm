@@ -26,19 +26,20 @@ rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
 $ rdm phase create mid --title Mid --number 2 --roadmap alpha --no-edit --project test
 status: 0
 --- stdout
-Created phase 'mid' in roadmap 'alpha'
+Created phase 'mid' in roadmap 'alpha'.
+
+Next: rdm phase show mid --project test --roadmap alpha
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Mid | not-started | - | - | mid |
-| 3 | Two | in-progress | - | - | phase-2-two |
-| 4 | Three | not-started | moderate | large | phase-3-three |
-| 5 | Four | blocked | - | - | phase-4-four |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Mid    not-started  -           -      mid
+3  Two    in-progress  -           -      phase-2-two
+4  Three  not-started  moderate    large  phase-3-three
+5  Four   blocked      -           -      phase-4-four
 --- stderr
 
   (6 uncommitted change(s) — run `rdm status` for details)

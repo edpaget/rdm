@@ -1,8 +1,9 @@
 //! Roadmap and phase rendering: `rdm list` and `rdm phase show|list` in the
 //! terminal and Markdown flavors, built on [`rdm_core::display`]'s document
 //! builder and the metadata helpers it shares with the other kinds' views;
-//! and [`view`], the views of the roadmap operations' output, through which
-//! every `rdm roadmap` command prints its text and markdown.
+//! and [`view`], the views of the roadmap and phase operations' output,
+//! through which every `rdm roadmap` and `rdm phase` command prints its text
+//! and markdown.
 
 use crate::model::{Phase, Roadmap};
 use rdm_core::ast;
@@ -313,11 +314,14 @@ pub fn format_roadmap_list_md(entries: &[RoadmapWithPhases]) -> String {
     build_roadmap_list(entries, RenderFlavor::Markdown).to_string()
 }
 
-/// The views of the roadmap operations' output (`Extension::view`): each
+/// The views of the roadmap and phase operations' output (`Extension::view`): each
 /// decodes the operation's JSON output and describes it in the shared
 /// rendering vocabulary, which the adapter renders as text or markdown.
 pub mod view {
-    use rdm_core::display::{has_tags, join_tags};
+    use chrono::{DateTime, Utc};
+    use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
+    use rdm_core::json::PlanRefJson;
+    use rdm_core::model::GateOverride;
     use rdm_host::{NextStep, View};
     use serde::Deserialize;
     use serde_json::{Value, json};
@@ -599,6 +603,287 @@ pub mod view {
         Ok(View::new().paragraph(format!("{done} roadmap '{slug}'.")))
     }
 
+    /// What `phase.show` returns — and every operation that returns the
+    /// phase it wrote — as far as a view reads it.
+    #[derive(Deserialize)]
+    struct ShownPhase {
+        project: String,
+        roadmap: String,
+        stem: String,
+        phase: u32,
+        title: String,
+        status: String,
+        #[serde(default)]
+        revision: Option<String>,
+        #[serde(default)]
+        difficulty: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        blocked_reason: Option<String>,
+        #[serde(default)]
+        gate_override: Option<GateOverride>,
+        #[serde(default)]
+        completed: Option<String>,
+        #[serde(default)]
+        commit: Option<String>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+        #[serde(default)]
+        plans: Vec<PlanRefJson>,
+        #[serde(default)]
+        prev_phase: Option<String>,
+        #[serde(default)]
+        next_phase: Option<String>,
+        #[serde(default)]
+        body: String,
+    }
+
+    /// One row of `phase.list` and `phase.renumber`.
+    #[derive(Deserialize)]
+    struct PhaseSummary {
+        number: u32,
+        stem: String,
+        title: String,
+        status: String,
+        #[serde(default)]
+        difficulty: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    }
+
+    /// One entry of `phase.history`.
+    #[derive(Deserialize)]
+    struct Revision {
+        sha: String,
+        committed_at: DateTime<Utc>,
+        summary: String,
+        state: String,
+        #[serde(default)]
+        frontmatter: Option<Value>,
+    }
+
+    fn shown_phase(output: &Value) -> Result<ShownPhase, serde_json::Error> {
+        serde_json::from_value(output.clone())
+    }
+
+    /// The next step showing phase `stem` of `roadmap` in `project`.
+    fn phase_step(project: &str, roadmap: &str, stem: &str) -> Option<NextStep> {
+        Some(NextStep {
+            op: "phase.show".to_string(),
+            input: json!({ "project": project, "roadmap": roadmap, "stem": stem }),
+        })
+    }
+
+    /// How to show phase `stem` of `roadmap` in `project`, for an adapter
+    /// that cannot spell the next step.
+    fn phase_command(project: &str, roadmap: &str, stem: &str) -> String {
+        format!("rdm phase show {stem} --roadmap {roadmap} --project {project}")
+    }
+
+    /// `view` with a hint to show `phase`.
+    fn phase_hint(view: View, phase: &ShownPhase) -> View {
+        view.hint(
+            format!(
+                "show it with `rdm phase show {} --roadmap {}`",
+                phase.stem, phase.roadmap
+            ),
+            phase_step(&phase.project, &phase.roadmap, &phase.stem),
+        )
+    }
+
+    /// `phase.show`: the number and title, the metadata fields present, the
+    /// body when there is one, and how to show the previous and the next
+    /// phase, for each that exists.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a phase.
+    pub fn phase_show(output: &Value) -> Result<View, serde_json::Error> {
+        let phase = shown_phase(output)?;
+        let mut fields = vec![("Stem", phase.stem.clone())];
+        if let Some(revision) = phase.revision {
+            fields.push(("Revision", revision));
+        }
+        fields.push(("Status", phase.status));
+        if let Some(difficulty) = phase.difficulty {
+            fields.push(("Difficulty", difficulty));
+        }
+        if let Some(model) = phase.model {
+            fields.push(("Model", model));
+        }
+        if let Some(reason) = phase.blocked_reason {
+            fields.push(("Blocked reason", reason));
+        }
+        if let Some(gate_override) = &phase.gate_override {
+            fields.push(("Gate override", gate_override_label(gate_override)));
+        }
+        if let Some(completed) = phase.completed {
+            fields.push(("Completed", completed));
+        }
+        if let Some(commit) = phase.commit {
+            fields.push(("Commit", commit));
+        }
+        if let Some(tags) = phase.tags {
+            fields.push(("Tags", tags.join(", ")));
+        }
+        if let Some(plans) = plans_label(&phase.plans) {
+            fields.push(("Plans", plans));
+        }
+        let mut view = View::new()
+            .heading(1, format!("Phase {}: {}", phase.phase, phase.title))
+            .fields(fields);
+        if !phase.body.is_empty() {
+            view = view.body(phase.body);
+        }
+        let (project, roadmap) = (&phase.project, &phase.roadmap);
+        if let Some(prev) = &phase.prev_phase {
+            view = view.hint_labelled(
+                "Prev",
+                phase_command(project, roadmap, prev),
+                phase_step(project, roadmap, prev),
+            );
+        }
+        if let Some(next) = &phase.next_phase {
+            view = view.hint(
+                phase_command(project, roadmap, next),
+                phase_step(project, roadmap, next),
+            );
+        }
+        Ok(view)
+    }
+
+    /// `phase.list` and `phase.renumber`: a table of number, title, status,
+    /// estimate and stem, `-` for an estimate not set.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a phase list.
+    pub fn phase_list(output: &Value) -> Result<View, serde_json::Error> {
+        let phases: Vec<PhaseSummary> = serde_json::from_value(output.clone())?;
+        let unset = || "-".to_string();
+        let rows = phases
+            .into_iter()
+            .map(|phase| {
+                vec![
+                    phase.number.to_string(),
+                    phase.title,
+                    phase.status,
+                    phase.difficulty.unwrap_or_else(unset),
+                    phase.model.unwrap_or_else(unset),
+                    phase.stem,
+                ]
+            })
+            .collect();
+        Ok(View::new().table(
+            ["#", "Phase", "Status", "Difficulty", "Model", "Stem"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            rows,
+            Some("No phases yet.".to_string()),
+        ))
+    }
+
+    /// `phase.history`: one row per committed revision, oldest first — its
+    /// short SHA, commit time, status and difficulty (`-` when unset) or
+    /// `(removed)` / `(unparseable)`, and commit summary.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a history.
+    pub fn phase_history(output: &Value) -> Result<View, serde_json::Error> {
+        let revisions: Vec<Revision> = serde_json::from_value(output.clone())?;
+        let rows = revisions
+            .into_iter()
+            .map(|revision| {
+                let field = |key: &str| {
+                    revision
+                        .frontmatter
+                        .as_ref()
+                        .and_then(|frontmatter| frontmatter.get(key))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                };
+                let (status, difficulty) = match (revision.state.as_str(), field("status")) {
+                    ("removed", _) => ("(removed)".to_string(), String::new()),
+                    (_, None) => ("(unparseable)".to_string(), String::new()),
+                    (_, Some(status)) => (
+                        status,
+                        field("difficulty").unwrap_or_else(|| "-".to_string()),
+                    ),
+                };
+                vec![
+                    revision.sha.chars().take(8).collect(),
+                    revision.committed_at.format("%Y-%m-%d %H:%M").to_string(),
+                    status,
+                    difficulty,
+                    revision.summary,
+                ]
+            })
+            .collect();
+        Ok(View::new().table(
+            ["Revision", "Committed", "Status", "Difficulty", "Summary"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            rows,
+            None,
+        ))
+    }
+
+    /// `phase.create`: what was created, and how to show it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a phase.
+    pub fn phase_create(output: &Value) -> Result<View, serde_json::Error> {
+        let phase = shown_phase(output)?;
+        let view = View::new().paragraph(format!(
+            "Created phase '{}' in roadmap '{}'.",
+            phase.stem, phase.roadmap
+        ));
+        Ok(phase_hint(view, &phase))
+    }
+
+    /// `phase.update`: the phase's status after the write.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not `{phase}`.
+    pub fn phase_update(output: &Value) -> Result<View, serde_json::Error> {
+        let phase = shown_phase(&output["phase"])?;
+        Ok(View::new().paragraph(format!("Updated '{}' → {}", phase.stem, phase.status)))
+    }
+
+    /// `phase.remove`: the phase the operation names —
+    /// `{removed: "phase/<roadmap>/<stem>"}`.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` names no document under `removed`.
+    pub fn phase_remove(output: &Value) -> Result<View, serde_json::Error> {
+        let named: String = serde_json::from_value(output["removed"].clone())?;
+        let reference = named.strip_prefix("phase/").unwrap_or(&named);
+        let (roadmap, stem) = reference.split_once('/').unwrap_or(("", reference));
+        Ok(View::new().paragraph(format!("Removed phase '{stem}' from roadmap '{roadmap}'.")))
+    }
+
+    /// `phase.split`: the new phase and the number it took, and how to show
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a phase.
+    pub fn phase_split(output: &Value) -> Result<View, serde_json::Error> {
+        let phase = shown_phase(output)?;
+        let view = View::new().paragraph(format!(
+            "Created phase '{}' at {} in roadmap '{}'.",
+            phase.stem, phase.phase, phase.roadmap
+        ));
+        Ok(phase_hint(view, &phase))
+    }
+
     #[cfg(test)]
     mod tests {
         use rdm_host::{Block, NoSpell};
@@ -801,6 +1086,185 @@ pub mod view {
             }
             assert!(moved(&json!({}), "deleted", "Deleted").is_err());
             assert!(show(&json!({ "slug": 1 })).is_err());
+        }
+
+        /// A phase's output, `extra` merged in.
+        fn shown(extra: Value) -> Value {
+            let mut out = json!({
+                "kind": "phase", "project": "p", "stem": "two", "phase": 2,
+                "title": "Second", "status": "in-progress", "roadmap": "r",
+                "ref": "r/two", "review_ref": "phase/r/two", "body": ""
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                out[key] = value.clone();
+            }
+            out
+        }
+
+        /// The labels and next steps of `view`'s hints, in order.
+        fn hints(view: &View) -> Vec<(Option<String>, NextStep)> {
+            view.blocks
+                .iter()
+                .filter_map(|block| match block {
+                    Block::Hint {
+                        next: Some(step),
+                        label,
+                        ..
+                    } => Some((label.clone(), step.clone())),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn show_step(stem: &str) -> NextStep {
+            NextStep {
+                op: "phase.show".to_string(),
+                input: json!({ "project": "p", "roadmap": "r", "stem": stem }),
+            }
+        }
+
+        #[test]
+        fn phase_show_lists_the_fields_present_and_the_body_when_there_is_one() {
+            let bare = phase_show(&shown(json!({}))).unwrap();
+            assert_eq!(
+                bare.text(&NoSpell),
+                "# Phase 2: Second\n\nStem: two\nStatus: in-progress\n"
+            );
+            assert!(hints(&bare).is_empty());
+            let full = phase_show(&shown(json!({
+                "revision": "abc123", "difficulty": "hard", "model": "large",
+                "blocked_reason": "waiting", "completed": "2026-01-02", "commit": "cafe",
+                "tags": ["a", "b"],
+                "gate_override": { "reason": "by hand", "actor": "ed", "at": "2026-01-03" },
+                "plans": [{ "slug": "pl", "title": "Plan", "status": "approved" }],
+                "body": "The body.\n"
+            })))
+            .unwrap();
+            assert_eq!(
+                full.text(&NoSpell),
+                "# Phase 2: Second\n\n\
+                 Stem: two\nRevision: abc123\nStatus: in-progress\nDifficulty: hard\n\
+                 Model: large\nBlocked reason: waiting\n\
+                 Gate override: by hand (by ed, 2026-01-03)\nCompleted: 2026-01-02\n\
+                 Commit: cafe\nTags: a, b\nPlans: pl (approved)\n\n\
+                 The body.\n"
+            );
+            assert!(phase_show(&json!({ "stem": 1 })).is_err());
+        }
+
+        #[test]
+        fn phase_show_points_at_each_neighbour_that_exists() {
+            let both = phase_show(&shown(
+                json!({ "prev_phase": "one", "next_phase": "three" }),
+            ))
+            .unwrap();
+            assert_eq!(
+                hints(&both),
+                [
+                    (Some("Prev".to_string()), show_step("one")),
+                    (None, show_step("three"))
+                ]
+            );
+            assert_eq!(
+                both.text(&NoSpell),
+                "# Phase 2: Second\n\nStem: two\nStatus: in-progress\n\n\
+                 Hint: rdm phase show one --roadmap r --project p\n\n\
+                 Hint: rdm phase show three --roadmap r --project p\n"
+            );
+            let first = phase_show(&shown(json!({ "next_phase": "three" }))).unwrap();
+            assert_eq!(hints(&first), [(None, show_step("three"))]);
+            let last = phase_show(&shown(json!({ "prev_phase": "one" }))).unwrap();
+            assert_eq!(hints(&last), [(Some("Prev".to_string()), show_step("one"))]);
+        }
+
+        #[test]
+        fn phase_list_is_a_table_with_a_dash_for_an_unset_estimate() {
+            let listed = phase_list(&json!([
+                {
+                    "number": 1, "stem": "one", "ref": "r/one", "review_ref": "phase/r/one",
+                    "title": "First", "status": "done", "difficulty": "easy", "model": "small"
+                },
+                {
+                    "number": 2, "stem": "two", "ref": "r/two", "review_ref": "phase/r/two",
+                    "title": "Second", "status": "not-started"
+                }
+            ]))
+            .unwrap();
+            assert_eq!(
+                listed.text(&NoSpell),
+                "#  Phase   Status       Difficulty  Model  Stem\n\
+                 1  First   done         easy        small  one\n\
+                 2  Second  not-started  -           -      two\n"
+            );
+            assert_eq!(
+                phase_list(&json!([])).unwrap().text(&NoSpell),
+                "No phases yet.\n"
+            );
+        }
+
+        #[test]
+        fn phase_history_shows_each_revision_and_a_removed_or_unparseable_one_as_such() {
+            let history = phase_history(&json!([
+                {
+                    "sha": "0123456789", "committed_at": "2026-01-01T00:00:00Z",
+                    "summary": "create", "state": "present",
+                    "frontmatter": { "status": "not-started" }
+                },
+                {
+                    "sha": "1123456789", "committed_at": "2026-01-02T00:00:00Z",
+                    "summary": "estimate", "state": "present",
+                    "frontmatter": { "status": "in-progress", "difficulty": "hard" }
+                },
+                {
+                    "sha": "abcdef0123", "committed_at": "2026-01-03T00:00:00Z",
+                    "summary": "break", "state": "unparseable", "error": "bad"
+                },
+                {
+                    "sha": "fedcba9876", "committed_at": "2026-01-04T00:00:00Z",
+                    "summary": "drop", "state": "removed"
+                }
+            ]))
+            .unwrap();
+            assert_eq!(
+                history.text(&NoSpell),
+                "Revision  Committed         Status         Difficulty  Summary\n\
+                 01234567  2026-01-01 00:00  not-started    -           create\n\
+                 11234567  2026-01-02 00:00  in-progress    hard        estimate\n\
+                 abcdef01  2026-01-03 00:00  (unparseable)              break\n\
+                 fedcba98  2026-01-04 00:00  (removed)                  drop\n"
+            );
+        }
+
+        #[test]
+        fn each_phase_write_says_what_it_wrote() {
+            let created = phase_create(&shown(json!({}))).unwrap();
+            assert_eq!(hints(&created), [(None, show_step("two"))]);
+            assert_eq!(
+                created.text(&NoSpell),
+                "Created phase 'two' in roadmap 'r'.\n\n\
+                 Hint: show it with `rdm phase show two --roadmap r`\n"
+            );
+            let split = phase_split(&shown(json!({}))).unwrap();
+            assert_eq!(hints(&split), [(None, show_step("two"))]);
+            assert_eq!(
+                split.text(&NoSpell),
+                "Created phase 'two' at 2 in roadmap 'r'.\n\n\
+                 Hint: show it with `rdm phase show two --roadmap r`\n"
+            );
+            assert_eq!(
+                phase_update(&json!({ "phase": shown(json!({})) }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Updated 'two' → in-progress\n"
+            );
+            assert_eq!(
+                phase_remove(&json!({ "removed": "phase/r/two" }))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Removed phase 'two' from roadmap 'r'.\n"
+            );
+            assert!(phase_update(&shown(json!({}))).is_err());
+            assert!(phase_remove(&json!({})).is_err());
         }
     }
 }

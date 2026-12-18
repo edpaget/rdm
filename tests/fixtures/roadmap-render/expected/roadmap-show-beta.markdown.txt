@@ -15,5 +15,5 @@ status: 0
 
 The beta roadmap.
 
-> **Hint:** rdm phase show phase-1-start --roadmap beta --project test
+> **Next:** `rdm phase show phase-1-start --project test --roadmap beta`
 --- stderr

@@ -9,8 +9,8 @@ status: 0
 --- stdout
 Updated 'phase-2-two' → needs-review
 --- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)
 warning: phase 'phase-2-two' is now needs-review, but HEAD has no new commit since the previous finalized phase — there may be nothing to review. Confirm this phase's work was committed before finalizing.
+  (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase show 2 --roadmap alpha --format json --project test
 status: 0
 --- stdout

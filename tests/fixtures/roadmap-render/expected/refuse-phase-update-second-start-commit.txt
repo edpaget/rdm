@@ -45,4 +45,4 @@ status: 0
 status: 1
 --- stdout
 --- stderr
-error: failed to update phase: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses
+error: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses

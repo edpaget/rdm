@@ -9,20 +9,18 @@ Next: rdm roadmap show delta --project test
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Two | in-progress | - | - | phase-2-two |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
 --- stderr
 
   (7 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap delta --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Three | not-started | moderate | large | phase-3-three |
-| 2 | Four | blocked | - | - | phase-4-four |
+#  Phase  Status       Difficulty  Model  Stem
+1  Three  not-started  moderate    large  phase-3-three
+2  Four   blocked      -           -      phase-4-four
 --- stderr
 
   (7 uncommitted change(s) — run `rdm status` for details)

@@ -7,12 +7,12 @@ $ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --sta
 status: 1
 --- stdout
 --- stderr
-error: failed to update phase: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives the plan and change-review records only.
+error: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives the plan and change-review records only.
 $ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --status reviewed --source {wt:roadmap-alpha} --base {head:repo} --override-gate no plan yet --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to update phase: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives the plan and change-review records only.
+error: refusing to mark this item reviewed: worktree <source>/repo__worktrees/roadmap-alpha has uncommitted changes: dirty.txt — commit or stash them, then retry. `--override-gate` does NOT bypass this check: it waives the plan and change-review records only.
 $ (in {repo}) RDM_GATES_REVIEWED="true" rdm phase update 1 --roadmap alpha --status reviewed --override-gate no plan yet --no-edit --project test
 status: 0
 --- stdout

@@ -4,14 +4,14 @@ status: 0
 [
   {
     "number": 2,
-    "stem": "phase-2-two",
     "ref": "alpha/phase-2-two",
     "review_ref": "phase/alpha/phase-2-two",
-    "title": "Two",
     "status": "in-progress",
+    "stem": "phase-2-two",
     "tags": [
       "parser"
-    ]
+    ],
+    "title": "Two"
   }
 ]
 --- stderr

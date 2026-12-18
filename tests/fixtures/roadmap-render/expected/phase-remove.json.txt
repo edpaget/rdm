@@ -1,17 +1,18 @@
 $ rdm phase remove 4 --roadmap alpha --format json --project test
 status: 0
 --- stdout
-Removed phase 'phase-4-four' from roadmap 'alpha'
+{
+  "removed": "phase/alpha/phase-4-four"
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Two | in-progress | - | - | phase-2-two |
-| 3 | Three | not-started | moderate | large | phase-3-three |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
+3  Three  not-started  moderate    large  phase-3-three
 --- stderr
 
   (3 uncommitted change(s) — run `rdm status` for details)

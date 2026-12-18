@@ -2,4 +2,4 @@ $ rdm phase update 2 --roadmap alpha --status done --override-gate because --no-
 status: 1
 --- stdout
 --- stderr
-error: --override-gate can only be used with --status reviewed — it bypasses the `reviewed` transition gate, and no other transition is gated
+error: `gate.override` can only be used with status reviewed — it bypasses the `reviewed` transition gate, and no other transition is gated

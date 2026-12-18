@@ -8,8 +8,8 @@ status: 0
 --- stdout
 Updated 'phase-1-one' → needs-review
 --- stderr
-  (staged in this session's changeset — run `rdm commit` to persist)
 warning: phase 'phase-1-one' is now needs-review, but HEAD has no commits beyond 'main' — there may be nothing to review. Confirm this phase's work was committed before finalizing.
+  (staged in this session's changeset — run `rdm commit` to persist)
 $ (in {repo}) rdm phase show 1 --roadmap alpha --format json --no-body --project test
 status: 0
 --- stdout

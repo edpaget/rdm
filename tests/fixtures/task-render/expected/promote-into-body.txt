@@ -16,7 +16,7 @@ Consolidated from task `other`.
 
 A phase body.
 
-Prev: rdm phase show phase-2-two --roadmap alpha --project test
+Prev: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)

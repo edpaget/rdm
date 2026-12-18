@@ -524,7 +524,7 @@ fn format_table_on_phase_list() {
         .success()
         .stdout(predicate::str::contains("Setup Phase"))
         .stdout(predicate::str::contains(
-            "│ # │ Phase       │ Status      │ Stem  │",
+            "│ # │ Phase       │ Status      │ Difficulty │ Model │ Stem  │",
         ))
         .stdout(predicate::str::contains("╭"));
 }
@@ -590,7 +590,7 @@ fn format_table_on_roadmap_show_prints_a_field_table() {
 }
 
 #[test]
-fn format_table_on_phase_show_returns_error() {
+fn format_table_on_phase_show_prints_a_field_table() {
     let dir = TempDir::new().unwrap();
     setup_test_data(&dir);
 
@@ -609,8 +609,9 @@ fn format_table_on_phase_show_returns_error() {
             "table",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported"));
+        .success()
+        .stdout(predicate::str::contains("│ Field"))
+        .stdout(predicate::str::contains("│ Setup Phase"));
 }
 
 // -- Markdown format tests --
@@ -658,7 +659,9 @@ fn format_markdown_on_phase_list() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Setup Phase"))
-        .stdout(predicate::str::contains("|---:"));
+        .stdout(predicate::str::contains(
+            "| # | Phase | Status | Difficulty | Model | Stem |",
+        ));
 }
 
 #[test]

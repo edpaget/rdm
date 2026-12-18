@@ -1097,7 +1097,7 @@ fn roadmap_show_includes_phase_hint() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Hint: rdm phase show core --roadmap two-way --project fbm",
+            "Next: rdm phase show core --project fbm --roadmap two-way",
         ));
 }
 

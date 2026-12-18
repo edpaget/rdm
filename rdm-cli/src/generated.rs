@@ -1731,6 +1731,166 @@ mod tests {
             .collect()
     }
 
+    #[cfg(feature = "ext-roadmaps")]
+    #[test]
+    fn every_phase_command_is_generated_by_the_roadmaps_extension() {
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        let group = augmented.find_subcommand("phase").unwrap();
+        let verbs: Vec<&str> = group.get_subcommands().map(Command::get_name).collect();
+        assert!(!verbs.is_empty());
+        for verb in verbs {
+            let command = format!("phase {verb}");
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "roadmaps"),
+                "rdm {command}"
+            );
+        }
+    }
+
+    /// What each phase command needs given to parse at all.
+    #[cfg(feature = "ext-roadmaps")]
+    fn phase_baseline(verb: &str) -> Vec<&'static str> {
+        match verb {
+            "create" => vec!["a", "--roadmap", "r"],
+            "list" => vec!["--roadmap", "r"],
+            "renumber" => vec!["1", "--to", "2", "--roadmap", "r"],
+            "split" => vec!["1", "--slug", "s", "--title", "t", "--roadmap", "r"],
+            _ => vec!["1", "--roadmap", "r"],
+        }
+    }
+
+    /// The derived interface of `rdm <group> <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--status`,
+    /// `--difficulty`, `--model`) lists no values, so where `ours` lists
+    /// them the derived parser must accept each one — after `baseline(verb)`,
+    /// what the command needs to parse at all — and refuse any other, and
+    /// the fact is then the same.
+    #[cfg(feature = "ext-roadmaps")]
+    fn derived_interface(
+        group: &str,
+        baseline: fn(&str) -> Vec<&'static str>,
+        root: &Command,
+        verb: &Command,
+        ours: &Command,
+    ) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm", group, name];
+                argv.extend(baseline(name));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "{group} {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "{group} {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    /// What `interface_of` cannot see of the phase commands: which
+    /// arguments require or stand in for another, the conflicts of a
+    /// positional, and how many values a flag's argument splits into.
+    #[cfg(feature = "ext-roadmaps")]
+    const PHASE_PROBES: &[&[&str]] = &[
+        &["phase", "renumber", "--roadmap", "r"],
+        &["phase", "renumber", "1", "--roadmap", "r"],
+        &["phase", "renumber", "--to", "2", "--roadmap", "r"],
+        &[
+            "phase",
+            "renumber",
+            "1",
+            "--to",
+            "2",
+            "--order",
+            "a",
+            "--roadmap",
+            "r",
+        ],
+        &["phase", "renumber", "--order", "a,b", "c", "--roadmap", "r"],
+        &[
+            "phase",
+            "update",
+            "1",
+            "--roadmap",
+            "r",
+            "--expected-estimate-snapshot",
+            "x",
+        ],
+        &[
+            "phase",
+            "update",
+            "1",
+            "--roadmap",
+            "r",
+            "--expected-estimate-snapshot",
+            "x",
+            "--difficulty",
+            "easy",
+            "--status",
+            "done",
+        ],
+        &[
+            "phase",
+            "show",
+            "1",
+            "--roadmap",
+            "r",
+            "--numbered",
+            "--no-body",
+        ],
+    ];
+
+    #[cfg(feature = "ext-roadmaps")]
+    #[test]
+    fn every_phase_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let derived_group = derived.find_subcommand("phase").unwrap();
+        let generated = generated_group("phase");
+        let expected: Vec<(String, Vec<String>)> = derived_group
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("phase {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface("phase", phase_baseline, &derived, verb, ours),
+                )
+            })
+            .collect();
+        assert_interface("phase", &generated, &expected);
+        let (_, surface) = first_party();
+        let generated = probe(&surface.augment(Cli::command()), PHASE_PROBES);
+        assert_eq!(generated, probe(&Cli::command(), PHASE_PROBES));
+    }
+
     /// What `interface_of` cannot see of the roadmap commands: how many
     /// values a flag's argument splits into.
     #[cfg(feature = "ext-roadmaps")]

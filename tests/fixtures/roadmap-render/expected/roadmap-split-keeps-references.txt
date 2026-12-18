@@ -54,11 +54,10 @@ status: 0
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Three | not-started | moderate | large | phase-3-three |
-| 3 | Four | blocked | - | - | phase-4-four |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Three  not-started  moderate    large  phase-3-three
+3  Four   blocked      -           -      phase-4-four
 --- stderr
 
   (7 uncommitted change(s) — run `rdm status` for details)

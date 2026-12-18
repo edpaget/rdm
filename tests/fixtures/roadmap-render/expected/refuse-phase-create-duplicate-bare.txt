@@ -1,11 +1,13 @@
 $ rdm phase create five --title Five --roadmap alpha --no-edit --project test
 status: 0
 --- stdout
-Created phase 'five' in roadmap 'alpha'
+Created phase 'five' in roadmap 'alpha'.
+
+Next: rdm phase show five --project test --roadmap alpha
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase create five --title Five --roadmap alpha --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to create phase: 'five' already exists — choose a different name
+error: 'five' already exists — choose a different name

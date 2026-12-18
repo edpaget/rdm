@@ -3,28 +3,28 @@ status: 0
 --- stdout
 [
   {
-    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "body": "The late phase.\n",
     "committed_at": "2026-01-15T10:00:00Z",
-    "summary": "backdated",
-    "state": "parsed",
     "frontmatter": {
       "phase": 2,
-      "title": "late",
-      "status": "in-progress"
+      "status": "in-progress",
+      "title": "late"
     },
-    "body": "The late phase.\n"
+    "sha": "49a64c8e7093070ee365df180ad7d445a3e54ea5",
+    "state": "parsed",
+    "summary": "backdated"
   },
   {
-    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "body": "The late phase.\n",
     "committed_at": "2026-02-05T10:00:00Z",
-    "summary": "finish",
-    "state": "parsed",
     "frontmatter": {
       "phase": 2,
-      "title": "late",
-      "status": "not-started"
+      "status": "not-started",
+      "title": "late"
     },
-    "body": "The late phase.\n"
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "state": "parsed",
+    "summary": "finish"
   }
 ]
 --- stderr

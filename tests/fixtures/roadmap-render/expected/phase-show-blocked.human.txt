@@ -9,5 +9,5 @@ Blocked reason: waiting on upstream
 
 Wait.
 
-Prev: rdm phase show phase-3-three --roadmap alpha --project test
+Prev: rdm phase show phase-3-three --project test --roadmap alpha
 --- stderr

@@ -16,8 +16,9 @@ Model: frontier
 Tags: parser
 Plans: plan-a (approved)
 
-Prev: rdm phase show phase-1-one --roadmap alpha --project test
-Next: rdm phase show phase-3-three --roadmap alpha --project test
+Prev: rdm phase show phase-1-one --project test --roadmap alpha
+
+Next: rdm phase show phase-3-three --project test --roadmap alpha
 --- stderr
 
   (1 uncommitted change(s) — run `rdm status` for details)

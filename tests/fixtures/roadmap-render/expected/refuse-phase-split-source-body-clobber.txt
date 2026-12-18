@@ -2,7 +2,7 @@ $ rdm phase split 2 --slug two-b --title X --body Y --source-body  --no-edit --r
 status: 1
 --- stdout
 --- stderr
-error: refusing to clear the source phase's existing body; omit `--source-body` to keep it or pass `--source-body <text>` to replace it
+error: refusing to overwrite non-empty body with an empty value without explicit opt-in
 $ rdm status
 status: 0
 --- stdout

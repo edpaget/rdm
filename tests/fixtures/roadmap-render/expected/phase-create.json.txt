@@ -2,34 +2,33 @@ $ rdm phase create five --title Five --roadmap alpha --tags new --difficulty eas
 status: 0
 --- stdout
 {
+  "body": "The fifth phase.",
+  "difficulty": "easy",
   "kind": "phase",
-  "project": "test",
-  "stem": "five",
+  "model": "small",
   "phase": 5,
-  "title": "Five",
+  "project": "test",
+  "ref": "alpha/five",
+  "review_ref": "phase/alpha/five",
+  "roadmap": "alpha",
   "status": "not-started",
+  "stem": "five",
   "tags": [
     "new"
   ],
-  "difficulty": "easy",
-  "model": "small",
-  "roadmap": "alpha",
-  "ref": "alpha/five",
-  "review_ref": "phase/alpha/five",
-  "body": "The fifth phase."
+  "title": "Five"
 }
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Two | in-progress | - | - | phase-2-two |
-| 3 | Three | not-started | moderate | large | phase-3-three |
-| 4 | Four | blocked | - | - | phase-4-four |
-| 5 | Five | not-started | easy | small | five |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
+3  Three  not-started  moderate    large  phase-3-three
+4  Four   blocked      -           -      phase-4-four
+5  Five   not-started  easy        small  five
 --- stderr
 
   (3 uncommitted change(s) — run `rdm status` for details)

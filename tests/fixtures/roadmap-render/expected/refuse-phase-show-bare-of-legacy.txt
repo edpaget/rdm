@@ -2,4 +2,4 @@ $ rdm phase show legacy --roadmap mixed --no-body --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to load phase: phase not found: legacy
+error: phase not found: legacy

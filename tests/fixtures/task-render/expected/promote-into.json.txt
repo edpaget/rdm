@@ -7,11 +7,10 @@ Consolidated task 'other' → roadmap 'alpha' as phase 'other' (task status: don
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Two | in-progress | - | - | phase-2-two |
-| 3 | Other | not-started | - | - | other |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
+3  Other  not-started  -           -      other
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)
@@ -27,7 +26,7 @@ Consolidated from task `other`.
 
 Another task.
 
-Prev: rdm phase show phase-2-two --roadmap alpha --project test
+Prev: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)

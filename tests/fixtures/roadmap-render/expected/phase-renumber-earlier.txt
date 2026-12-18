@@ -1,23 +1,21 @@
 $ rdm phase renumber phase-4-four --to 1 --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Four | blocked | - | - | phase-4-four |
-| 2 | One | done | - | - | phase-1-one |
-| 3 | Two | in-progress | - | - | phase-2-two |
-| 4 | Three | not-started | moderate | large | phase-3-three |
+#  Phase  Status       Difficulty  Model  Stem
+1  Four   blocked      -           -      phase-4-four
+2  One    done         -           -      phase-1-one
+3  Two    in-progress  -           -      phase-2-two
+4  Three  not-started  moderate    large  phase-3-three
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Four | blocked | - | - | phase-4-four |
-| 2 | One | done | - | - | phase-1-one |
-| 3 | Two | in-progress | - | - | phase-2-two |
-| 4 | Three | not-started | moderate | large | phase-3-three |
+#  Phase  Status       Difficulty  Model  Stem
+1  Four   blocked      -           -      phase-4-four
+2  One    done         -           -      phase-1-one
+3  Two    in-progress  -           -      phase-2-two
+4  Three  not-started  moderate    large  phase-3-three
 --- stderr
 
   (6 uncommitted change(s) — run `rdm status` for details)

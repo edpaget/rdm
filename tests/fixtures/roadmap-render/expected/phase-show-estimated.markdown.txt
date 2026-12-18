@@ -10,6 +10,7 @@ status: 0
 
 Polish.
 
-> Prev: `rdm phase show phase-2-two --roadmap alpha --project test`
-> Next: `rdm phase show phase-4-four --roadmap alpha --project test`
+> **Prev:** `rdm phase show phase-2-two --project test --roadmap alpha`
+
+> **Next:** `rdm phase show phase-4-four --project test --roadmap alpha`
 --- stderr

@@ -26,21 +26,19 @@ rdm:phase/mixed/phase-5-bare -> projects/test/roadmaps/mixed/bare.md (exists)
 $ rdm phase renumber 1 --to 4 --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Two | in-progress | - | - | phase-2-two |
-| 2 | Three | not-started | moderate | large | phase-3-three |
-| 3 | Four | blocked | - | - | phase-4-four |
-| 4 | One | done | - | - | phase-1-one |
+#  Phase  Status       Difficulty  Model  Stem
+1  Two    in-progress  -           -      phase-2-two
+2  Three  not-started  moderate    large  phase-3-three
+3  Four   blocked      -           -      phase-4-four
+4  One    done         -           -      phase-1-one
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase renumber bare --to 1 --roadmap mixed --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Bare | not-started | - | - | bare |
-| 2 | Legacy | done | - | - | phase-1-legacy |
+#  Phase   Status       Difficulty  Model  Stem
+1  Bare    not-started  -           -      bare
+2  Legacy  done         -           -      phase-1-legacy
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm link resolve rdm:phase/alpha/phase-2-two --project test
@@ -86,22 +84,20 @@ status: 0
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Two | in-progress | - | - | phase-2-two |
-| 2 | Three | not-started | moderate | large | phase-3-three |
-| 3 | Four | blocked | - | - | phase-4-four |
-| 4 | One | done | - | - | phase-1-one |
+#  Phase  Status       Difficulty  Model  Stem
+1  Two    in-progress  -           -      phase-2-two
+2  Three  not-started  moderate    large  phase-3-three
+3  Four   blocked      -           -      phase-4-four
+4  One    done         -           -      phase-1-one
 --- stderr
 
   (9 uncommitted change(s) — run `rdm status` for details)
 $ rdm phase list --roadmap mixed --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Bare | not-started | - | - | bare |
-| 2 | Legacy | done | - | - | phase-1-legacy |
+#  Phase   Status       Difficulty  Model  Stem
+1  Bare    not-started  -           -      bare
+2  Legacy  done         -           -      phase-1-legacy
 --- stderr
 
   (9 uncommitted change(s) — run `rdm status` for details)

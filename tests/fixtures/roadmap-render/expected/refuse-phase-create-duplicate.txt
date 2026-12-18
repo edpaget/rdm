@@ -2,4 +2,4 @@ $ rdm phase create one --title One again --roadmap alpha --number 1 --no-edit --
 status: 1
 --- stdout
 --- stderr
-error: failed to create phase: phase slug 'one' is already claimed by the existing phase 'phase-1-one' in this roadmap
+error: phase slug 'one' is already claimed by the existing phase 'phase-1-one' in this roadmap

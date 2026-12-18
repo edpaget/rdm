@@ -15,5 +15,5 @@ status: 0
 
 The gamma roadmap.
 
-> **Hint:** rdm phase show phase-1-first --roadmap gamma --project test
+> **Next:** `rdm phase show phase-1-first --project test --roadmap gamma`
 --- stderr

@@ -27,7 +27,7 @@ The alpha roadmap.
 
 It has four phases.
 
-> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
+> **Next:** `rdm phase show phase-2-two --project test --roadmap alpha`
 --- stderr
 
   (2 uncommitted change(s) — run `rdm status` for details)
@@ -51,7 +51,7 @@ status: 0
 
 A rewritten roadmap.
 
-> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
+> **Next:** `rdm phase show phase-2-two --project test --roadmap alpha`
 --- stderr
 
   (2 uncommitted change(s) — run `rdm status` for details)

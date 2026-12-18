@@ -2,4 +2,4 @@ $ rdm phase update 2 --roadmap alpha --difficulty easy --expected-estimate-snaps
 status: 1
 --- stdout
 --- stderr
-error: failed to conditionally estimate phase: conditional estimate refused for 'phase-2-two': phase changed or difficulty/model is already set; read the phase again before estimating
+error: conditional estimate refused for 'phase-2-two': phase changed or difficulty/model is already set; read the phase again before estimating

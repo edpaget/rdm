@@ -1,16 +1,17 @@
 $ rdm phase create nine --title Nine --roadmap beta --number 9 --no-edit --project test
 status: 0
 --- stdout
-Created phase 'nine' in roadmap 'beta'
+Created phase 'nine' in roadmap 'beta'.
+
+Next: rdm phase show nine --project test --roadmap beta
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap beta --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | Start | not-started | - | - | phase-1-start |
-| 9 | Nine | not-started | - | - | nine |
+#  Phase  Status       Difficulty  Model  Stem
+1  Start  not-started  -           -      phase-1-start
+9  Nine   not-started  -           -      nine
 --- stderr
 
   (3 uncommitted change(s) — run `rdm status` for details)

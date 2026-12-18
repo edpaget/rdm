@@ -742,7 +742,7 @@ fn override_gate_rejects_an_empty_reason_and_a_non_reviewed_status() {
     )
     .to_string();
     assert!(
-        err.contains("--override-gate can only be used with --status reviewed"),
+        err.contains("can only be used with status reviewed"),
         "{err}"
     );
 }

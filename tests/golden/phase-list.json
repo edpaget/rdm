@@ -1,26 +1,26 @@
 [
   {
     "number": 1,
-    "stem": "seed-one",
     "ref": "sample-roadmap/seed-one",
     "review_ref": "phase/sample-roadmap/seed-one",
-    "title": "Seed One",
-    "status": "done"
+    "status": "done",
+    "stem": "seed-one",
+    "title": "Seed One"
   },
   {
     "number": 2,
-    "stem": "seed-two",
     "ref": "sample-roadmap/seed-two",
     "review_ref": "phase/sample-roadmap/seed-two",
-    "title": "Seed Two",
-    "status": "in-progress"
+    "status": "in-progress",
+    "stem": "seed-two",
+    "title": "Seed Two"
   },
   {
     "number": 3,
-    "stem": "seed-three",
     "ref": "sample-roadmap/seed-three",
     "review_ref": "phase/sample-roadmap/seed-three",
-    "title": "Seed Three",
-    "status": "not-started"
+    "status": "not-started",
+    "stem": "seed-three",
+    "title": "Seed Three"
   }
 ]

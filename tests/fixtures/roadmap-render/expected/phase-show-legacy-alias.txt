@@ -6,7 +6,7 @@ status: 0
 Stem: bare
 Status: not-started
 
-Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+Prev: rdm phase show phase-1-legacy --project test --roadmap mixed
 --- stderr
 $ rdm phase show phase-1-bare --roadmap mixed --no-body --project test
 status: 0
@@ -16,7 +16,7 @@ status: 0
 Stem: bare
 Status: not-started
 
-Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+Prev: rdm phase show phase-1-legacy --project test --roadmap mixed
 --- stderr
 $ rdm phase show phase-9-bare --roadmap mixed --no-body --project test
 status: 0
@@ -26,7 +26,7 @@ status: 0
 Stem: bare
 Status: not-started
 
-Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+Prev: rdm phase show phase-1-legacy --project test --roadmap mixed
 --- stderr
 $ rdm phase show 3 --roadmap mixed --no-body --project test
 status: 0
@@ -36,5 +36,5 @@ status: 0
 Stem: bare
 Status: not-started
 
-Prev: rdm phase show phase-1-legacy --roadmap mixed --project test
+Prev: rdm phase show phase-1-legacy --project test --roadmap mixed
 --- stderr

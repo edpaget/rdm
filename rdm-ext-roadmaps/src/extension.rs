@@ -86,9 +86,38 @@ fn summary_schema() -> Value {
     object_with(&["slug", "ref", "title", "done_phases", "total_phases"])
 }
 
-/// The keys every phase (`phase show --format json`) carries.
+/// The keys every phase (`phase show --format json`) carries, and the ones
+/// it may: `body` is the property `phase show --numbered` prints.
 fn phase_schema() -> Value {
-    object_with(&["kind", "stem", "ref", "roadmap", "title", "status"])
+    json!({
+        "type": "object",
+        "required": ["kind", "project", "stem", "ref", "roadmap", "title", "status"],
+        "properties": {
+            "kind": { "const": "phase" },
+            "project": string(),
+            "stem": string(),
+            "phase": integer(0),
+            "title": string(),
+            "status": string(),
+            "tags": strings(),
+            "completed": string(),
+            "commit": string(),
+            "started_head": string(),
+            "difficulty": string(),
+            "model": string(),
+            "blocked_reason": string(),
+            "gate_override": { "type": "object" },
+            "revision": string(),
+            "roadmap": string(),
+            "ref": string(),
+            "review_ref": string(),
+            "prev_phase": string(),
+            "next_phase": string(),
+            "plans": array_of(json!({ "type": "object" })),
+            "body": string(),
+            "estimate_snapshot": string()
+        }
+    })
 }
 
 /// The keys every phase summary (`phase list --format json`) carries.
@@ -121,9 +150,9 @@ fn spec(op: Op) -> OperationSpec {
     }
 }
 
-/// The hints of an `rdm roadmap <verb>` command: placed as `roadmap
-/// <verb>`, its `project` resolved as every command resolves one, and
-/// `positional` in order.
+/// The hints of an `rdm roadmap <verb>` or `rdm phase <verb>` command:
+/// placed as `<group> <verb>`, its `project` resolved as every command
+/// resolves one, and `positional` in order.
 fn command(positional: &[&str]) -> AdapterHints {
     AdapterHints::default()
         .positional(positional)
@@ -144,6 +173,62 @@ is never read once this is set";
 const NUMBERED_HELP: &str = "Print only the body, each line prefixed with its 1-based number \
 (`cat -n` style: the number right-aligned in 6 columns, a tab, then the line) — the numbering \
 `review comment --line` anchors to. Composes with `--at`; refused with `--format json`/`table`";
+
+/// The help of a phase body flag: the text is verbatim and wins over stdin.
+const PHASE_BODY_HELP: &str = "Body content for the phase. Accepts any text verbatim \
+(backticks, em-dashes, other Unicode/punctuation included) and always takes precedence over \
+stdin — stdin is never read once this is set";
+
+/// The help of a phase command's `<stem>`.
+const STEM_HELP: &str = "Phase stem or number (e.g. phase-1-core or 1)";
+
+/// The hints of `rdm phase update`: the body from `--body` only, the
+/// conflicts the derived command declared — `--expected-estimate-snapshot`
+/// is a conditional estimate, so it takes `--difficulty` and refuses every
+/// other change — and the adapter's `--override-gate` and `--no-edit`.
+fn phase_update_hints() -> AdapterHints {
+    let mut hints = command(&["stem"])
+        .body("body", BodyInput::Flag)
+        .flag("start_commit", FlagHint::default().value_name("SHA"))
+        .conflict("tags", "add_tag")
+        .conflict("tags", "remove_tag")
+        .conflict("difficulty", "clear_difficulty")
+        .conflict("model", "clear_model")
+        .conflict("body", "clear_body")
+        .conflict("reason", "clear_reason");
+    for other in [
+        "status",
+        "title",
+        "tags",
+        "add_tag",
+        "remove_tag",
+        "clear_difficulty",
+        "model",
+        "clear_model",
+        "clear_body",
+        "reason",
+        "clear_reason",
+        "commit",
+        "start_commit",
+    ] {
+        hints = hints.conflict("expected_estimate_snapshot", other);
+    }
+    hints
+        .requires("expected_estimate_snapshot", "difficulty")
+        .adapter_flag(AdapterFlag::context(
+            "override-gate",
+            "gate.override",
+            Some("REASON"),
+            Some(
+                "Operator bypass of the `reviewed` gate's record checks, with the reason \
+                 recorded on the phase. Waives the approved-plan and approving-change-review \
+                 preconditions only — a dirty worktree still refuses. Requires `--status \
+                 reviewed`. Operator-only: it is for a human who has decided to waive the \
+                 record checks, and no automated lane passes it",
+            ),
+        ))
+        .adapter_flag(AdapterFlag::ignored("no-edit", Some(NO_EDIT_HELP)))
+}
 
 /// The `project` property of a roadmap command.
 fn project_property(description: &str) -> Value {
@@ -386,34 +471,72 @@ fn operations() -> Vec<OperationSpec> {
             summary: "Create a phase in a roadmap",
             required: &["project", "roadmap", "slug"],
             properties: json!({
-                "project": project(), "roadmap": slug(), "slug": slug(), "title": string(),
-                "number": integer(1), "tags": strings(),
-                "difficulty": enum_of(DIFFICULTIES), "model": enum_of(TIERS), "body": string()
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap to add the phase to"),
+                "slug": slug_property(
+                    "Phase slug; the phase's file is `<slug>.md` (`roadmap` and `phase-<n>-…` \
+                     slugs are refused)"
+                ),
+                "title": described(string(), "Human-readable title"),
+                "number": described(
+                    integer(1),
+                    "Explicit phase number (auto-assigned if omitted). A number a phase already \
+                     holds inserts the new phase there, moving that phase and every later one up \
+                     by one"
+                ),
+                "tags": described(strings(), "Comma-separated tags"),
+                "difficulty": described(
+                    enum_of(DIFFICULTIES),
+                    "Estimated difficulty (trivial, easy, moderate, hard)"
+                ),
+                "model": described(
+                    enum_of(TIERS),
+                    "Model tier that should run the phase (small, medium, large, frontier)"
+                ),
+                "body": described(string(), PHASE_BODY_HELP)
             }),
             output: phase_schema(),
             mutates: true,
-            hints: rdm_extkit::hints(&["slug"], Some("body")),
+            hints: command(&["slug"])
+                .body("body", BodyInput::Editor)
+                .command(CommandHint::default().group_about("Manage phases")),
         },
         Op {
             name: "phase.list",
             summary: "List a roadmap's phases",
             required: &["project", "roadmap"],
-            properties: json!({ "project": project(), "roadmap": slug(), "active": boolean() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap to list phases for"),
+                "active": described(
+                    boolean(),
+                    "Show only active work: in-progress, needs-review, and reviewed phases"
+                )
+            }),
             output: array_of(phase_summary_schema()),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[]),
         },
         Op {
             name: "phase.show",
             summary: "Show a phase, with its neighbours and the plans implementing it",
             required: &["project", "roadmap", "stem"],
             properties: json!({
-                "project": project(), "roadmap": slug(), "stem": slug(),
-                "no_body": boolean(), "at": slug()
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap the phase belongs to"),
+                "stem": slug_property(STEM_HELP),
+                "no_body": described(boolean(), "Suppress body content in output"),
+                "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
             output: phase_schema(),
             mutates: false,
-            hints: h(&["stem"]),
+            hints: command(&["stem"])
+                .adapter_flag(AdapterFlag::numbered(
+                    "numbered",
+                    "body",
+                    Some(NUMBERED_HELP),
+                ))
+                .conflict("numbered", "no_body"),
         },
         Op {
             name: "phase.get",
@@ -428,40 +551,111 @@ fn operations() -> Vec<OperationSpec> {
             name: "phase.history",
             summary: "List every committed revision of a phase, oldest first",
             required: &["project", "roadmap", "stem"],
-            properties: json!({ "project": project(), "roadmap": slug(), "stem": slug() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap the phase belongs to"),
+                "stem": slug_property(STEM_HELP)
+            }),
             output: array_of(object_with(&["sha", "committed_at", "summary", "state"])),
             mutates: false,
-            hints: h(&["stem"]),
+            hints: command(&["stem"]).command(CommandHint::default().about(
+                "Each revision with its status and difficulty at that revision (`--format \
+                 json`: the full frontmatter and body of each).",
+            )),
         },
         Op {
             name: "phase.update",
             summary: "Update a phase: status (gated at reviewed), estimate, fields, body, stamps",
             required: &["project", "roadmap", "stem"],
             properties: json!({
-                "project": project(), "roadmap": slug(), "stem": slug(),
-                "expected_estimate_snapshot": slug(),
-                "status": enum_of(STATUSES), "title": string(),
-                "tags": strings(), "add_tag": strings(), "remove_tag": strings(),
-                "difficulty": enum_of(DIFFICULTIES), "clear_difficulty": boolean(),
-                "model": enum_of(TIERS), "clear_model": boolean(),
-                "body": string(), "clear_body": boolean(),
-                "reason": string(), "clear_reason": boolean(),
-                "commit": string(), "start_commit": string(),
-                "source": string(), "base": string(), "expected_head": string(),
-                "expected_branch": string(), "no_code": boolean()
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap the phase belongs to"),
+                "stem": slug_property(STEM_HELP),
+                "expected_estimate_snapshot": described(
+                    slug(),
+                    "Apply difficulty/body only if this full phase snapshot still matches and \
+                     both difficulty and model remain unset. From phase show JSON"
+                ),
+                "status": described(enum_of(STATUSES), "New status (omit to preserve existing)"),
+                "title": described(
+                    string(),
+                    "New title (renames the phase in place; the stem/number is unchanged)"
+                ),
+                "tags": described(strings(), "New comma-separated tags (replaces existing)"),
+                "add_tag": described(
+                    strings(),
+                    "Add tag(s) to the current list; others are kept. Repeatable and \
+                     comma-separated"
+                ),
+                "remove_tag": described(
+                    strings(),
+                    "Remove tag(s) from the current list; others are kept, and removing the \
+                     last tag leaves none. Repeatable and comma-separated"
+                ),
+                "difficulty": described(
+                    enum_of(DIFFICULTIES),
+                    "New estimated difficulty (trivial, easy, moderate, hard)"
+                ),
+                "clear_difficulty": described(boolean(), "Remove the difficulty from this phase"),
+                "model": described(
+                    enum_of(TIERS),
+                    "New model tier (small, medium, large, frontier)"
+                ),
+                "clear_model": described(boolean(), "Remove the model tier from this phase"),
+                "body": described(string(), PHASE_BODY_HELP),
+                "clear_body": described(
+                    boolean(),
+                    "Clear an existing body (replace it with an empty string)"
+                ),
+                "reason": described(
+                    string(),
+                    "Escalation reason to record when parking the phase as blocked"
+                ),
+                "clear_reason": described(
+                    boolean(),
+                    "Remove the recorded blocked reason from this phase"
+                ),
+                "commit": described(string(), "Git commit SHA to associate with phase completion"),
+                "start_commit": described(
+                    string(),
+                    "Records this phase's write-once `started_head` — the full commit SHA the \
+                     roadmap worktree was at when this phase's own work began — so `rdm review \
+                     source`'s default base reviews exactly this phase's commits rather than \
+                     every earlier phase's too. Independent of `--status`: pass alone, or \
+                     combined with any status transition. Refuses to overwrite an \
+                     already-recorded value"
+                ),
+                "source": described(
+                    string(),
+                    "Existing registered source checkout (task bindings also require --base)"
+                ),
+                "base": described(string(), "Explicit committed review base"),
+                "expected_head": described(
+                    string(),
+                    "Full expected source HEAD; refuse a moved checkout"
+                ),
+                "expected_branch": described(string(), "Expected source branch"),
+                "no_code": described(
+                    boolean(),
+                    "Declare an intentional review with no committed code diff"
+                )
             }),
             output: object_with(&["phase"]),
             mutates: true,
-            hints: h(&["stem"]),
+            hints: phase_update_hints(),
         },
         Op {
             name: "phase.remove",
             summary: "Remove a phase from a roadmap",
             required: &["project", "roadmap", "stem"],
-            properties: json!({ "project": project(), "roadmap": slug(), "stem": slug() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap the phase belongs to"),
+                "stem": slug_property(STEM_HELP)
+            }),
             output: removed(),
             mutates: true,
-            hints: h(&["stem"]),
+            hints: command(&["stem"]),
         },
         Op {
             name: "phase.renumber",
@@ -469,12 +663,30 @@ fn operations() -> Vec<OperationSpec> {
                       whole order",
             required: &["project", "roadmap"],
             properties: json!({
-                "project": project(), "roadmap": slug(), "stem": slug(), "to": integer(1),
-                "order": { "type": "array", "items": slug(), "minItems": 1 }
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap whose phases to reorder"),
+                "stem": slug_property("Phase stem or number to move (with --to)"),
+                "to": described(integer(1), "New 1-based position for the phase"),
+                "order": described(
+                    json!({ "type": "array", "items": slug(), "minItems": 1 }),
+                    "The whole order: every phase of the roadmap exactly once (stems or \
+                     numbers, space- or comma-separated)"
+                )
             }),
             output: array_of(phase_summary_schema()),
             mutates: true,
-            hints: h(&["stem"]),
+            hints: command(&["stem"])
+                .flag("order", FlagHint::default().multiple_values())
+                .conflict("stem", "order")
+                .requires("stem", "to")
+                .requires("to", "stem")
+                .required_unless("stem", "order")
+                .command(CommandHint::default().about(
+                    "Numbers the phases 1..=N: move one phase with `<stem> --to <n>`, or set \
+                     the whole order with `--order`. Only each phase's `phase:` field and the \
+                     roadmap's `phases` list change; no file is renamed, so every link and \
+                     review target keeps naming the same phase.",
+                )),
         },
         Op {
             name: "phase.split",
@@ -482,13 +694,41 @@ fn operations() -> Vec<OperationSpec> {
                       roadmap without renaming a file",
             required: &["project", "roadmap", "stem", "slug", "title"],
             properties: json!({
-                "project": project(), "roadmap": slug(), "stem": slug(), "slug": slug(),
-                "title": string(), "body": string(), "source_body": string(),
-                "before": boolean()
+                "project": project_property("Project the roadmap belongs to"),
+                "roadmap": slug_property("Roadmap the phase belongs to"),
+                "stem": slug_property("Stem or number of the phase to split"),
+                "slug": slug_property(
+                    "The new phase's slug; its file is `<slug>.md` (refused as `phase create` \
+                     refuses it)"
+                ),
+                "title": described(string(), "The new phase's title"),
+                "body": described(
+                    string(),
+                    "The new phase's body. Accepts any text verbatim (backticks, em-dashes, \
+                     other Unicode/punctuation included) and always takes precedence over stdin \
+                     — stdin is never read once this is set"
+                ),
+                "source_body": described(
+                    string(),
+                    "A new body for the source phase (kept as it is when omitted)"
+                ),
+                "before": described(
+                    boolean(),
+                    "Insert the new phase ahead of the source instead of after it"
+                )
             }),
             output: phase_schema(),
             mutates: true,
-            hints: rdm_extkit::hints(&["stem"], Some("body")),
+            hints: command(&["stem"]).body("body", BodyInput::Editor).command(
+                CommandHint::default().about(
+                    "Adds the new phase right after the source (or before it, with \
+                     `--before`) and numbers the roadmap's phases 1..=N. rdm never decides \
+                     where to cut the prose: `--body` is the new phase's body and \
+                     `--source-body`, if given, replaces the source's. No file is renamed; \
+                     reviews and links of the source stay on it. A `done` or `wont-fix` phase \
+                     cannot be split.",
+                ),
+            ),
         },
         Op {
             name: "phase.next",
@@ -1228,6 +1468,13 @@ impl Extension for RoadmapsExtension {
             "roadmap.delete" => view::moved(output, "deleted", "Deleted"),
             "roadmap.archive" => view::moved(output, "archived", "Archived"),
             "roadmap.unarchive" => view::moved(output, "unarchived", "Restored"),
+            "phase.show" => view::phase_show(output),
+            "phase.list" | "phase.renumber" => view::phase_list(output),
+            "phase.history" => view::phase_history(output),
+            "phase.create" => view::phase_create(output),
+            "phase.update" => view::phase_update(output),
+            "phase.remove" => view::phase_remove(output),
+            "phase.split" => view::phase_split(output),
             other => return Err(KIT.unknown_operation(other)),
         };
         built.map_err(|err| {
@@ -1686,10 +1933,10 @@ mod tests {
                 Some("roadmaps")
             );
         }
-        // The eleven roadmap commands shape as `rdm roadmap <verb>`, each
-        // described through the shared vocabulary; the operations other
-        // extensions or top-level verbs call, and every phase operation
-        // until the phase commands are generated, are no command.
+        // The eleven roadmap commands shape as `rdm roadmap <verb>` and the
+        // eight phase commands as `rdm phase <verb>`, each described through
+        // the shared vocabulary; the operations other extensions or
+        // top-level verbs call are no command.
         let reserved = ["root", "format", "no-index", "help", "body"];
         for op in [
             "roadmap.create",
@@ -1703,27 +1950,35 @@ mod tests {
             "roadmap.split",
             "roadmap.archive",
             "roadmap.unarchive",
+            "phase.create",
+            "phase.list",
+            "phase.show",
+            "phase.history",
+            "phase.update",
+            "phase.remove",
+            "phase.renumber",
+            "phase.split",
         ] {
             let (_, spec) = host.operation(op).unwrap();
             let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
                 .unwrap_or_else(|err| panic!("{op}: {err}"));
-            assert_eq!(
-                shape.path,
-                ["roadmap", op.strip_prefix("roadmap.").unwrap()]
-            );
+            let (group, verb) = op.split_once('.').unwrap();
+            assert_eq!(shape.path, [group, verb]);
             assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
             assert!(spec.view, "{op}");
         }
         for op in operations().iter().filter(|op| {
-            op.name.starts_with("phase.")
-                || [
-                    "roadmap.get",
-                    "roadmap.records",
-                    "roadmap.overview",
-                    "roadmap.promote",
-                    "tree.show",
-                ]
-                .contains(&op.name.as_str())
+            [
+                "roadmap.get",
+                "roadmap.records",
+                "roadmap.overview",
+                "roadmap.promote",
+                "phase.get",
+                "phase.next",
+                "phase.stamp-review",
+                "tree.show",
+            ]
+            .contains(&op.name.as_str())
         }) {
             let (_, spec) = host.operation(&op.name).unwrap();
             assert!(spec.hints.command.is_none(), "{}", op.name);

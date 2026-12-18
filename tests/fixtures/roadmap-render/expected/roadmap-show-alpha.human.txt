@@ -19,5 +19,5 @@ The alpha roadmap.
 
 It has four phases.
 
-Hint: rdm phase show phase-2-two --roadmap alpha --project test
+Next: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr

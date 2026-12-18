@@ -1,5 +1,6 @@
 $ rdm phase history phase-1-ok --roadmap corrupt --project test
 status: 0
 --- stdout
-<fixture>1  2026-01-08 00:00  done          -          fixture
+Revision  Committed         Status  Difficulty  Summary
+<fixture>1  2026-01-08 00:00  done    -           fixture
 --- stderr

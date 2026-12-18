@@ -1,7 +1,9 @@
 $ rdm phase create five --title Five --roadmap alpha --no-edit --project test
 status: 0
 --- stdout
-Created phase 'five' in roadmap 'alpha'
+Created phase 'five' in roadmap 'alpha'.
+
+Next: rdm phase show five --project test --roadmap alpha
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm commit -m five
@@ -40,33 +42,32 @@ $ rdm phase split 2 --slug two-b --title Two B --body Second half. --no-edit --r
 status: 0
 --- stdout
 {
+  "body": "Second half.",
   "kind": "phase",
-  "project": "test",
-  "stem": "two-b",
   "phase": 3,
-  "title": "Two B",
+  "project": "test",
+  "ref": "alpha/two-b",
+  "review_ref": "phase/alpha/two-b",
+  "roadmap": "alpha",
   "status": "not-started",
+  "stem": "two-b",
   "tags": [
     "parser"
   ],
-  "roadmap": "alpha",
-  "ref": "alpha/two-b",
-  "review_ref": "phase/alpha/two-b",
-  "body": "Second half."
+  "title": "Two B"
 }
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
 status: 0
 --- stdout
-| # | Phase | Status | Difficulty | Model | Stem |
-|---|---|---|---|---|---|
-| 1 | One | done | - | - | phase-1-one |
-| 2 | Two | in-progress | - | - | phase-2-two |
-| 3 | Two B | not-started | - | - | two-b |
-| 4 | Three | not-started | moderate | large | phase-3-three |
-| 5 | Four | blocked | - | - | phase-4-four |
-| 6 | Five | not-started | - | - | five |
+#  Phase  Status       Difficulty  Model  Stem
+1  One    done         -           -      phase-1-one
+2  Two    in-progress  -           -      phase-2-two
+3  Two B  not-started  -           -      two-b
+4  Three  not-started  moderate    large  phase-3-three
+5  Four   blocked      -           -      phase-4-four
+6  Five   not-started  -           -      five
 --- stderr
 
   (5 uncommitted change(s) — run `rdm status` for details)
@@ -81,8 +82,9 @@ Tags: parser
 
 Second half.
 
-Prev: rdm phase show phase-2-two --roadmap alpha --project test
-Next: rdm phase show phase-3-three --roadmap alpha --project test
+Prev: rdm phase show phase-2-two --project test --roadmap alpha
+
+Next: rdm phase show phase-3-three --project test --roadmap alpha
 --- stderr
 
   (5 uncommitted change(s) — run `rdm status` for details)

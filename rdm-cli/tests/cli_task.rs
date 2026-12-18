@@ -808,7 +808,7 @@ fn promote_into_existing_roadmap() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "| 2 | Fold Me | not-started | - | - | fold-me |",
+            "2  Fold Me   not-started  -           -      fold-me\n",
         ));
 
     rdm()

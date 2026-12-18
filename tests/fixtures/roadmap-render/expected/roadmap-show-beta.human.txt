@@ -14,5 +14,5 @@ Progress: 0/1 phases done
 
 The beta roadmap.
 
-Hint: rdm phase show phase-1-start --roadmap beta --project test
+Next: rdm phase show phase-1-start --project test --roadmap beta
 --- stderr

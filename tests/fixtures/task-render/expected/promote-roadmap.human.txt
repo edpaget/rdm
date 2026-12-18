@@ -18,7 +18,7 @@ Progress: 0/1 phases done
 
 Promoted from task `other` (priority: low, created: 2026-01-03)
 
-Hint: rdm phase show other --roadmap other-roadmap --project test
+Next: rdm phase show other --project test --roadmap other-roadmap
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)

@@ -2,7 +2,7 @@ $ rdm phase split 1 --slug one-b --title X --body Y --no-edit --roadmap alpha --
 status: 1
 --- stdout
 --- stderr
-error: failed to split phase: phase 'phase-1-one' is done and cannot be split: reopen it first (rdm phase update phase-1-one --status in-progress), or add the new phase beside it with rdm phase create <slug> --number <n>; nothing was changed
+error: phase 'phase-1-one' is done and cannot be split: reopen it first (rdm phase update phase-1-one --status in-progress), or add the new phase beside it with rdm phase create <slug> --number <n>; nothing was changed
 $ rdm status
 status: 0
 --- stdout

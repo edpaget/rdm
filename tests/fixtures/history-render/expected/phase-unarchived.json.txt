@@ -3,83 +3,83 @@ status: 0
 --- stdout
 [
   {
-    "sha": "ef51712333477804355685d2f7775f1c6571330f",
+    "body": "The back phase.\n",
     "committed_at": "2026-02-01T10:00:00Z",
-    "summary": "seed",
-    "state": "parsed",
     "frontmatter": {
       "phase": 1,
-      "title": "back",
-      "status": "not-started"
+      "status": "not-started",
+      "title": "back"
     },
-    "body": "The back phase.\n"
+    "sha": "ef51712333477804355685d2f7775f1c6571330f",
+    "state": "parsed",
+    "summary": "seed"
   },
   {
-    "sha": "e1b199a4cb1a1c883664f600ee4e97cfc52046f0",
+    "body": "The back phase.\n",
     "committed_at": "2026-02-03T10:00:00Z",
-    "summary": "an old format",
-    "state": "parsed",
     "frontmatter": {
       "phase": 1,
-      "title": "back",
-      "status": "in-progress"
-    },
-    "body": "The back phase.\n"
-  },
-  {
-    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
-    "committed_at": "2026-02-04T10:00:00Z",
-    "summary": "archive both roadmaps",
-    "state": "parsed",
-    "frontmatter": {
-      "phase": 1,
-      "title": "back",
-      "status": "in-progress"
-    },
-    "body": "The back phase.\n"
-  },
-  {
-    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
-    "committed_at": "2026-02-05T10:00:00Z",
-    "summary": "finish",
-    "state": "parsed",
-    "frontmatter": {
-      "phase": 1,
-      "title": "back",
-      "status": "blocked"
-    },
-    "body": "The back phase.\n"
-  },
-  {
-    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
-    "committed_at": "2026-02-07T10:00:00Z",
-    "summary": "unarchive returned",
-    "state": "parsed",
-    "frontmatter": {
-      "phase": 1,
-      "title": "back",
-      "status": "blocked"
-    },
-    "body": "The back phase.\n"
-  },
-  {
-    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
-    "committed_at": "2026-02-07T10:00:00Z",
-    "summary": "unarchive returned",
-    "state": "removed"
-  },
-  {
-    "sha": "7d225d517321d390aeb4b41e411e308fce533fa8",
-    "committed_at": "2026-02-08T10:00:00Z",
-    "summary": "back at work",
-    "state": "parsed",
-    "frontmatter": {
-      "phase": 1,
-      "title": "back",
       "status": "in-progress",
-      "difficulty": "easy"
+      "title": "back"
     },
-    "body": "The back phase.\n"
+    "sha": "e1b199a4cb1a1c883664f600ee4e97cfc52046f0",
+    "state": "parsed",
+    "summary": "an old format"
+  },
+  {
+    "body": "The back phase.\n",
+    "committed_at": "2026-02-04T10:00:00Z",
+    "frontmatter": {
+      "phase": 1,
+      "status": "in-progress",
+      "title": "back"
+    },
+    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "state": "parsed",
+    "summary": "archive both roadmaps"
+  },
+  {
+    "body": "The back phase.\n",
+    "committed_at": "2026-02-05T10:00:00Z",
+    "frontmatter": {
+      "phase": 1,
+      "status": "blocked",
+      "title": "back"
+    },
+    "sha": "4fb32278fa297f7d5adb4c083e248b6bad24919f",
+    "state": "parsed",
+    "summary": "finish"
+  },
+  {
+    "body": "The back phase.\n",
+    "committed_at": "2026-02-07T10:00:00Z",
+    "frontmatter": {
+      "phase": 1,
+      "status": "blocked",
+      "title": "back"
+    },
+    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
+    "state": "parsed",
+    "summary": "unarchive returned"
+  },
+  {
+    "committed_at": "2026-02-07T10:00:00Z",
+    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
+    "state": "removed",
+    "summary": "unarchive returned"
+  },
+  {
+    "body": "The back phase.\n",
+    "committed_at": "2026-02-08T10:00:00Z",
+    "frontmatter": {
+      "difficulty": "easy",
+      "phase": 1,
+      "status": "in-progress",
+      "title": "back"
+    },
+    "sha": "7d225d517321d390aeb4b41e411e308fce533fa8",
+    "state": "parsed",
+    "summary": "back at work"
   }
 ]
 --- stderr

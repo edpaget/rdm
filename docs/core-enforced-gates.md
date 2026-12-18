@@ -23,12 +23,12 @@ three ways:
   backstop"). It is the fail-closed check for any changeset run through the
   extension host that moves an existing phase or task into `reviewed`,
   whoever wrote it.
-- **Direct calls by the adapters that do not run through the host.** `rdm
-  phase update`/`rdm task update` call `rdm_ext_gates::decide` (through
-  `commands::reviewed_gate_update`, the one place the CLI names the crate),
-  and so do rdm-server's `PATCH` handlers. Each runs it joined to a host
-  (the CLI's build host, the server's `reviewing_host`), because the gate
-  reads its records through host operations.
+- **Direct calls by the adapter that does not run through the host.**
+  rdm-server's `PATCH` handlers call `rdm_ext_gates::decide`, joined to a
+  host (the server's `reviewing_host`), because the gate reads its records
+  through host operations. `rdm phase update`/`rdm task update` are
+  generated from `phase.update`/`task.update` and run them on the built-in
+  host, so they reach the gate through `gate.check`.
 
 On every path the gate reads plans through the plans extension's `plan.list`
 and reviews through the reviews extension's `review.records`, never through
@@ -357,7 +357,9 @@ is the whole precedence for every project-scopable key;
 projection for `gates.reviewed`, and
 `rdm_core::config::reviewed_gate_enabled_at(plan_root, project)` is the
 plan-root convenience over it for callers that hold no loaded `Config`.
-`rdm-cli`'s `phase update`/`task update` call `resolve_reviewed_gate`, and
+`phase.update`/`task.update` (and so `rdm phase update`/`rdm task update`)
+call `resolve_reviewed_gate` through `rdm_extkit`'s status-write
+environment, and
 `rdm-server`'s `state::reviewed_gate_enabled` is a one-line delegation to
 `reviewed_gate_enabled_at`. This is
 CLAUDE.md's layering contract applied to a config key: two interfaces
@@ -467,8 +469,8 @@ review. Created and deleted documents (create, archive, split, relocate) are
 not transitions, so they are never gated, as they never were.
 
 The backstop sees only writes made through the extension host — `rdm op
-call`, generated commands, nested calls. `rdm phase update`/`rdm task update`
-and rdm-server call the gate directly (§ "Where the gate lives").
+call`, generated commands (`rdm phase update`/`rdm task update` among them),
+nested calls. rdm-server calls the gate directly (§ "Where the gate lives").
 
 ## The operator override
 

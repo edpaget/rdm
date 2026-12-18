@@ -9,5 +9,5 @@ Plans: plan-b (draft), plan-old (superseded)
 
 Build the parser.
 
-Next: rdm phase show phase-2-two --roadmap alpha --project test
+Next: rdm phase show phase-2-two --project test --roadmap alpha
 --- stderr
