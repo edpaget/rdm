@@ -1,5 +1,6 @@
 //! `rdm <group> <verb>`: one generated command — an operation of a trusted
-//! executable extension — run as a repo command, its input refused before
+//! executable extension, or a built-in's first-party one — run as a repo
+//! command, its input refused before
 //! anything runs when it is invalid, and its output printed in the
 //! requested format.
 
@@ -52,7 +53,11 @@ pub(crate) fn run(
         root,
         format,
     } = invocation;
-    let repo = crate::paths::open_repo(root, format, global, Some(host))?;
+    // A first-party command opens the repo as a derived command does: its
+    // requirements checked with the full host only when it requires
+    // extensions, so no trusted executable starts otherwise.
+    let checking = (!op.first_party).then_some(&*host);
+    let repo = crate::paths::open_repo(root, format, global, checking)?;
     repo.require_plan_repo()?;
 
     let numbered = op

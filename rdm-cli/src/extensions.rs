@@ -106,10 +106,11 @@ pub(crate) fn host(global: &GlobalConfig) -> ExtensionHost<'static> {
 }
 
 /// The host of this build's built-in extensions alone, with no executable
-/// extension: building it starts nothing. For a derived command that reads
-/// through an operation a built-in serves (`phase show` and `task show`
-/// reading `plan.list`), so the command never starts a trusted executable.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+/// extension: building it starts nothing. Every command line is parsed
+/// against the first-party commands its operations generate, which run on
+/// it; a derived command that reads through an operation a built-in serves
+/// (`phase show` reading `plan.list`) uses it too, so neither ever starts a
+/// trusted executable.
 pub(crate) fn builtin_host() -> ExtensionHost<'static> {
     builtins().build()
 }

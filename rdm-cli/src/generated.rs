@@ -1,14 +1,21 @@
 //! The generated command surface: each operation of a trusted executable
 //! extension as `rdm <group> <verb>` (or wherever its `command` hint places
-//! it), mapped onto clap from the adapter-neutral [`CommandShape`]
-//! `rdm_host::adapter` builds.
+//! it), and each built-in operation that opts in, mapped onto clap from the
+//! adapter-neutral [`CommandShape`] `rdm_host::adapter` builds.
 //!
 //! Only this mapping lives here — the schema-to-command rules are the
-//! host's. Built-in operations are never generated (the derived CLI is
-//! rdm's first-party surface), a group or top-level verb named like a
-//! derived command or a reserved name is never generated, and a verb is
-//! never added to a derived group, so no derived command's interface
-//! changes. What cannot be generated is reported by `rdm ext doctor`
+//! host's. A built-in operation is generated exactly when its spec carries
+//! a `command` hint that gives it words; it is then a **first-party**
+//! command, and takes the place of the derived command of the same name —
+//! the whole derived group, for a first-party group, or the derived verb,
+//! for a first-party top-level verb ([`without`]). A built-in operation
+//! without a `command` hint is the derived CLI's to expose, or `rdm op
+//! call`'s.
+//!
+//! An executable's operation never changes a derived or first-party
+//! command: a group or top-level verb named like one, or like a reserved
+//! name, is never generated, and a verb is never added to such a group.
+//! What cannot be generated is reported by `rdm ext doctor`
 //! ([`Surface::skipped`]) and stays callable through `rdm op call`; an
 //! operation whose `command` hint gives it no words is no command, by its
 //! extension's choice, and is not reported.
@@ -118,6 +125,9 @@ fn takes_value(arg: &Arg) -> bool {
 pub(crate) struct GeneratedOp {
     /// The extension that offers it.
     pub(crate) extension: String,
+    /// Whether that extension is built in: the command is a first-party
+    /// one, run on the built-in host.
+    pub(crate) first_party: bool,
     /// Its spec.
     pub(crate) spec: OperationSpec,
     /// Its shape.
@@ -127,6 +137,8 @@ pub(crate) struct GeneratedOp {
 /// One generated group: `rdm <name> …`.
 struct Group {
     name: String,
+    /// Whether it is a first-party group: a built-in extension's.
+    first_party: bool,
     extensions: BTreeSet<String>,
     ops: Vec<GeneratedOp>,
 }
@@ -165,6 +177,8 @@ pub(crate) struct Skipped {
 pub(crate) enum SkipReason {
     /// Its group is a derived command.
     DerivedGroup(String),
+    /// Its group is a first-party generated group.
+    FirstPartyGroup(String),
     /// Its group is a reserved name.
     ReservedGroup(String),
     /// Its verb is `help`, which clap reserves.
@@ -180,6 +194,11 @@ impl fmt::Display for SkipReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SkipReason::DerivedGroup(group) => write!(
+                f,
+                "its group `{group}` is the rdm command `rdm {group}`, which an extension never \
+                 extends"
+            ),
+            SkipReason::FirstPartyGroup(group) => write!(
                 f,
                 "its group `{group}` is the rdm command `rdm {group}`, which an extension never \
                  extends"
@@ -214,8 +233,8 @@ pub(crate) struct Surface {
     groups: Vec<Group>,
     /// The top-level verbs: operations whose command is one word.
     top: Vec<GeneratedOp>,
-    /// The operations of non-built-in extensions that are not commands,
-    /// in registration order.
+    /// The operations that are not commands, in registration order: an
+    /// executable's, and a built-in's that opts in but cannot be one.
     pub(crate) skipped: Vec<Skipped>,
 }
 
@@ -233,8 +252,10 @@ fn reserved_flags(derived: &Command) -> Vec<String> {
 }
 
 impl Surface {
-    /// The commands `host`'s operations generate beside the `derived` CLI,
-    /// leaving out every operation of an extension in `builtin`.
+    /// The commands `host`'s operations generate beside the `derived` CLI:
+    /// first those of the extensions in `builtin` that opt in with a
+    /// `command` hint, which take the place of derived commands, then every
+    /// other extension's.
     pub(crate) fn new(
         host: &ExtensionHost<'_>,
         derived: &Command,
@@ -247,10 +268,14 @@ impl Surface {
             top: Vec::new(),
             skipped: Vec::new(),
         };
-        for (extension, spec) in host.operations() {
-            if builtin.contains(extension) {
-                continue;
-            }
+        let operations = host.operations();
+        let first_party = operations.iter().filter(|(extension, spec)| {
+            builtin.contains(extension) && spec.hints.command.is_some()
+        });
+        let executable = operations
+            .iter()
+            .filter(|(extension, _)| !builtin.contains(extension));
+        for &(extension, spec) in first_party.chain(executable) {
             let skip = |reason| Skipped {
                 op: spec.name.clone(),
                 extension: extension.to_string(),
@@ -268,6 +293,7 @@ impl Surface {
             }
             let op = GeneratedOp {
                 extension: extension.to_string(),
+                first_party: builtin.contains(extension),
                 spec: spec.clone(),
                 shape,
             };
@@ -283,15 +309,25 @@ impl Surface {
         surface
     }
 
-    /// Whether `name` is a root command already: a derived one, a reserved
-    /// name, a generated group or a generated top-level verb (or an alias
-    /// of one).
-    fn root_reason(&self, name: &str, derived: &Command) -> Option<SkipReason> {
+    /// Whether `name` is a root command already for `op`: a reserved name,
+    /// a generated top-level verb (or an alias of one), or — for an
+    /// executable's operation — a derived command. A first-party command
+    /// takes a derived one's place instead.
+    fn root_reason(&self, name: &str, op: &GeneratedOp, derived: &Command) -> Option<SkipReason> {
         if RESERVED_GROUPS.contains(&name) {
             return Some(SkipReason::ReservedGroup(name.to_string()));
         }
-        if derived.find_subcommand(name).is_some() {
-            return Some(SkipReason::DerivedGroup(name.to_string()));
+        if !op.first_party {
+            if self
+                .groups
+                .iter()
+                .any(|group| group.first_party && group.name == name)
+            {
+                return Some(SkipReason::FirstPartyGroup(name.to_string()));
+            }
+            if derived.find_subcommand(name).is_some() {
+                return Some(SkipReason::DerivedGroup(name.to_string()));
+            }
         }
         let top = self
             .top
@@ -308,7 +344,7 @@ impl Surface {
         let names = || std::iter::once(&op.shape.verb).chain(op.shape.aliases.iter());
         if op.shape.path.len() == 1 {
             for name in names() {
-                if let Some(reason) = self.root_reason(name, derived) {
+                if let Some(reason) = self.root_reason(name, &op, derived) {
                     return Err(reason);
                 }
                 if self.groups.iter().any(|group| &group.name == name) {
@@ -319,7 +355,7 @@ impl Surface {
             return Ok(());
         }
         let group = op.shape.path[0].clone();
-        if let Some(reason) = self.root_reason(&group, derived) {
+        if let Some(reason) = self.root_reason(&group, &op, derived) {
             return Err(reason);
         }
         if names().any(|name| name == RESERVED_VERB) {
@@ -343,6 +379,7 @@ impl Surface {
             }
             None => self.groups.push(Group {
                 name: group,
+                first_party: op.first_party,
                 extensions: BTreeSet::from([op.extension.clone()]),
                 ops: vec![op],
             }),
@@ -360,9 +397,17 @@ impl Surface {
     }
 
     /// `derived` with one subcommand per generated group, one per verb
-    /// under it, and one per top-level verb.
+    /// under it, and one per top-level verb, each first-party one in place
+    /// of the derived command of its name (listed where that one was).
     pub(crate) fn augment(&self, derived: Command) -> Command {
         let mut command = derived;
+        let replace = |command: Command, name: &str, generated: Command| match command
+            .find_subcommand(name)
+            .map(Command::get_display_order)
+        {
+            Some(order) => without(command, name).subcommand(generated.display_order(order)),
+            None => command.subcommand(generated),
+        };
         for group in &self.groups {
             let mut sub = Command::new(group.name.clone())
                 .about(group.about())
@@ -371,12 +416,25 @@ impl Surface {
             for op in &group.ops {
                 sub = sub.subcommand(verb_command(&op.shape));
             }
-            command = command.subcommand(sub);
+            command = if group.first_party {
+                replace(command, &group.name, sub)
+            } else {
+                command.subcommand(sub)
+            };
         }
         for op in &self.top {
-            command = command.subcommand(verb_command(&op.shape));
+            command = if op.first_party {
+                replace(command, &op.shape.verb, verb_command(&op.shape))
+            } else {
+                command.subcommand(verb_command(&op.shape))
+            };
         }
         command
+    }
+
+    /// Whether the surface generates any first-party command.
+    pub(crate) fn has_first_party(&self) -> bool {
+        self.commands().any(|(op, _)| op.first_party)
     }
 
     /// The generated command `matches` chose, with its own matches.
@@ -393,6 +451,94 @@ impl Surface {
         let op = group.ops.iter().find(|op| op.shape.verb == verb)?;
         Some((op, verb_matches))
     }
+}
+
+/// `command` without its subcommand `name`, every other part of it kept:
+/// clap has no subcommand removal, so it is rebuilt from its parts — name,
+/// help texts, version, settings, arguments and groups, and its other
+/// subcommands, in order and unchanged.
+pub(crate) fn without(command: Command, name: &str) -> Command {
+    let mut rebuilt = Command::new(command.get_name().to_string())
+        .display_order(command.get_display_order())
+        .subcommand_required(command.is_subcommand_required_set())
+        .arg_required_else_help(command.is_arg_required_else_help_set())
+        .hide(command.is_hide_set())
+        .propagate_version(command.is_propagate_version_set())
+        .disable_help_subcommand(command.is_disable_help_subcommand_set())
+        .disable_help_flag(command.is_disable_help_flag_set())
+        .disable_version_flag(command.is_disable_version_flag_set())
+        .args_conflicts_with_subcommands(command.is_args_conflicts_with_subcommands_set())
+        .subcommand_negates_reqs(command.is_subcommand_negates_reqs_set())
+        .allow_external_subcommands(command.is_allow_external_subcommands_set())
+        .next_line_help(command.is_next_line_help_set())
+        .flatten_help(command.is_flatten_help_set())
+        .aliases(
+            command
+                .get_aliases()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+        .visible_aliases(
+            command
+                .get_visible_aliases()
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+        )
+        .color(command.get_color())
+        .styles(command.get_styles().clone())
+        .args(command.get_arguments().cloned())
+        .groups(command.get_groups().cloned());
+    if let Some(text) = command.get_display_name() {
+        rebuilt = rebuilt.display_name(text.to_string());
+    }
+    if let Some(text) = command.get_bin_name() {
+        rebuilt = rebuilt.bin_name(text.to_string());
+    }
+    if let Some(text) = command.get_version() {
+        rebuilt = rebuilt.version(text.to_string());
+    }
+    if let Some(text) = command.get_long_version() {
+        rebuilt = rebuilt.long_version(text.to_string());
+    }
+    if let Some(text) = command.get_author() {
+        rebuilt = rebuilt.author(text.to_string());
+    }
+    if let Some(text) = command.get_about() {
+        rebuilt = rebuilt.about(text.clone());
+    }
+    if let Some(text) = command.get_long_about() {
+        rebuilt = rebuilt.long_about(text.clone());
+    }
+    if let Some(text) = command.get_before_help() {
+        rebuilt = rebuilt.before_help(text.clone());
+    }
+    if let Some(text) = command.get_before_long_help() {
+        rebuilt = rebuilt.before_long_help(text.clone());
+    }
+    if let Some(text) = command.get_after_help() {
+        rebuilt = rebuilt.after_help(text.clone());
+    }
+    if let Some(text) = command.get_after_long_help() {
+        rebuilt = rebuilt.after_long_help(text.clone());
+    }
+    if let Some(text) = command.get_overridden_usage() {
+        rebuilt = rebuilt.override_usage(text.clone());
+    }
+    if let Some(text) = command.get_next_help_heading() {
+        rebuilt = rebuilt.next_help_heading(text.to_string());
+    }
+    if let Some(text) = command.get_subcommand_help_heading() {
+        rebuilt = rebuilt.subcommand_help_heading(text.to_string());
+    }
+    if let Some(text) = command.get_subcommand_value_name() {
+        rebuilt = rebuilt.subcommand_value_name(text.to_string());
+    }
+    rebuilt.subcommands(
+        command
+            .get_subcommands()
+            .filter(|sub| sub.get_name() != name)
+            .cloned(),
+    )
 }
 
 /// A next step spelled as the generated command that runs it: `rdm`, the
@@ -640,6 +786,42 @@ pub(crate) fn parse(args: &[OsString], global: GlobalConfig) -> crate::Parsed {
     let host = crate::extensions::host(&global);
     let surface = Surface::new(&host, &Cli::command(), &crate::extensions::builtin_names());
     let matches = surface.augment(Cli::command()).get_matches_from(args);
+    let Some((op, _)) = surface.matched(&matches) else {
+        return crate::Parsed::Derived(matches);
+    };
+    // A first-party command runs on the built-in host, as a derived command
+    // would: no trusted executable sees it.
+    let host = if op.first_party {
+        crate::extensions::builtin_host()
+    } else {
+        host
+    };
+    crate::Parsed::Generated(Box::new(Invoked {
+        host,
+        surface,
+        matches,
+        global: Some(global),
+    }))
+}
+
+/// The first-party commands — the built-in operations that opt in — over
+/// the derived CLI, built from the built-in host alone: what every command
+/// line is parsed against ([`Surface::augment`]) before any trusted
+/// executable is considered.
+pub(crate) fn first_party() -> (ExtensionHost<'static>, Surface) {
+    let host = crate::extensions::builtin_host();
+    let surface = Surface::new(&host, &Cli::command(), &crate::extensions::builtin_names());
+    (host, surface)
+}
+
+/// The command line `matches`, parsed against `surface`'s augmented CLI:
+/// the first-party command it chose, ready to run on `host` (the built-in
+/// one), or the derived command's matches.
+pub(crate) fn first_party_parsed(
+    host: ExtensionHost<'static>,
+    surface: Surface,
+    matches: ArgMatches,
+) -> crate::Parsed {
     if surface.matched(&matches).is_none() {
         return crate::Parsed::Derived(matches);
     }
@@ -647,7 +829,7 @@ pub(crate) fn parse(args: &[OsString], global: GlobalConfig) -> crate::Parsed {
         host,
         surface,
         matches,
-        global,
+        global: None,
     }))
 }
 
@@ -656,7 +838,9 @@ pub(crate) struct Invoked {
     host: ExtensionHost<'static>,
     surface: Surface,
     matches: ArgMatches,
-    global: GlobalConfig,
+    /// The global config the parse read; `None` for a first-party command
+    /// parsed without it, which reads it as a derived command does.
+    global: Option<GlobalConfig>,
 }
 
 impl Invoked {
@@ -672,6 +856,7 @@ impl Invoked {
             .matched(&matches)
             .expect("parse returns only a matched generated command");
         crate::paths::warn_no_index(matches.get_flag("no_index"));
+        let global = global.unwrap_or_else(crate::paths::load_global_config);
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),
             adapter_flags: adapter_values(&op.shape, verb_matches),
@@ -688,7 +873,7 @@ mod tests {
 
     use rdm_devtools::ext_fixture::{Scenario, ScenarioExtension};
     use rdm_host::semver::{Version, VersionReq};
-    use rdm_host::{AdapterHints, Extension, ExtensionError, Host, Manifest};
+    use rdm_host::{AdapterHints, CommandHint, Extension, ExtensionError, Host, Manifest};
     use serde_json::{Value, json};
 
     use super::*;
@@ -1080,5 +1265,193 @@ mod tests {
             matches.get_one::<OutputFormat>("format").copied(),
             Some(OutputFormat::Json)
         );
+    }
+
+    /// The help `command` renders, as text.
+    fn help_of(command: &Command) -> String {
+        command.clone().render_long_help().to_string()
+    }
+
+    #[test]
+    fn without_removes_one_subcommand_and_keeps_the_rest() {
+        let derived = Cli::command();
+        let rebuilt = without(Cli::command(), "init");
+        assert!(rebuilt.find_subcommand("init").is_none());
+        rebuilt.clone().debug_assert();
+        // The root's help loses only the removed command's line.
+        let kept: Vec<String> = help_of(&derived)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("init "))
+            .map(str::to_string)
+            .collect();
+        let after: Vec<String> = help_of(&rebuilt).lines().map(str::to_string).collect();
+        assert_eq!(after, kept);
+        assert_eq!(rebuilt.get_version(), derived.get_version());
+        // Every other command is unchanged.
+        for sub in derived
+            .get_subcommands()
+            .filter(|sub| sub.get_name() != "init")
+        {
+            let same = rebuilt.find_subcommand(sub.get_name()).unwrap();
+            assert_eq!(help_of(same), help_of(sub), "{}", sub.get_name());
+        }
+    }
+
+    /// A built-in extension `fake`: `fake.init` placed at `rdm init`,
+    /// `config.peek` at `rdm config peek` (a whole derived group's place),
+    /// `fake.go` at `rdm fake go`, and `fake.quiet`, which opts out.
+    fn fake_builtin() -> Specs {
+        let hinted = |name: &str, command: CommandHint| {
+            spec(
+                name,
+                object(json!({}), &[]),
+                AdapterHints::default().command(command),
+            )
+        };
+        Specs(
+            "fake".to_string(),
+            vec![
+                hinted("fake.init", CommandHint::default().path(&["init"])),
+                hinted("config.peek", CommandHint::default()),
+                hinted("fake.go", CommandHint::default()),
+                spec(
+                    "fake.quiet",
+                    object(json!({}), &[]),
+                    AdapterHints::default(),
+                ),
+            ],
+        )
+    }
+
+    #[test]
+    fn a_first_party_command_takes_the_place_of_the_derived_one() {
+        let host = host_of(vec![
+            Box::new(fake_builtin()),
+            Box::new(Specs(
+                "acme".to_string(),
+                vec![
+                    spec("fake.more", object(json!({}), &[]), AdapterHints::default()),
+                    spec(
+                        "config.more",
+                        object(json!({}), &[]),
+                        AdapterHints::default(),
+                    ),
+                    spec("acme.ok", object(json!({}), &[]), AdapterHints::default()),
+                ],
+            )),
+        ]);
+        let derived = Cli::command();
+        let surface = Surface::new(&host, &derived, &BTreeSet::from(["kernel", "fake"]));
+        let commands: BTreeMap<String, (String, bool)> = surface
+            .commands()
+            .map(|(op, command)| (command, (op.spec.name.clone(), op.first_party)))
+            .collect();
+        assert_eq!(
+            commands,
+            BTreeMap::from([
+                ("init".to_string(), ("fake.init".to_string(), true)),
+                ("config peek".to_string(), ("config.peek".to_string(), true)),
+                ("fake go".to_string(), ("fake.go".to_string(), true)),
+                ("acme ok".to_string(), ("acme.ok".to_string(), false)),
+            ])
+        );
+        assert!(surface.has_first_party());
+        // An executable never extends a first-party group, nor a derived one.
+        let skipped: BTreeMap<&str, &SkipReason> = surface
+            .skipped
+            .iter()
+            .map(|skipped| (skipped.op.as_str(), &skipped.reason))
+            .collect();
+        assert_eq!(skipped.len(), 2, "{:?}", skipped.keys());
+        assert!(matches!(
+            skipped["fake.more"],
+            SkipReason::FirstPartyGroup(_)
+        ));
+        assert!(matches!(
+            skipped["config.more"],
+            SkipReason::FirstPartyGroup(_)
+        ));
+
+        let augmented = surface.augment(Cli::command());
+        augmented.clone().debug_assert();
+        let named = |name: &str| {
+            augmented
+                .get_subcommands()
+                .filter(|sub| sub.get_name() == name)
+                .count()
+        };
+        assert_eq!(named("init"), 1);
+        assert_eq!(named("config"), 1);
+        let init = augmented.find_subcommand("init").unwrap();
+        assert_eq!(init.get_about().unwrap().to_string(), "fake.init summary");
+        assert_eq!(
+            init.get_display_order(),
+            derived.find_subcommand("init").unwrap().get_display_order()
+        );
+        let peek: Vec<&str> = augmented
+            .find_subcommand("config")
+            .unwrap()
+            .get_subcommands()
+            .map(Command::get_name)
+            .collect();
+        assert_eq!(peek, ["peek"]);
+        // A derived command no first-party one replaces is unchanged.
+        for sub in derived
+            .get_subcommands()
+            .filter(|sub| !["init", "config"].contains(&sub.get_name()))
+        {
+            let same = augmented.find_subcommand(sub.get_name()).unwrap();
+            assert_eq!(help_of(same), help_of(sub), "{}", sub.get_name());
+        }
+
+        // The command line reaches the first-party command, not the derived.
+        let matches = augmented
+            .clone()
+            .try_get_matches_from(["rdm", "init"])
+            .unwrap();
+        let (op, _) = surface.matched(&matches).unwrap();
+        assert_eq!(op.spec.name, "fake.init");
+        assert!(op.first_party);
+        let matches = augmented
+            .clone()
+            .try_get_matches_from(["rdm", "roadmap", "list", "--project", "p"])
+            .unwrap();
+        assert!(surface.matched(&matches).is_none());
+        assert!(
+            augmented
+                .clone()
+                .try_get_matches_from(["rdm", "config", "get", "x"])
+                .is_err()
+        );
+        assert!(!wants_generated(&os(&["init"]), &augmented));
+    }
+
+    #[test]
+    fn every_builtin_operation_with_a_command_hint_shapes() {
+        let host = crate::extensions::host(&GlobalConfig::default());
+        let builtin = crate::extensions::builtin_names();
+        let surface = Surface::new(&host, &Cli::command(), &builtin);
+        let failed: Vec<String> = surface
+            .skipped
+            .iter()
+            .filter(|skipped| builtin.contains(skipped.extension.as_str()))
+            .map(ToString::to_string)
+            .collect();
+        assert!(failed.is_empty(), "{failed:#?}");
+        let hinted = host
+            .operations()
+            .into_iter()
+            .filter(|(extension, spec)| {
+                builtin.contains(extension)
+                    && spec.hints.command.as_ref().is_some_and(|command| {
+                        command.path.as_ref().is_none_or(|path| !path.is_empty())
+                    })
+            })
+            .count();
+        assert_eq!(
+            surface.commands().filter(|(op, _)| op.first_party).count(),
+            hinted
+        );
+        surface.augment(Cli::command()).debug_assert();
     }
 }

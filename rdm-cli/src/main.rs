@@ -41,15 +41,19 @@ enum Parsed {
     Generated(Box<generated::Invoked>),
 }
 
-/// Parses the command line. Only when it may name a generated command
-/// ([`generated::wants_generated`]) and the global config trusts an
-/// executable extension is the extension host built first, its generated
-/// commands added beside the derived ones; otherwise — every derived
-/// command, its help and its errors — it is `Cli::command().get_matches()`,
-/// exactly, with no global config read and no extension involved.
+/// Parses the command line against the derived CLI with the first-party
+/// commands in place ([`generated::first_party`]: built from the built-in
+/// host alone, which starts nothing). Only when the line may name a
+/// generated command ([`generated::wants_generated`]) and the global config
+/// trusts an executable extension is the full extension host built first,
+/// its generated commands added beside the others; otherwise — every
+/// derived and first-party command, its help and its errors — no global
+/// config is read and no executable extension is involved.
 fn parse() -> Parsed {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    if generated::wants_generated(args.get(1..).unwrap_or_default(), &Cli::command()) {
+    let (builtin, first_party) = generated::first_party();
+    let derived = first_party.augment(Cli::command());
+    if generated::wants_generated(args.get(1..).unwrap_or_default(), &derived) {
         // Quietly: a malformed global config is warned about once, by the
         // command that runs, not at parse time.
         let global = rdm_core::root::read_global_config().or_default();
@@ -57,7 +61,10 @@ fn parse() -> Parsed {
             return generated::parse(&args, global);
         }
     }
-    Parsed::Derived(Cli::command().get_matches())
+    if !first_party.has_first_party() {
+        return Parsed::Derived(derived.get_matches_from(args));
+    }
+    generated::first_party_parsed(builtin, first_party, derived.get_matches_from(args))
 }
 
 fn run() -> Result<()> {

@@ -1,10 +1,11 @@
 //! Which command runs each registered operation, for the CLI usage guide's
 //! `## Command reference` (`rdm agent-config` in instruction mode).
 //!
-//! The emitter cannot know this: it is the adapter's knowledge. A built-in
-//! extension's operation is served by the derived CLI, as `rdm <group>
-//! <verb>` or as one of the top-level verbs; a trusted executable's
-//! operation is the generated command [`generated::Surface`] gives it.
+//! The emitter cannot know this: it is the adapter's knowledge. An
+//! operation [`generated::Surface`] generates a command for — a trusted
+//! executable's, or a built-in's that opts in — is that command; any other
+//! built-in operation is served by the derived CLI, as `rdm <group> <verb>`
+//! or as one of the top-level verbs.
 
 use clap::Command;
 use rdm_ext_agent_config::{CommandReference, ReferenceEntry};
@@ -29,25 +30,28 @@ const TOP_LEVEL_VERBS: [(&str, &str); 8] = [
 /// Every operation registered with `host`, in registration order, with the
 /// command that runs it beside the `derived` CLI.
 ///
-/// A built-in extension's operation runs as its top-level verb
-/// ([`TOP_LEVEL_VERBS`]), else as `<group> <verb>` when `derived` has that
-/// command, else through `rdm op call` only. A trusted executable's
-/// operation runs as the generated command its group and verb name, or
-/// through `rdm op call` only when it is not generated.
+/// An operation the surface generates runs as its generated command. Any
+/// other built-in extension's operation runs as its top-level verb
+/// ([`TOP_LEVEL_VERBS`]), else as `<group> <verb>` when the derived CLI —
+/// with the first-party commands in place — has that command, else through
+/// `rdm op call` only, as does an executable's operation that is not
+/// generated.
 pub(crate) fn command_reference(host: &ExtensionHost<'_>, derived: &Command) -> CommandReference {
     let builtin = extensions::builtin_names();
     let surface = generated::Surface::new(host, derived, &builtin);
+    let augmented = surface.augment(derived.clone());
     let entries = host
         .operations()
         .into_iter()
         .map(|(extension, spec)| {
-            let command = if builtin.contains(extension) {
-                derived_command(&spec.name, derived)
-            } else {
-                surface
-                    .commands()
-                    .find(|(op, _)| op.extension == extension && op.spec.name == spec.name)
-                    .map(|(_, command)| command)
+            let generated = surface
+                .commands()
+                .find(|(op, _)| op.extension == extension && op.spec.name == spec.name)
+                .map(|(_, command)| command);
+            let command = match generated {
+                Some(command) => Some(command),
+                None if builtin.contains(extension) => derived_command(&spec.name, &augmented),
+                None => None,
             };
             ReferenceEntry {
                 operation: spec.name.clone(),
@@ -127,7 +131,8 @@ mod tests {
         Some(name.replacen('.', " ", 1))
     }
 
-    /// Whether `command`'s words are a command path in `derived`.
+    /// Whether `command`'s words are a command path in the augmented
+    /// `derived` CLI.
     fn is_command(derived: &Command, command: &str) -> bool {
         let mut at = derived;
         for word in command.split(' ') {
@@ -144,6 +149,8 @@ mod tests {
         let host = extensions::host(&rdm_core::config::GlobalConfig::default());
         let derived = Cli::command();
         let reference = command_reference(&host, &derived);
+        let derived =
+            generated::Surface::new(&host, &derived, &extensions::builtin_names()).augment(derived);
         assert_eq!(reference.entries.len(), host.operations().len());
         assert!(!reference.entries.is_empty());
         for entry in &reference.entries {
