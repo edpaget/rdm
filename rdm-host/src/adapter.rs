@@ -46,6 +46,11 @@
 //!   adapter's own, which set no property ([`AdapterAction`]); `conflicts`
 //!   are pairs of parameters — properties or adapter flags — that may not be
 //!   given together ([`Conflicting`]).
+//! - **Requires and required-unless.** A `requires` pair `[a, b]` lets `a`
+//!   be given only together with `b`; a `required_unless` pair `[a, b]`
+//!   makes `a` required unless `b` is given, so `a` must be a property the
+//!   schema does not require. Each side is a property or an adapter flag,
+//!   as a conflict's is.
 //! - **Place.** The `command` hint's `path` is the command's words:
 //!   `<group> <verb>` when absent, one word for a top-level verb, none for
 //!   an operation that is no command ([`CommandShape::is_command`]); its
@@ -143,9 +148,16 @@ pub struct CommandShape {
     pub adapter_flags: Vec<AdapterFlag>,
     /// The pairs of parameters that may not be given together.
     pub conflicts: Vec<[Conflicting; 2]>,
+    /// The pairs `[a, b]` where `a` may be given only together with `b`.
+    pub requires: Vec<[Conflicting; 2]>,
+    /// The pairs `[a, b]` where `a` is required unless `b` is given.
+    pub required_unless: Vec<[Conflicting; 2]>,
 }
 
-/// One side of a conflict ([`CommandShape::conflicts`]).
+/// One side of a pair of parameters: a conflict
+/// ([`CommandShape::conflicts`]), a requirement
+/// ([`CommandShape::requires`]) or a stand-in
+/// ([`CommandShape::required_unless`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Conflicting {
     /// The parameter of this input property.
@@ -324,12 +336,21 @@ pub enum ShapeError {
         /// The property.
         property: String,
     },
-    /// A conflict names neither a parameter nor an adapter flag.
+    /// A conflict, requires or required-unless pair names neither a
+    /// parameter nor an adapter flag.
     UnknownConflict {
         /// The operation.
         op: String,
         /// The name.
         name: String,
+    },
+    /// A required-unless pair's first side is a property the input schema
+    /// requires, so nothing could stand in for it.
+    RequiredUnlessRequired {
+        /// The operation.
+        op: String,
+        /// The property.
+        property: String,
     },
     /// The command hint's path has more than two words, or a word that is
     /// not lowercase kebab-case.
@@ -407,8 +428,13 @@ impl fmt::Display for ShapeError {
             ),
             ShapeError::UnknownConflict { op, name } => write!(
                 f,
-                "operation `{op}` hints a conflict with `{name}`, which is neither an input \
-                 property nor one of its adapter flags"
+                "operation `{op}` pairs `{name}` in a conflicts, requires or required-unless \
+                 hint, but it is neither an input property nor one of its adapter flags"
+            ),
+            ShapeError::RequiredUnlessRequired { op, property } => write!(
+                f,
+                "operation `{op}` makes `{property}` required unless another is given, but its \
+                 input schema requires `{property}` — drop it from `required`"
             ),
             ShapeError::InvalidPath { op, path } => write!(
                 f,
@@ -624,7 +650,9 @@ impl CommandShape {
     /// not an object schema, a property cannot be a flag or would be one the
     /// adapter reserves or another property's, the positionals are out of
     /// order, the body is also positional, an adapter flag is unusable or
-    /// taken, a conflict names nothing, or the command path is malformed.
+    /// taken, a conflicts, requires or required-unless pair names nothing or
+    /// makes a required property required unless another is given, or the
+    /// command path is malformed.
     pub fn new(spec: &OperationSpec, reserved_flags: &[&str]) -> Result<CommandShape, ShapeError> {
         let op = spec.name.clone();
         let (group, verb) = spec
@@ -826,23 +854,30 @@ impl CommandShape {
                 None
             }
         };
-        let mut conflicts = Vec::new();
-        for [a, b] in &hints.conflicts {
-            match (side(a), side(b)) {
-                (Some(a), Some(b)) => conflicts.push([a, b]),
-                (None, _) => {
-                    return Err(ShapeError::UnknownConflict {
-                        op,
-                        name: a.clone(),
-                    });
-                }
-                (_, None) => {
-                    return Err(ShapeError::UnknownConflict {
-                        op,
-                        name: b.clone(),
-                    });
-                }
-            }
+        let pairs = |hinted: &[[String; 2]]| {
+            hinted
+                .iter()
+                .map(|[a, b]| match (side(a), side(b)) {
+                    (Some(a), Some(b)) => Ok([a, b]),
+                    (None, _) => Err(a.clone()),
+                    (_, None) => Err(b.clone()),
+                })
+                .collect::<Result<Vec<_>, String>>()
+        };
+        let unknown = |name: String| ShapeError::UnknownConflict {
+            op: op.clone(),
+            name,
+        };
+        let conflicts = pairs(&hints.conflicts).map_err(unknown)?;
+        let requires = pairs(&hints.requires).map_err(unknown)?;
+        let required_unless = pairs(&hints.required_unless).map_err(unknown)?;
+        if let Some([Conflicting::Property(property), _]) = required_unless.iter().find(
+            |[a, _]| matches!(a, Conflicting::Property(name) if required.contains(name.as_str())),
+        ) {
+            return Err(ShapeError::RequiredUnlessRequired {
+                op,
+                property: property.clone(),
+            });
         }
         Ok(CommandShape {
             op: spec.name.clone(),
@@ -858,6 +893,8 @@ impl CommandShape {
             project: hints.project.clone(),
             adapter_flags: hints.adapter_flags.clone(),
             conflicts,
+            requires,
+            required_unless,
         })
     }
 

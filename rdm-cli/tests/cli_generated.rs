@@ -609,6 +609,34 @@ fn an_operations_hints_state_its_whole_command_line() {
 }
 
 #[test]
+fn requires_and_required_unless_hints_are_command_line_rules() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    let out = fx.run_json(&["acme", "renumber", "s1", "--to", "2", "--format", "json"]);
+    assert_eq!(out, json!({ "stem": "s1", "to": 2 }));
+    let out = fx.run_json(&["acme", "renumber", "--order", "a,b", "--format", "json"]);
+    assert_eq!(out, json!({ "order": ["a", "b"] }));
+
+    for (args, says) in [
+        // The stem is required unless `--order` is given.
+        (&["acme", "renumber"][..], "required"),
+        // The stem requires `--to`, and `--to` the stem.
+        (&["acme", "renumber", "s1"][..], "required"),
+        (&["acme", "renumber", "--to", "2"][..], "required"),
+        (
+            &["acme", "renumber", "s1", "--to", "2", "--order", "a"][..],
+            "cannot be used with",
+        ),
+    ] {
+        let out = output(&fx, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains(says), "{args:?}: {stderr}");
+    }
+}
+
+#[test]
 fn a_command_hint_places_an_operation_at_the_top_or_nowhere() {
     let fx = Fixture::new();
     trust(&fx, "acme", Scenario::new("acme"));

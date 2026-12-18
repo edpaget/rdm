@@ -66,13 +66,14 @@ require `"^0.1.6"`.
 
 `0.1.7` adds the adapter hints that state a whole command interface to an
 operation's `hints` in the manifest: `body_input`, `project`, `flags`,
-`conflicts`, `adapter_flags` and `command` (see
-[the host's Operations](extension-host.md#operations)). Each is optional and
-absent from the encoding when empty, so the change is additive: an older
-host ignores them and generates the command its older hints describe. It
-also adds an operation spec's `view` and the [`op/view`](#opview) method
-that answers it: the host sends `op/view` only for an operation that sets
-`view`, so an older child is never sent one. An extension that relies on
+`conflicts`, `requires`, `required_unless`, `adapter_flags` and `command`
+(see [the host's Operations](extension-host.md#operations)). Each is
+optional and absent from the encoding when empty, so the change is
+additive: an older host ignores them and generates the command its older
+hints describe. It also adds an operation spec's `view` and the
+[`op/view`](#opview) method that answers it: the host sends `op/view` only
+for an operation that sets `view`, so an older child is never sent one. A
+view's `hint` block may carry a `label` (absent, `Next`). An extension that relies on
 any of these should require `"^0.1.7"`.
 
 The wire is the API's encoding, so the two numbers cannot move apart: a

@@ -23,12 +23,13 @@
 //! | list | one item per line | `- item` lines |
 //! | text | the text | the text |
 //! | body | verbatim | verbatim |
-//! | hint | `Next: <command>`, else `Hint: <text>` | ``> **Next:** `<command>` ``, else `> **Hint:** <text>` |
+//! | hint | `<label>: <command>`, else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 //!
 //! A table with no rows prints its `empty` text when it has one and nothing
 //! otherwise. A hint's next step names an operation and its input; the
 //! adapter spells it as its own command ([`Spell`]), and when it cannot the
-//! hint's text is printed instead.
+//! hint's text is printed instead. A spelled step is labelled with the
+//! hint's `label`, `Next` when it has none (`Prev` for a step back, say).
 //!
 //! # Examples
 //!
@@ -109,8 +110,14 @@ pub enum Block {
         /// command.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<NextStep>,
+        /// What a spelled next step is labelled; `Next` when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
 }
+
+/// The label of a spelled next step whose hint names none.
+const NEXT_LABEL: &str = "Next";
 
 /// One field of a [`Block::Fields`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,14 +260,15 @@ impl Block {
                 })
                 .collect(),
             Block::Text { text } | Block::Body { text } => line_ended(text),
-            Block::Hint { text, next } => {
+            Block::Hint { text, next, label } => {
                 let spelled = next
                     .as_ref()
                     .and_then(|next| spell.spell(&next.op, &next.input));
+                let label = label.as_deref().unwrap_or(NEXT_LABEL);
                 match (flavor, spelled) {
-                    (Flavor::Text, Some(command)) => format!("Next: {command}\n"),
+                    (Flavor::Text, Some(command)) => format!("{label}: {command}\n"),
                     (Flavor::Text, None) => format!("Hint: {text}\n"),
-                    (Flavor::Markdown, Some(command)) => format!("> **Next:** `{command}`\n"),
+                    (Flavor::Markdown, Some(command)) => format!("> **{label}:** `{command}`\n"),
                     (Flavor::Markdown, None) => format!("> **Hint:** {text}\n"),
                 }
             }
@@ -348,6 +356,24 @@ impl View {
         self.push(Block::Hint {
             text: text.into(),
             next,
+            label: None,
+        })
+    }
+
+    /// The view with a hint appended whose spelled next step is labelled
+    /// `label` (`Prev`, say) instead of `Next`; `text` when the adapter
+    /// cannot spell it.
+    #[must_use]
+    pub fn hint_labelled(
+        self,
+        label: impl Into<String>,
+        text: impl Into<String>,
+        next: Option<NextStep>,
+    ) -> View {
+        self.push(Block::Hint {
+            text: text.into(),
+            next,
+            label: Some(label.into()),
         })
     }
 

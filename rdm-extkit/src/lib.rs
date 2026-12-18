@@ -1035,6 +1035,26 @@ pub mod schema {
     pub fn array_of(items: Value) -> Value {
         json!({ "type": "array", "items": items })
     }
+
+    /// `schema` with its `description`: the help its flag or positional
+    /// shows on a generated command.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use rdm_extkit::schema::{described, slug};
+    /// use serde_json::json;
+    ///
+    /// assert_eq!(
+    ///     described(slug(), "Task slug"),
+    ///     json!({ "type": "string", "minLength": 1, "description": "Task slug" })
+    /// );
+    /// ```
+    #[must_use]
+    pub fn described(mut schema: Value, description: &str) -> Value {
+        schema["description"] = json!(description);
+        schema
+    }
 }
 
 #[cfg(test)]

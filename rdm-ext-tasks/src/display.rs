@@ -343,6 +343,7 @@ pub mod view {
                         op: "task.show".to_string(),
                         input: json!({ "project": "p", "slug": "fix" }),
                     }),
+                    label: None,
                 })
             );
             assert_eq!(

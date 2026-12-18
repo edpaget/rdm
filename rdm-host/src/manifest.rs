@@ -129,13 +129,15 @@ impl fmt::Display for RenderFormat {
 
 /// Advisory hints for an adapter rendering an operation, each naming a
 /// top-level property of the input schema (or, for
-/// [`conflicts`](Self::conflicts), one of its
+/// [`conflicts`](Self::conflicts), [`requires`](Self::requires) and
+/// [`required_unless`](Self::required_unless), one of its
 /// [`adapter_flags`](Self::adapter_flags)). A transport that ignores them
 /// still works.
 ///
 /// Together they state a whole command interface: its positionals, where
 /// its body comes from, its flags' spellings, which of them may not be
-/// given together, the flags that are the adapter's own, and where the
+/// given together, which need another or stand in for another, the flags
+/// that are the adapter's own, and where the
 /// command sits. Every hint but `positional`, `env` and `body` was added in
 /// host API `0.1.7`; an extension using one should require `^0.1.7`.
 ///
@@ -184,6 +186,16 @@ pub struct AdapterHints {
     /// property or the name of one of [`adapter_flags`](Self::adapter_flags).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub conflicts: Vec<[String; 2]>,
+    /// Pairs `[a, b]`: `a` may be given only together with `b`. Each an
+    /// input property or the name of one of
+    /// [`adapter_flags`](Self::adapter_flags).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<[String; 2]>,
+    /// Pairs `[a, b]`: `a` must be given unless `b` is. Each an input
+    /// property or the name of one of [`adapter_flags`](Self::adapter_flags);
+    /// `a` is one the input schema does not require.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_unless: Vec<[String; 2]>,
     /// Flags that are the adapter's, not input properties.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adapter_flags: Vec<AdapterFlag>,
@@ -440,6 +452,20 @@ impl AdapterHints {
         self
     }
 
+    /// The hints with `a` given only together with `b`.
+    #[must_use]
+    pub fn requires(mut self, a: impl Into<String>, b: impl Into<String>) -> AdapterHints {
+        self.requires.push([a.into(), b.into()]);
+        self
+    }
+
+    /// The hints with `a` required unless `b` is given.
+    #[must_use]
+    pub fn required_unless(mut self, a: impl Into<String>, b: impl Into<String>) -> AdapterHints {
+        self.required_unless.push([a.into(), b.into()]);
+        self
+    }
+
     /// The hints with one more adapter flag.
     #[must_use]
     pub fn adapter_flag(mut self, flag: AdapterFlag) -> AdapterHints {
@@ -591,7 +617,8 @@ impl Manifest {
     /// Checks the manifest's names, hints and subscriptions: the extension
     /// and every operation are well named, no operation name repeats, every
     /// hinted property is a top-level property of its operation's input
-    /// schema (a conflict's may instead be one of its adapter flags, and a
+    /// schema (a conflict's, requires' or required-unless' may instead be
+    /// one of its adapter flags, and a
     /// numbered adapter flag's is a top-level property of its output
     /// schema), and every subscription names a kind and an event no other
     /// subscription names.
@@ -634,6 +661,8 @@ impl Manifest {
             let conflicting = hints
                 .conflicts
                 .iter()
+                .chain(&hints.requires)
+                .chain(&hints.required_unless)
                 .flatten()
                 .filter(|name| !adapter_flags.contains(name.as_str()));
             let hinted = hints

@@ -8,7 +8,7 @@ use rdm_core::item_ref::ItemRef;
 use rdm_core::json as core_json;
 use rdm_core::model::Priority;
 use rdm_extkit::Kit;
-use rdm_extkit::schema::{project, string, strings};
+use rdm_extkit::schema::{described, project, string, strings};
 use rdm_host::{
     AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
     HostStore, Manifest, OperationSpec, View, ViewRequest,
@@ -145,12 +145,6 @@ fn command(positional: &[&str]) -> AdapterHints {
         .positional(positional)
         .project("project")
         .command(CommandHint::default())
-}
-
-/// `schema` with its `description`: the help its flag or positional shows.
-fn described(mut schema: Value, description: &str) -> Value {
-    schema["description"] = json!(description);
-    schema
 }
 
 /// The `project` property of a task command.

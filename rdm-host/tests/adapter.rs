@@ -597,6 +597,87 @@ fn each_interface_shape_error() {
     .unwrap();
 }
 
+/// A renumber-like operation: `stem` needs `to` (and `to` needs `stem`),
+/// and `stem` is required unless `order` is given.
+fn renumber(required: &[&str], hints: AdapterHints) -> Result<CommandShape, ShapeError> {
+    CommandShape::new(
+        &spec(
+            "acme.renumber",
+            json!({
+                "type": "object",
+                "required": required,
+                "properties": {
+                    "stem": { "type": "string" },
+                    "to": { "type": "integer" },
+                    "order": { "type": "array", "items": { "type": "string" } }
+                }
+            }),
+            hints
+                .positional(&["stem"])
+                .adapter_flag(AdapterFlag::ignored("quiet", None)),
+        ),
+        &["help"],
+    )
+}
+
+#[test]
+fn requires_and_required_unless_pairs_reach_the_shape() {
+    let shape = renumber(
+        &[],
+        AdapterHints::default()
+            .requires("stem", "to")
+            .requires("quiet", "to")
+            .required_unless("stem", "order"),
+    )
+    .unwrap();
+    let prop = |name: &str| Conflicting::Property(name.to_string());
+    assert_eq!(
+        shape.requires,
+        vec![
+            [prop("stem"), prop("to")],
+            [Conflicting::AdapterFlag("quiet".to_string()), prop("to")]
+        ]
+    );
+    assert_eq!(shape.required_unless, vec![[prop("stem"), prop("order")]]);
+    assert!(shape.conflicts.is_empty());
+    assert!(!shape.param("stem").unwrap().required);
+
+    let op = || "acme.renumber".to_string();
+    assert_eq!(
+        renumber(&[], AdapterHints::default().requires("stem", "nope")).unwrap_err(),
+        ShapeError::UnknownConflict {
+            op: op(),
+            name: "nope".to_string()
+        }
+    );
+    assert_eq!(
+        renumber(
+            &[],
+            AdapterHints::default().required_unless("nope", "order")
+        )
+        .unwrap_err(),
+        ShapeError::UnknownConflict {
+            op: op(),
+            name: "nope".to_string()
+        }
+    );
+    let err = renumber(
+        &["stem"],
+        AdapterHints::default().required_unless("stem", "order"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        ShapeError::RequiredUnlessRequired {
+            op: op(),
+            property: "stem".to_string()
+        }
+    );
+    assert!(err.to_string().contains("acme.renumber"), "{err}");
+    // A requires pair on a required property is fine: it only adds a need.
+    renumber(&["stem"], AdapterHints::default().requires("stem", "to")).unwrap();
+}
+
 #[test]
 fn hints_round_trip_and_old_hints_still_parse() {
     let hints = interface().hints;
@@ -606,7 +687,23 @@ fn hints_round_trip_and_old_hints_still_parse() {
         json!({ "flag": "override-gate", "action": "context", "key": "gate.override", "value_name": "REASON" })
     );
     assert_eq!(text["body_input"], json!("editor"));
+    assert!(
+        text.get("requires").is_none() && text.get("required_unless").is_none(),
+        "empty pairs are not written"
+    );
     assert_eq!(serde_json::from_value::<AdapterHints>(text).unwrap(), hints);
+    let paired = AdapterHints::default()
+        .requires("a", "b")
+        .required_unless("c", "d");
+    let text = serde_json::to_value(&paired).unwrap();
+    assert_eq!(
+        text,
+        json!({ "requires": [["a", "b"]], "required_unless": [["c", "d"]] })
+    );
+    assert_eq!(
+        serde_json::from_value::<AdapterHints>(text).unwrap(),
+        paired
+    );
     let old: AdapterHints =
         serde_json::from_value(json!({ "positional": ["a"], "body": "b" })).unwrap();
     assert_eq!(

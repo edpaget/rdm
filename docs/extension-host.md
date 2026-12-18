@@ -44,7 +44,8 @@ An extension describes itself with a `Manifest`, read once, at registration:
   a kind's part `fragment` and an edge's `part` target, `0.1.6` a kind's
   declared status values and their lifecycle stages, `0.1.7` the adapter
   hints that state a whole command interface — `body_input`, `project`,
-  `flags`, `conflicts`, `adapter_flags` and `command`; `^0.1` still
+  `flags`, `conflicts`, `requires`, `required_unless`, `adapter_flags` and
+  `command` — and a view hint's `label`; `^0.1` still
   matches it). A child that decodes the registry against the `0.1.3`
   schema fails on that alias form, and one that decodes edges against the
   `0.1.4` schema on a `part` target; see
@@ -181,6 +182,11 @@ renders it, with whatever it knows about how to satisfy one.
     `multiple_values` lets one occurrence take several (`--from a b`);
   - `conflicts`, pairs that may not be given together, each an input
     property or an adapter flag;
+  - `requires`, pairs `[a, b]` where `a` may be given only together with
+    `b`, and `required_unless`, pairs `[a, b]` where `a` must be given
+    unless `b` is — each side an input property or an adapter flag, as a
+    conflict's is. A `required_unless` pair's `a` must be a property the
+    input schema does not require, or the operation is no command;
   - `adapter_flags`, flags that are the adapter's and set no property, each
     `{flag, help?, action}`: `ignored` (accepted, no effect — kept for
     callers that still pass it), `context` (`{key, value_name?}`: the
@@ -193,8 +199,9 @@ renders it, with whatever it knows about how to satisfy one.
     parent group's help line).
 
   Every property a hint names must be a top-level property of the input
-  schema — a conflict's may instead be one of the operation's adapter
-  flags, and a `numbered` flag's must be one of the output schema
+  schema — a `conflicts`, `requires` or `required_unless` pair's may
+  instead be one of the operation's adapter flags, and a `numbered` flag's
+  must be one of the output schema
   (`invalid-output-hint` otherwise). Every hint but `positional`, `env` and
   `body` arrived in host API `0.1.7`; an extension using one should require
   `^0.1.7`. `rdm` reads them to shape an operation as a command: see
@@ -232,9 +239,12 @@ of `Block`s —
   when there are none;
 - `list { items }`, `text { text }`, and `body { text }` (a document body,
   printed verbatim);
-- `hint { text, next? }`: what to do next, `next` naming an operation and
-  its input (`{ op, input }`) rather than a command line, since only the
-  adapter knows which command runs an operation and how to spell its input.
+- `hint { text, next?, label? }`: what to do next, `next` naming an
+  operation and its input (`{ op, input }`) rather than a command line,
+  since only the adapter knows which command runs an operation and how to
+  spell its input. `label` names what a spelled step is (`Prev` for a step
+  back, say; `Next` when absent): `View::hint_labelled(label, text, next)`
+  builds one. It arrived in host API `0.1.7`.
 
 An operation whose spec sets `view` is described by its extension:
 `ExtensionHost::view(op, &output)` asks
@@ -258,7 +268,7 @@ one blank line apart and every line ends with a line feed:
 | table | a header row and the rows, columns padded two spaces apart | a GFM pipe table, `\|` escaped and line breaks as spaces |
 | list | one item per line | `- item` lines |
 | text, body | as given | as given |
-| hint | `Next: <command>`, else `Hint: <text>` | ``> **Next:** `<command>` ``, else `> **Hint:** <text>` |
+| hint | `<label>: <command>` (`Next` when unlabelled), else `Hint: <text>` | ``> **<label>:** `<command>` ``, else `> **Hint:** <text>` |
 
 A table with no rows prints its `empty` text, or nothing. The `spell`
 argument (the `Spell` trait) turns a hint's next step into the adapter's
@@ -1259,6 +1269,10 @@ callable through `rdm op call`.
   command, makes the operation no command.
 - **Conflicts.** Each `conflicts` pair — properties or adapter flags — is
   refused together by the command line (exit 2).
+- **Requires and required-unless.** A `requires` pair `[a, b]` is clap's
+  `requires` on `a`: `a` without `b` is refused (exit 2). A
+  `required_unless` pair `[a, b]` is clap's `required_unless_present` on
+  `a`: with neither given, `a` is a missing required argument (exit 2).
 - **Help** is the property's `description`; the verb's is the operation's
   `summary`, with the `command` hint's `about` under it in `--help`, its
   `aliases` listed beside it, and its group's help line the first

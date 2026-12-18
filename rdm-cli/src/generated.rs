@@ -639,12 +639,17 @@ fn verb_command(shape: &CommandShape) -> Command {
         );
     }
     args.extend(shape.adapter_flags.iter().map(adapter_arg));
-    for [a, b] in &shape.conflicts {
-        let (a, b) = (conflict_id(a), conflict_id(b));
-        if let Some(arg) = args.iter_mut().find(|arg| arg.get_id() == a.as_str()) {
-            *arg = arg.clone().conflicts_with(b);
+    let mut relate = |pairs: &[[Conflicting; 2]], rule: fn(Arg, String) -> Arg| {
+        for [a, b] in pairs {
+            let (a, b) = (conflict_id(a), conflict_id(b));
+            if let Some(arg) = args.iter_mut().find(|arg| arg.get_id() == a.as_str()) {
+                *arg = rule(arg.clone(), b);
+            }
         }
-    }
+    };
+    relate(&shape.conflicts, Arg::conflicts_with);
+    relate(&shape.requires, Arg::requires);
+    relate(&shape.required_unless, Arg::required_unless_present);
     verb.args(args)
 }
 

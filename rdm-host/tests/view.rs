@@ -164,10 +164,49 @@ fn a_view_round_trips_through_json() {
             },
             Block::Hint {
                 text: "t".to_string(),
-                next: None
+                next: None,
+                label: None
             }
         ]
     );
+    let labelled = View::new().hint_labelled(
+        "Prev",
+        "back",
+        Some(NextStep {
+            op: "acme.show".to_string(),
+            input: json!({ "id": "a" }),
+        }),
+    );
+    let encoded = serde_json::to_value(&labelled).unwrap();
+    assert_eq!(encoded["blocks"][0]["label"], json!("Prev"));
+    assert_eq!(serde_json::from_value::<View>(encoded).unwrap(), labelled);
+    assert!(
+        serde_json::to_value(View::new().hint("t", None)).unwrap()["blocks"][0]
+            .get("label")
+            .is_none(),
+        "an unlabelled hint carries no label"
+    );
+}
+
+#[test]
+fn a_labelled_hint_names_its_step_with_its_label() {
+    let step = || {
+        Some(NextStep {
+            op: "acme.show".to_string(),
+            input: json!({ "id": "a" }),
+        })
+    };
+    let view = View::new()
+        .hint_labelled("Prev", "back", step())
+        .hint("forward", step());
+    assert_eq!(view.text(&Acme), "Prev: acme show a\n\nNext: acme show a\n");
+    assert_eq!(
+        view.markdown(&Acme),
+        "> **Prev:** `acme show a`\n\n> **Next:** `acme show a`\n"
+    );
+    let unspellable = View::new().hint_labelled("Prev", "back", None);
+    assert_eq!(unspellable.text(&Acme), "Hint: back\n");
+    assert_eq!(unspellable.markdown(&Acme), "> **Hint:** back\n");
 }
 
 #[test]

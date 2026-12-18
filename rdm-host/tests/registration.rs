@@ -343,10 +343,20 @@ fn every_interface_hint_must_name_what_it_hints() {
         invalid("nope")
     );
     assert_eq!(
+        spec(AdapterHints::default().requires("nope", "slug")).check(),
+        invalid("nope")
+    );
+    assert_eq!(
+        spec(AdapterHints::default().required_unless("slug", "nope")).check(),
+        invalid("nope")
+    );
+    assert_eq!(
         spec(
             AdapterHints::default()
                 .adapter_flag(AdapterFlag::ignored("no-edit", None))
                 .conflict("slug", "no-edit")
+                .requires("no-edit", "slug")
+                .required_unless("slug", "no-edit")
         )
         .check(),
         Ok(())

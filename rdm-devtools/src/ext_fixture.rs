@@ -58,6 +58,10 @@
 //!   <SHA>`, `labels` conflicting with `from`, the adapter flags `--legacy`
 //!   (ignored), `--reason <REASON>` (the context entry) and `--numbered`
 //!   (the body, numbered; conflicting with `since`), and the alias `mk`;
+//! - `<n>.renumber {stem?, to?, order?}` returns its input — for the
+//!   hints that relate arguments: `stem` positional and required unless
+//!   `--order` is given, `stem` and `--to` each requiring the other, and
+//!   `stem` conflicting with `--order`;
 //! - `<n>.hello {name?}` returns its input, as the top-level command
 //!   `rdm <n>-hello`; `<n>.hidden {}` returns `{}` and is no command at all;
 //! - `<n>.card {id}` returns `{id}` and describes it in the shared rendering
@@ -799,6 +803,28 @@ impl Extension for ScenarioExtension {
                     ..self.op("compose", false, compose_input(), compose_output())
                 },
                 OperationSpec {
+                    hints: AdapterHints::default()
+                        .positional(&["stem"])
+                        .requires("stem", "to")
+                        .requires("to", "stem")
+                        .required_unless("stem", "order")
+                        .conflict("stem", "order"),
+                    ..self.op(
+                        "renumber",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "stem": { "type": "string" },
+                                "to": { "type": "integer", "minimum": 1 },
+                                "order": { "type": "array", "items": { "type": "string" } }
+                            }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
                     hints: AdapterHints::default().command(
                         CommandHint::default().path(&[&format!("{}-hello", self.scenario.name)]),
                     ),
@@ -914,7 +940,7 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "amend" | "greet" | "hello" | "card" => Ok(input),
+            "amend" | "greet" | "hello" | "card" | "renumber" => Ok(input),
             "hidden" => Ok(json!({})),
             "compose" => Ok(json!({
                 "reason": host.context().get("fixture.reason").cloned().unwrap_or(Value::Null),
