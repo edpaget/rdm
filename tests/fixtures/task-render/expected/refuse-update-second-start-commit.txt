@@ -13,17 +13,17 @@ $ rdm task show other --format json --project test
 status: 0
 --- stdout
 {
+  "body": "Another task.\n",
+  "created": "2026-01-03",
   "kind": "task",
-  "slug": "other",
+  "priority": "low",
+  "project": "test",
   "ref": "task/other",
   "review_ref": "task/other",
-  "project": "test",
-  "title": "Other",
-  "status": "open",
-  "priority": "low",
-  "created": "2026-01-03",
+  "slug": "other",
   "started_head": "<source-head>",
-  "body": "Another task.\n"
+  "status": "open",
+  "title": "Other"
 }
 --- stderr
 
@@ -32,4 +32,4 @@ status: 0
 status: 1
 --- stdout
 --- stderr
-error: failed to update task: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses
+error: started_head is already recorded as '<source-head>' and is write-once — the new value was not written; that recorded value is what `review source` uses

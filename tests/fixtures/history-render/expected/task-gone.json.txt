@@ -3,24 +3,24 @@ status: 0
 --- stdout
 [
   {
-    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "body": "The gone task.\n",
     "committed_at": "2026-02-04T10:00:00Z",
-    "summary": "archive both roadmaps",
-    "state": "parsed",
     "frontmatter": {
-      "project": "test",
-      "title": "gone",
-      "status": "open",
+      "created": "2026-02-01",
       "priority": "medium",
-      "created": "2026-02-01"
+      "project": "test",
+      "status": "open",
+      "title": "gone"
     },
-    "body": "The gone task.\n"
+    "sha": "42ed1bae4b5ee4b148500d1bc1592b4ae30ffc86",
+    "state": "parsed",
+    "summary": "archive both roadmaps"
   },
   {
-    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
     "committed_at": "2026-02-07T10:00:00Z",
-    "summary": "unarchive returned",
-    "state": "removed"
+    "sha": "45eb18b90d0797ec04cd39b7fcdc078caf7834be",
+    "state": "removed",
+    "summary": "unarchive returned"
   }
 ]
 --- stderr

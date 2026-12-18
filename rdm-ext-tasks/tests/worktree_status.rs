@@ -3,17 +3,20 @@
 //! this crate: with a stand-in offering `worktree.status`, the update stamps
 //! the source identity it binds and hands the gate the observation it
 //! takes; with nothing offering it, a source binding or a start commit is
-//! refused and a `reviewed` write reaches the gate unobserved.
+//! refused and a `reviewed` write reaches the gate unobserved. A stamp with
+//! nothing to review is warned of through the host, not in the output.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use rdm_core::source::{LinkedWorktree, WorktreeRepo};
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_tasks::TasksExtension;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{object, object_with, string};
 use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
-    OperationSpec, Ports,
+    OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
 use serde_json::{Value, json};
 
@@ -259,4 +262,129 @@ fn a_reviewed_update_without_the_worktrees_extension_reaches_the_gate_unobserved
     assert!(gate[0].get("observed").is_none(), "{:?}", gate[0]);
     let text = store.read(&task_path()).unwrap();
     assert!(text.contains("status: reviewed"), "{text}");
+}
+
+/// A checkout on `task/solo` whose every commit is already on the default
+/// branch: a `needs-review` stamp there has nothing to review.
+struct MergedCheckout;
+
+impl WorktreeRepo for MergedCheckout {
+    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+        Ok(Vec::new())
+    }
+
+    fn status_porcelain(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+        Ok(String::new())
+    }
+
+    fn current_branch(&self, _: &Path) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(Some("task/solo".to_string()))
+    }
+
+    fn head(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+        Ok("a".repeat(40))
+    }
+
+    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+        Ok(rev.to_string())
+    }
+
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<bool> {
+        Ok(true)
+    }
+
+    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_core::kernel::Result<String> {
+        Ok(a.to_string())
+    }
+
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<String> {
+        Ok(String::new())
+    }
+
+    fn common_dir(&self, path: &Path) -> rdm_core::kernel::Result<PathBuf> {
+        Ok(path.join(".git"))
+    }
+
+    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+}
+
+#[test]
+fn a_needs_review_stamp_with_nothing_to_review_warns_through_the_host() {
+    let head = "a".repeat(40);
+    let (mut hosted, _) = host(Some(json!({
+        "source": { "head": head, "branch": "task/solo" },
+        "start_commit": null,
+        "observed": null
+    })));
+    let mut store = seed();
+    let checkout = MergedCheckout;
+    let location = Ok(RepoLocation {
+        path: "/wt/solo".to_string(),
+        git_checkout: true,
+    });
+    let workspace = Workspace {
+        checkout: RepoPorts {
+            worktrees: Some(&checkout),
+            location: Some(&location),
+            ..RepoPorts::default()
+        },
+        ..Workspace::default()
+    };
+    let context = CallContext::new(Some("alice".to_string()));
+    let outcome = hosted
+        .call(
+            Ports::new(&mut store, &context).with_workspace(workspace),
+            "task.update",
+            json!({
+                "project": PROJECT, "slug": TASK, "status": "needs-review",
+                "source": "/wt/solo", "base": "b".repeat(40)
+            }),
+        )
+        .unwrap();
+    // The warning is the host's, not a key of the output.
+    assert_eq!(
+        outcome
+            .output
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["task"]
+    );
+    assert_eq!(outcome.output["task"]["status"], "needs-review");
+    assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+    assert_eq!(outcome.warnings[0].code, "tasks.needs-review-unbound");
+    assert!(
+        outcome.warnings[0]
+            .message
+            .starts_with("task 'solo' is now needs-review, but HEAD has no commits beyond"),
+        "{:?}",
+        outcome.warnings
+    );
+
+    // Where git cannot say — no checkout attached — nothing is warned of.
+    let (mut hosted, _) = host(Some(json!({
+        "source": { "head": head, "branch": "task/solo" },
+        "start_commit": null,
+        "observed": null
+    })));
+    let mut store = seed();
+    let context = CallContext::new(Some("alice".to_string()));
+    let outcome = hosted
+        .call(
+            Ports::new(&mut store, &context),
+            "task.update",
+            json!({
+                "project": PROJECT, "slug": TASK, "status": "needs-review",
+                "source": "/wt/solo", "base": "b".repeat(40)
+            }),
+        )
+        .unwrap();
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
 }

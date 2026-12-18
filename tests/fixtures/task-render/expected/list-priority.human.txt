@@ -1,7 +1,6 @@
 $ rdm task list --priority high --format human --project test
 status: 0
 --- stdout
-| Slug | Title | Status | Priority | Tags |
-|---|---|---|---|---|
-| fix-it | Fix it | in-progress | high | bug, lexer |
+Slug    Title   Status       Priority  Tags
+fix-it  Fix it  in-progress  high      bug, lexer
 --- stderr

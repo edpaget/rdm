@@ -9,7 +9,10 @@ use rdm_core::json as core_json;
 use rdm_core::model::Priority;
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{project, string, strings};
-use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_host::{
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
+    HostStore, Manifest, OperationSpec, View, ViewRequest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -128,12 +131,45 @@ fn history_schema() -> Value {
     })
 }
 
-/// Hints mirroring the derived CLI: `project` defaults from `RDM_PROJECT`,
-/// `slug`, when the operation takes one, is positional, and `body`, when
-/// it takes one, is the document body.
-fn hints(slug: bool, body: bool) -> AdapterHints {
-    rdm_extkit::hints(if slug { &["slug"] } else { &[] }, body.then_some("body"))
+/// Hints for an operation that is no command: `project` defaults from
+/// `RDM_PROJECT`, and `slug`, when the operation takes one, is positional.
+fn hints(slug: bool) -> AdapterHints {
+    rdm_extkit::hints(if slug { &["slug"] } else { &[] }, None)
 }
+
+/// The hints of an `rdm task <verb>` command: placed as `task <verb>`, its
+/// `project` resolved as every command resolves one, and `positional` in
+/// order.
+fn command(positional: &[&str]) -> AdapterHints {
+    AdapterHints::default()
+        .positional(positional)
+        .project("project")
+        .command(CommandHint::default())
+}
+
+/// `schema` with its `description`: the help its flag or positional shows.
+fn described(mut schema: Value, description: &str) -> Value {
+    schema["description"] = json!(description);
+    schema
+}
+
+/// The `project` property of a task command.
+fn project_property(description: &str) -> Value {
+    described(project(), description)
+}
+
+/// The `slug` property of a task command.
+fn slug_property() -> Value {
+    described(json!({ "type": "string", "minLength": 1 }), "Task slug")
+}
+
+/// The help of `--no-edit` on a command whose body is never edited.
+const NO_EDIT_HELP: &str = "Suppress interactive editor for body content";
+
+/// The help of a body flag: the text is verbatim and wins over stdin.
+const BODY_HELP: &str = "Body content for the task. Accepts any text verbatim (backticks, \
+em-dashes, other Unicode/punctuation included) and always takes precedence over stdin — stdin \
+is never read once this is set";
 
 fn operations() -> Vec<OperationSpec> {
     vec![
@@ -145,23 +181,36 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
+                    "project": project_property("Project to list tasks for"),
                     "status": {
                         "enum": [
                             "open", "in-progress", "needs-review", "reviewed", "done",
                             "blocked", "wont-fix", "all"
-                        ]
+                        ],
+                        "description": "Filter by status (open, in-progress, needs-review, \
+                            reviewed, done, blocked, wont-fix, or all)"
                     },
-                    "active": { "type": "boolean" },
-                    "priority": { "enum": PRIORITIES },
-                    "tags": strings()
+                    "active": described(
+                        json!({ "type": "boolean" }),
+                        "Show only active work: in-progress, needs-review, and reviewed tasks"
+                    ),
+                    "priority": { "enum": PRIORITIES, "description": "Filter by priority" },
+                    "tags": described(
+                        strings(),
+                        "Filter by tag. Repeat to require multiple tags (AND)"
+                    )
                 }
             }),
             output: json!({ "type": "array", "items": summary_schema() }),
             mutates: false,
-            hints: hints(false, false),
+            hints: command(&[])
+                .flag(
+                    "tags",
+                    FlagHint::default().long("tag").comma_separated(false),
+                )
+                .conflict("active", "status"),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "task.show".to_string(),
@@ -171,17 +220,34 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project", "slug"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
-                    "slug": { "type": "string", "minLength": 1 },
-                    "no_body": { "type": "boolean" },
-                    "at": { "type": "string", "minLength": 1 }
+                    "project": project_property("Project the task belongs to"),
+                    "slug": slug_property(),
+                    "no_body": described(
+                        json!({ "type": "boolean" }),
+                        "Suppress body content in output"
+                    ),
+                    "at": described(
+                        json!({ "type": "string", "minLength": 1 }),
+                        "Read the body as it was at a specific git revision"
+                    )
                 }
             }),
             output: task_schema(),
             mutates: false,
-            hints: hints(true, false),
+            hints: command(&["slug"])
+                .adapter_flag(AdapterFlag::numbered(
+                    "numbered",
+                    "body",
+                    Some(
+                        "Print only the body, each line prefixed with its 1-based number (`cat \
+                         -n` style: the number right-aligned in 6 columns, a tab, then the \
+                         line) — the numbering `review comment --line` anchors to. Composes \
+                         with `--at`; refused with `--format json`/`table`",
+                    ),
+                ))
+                .conflict("numbered", "no_body"),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "task.get".to_string(),
@@ -199,7 +265,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             output: record_schema(),
             mutates: false,
-            hints: hints(true, false),
+            hints: hints(true),
             renders: Vec::new(),
             view: false,
         },
@@ -215,7 +281,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             output: json!({ "type": "array", "items": record_schema() }),
             mutates: false,
-            hints: hints(false, false),
+            hints: hints(false),
             renders: Vec::new(),
             view: false,
         },
@@ -235,7 +301,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             output: record_schema(),
             mutates: true,
-            hints: hints(true, false),
+            hints: hints(true),
             renders: Vec::new(),
             view: false,
         },
@@ -255,7 +321,7 @@ fn operations() -> Vec<OperationSpec> {
             }),
             output: record_schema(),
             mutates: true,
-            hints: hints(true, false),
+            hints: hints(true),
             renders: Vec::new(),
             view: false,
         },
@@ -267,15 +333,18 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project", "slug"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
-                    "slug": { "type": "string", "minLength": 1 }
+                    "project": project_property("Project the task belongs to"),
+                    "slug": slug_property()
                 }
             }),
             output: history_schema(),
             mutates: false,
-            hints: hints(true, false),
+            hints: command(&["slug"]).command(CommandHint::default().about(
+                "Each revision with its status at that revision (`--format json`: the full \
+                 frontmatter and body of each).",
+            )),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "task.create".to_string(),
@@ -285,19 +354,32 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project", "slug"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
-                    "slug": { "type": "string", "minLength": 1 },
-                    "title": string(),
-                    "priority": { "enum": PRIORITIES, "default": "medium" },
-                    "tags": strings(),
-                    "body": string()
+                    "project": project_property("Project to create the task in"),
+                    "slug": slug_property(),
+                    "title": described(string(), "Human-readable title"),
+                    "priority": {
+                        "enum": PRIORITIES,
+                        "default": "medium",
+                        "description": "Priority level"
+                    },
+                    "tags": described(strings(), "Comma-separated tags"),
+                    "body": described(string(), BODY_HELP)
                 }
             }),
             output: task_schema(),
             mutates: true,
-            hints: hints(true, true),
+            hints: command(&["slug"])
+                .body("body", BodyInput::Editor)
+                .adapter_flag(AdapterFlag::ignored(
+                    "no-plan-review",
+                    Some(
+                        "Deprecated: no longer has any effect — creation never stamps a tag, \
+                         so there is nothing to skip",
+                    ),
+                ))
+                .command(CommandHint::default().group_about("Manage tasks")),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "task.merge".to_string(),
@@ -307,16 +389,33 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project", "survivor", "from"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
-                    "survivor": { "type": "string", "minLength": 1 },
-                    "from": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+                    "project": project_property("Project the tasks belong to"),
+                    "survivor": described(
+                        json!({ "type": "string", "minLength": 1 }),
+                        "Survivor task slug (the task that absorbs the sources)"
+                    ),
+                    "from": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "minItems": 1,
+                        "description": "Source task slug(s) to fold into the survivor \
+                            (repeatable, comma-separated)"
+                    }
                 }
             }),
             output: json!({ "type": "object", "required": ["survivor", "closed"] }),
             mutates: true,
-            hints: rdm_extkit::hints(&["survivor"], None),
+            hints: command(&["survivor"])
+                .flag("from", FlagHint::default().multiple_values())
+                .adapter_flag(AdapterFlag::ignored("no-edit", Some(NO_EDIT_HELP)))
+                .command(CommandHint::default().about(
+                    "Unions the sources' tags into the survivor, appends each source body to \
+                     the survivor under a `## Merged from task <slug>` heading, and closes \
+                     every source `wont-fix` with a `superseded by task/<survivor>` pointer. \
+                     Idempotent: re-running the same merge is a no-op.",
+                )),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
         OperationSpec {
             name: "task.update".to_string(),
@@ -327,32 +426,87 @@ fn operations() -> Vec<OperationSpec> {
                 "required": ["project", "slug"],
                 "additionalProperties": false,
                 "properties": {
-                    "project": project(),
-                    "slug": { "type": "string", "minLength": 1 },
-                    "title": string(),
-                    "status": { "enum": STATUSES },
-                    "priority": { "enum": PRIORITIES },
-                    "tags": strings(),
-                    "add_tag": strings(),
-                    "remove_tag": strings(),
-                    "body": string(),
-                    "clear_body": { "type": "boolean" },
-                    "commit": string(),
-                    "reason": string(),
-                    "clear_reason": { "type": "boolean" },
-                    "start_commit": string(),
-                    "source": string(),
-                    "base": string(),
-                    "expected_head": string(),
-                    "expected_branch": string(),
-                    "no_code": { "type": "boolean" }
+                    "project": project_property("Project the task belongs to"),
+                    "slug": slug_property(),
+                    "title": described(
+                        string(),
+                        "New title (renames the task in place; the slug is unchanged)"
+                    ),
+                    "status": { "enum": STATUSES, "description": "New status" },
+                    "priority": { "enum": PRIORITIES, "description": "New priority" },
+                    "tags": described(strings(), "New comma-separated tags (replaces existing)"),
+                    "add_tag": described(
+                        strings(),
+                        "Add tag(s) to the current list; others are kept. Repeatable and \
+                         comma-separated"
+                    ),
+                    "remove_tag": described(
+                        strings(),
+                        "Remove tag(s) from the current list; others are kept, and removing \
+                         the last tag leaves none. Repeatable and comma-separated"
+                    ),
+                    "body": described(string(), BODY_HELP),
+                    "clear_body": described(
+                        json!({ "type": "boolean" }),
+                        "Clear an existing body (replace it with an empty string)"
+                    ),
+                    "commit": described(string(), "Git commit SHA to associate with this task"),
+                    "reason": described(
+                        string(),
+                        "Reason to record when parking this task blocked or closing/retiring \
+                         it (e.g. why it is blocked, or why it was marked wont-fix). Preserved \
+                         across later status changes"
+                    ),
+                    "clear_reason": described(
+                        json!({ "type": "boolean" }),
+                        "Remove the recorded close reason from this task"
+                    ),
+                    "start_commit": described(
+                        string(),
+                        "Records this task's write-once `started_head` — the full commit SHA \
+                         the task's worktree was at when the task's own work began — so `rdm \
+                         review source`'s default base reviews exactly this task's commits. \
+                         Independent of `--status`; refuses to overwrite a recorded value"
+                    ),
+                    "source": described(
+                        string(),
+                        "Existing registered source checkout (task bindings also require --base)"
+                    ),
+                    "base": described(string(), "Explicit committed review base"),
+                    "expected_head": described(
+                        string(),
+                        "Full expected source HEAD; refuse a moved checkout"
+                    ),
+                    "expected_branch": described(string(), "Expected source branch"),
+                    "no_code": described(
+                        json!({ "type": "boolean" }),
+                        "Declare an intentional review with no committed code diff"
+                    )
                 }
             }),
-            output: json!({ "type": "object", "required": ["task", "warnings"] }),
+            output: json!({ "type": "object", "required": ["task"] }),
             mutates: true,
-            hints: hints(true, false),
+            hints: command(&["slug"])
+                .body("body", BodyInput::Flag)
+                .flag("start_commit", FlagHint::default().value_name("SHA"))
+                .conflict("tags", "add_tag")
+                .conflict("tags", "remove_tag")
+                .conflict("body", "clear_body")
+                .conflict("reason", "clear_reason")
+                .adapter_flag(AdapterFlag::context(
+                    "override-gate",
+                    "gate.override",
+                    Some("REASON"),
+                    Some(
+                        "Operator bypass of the `reviewed` gate's record checks, with the reason \
+                     recorded on the task. Waives the approved-plan and approving-change-review \
+                     preconditions only — a dirty worktree still refuses. Requires `--status \
+                     reviewed`",
+                    ),
+                ))
+                .adapter_flag(AdapterFlag::ignored("no-edit", Some(NO_EDIT_HELP))),
             renders: Vec::new(),
-            view: false,
+            view: true,
         },
     ]
 }
@@ -541,7 +695,7 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
     let review_sha = prepared.review_sha;
     let review_branch = prepared.review_branch;
     let started_head = prepared.started_head;
-    let warnings: Vec<String> = prepared.warning.into_iter().collect();
+    let warning = prepared.warning;
     // The gate decides before the single write, from the same staged state.
     let gate_override = if reviewed {
         status::reviewed_gate(KIT, store, &project, &item, gate_enabled, observed)?
@@ -568,10 +722,15 @@ fn update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionError
         doc = crate::ops::set_task_close_reason(store, &project, &slug, reason_update)
             .map_err(crate::Error::into_extension_error)?;
     }
-    Ok(json!({
-        "task": KIT.output(json::task_to_json(&slug, &doc, None))?,
-        "warnings": warnings,
-    }))
+    // The host prints a warning as `warning: <message>`: the message is the
+    // sentence alone.
+    if let Some(warning) = warning {
+        let message = warning.strip_prefix("warning: ").unwrap_or(&warning);
+        store
+            .host()
+            .warn(KIT.warning("needs-review-unbound", message));
+    }
+    Ok(json!({ "task": KIT.output(json::task_to_json(&slug, &doc, None))? }))
 }
 
 impl Extension for TasksExtension {
@@ -581,6 +740,28 @@ impl Extension for TasksExtension {
 
     fn kinds(&self) -> Vec<rdm_core::kind::KindSpec> {
         vec![crate::kind::TASK_KIND]
+    }
+
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let build = match request.op {
+            "task.show" => view::show,
+            "task.list" => view::list,
+            "task.history" => view::history,
+            "task.create" => view::create,
+            "task.update" => view::update,
+            "task.merge" => view::merge,
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        build(request.output).map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
     }
 
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
@@ -778,6 +959,34 @@ mod tests {
             "task.update",
         ] {
             assert_eq!(host.operation(op).map(|(ext, _)| ext), Some("tasks"));
+        }
+        // The six commands shape as `rdm task <verb>`, each described
+        // through the shared vocabulary; the operations other extensions
+        // call are no command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        for op in [
+            "task.list",
+            "task.show",
+            "task.history",
+            "task.create",
+            "task.merge",
+            "task.update",
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            assert_eq!(shape.path, ["task", op.strip_prefix("task.").unwrap()]);
+            assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
+            assert!(spec.view, "{op}");
+        }
+        for op in [
+            "task.get",
+            "task.records",
+            "task.stamp-review",
+            "task.fold-into",
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            assert!(spec.hints.command.is_none(), "{op}");
         }
     }
 }

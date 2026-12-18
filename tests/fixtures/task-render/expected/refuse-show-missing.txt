@@ -2,4 +2,4 @@ $ rdm task show nope --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to load task: task not found: nope
+error: task not found: nope

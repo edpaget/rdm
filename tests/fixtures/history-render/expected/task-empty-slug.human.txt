@@ -2,4 +2,5 @@ $ rdm task history  --project test --format human
 status: 1
 --- stdout
 --- stderr
-error: task not found:  — list task slugs with `rdm task list --status all`
+error: invalid input for `rdm task history` — nothing ran:
+  <SLUG>: expected at least 1 character(s)

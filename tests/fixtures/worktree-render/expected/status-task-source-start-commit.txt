@@ -13,17 +13,17 @@ $ (in {repo}) rdm task show fix-it --format json --no-body --project test
 status: 0
 --- stdout
 {
+  "body": "",
+  "created": "2026-01-02",
   "kind": "task",
-  "slug": "fix-it",
+  "priority": "high",
+  "project": "test",
   "ref": "task/fix-it",
   "review_ref": "task/fix-it",
-  "project": "test",
-  "title": "Fix it",
-  "status": "in-progress",
-  "priority": "high",
-  "created": "2026-01-02",
+  "slug": "fix-it",
   "started_head": "cbddfb78649a036900c7fc08edf8f63af0fb43dd",
-  "body": ""
+  "status": "in-progress",
+  "title": "Fix it"
 }
 --- stderr
 

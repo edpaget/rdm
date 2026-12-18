@@ -1,12 +1,11 @@
 $ rdm task list --status all --format human --project test
 status: 0
 --- stdout
-| Slug | Title | Status | Priority | Tags |
-|---|---|---|---|---|
-| dropped | Dropped | wont-fix | low | cleanup |
-| dup | Duplicate of fix it | open | medium | bug |
-| finished | Finished | done | critical |  |
-| fix-it | Fix it | in-progress | high | bug, lexer |
-| other | Other | open | low |  |
-| reviewing | Reviewing | needs-review | medium |  |
+Slug       Title                Status        Priority  Tags
+dropped    Dropped              wont-fix      low       cleanup
+dup        Duplicate of fix it  open          medium    bug
+finished   Finished             done          critical
+fix-it     Fix it               in-progress   high      bug, lexer
+other      Other                open          low
+reviewing  Reviewing            needs-review  medium
 --- stderr

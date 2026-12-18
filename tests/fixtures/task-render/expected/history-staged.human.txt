@@ -1,10 +1,14 @@
 $ rdm task create staged --title Staged --no-edit --project test
 status: 0
 --- stdout
-Created task 'staged' in project 'test'
+Created task 'staged' in project 'test'.
+
+Next: rdm task show staged --project test
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm task history staged --format human --project test
 status: 0
 --- stdout
 --- stderr
+
+  (1 uncommitted change(s) — run `rdm status` for details)

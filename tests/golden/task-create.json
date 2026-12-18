@@ -1,12 +1,12 @@
 {
+  "body": "Created by the golden capture.",
+  "created": "<DATE>",
   "kind": "task",
-  "slug": "fixture-created-task",
+  "priority": "medium",
+  "project": "fixture-proj",
   "ref": "task/fixture-created-task",
   "review_ref": "task/fixture-created-task",
-  "project": "fixture-proj",
-  "title": "Fixture Created Task",
+  "slug": "fixture-created-task",
   "status": "open",
-  "priority": "medium",
-  "created": "<DATE>",
-  "body": "Created by the golden capture."
+  "title": "Fixture Created Task"
 }

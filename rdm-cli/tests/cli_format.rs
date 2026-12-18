@@ -671,8 +671,10 @@ fn format_markdown_on_task_list() {
         .args(["task", "list", "--project", "acme", "--format", "markdown"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Fix Bug"))
-        .stdout(predicate::str::contains("## Tasks"));
+        .stdout(predicate::str::contains("| Fix Bug |"))
+        .stdout(predicate::str::contains(
+            "| Slug | Title | Status | Priority |",
+        ));
 }
 
 #[test]
@@ -761,7 +763,7 @@ fn format_markdown_on_task_show() {
 }
 
 #[test]
-fn format_table_on_task_show_returns_error() {
+fn format_table_on_task_show_prints_a_field_table() {
     let dir = TempDir::new().unwrap();
     setup_test_data(&dir);
 
@@ -778,6 +780,7 @@ fn format_table_on_task_show_returns_error() {
             "table",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported"));
+        .success()
+        .stdout(predicate::str::contains("│ Field"))
+        .stdout(predicate::str::contains("│ fix-bug"));
 }

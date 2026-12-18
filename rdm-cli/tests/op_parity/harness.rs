@@ -542,7 +542,11 @@ pub fn fresh_env() -> Repo {
 }
 
 /// [`write_parity_in`] for a status write: also compares the warning the
-/// command prints on stderr with the operation's `warnings`.
+/// command prints on stderr with the operation's — the host's warnings, in
+/// the `{output, warnings}` envelope `rdm op call` prints when there are
+/// any (a command prints each as `warning: <message>`), or, for an
+/// operation that still returns its warnings in its output
+/// (`phase.update`), that `warnings` key's lines.
 pub fn status_parity_in(
     a: &Repo,
     b: &Repo,
@@ -565,12 +569,19 @@ pub fn status_parity_in(
         .filter(|line| line.starts_with("warning:"))
         .map(|line| a.redact(line))
         .collect();
-    let output = parse(&b.op(op, &input, opts_b));
-    let op_warnings: Vec<String> = output["warnings"]
+    let document = parse(&b.op(op, &input, opts_b));
+    let op_warnings: Vec<String> = document["warnings"]
         .as_array()
-        .expect("warnings")
+        .map(Vec::as_slice)
+        .unwrap_or_default()
         .iter()
-        .map(|w| b.redact(w.as_str().expect("a warning")))
+        .map(|w| match w.as_str() {
+            Some(line) => b.redact(line),
+            None => b.redact(&format!(
+                "warning: {}",
+                w["message"].as_str().expect("a warning's message")
+            )),
+        })
         .collect();
     assert_eq!(op_warnings, cli_warnings, "`{op}` warned differently");
     let redacted = |repo: &Repo| -> Vec<Staged> {

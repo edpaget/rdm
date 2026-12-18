@@ -1,26 +1,26 @@
 [
   {
-    "slug": "fixture-task-active",
+    "created": "<DATE>",
+    "priority": "medium",
     "ref": "task/fixture-task-active",
     "review_ref": "task/fixture-task-active",
-    "title": "Fixture Task Active",
+    "slug": "fixture-task-active",
     "status": "in-progress",
-    "priority": "medium",
-    "created": "<DATE>",
     "tags": [
       "ui"
-    ]
+    ],
+    "title": "Fixture Task Active"
   },
   {
-    "slug": "fixture-task-open",
+    "created": "<DATE>",
+    "priority": "medium",
     "ref": "task/fixture-task-open",
     "review_ref": "task/fixture-task-open",
-    "title": "Fixture Task Open",
+    "slug": "fixture-task-open",
     "status": "open",
-    "priority": "medium",
-    "created": "<DATE>",
     "tags": [
       "bug"
-    ]
+    ],
+    "title": "Fixture Task Open"
   }
 ]

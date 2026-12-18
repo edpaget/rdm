@@ -2,4 +2,4 @@ $ rdm task merge fix-it --from fix-it --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to merge tasks: cannot merge task 'fix-it' into itself — remove it from --from
+error: cannot merge task 'fix-it' into itself — remove it from --from

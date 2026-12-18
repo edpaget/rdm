@@ -31,21 +31,21 @@ $ rdm task show dup --format json --project test
 status: 0
 --- stdout
 {
+  "body": "The lexer drops a token.\n\n\nSuperseded by task `fix-it`.\n",
+  "close_reason": "superseded by task/fix-it",
+  "completed": "<today>",
+  "created": "2026-01-04",
   "kind": "task",
-  "slug": "dup",
+  "priority": "medium",
+  "project": "test",
   "ref": "task/dup",
   "review_ref": "task/dup",
-  "project": "test",
-  "title": "Duplicate of fix it",
+  "slug": "dup",
   "status": "wont-fix",
-  "priority": "medium",
-  "created": "2026-01-04",
   "tags": [
     "bug"
   ],
-  "completed": "<today>",
-  "close_reason": "superseded by task/fix-it",
-  "body": "The lexer drops a token.\n\n\nSuperseded by task `fix-it`.\n"
+  "title": "Duplicate of fix it"
 }
 --- stderr
 

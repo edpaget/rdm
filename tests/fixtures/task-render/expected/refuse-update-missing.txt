@@ -2,4 +2,4 @@ $ rdm task update nope --status done --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to update task: task not found: nope
+error: task not found: nope

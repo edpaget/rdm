@@ -35,17 +35,17 @@ $ rdm task show other --format json --project test
 status: 0
 --- stdout
 {
+  "body": "Another task.\n\n\nConsolidated into roadmap `alpha` as `other`.\n",
+  "completed": "<today>",
+  "created": "2026-01-03",
   "kind": "task",
-  "slug": "other",
+  "priority": "low",
+  "project": "test",
   "ref": "task/other",
   "review_ref": "task/other",
-  "project": "test",
-  "title": "Other",
+  "slug": "other",
   "status": "done",
-  "priority": "low",
-  "created": "2026-01-03",
-  "completed": "<today>",
-  "body": "Another task.\n\n\nConsolidated into roadmap `alpha` as `other`.\n"
+  "title": "Other"
 }
 --- stderr
 

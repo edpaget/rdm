@@ -2,4 +2,4 @@ $ rdm task merge fix-it --from nope --no-edit --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to merge tasks: task not found: nope
+error: task not found: nope

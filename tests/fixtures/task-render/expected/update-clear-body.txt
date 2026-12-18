@@ -8,27 +8,27 @@ $ rdm task show fix-it --format json --project test
 status: 0
 --- stdout
 {
+  "body": "",
+  "created": "2026-01-02",
   "kind": "task",
-  "slug": "fix-it",
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "priority": "high",
+  "project": "test",
   "ref": "task/fix-it",
   "review_ref": "task/fix-it",
-  "project": "test",
-  "title": "Fix it",
+  "slug": "fix-it",
   "status": "in-progress",
-  "priority": "high",
-  "created": "2026-01-02",
   "tags": [
     "bug",
     "lexer"
   ],
-  "plans": [
-    {
-      "slug": "plan-a",
-      "title": "Plan A",
-      "status": "approved"
-    }
-  ],
-  "body": ""
+  "title": "Fix it"
 }
 --- stderr
 

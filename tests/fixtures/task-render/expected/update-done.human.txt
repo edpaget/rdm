@@ -8,29 +8,29 @@ $ rdm task show fix-it --format json --project test
 status: 0
 --- stdout
 {
+  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n",
+  "commit": "c3c3c3c3",
+  "completed": "<today>",
+  "created": "2026-01-02",
   "kind": "task",
-  "slug": "fix-it",
+  "plans": [
+    {
+      "slug": "plan-a",
+      "status": "approved",
+      "title": "Plan A"
+    }
+  ],
+  "priority": "high",
+  "project": "test",
   "ref": "task/fix-it",
   "review_ref": "task/fix-it",
-  "project": "test",
-  "title": "Fix it",
+  "slug": "fix-it",
   "status": "done",
-  "priority": "high",
-  "created": "2026-01-02",
   "tags": [
     "bug",
     "lexer"
   ],
-  "completed": "<today>",
-  "commit": "c3c3c3c3",
-  "plans": [
-    {
-      "slug": "plan-a",
-      "title": "Plan A",
-      "status": "approved"
-    }
-  ],
-  "body": "Fix the bug in the lexer.\n\nIt drops the last token.\n"
+  "title": "Fix it"
 }
 --- stderr
 

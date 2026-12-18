@@ -1454,4 +1454,161 @@ mod tests {
         );
         surface.augment(Cli::command()).debug_assert();
     }
+
+    /// What a user can observe of one argument of a command.
+    #[cfg(feature = "ext-tasks")]
+    #[derive(Debug, PartialEq, Eq)]
+    struct ArgFacts {
+        required: bool,
+        takes_value: bool,
+        num_args: Option<String>,
+        delimiter: Option<char>,
+        defaults: Vec<String>,
+    }
+
+    /// How a user names `arg` on the command line: `--<long>`, or `#<index>`
+    /// for a positional.
+    #[cfg(feature = "ext-tasks")]
+    fn arg_key(arg: &Arg) -> Option<String> {
+        arg.get_long()
+            .map(|long| format!("--{long}"))
+            .or_else(|| arg.get_index().map(|index| format!("#{index}")))
+    }
+
+    /// Every argument of the built `command`, by [`arg_key`], with its facts.
+    #[cfg(feature = "ext-tasks")]
+    fn interface(command: &Command) -> BTreeMap<String, ArgFacts> {
+        command
+            .get_arguments()
+            .filter_map(|arg| {
+                let facts = ArgFacts {
+                    required: arg.is_required_set(),
+                    takes_value: takes_value(arg),
+                    num_args: arg.get_num_args().map(|range| format!("{range:?}")),
+                    delimiter: arg.get_value_delimiter(),
+                    defaults: arg
+                        .get_default_values()
+                        .iter()
+                        .map(|value| value.to_string_lossy().into_owned())
+                        .collect(),
+                };
+                Some((arg_key(arg)?, facts))
+            })
+            .collect()
+    }
+
+    /// The conflicting pairs of the built `command`, by [`arg_key`], each
+    /// pair ordered.
+    #[cfg(feature = "ext-tasks")]
+    fn conflicts(command: &Command) -> BTreeSet<(String, String)> {
+        command
+            .get_arguments()
+            .flat_map(|arg| {
+                command
+                    .get_arg_conflicts_with(arg)
+                    .into_iter()
+                    .filter_map(move |other| {
+                        let (a, b) = (arg_key(arg)?, arg_key(other)?);
+                        Some(if a < b { (a, b) } else { (b, a) })
+                    })
+            })
+            .collect()
+    }
+
+    /// The verbs of the built `group`, without clap's `help`.
+    #[cfg(feature = "ext-tasks")]
+    fn verbs(group: &Command) -> BTreeSet<String> {
+        group
+            .get_subcommands()
+            .map(|sub| sub.get_name().to_string())
+            .filter(|name| name != "help")
+            .collect()
+    }
+
+    /// What each task command needs given to parse at all.
+    #[cfg(feature = "ext-tasks")]
+    fn baseline(verb: &str) -> Vec<&'static str> {
+        match verb {
+            "list" => Vec::new(),
+            "merge" => vec!["s", "--from", "x"],
+            _ => vec!["s"],
+        }
+    }
+
+    #[cfg(feature = "ext-tasks")]
+    #[test]
+    fn every_task_command_is_generated_by_the_tasks_extension() {
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        let group = augmented.find_subcommand("task").unwrap();
+        let verbs: Vec<&str> = group.get_subcommands().map(Command::get_name).collect();
+        assert!(!verbs.is_empty());
+        for verb in verbs {
+            let command = format!("task {verb}");
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "tasks"),
+                "rdm {command}"
+            );
+        }
+    }
+
+    #[cfg(feature = "ext-tasks")]
+    #[test]
+    fn every_task_command_keeps_its_derived_interface() {
+        let (_, surface) = first_party();
+        let mut generated = surface.augment(Cli::command());
+        let mut derived = Cli::command();
+        generated.build();
+        derived.build();
+        let generated_group = generated.find_subcommand("task").unwrap();
+        let derived_group = derived.find_subcommand("task").unwrap();
+        assert_eq!(verbs(generated_group), verbs(derived_group));
+        for verb in verbs(derived_group) {
+            let ours = generated_group.find_subcommand(&verb).unwrap();
+            let theirs = derived_group.find_subcommand(&verb).unwrap();
+            assert_eq!(interface(ours), interface(theirs), "task {verb}");
+            assert_eq!(conflicts(ours), conflicts(theirs), "task {verb}");
+            // Every value the generated command accepts the derived one
+            // accepts, and a value outside the set neither does.
+            let parses = |root: &Command, extra: &[&str]| {
+                let mut args = vec!["rdm", "task", verb.as_str()];
+                args.extend(baseline(&verb));
+                args.extend(extra);
+                root.clone().try_get_matches_from(args).is_ok()
+            };
+            assert!(parses(&generated, &[]), "task {verb}");
+            assert!(parses(&derived, &[]), "task {verb}");
+            for arg in ours.get_arguments().filter(|arg| takes_value(arg)) {
+                let Some(long) = arg.get_long() else {
+                    continue;
+                };
+                let flag = format!("--{long}");
+                let values: Vec<String> = arg
+                    .get_possible_values()
+                    .iter()
+                    .map(|value| value.get_name().to_string())
+                    .collect();
+                for value in &values {
+                    assert!(
+                        parses(&derived, &[&flag, value]),
+                        "task {verb} {flag} {value}"
+                    );
+                    assert!(
+                        parses(&generated, &[&flag, value]),
+                        "task {verb} {flag} {value}"
+                    );
+                }
+                if !values.is_empty() {
+                    for root in [&generated, &derived] {
+                        assert!(
+                            !parses(root, &[&flag, "not-a-value"]),
+                            "task {verb} {flag} not-a-value"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

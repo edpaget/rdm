@@ -1,5 +1,23 @@
 $ rdm task show fix-it --format table --project test
-status: 1
+status: 0
 --- stdout
+╭────────────┬──────────────────────────────────────────────────────────╮
+│ Field      │ Value                                                    │
+├────────────┼──────────────────────────────────────────────────────────┤
+│ body       │ Fix the bug in the lexer.                                │
+│            │                                                          │
+│            │ It drops the last token.                                 │
+│            │                                                          │
+│ created    │ 2026-01-02                                               │
+│ kind       │ task                                                     │
+│ plans      │ [{"slug":"plan-a","status":"approved","title":"Plan A"}] │
+│ priority   │ high                                                     │
+│ project    │ test                                                     │
+│ ref        │ task/fix-it                                              │
+│ review_ref │ task/fix-it                                              │
+│ slug       │ fix-it                                                   │
+│ status     │ in-progress                                              │
+│ tags       │ bug, lexer                                               │
+│ title      │ Fix it                                                   │
+╰────────────┴──────────────────────────────────────────────────────────╯
 --- stderr
-error: --format table is not supported for 'task show'; use --format human, --format json, --format markdown, or omit --format

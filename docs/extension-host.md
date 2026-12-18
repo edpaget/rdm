@@ -263,9 +263,10 @@ one blank line apart and every line ends with a line feed:
 A table with no rows prints its `empty` text, or nothing. The `spell`
 argument (the `Spell` trait) turns a hint's next step into the adapter's
 command for it; `NoSpell` has none, so every hint prints its text. `--format
-json` and `--format table` never go through a view: JSON is the output
-itself, and a table is the generic table of the output (or the extension's
-`renders` rendering, when it declares `table`).
+json` never goes through a view: JSON is the output itself. `--format table`
+draws a view that is one table — a list's rows, say — and otherwise the
+generic table of the output (or the extension's `renders` rendering, when
+it declares `table`).
 
 ### The JSON Schema subset
 
@@ -780,8 +781,10 @@ rows, run on two copies of one seeded repo).
   the process environment, exactly as core's resolvers do.
 - **Outputs.** A command that prints only a line of text has an operation
   returning what it wrote: the document's JSON, or `{deleted}`,
-  `{archived}`, `{unarchived}`, `{removed}`; `task.update`/`phase.update`
-  return `{task|phase, warnings}`. Error text is not held to parity.
+  `{archived}`, `{unarchived}`, `{removed}`; `task.update` returns
+  `{task}`, its needs-review warning recorded through `Host::warn`, and
+  `phase.update` returns `{phase, warnings}`. Error text is not held to
+  parity.
 - **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
   `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
   `search.query`, `rdm describe` → `describe.show`, `rdm backlinks` →
@@ -1280,9 +1283,11 @@ otherwise an operation that declares the format in `renders` is rendered by
 its extension, printed as given; any other is described generically (see
 [the rendering framework](#describing-output-the-rendering-framework)). For
 `table`, an operation that declares `table` in `renders` is rendered by its
-extension; any other prints the generic table of the output (columns: the
-output schema's item properties and the rows' keys, sorted; an object as a
-`Field`/`Value` table). A view or rendering the extension fails is warned
+extension; one that sets `view` and whose view is a single table prints that
+table (its `empty` text when it has no rows); any other prints the generic
+table of the output (columns: the output schema's item properties and the
+rows' keys, sorted; an object as a `Field`/`Value` table; `(none)` when
+empty). A view or rendering the extension fails is warned
 about on stderr and replaced by the generic one; the command still
 succeeds, since the operation already did.
 

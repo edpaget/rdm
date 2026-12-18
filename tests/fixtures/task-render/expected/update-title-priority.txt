@@ -7,12 +7,11 @@ Updated task 'other' → status: open, priority: critical
 $ rdm task list --project test
 status: 0
 --- stdout
-| Slug | Title | Status | Priority | Tags |
-|---|---|---|---|---|
-| dup | Duplicate of fix it | open | medium | bug |
-| fix-it | Fix it | in-progress | high | bug, lexer |
-| other | Other, renamed | open | critical |  |
-| reviewing | Reviewing | needs-review | medium |  |
+Slug       Title                Status        Priority  Tags
+dup        Duplicate of fix it  open          medium    bug
+fix-it     Fix it               in-progress   high      bug, lexer
+other      Other, renamed       open          critical
+reviewing  Reviewing            needs-review  medium
 --- stderr
 
   (1 uncommitted change(s) — run `rdm status` for details)

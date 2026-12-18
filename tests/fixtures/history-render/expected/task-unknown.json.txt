@@ -2,4 +2,4 @@ $ rdm task history nope --project test --format json
 status: 1
 --- stdout
 --- stderr
-error: task not found: nope — list task slugs with `rdm task list --status all`
+error: task not found: nope

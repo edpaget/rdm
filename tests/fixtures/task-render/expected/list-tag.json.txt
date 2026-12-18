@@ -3,29 +3,29 @@ status: 0
 --- stdout
 [
   {
-    "slug": "dup",
+    "created": "2026-01-04",
+    "priority": "medium",
     "ref": "task/dup",
     "review_ref": "task/dup",
-    "title": "Duplicate of fix it",
+    "slug": "dup",
     "status": "open",
-    "priority": "medium",
-    "created": "2026-01-04",
     "tags": [
       "bug"
-    ]
+    ],
+    "title": "Duplicate of fix it"
   },
   {
-    "slug": "fix-it",
+    "created": "2026-01-02",
+    "priority": "high",
     "ref": "task/fix-it",
     "review_ref": "task/fix-it",
-    "title": "Fix it",
+    "slug": "fix-it",
     "status": "in-progress",
-    "priority": "high",
-    "created": "2026-01-02",
     "tags": [
       "bug",
       "lexer"
-    ]
+    ],
+    "title": "Fix it"
   }
 ]
 --- stderr

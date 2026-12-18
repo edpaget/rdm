@@ -1,10 +1,8 @@
 $ rdm task list --status all --format markdown --project test
 status: 0
 --- stdout
-## Tasks
-
 | Slug | Title | Status | Priority | Tags |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | dropped | Dropped | wont-fix | low | cleanup |
 | dup | Duplicate of fix it | open | medium | bug |
 | finished | Finished | done | critical |  |

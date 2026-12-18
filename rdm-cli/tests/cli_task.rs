@@ -96,7 +96,9 @@ fn task_create_human_output_is_exact() {
         ])
         .assert()
         .success()
-        .stdout("Created task 'fix-bug' in project 'fbm'\n");
+        .stdout(
+            "Created task 'fix-bug' in project 'fbm'.\n\nNext: rdm task show fix-bug --project fbm\n",
+        );
 }
 
 #[test]
@@ -162,8 +164,7 @@ fn task_show_reports_unreadable_frontmatter_once() {
     assert!(!output.status.success(), "{stderr}");
     assert!(
         stderr.starts_with(&format!(
-            "error: failed to load task: failed to parse frontmatter in {file}: \
-             unknown variant `nearly`"
+            "error: failed to parse frontmatter in {file}: unknown variant `nearly`"
         )),
         "{stderr}"
     );
@@ -1702,7 +1703,9 @@ fn task_update_empty_body_refuses_clobber() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--clear-body"));
+        .stderr(predicate::str::contains(
+            "refusing to overwrite non-empty body with an empty value",
+        ));
 
     let task_file = dir.path().join("projects/fbm/tasks/fix-bug.md");
     let content = fs::read_to_string(&task_file).unwrap();
@@ -2732,7 +2735,7 @@ fn task_history_json_lists_each_status_in_order() {
 }
 
 #[test]
-fn task_history_of_an_unknown_slug_fails_with_a_hint() {
+fn task_history_of_an_unknown_slug_fails() {
     let dir = TempDir::new().unwrap();
     for args in [&["init"][..], &["project", "create", "fbm"][..]] {
         rdm()
@@ -2748,8 +2751,7 @@ fn task_history_of_an_unknown_slug_fails_with_a_hint() {
         .args(["task", "history", "no-such-task", "--project", "fbm"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("task not found: no-such-task"))
-        .stderr(predicate::str::contains("rdm task list --status all"));
+        .stderr(predicate::str::contains("task not found: no-such-task"));
 }
 
 #[test]

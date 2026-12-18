@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
 use rdm_host::adapter::{CommandShape, Generic, NO_EDIT_FLAG, ParamSource, Raw};
-use rdm_host::{AdapterAction, BodyInput, ExtensionHost, RenderFormat, Spell, View, Warning};
+use rdm_host::{
+    AdapterAction, Block, BodyInput, ExtensionHost, RenderFormat, Spell, View, Warning,
+};
 use serde_json::Value;
 
 use crate::OutputFormat;
@@ -211,12 +213,14 @@ fn render_format(format: OutputFormat) -> Option<RenderFormat> {
 /// otherwise the warnings on stderr first ([`super::op::print_warnings`]),
 /// then:
 ///
-/// - `table`: the extension's own rendering when its spec declares the
-///   format, else the generic table of the output;
 /// - `human` and `markdown`: the extension's [`View`](rdm_host::View) of the
 ///   output when its spec declares `view`, rendered as text or markdown with
 ///   next steps spelled by `spell`; else its own rendering when its spec
 ///   declares the format in `renders`; else the generic view of the output.
+/// - `table`: the extension's own rendering when its spec declares the
+///   format in `renders`; else, when its spec declares `view` and the view
+///   is one table, that table (its `empty` text when it has no rows); else
+///   the generic table of the output (`(none)` when the output is empty).
 ///
 /// A view or rendering the extension fails is warned about and replaced by
 /// the generic one; it does not fail the command: the operation has already
@@ -238,24 +242,12 @@ fn print_output(
         return Ok(());
     };
     super::op::print_warnings(warnings);
+    let table = render == RenderFormat::Table;
     let as_text = |view: &View| match render {
         RenderFormat::Markdown => view.markdown(spell),
         _ => view.text(spell),
     };
-    if render != RenderFormat::Table && op.spec.view {
-        match host.view(&op.spec.name, output) {
-            Ok(Some(view)) => {
-                print!("{}", as_text(&view));
-                return Ok(());
-            }
-            Ok(None) => {}
-            Err(err) => eprintln!(
-                "warning: extension `{}` could not describe `{}`'s output: {err} — showing the \
-                 generic rendering",
-                op.extension, op.spec.name
-            ),
-        }
-    } else if op.spec.renders.contains(&render) {
+    if op.spec.renders.contains(&render) && (table || !op.spec.view) {
         match host.render(&op.spec.name, render, output) {
             Ok(Some(text)) => {
                 print!("{text}");
@@ -271,16 +263,54 @@ fn print_output(
                 op.extension, op.spec.name
             ),
         }
+    } else if op.spec.view {
+        match host.view(&op.spec.name, output) {
+            Ok(Some(view)) if !table => {
+                print!("{}", as_text(&view));
+                return Ok(());
+            }
+            Ok(Some(view)) => {
+                if let [
+                    Block::Table {
+                        columns,
+                        rows,
+                        empty,
+                    },
+                ] = view.blocks.as_slice()
+                {
+                    print_table(columns, rows, empty.as_deref());
+                    return Ok(());
+                }
+            }
+            Ok(None) => {}
+            Err(err) => eprintln!(
+                "warning: extension `{}` could not describe `{}`'s output: {err} — showing the \
+                 generic rendering",
+                op.extension, op.spec.name
+            ),
+        }
     }
     let generic = Generic::from_output(&op.spec.output, output);
-    if render == RenderFormat::Table {
-        let (columns, rows) = generic.columns_and_rows();
-        print!(
-            "{}",
-            crate::table::build_table_dyn(columns.iter().map(String::as_str).collect(), rows)
-        );
-    } else {
+    if !table || generic == Generic::Empty {
         print!("{}", as_text(&generic.view()));
+    } else {
+        let (columns, rows) = generic.columns_and_rows();
+        print_table(&columns, &rows, None);
     }
     Ok(())
+}
+
+/// Draws `rows` under `columns` as a table, or prints `empty` (else
+/// nothing) when there are no rows.
+fn print_table(columns: &[String], rows: &[Vec<String>], empty: Option<&str>) {
+    if rows.is_empty() {
+        if let Some(empty) = empty {
+            println!("{empty}");
+        }
+        return;
+    }
+    print!(
+        "{}",
+        crate::table::build_table_dyn(columns.iter().map(String::as_str).collect(), rows.to_vec())
+    );
 }

@@ -457,7 +457,7 @@ fn tag_filtered_lists_are_as_before() {
     };
     let t1 = task("t1", "open", &["cli", "bug"]);
     let t3 = task("t3", "done", &["bug"]);
-    let t1_row = "| Slug | Title | Status | Priority | Tags |\n|---|---|---|---|---|\n| t1 | t1 | open | medium | cli, bug |\n";
+    let t1_row = "Slug  Title  Status  Priority  Tags\nt1    t1     open    medium    cli, bug\n";
     for args in [
         &["task", "list", "--tag", "cli"][..],
         &["task", "list", "--tag", "cli", "--tag", "bug"],
@@ -474,7 +474,7 @@ fn tag_filtered_lists_are_as_before() {
     assert_eq!(demo_json(p, all_bug), json!([t1, t3]));
     assert_eq!(
         demo_stdout(p, all_bug),
-        "| Slug | Title | Status | Priority | Tags |\n|---|---|---|---|---|\n| t1 | t1 | open | medium | cli, bug |\n| t3 | t3 | done | medium | bug |\n"
+        "Slug  Title  Status  Priority  Tags\nt1    t1     open    medium    cli, bug\nt3    t3     done    medium    bug\n"
     );
 
     let alpha = json!({
@@ -578,7 +578,7 @@ fn tag_writes_normalise_as_before() {
                 "--no-edit"
             ]
         ),
-        "Created task 'n' in project 'demo'\n"
+        "Created task 'n' in project 'demo'.\n\nNext: rdm task show n --project demo\n"
     );
     assert_eq!(
         demo_json(p, &["task", "show", "n", "--no-body"])["tags"],

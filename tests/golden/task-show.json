@@ -1,22 +1,22 @@
 {
-  "kind": "task",
-  "slug": "fixture-task-open",
-  "ref": "task/fixture-task-open",
-  "review_ref": "task/fixture-task-open",
-  "project": "fixture-proj",
-  "title": "Fixture Task Open",
-  "status": "open",
-  "priority": "medium",
+  "body": "An open task tagged bug.\n",
   "created": "<DATE>",
-  "tags": [
-    "bug"
-  ],
+  "kind": "task",
   "plans": [
     {
       "slug": "fixture-plan",
-      "title": "Fixture Plan",
-      "status": "draft"
+      "status": "draft",
+      "title": "Fixture Plan"
     }
   ],
-  "body": "An open task tagged bug.\n"
+  "priority": "medium",
+  "project": "fixture-proj",
+  "ref": "task/fixture-task-open",
+  "review_ref": "task/fixture-task-open",
+  "slug": "fixture-task-open",
+  "status": "open",
+  "tags": [
+    "bug"
+  ],
+  "title": "Fixture Task Open"
 }
