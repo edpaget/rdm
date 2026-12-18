@@ -250,7 +250,7 @@ mod tests {
     use super::*;
     use crate::item_ref::ItemRef;
     use crate::model::{Phase, PhaseStatus, Priority, ReviewTarget};
-    use crate::test_fixture::{Ticket, TicketStatus};
+    use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
     use chrono::NaiveDate;
 
     #[test]
@@ -298,26 +298,23 @@ mod tests {
     #[test]
     fn parse_render_round_trip() {
         let original = Document {
-            frontmatter: Phase {
+            frontmatter: Step {
                 phase: 2,
                 title: "Keeper service".to_string(),
-                status: PhaseStatus::NotStarted,
+                status: StepStatus::NotStarted,
                 tags: None,
                 completed: None,
                 commit: None,
                 review_sha: None,
                 review_branch: None,
                 started_head: None,
-                difficulty: None,
-                model: None,
                 blocked_reason: None,
-                gate_override: None,
             },
             body: "Body text.\n".to_string(),
             unknown: crate::document::UnknownKeys::default(),
         };
         let rendered = original.render().unwrap();
-        let parsed: Document<Phase> = Document::parse(&rendered).unwrap();
+        let parsed: Document<Step> = Document::parse(&rendered).unwrap();
         assert_eq!(parsed.frontmatter, original.frontmatter);
         assert_eq!(parsed.body, original.body);
     }
@@ -325,7 +322,7 @@ mod tests {
     #[test]
     fn parse_missing_frontmatter() {
         let content = "No frontmatter here.";
-        let result = Document::<Phase>::parse(content);
+        let result = Document::<Step>::parse(content);
         assert!(result.is_err());
     }
 
@@ -1935,17 +1932,17 @@ Still loads.
         let content = "---\nphase: 1\nproject: p\ntitle: T\nstatus: in-progress\n\
                        priority: high\ncreated: 2026-03-14\nother_tool: 1.10\n---\n\nBody.\n";
         let doc = Doc::parse(content).unwrap();
-        let task = Document::<Ticket>::from_doc(doc.clone()).unwrap();
-        let phase = Document::<Phase>::from_doc(doc).unwrap();
-        assert_eq!(phase.frontmatter.phase, 1);
-        assert_eq!(phase.frontmatter.status, PhaseStatus::InProgress);
+        let ticket = Document::<Ticket>::from_doc(doc.clone()).unwrap();
+        let step = Document::<Step>::from_doc(doc).unwrap();
+        assert_eq!(step.frontmatter.phase, 1);
+        assert_eq!(step.frontmatter.status, StepStatus::InProgress);
 
-        // The task-only keys, and the one neither kind declares, are kept
+        // The ticket-only keys, and the one neither kind declares, are kept
         // as they were read.
-        let written = phase.to_doc().unwrap();
+        let written = step.to_doc().unwrap();
         let unknown: std::collections::BTreeSet<&str> = written
             .keys()
-            .filter(|key| !Phase::declared_keys().contains(key))
+            .filter(|key| !Step::declared_keys().contains(key))
             .collect();
         assert_eq!(
             unknown,
@@ -1960,11 +1957,10 @@ Still loads.
             assert_eq!(written.entry(key), Some(text), "{key}");
         }
 
-        // What neither kind declares is what promote_task carries from the
-        // task to a phase.
+        // What neither kind declares is what each keeps of the other.
         assert_eq!(
-            phase.unknown.undeclared_by(Ticket::declared_keys()),
-            task.unknown.undeclared_by(Phase::declared_keys())
+            step.unknown.undeclared_by(Ticket::declared_keys()),
+            ticket.unknown.undeclared_by(Step::declared_keys())
         );
     }
 

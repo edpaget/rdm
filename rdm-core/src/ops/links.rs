@@ -167,21 +167,47 @@ impl BacklinkTarget {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
-/// use rdm_core::kind::DocRef;
+/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Parts, Roles};
 /// use rdm_core::ops::links::ReferringDoc;
 ///
-/// let doc = DocRef::new("phase", "auth/phase-1-core");
-/// let phase = ReferringDoc::new(builtin(), &doc, None).unwrap();
-/// assert_eq!(phase.label(), "phase/auth/phase-1-core");
+/// let mut kinds = KindRegistry::new();
+/// // A kind with a two-segment ID, and one with numbered parts.
+/// kinds.register(KindSpec {
+///     name: "step",
+///     id: "{shelf}/{step}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/shelves/{shelf}/{step}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: None,
+/// }).unwrap();
+/// kinds.register(KindSpec {
+///     name: "note",
+///     id: "{note}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/notes/{note}.md" }],
+///     aliases: &[],
+///     roles: Roles { ref_keys: &["id"], ..Roles::default() },
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: Some(Parts {
+///         field: "comments", name: "comment", number: "id", body: "body", fragment: Some("c"),
+///     }),
+/// }).unwrap();
+///
+/// let doc = DocRef::new("step", "auth/core");
+/// let step = ReferringDoc::new(&kinds, &doc, None).unwrap();
+/// assert_eq!(step.label(), "step/auth/core");
 /// assert_eq!(
-///     serde_json::to_value(&phase).unwrap(),
-///     serde_json::json!({"kind": "phase", "roadmap": "auth", "stem": "phase-1-core"})
+///     serde_json::to_value(&step).unwrap(),
+///     serde_json::json!({"kind": "step", "shelf": "auth", "step": "core"})
 /// );
-/// let comment = ReferringDoc::new(builtin(), &DocRef::new("review", "r1"), Some(2)).unwrap();
-/// assert_eq!(comment.label(), "review/r1#comment-2");
+/// let comment = ReferringDoc::new(&kinds, &DocRef::new("note", "r1"), Some(2)).unwrap();
+/// assert_eq!(comment.label(), "note/r1#comment-2");
 /// assert_eq!(comment.binding("id"), Some("r1"));
-/// assert!(ReferringDoc::new(builtin(), &DocRef::new("nope", "x"), None).is_none());
+/// assert!(ReferringDoc::new(&kinds, &DocRef::new("nope", "x"), None).is_none());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReferringDoc {

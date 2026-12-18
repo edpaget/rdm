@@ -14,8 +14,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::model::{Anchor, Phase, PhaseStatus, ReviewTarget};
-    use crate::test_fixture::{Ticket, TicketStatus};
+    use crate::model::{Anchor, ReviewTarget};
+    use crate::test_fixture::{Step, StepStatus, Ticket, TicketStatus};
 
     /// Scalars the old writer left bare and the old reader gave back as
     /// strings, though a YAML 1.1 reader takes them for booleans or numbers
@@ -140,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_problem_after_a_bare_word_keeps_its_position() {
-        let err = from_str::<Phase>("phase: 1\ntitle: 0X1F\nstatus: nearly\n").unwrap_err();
+        let err = from_str::<Step>("phase: 1\ntitle: 0X1F\nstatus: nearly\n").unwrap_err();
         assert_eq!((err.line(), err.column()), (Some(3), Some(9)));
     }
 
@@ -229,8 +229,8 @@ mod tests {
         // reported, though it is the open quote that keeps the file from
         // loading.
         let broken = "phase: 1\ntitle: \"T\nstatus: done\n";
-        let err = from_str::<Phase>(&format!("junk: [.inf, .nan, 1e999]\n{broken}")).unwrap_err();
-        let twin = from_str::<Phase>(&format!("junk: [abcd, abcd, abcde]\n{broken}")).unwrap_err();
+        let err = from_str::<Step>(&format!("junk: [.inf, .nan, 1e999]\n{broken}")).unwrap_err();
+        let twin = from_str::<Step>(&format!("junk: [abcd, abcd, abcde]\n{broken}")).unwrap_err();
         assert_eq!(err, twin);
         assert_eq!((err.line(), err.column()), (Some(3), Some(8)));
     }
@@ -241,26 +241,26 @@ mod tests {
 
     #[test]
     fn a_merge_key_is_not_expanded() {
-        let phase: Phase = from_str(&format!("{PHASE}<<: {{commit: abc}}\n")).unwrap();
+        let phase: Step = from_str(&format!("{PHASE}<<: {{commit: abc}}\n")).unwrap();
         assert_eq!(phase.commit, None);
     }
 
     #[test]
     fn a_repeated_unknown_key_is_ignored() {
-        let phase: Phase = from_str(&format!("{PHASE}bogus: 1\nbogus: 2\n")).unwrap();
+        let phase: Step = from_str(&format!("{PHASE}bogus: 1\nbogus: 2\n")).unwrap();
         assert_eq!(phase.title, "T");
-        assert_eq!(phase.status, PhaseStatus::Done);
+        assert_eq!(phase.status, StepStatus::Done);
     }
 
     #[test]
     fn a_repeated_known_field_is_an_error() {
-        let err = from_str::<Phase>(&format!("{PHASE}title: U\n")).unwrap_err();
+        let err = from_str::<Step>(&format!("{PHASE}title: U\n")).unwrap_err();
         assert!(err.problem().contains("duplicate field `title`"), "{err:?}");
     }
 
     #[test]
     fn a_quoted_scalar_continued_below_its_key_reads_as_the_old_reader_did() {
-        let phase: Phase = from_str("phase: 1\ntitle: \"a\nb\"\nstatus: done\n").unwrap();
+        let phase: Step = from_str("phase: 1\ntitle: \"a\nb\"\nstatus: done\n").unwrap();
         assert_eq!(phase.title, "a b");
     }
 
@@ -309,7 +309,7 @@ mod tests {
     fn a_bare_null_for_a_required_string_is_an_error_with_its_position() {
         for null in ["", " ~", " null"] {
             let err =
-                from_str::<Phase>(&format!("phase: 1\ntitle:{null}\nstatus: done\n")).unwrap_err();
+                from_str::<Step>(&format!("phase: 1\ntitle:{null}\nstatus: done\n")).unwrap_err();
             assert_eq!(err.line(), Some(2), "{err:?}");
             assert!(err.column().is_some(), "{err:?}");
             assert!(!err.problem().is_empty(), "{err:?}");
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn an_optional_field_left_empty_is_absent() {
-        let phase: Phase = from_str(&format!("{PHASE}commit:\ntags: ~\n")).unwrap();
+        let phase: Step = from_str(&format!("{PHASE}commit:\ntags: ~\n")).unwrap();
         assert_eq!(phase.commit, None);
         assert_eq!(phase.tags, None);
     }
@@ -333,7 +333,7 @@ mod tests {
             ("phase: 1\ntitle: T\nstatus: done\ntags: nope\n", 4),
         ];
         for (text, line) in cases {
-            let err = from_str::<Phase>(text).unwrap_err();
+            let err = from_str::<Step>(text).unwrap_err();
             assert_eq!(err.line(), Some(line), "{err:?}");
             assert!(!err.problem().is_empty(), "{err:?}");
             assert!(!err.problem().contains('\n'), "{err:?}");
@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn a_mistyped_value_says_what_was_found() {
-        let err = from_str::<Phase>("phase: 1\ntitle: T\nstatus: nearly\n").unwrap_err();
+        let err = from_str::<Step>("phase: 1\ntitle: T\nstatus: nearly\n").unwrap_err();
         assert!(
             err.problem().contains("unknown variant `nearly`"),
             "{err:?}"
@@ -361,9 +361,9 @@ mod tests {
 
     // -- a problem is placed in the text as it was given --
 
-    /// The line and column of the problem reading `text` as a phase.
+    /// The line and column of the problem reading `text` as a step.
     fn position(text: &str) -> (u64, u64) {
-        let err = from_str::<Phase>(text).unwrap_err();
+        let err = from_str::<Step>(text).unwrap_err();
         (err.line().unwrap(), err.column().unwrap())
     }
 

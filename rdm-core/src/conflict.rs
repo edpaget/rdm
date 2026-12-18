@@ -50,10 +50,23 @@ pub struct ConflictItem {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
 /// use rdm_core::conflict::{classify_path, ConflictItemKind};
+/// use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
+/// use rdm_core::vocabulary::{ACTIVE, ROADMAP};
 ///
-/// let item = classify_path(builtin(), "projects/myproj/roadmaps/auth/roadmap.md");
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: ROADMAP,
+///     id: "{roadmap}",
+///     layouts: &[Layout { name: ACTIVE, template: "projects/{project}/roadmaps/{roadmap}/roadmap.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: None,
+/// }).unwrap();
+/// let item = classify_path(&kinds, "projects/myproj/roadmaps/auth/roadmap.md");
 /// assert_eq!(item.kind, ConflictItemKind::Roadmap);
 /// assert_eq!(item.project.as_deref(), Some("myproj"));
 /// assert_eq!(item.roadmap.as_deref(), Some("auth"));

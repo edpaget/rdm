@@ -6,9 +6,9 @@
 //!
 //! A document's path comes from its kind's layout in the
 //! [kind registry](crate::kind); the builders here are thin wrappers over
-//! [`builtin`](crate::builtin_kinds::builtin). Only the scope paths — `rdm.toml` and a project's directory
-//! and `project.md` — are spelled here, because a project is the scope
-//! documents live in, not a kind.
+//! the layouts of the kinds core declares. Only the scope paths — `rdm.toml`
+//! and a project's directory and `project.md` — are spelled here, because a
+//! project is the scope documents live in, not a kind.
 
 use crate::builtin_kinds::{ACTIVE, ARCHIVE, PHASE, REVIEW, ROADMAP, builtin};
 use crate::store::RelPath;
@@ -44,21 +44,18 @@ pub fn project_path(project: &str) -> RelPath {
 /// The spellings are deliberately identical to
 /// [`ReviewTarget::label`](crate::model::ReviewTarget::label) so the two
 /// surfaces cannot drift into two vocabularies. A path is described by the
-/// kind and layout the [kind registry](crate::builtin_kinds::builtin)
-/// assigns it, as `<kind>/<id>`: `projects/<p>/tasks/<slug>.md` is
-/// `task/<slug>` and `projects/<p>/roadmaps/<r>/<stem>.md` is
-/// `phase/<r>/<stem>`.
+/// kind and layout `kinds` assigns it
+/// ([`KindRegistry::label_path`](crate::kind::KindRegistry::label_path)),
+/// as `<kind>/<id>`: with the task and phase kinds registered,
+/// `projects/<p>/tasks/<slug>.md` is `task/<slug>` and
+/// `projects/<p>/roadmaps/<r>/<stem>.md` is `phase/<r>/<stem>`.
 ///
-/// Archived roadmaps and phases (`projects/<p>/archive/roadmaps/…`) map to
-/// the same roadmap/phase spellings — an archived roadmap is still that
-/// roadmap. No other kind has an archive layout, so a file under
-/// `projects/<p>/archive/tasks/` (or `plans/`, `reviews/`) is not one rdm
-/// wrote and is described by its path. Anything matching no layout returns
-/// the path unchanged, which is the honest answer for `rdm.toml` or a file
-/// rdm does not own. The registry is core's own: a document of a kind an
-/// extension declares is described by its path here, and by
-/// [`KindRegistry::label_path`](crate::kind::KindRegistry::label_path) of
-/// the registry holding that kind.
+/// A document in an archive layout (an archived roadmap or phase) maps to
+/// the same spelling as its live one — an archived roadmap is still that
+/// roadmap. A file no layout of `kinds` holds, such as one under
+/// `projects/<p>/archive/tasks/` (the task kind has no archive layout), is
+/// not one rdm wrote and returns the path unchanged, which is also the
+/// honest answer for `rdm.toml` or a file rdm does not own.
 ///
 /// # Panics
 ///
@@ -287,23 +284,19 @@ mod tests {
 
     #[test]
     fn describe_path_uses_the_cli_item_vocabulary() {
-        use crate::model::ReviewTarget;
+        let kinds = crate::test_fixture::fixture_kinds();
+        for (path, label) in [
+            ("projects/rdm/tickets/fix-bug.md", "ticket/fix-bug"),
+            ("projects/rdm/shelves/auth/design.md", "step/auth/design"),
+            ("projects/rdm/notes/rv-abc123.md", "note/rv-abc123"),
+        ] {
+            assert_eq!(describe_path(kinds, path), label);
+        }
+    }
 
-        assert_eq!(
-            describe_path(builtin(), roadmap_path("rdm", "auth").as_str()),
-            "roadmap/auth"
-        );
-        assert_eq!(
-            describe_path(
-                builtin(),
-                phase_path("rdm", "auth", "phase-1-design").as_str()
-            ),
-            "phase/auth/phase-1-design"
-        );
-        assert_eq!(
-            describe_path(builtin(), review_path("rdm", "rv-abc123").as_str()),
-            "review/rv-abc123"
-        );
+    #[test]
+    fn describe_path_spells_roadmaps_and_phases_as_review_targets_label_them() {
+        use crate::model::ReviewTarget;
 
         // The spellings must match `ReviewTarget::label` exactly, or the CLI
         // ends up with two vocabularies for the same items.
@@ -330,15 +323,11 @@ mod tests {
     #[test]
     fn describe_path_maps_archived_items_to_their_own_names() {
         assert_eq!(
-            describe_path(builtin(), archived_roadmap_path("rdm", "auth").as_str()),
-            "roadmap/auth"
-        );
-        assert_eq!(
             describe_path(
-                builtin(),
-                archived_phase_path("rdm", "auth", "phase-2-ship").as_str()
+                crate::test_fixture::fixture_kinds(),
+                "projects/rdm/archive/shelves/auth/ship.md"
             ),
-            "phase/auth/phase-2-ship"
+            "step/auth/ship"
         );
     }
 
@@ -354,13 +343,13 @@ mod tests {
             "projects",
             "projects/rdm",
             "projects/rdm/INDEX.md",
-            "projects/rdm/tasks/no-extension",
-            "projects/rdm/tasks/nested/deep.md",
-            "projects/rdm/roadmaps/auth/nested/deep.md",
-            "projects/../rdm/tasks/x.md",
+            "projects/rdm/tickets/no-extension",
+            "projects/rdm/tickets/nested/deep.md",
+            "projects/rdm/shelves/auth/nested/deep.md",
+            "projects/../rdm/tickets/x.md",
         ] {
             assert_eq!(
-                describe_path(builtin(), path),
+                describe_path(crate::test_fixture::fixture_kinds(), path),
                 path,
                 "unrecognized shape: {path:?}"
             );
@@ -369,19 +358,19 @@ mod tests {
 
     #[test]
     fn describe_path_describes_files_no_layout_holds_by_their_path() {
-        // Only roadmaps and phases have an archive layout, so a file under
-        // another kind's archive directory is not one rdm wrote.
+        let kinds = crate::test_fixture::fixture_kinds();
+        // Only steps have an archive layout, so a file under another kind's
+        // archive directory is not one rdm wrote.
         for path in [
-            "projects/rdm/archive/tasks/fix-bug.md",
-            "projects/rdm/archive/plans/impl.md",
-            "projects/rdm/archive/reviews/rv.md",
+            "projects/rdm/archive/tickets/fix-bug.md",
+            "projects/rdm/archive/notes/rv.md",
         ] {
-            assert_eq!(describe_path(builtin(), path), path);
+            assert_eq!(describe_path(kinds, path), path);
         }
         // A layout's `.md` suffix is stripped once.
         assert_eq!(
-            describe_path(builtin(), "projects/rdm/reviews/x.md.md"),
-            "review/x.md"
+            describe_path(kinds, "projects/rdm/notes/x.md.md"),
+            "note/x.md"
         );
     }
 

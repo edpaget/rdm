@@ -643,6 +643,71 @@ mod tests {
         }
     }
 
+    /// A fixture entry with a status field carrying status metadata beside
+    /// fields that carry none.
+    fn sprocket() -> EntityInfo {
+        EntityInfo {
+            name: "sprocket",
+            description: "A sprocket.",
+            fields: vec![
+                FieldInfo {
+                    name: "title",
+                    type_name: "string",
+                    required: true,
+                    enum_values: &[],
+                    description: "Human-readable title.",
+                    ..FieldInfo::default()
+                },
+                FieldInfo {
+                    name: "status",
+                    type_name: "enum",
+                    required: true,
+                    enum_values: &["open", "parked", "done"],
+                    description: "Current status.",
+                    ..FieldInfo::default()
+                }
+                .with_status_metadata(|s: &String| {
+                    (s == "done", (s == "parked").then_some("reason"))
+                }),
+                FieldInfo {
+                    name: "size",
+                    type_name: "enum",
+                    required: false,
+                    enum_values: &["small", "large"],
+                    description: "How big it is.",
+                    ..FieldInfo::default()
+                },
+            ],
+        }
+    }
+
+    /// A registry of fixture kinds whose `describe` hooks give
+    /// [`widget`], [`sprocket`] and [`gadget`].
+    fn described_kinds() -> KindRegistry {
+        use crate::kind::Layout;
+        static W: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/w/{id}.md",
+        }];
+        static S: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/s/{id}.md",
+        }];
+        static G: [Layout; 1] = [Layout {
+            name: "active",
+            template: "projects/{project}/g/{id}.md",
+        }];
+        let mut kinds = KindRegistry::new();
+        for spec in [
+            fixture("widget", &W, Some(widget)),
+            fixture("sprocket", &S, Some(sprocket)),
+            fixture("gadget", &G, Some(gadget)),
+        ] {
+            kinds.register(spec).unwrap();
+        }
+        kinds
+    }
+
     #[test]
     fn all_entities_lists_the_project_then_each_kind_hook_in_registry_order() {
         use crate::kind::Layout;
@@ -679,7 +744,7 @@ mod tests {
 
     #[test]
     fn format_entity_list_contains_all_names() {
-        let entities = all_entities(crate::builtin_kinds::builtin());
+        let entities = all_entities(&described_kinds());
         let output = format_entity_list(&entities);
         for e in &entities {
             assert!(output.contains(e.name), "missing entity: {}", e.name);
@@ -771,12 +836,11 @@ mod tests {
 
     #[test]
     fn non_status_fields_carry_no_status_metadata() {
-        for entity in all_entities(crate::builtin_kinds::builtin()) {
+        for entity in all_entities(&described_kinds()) {
             for f in &entity.fields {
-                if matches!(
-                    (entity.name, f.name),
-                    ("phase" | "task", "status") | ("review", "comments.status")
-                ) {
+                if (entity.name, f.name) == ("sprocket", "status") {
+                    assert_eq!(f.terminal_values, ["done"]);
+                    assert_eq!(f.value_flags.len(), 1);
                     continue;
                 }
                 assert!(f.terminal_values.is_empty(), "{}.{}", entity.name, f.name);
@@ -787,7 +851,7 @@ mod tests {
 
     #[test]
     fn format_entity_list_md_has_heading() {
-        let entities = all_entities(crate::builtin_kinds::builtin());
+        let entities = all_entities(&described_kinds());
         let output = format_entity_list_md(&entities);
         assert!(output.contains("## Entity Types"));
         assert!(output.contains("**project**"));
@@ -795,14 +859,9 @@ mod tests {
 
     #[test]
     fn format_entity_detail_md_has_table() {
-        let entity = crate::model::Phase::describe();
-        let output = format_entity_detail_md(&entity);
-        assert!(output.contains("## phase"));
+        let output = format_entity_detail_md(&sprocket());
+        assert!(output.contains("## sprocket"));
         assert!(output.contains("| Field |"));
-        assert!(
-            output.contains(
-                "not-started, in-progress, needs-review, reviewed, done, blocked, wont-fix"
-            )
-        );
+        assert!(output.contains("open, parked, done"));
     }
 }

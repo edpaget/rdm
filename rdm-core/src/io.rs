@@ -667,6 +667,7 @@ mod tests {
     use crate::item_ref::ItemRef;
     use crate::model::PhaseStatus;
     use crate::store::MemoryStore;
+    use crate::test_fixture::Step;
 
     fn setup_store() -> MemoryStore {
         let mut store = MemoryStore::new();
@@ -1484,23 +1485,19 @@ mod tests {
 
     // -- malformed frontmatter names the document and the problem --
 
-    const PHASE_FILE: &str = "projects/test/roadmaps/alpha/phase-1-one.md";
+    const STEP_FILE: &str = "projects/test/shelves/alpha/one.md";
 
-    /// A phase whose `status` is not a phase status: a type error on line 4
+    /// A step whose `status` is not a step status: a type error on line 4
     /// of the file.
-    const MISTYPED_PHASE: &str = "---\nphase: 1\ntitle: One\nstatus: nearly\n---\n\nBody.\n";
+    const MISTYPED_STEP: &str = "---\nphase: 1\ntitle: One\nstatus: nearly\n---\n\nBody.\n";
 
-    /// A phase whose title opens a quote that never closes: a syntax error
+    /// A step whose title opens a quote that never closes: a syntax error
     /// the reader places at the opening quote, on line 3 of the file.
-    const UNTERMINATED_PHASE: &str = "---\nphase: 1\ntitle: \"One\nstatus: done\n---\n\nBody.\n";
+    const UNTERMINATED_STEP: &str = "---\nphase: 1\ntitle: \"One\nstatus: done\n---\n\nBody.\n";
 
-    fn write_phase_file(store: &mut MemoryStore, content: &str) {
-        store
-            .write(
-                &crate::paths::phase_path("test", "alpha", "phase-1-one"),
-                content.to_string(),
-            )
-            .unwrap();
+    /// `content`, stored at [`STEP_FILE`], read as a step.
+    fn parse_step(content: &str) -> Result<Document<Step>> {
+        parse_stored(&RelPath::new(STEP_FILE).unwrap(), content)
     }
 
     fn frontmatter_error(err: Error) -> crate::error::FrontmatterError {
@@ -1511,15 +1508,12 @@ mod tests {
     }
 
     #[test]
-    fn a_mistyped_phase_names_its_document_the_problem_and_the_line() {
-        let mut store = setup_store();
-        write_phase_file(&mut store, MISTYPED_PHASE);
-
-        let err = load_phase(&store, "test", "alpha", "phase-1-one").unwrap_err();
+    fn a_mistyped_step_names_its_document_the_problem_and_the_line() {
+        let err = parse_step(MISTYPED_STEP).unwrap_err();
         let message = err.to_string();
         let problem = frontmatter_error(err);
 
-        assert_eq!(problem.document(), Some(PHASE_FILE));
+        assert_eq!(problem.document(), Some(STEP_FILE));
         assert_eq!(problem.revision(), None);
         assert!(
             problem.problem().contains("unknown variant `nearly`"),
@@ -1528,7 +1522,7 @@ mod tests {
         assert_eq!(problem.line(), Some(4));
         assert_eq!(problem.column(), Some(9));
         assert!(
-            message.starts_with(&format!("failed to parse frontmatter in {PHASE_FILE}: ")),
+            message.starts_with(&format!("failed to parse frontmatter in {STEP_FILE}: ")),
             "{message}"
         );
         assert!(message.contains(problem.problem()), "{message}");
@@ -1536,27 +1530,24 @@ mod tests {
     }
 
     #[test]
-    fn a_phase_with_broken_yaml_names_its_document_the_problem_and_the_line() {
-        let mut store = setup_store();
-        write_phase_file(&mut store, UNTERMINATED_PHASE);
-
-        let err = load_phase(&store, "test", "alpha", "phase-1-one").unwrap_err();
+    fn a_step_with_broken_yaml_names_its_document_the_problem_and_the_line() {
+        let err = parse_step(UNTERMINATED_STEP).unwrap_err();
         let message = err.to_string();
         let problem = frontmatter_error(err);
 
-        assert_eq!(problem.document(), Some(PHASE_FILE));
+        assert_eq!(problem.document(), Some(STEP_FILE));
         assert!(!problem.problem().is_empty());
         assert_eq!(problem.line(), Some(3));
         assert!(problem.column().is_some());
-        assert!(message.contains(PHASE_FILE), "{message}");
+        assert!(message.contains(STEP_FILE), "{message}");
         assert!(message.contains(problem.problem()), "{message}");
         assert!(message.contains(" at line 3, column "), "{message}");
     }
 
     #[test]
     fn a_bare_string_parse_names_no_document() {
-        for (content, line) in [(MISTYPED_PHASE, 4), (UNTERMINATED_PHASE, 3)] {
-            let err = Document::<Phase>::parse(content).unwrap_err();
+        for (content, line) in [(MISTYPED_STEP, 4), (UNTERMINATED_STEP, 3)] {
+            let err = Document::<Step>::parse(content).unwrap_err();
             let message = err.to_string();
             let problem = frontmatter_error(err);
 
@@ -1571,19 +1562,15 @@ mod tests {
 
     #[test]
     fn a_malformed_historical_revision_names_its_document() {
-        let mut store = setup_store();
-        write_phase_file(&mut store, MISTYPED_PHASE);
-        store.commit().unwrap();
-        let broken = store.head_sha().unwrap();
-        seed_phase(&mut store, "repaired");
-        store.commit().unwrap();
-
-        let err = load_phase_at(&store, "test", "alpha", "phase-1-one", &broken).unwrap_err();
+        let broken = "a".repeat(40);
+        let err =
+            parse_stored_at::<Step>(&RelPath::new(STEP_FILE).unwrap(), &broken, MISTYPED_STEP)
+                .unwrap_err();
         let message = err.to_string();
         let problem = frontmatter_error(err);
 
-        assert_eq!(problem.document(), Some(PHASE_FILE));
-        // The file as it stands is fine: the revision says where to look.
+        assert_eq!(problem.document(), Some(STEP_FILE));
+        // The file as it stands may be fine: the revision says where to look.
         assert_eq!(problem.revision(), Some(broken.as_str()));
         assert!(
             problem.problem().contains("unknown variant `nearly`"),
@@ -1592,7 +1579,7 @@ mod tests {
         assert_eq!(problem.line(), Some(4));
         assert!(
             message.starts_with(&format!(
-                "failed to parse frontmatter in {PHASE_FILE} at {broken}: "
+                "failed to parse frontmatter in {STEP_FILE} at {broken}: "
             )),
             "{message}"
         );
@@ -1601,8 +1588,8 @@ mod tests {
     #[test]
     fn a_frontmatter_line_counts_from_the_top_of_the_file() {
         // Blank lines ahead of the opening delimiter push every line down.
-        let content = format!("\n\n{MISTYPED_PHASE}");
-        let problem = frontmatter_error(Document::<Phase>::parse(&content).unwrap_err());
+        let content = format!("\n\n{MISTYPED_STEP}");
+        let problem = frontmatter_error(Document::<Step>::parse(&content).unwrap_err());
         assert_eq!(problem.line(), Some(6));
     }
 
@@ -1621,12 +1608,7 @@ mod tests {
             ),
         ];
         for (content, position) in cases {
-            let mut store = setup_store();
-            write_phase_file(&mut store, content);
-
-            let message = load_phase(&store, "test", "alpha", "phase-1-one")
-                .unwrap_err()
-                .to_string();
+            let message = parse_step(content).unwrap_err().to_string();
             assert!(message.contains("unknown variant `nearly`"), "{message}");
             assert!(message.ends_with(position), "{message}");
         }

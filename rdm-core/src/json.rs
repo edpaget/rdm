@@ -926,15 +926,14 @@ pub fn verify_resolve_to_json(resolved: Option<&ResolvedValue<String>>) -> Verif
 mod tests {
     use super::*;
 
-    /// The referring document of kind `kind` (a builtin kind or the
-    /// `ticket` fixture), or its part `part`.
+    /// The referring document of fixture kind `kind`, or its part `part`.
     fn referring(
         kind: &str,
         id: impl Into<String>,
         part: Option<u32>,
     ) -> crate::ops::links::ReferringDoc {
         crate::ops::links::ReferringDoc::new(
-            crate::test_fixture::kinds_with_ticket(),
+            crate::test_fixture::fixture_kinds(),
             &crate::kind::DocRef::new(kind, id),
             part,
         )
@@ -1079,7 +1078,7 @@ mod tests {
         use crate::ops::links::{CommitLinkFinding, LinkCheckReport};
 
         let finding = CommitLinkFinding {
-            document: referring("review", "2026-07-01-1430-a1b2".to_string(), None),
+            document: referring("note", "2026-07-01-1430-a1b2".to_string(), None),
             reference: crate::ops::links::BacklinkRef::Field {
                 field: "base",
                 via: None,
@@ -1096,7 +1095,7 @@ mod tests {
 
         let v = serde_json::to_value(link_check_report_to_json(&report, None)).unwrap();
         let entry = &v["unresolved_commits"][0];
-        assert_eq!(entry["kind"], "review");
+        assert_eq!(entry["kind"], "note");
         assert_eq!(entry["id"], "2026-07-01-1430-a1b2");
         assert_eq!(entry["field"], "base");
         assert!(entry.get("range_start").is_none(), "{entry}");
@@ -1131,7 +1130,7 @@ mod tests {
         reason: Option<crate::kind_links::TargetReason>,
     ) -> crate::ops::links::CodeAnnotation {
         crate::ops::links::CodeAnnotation {
-            document: referring("review", "r1".to_string(), Some(2)),
+            document: referring("note", "r1".to_string(), Some(2)),
             reference: crate::ops::links::BacklinkRef::Anchor,
             link: crate::link::Link::Code {
                 path: "src/lib.rs".to_string(),
@@ -1158,7 +1157,7 @@ mod tests {
         assert_eq!(
             range,
             serde_json::json!({
-                "kind": "review",
+                "kind": "note",
                 "id": "r1",
                 "comment": 2,
                 "found_in": "anchor",

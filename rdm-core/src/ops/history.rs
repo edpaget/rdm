@@ -96,49 +96,55 @@ impl<T> HistoryEntry<T> {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::{PHASE, builtin};
-/// use rdm_core::document::{Document, UnknownKeys};
-/// use rdm_core::kind::DocRef;
-/// use rdm_core::model::{Phase, PhaseStatus, Roadmap};
+/// use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
+/// use rdm_core::kind::{DocRef, KindHooks, KindRegistry, KindSpec, Layout, Roles};
 /// use rdm_core::ops::history::history;
-/// use rdm_core::store::{MemoryStore, Store};
-/// use rdm_core::{io, ops};
+/// use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// struct Widget {
+///     title: String,
+///     status: String,
+/// }
+///
+/// impl DeclaredKeys for Widget {
+///     fn declared_keys() -> &'static [&'static str] {
+///         &["title", "status"]
+///     }
+/// }
+///
+/// let mut kinds = KindRegistry::new();
+/// kinds.register(KindSpec {
+///     name: "widget",
+///     id: "{widget}",
+///     layouts: &[Layout { name: "active", template: "projects/{project}/widgets/{widget}.md" }],
+///     aliases: &[],
+///     roles: Roles::default(),
+///     references: &[],
+///     view_check: None,
+///     hooks: KindHooks::NONE,
+///     parts: None,
+/// }).unwrap();
 ///
 /// let mut store = MemoryStore::new();
-/// ops::init::init(&mut store).unwrap();
-/// ops::project::create_project(&mut store, "acme", "Acme").unwrap();
-/// let roadmap = Document {
-///     frontmatter: Roadmap {
-///         project: "acme".into(), roadmap: "auth".into(), title: "Auth".into(),
-///         phases: vec!["phase-1-core".into()], dependencies: None, priority: None, tags: None,
-///     },
-///     body: String::new(),
-///     unknown: UnknownKeys::default(),
-/// };
-/// io::write_roadmap(&mut store, "acme", "auth", &roadmap).unwrap();
-/// let mut phase = Document {
-///     frontmatter: Phase {
-///         phase: 1, title: "Core".into(), status: PhaseStatus::NotStarted, tags: None,
-///         completed: None, commit: None, review_sha: None, review_branch: None,
-///         started_head: None, difficulty: None, model: None, blocked_reason: None,
-///         gate_override: None,
-///     },
-///     body: String::new(),
-///     unknown: UnknownKeys::default(),
-/// };
-/// io::write_phase(&mut store, "acme", "auth", "phase-1-core", &phase).unwrap();
-/// store.commit().unwrap();
-/// phase.frontmatter.status = PhaseStatus::Done;
-/// io::write_phase(&mut store, "acme", "auth", "phase-1-core", &phase).unwrap();
-/// store.commit().unwrap();
+/// let path = RelPath::new("projects/acme/widgets/bolt.md").unwrap();
+/// for status in ["open", "done"] {
+///     let widget = Document {
+///         frontmatter: Widget { title: "Bolt".into(), status: status.into() },
+///         body: String::new(),
+///         unknown: UnknownKeys::default(),
+///     };
+///     store.write(&path, widget.render().unwrap()).unwrap();
+///     store.commit().unwrap();
+/// }
 ///
-/// let doc = DocRef::new(PHASE, "auth/phase-1-core");
-/// let history = history::<Phase>(builtin(), &store, "acme", &doc).unwrap();
+/// let doc = DocRef::new("widget", "bolt");
+/// let history = history::<Widget>(&kinds, &store, "acme", &doc).unwrap();
 /// let statuses: Vec<_> = history
 ///     .iter()
-///     .map(|e| e.document().unwrap().frontmatter.status)
+///     .map(|e| e.document().unwrap().frontmatter.status.clone())
 ///     .collect();
-/// assert_eq!(statuses, [PhaseStatus::NotStarted, PhaseStatus::Done]);
+/// assert_eq!(statuses, ["open", "done"]);
 /// ```
 pub fn history<T>(
     kinds: &KindRegistry,

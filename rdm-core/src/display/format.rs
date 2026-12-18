@@ -421,14 +421,14 @@ pub fn format_link_check_report(report: &crate::json::LinkCheckReportJson) -> St
 mod tests {
     use super::*;
 
-    /// The referring document of builtin kind `kind`, or its part `part`.
+    /// The referring document of fixture kind `kind`, or its part `part`.
     fn referring(
         kind: &str,
         id: impl Into<String>,
         part: Option<u32>,
     ) -> crate::ops::links::ReferringDoc {
         crate::ops::links::ReferringDoc::new(
-            crate::builtin_kinds::builtin(),
+            crate::test_fixture::fixture_kinds(),
             &crate::kind::DocRef::new(kind, id),
             part,
         )
@@ -460,7 +460,7 @@ mod tests {
             code_links_checked: 0,
             dangling: Vec::new(),
             diagnostics: vec![LinkDiagnosticJson {
-                document: referring("roadmap", "malformed".to_string(), None),
+                document: referring("ticket", "malformed".to_string(), None),
                 range_start: 5,
                 range_end: 20,
                 uri: "rdm:foo/bar".to_string(),
@@ -473,7 +473,7 @@ mod tests {
         };
 
         let out = format_link_check_report(&report);
-        assert!(out.contains("roadmap/malformed"), "{out}");
+        assert!(out.contains("ticket/malformed"), "{out}");
         assert!(out.contains("rdm:foo/bar"), "{out}");
         assert!(
             out.contains("unrecognized link kind"),
@@ -500,7 +500,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: referring("roadmap", "landed".to_string(), None),
+                document: referring("ticket", "landed".to_string(), None),
                 range_start: Some(0),
                 range_end: Some(25),
                 field: None,
@@ -512,7 +512,7 @@ mod tests {
 
         let out = format_link_check_report(&report);
         assert!(out.contains("rdm:src@a1b2c3d"), "{out}");
-        assert!(out.contains("roadmap/landed"), "{out}");
+        assert!(out.contains("ticket/landed"), "{out}");
         assert!(!out.contains("all links resolve cleanly"), "{out}");
         assert!(!out.contains("problem(s) found"), "{out}");
     }
@@ -527,7 +527,7 @@ mod tests {
             code_links_checked: 0,
             commit_links_checked: 1,
             dangling: vec![DanglingLinkJson {
-                document: referring("roadmap", "broken".to_string(), None),
+                document: referring("ticket", "broken".to_string(), None),
                 range_start: 0,
                 range_end: 30,
                 uri: "rdm:task/does-not-exist".to_string(),
@@ -536,7 +536,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: referring("roadmap", "landed".to_string(), None),
+                document: referring("ticket", "landed".to_string(), None),
                 range_start: Some(0),
                 range_end: Some(25),
                 field: None,
@@ -548,11 +548,11 @@ mod tests {
 
         let out = format_link_check_report(&report);
         assert!(
-            out.contains("dangling link in roadmap/broken"),
+            out.contains("dangling link in ticket/broken"),
             "expected the dangling finding: {out}"
         );
         assert!(
-            out.contains("unresolved commit link in roadmap/landed: rdm:src@a1b2c3d"),
+            out.contains("unresolved commit link in ticket/landed: rdm:src@a1b2c3d"),
             "expected the unresolved commit line alongside the problem: {out}"
         );
         // The unresolved commit is reported but never counted as a problem.
@@ -575,7 +575,7 @@ mod tests {
             diagnostics: Vec::new(),
             missing_at_rev: Vec::new(),
             unresolved_commits: vec![UnresolvedCommitJson {
-                document: referring("review", "2026-07-01-1430-a1b2".to_string(), None),
+                document: referring("note", "2026-07-01-1430-a1b2".to_string(), None),
                 range_start: None,
                 range_end: None,
                 field: Some("base"),
@@ -588,7 +588,7 @@ mod tests {
         let out = format_link_check_report(&report);
         assert!(
             out.contains(&format!(
-                "unresolved commit link in review/2026-07-01-1430-a1b2 [base]: rdm:src@{sha}"
+                "unresolved commit link in note/2026-07-01-1430-a1b2 [base]: rdm:src@{sha}"
             )),
             "{out}"
         );
@@ -623,12 +623,12 @@ mod tests {
         );
 
         let head = "a".repeat(40);
-        let review = |comment| referring("review", "r1", comment);
+        let note = |comment| referring("note", "r1", comment);
         let out = format_code_annotations(
             "src/src/lib.rs",
             &[
                 CodeAnnotation {
-                    document: review(None),
+                    document: note(None),
                     reference: BacklinkRef::Field {
                         field: "head",
                         via: None,
@@ -639,7 +639,7 @@ mod tests {
                     unverified: false,
                 },
                 CodeAnnotation {
-                    document: review(Some(2)),
+                    document: note(Some(2)),
                     reference: BacklinkRef::Anchor,
                     link: Link::Code {
                         path: "src/lib.rs".to_string(),
@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(
             out,
             format!(
-                "src/src/lib.rs: 2 annotation(s)\n  review/r1  [head]  rdm:src@{head}  (commit)\n  review/r1#comment-2  [anchor]  rdm:src/src/lib.rs@{head}  (file: outside-hunk, unverified)\n"
+                "src/src/lib.rs: 2 annotation(s)\n  note/r1  [head]  rdm:src@{head}  (commit)\n  note/r1#comment-2  [anchor]  rdm:src/src/lib.rs@{head}  (file: outside-hunk, unverified)\n"
             )
         );
     }

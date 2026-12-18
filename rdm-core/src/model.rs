@@ -72,10 +72,10 @@ impl std::error::Error for ParseError {}
 /// # Examples
 ///
 /// ```
-/// use rdm_core::model::{PhaseStatus, StatusNote};
+/// use rdm_core::model::StatusNote;
 ///
-/// assert_eq!(PhaseStatus::Blocked.note(), Some(StatusNote::Reason));
 /// assert_eq!(StatusNote::Reason.flag(), "reason");
+/// assert_eq!(StatusNote::AppliedCommit.flag(), "applied-commit");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusNote {

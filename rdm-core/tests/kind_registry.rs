@@ -1,12 +1,49 @@
 //! Registering a new kind through the public API makes its documents
 //! locatable and enumerable, with no change to rdm's path-handling code.
 
-use rdm_core::builtin_kinds::{ACTIVE, REVIEW, builtin};
+use std::sync::LazyLock;
+
 use rdm_core::kind::{
     Alias, AliasForm, DocRef, Found, KindError, KindHooks, KindRegistry, KindSpec, Layout, Roles,
 };
 use rdm_core::link::{self, Link, LinkParseError};
 use rdm_core::store::{MemoryStore, RelPath, Store};
+use rdm_core::vocabulary::ACTIVE;
+
+/// A kind registered before [`WIDGET`], standing for the kinds a host
+/// already holds.
+const GADGET: KindSpec = KindSpec {
+    name: "gadget",
+    id: "{gadget}",
+    layouts: &[Layout {
+        name: ACTIVE,
+        template: "projects/{project}/gadgets/{gadget}.md",
+    }],
+    aliases: &[],
+    roles: Roles {
+        title: None,
+        status: None,
+        searchable: false,
+        ref_keys: &["id"],
+        commit: None,
+        statuses: &[],
+    },
+    references: &[],
+    view_check: None,
+    hooks: KindHooks::NONE,
+    parts: None,
+};
+
+/// The base registry with [`GADGET`] registered: what a new kind is
+/// registered beside.
+fn base() -> &'static KindRegistry {
+    static BASE: LazyLock<KindRegistry> = LazyLock::new(|| {
+        let mut registry = rdm_core::vocabulary::base_registry().clone();
+        registry.register(GADGET).unwrap();
+        registry
+    });
+    &BASE
+}
 
 const WIDGET: KindSpec = KindSpec {
     name: "widget",
@@ -36,9 +73,9 @@ const WIDGET: KindSpec = KindSpec {
     parts: None,
 };
 
-/// The builtin registry with `spec` registered on a clone of it.
+/// [`base`] with `spec` registered on a clone of it.
 fn with(spec: KindSpec) -> KindRegistry {
-    let mut registry = builtin().clone();
+    let mut registry = base().clone();
     registry.register(spec).unwrap();
     registry
 }
@@ -69,8 +106,8 @@ fn registering_a_new_kind_makes_its_documents_enumerable() {
     }
     put(
         &mut store,
-        "projects/p/reviews/fix-it.md",
-        "---\nid: fix-it\nauthor: ed\n---\n",
+        "projects/p/gadgets/fix-it.md",
+        "---\nid: fix-it\n---\n",
     );
     let p = [("project", "p")];
 
@@ -120,21 +157,21 @@ fn registering_a_new_kind_makes_its_documents_enumerable() {
         "projects/p/widgets/a.md"
     );
 
-    // The builtin kinds are unchanged on the extended registry.
+    // The kinds already registered are unchanged on the extended registry.
     assert_eq!(
         ids(registry
-            .enumerate(&store, REVIEW, Some(ACTIVE), &p)
+            .enumerate(&store, "gadget", Some(ACTIVE), &p)
             .unwrap()),
         ["fix-it"]
     );
     assert_eq!(
-        ids(builtin()
-            .enumerate(&store, REVIEW, Some(ACTIVE), &p)
+        ids(base()
+            .enumerate(&store, "gadget", Some(ACTIVE), &p)
             .unwrap()),
         ["fix-it"]
     );
-    // And the builtin registry itself does not know the new kind.
-    assert!(builtin().kind("widget").is_none());
+    // And the registry it was cloned from does not know the new kind.
+    assert!(base().kind("widget").is_none());
 }
 
 #[test]
@@ -160,13 +197,13 @@ fn a_new_kind_can_declare_a_field_alias() {
 
 #[test]
 fn a_layout_identical_to_a_registered_one_is_refused() {
-    let mut registry = builtin().clone();
+    let mut registry = base().clone();
     let result = registry.register(KindSpec {
-        name: "gadget",
+        name: "gizmo",
         id: "{x}",
         layouts: &[Layout {
             name: "active",
-            template: "projects/{project}/reviews/{x}.md",
+            template: "projects/{project}/gadgets/{x}.md",
         }],
         aliases: &[],
         roles: Roles::default(),
@@ -219,9 +256,9 @@ fn a_kind_registered_after_startup_is_linkable() {
         }
         other => panic!("expected InvalidDocRef, got {other:?}"),
     }
-    // The builtin registry never learned the kind.
+    // The registry it was cloned from never learned the kind.
     assert!(matches!(
-        link::parse_in(rdm_core::builtin_kinds::builtin(), "rdm:widget/top/a"),
+        link::parse_in(base(), "rdm:widget/top/a"),
         Err(LinkParseError::UnknownKind { .. })
     ));
 
@@ -237,10 +274,11 @@ fn a_kind_registered_after_startup_is_linkable() {
         "projects/p/shelves/top/a.md"
     );
 
-    // Builtin links still parse on the extended registry.
+    // Links to the kinds already registered still parse on the extended
+    // registry.
     assert_eq!(
-        link::parse_in(&reg, "rdm:review/fix"),
-        Ok(Link::Doc(DocRef::new(REVIEW, "fix")))
+        link::parse_in(&reg, "rdm:gadget/fix"),
+        Ok(Link::Doc(DocRef::new("gadget", "fix")))
     );
 }
 
