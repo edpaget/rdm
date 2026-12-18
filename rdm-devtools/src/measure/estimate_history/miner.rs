@@ -449,6 +449,7 @@ mod tests {
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap, set_phase_status,
     };
+    use serde_json::json;
 
     /// Writes open task `slug` of project `p` (low priority, body `b`),
     /// created today, straight through the task kind's typed view: the task
@@ -508,7 +509,7 @@ mod tests {
     }
 
     fn phase(s: &mut MemoryStore, slug: &str, body: &str) -> String {
-        let doc = seed_phase(
+        let path = seed_phase(
             s,
             SeedPhase {
                 project: "p",
@@ -521,23 +522,22 @@ mod tests {
         )
         .unwrap();
         s.commit().unwrap();
-        rdm_extkit::test_support::seed::legacy_stem(doc.frontmatter.phase, slug)
+        rdm_extkit::test_support::seed::stem_of(&path).to_string()
     }
 
     /// Moves phase `stem` of roadmap `r` to `st` and applies `body`, as a
     /// phase status write does: `completed` stamped today on a terminal
     /// status, and `commit` and the review stamps cleared.
     fn status(s: &mut MemoryStore, stem: &str, st: PhaseStatus, body: BodyUpdate) {
-        edit_phase(s, "p", "r", stem, |doc| {
-            let phase = &mut doc.frontmatter;
-            phase.status = st;
-            phase.completed = st.is_terminal().then(|| chrono::Local::now().date_naive());
-            phase.commit = None;
-            phase.review_sha = None;
-            phase.review_branch = None;
-            body.apply(&mut doc.body).unwrap();
-        })
-        .unwrap();
+        let mut doc = rdm_core::io::load_phase(s, "p", "r", stem).unwrap();
+        let phase = &mut doc.frontmatter;
+        phase.status = st;
+        phase.completed = st.is_terminal().then(|| chrono::Local::now().date_naive());
+        phase.commit = None;
+        phase.review_sha = None;
+        phase.review_branch = None;
+        body.apply(&mut doc.body).unwrap();
+        rdm_core::io::write_phase(s, "p", "r", stem, &doc).unwrap();
         s.commit().unwrap();
     }
 
@@ -562,10 +562,21 @@ mod tests {
     fn a_bounced_phase_keeps_its_pre_dispatch_body_and_difficulty_at_dispatch() {
         let mut s = store_at(Utc.with_ymd_and_hms(2026, 10, 1, 0, 0, 0).unwrap());
         let stem = phase(&mut s, "core", "the original plan");
-        edit_phase(&mut s, "p", "r", &stem, |doc| {
-            doc.frontmatter.difficulty = Some(Difficulty::Easy);
-            doc.frontmatter.model = Some(Difficulty::Easy.model_tier());
-        })
+        edit_phase(
+            &mut s,
+            crate::kinds(),
+            "p",
+            "r",
+            &stem,
+            &[
+                ("difficulty", Some(json!(Difficulty::Easy.to_string()))),
+                (
+                    "model",
+                    Some(json!(Difficulty::Easy.model_tier().to_string())),
+                ),
+            ],
+            None,
+        )
         .unwrap();
         s.commit().unwrap();
         status(&mut s, &stem, PhaseStatus::InProgress, BodyUpdate::Keep);
@@ -597,8 +608,8 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap();
         let mut s = store_at(at);
         // Created and finished in one commit: no pre-dispatch revision.
-        let a = rdm_extkit::test_support::seed::legacy_stem(
-            seed_phase(
+        let a = rdm_extkit::test_support::seed::stem_of(
+            &seed_phase(
                 &mut s,
                 SeedPhase {
                     project: "p",
@@ -609,12 +620,10 @@ mod tests {
                     ..Default::default()
                 },
             )
-            .unwrap()
-            .frontmatter
-            .phase,
-            "born-done",
-        );
-        set_phase_status(&mut s, "p", "r", &a, PhaseStatus::Done).unwrap();
+            .unwrap(),
+        )
+        .to_string();
+        set_phase_status(&mut s, crate::kinds(), "p", "r", &a, "done").unwrap();
         s.commit().unwrap();
         // Abandoned.
         let b = phase(&mut s, "dropped", "b");
@@ -681,8 +690,8 @@ mod tests {
             },
         )
         .unwrap();
-        let twin = rdm_extkit::test_support::seed::legacy_stem(
-            seed_phase(
+        let twin = rdm_extkit::test_support::seed::stem_of(
+            &seed_phase(
                 &mut s,
                 SeedPhase {
                     project: "p",
@@ -693,11 +702,9 @@ mod tests {
                     ..Default::default()
                 },
             )
-            .unwrap()
-            .frontmatter
-            .phase,
-            "spent",
-        );
+            .unwrap(),
+        )
+        .to_string();
         assert_eq!(twin, spent);
         seed_task(&mut s, "chore");
         s.commit().unwrap();
@@ -705,8 +712,8 @@ mod tests {
             status(&mut s, stem, PhaseStatus::InProgress, BodyUpdate::Keep);
             status(&mut s, stem, PhaseStatus::Done, BodyUpdate::Keep);
         }
-        for st in [PhaseStatus::InProgress, PhaseStatus::Done] {
-            set_phase_status(&mut s, "p", "r2", &twin, st).unwrap();
+        for st in ["in-progress", "done"] {
+            set_phase_status(&mut s, crate::kinds(), "p", "r2", &twin, st).unwrap();
             s.commit().unwrap();
         }
         for st in [TaskStatus::InProgress, TaskStatus::Done] {

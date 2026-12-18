@@ -23,13 +23,14 @@ pub use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_err
 use rdm_host::{CallContext, ExtensionHost};
 use tempfile::TempDir;
 
-/// The registry of the kinds core and the tasks extension declare: what
-/// these tests read task references through.
+/// The registry of the kinds core and the extensions that own them
+/// declare: what these tests read plan-repo files through.
 pub fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .build()
                 .into_kinds()
         });

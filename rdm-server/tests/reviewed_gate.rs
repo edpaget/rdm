@@ -79,10 +79,11 @@ fn seed_plan_repo(gate: Option<bool>) -> TempDir {
     .unwrap();
     rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
+        rdm_server::host::kinds(),
         PROJECT,
         ROADMAP,
         STEM,
-        PhaseStatus::NeedsReview,
+        "needs-review",
     )
     .unwrap();
     set_task_status(
@@ -416,10 +417,11 @@ fn seed_two_project_repo() -> TempDir {
         .unwrap();
         rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
+            rdm_server::host::kinds(),
             project,
             ROADMAP,
             STEM,
-            PhaseStatus::NeedsReview,
+            "needs-review",
         )
         .unwrap();
         seed_task(

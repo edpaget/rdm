@@ -1,14 +1,16 @@
 //! Roadmaps, phases and tasks written straight to the store, for tests
 //! whose subject is not a roadmap, phase or task operation: those
 //! operations live in the roadmaps and tasks extensions, which no other
-//! extension depends on. Roadmaps and phases are written through their
-//! kinds' typed view (`rdm_core::io`); a task is written as the text the
-//! task kind's file format holds, through no typed view.
+//! extension depends on. Every kind is written as the text its file format
+//! holds, through no typed view; an edit goes through the registry the test
+//! assembled, which orders the declared keys as the kind's owner does.
 
-use rdm_core::document::{Document, UnknownKeys};
-use rdm_core::error::Result;
-use rdm_core::model::{Difficulty, ModelTier, Phase, PhaseStatus, Priority, Roadmap};
-use rdm_core::store::{RelPath, Store};
+use rdm_core::error::{Error, Result};
+use rdm_core::model::{Difficulty, ModelTier, Priority};
+use rdm_core::store::{DirEntryKind, RelPath, Store};
+use rdm_core::vocabulary::{ACTIVE, PHASE};
+
+use super::DocEdit;
 
 /// A task [`seed_task`] writes. `priority` defaults to medium, `tags` and
 /// `close_reason` to none and `body` to empty.
@@ -78,12 +80,16 @@ pub fn seed_task(store: &mut impl Store, req: SeedTask<'_>) -> Result<RelPath> {
         tags: rdm_core::tags::normalize_optional_tags(req.tags),
         close_reason: req.close_reason,
     };
-    let entries = rdm_core::kernel::frontmatter::serialized_entries(&frontmatter)
-        .map_err(rdm_core::error::Error::FrontmatterParse)?;
-    let doc = rdm_core::doc::Doc::from_parts(entries, req.body.unwrap_or_default().to_string());
     let path = RelPath::new(&format!("projects/{}/tasks/{}.md", req.project, req.slug))?;
-    store.write(&path, doc.render()?)?;
+    store.write(&path, rendered(&frontmatter, req.body)?)?;
     Ok(path)
+}
+
+/// `frontmatter` and `body` (`None` is empty) as the text of a document.
+fn rendered(frontmatter: &impl serde::Serialize, body: Option<&str>) -> Result<String> {
+    let entries = rdm_core::kernel::frontmatter::serialized_entries(frontmatter)
+        .map_err(Error::FrontmatterParse)?;
+    Ok(rdm_core::doc::Doc::from_parts(entries, body.unwrap_or_default().to_string()).render()?)
 }
 
 /// Moves task `slug` of `project`, at the path `kinds` places it, to
@@ -104,13 +110,14 @@ pub fn set_task_status(
 ) -> rdm_core::error::Result<()> {
     let terminal =
         super::task_stage(kinds, status).is_some_and(rdm_core::kind::Lifecycle::is_terminal);
-    let completed =
-        terminal.then(|| serde_json::json!(chrono::Local::now().date_naive().to_string()));
-    super::rewrite_task(
+    let completed = terminal.then(today);
+    let missing = || Error::DocumentNotFound(format!("task/{slug}"));
+    let path = super::task_path(kinds, project, slug).ok_or_else(missing)?;
+    super::rewrite_doc(
         store,
         kinds,
-        project,
-        slug,
+        rdm_core::vocabulary::TASK,
+        &path,
         &[
             ("status", Some(serde_json::json!(status))),
             ("completed", completed),
@@ -118,7 +125,12 @@ pub fn set_task_status(
         None,
     )?
     .map(drop)
-    .ok_or_else(|| rdm_core::error::Error::DocumentNotFound(format!("task/{slug}")))
+    .ok_or_else(missing)
+}
+
+/// Today's date, as a frontmatter value.
+fn today() -> serde_json::Value {
+    serde_json::json!(chrono::Local::now().date_naive().to_string())
 }
 
 /// A roadmap [`seed_roadmap`] writes; every optional field defaults to
@@ -139,27 +151,53 @@ pub struct SeedRoadmap<'a> {
     pub tags: Option<Vec<String>>,
 }
 
-/// Writes `req` as a roadmap with no phases and no dependencies.
+/// A seeded roadmap's frontmatter, in the order the roadmap file format
+/// writes its keys.
+#[derive(serde::Serialize)]
+struct SeededRoadmap<'a> {
+    project: &'a str,
+    roadmap: &'a str,
+    title: &'a str,
+    phases: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<Priority>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<String>>,
+}
+
+/// The directory roadmap `roadmap` of `project` lives in.
+fn roadmap_dir(project: &str, roadmap: &str) -> String {
+    format!("projects/{project}/roadmaps/{roadmap}")
+}
+
+/// Writes `req` as a roadmap with no phases and no dependencies, at
+/// `projects/<project>/roadmaps/<slug>/roadmap.md`, as the text the
+/// roadmaps extension writes for it, and returns the path. As the
+/// roadmaps extension does, it raises `rdm.toml`'s `min_rdm_version` to
+/// the first release that reads link-spelled references.
 ///
 /// # Errors
 ///
-/// The write's error.
-pub fn seed_roadmap(store: &mut impl Store, req: SeedRoadmap<'_>) -> Result<Document<Roadmap>> {
-    let doc = Document {
-        frontmatter: Roadmap {
-            project: req.project.to_string(),
-            roadmap: req.slug.to_string(),
-            title: req.title.to_string(),
-            phases: Vec::new(),
-            dependencies: None,
-            priority: req.priority,
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: UnknownKeys::default(),
+/// [`Error::InvalidPath`] for a slug that names no directory,
+/// [`Error::FrontmatterParse`] if the frontmatter cannot be written, the
+/// `min_rdm_version` raise's, or the write's error.
+pub fn seed_roadmap(store: &mut impl Store, req: SeedRoadmap<'_>) -> Result<RelPath> {
+    let frontmatter = SeededRoadmap {
+        project: req.project,
+        roadmap: req.slug,
+        title: req.title,
+        phases: Vec::new(),
+        priority: req.priority,
+        tags: rdm_core::tags::normalize_optional_tags(req.tags),
     };
-    rdm_core::io::write_roadmap(store, req.project, req.slug, &doc)?;
-    Ok(doc)
+    let path = RelPath::new(&format!(
+        "{}/roadmap.md",
+        roadmap_dir(req.project, req.slug)
+    ))?;
+    let content = rendered(&frontmatter, req.body)?;
+    rdm_core::io::ensure_links_min_rdm_version(store)?;
+    store.write(&path, content)?;
+    Ok(path)
 }
 
 /// A phase [`seed_phase`] writes, `not-started`; every optional field
@@ -186,15 +224,31 @@ pub struct SeedPhase<'a> {
     pub model: Option<ModelTier>,
 }
 
+/// A seeded phase's frontmatter, in the order the phase file format writes
+/// its keys.
+#[derive(serde::Serialize)]
+struct SeededPhase<'a> {
+    phase: u32,
+    title: &'a str,
+    status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    difficulty: Option<Difficulty>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<ModelTier>,
+}
+
 /// Writes `req` as a phase under its legacy stem `phase-<number>-<slug>`,
-/// the way an existing plan repo holds it, and appends the stem to its
-/// roadmap's phase list.
+/// the way an existing plan repo holds it, appends a link to it to its
+/// roadmap's phase list, and returns the phase's path.
 ///
 /// # Errors
 ///
-/// [`rdm_core::error::Error::RoadmapNotFound`] if the roadmap does not exist, or the
+/// [`Error::DocumentNotFound`] if the roadmap does not exist, a phase file
+/// of the roadmap that does not parse while the number is found, or the
 /// write's error.
-pub fn seed_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<Document<Phase>> {
+pub fn seed_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<RelPath> {
     seed_phase_as(store, req, legacy_stem)
 }
 
@@ -205,14 +259,54 @@ pub fn legacy_stem(number: u32, slug: &str) -> String {
     format!("phase-{number}-{slug}")
 }
 
+/// The stem of the phase stored at `path`, as [`seed_phase`] and
+/// [`seed_bare_phase`] return it: its file name without `.md`.
+#[must_use]
+pub fn stem_of(path: &RelPath) -> &str {
+    path.file_name()
+        .and_then(|name| name.strip_suffix(".md"))
+        .unwrap_or_default()
+}
+
 /// As [`seed_phase`], but under the bare stem `<slug>`, the way a newly
 /// created phase is stored.
 ///
 /// # Errors
 ///
 /// As [`seed_phase`].
-pub fn seed_bare_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<Document<Phase>> {
+pub fn seed_bare_phase(store: &mut impl Store, req: SeedPhase<'_>) -> Result<RelPath> {
     seed_phase_as(store, req, |_, slug| slug.to_string())
+}
+
+/// A phase's number, the one field [`next_number`] reads.
+#[derive(serde::Deserialize)]
+struct Numbered {
+    phase: u32,
+}
+
+/// A roadmap's phase list, the one field [`seed_phase_as`] edits.
+#[derive(serde::Deserialize)]
+struct Phases {
+    phases: Vec<String>,
+}
+
+/// One past the highest `phase:` among the phase files of the roadmap in
+/// `dir` (every `.md` file beside its `roadmap.md`), or 1 when it has none.
+fn next_number(store: &impl Store, dir: &RelPath) -> Result<u32> {
+    let mut last = 0;
+    for entry in store.list(dir)? {
+        if entry.kind != DirEntryKind::File
+            || !entry.name.ends_with(".md")
+            || entry.name == "roadmap.md"
+        {
+            continue;
+        }
+        let path = dir.join(&entry.name)?;
+        let doc = super::read_doc(store, &path)?.expect("a listed file exists");
+        let numbered: Numbered = super::read_fields(&doc)?;
+        last = last.max(numbered.phase);
+    }
+    Ok(last + 1)
 }
 
 /// Writes `req` as a phase under the stem `stem` makes of its number and
@@ -221,80 +315,114 @@ fn seed_phase_as(
     store: &mut impl Store,
     req: SeedPhase<'_>,
     stem: impl FnOnce(u32, &str) -> String,
-) -> Result<Document<Phase>> {
-    let mut roadmap = rdm_core::io::load_roadmap(store, req.project, req.roadmap)?;
+) -> Result<RelPath> {
+    let dir = RelPath::new(&roadmap_dir(req.project, req.roadmap))?;
+    let roadmap_path = dir.join("roadmap.md")?;
+    let roadmap = super::read_doc(&*store, &roadmap_path)?
+        .ok_or_else(|| Error::DocumentNotFound(format!("roadmap/{}", req.roadmap)))?;
     let number = match req.number {
         Some(number) => number,
-        None => rdm_core::io::list_phases(store, req.project, req.roadmap)?
-            .last()
-            .map_or(1, |(_, doc)| doc.frontmatter.phase + 1),
+        None => next_number(&*store, &dir)?,
     };
     let stem = stem(number, req.slug);
-    let doc = Document {
-        frontmatter: Phase {
-            phase: number,
-            title: req.title.to_string(),
-            status: PhaseStatus::NotStarted,
-            tags: rdm_core::tags::normalize_optional_tags(req.tags),
-            completed: None,
-            commit: None,
-            review_sha: None,
-            review_branch: None,
-            started_head: None,
-            difficulty: req.difficulty,
-            model: req.model,
-            blocked_reason: None,
-            gate_override: None,
-        },
-        body: req.body.unwrap_or_default().to_string(),
-        unknown: UnknownKeys::default(),
+    let frontmatter = SeededPhase {
+        phase: number,
+        title: req.title,
+        status: "not-started",
+        tags: rdm_core::tags::normalize_optional_tags(req.tags),
+        difficulty: req.difficulty,
+        model: req.model,
     };
-    rdm_core::io::write_phase(store, req.project, req.roadmap, &stem, &doc)?;
-    roadmap.frontmatter.phases.push(stem);
-    rdm_core::io::write_roadmap(store, req.project, req.roadmap, &roadmap)?;
-    Ok(doc)
+    let path = dir.join(&format!("{stem}.md"))?;
+    store.write(&path, rendered(&frontmatter, req.body)?)?;
+
+    // The roadmap's `phases` entry gains a link to the phase, in place;
+    // every other entry keeps its source text.
+    let mut phases = super::read_fields::<Phases>(&roadmap)?.phases;
+    phases.push(format!("rdm:phase/{}/{stem}", req.roadmap));
+    let mut one = serde_json::Map::new();
+    one.insert("phases".to_string(), serde_json::json!(phases));
+    let mut replacement =
+        rdm_core::kernel::frontmatter::serialized_entries(&one).map_err(Error::FrontmatterParse)?;
+    let (mut entries, body) = roadmap.into_parts();
+    let at = entries
+        .iter()
+        .position(|entry| entry.key() == "phases")
+        .expect("a roadmap read with its phases has a phases entry");
+    entries[at] = replacement.remove(0);
+    let content = rdm_core::doc::Doc::from_parts(entries, body).render()?;
+    rdm_core::io::ensure_links_min_rdm_version(store)?;
+    store.write(&roadmap_path, content)?;
+    Ok(path)
 }
 
-/// Rewrites phase `stem` of `roadmap` with `edit` applied to it.
-///
-/// # Errors
-///
-/// [`rdm_core::error::Error::PhaseNotFound`] if the phase does not exist, or the write's
-/// error.
-pub fn edit_phase(
-    store: &mut impl Store,
+/// Where phase `stem` of active roadmap `roadmap` of `project` lives, as
+/// `kinds` places it, or [`Error::DocumentNotFound`] when no phase is
+/// there.
+fn existing_phase(
+    store: &impl Store,
+    kinds: &rdm_core::kind::KindRegistry,
     project: &str,
     roadmap: &str,
     stem: &str,
-    edit: impl FnOnce(&mut Document<Phase>),
-) -> Result<Document<Phase>> {
-    let mut doc = rdm_core::io::load_phase(store, project, roadmap, stem)?;
-    edit(&mut doc);
-    rdm_core::io::write_phase(store, project, roadmap, stem, &doc)?;
-    Ok(doc)
+) -> Result<RelPath> {
+    kinds
+        .path(
+            PHASE,
+            ACTIVE,
+            &[("project", project), ("roadmap", roadmap), ("stem", stem)],
+        )
+        .filter(|path| kinds.holds(PHASE, ACTIVE, path) && store.exists(path))
+        .ok_or_else(|| Error::DocumentNotFound(format!("phase/{roadmap}/{stem}")))
+}
+
+/// Rewrites phase `stem` of `roadmap` in place, at the path `kinds` places
+/// it, with `edits` applied to its frontmatter and, with `body`, its body
+/// replaced by what `body` makes of the old one; the declared keys are laid
+/// out as `kinds`' phase kind declares them. Returns the phase's path.
+///
+/// # Errors
+///
+/// [`Error::DocumentNotFound`] if the phase does not exist, or the read's,
+/// the parse's or the write's error.
+pub fn edit_phase(
+    store: &mut impl Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+    edits: &[DocEdit<'_>],
+    body: Option<&dyn Fn(&str) -> String>,
+) -> Result<RelPath> {
+    let path = existing_phase(&*store, kinds, project, roadmap, stem)?;
+    super::rewrite_doc(store, kinds, PHASE, &path, edits, body)?;
+    Ok(path)
 }
 
 /// Moves phase `stem` of `roadmap` to `status`, stamping `completed` today
-/// on a terminal status and clearing it (and `commit`) otherwise.
+/// on a status whose stage `kinds`' phase kind declares terminal, and
+/// otherwise clearing it and `commit`.
 ///
 /// # Errors
 ///
 /// As [`edit_phase`].
 pub fn set_phase_status(
     store: &mut impl Store,
+    kinds: &rdm_core::kind::KindRegistry,
     project: &str,
     roadmap: &str,
     stem: &str,
-    status: PhaseStatus,
-) -> Result<Document<Phase>> {
-    edit_phase(store, project, roadmap, stem, |doc| {
-        let phase = &mut doc.frontmatter;
-        phase.status = status;
-        if status.is_terminal() {
-            phase.completed = Some(chrono::Local::now().date_naive());
-        } else {
-            phase.completed = None;
-            phase.commit = None;
-        }
-    })
+    status: &str,
+) -> Result<()> {
+    let terminal = kinds
+        .kind(PHASE)
+        .and_then(|kind| kind.stage_of(status))
+        .is_some_and(rdm_core::kind::Lifecycle::is_terminal);
+    let mut edits: Vec<DocEdit<'_>> = vec![("status", Some(serde_json::json!(status)))];
+    if terminal {
+        edits.push(("completed", Some(today())));
+    } else {
+        edits.extend([("completed", None), ("commit", None)]);
+    }
+    edit_phase(store, kinds, project, roadmap, stem, &edits, None).map(drop)
 }

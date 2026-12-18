@@ -1,7 +1,7 @@
 use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 use std::net::SocketAddr;
 
-use rdm_core::model::{PhaseStatus, Priority};
+use rdm_core::model::Priority;
 use rdm_store_fs::FsStore;
 use reqwest::Client;
 use tempfile::TempDir;
@@ -50,10 +50,11 @@ async fn spawn_server() -> (TempDir, SocketAddr, Client) {
     .unwrap();
     rdm_extkit::test_support::seed::set_phase_status(
         &mut store,
+        rdm_server::host::kinds(),
         "demo",
         "api",
         "phase-1-design",
-        PhaseStatus::Done,
+        "done",
     )
     .unwrap();
     seed_task(

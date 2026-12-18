@@ -8,8 +8,9 @@
 //! ([`Items`]), and records every call as `<op> <input>`. An item it knows
 //! exists only in the table, never on disk, so a test that finds one proves
 //! the read went through the host. [`StoreItems`] answers the same
-//! operations from a store's own typed view instead, for tests whose items
-//! are written to the store; [`seed`] writes roadmaps and phases there.
+//! operations from the store instead, reading each file generically through
+//! the registry it is given, for tests whose items are written to the store;
+//! [`seed`] writes roadmaps, phases and tasks there.
 //!
 //! [`PlanReviewStub`] does the same for the plans and reviews extensions:
 //! it offers `plan.list` and `plan.apply-verdict` over a fixed list of
@@ -49,7 +50,7 @@ impl Phase {
             "number": self.number,
             "title": self.stem,
             "status": self.status,
-            "lifecycle": stage(rdm_core::builtin_kinds::PHASE, self.status),
+            "lifecycle": stage(rdm_core::vocabulary::PHASE, self.status),
             "body": "",
         });
         if let Some(head) = &self.started_head {
@@ -61,22 +62,20 @@ impl Phase {
 
 /// The lifecycle stage a stand-in record carries beside its stored
 /// `status`, as the `kind` kind declares it; `null` for a value it does not
-/// declare. Core declares the phase kind; the task kind is the tasks
-/// extension's, which sits above this crate, so its stages are
-/// [`TASK_STAGES`].
+/// declare. The task and phase kinds are the tasks and roadmaps
+/// extensions', which sit above this crate, so their stages are
+/// [`TASK_STAGES`] and [`PHASE_STAGES`].
 fn stage(kind: &str, status: &str) -> Value {
-    if kind == rdm_core::vocabulary::TASK {
-        return json!(
-            TASK_STAGES
-                .iter()
-                .find(|(value, _)| *value == status)
-                .map(|(_, stage)| *stage)
-        );
-    }
+    let stages = match kind {
+        rdm_core::vocabulary::TASK => TASK_STAGES,
+        rdm_core::vocabulary::PHASE => PHASE_STAGES,
+        _ => &[],
+    };
     json!(
-        rdm_core::builtin_kinds::builtin()
-            .kind(kind)
-            .and_then(|kind| kind.stage_of(status))
+        stages
+            .iter()
+            .find(|(value, _)| *value == status)
+            .map(|(_, stage)| *stage)
     )
 }
 
@@ -84,6 +83,20 @@ fn stage(kind: &str, status: &str) -> Value {
 /// declares them: what [`ItemsStub`]'s task records carry as `lifecycle`.
 const TASK_STAGES: &[(&str, rdm_core::kind::Lifecycle)] = &[
     ("open", rdm_core::kind::Lifecycle::Pending),
+    ("in-progress", rdm_core::kind::Lifecycle::InProgress),
+    ("needs-review", rdm_core::kind::Lifecycle::NeedsReview),
+    ("reviewed", rdm_core::kind::Lifecycle::Reviewed),
+    ("done", rdm_core::kind::Lifecycle::Done),
+    ("blocked", rdm_core::kind::Lifecycle::Blocked),
+    ("wont-fix", rdm_core::kind::Lifecycle::WontFix),
+];
+
+/// Each phase status and its stage, as the roadmaps extension's phase kind
+/// declares them: what [`ItemsStub`]'s phase records carry as `lifecycle`.
+/// The phase kind is the roadmaps extension's, which sits above this crate,
+/// so the table is spelled here.
+const PHASE_STAGES: &[(&str, rdm_core::kind::Lifecycle)] = &[
+    ("not-started", rdm_core::kind::Lifecycle::Pending),
     ("in-progress", rdm_core::kind::Lifecycle::InProgress),
     ("needs-review", rdm_core::kind::Lifecycle::NeedsReview),
     ("reviewed", rdm_core::kind::Lifecycle::Reviewed),
@@ -369,7 +382,7 @@ impl ItemsStub {
             siblings.clone().find(|p| p.number == number)
         } else {
             siblings.clone().find(|p| p.stem == id).or_else(|| {
-                rdm_core::builtin_kinds::legacy_phase_remainder(id)
+                rdm_core::vocabulary::legacy_phase_remainder(id)
                     .and_then(|rest| siblings.clone().find(|p| p.stem == rest))
             })
         };
@@ -463,7 +476,7 @@ impl ItemsStub {
             .expect("phase.get found it");
         let mut record = phase.record();
         record["status"] = json!("needs-review");
-        record["lifecycle"] = stage(rdm_core::builtin_kinds::PHASE, "needs-review");
+        record["lifecycle"] = stage(rdm_core::vocabulary::PHASE, "needs-review");
         record["review_sha"] = input["sha"].clone();
         if let Some(branch) = input.get("branch") {
             record["review_branch"] = branch.clone();
@@ -695,8 +708,10 @@ pub struct StubReview {
     pub id: &'static str,
     pub author: &'static str,
     pub target: rdm_core::model::ReviewTarget,
-    pub state: rdm_core::model::ReviewState,
-    pub verdict: Option<rdm_core::model::Verdict>,
+    /// The review's state, as its file spells it (`draft`, `submitted`, …).
+    pub state: &'static str,
+    /// The review's verdict, as its file spells it (`approve`, …).
+    pub verdict: Option<&'static str>,
     pub implements: Option<rdm_core::item_ref::ItemRef>,
     pub follows: Option<&'static str>,
     pub body: &'static str,
@@ -712,7 +727,7 @@ impl StubReview {
             id,
             author: "stub",
             target,
-            state: rdm_core::model::ReviewState::Draft,
+            state: "draft",
             verdict: None,
             implements: None,
             follows: None,
@@ -728,12 +743,12 @@ impl StubReview {
             "id": self.id,
             "author": self.author,
             "target": serde_json::to_value(&self.target).expect("a target serialises"),
-            "state": self.state.to_string(),
+            "state": self.state,
             "body": if with_bodies { self.body } else { "" },
             "comments": if with_bodies { self.comments.clone() } else { Vec::new() },
         });
         if let Some(verdict) = self.verdict {
-            out["verdict"] = json!(verdict.to_string());
+            out["verdict"] = json!(verdict);
         }
         if let Some(implements) = &self.implements {
             out["implements"] = serde_json::to_value(implements).expect("a reference serialises");
@@ -933,22 +948,24 @@ impl Extension for PlanReviewStub {
 /// (the non-terminal tasks, every one with `status: all`, or the active
 /// ones), `task.stamp-review`, `task.fold-into`, `roadmap.get`,
 /// `roadmap.show` (the progress counts), `roadmap.records`, `phase.get` (a
-/// number resolved through `rdm_core::io::resolve_phase_stem`),
+/// number resolved through
+/// [`resolve_phase_stem_in`](rdm_core::item_ref::resolve_phase_stem_in)),
 /// `phase.stamp-review` and `review.records`; any other operation is the
 /// host's `host.unknown-operation`. Each call is logged in
 /// [`StoreItems::calls`] as `<op> <input>`.
 ///
-/// The task operations read and write task files generically, at the path
-/// the registry it is given places them, through no typed view: this crate
-/// depends on no extension. The roadmap, phase and review operations read
-/// those kinds' typed views.
+/// Every operation reads and writes its files generically, at the path the
+/// registry it is given places them, through no typed view: this crate
+/// depends on no extension. A file is read only once the view check its
+/// kind declares in that registry accepts it, and a write lays declared
+/// keys out in the order the kind declares them.
 pub struct StoreItems<'a, S> {
     /// The store answered from, and read and written through.
     pub store: &'a mut S,
     /// Every operation called, as `<op> <input>`.
     pub calls: Vec<String>,
     /// The registry [`Calls::kinds`](crate::items::Calls::kinds) answers,
-    /// and the task operations place and read task files through.
+    /// and every operation places and reads files through.
     kinds: &'a rdm_core::kind::KindRegistry,
 }
 
@@ -1075,18 +1092,16 @@ fn task_path(
     kinds.doc_path(&doc, project)
 }
 
-/// Task `slug` of `project`, read raw at the path `kinds` places it; `None`
-/// when no file is there.
-fn read_task(
+/// The document stored at `path`, read raw; `None` when no file is there.
+/// A frontmatter failure names `path`.
+fn read_doc(
     store: &impl rdm_core::store::Store,
-    kinds: &rdm_core::kind::KindRegistry,
-    project: &str,
-    slug: &str,
-) -> rdm_core::error::Result<Option<(rdm_core::store::RelPath, rdm_core::doc::Doc)>> {
-    let Some(path) = task_path(kinds, project, slug).filter(|path| store.exists(path)) else {
+    path: &rdm_core::store::RelPath,
+) -> rdm_core::error::Result<Option<rdm_core::doc::Doc>> {
+    if !store.exists(path) {
         return Ok(None);
-    };
-    let content = store.read(&path)?;
+    }
+    let content = store.read(path)?;
     let doc =
         rdm_core::doc::Doc::parse(&content).map_err(|err| {
             match rdm_core::error::Error::from(err) {
@@ -1096,36 +1111,73 @@ fn read_task(
                 other => other,
             }
         })?;
-    Ok(Some((path, doc)))
+    Ok(Some(doc))
 }
 
-/// One change [`rewrite_task`] makes to a task's frontmatter: the key, and
-/// its new value, or `None` to drop it.
-pub(crate) type TaskEdit<'a> = (&'a str, Option<Value>);
+/// Task `slug` of `project`, read raw at the path `kinds` places it; `None`
+/// when no file is there.
+fn read_task(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    slug: &str,
+) -> rdm_core::error::Result<Option<(rdm_core::store::RelPath, rdm_core::doc::Doc)>> {
+    let Some(path) = task_path(kinds, project, slug) else {
+        return Ok(None);
+    };
+    Ok(read_doc(store, &path)?.map(|doc| (path, doc)))
+}
 
-/// Rewrites task `slug` of `project` in place, the way the tasks
-/// extension's typed write lays it out: each key of `edits` takes its new
-/// value, or is dropped; the keys `kinds`' task kind declares are then
+/// The document of kind `kind` stored at `path`, read as `T` once the view
+/// check `kinds` declares for the kind accepts it; `None` when no file is
+/// there. The view check is what keeps the read as strict as the kind's
+/// owner reads it: `T` holds only the keys the stand-in answers.
+fn read_item<T>(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    kind: &str,
+    path: &rdm_core::store::RelPath,
+) -> rdm_core::error::Result<Option<rdm_core::document::Document<T>>>
+where
+    T: serde::de::DeserializeOwned + rdm_core::document::DeclaredKeys,
+{
+    if !store.exists(path) {
+        return Ok(None);
+    }
+    let content = store.read(path)?;
+    if let Some(check) = kinds.kind(kind).and_then(|kind| kind.view_check()) {
+        check(path, &content).map_err(rdm_core::kernel::Error::ViewRefused)?;
+    }
+    rdm_core::io::parse_stored(path, &content).map(Some)
+}
+
+/// One change [`rewrite_doc`] makes to a document's frontmatter: the key,
+/// and its new value, or `None` to drop it.
+pub type DocEdit<'a> = (&'a str, Option<Value>);
+
+/// Rewrites the document of kind `kind` stored at `path` in place, the way
+/// the kind's owner lays it out: each key of `edits` takes its new value,
+/// or is dropped; the keys `kinds`' `kind` declares
+/// ([`declared_keys`](rdm_core::kind::KindHooks::declared_keys)) are then
 /// ordered as it declares them, and the other keys follow in their order.
 /// An entry not edited keeps its source text. With `body`, the body is
-/// replaced by what it makes of the old one. `None` when the task does not
-/// exist.
+/// replaced by what it makes of the old one. `None` when no file is there.
 ///
 /// # Errors
 ///
 /// The read's, the parse's, the write's, or
 /// [`rdm_core::error::Error::FrontmatterParse`] when an edited value cannot
 /// be written.
-pub(crate) fn rewrite_task(
+pub(crate) fn rewrite_doc(
     store: &mut impl rdm_core::store::Store,
     kinds: &rdm_core::kind::KindRegistry,
-    project: &str,
-    slug: &str,
-    edits: &[TaskEdit<'_>],
+    kind: &str,
+    path: &rdm_core::store::RelPath,
+    edits: &[DocEdit<'_>],
     body: Option<&dyn Fn(&str) -> String>,
 ) -> rdm_core::error::Result<Option<rdm_core::doc::Doc>> {
     use rdm_core::error::Error;
-    let Some((path, doc)) = read_task(&*store, kinds, project, slug)? else {
+    let Some(doc) = read_doc(&*store, path)? else {
         return Ok(None);
     };
     let (mut entries, old_body) = doc.into_parts();
@@ -1141,7 +1193,7 @@ pub(crate) fn rewrite_task(
         }
     }
     let declared: &[&str] = kinds
-        .kind(rdm_core::vocabulary::TASK)
+        .kind(kind)
         .and_then(|kind| kind.hooks().declared_keys)
         .map_or(&[], |keys| keys());
     let position = |key: &str| declared.iter().position(|declared| *declared == key);
@@ -1152,16 +1204,251 @@ pub(crate) fn rewrite_task(
     known.extend(unknown);
     let body = body.map_or(old_body.clone(), |edit| edit(&old_body));
     let doc = rdm_core::doc::Doc::from_parts(known, body);
-    store.write(&path, doc.render()?)?;
+    store.write(path, doc.render()?)?;
     Ok(Some(doc))
 }
 
-/// A phase's keys, as `phase.get` and `roadmap.records` answer them, built
-/// here because this crate depends on no extension.
-fn phase_record(
+/// A roadmap's frontmatter fields `roadmap.records` answers, read from the
+/// file generically: this crate depends on no extension, so it names no
+/// roadmap type.
+#[derive(serde::Deserialize)]
+struct RoadmapFields {
+    title: String,
+    #[serde(default)]
+    dependencies: Option<Vec<String>>,
+    #[serde(default)]
+    priority: Option<rdm_core::model::Priority>,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+}
+
+impl rdm_core::document::DeclaredKeys for RoadmapFields {
+    fn declared_keys() -> &'static [&'static str] {
+        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    }
+}
+
+/// A phase's frontmatter fields `phase.get` and `roadmap.records` answer,
+/// read from the file generically.
+#[derive(serde::Deserialize)]
+struct PhaseFields {
+    phase: u32,
+    title: String,
+    status: String,
+    #[serde(default)]
+    tags: Option<Vec<String>>,
+    #[serde(default)]
+    completed: Option<chrono::NaiveDate>,
+    #[serde(default)]
+    commit: Option<String>,
+    #[serde(default)]
+    review_sha: Option<String>,
+    #[serde(default)]
+    review_branch: Option<String>,
+    #[serde(default)]
+    started_head: Option<String>,
+    #[serde(default)]
+    blocked_reason: Option<String>,
+    #[serde(default)]
+    difficulty: Option<rdm_core::model::Difficulty>,
+    #[serde(default)]
+    model: Option<rdm_core::model::ModelTier>,
+}
+
+impl rdm_core::document::DeclaredKeys for PhaseFields {
+    fn declared_keys() -> &'static [&'static str] {
+        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    }
+}
+
+/// A review comment's body, the one comment field `review.records`
+/// answers.
+#[derive(serde::Deserialize)]
+struct CommentBody {
+    body: String,
+}
+
+/// A review's frontmatter fields `review.records` answers, read from the
+/// file generically.
+#[derive(serde::Deserialize)]
+struct ReviewFields {
+    author: String,
+    target: rdm_core::model::ReviewTarget,
+    state: String,
+    #[serde(default)]
+    verdict: Option<String>,
+    #[serde(default)]
+    submitted: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, with = "rdm_core::model::item_ref_uri::option")]
+    implements: Option<rdm_core::item_ref::ItemRef>,
+    #[serde(default)]
+    follows: Option<String>,
+    comments: Vec<CommentBody>,
+}
+
+impl rdm_core::document::DeclaredKeys for ReviewFields {
+    fn declared_keys() -> &'static [&'static str] {
+        rdm_core::kernel::frontmatter::struct_fields::<Self>()
+    }
+}
+
+/// What the roadmaps extension answers for a roadmap `slug` that does not
+/// exist.
+fn roadmap_not_found(slug: &str) -> ExtensionError {
+    not_found(
+        "roadmaps.roadmap-not-found",
+        format!("roadmap not found: {slug} — create it with `rdm roadmap create`"),
+    )
+}
+
+/// What the roadmaps extension answers for a phase `id` that does not
+/// exist.
+fn phase_not_found(id: &str) -> ExtensionError {
+    not_found("roadmaps.phase-not-found", format!("phase not found: {id}"))
+}
+
+/// The bindings of roadmap `roadmap` of `project`.
+fn roadmap_bindings<'a>(project: &'a str, roadmap: &'a str) -> [(&'static str, &'a str); 2] {
+    [("project", project), ("roadmap", roadmap)]
+}
+
+/// Where active roadmap `roadmap` of `project` lives, as `kinds` places it.
+fn roadmap_path(
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    roadmap: &str,
+) -> Option<rdm_core::store::RelPath> {
+    kinds.path(
+        rdm_core::vocabulary::ROADMAP,
+        rdm_core::vocabulary::ACTIVE,
+        &roadmap_bindings(project, roadmap),
+    )
+}
+
+/// Where phase `stem` of active roadmap `roadmap` lives, as `kinds` places
+/// it: only a path the phase kind holds, so `roadmap.md` is never a phase.
+fn phase_path(
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
     roadmap: &str,
     stem: &str,
-    doc: &rdm_core::document::Document<rdm_core::model::Phase>,
+) -> Option<rdm_core::store::RelPath> {
+    use rdm_core::vocabulary::{ACTIVE, PHASE};
+    kinds
+        .path(
+            PHASE,
+            ACTIVE,
+            &[("project", project), ("roadmap", roadmap), ("stem", stem)],
+        )
+        .filter(|path| kinds.holds(PHASE, ACTIVE, path))
+}
+
+/// Roadmap `roadmap` of `project`, read through `kinds`; `None` when it
+/// does not exist.
+fn read_roadmap(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    roadmap: &str,
+) -> rdm_core::error::Result<Option<rdm_core::document::Document<RoadmapFields>>> {
+    match roadmap_path(kinds, project, roadmap) {
+        Some(path) => read_item(store, kinds, rdm_core::vocabulary::ROADMAP, &path),
+        None => Ok(None),
+    }
+}
+
+/// Phase `stem` of active roadmap `roadmap`, read through `kinds`; `None`
+/// when it does not exist.
+fn read_phase(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    roadmap: &str,
+    stem: &str,
+) -> rdm_core::error::Result<Option<rdm_core::document::Document<PhaseFields>>> {
+    match phase_path(kinds, project, roadmap, stem) {
+        Some(path) => read_item(store, kinds, rdm_core::vocabulary::PHASE, &path),
+        None => Ok(None),
+    }
+}
+
+/// Every phase of active roadmap `roadmap`, as `(stem, document)`, sorted by
+/// phase number as the roadmaps extension lists them.
+fn list_phases(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    project: &str,
+    roadmap: &str,
+) -> rdm_core::error::Result<Vec<(String, rdm_core::document::Document<PhaseFields>)>> {
+    use rdm_core::vocabulary::{ACTIVE, PHASE};
+    if kinds.kind(PHASE).is_none() {
+        return Ok(Vec::new());
+    }
+    let mut phases = Vec::new();
+    for found in kinds.enumerate(
+        store,
+        PHASE,
+        Some(ACTIVE),
+        &roadmap_bindings(project, roadmap),
+    )? {
+        let doc = read_item::<PhaseFields>(store, kinds, PHASE, &found.path)?
+            .expect("an enumerated phase exists");
+        phases.push((found.at.var("stem").unwrap_or_default().to_string(), doc));
+    }
+    phases.sort_by_key(|(_, doc)| doc.frontmatter.phase);
+    Ok(phases)
+}
+
+/// The ID of every document of kind `kind` in `kinds`' active layout of
+/// `project`, with its path; none when `kinds` does not declare the kind.
+fn enumerate_active(
+    store: &impl rdm_core::store::Store,
+    kinds: &rdm_core::kind::KindRegistry,
+    kind: &str,
+    project: &str,
+) -> rdm_core::error::Result<Vec<(String, rdm_core::store::RelPath)>> {
+    if kinds.kind(kind).is_none() {
+        return Ok(Vec::new());
+    }
+    Ok(kinds
+        .enumerate(
+            store,
+            kind,
+            Some(rdm_core::vocabulary::ACTIVE),
+            &[("project", project)],
+        )?
+        .into_iter()
+        .map(|found| (found.at.id().to_string(), found.path))
+        .collect())
+}
+
+/// A `dependencies` entry as the roadmaps extension reads it: the bare slug
+/// an `rdm:roadmap/<slug>` link names, any other entry as written.
+fn bare_dependency(entry: &str) -> String {
+    match rdm_core::item_ref::ItemRef::from_uri(entry) {
+        Some(rdm_core::item_ref::ItemRef::Roadmap { roadmap }) if entry.starts_with("rdm:") => {
+            roadmap
+        }
+        _ => entry.to_string(),
+    }
+}
+
+/// Whether `status` is a terminal stage of `kinds`' phase kind.
+fn phase_terminal(kinds: &rdm_core::kind::KindRegistry, status: &str) -> bool {
+    kinds
+        .kind(rdm_core::vocabulary::PHASE)
+        .and_then(|kind| kind.stage_of(status))
+        .is_some_and(rdm_core::kind::Lifecycle::is_terminal)
+}
+
+/// A phase's keys, as `phase.get` and `roadmap.records` answer them, built
+/// here because this crate depends on no extension; `lifecycle` is the
+/// stage `kinds`' phase kind declares for the stored status.
+fn phase_record(
+    kinds: &rdm_core::kind::KindRegistry,
+    roadmap: &str,
+    stem: &str,
+    doc: &rdm_core::document::Document<PhaseFields>,
 ) -> Value {
     let fm = &doc.frontmatter;
     let mut out = json!({
@@ -1171,8 +1458,10 @@ fn phase_record(
         "number": fm.phase,
         "phase": fm.phase,
         "title": fm.title,
-        "status": fm.status.to_string(),
-        "lifecycle": fm.status.lifecycle(),
+        "status": fm.status,
+        "lifecycle": kinds
+            .kind(rdm_core::vocabulary::PHASE)
+            .and_then(|kind| kind.stage_of(&fm.status)),
         "body": doc.body,
     });
     if let Some(tags) = &fm.tags {
@@ -1207,7 +1496,7 @@ fn phase_record(
 /// comments are not listed.
 fn review_record(
     id: &str,
-    doc: &rdm_core::document::Document<rdm_core::model::Review>,
+    doc: &rdm_core::document::Document<ReviewFields>,
     with_bodies: bool,
 ) -> Value {
     let fm = &doc.frontmatter;
@@ -1215,7 +1504,7 @@ fn review_record(
         "id": id,
         "author": fm.author,
         "target": serde_json::to_value(&fm.target).expect("a target serialises"),
-        "state": fm.state.to_string(),
+        "state": fm.state,
         "body": if with_bodies { doc.body.as_str() } else { "" },
         "comments": if with_bodies {
             fm.comments.iter().map(|c| c.body.clone()).collect::<Vec<_>>()
@@ -1223,8 +1512,8 @@ fn review_record(
             Vec::new()
         },
     });
-    if let Some(verdict) = fm.verdict {
-        out["verdict"] = json!(verdict.to_string());
+    if let Some(verdict) = &fm.verdict {
+        out["verdict"] = json!(verdict);
     }
     if let Some(submitted) = &fm.submitted {
         out["submitted"] = json!(submitted);
@@ -1238,16 +1527,6 @@ fn review_record(
     out
 }
 
-/// The statuses of `phases`, as strings.
-fn phase_statuses(
-    phases: &[(String, rdm_core::document::Document<rdm_core::model::Phase>)],
-) -> Vec<String> {
-    phases
-        .iter()
-        .map(|(_, doc)| doc.frontmatter.status.to_string())
-        .collect()
-}
-
 impl<S: rdm_core::store::Store> StoreItems<'_, S> {
     fn tasks(err: rdm_core::error::Error) -> ExtensionError {
         crate::Kit::new("tasks").core(err)
@@ -1259,6 +1538,27 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
 
     fn reviews(err: rdm_core::error::Error) -> ExtensionError {
         crate::Kit::new("reviews").core(err)
+    }
+
+    /// The stem phase identifier `id` of roadmap `roadmap` names, resolved
+    /// through `kinds`' phase aliases, or what the roadmaps extension
+    /// answers for the roadmap or phase that is missing.
+    fn resolve_stem(
+        store: &S,
+        kinds: &rdm_core::kind::KindRegistry,
+        project: &str,
+        roadmap: &str,
+        id: &str,
+    ) -> Result<String, ExtensionError> {
+        match rdm_core::item_ref::resolve_phase_stem_in(kinds, store, project, roadmap, id)
+            .map_err(Self::roadmaps)?
+        {
+            Ok(stem) => Ok(stem),
+            Err(missing) if missing.kind() == rdm_core::vocabulary::ROADMAP => {
+                Err(roadmap_not_found(roadmap))
+            }
+            Err(_) => Err(phase_not_found(id)),
+        }
     }
 
     fn answer(&mut self, op: &str, input: &Value) -> Result<Value, ExtensionError> {
@@ -1325,11 +1625,12 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
                 Ok(Value::Array(records))
             }
             "task.stamp-review" => {
-                let doc = rewrite_task(
+                let path = task_path(kinds, project, slug).ok_or_else(|| task_not_found(slug))?;
+                let doc = rewrite_doc(
                     store,
                     kinds,
-                    project,
-                    slug,
+                    rdm_core::vocabulary::TASK,
+                    &path,
                     &[
                         ("status", Some(json!("needs-review"))),
                         ("completed", None),
@@ -1349,11 +1650,12 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
             }
             "task.fold-into" => {
                 let stem = input["stem"].as_str().unwrap_or_default();
-                let doc = rewrite_task(
+                let path = task_path(kinds, project, slug).ok_or_else(|| task_not_found(slug))?;
+                let doc = rewrite_doc(
                     store,
                     kinds,
-                    project,
-                    slug,
+                    rdm_core::vocabulary::TASK,
+                    &path,
                     &[
                         ("status", Some(json!("done"))),
                         (
@@ -1371,16 +1673,18 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
                 .ok_or_else(|| task_not_found(slug))?;
                 task_record(kinds, slug, &doc).map_err(Self::tasks)
             }
-            "roadmap.get" => rdm_core::io::load_roadmap(&*store, project, slug)
+            "roadmap.get" => read_roadmap(&*store, kinds, project, slug)
+                .map_err(Self::roadmaps)?
                 .map(|doc| json!({ "slug": slug, "title": doc.frontmatter.title }))
-                .map_err(Self::roadmaps),
+                .ok_or_else(|| roadmap_not_found(slug)),
             "roadmap.show" => {
-                rdm_core::io::load_roadmap(&*store, project, slug).map_err(Self::roadmaps)?;
-                let phases =
-                    rdm_core::io::list_phases(&*store, project, slug).map_err(Self::roadmaps)?;
+                read_roadmap(&*store, kinds, project, slug)
+                    .map_err(Self::roadmaps)?
+                    .ok_or_else(|| roadmap_not_found(slug))?;
+                let phases = list_phases(&*store, kinds, project, slug).map_err(Self::roadmaps)?;
                 let done = phases
                     .iter()
-                    .filter(|(_, doc)| doc.frontmatter.status.is_terminal())
+                    .filter(|(_, doc)| phase_terminal(kinds, &doc.frontmatter.status))
                     .count();
                 Ok(json!({
                     "slug": slug,
@@ -1390,26 +1694,45 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
                 }))
             }
             "roadmap.records" => {
+                if !store.exists(&rdm_core::paths::project_md_path(project)) {
+                    return Err(Self::roadmaps(rdm_core::error::Error::ProjectNotFound(
+                        project.to_string(),
+                    )));
+                }
                 let lenient = input["lenient"].as_bool().unwrap_or(false);
                 let mut records = Vec::new();
-                for doc in rdm_core::io::list_roadmaps(&*store, project).map_err(Self::roadmaps)? {
+                let roadmaps =
+                    enumerate_active(&*store, kinds, rdm_core::vocabulary::ROADMAP, project)
+                        .map_err(Self::roadmaps)?;
+                for (slug, path) in roadmaps {
+                    let doc = read_item::<RoadmapFields>(
+                        &*store,
+                        kinds,
+                        rdm_core::vocabulary::ROADMAP,
+                        &path,
+                    )
+                    .map_err(Self::roadmaps)?
+                    .ok_or_else(|| roadmap_not_found(&slug))?;
                     let fm = &doc.frontmatter;
-                    let phases = match rdm_core::io::list_phases(&*store, project, &fm.roadmap) {
+                    let phases = match list_phases(&*store, kinds, project, &slug) {
                         Ok(phases) => Some(phases),
                         Err(_) if lenient => None,
                         Err(err) => return Err(Self::roadmaps(err)),
                     };
-                    let statuses = phases.as_deref().map(phase_statuses).unwrap_or_default();
-                    let statuses: Vec<&str> = statuses.iter().map(String::as_str).collect();
+                    let statuses: Vec<&str> = phases
+                        .iter()
+                        .flatten()
+                        .map(|(_, doc)| doc.frontmatter.status.as_str())
+                        .collect();
                     let mut out = json!({
-                        "slug": fm.roadmap,
+                        "slug": slug,
                         "title": fm.title,
                         "body": doc.body,
                         "status": computed_status(&statuses),
-                        "phases": phases.map(|phases| {
+                        "phases": phases.as_ref().map(|phases| {
                             phases
                                 .iter()
-                                .map(|(stem, phase)| phase_record(&fm.roadmap, stem, phase))
+                                .map(|(stem, phase)| phase_record(kinds, &slug, stem, phase))
                                 .collect::<Vec<_>>()
                         }),
                     });
@@ -1420,7 +1743,12 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
                         out["tags"] = json!(tags);
                     }
                     if let Some(dependencies) = &fm.dependencies {
-                        out["dependencies"] = json!(dependencies);
+                        out["dependencies"] = json!(
+                            dependencies
+                                .iter()
+                                .map(|entry| bare_dependency(entry))
+                                .collect::<Vec<_>>()
+                        );
                     }
                     records.push(out);
                 }
@@ -1428,35 +1756,65 @@ impl<S: rdm_core::store::Store> StoreItems<'_, S> {
             }
             "phase.get" => {
                 let id = input["stem"].as_str().unwrap_or_default();
-                let stem = rdm_core::io::resolve_phase_stem(&*store, project, roadmap, id)
-                    .map_err(Self::roadmaps)?;
-                rdm_core::io::load_phase(&*store, project, roadmap, &stem)
-                    .map(|doc| phase_record(roadmap, &stem, &doc))
-                    .map_err(Self::roadmaps)
+                let stem = Self::resolve_stem(&*store, kinds, project, roadmap, id)?;
+                read_phase(&*store, kinds, project, roadmap, &stem)
+                    .map_err(Self::roadmaps)?
+                    .map(|doc| phase_record(kinds, roadmap, &stem, &doc))
+                    .ok_or_else(|| phase_not_found(&stem))
             }
             "phase.stamp-review" => {
                 let stem = input["stem"].as_str().unwrap_or_default();
-                let mut doc = rdm_core::io::load_phase(&*store, project, roadmap, stem)
-                    .map_err(Self::roadmaps)?;
-                doc.frontmatter.status = rdm_core::model::PhaseStatus::NeedsReview;
-                doc.frontmatter.completed = None;
-                doc.frontmatter.commit = None;
-                doc.frontmatter.review_sha = input["sha"].as_str().map(str::to_string);
-                doc.frontmatter.review_branch = input["branch"].as_str().map(str::to_string);
-                rdm_core::io::write_phase(store, project, roadmap, stem, &doc)
-                    .map_err(Self::roadmaps)?;
-                Ok(phase_record(roadmap, stem, &doc))
+                let path = phase_path(kinds, project, roadmap, stem)
+                    .filter(|path| store.exists(path))
+                    .ok_or_else(|| phase_not_found(stem))?;
+                rewrite_doc(
+                    store,
+                    kinds,
+                    rdm_core::vocabulary::PHASE,
+                    &path,
+                    &[
+                        ("status", Some(json!("needs-review"))),
+                        ("completed", None),
+                        ("commit", None),
+                        ("review_sha", input["sha"].as_str().map(|sha| json!(sha))),
+                        (
+                            "review_branch",
+                            input["branch"].as_str().map(|branch| json!(branch)),
+                        ),
+                        ("gate_override", None),
+                    ],
+                    None,
+                )
+                .map_err(Self::roadmaps)?;
+                read_phase(&*store, kinds, project, roadmap, stem)
+                    .map_err(Self::roadmaps)?
+                    .map(|doc| phase_record(kinds, roadmap, stem, &doc))
+                    .ok_or_else(|| phase_not_found(stem))
             }
             "review.records" => {
+                if !store.exists(&rdm_core::paths::project_md_path(project)) {
+                    return Err(Self::reviews(rdm_core::error::Error::ProjectNotFound(
+                        project.to_string(),
+                    )));
+                }
                 let with_bodies = !input["no_body"].as_bool().unwrap_or(false);
-                let reviews =
-                    rdm_core::io::list_reviews(&*store, project).map_err(Self::reviews)?;
-                Ok(Value::Array(
-                    reviews
-                        .iter()
-                        .map(|(id, doc)| review_record(id, doc, with_bodies))
-                        .collect(),
-                ))
+                let mut reviews =
+                    enumerate_active(&*store, kinds, rdm_core::vocabulary::REVIEW, project)
+                        .map_err(Self::reviews)?;
+                reviews.sort();
+                let mut records = Vec::new();
+                for (id, path) in reviews {
+                    let doc = read_item::<ReviewFields>(
+                        &*store,
+                        kinds,
+                        rdm_core::vocabulary::REVIEW,
+                        &path,
+                    )
+                    .map_err(Self::reviews)?
+                    .expect("an enumerated review exists");
+                    records.push(review_record(&id, &doc, with_bodies));
+                }
+                Ok(Value::Array(records))
             }
             other => Err(ExtensionError::new(
                 "host.unknown-operation",

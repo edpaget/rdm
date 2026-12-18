@@ -1163,10 +1163,11 @@ mod tests {
         .unwrap();
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "done-roadmap",
             "phase-1-only",
-            rdm_core::model::PhaseStatus::Done,
+            "done",
         )
         .unwrap();
         let report = report(
@@ -1213,10 +1214,11 @@ mod tests {
         .unwrap();
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "wf-roadmap",
             "phase-1-only",
-            rdm_core::model::PhaseStatus::WontFix,
+            "wont-fix",
         )
         .unwrap();
         let report = report(
@@ -1273,10 +1275,11 @@ mod tests {
         .unwrap();
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "partial-roadmap",
             "phase-1-one",
-            rdm_core::model::PhaseStatus::Done,
+            "done",
         )
         .unwrap();
         let report = report(
@@ -1349,10 +1352,11 @@ mod tests {
         .unwrap();
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "archive-me",
             "phase-1-only",
-            rdm_core::model::PhaseStatus::Done,
+            "done",
         )
         .unwrap();
 
@@ -1418,10 +1422,11 @@ mod tests {
         .unwrap();
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "tagged-done",
             "phase-1-only",
-            rdm_core::model::PhaseStatus::Done,
+            "done",
         )
         .unwrap();
 

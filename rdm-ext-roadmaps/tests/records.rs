@@ -14,7 +14,7 @@ use rdm_extkit::test_support::seed::{
 use rdm_host::{CallContext, ExtensionHost};
 
 /// The registry of the kinds core and the tasks and plans extensions
-/// declare: what these tests read task and plan files through.
+/// declare: the base [`host`] registers the roadmaps extension over.
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
@@ -28,6 +28,13 @@ fn kinds() -> &'static rdm_core::kind::KindRegistry {
 }
 
 const PROJECT: &str = "demo";
+
+/// The registry [`host`] assembles: what the seeds edit a phase through.
+fn registered() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| host().into_kinds());
+    &KINDS
+}
 
 fn host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(kinds())
@@ -77,10 +84,11 @@ fn seed() -> MemoryStore {
     phase(&mut store, "shipped", "only", 1);
     set_phase_status(
         &mut store,
+        registered(),
         PROJECT,
         "shipped",
         "phase-1-only",
-        PhaseStatus::Done,
+        "done",
     )
     .unwrap();
     roadmap(&mut store, "mixed", Some(Priority::High));
@@ -88,16 +96,25 @@ fn seed() -> MemoryStore {
     phase(&mut store, "mixed", "early", 2);
     set_phase_status(
         &mut store,
+        registered(),
         PROJECT,
         "mixed",
         "phase-2-early",
-        PhaseStatus::Done,
+        "done",
     )
     .unwrap();
-    edit_phase(&mut store, PROJECT, "mixed", "phase-10-late", |doc| {
-        doc.frontmatter.status = PhaseStatus::Blocked;
-        doc.frontmatter.blocked_reason = Some("waiting".to_string());
-    })
+    edit_phase(
+        &mut store,
+        registered(),
+        PROJECT,
+        "mixed",
+        "phase-10-late",
+        &[
+            ("status", Some(serde_json::json!("blocked"))),
+            ("blocked_reason", Some(serde_json::json!("waiting"))),
+        ],
+        None,
+    )
     .unwrap();
     roadmap(&mut store, "empty", None);
     store.commit().unwrap();

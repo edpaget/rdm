@@ -57,12 +57,17 @@ pub struct ReviewLinkCommentJson {
 /// use rdm_core::store::{MemoryStore, RelPath, Store};
 /// use rdm_ext_links::review_link::named_review;
 ///
+/// // The roadmaps extension declares the roadmap kind the last link names.
+/// let kinds = rdm_host::ExtensionHost::builder(builtin())
+///     .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
+///     .build()
+///     .into_kinds();
 /// let mut store = MemoryStore::new();
 /// let path = RelPath::new("projects/demo/reviews/r1.md").unwrap();
 /// store.write(&path, "---\nid: r1\n---\n".to_string()).unwrap();
 /// let named = |uri: &str| {
-///     let link = rdm_core::link::parse_in(builtin(), uri).unwrap();
-///     named_review(builtin(), &store, "demo", &link).unwrap()
+///     let link = rdm_core::link::parse_in(&kinds, uri).unwrap();
+///     named_review(&kinds, &store, "demo", &link).unwrap()
 /// };
 /// assert_eq!(named("rdm:review/r1"), Some(("r1".to_string(), None)));
 /// assert_eq!(named("rdm:review/r1#c2"), Some(("r1".to_string(), Some(2))));

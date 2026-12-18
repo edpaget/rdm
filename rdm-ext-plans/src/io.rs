@@ -431,7 +431,7 @@ Details.
 
         for query in ["2", "phase-2-ship"] {
             let found = plans_implementing(
-                rdm_core::builtin_kinds::builtin(),
+                crate::test_kinds(),
                 &store,
                 "test",
                 &ItemRef::Phase {
@@ -450,7 +450,7 @@ Details.
         let mut store = store_with_phase();
         create(&mut store, "impl-login", task_ref()).unwrap();
         let found = plans_implementing(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &store,
             "test",
             &ItemRef::Phase {

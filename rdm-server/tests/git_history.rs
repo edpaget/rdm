@@ -91,12 +91,12 @@ async fn spawn_git_backed_server() -> (TempDir, SocketAddr, Client, String) {
     rdm_core::io::write_roadmap(&mut store, "demo", "api", &roadmap_doc).unwrap();
     rdm_extkit::test_support::seed::edit_phase(
         &mut store,
+        rdm_server::host::kinds(),
         "demo",
         "api",
         "phase-1-design",
-        |doc| {
-            doc.body = "new-body-marker".to_string();
-        },
+        &[],
+        Some(&|_: &str| "new-body-marker".to_string()),
     )
     .unwrap();
     let mut task = rdm_ext_tasks::io::load_task(&store, "demo", "bug-1").unwrap();

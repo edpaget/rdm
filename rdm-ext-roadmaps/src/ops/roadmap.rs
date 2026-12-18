@@ -1212,7 +1212,7 @@ mod tests {
         .unwrap();
         for (number, slug) in [(1, "a"), (2, "b"), (3, "c")] {
             crate::ops::phase::create_phase(
-                rdm_core::builtin_kinds::builtin(),
+                crate::test_kinds(),
                 &mut store,
                 crate::ops::phase::CreatePhase {
                     project: "acme",

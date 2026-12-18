@@ -22,9 +22,7 @@ use rdm_devtools::measure::review_rules::DEFAULT_HOST_TIMEOUT;
 use rdm_ext_plans::ops::CreatePlan;
 use rdm_ext_runs::model::{RunDriver, RunTarget};
 use rdm_ext_runs::ops::CreateRun;
-use rdm_extkit::test_support::seed::{
-    SeedPhase, SeedRoadmap, edit_phase, seed_phase, seed_roadmap,
-};
+use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_store_git::GitStore;
 use serde_json::Value;
 
@@ -49,23 +47,22 @@ fn land(store: &mut GitStore, msg: &str) {
 /// phase status write does: `completed` stamped today on a terminal status,
 /// and `commit` and the review stamps cleared.
 fn set_phase(store: &mut GitStore, stem: &str, status: PhaseStatus, body: BodyUpdate) {
-    edit_phase(store, "p", "r", stem, |doc| {
-        let phase = &mut doc.frontmatter;
-        phase.status = status;
-        phase.completed = status
-            .is_terminal()
-            .then(|| chrono::Local::now().date_naive());
-        phase.commit = None;
-        phase.review_sha = None;
-        phase.review_branch = None;
-        body.apply(&mut doc.body).expect("apply body");
-    })
-    .expect("update phase");
+    let mut doc = rdm_core::io::load_phase(store, "p", "r", stem).expect("read phase");
+    let phase = &mut doc.frontmatter;
+    phase.status = status;
+    phase.completed = status
+        .is_terminal()
+        .then(|| chrono::Local::now().date_naive());
+    phase.commit = None;
+    phase.review_sha = None;
+    phase.review_branch = None;
+    body.apply(&mut doc.body).expect("apply body");
+    rdm_core::io::write_phase(store, "p", "r", stem, &doc).expect("update phase");
     land(store, &format!("{stem} -> {status}"));
 }
 
 fn new_phase(store: &mut GitStore, slug: &str, body: &str) -> String {
-    let doc = seed_phase(
+    let path = seed_phase(
         store,
         SeedPhase {
             project: "p",
@@ -78,7 +75,7 @@ fn new_phase(store: &mut GitStore, slug: &str, body: &str) -> String {
     )
     .expect("create phase");
     land(store, &format!("add {slug}"));
-    rdm_extkit::test_support::seed::legacy_stem(doc.frontmatter.phase, slug)
+    rdm_extkit::test_support::seed::stem_of(&path).to_string()
 }
 
 /// A git plan repo with: a phase that bounces once and has a plan with a

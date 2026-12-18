@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kind::Lifecycle;
-use rdm_core::model::{PhaseStatus, Priority};
+use rdm_core::model::Priority;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_extkit::items::{Calls, Hosted, PlanItems, TaskRecord, TopLevel, is_absent};
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task, unreadable_error};
@@ -413,7 +413,7 @@ fn a_projects_roadmaps_are_read_in_one_call_with_the_leniency_forwarded() {
     let stems: Vec<&str> = phases.iter().map(|p| p.stem.as_str()).collect();
     assert_eq!(stems, ["phase-1-done", "phase-2-open"]);
     assert_eq!(phases[0].number, 1);
-    assert_eq!(phases[0].status, PhaseStatus::Done.to_string());
+    assert_eq!(phases[0].status, "done");
     assert_eq!(phases[0].lifecycle, Lifecycle::Done);
     assert_eq!(roadmaps[1].status, "done");
     assert_eq!(roadmaps[0].status, "not-started");

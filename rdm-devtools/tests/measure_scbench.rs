@@ -1778,12 +1778,26 @@ impl PlanRepo {
         use rdm_core::store::Store;
         use rdm_extkit::test_support::seed::{edit_phase, set_phase_status};
         let stem = format!("phase-{n}-checkpoint-{n}");
-        set_phase_status(&mut self.store, "bench", "solution", &stem, status)
-            .expect("update phase");
+        let kinds = rdm_devtools::kinds();
+        set_phase_status(
+            &mut self.store,
+            kinds,
+            "bench",
+            "solution",
+            &stem,
+            &status.to_string(),
+        )
+        .expect("update phase");
         if let Some(reason) = reason {
-            edit_phase(&mut self.store, "bench", "solution", &stem, |doc| {
-                doc.frontmatter.blocked_reason = Some(reason.to_owned());
-            })
+            edit_phase(
+                &mut self.store,
+                kinds,
+                "bench",
+                "solution",
+                &stem,
+                &[("blocked_reason", Some(json!(reason)))],
+                None,
+            )
             .expect("blocked reason");
         }
         self.store.commit().expect("flush");

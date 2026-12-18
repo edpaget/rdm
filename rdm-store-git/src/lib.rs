@@ -1316,36 +1316,66 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tempfile::TempDir;
 
-    /// Core's kinds, with a `task` kind on the file-format layout
-    /// (`projects/{project}/tasks/{task}.md`) and no view check in place of
-    /// whichever `task` kind core declares: what these tests label a stale
-    /// task write through. A store sits below every extension, so its tests
-    /// name none of the extensions that declare kinds.
+    /// Core's base registry, with `task`, `roadmap` and `phase` kinds on the
+    /// file-format layouts and no view check: what these tests label a
+    /// stale write through. A store sits below every extension, so its
+    /// tests name none of the extensions that declare kinds.
     fn kinds() -> &'static rdm_core::kind::KindRegistry {
         use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
-        static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
-            let mut kinds = KindRegistry::new();
-            for kind in rdm_core::builtin_kinds::builtin().kinds() {
-                if kind.name() != "task" {
-                    kinds.register(*kind.spec()).unwrap();
-                }
+        fn spec(name: &'static str, id: &'static str, layouts: &'static [Layout]) -> KindSpec {
+            KindSpec {
+                name,
+                id,
+                layouts,
+                aliases: &[],
+                roles: Roles::default(),
+                references: &[],
+                view_check: None,
+                hooks: KindHooks::NONE,
+                parts: None,
             }
-            kinds
-                .register(KindSpec {
-                    name: "task",
-                    id: "{task}",
-                    layouts: &[Layout {
+        }
+        static KINDS: std::sync::LazyLock<KindRegistry> = std::sync::LazyLock::new(|| {
+            let mut kinds = rdm_core::vocabulary::base_registry().clone();
+            let task = spec(
+                "task",
+                "{task}",
+                &[Layout {
+                    name: "active",
+                    template: "projects/{project}/tasks/{task}.md",
+                }],
+            );
+            let roadmap = spec(
+                "roadmap",
+                "{roadmap}",
+                &[
+                    Layout {
                         name: "active",
-                        template: "projects/{project}/tasks/{task}.md",
-                    }],
-                    aliases: &[],
-                    roles: Roles::default(),
-                    references: &[],
-                    view_check: None,
-                    hooks: KindHooks::NONE,
-                    parts: None,
-                })
-                .unwrap();
+                        template: "projects/{project}/roadmaps/{roadmap}/roadmap.md",
+                    },
+                    Layout {
+                        name: "archive",
+                        template: "projects/{project}/archive/roadmaps/{roadmap}/roadmap.md",
+                    },
+                ],
+            );
+            let phase = spec(
+                "phase",
+                "{roadmap}/{stem}",
+                &[
+                    Layout {
+                        name: "active",
+                        template: "projects/{project}/roadmaps/{roadmap}/{stem}.md",
+                    },
+                    Layout {
+                        name: "archive",
+                        template: "projects/{project}/archive/roadmaps/{roadmap}/{stem}.md",
+                    },
+                ],
+            );
+            for kind in [task, roadmap, phase] {
+                kinds.register(kind).unwrap();
+            }
             kinds
         });
         &KINDS

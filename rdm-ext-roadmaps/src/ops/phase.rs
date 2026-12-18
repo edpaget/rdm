@@ -1187,7 +1187,7 @@ mod tests {
         )
         .unwrap();
         create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &mut store,
             CreatePhase {
                 project: "acme",
@@ -1242,7 +1242,7 @@ mod tests {
         )
         .unwrap();
         create_phase(
-            rdm_core::builtin_kinds::builtin(),
+            crate::test_kinds(),
             &mut store,
             CreatePhase {
                 project: "acme",

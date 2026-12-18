@@ -158,9 +158,11 @@ impl ItemStatus {
     /// use rdm_core::item_ref::ItemKind;
     /// use rdm_ext_search::search::ItemStatus;
     ///
-    /// // The tasks extension declares the task kind and its statuses.
+    /// // The tasks and roadmaps extensions declare the task, roadmap and
+    /// // phase kinds and their statuses.
     /// let registry = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
     ///     .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+    ///     .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
     ///     .build()
     ///     .into_kinds();
     /// let status =
@@ -822,7 +824,7 @@ impl SearchResult {
 mod tests {
     use super::*;
     use crate::test_kinds;
-    use rdm_core::model::{PhaseStatus, Priority};
+    use rdm_core::model::Priority;
     use rdm_core::store::MemoryStore;
     use rdm_extkit::test_support::seed::{
         SeedPhase, SeedRoadmap, seed_phase, seed_roadmap, set_phase_status,
@@ -925,10 +927,11 @@ mod tests {
         // Mark phase 1 as done
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "widget-launch",
             "phase-1-design",
-            PhaseStatus::Done,
+            "done",
         )
         .unwrap();
 
@@ -1100,10 +1103,11 @@ mod tests {
         // Move the implementation phase to needs-review.
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "widget-launch",
             "phase-2-implementation",
-            PhaseStatus::NeedsReview,
+            "needs-review",
         )
         .unwrap();
 
@@ -1157,10 +1161,11 @@ mod tests {
         // Move a phase and a task both to needs-review.
         set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "acme",
             "widget-launch",
             "phase-2-implementation",
-            PhaseStatus::NeedsReview,
+            "needs-review",
         )
         .unwrap();
         set_task_status(

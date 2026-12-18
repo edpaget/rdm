@@ -23,3 +23,6 @@ rdm-ext-plans = { path = "../rdm-ext-plans" }
 rdm-ext-reviews = { path = "../rdm-ext-reviews" }
 # The task kind the gated task files are read through.
 rdm-ext-tasks = { path = "../rdm-ext-tasks" }
+# The roadmap and phase kinds its tests read roadmap and phase files
+# through.
+rdm-ext-roadmaps = { path = "../rdm-ext-roadmaps" }

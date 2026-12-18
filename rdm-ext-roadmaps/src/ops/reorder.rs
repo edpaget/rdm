@@ -325,7 +325,7 @@ mod tests {
         .unwrap();
         for slug in ["a", "b", "c"] {
             crate::ops::phase::create_phase(
-                rdm_core::builtin_kinds::builtin(),
+                crate::test_kinds(),
                 &mut store,
                 crate::ops::phase::CreatePhase {
                     project: "acme",

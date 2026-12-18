@@ -13,6 +13,14 @@ use rdm_host::{CallContext, ExtensionHost};
 
 const PROJECT: &str = "demo";
 
+/// The registry the roadmaps extension's host assembles: what the seeds
+/// edit a phase through.
+fn kinds() -> &'static rdm_core::kind::KindRegistry {
+    static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
+        std::sync::LazyLock::new(|| host().into_kinds());
+    &KINDS
+}
+
 fn host() -> ExtensionHost<'static> {
     let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
         .extension(Box::new(RoadmapsExtension::new()))
@@ -50,7 +58,7 @@ fn seed() -> MemoryStore {
         },
     )
     .unwrap();
-    set_phase_status(&mut store, PROJECT, "rm", "phase-1-one", PhaseStatus::Done).unwrap();
+    set_phase_status(&mut store, kinds(), PROJECT, "rm", "phase-1-one", "done").unwrap();
     store.commit().unwrap();
     store
 }

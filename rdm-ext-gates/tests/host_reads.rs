@@ -5,7 +5,7 @@
 //! would find none.
 
 use rdm_core::item_ref::ItemRef;
-use rdm_core::model::{ReviewState, ReviewTarget, Verdict};
+use rdm_core::model::ReviewTarget;
 use rdm_core::store::MemoryStore;
 use rdm_ext_gates::{Error, GateDecision, ReviewedGate, check_reviewed_gate};
 use rdm_extkit::items::Hosted;
@@ -13,14 +13,16 @@ use rdm_extkit::test_support::{PlanReviewStub, StubPlan, StubReview};
 use rdm_host::{CallContext, Extension, ExtensionError, ExtensionHost, Host, Manifest};
 use serde_json::Value;
 
-/// The registry of the kinds core and the tasks and plans extensions
-/// declare: what these tests read task and plan files through.
+/// The registry of the kinds core and the extensions that own them
+/// declare: what these tests read plan-repo files through.
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
                 .build()
                 .into_kinds()
         });
@@ -119,8 +121,8 @@ fn approved_plan() -> StubPlan {
 
 fn approving_change_review() -> StubReview {
     StubReview {
-        state: ReviewState::Submitted,
-        verdict: Some(Verdict::Approve),
+        state: "submitted",
+        verdict: Some("approve"),
         implements: Some(ItemRef::Plan {
             slug: "hosted-plan".to_string(),
         }),

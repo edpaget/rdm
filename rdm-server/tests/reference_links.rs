@@ -160,7 +160,7 @@ fn seed_corpus(body: &str) -> TempDir {
     }
     // "old" has no phases yet, so archiving it moves only its roadmap file.
     rdm_core::kernel::relocate::relocate(
-        rdm_core::builtin_kinds::builtin(),
+        rdm_server::host::kinds(),
         &mut store,
         "demo",
         &rdm_core::kind::DocRef::new(rdm_core::builtin_kinds::ROADMAP, "old"),

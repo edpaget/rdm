@@ -11,13 +11,14 @@ use rdm_extkit::items::Hosted;
 use rdm_extkit::test_support::{Items, ItemsStub, Phase, Task};
 use rdm_host::{CallContext, ExtensionHost};
 
-/// The registry of the kinds core and the tasks extension declare: what
-/// these tests read task files through.
+/// The registry of the kinds core and the extensions that own them
+/// declare: what these tests read plan-repo files through.
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .build()
                 .into_kinds()
         });

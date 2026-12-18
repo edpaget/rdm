@@ -107,9 +107,18 @@ pub fn store_with_every_kind() -> (MemoryStore, Ids) {
         )
         .unwrap();
     }
-    edit_phase(&mut store, "p", "live", "phase-1-first", |doc| {
-        doc.frontmatter.blocked_reason = Some("waiting on\nanother team\n".to_string());
-    })
+    edit_phase(
+        &mut store,
+        kinds(),
+        "p",
+        "live",
+        "phase-1-first",
+        &[(
+            "blocked_reason",
+            Some(serde_json::json!("waiting on\nanother team\n")),
+        )],
+        None,
+    )
     .unwrap();
     seed_task(
         &mut store,

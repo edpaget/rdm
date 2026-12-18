@@ -18,14 +18,16 @@ use rdm_extkit::test_support::seed::{
 };
 use rdm_extkit::test_support::seed::{SeedTask, seed_task, set_task_status};
 
-/// The registry of the kinds core and the tasks and plans extensions
-/// declare: what these tests read task and plan files through.
+/// The registry of the kinds core and the extensions that own them
+/// declare: what these tests read plan-repo files through.
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
             rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+                .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
+                .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
                 .build()
                 .into_kinds()
         });
@@ -87,15 +89,25 @@ fn blocked_phases_lists_only_parked_phases_with_reasons() {
     // Block phase 1 with a reason; leave phase 2 not-started.
     set_phase_status(
         &mut store,
+        kinds(),
         "fbm",
         "two-way",
         "phase-1-core",
-        PhaseStatus::Blocked,
+        "blocked",
     )
     .unwrap();
-    edit_phase(&mut store, "fbm", "two-way", "phase-1-core", |doc| {
-        doc.frontmatter.blocked_reason = Some("needs an external credential".to_string());
-    })
+    edit_phase(
+        &mut store,
+        kinds(),
+        "fbm",
+        "two-way",
+        "phase-1-core",
+        &[(
+            "blocked_reason",
+            Some(serde_json::json!("needs an external credential")),
+        )],
+        None,
+    )
     .unwrap();
 
     let blocked = rdm_ext_reviews::pending::blocked_phases(
@@ -139,11 +151,19 @@ fn pending_review_items_lists_phases_and_tasks_in_needs_review() {
         },
     )
     .unwrap();
-    edit_phase(&mut store, "fbm", "two-way", "phase-1-core", |doc| {
-        doc.frontmatter.status = PhaseStatus::NeedsReview;
-        doc.frontmatter.review_sha = Some("sha-phase".to_string());
-        doc.frontmatter.review_branch = Some("branch-phase".to_string());
-    })
+    edit_phase(
+        &mut store,
+        kinds(),
+        "fbm",
+        "two-way",
+        "phase-1-core",
+        &[
+            ("status", Some(serde_json::json!("needs-review"))),
+            ("review_sha", Some(serde_json::json!("sha-phase"))),
+            ("review_branch", Some(serde_json::json!("branch-phase"))),
+        ],
+        None,
+    )
     .unwrap();
 
     // Two tasks: one needs-review (unstamped), one open (excluded).

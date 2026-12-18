@@ -495,7 +495,7 @@ async fn rest_change_review_matches_cli_resolution_when_a_source_resolves() {
     let doc = rdm_ext_reviews::ops::get_review(&store, PROJECT, REVIEW_ID).unwrap();
     let source = rdm_git::GitSourceRepo::new(src.path());
     let reading = rdm_ext_reviews::ops::resolve_review(
-        rdm_core::builtin_kinds::builtin(),
+        rdm_server::host::kinds(),
         &store,
         PROJECT,
         &doc.frontmatter,

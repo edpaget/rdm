@@ -1887,12 +1887,12 @@ mod tests {
         .unwrap();
         rdm_extkit::test_support::seed::edit_phase(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "alpha",
             "phase-2-second",
-            |doc| {
-                doc.body = "See [the task](rdm:task/fix-bug) for details.".to_string();
-            },
+            &[],
+            Some(&|_: &str| "See [the task](rdm:task/fix-bug) for details.".to_string()),
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -1925,23 +1925,23 @@ mod tests {
         .unwrap();
         rdm_extkit::test_support::seed::edit_phase(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "alpha",
             "phase-1-first",
-            |doc| {
-                doc.body = "See [the task](rdm:task/referenced) for details.".to_string();
-            },
+            &[],
+            Some(&|_: &str| "See [the task](rdm:task/referenced) for details.".to_string()),
         )
         .unwrap();
         // Give "first" a backlink too, from "second".
         rdm_extkit::test_support::seed::edit_phase(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "alpha",
             "phase-2-second",
-            |doc| {
-                doc.body = "See [phase one](rdm:phase/alpha/phase-1-first).".to_string();
-            },
+            &[],
+            Some(&|_: &str| "See [phase one](rdm:phase/alpha/phase-1-first).".to_string()),
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();

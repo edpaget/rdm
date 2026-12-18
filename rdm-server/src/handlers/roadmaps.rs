@@ -721,10 +721,11 @@ mod tests {
         .unwrap();
         rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "alpha",
             "phase-1-first",
-            PhaseStatus::Done,
+            "done",
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -764,10 +765,11 @@ mod tests {
         .unwrap();
         rdm_extkit::test_support::seed::set_phase_status(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "beta",
             "phase-1-only",
-            PhaseStatus::Done,
+            "done",
         )
         .unwrap();
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -2023,9 +2025,15 @@ mod tests {
             ("phase-1-first", "First phase body with **bold** text.\n"),
             ("phase-2-second", "Second phase body plain.\n"),
         ] {
-            rdm_extkit::test_support::seed::edit_phase(&mut store, "demo", "alpha", stem, |doc| {
-                doc.body = body.to_string();
-            })
+            rdm_extkit::test_support::seed::edit_phase(
+                &mut store,
+                crate::test_kinds(),
+                "demo",
+                "alpha",
+                stem,
+                &[],
+                Some(&|_: &str| body.to_string()),
+            )
             .unwrap();
         }
         rdm_core::store::Store::commit(&mut store).unwrap();
@@ -2299,12 +2307,12 @@ mod tests {
         .unwrap();
         rdm_extkit::test_support::seed::edit_phase(
             &mut store,
+            crate::test_kinds(),
             "demo",
             "alpha",
             "phase-2-second",
-            |doc| {
-                doc.body = "See [the bug](rdm:task/fix-bug).".to_string();
-            },
+            &[],
+            Some(&|_: &str| "See [the bug](rdm:task/fix-bug).".to_string()),
         )
         .unwrap();
         rdm_extkit::test_support::seed::seed_roadmap(

@@ -82,6 +82,7 @@ fn host() -> ExtensionHost<'static> {
         .extension(Box::new(GatesExtension::new()))
         .extension(Box::new(Writer))
         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
+        .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
         .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
         .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
         .build();

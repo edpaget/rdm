@@ -57,12 +57,16 @@ fn task_history(store: &MemoryStore, slug: &str) -> Vec<HistoryEntry<Task>> {
 }
 
 fn set(store: &mut MemoryStore, status: PhaseStatus, body: Option<&str>) {
-    edit_phase(store, "acme", "auth", "phase-1-core", |doc| {
-        doc.frontmatter.status = status;
-        if let Some(body) = body {
-            doc.body = body.to_string();
-        }
-    })
+    let replace = body.map(|body| move |_: &str| body.to_string());
+    edit_phase(
+        store,
+        kinds(),
+        "acme",
+        "auth",
+        "phase-1-core",
+        &[("status", Some(serde_json::json!(status.to_string())))],
+        replace.as_ref().map(|edit| edit as &dyn Fn(&str) -> String),
+    )
     .unwrap();
     store.commit().unwrap();
 }
@@ -70,9 +74,18 @@ fn set(store: &mut MemoryStore, status: PhaseStatus, body: Option<&str>) {
 #[test]
 fn phase_history_records_every_status_body_and_difficulty_in_order() {
     let mut store = setup();
-    edit_phase(&mut store, "acme", "auth", "phase-1-core", |doc| {
-        doc.frontmatter.difficulty = Some(Difficulty::Easy);
-    })
+    edit_phase(
+        &mut store,
+        kinds(),
+        "acme",
+        "auth",
+        "phase-1-core",
+        &[(
+            "difficulty",
+            Some(serde_json::json!(Difficulty::Easy.to_string())),
+        )],
+        None,
+    )
     .unwrap();
     store.commit().unwrap();
     set(&mut store, PhaseStatus::InProgress, None);
