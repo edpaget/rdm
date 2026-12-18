@@ -14,7 +14,7 @@
 //! commands call directly:
 //!
 //! - `roadmap.create`, `roadmap.show`, `roadmap.update`, `roadmap.list`,
-//!   `roadmap.depend`, `roadmap.undepend`, `roadmap.delete`,
+//!   `roadmap.depend`, `roadmap.undepend`, `roadmap.deps`, `roadmap.delete`,
 //!   `roadmap.split`, `roadmap.archive`, `roadmap.unarchive` (`rdm roadmap
 //!   …`) and `roadmap.overview` (`rdm list`);
 //! - `phase.create`, `phase.list`, `phase.show`, `phase.history`,

@@ -3,10 +3,13 @@
 //! this crate: with a stand-in offering `worktree.status`, the update stamps
 //! the source identity it binds and hands the gate the observation it
 //! takes; with nothing offering it, a source binding or a start commit is
-//! refused and a `reviewed` write reaches the gate unobserved.
+//! refused and a `reviewed` write reaches the gate unobserved. A stamp with
+//! nothing to review is warned of through the host, not in the output.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use rdm_core::source::{ChangeSource, LinkedWorktree, SourceEntry, SourceRepo, WorktreeRepo};
 use rdm_core::store::{MemoryStore, RelPath, Store, VersionedStore};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_extkit::Kit;
@@ -14,7 +17,7 @@ use rdm_extkit::schema::{object, object_with, string};
 use rdm_extkit::test_support::seed::{SeedPhase, SeedRoadmap, seed_phase, seed_roadmap};
 use rdm_host::{
     CallContext, ErrorClass, Extension, ExtensionError, ExtensionHost, Host, Manifest,
-    OperationSpec, Ports,
+    OperationSpec, Ports, RepoLocation, RepoPorts, Workspace,
 };
 use serde_json::{Value, json};
 
@@ -280,4 +283,149 @@ fn a_reviewed_update_without_the_worktrees_extension_reaches_the_gate_unobserved
     assert!(gate[0].get("observed").is_none(), "{:?}", gate[0]);
     let text = store.read(&phase_path()).unwrap();
     assert!(text.contains("status: reviewed"), "{text}");
+}
+
+/// A checkout on `roadmap/gates` whose every commit is already on the
+/// default branch: a `needs-review` stamp there has nothing to review. A
+/// phase's warning weighs its siblings' stamps, which needs the checkout's
+/// history too.
+struct MergedCheckout;
+
+impl SourceRepo for MergedCheckout {
+    fn rev_parse(&self, rev: &str) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(Some(rev.to_string()))
+    }
+
+    fn read_at(&self, _: &str, _: &str) -> rdm_core::kernel::Result<SourceEntry> {
+        Ok(SourceEntry::RevMissing)
+    }
+
+    fn unified_diff(&self, _: &str, _: &str, _: &str) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
+impl ChangeSource for MergedCheckout {
+    fn merge_base(&self, a: &str, _: &str) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(Some(a.to_string()))
+    }
+
+    fn current_branch(&self) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(Some("roadmap/gates".to_string()))
+    }
+}
+
+impl WorktreeRepo for MergedCheckout {
+    fn linked_worktrees(&self) -> rdm_core::kernel::Result<Vec<LinkedWorktree>> {
+        Ok(Vec::new())
+    }
+
+    fn status_porcelain(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+        Ok(String::new())
+    }
+
+    fn current_branch(&self, _: &Path) -> rdm_core::kernel::Result<Option<String>> {
+        Ok(Some("roadmap/gates".to_string()))
+    }
+
+    fn head(&self, _: &Path) -> rdm_core::kernel::Result<String> {
+        Ok("a".repeat(40))
+    }
+
+    fn resolve_commit(&self, _: &Path, rev: &str) -> rdm_core::kernel::Result<String> {
+        Ok(rev.to_string())
+    }
+
+    fn is_ancestor(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<bool> {
+        Ok(true)
+    }
+
+    fn merge_base(&self, _: &Path, a: &str, _: &str) -> rdm_core::kernel::Result<String> {
+        Ok(a.to_string())
+    }
+
+    fn changed_paths(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn diff(&self, _: &Path, _: &str, _: &str) -> rdm_core::kernel::Result<String> {
+        Ok(String::new())
+    }
+
+    fn common_dir(&self, path: &Path) -> rdm_core::kernel::Result<PathBuf> {
+        Ok(path.join(".git"))
+    }
+
+    fn canonical_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        Ok(path.to_path_buf())
+    }
+}
+
+#[test]
+fn a_needs_review_stamp_with_nothing_to_review_warns_through_the_host() {
+    let head = "a".repeat(40);
+    let worktree = || {
+        Some(json!({
+            "source": { "head": head, "branch": "roadmap/gates" },
+            "start_commit": null,
+            "observed": null
+        }))
+    };
+    let input = json!({
+        "project": PROJECT, "roadmap": ROADMAP, "stem": STEM, "status": "needs-review",
+        "source": "/wt/gates", "base": "b".repeat(40)
+    });
+    let (mut hosted, _) = host(worktree());
+    let mut store = seed();
+    let checkout = MergedCheckout;
+    let location = Ok(RepoLocation {
+        path: "/wt/gates".to_string(),
+        git_checkout: true,
+    });
+    let workspace = Workspace {
+        checkout: RepoPorts {
+            changes: Some(&checkout),
+            worktrees: Some(&checkout),
+            location: Some(&location),
+            ..RepoPorts::default()
+        },
+        ..Workspace::default()
+    };
+    let context = CallContext::new(Some("alice".to_string()));
+    let outcome = hosted
+        .call(
+            Ports::new(&mut store, &context).with_workspace(workspace),
+            "phase.update",
+            input.clone(),
+        )
+        .unwrap();
+    // The warning is the host's, not a key of the output.
+    assert_eq!(
+        outcome
+            .output
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["phase"]
+    );
+    assert_eq!(outcome.output["phase"]["status"], "needs-review");
+    assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+    assert_eq!(outcome.warnings[0].code, "roadmaps.needs-review-unbound");
+    assert!(
+        outcome.warnings[0].message.starts_with(&format!(
+            "phase '{STEM}' is now needs-review, but HEAD has no commits beyond"
+        )),
+        "{:?}",
+        outcome.warnings
+    );
+
+    // Where git cannot say — no checkout attached — nothing is warned of.
+    let (mut hosted, _) = host(worktree());
+    let mut store = seed();
+    let context = CallContext::new(Some("alice".to_string()));
+    let outcome = hosted
+        .call(Ports::new(&mut store, &context), "phase.update", input)
+        .unwrap();
+    assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
 }

@@ -225,6 +225,16 @@ fn operations() -> Vec<OperationSpec> {
             hints: h(&["slug"]),
         },
         Op {
+            name: "roadmap.deps",
+            summary: "The dependency graph of a project's roadmaps: each roadmap that depends \
+                      on others, with the roadmaps it depends on",
+            required: &["project"],
+            properties: json!({ "project": project() }),
+            output: array_of(object_with(&["slug", "depends_on"])),
+            mutates: false,
+            hints: h(&[]),
+        },
+        Op {
             name: "phase.create",
             summary: "Create a phase in a roadmap",
             required: &["project", "roadmap", "slug"],
@@ -293,7 +303,7 @@ fn operations() -> Vec<OperationSpec> {
                 "source": string(), "base": string(), "expected_head": string(),
                 "expected_branch": string(), "no_code": boolean()
             }),
-            output: object_with(&["phase", "warnings"]),
+            output: object_with(&["phase"]),
             mutates: true,
             hints: h(&["stem"]),
         },
@@ -480,6 +490,12 @@ struct ForceInput {
 struct SlugInput {
     project: String,
     slug: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectInput {
+    project: String,
 }
 
 #[derive(Deserialize)]
@@ -813,16 +829,14 @@ fn summaries(
         .collect())
 }
 
-/// The phase as `phase update` leaves it, with the needs-review warning.
+/// The phase as `phase update` leaves it.
 fn updated(
     stem: &str,
     doc: &rdm_core::document::Document<crate::model::Phase>,
     roadmap: &str,
-    warnings: Vec<String>,
 ) -> Result<Value, ExtensionError> {
     Ok(json!({
         "phase": KIT.output(json::phase_to_json(stem, doc, roadmap, None, None, None))?,
-        "warnings": warnings,
     }))
 }
 
@@ -945,7 +959,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
             store, &project, &roadmap, &stem, &snapshot, difficulty, body,
         )
         .map_err(core)?;
-        return updated(&stem, &doc, &roadmap, Vec::new());
+        return updated(&stem, &doc, &roadmap);
     }
     let body = BodyUpdate::from_args(body, clear_body).map_err(core)?;
     let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag).map_err(core)?;
@@ -991,7 +1005,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
     let review_sha = prepared.review_sha;
     let review_branch = prepared.review_branch;
     let started_head = prepared.started_head;
-    let warnings: Vec<String> = prepared.warning.into_iter().collect();
+    let warning = prepared.warning;
     // The gate decides before the single write, from the same staged state.
     let gate_override = if reviewed {
         status::reviewed_gate(KIT, store, &project, &item, gate_enabled, observed)?
@@ -1032,7 +1046,15 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
         )
         .map_err(core)?;
     }
-    updated(&stem, &doc, &roadmap, warnings)
+    // The host prints a warning as `warning: <message>`: the message is the
+    // sentence alone.
+    if let Some(warning) = warning {
+        let message = warning.strip_prefix("warning: ").unwrap_or(&warning);
+        store
+            .host()
+            .warn(KIT.warning("needs-review-unbound", message));
+    }
+    updated(&stem, &doc, &roadmap)
 }
 
 impl Extension for RoadmapsExtension {
@@ -1229,6 +1251,17 @@ impl Extension for RoadmapsExtension {
                 crate::ops::roadmap::unarchive_roadmap(&kinds, &mut store, &project, &slug)
                     .map_err(core)?;
                 Ok(json!({ "unarchived": format!("roadmap/{slug}") }))
+            }
+            "roadmap.deps" => {
+                let ProjectInput { project } = KIT.input(raw)?;
+                let graph =
+                    crate::ops::roadmap::dependency_graph(&store, &project).map_err(core)?;
+                Ok(Value::Array(
+                    graph
+                        .into_iter()
+                        .map(|(slug, depends_on)| json!({ "slug": slug, "depends_on": depends_on }))
+                        .collect(),
+                ))
             }
             "phase.create" => {
                 let PhaseCreateInput {
@@ -1470,5 +1503,54 @@ mod tests {
                 Some("roadmaps")
             );
         }
+    }
+
+    #[test]
+    fn roadmap_deps_lists_each_roadmap_with_dependencies_in_listing_order() {
+        use rdm_core::store::MemoryStore;
+        use rdm_extkit::test_support::seed::{SeedRoadmap, seed_roadmap};
+
+        let mut store = MemoryStore::new();
+        rdm_core::ops::project::create_project(&mut store, "p", "P").unwrap();
+        for slug in ["a", "b", "c"] {
+            seed_roadmap(
+                &mut store,
+                SeedRoadmap {
+                    project: "p",
+                    slug,
+                    title: slug,
+                    body: None,
+                    priority: None,
+                    tags: None,
+                },
+            )
+            .unwrap();
+        }
+        crate::ops::roadmap::add_dependency(&mut store, "p", "c", "a").unwrap();
+        crate::ops::roadmap::add_dependency(&mut store, "p", "c", "b").unwrap();
+        crate::ops::roadmap::add_dependency(&mut store, "p", "b", "a").unwrap();
+        let mut host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
+            .extension(Box::new(RoadmapsExtension::new()))
+            .build();
+        let context = rdm_host::CallContext::new(None);
+        let deps = |host: &mut rdm_host::ExtensionHost<'_>, store: &mut MemoryStore| {
+            host.call(
+                rdm_host::Ports::new(store, &context),
+                "roadmap.deps",
+                json!({ "project": "p" }),
+            )
+            .unwrap()
+            .output
+        };
+        assert_eq!(
+            deps(&mut host, &mut store),
+            json!([
+                { "slug": "b", "depends_on": ["a"] },
+                { "slug": "c", "depends_on": ["a", "b"] }
+            ])
+        );
+        let mut empty = MemoryStore::new();
+        rdm_core::ops::project::create_project(&mut empty, "p", "P").unwrap();
+        assert_eq!(deps(&mut host, &mut empty), json!([]));
     }
 }

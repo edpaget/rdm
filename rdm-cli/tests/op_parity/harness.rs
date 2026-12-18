@@ -168,6 +168,24 @@ impl Repo {
         self.ok(&args, opts)
     }
 
+    /// `rdm --format json op call <op> --input <input>`, with `opts`'
+    /// context entries: the output, or — when the call warned — the
+    /// `{output, warnings}` envelope.
+    pub fn op_json(&self, op: &str, input: &Value, opts: &Opts) -> String {
+        let mut args = vec!["--format".to_string(), "json".to_string()];
+        args.extend([
+            "op".to_string(),
+            "call".to_string(),
+            op.to_string(),
+            "--input".to_string(),
+            input.to_string(),
+        ]);
+        for (key, value) in &opts.context {
+            args.extend(["--context".to_string(), format!("{key}={value}")]);
+        }
+        self.ok(&args, opts)
+    }
+
     /// What this copy's session has staged: each changed path, its change
     /// kind and, for a path that still exists, its bytes.
     pub fn staged(&self) -> Vec<Staged> {
@@ -543,10 +561,8 @@ pub fn fresh_env() -> Repo {
 
 /// [`write_parity_in`] for a status write: also compares the warning the
 /// command prints on stderr with the operation's — the host's warnings, in
-/// the `{output, warnings}` envelope `rdm op call` prints when there are
-/// any (a command prints each as `warning: <message>`), or, for an
-/// operation that still returns its warnings in its output
-/// (`phase.update`), that `warnings` key's lines.
+/// the `{output, warnings}` envelope `rdm --format json op call` prints
+/// when there are any (a command prints each as `warning: <message>`).
 pub fn status_parity_in(
     a: &Repo,
     b: &Repo,
@@ -569,18 +585,17 @@ pub fn status_parity_in(
         .filter(|line| line.starts_with("warning:"))
         .map(|line| a.redact(line))
         .collect();
-    let document = parse(&b.op(op, &input, opts_b));
+    let document = parse(&b.op_json(op, &input, opts_b));
     let op_warnings: Vec<String> = document["warnings"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .map(|w| match w.as_str() {
-            Some(line) => b.redact(line),
-            None => b.redact(&format!(
+        .map(|w| {
+            b.redact(&format!(
                 "warning: {}",
                 w["message"].as_str().expect("a warning's message")
-            )),
+            ))
         })
         .collect();
     assert_eq!(op_warnings, cli_warnings, "`{op}` warned differently");

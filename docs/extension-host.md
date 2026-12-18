@@ -796,8 +796,8 @@ rows, run on two copies of one seeded repo).
 - **Outputs.** A command that prints only a line of text has an operation
   returning what it wrote: the document's JSON, or `{deleted}`,
   `{archived}`, `{unarchived}`, `{removed}`; `task.update` returns
-  `{task}`, its needs-review warning recorded through `Host::warn`, and
-  `phase.update` returns `{phase, warnings}`. Error text is not held to
+  `{task}` and `phase.update` returns `{phase}`, each recording its
+  needs-review warning through `Host::warn`. Error text is not held to
   parity.
 - **Top-level verbs** with no CLI group: `rdm list` → `roadmap.overview`,
   `rdm next` → `phase.next`, `rdm tree` → `tree.show`, `rdm search` →
@@ -805,7 +805,7 @@ rows, run on two copies of one seeded repo).
   `link.backlinks`, `rdm promote` → `roadmap.promote`, `rdm cost` →
   `cost.session`.
 
-### In scope (73)
+### In scope (74)
 
 | Command | Class | Operation | Crate |
 |---|---|---|---|
@@ -815,6 +815,7 @@ rows, run on two copies of one seeded repo).
 | roadmap list | JSON read | `roadmap.list` | roadmaps |
 | roadmap depend | mutating | `roadmap.depend` | roadmaps |
 | roadmap undepend | mutating | `roadmap.undepend` | roadmaps |
+| roadmap deps | read | `roadmap.deps` | roadmaps |
 | roadmap delete | mutating | `roadmap.delete` | roadmaps |
 | roadmap split | mutating | `roadmap.split` | roadmaps |
 | roadmap archive | mutating | `roadmap.archive` | roadmaps |
@@ -949,7 +950,7 @@ does; a plan that does not exist is `plans.plan-not-found` (class
 review; a `comment` one never calls it, and with no extension offering
 it the review lands alone.
 
-### Excluded (33)
+### Excluded (32)
 
 The common reason: an operation is one changeset over the plan repo's store, run inside a session the adapter owns. These commands act on something else: git and session machinery, the code repo, child processes, or files outside the plan repo.
 
@@ -966,7 +967,6 @@ The common reason: an operation is one changeset over the plan repo's store, run
 | serve | Process lifecycle. |
 | agent-config | Emits files into a consumer repo, not a changeset over the plan repo (principles §1). It is served by `rdm-ext-agent-config`, a built-in extension with no operations; which command runs an operation, for the guide's generated command reference, is the adapter's knowledge. |
 | info | Reports how the adapter process resolved itself: root discovery, default format, binary path and version. That happens before and outside any call. |
-| roadmap deps | Text read with no JSON contract. Its data is each roadmap's `dependencies` in `roadmap.show`/`roadmap.list`. |
 | op list, op call | The entry point itself. |
 
 Variants excluded inside in-scope commands:
