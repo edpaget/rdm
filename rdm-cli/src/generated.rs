@@ -873,7 +873,9 @@ mod tests {
 
     use rdm_devtools::ext_fixture::{Scenario, ScenarioExtension};
     use rdm_host::semver::{Version, VersionReq};
-    use rdm_host::{AdapterHints, CommandHint, Extension, ExtensionError, Host, Manifest};
+    use rdm_host::{
+        AdapterHints, CommandHint, Extension, ExtensionError, FlagHint, Host, Manifest,
+    };
     use serde_json::{Value, json};
 
     use super::*;
@@ -1643,5 +1645,69 @@ mod tests {
             let actual = interface_of(group.find_subcommand(verb).unwrap());
             assert_eq!(actual, *expected, "task {verb}: {actual:#?}");
         }
+    }
+
+    #[test]
+    fn a_next_step_is_spelled_as_the_command_that_runs_it() {
+        let note = spec(
+            "acme.note",
+            object(
+                json!({
+                    "title": { "type": "string" },
+                    "paths": { "type": "array", "items": { "type": "string" } },
+                    "count": { "type": "integer" },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "meta": { "type": "object" },
+                    "tags": { "type": "array", "items": { "type": "string" } },
+                    "urgent": { "type": "boolean" },
+                }),
+                &["title"],
+            ),
+            positional(&["title", "paths"]).flag(
+                "labels",
+                FlagHint::default().long("label").comma_separated(false),
+            ),
+        );
+        let host = host_of(vec![Box::new(Specs("acme".to_string(), vec![note]))]);
+        let surface = Surface::new(&host, &Cli::command(), &BTreeSet::from(["kernel"]));
+        assert!(surface.skipped.is_empty());
+        let spell = |input: Value| surface.spell("acme.note", &input);
+
+        // Positionals in order, a positional list expanded, then the flags:
+        // a non-string scalar as JSON text, a comma-keeping list repeated
+        // under its respelled flag, a splitting list comma-joined, and a
+        // `true` switch bare. A property the command has no parameter for
+        // is not spelled.
+        assert_eq!(
+            spell(json!({
+                "title": "Fix it",
+                "paths": ["a.rs", "b c.rs"],
+                "count": 3,
+                "labels": ["p,q", "r"],
+                "meta": { "k": 1 },
+                "tags": ["x", "y"],
+                "urgent": true,
+                "nope": "ignored",
+            }))
+            .as_deref(),
+            Some(
+                r#"rdm acme note 'Fix it' a.rs 'b c.rs' --count 3 --label p,q --label r --meta '{"k":1}' --tags x,y --urgent"#
+            )
+        );
+        // A word a shell would read specially is single-quoted — a quote
+        // closed, escaped and reopened, `$` kept literal, the empty string
+        // as `''` — and a `false` switch is dropped.
+        assert_eq!(
+            spell(json!({ "title": "it's", "paths": ["", "$HOME"], "urgent": false })).as_deref(),
+            Some(r#"rdm acme note 'it'\''s' '' '$HOME'"#)
+        );
+        assert_eq!(
+            spell(json!({ "title": "t" })).as_deref(),
+            Some("rdm acme note t")
+        );
+        // An operation with no command, or an input that is not an object,
+        // cannot be spelled.
+        assert_eq!(surface.spell("acme.other", &json!({ "title": "t" })), None);
+        assert_eq!(spell(json!(["t"])), None);
     }
 }
