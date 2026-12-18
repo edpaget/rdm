@@ -83,7 +83,11 @@ read.
 
 **Kinds.** A built-in extension declares the kinds of document it owns by
 implementing `Extension::kinds`, which returns a `KindSpec` for each — its
-layouts, references, view check and link hooks — and none by default. The
+layouts, references, view check and link hooks — and none by default. Every
+kind rdm ships is declared this way: the registry a builder is given in rdm,
+`rdm_core::vocabulary::base_registry()`, declares none and reserves
+`change`, so a build without an extension does not know its kinds, and the
+registry's kind order is the order the extensions are given. The
 host registers them after the kinds the builder was given, and
 `ExtensionHost::kinds()` is the whole registry: link checking, backlinks, tag
 counts and `doc.list` read a declared kind exactly as they read a base one.

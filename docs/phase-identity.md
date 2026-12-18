@@ -31,9 +31,9 @@ resolves through the phase kind's one `stem` alias, in this order:
 4. Otherwise the identifier **passes through** as a stem, which names no
    phase.
 
-Code: `rdm_core::io::resolve_phase_stem` (and
+Code: `rdm_ext_roadmaps::io::resolve_phase_stem` (and
 `resolve_archived_phase_stem` for an archived roadmap), over
-`rdm_core::builtin_kinds::phase_stem_alias_form`, which says which form of
+`rdm_core::vocabulary::phase_stem_alias_form`, which says which form of
 the alias an identifier is in, and `legacy_phase_remainder`, which strips a
 `phase-<n>-` prefix.
 

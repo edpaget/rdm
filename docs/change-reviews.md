@@ -485,7 +485,7 @@ renderers are unchanged.
 
 The on-disk review format does not change. `head`, `base` and `applied_commit`
 stay raw SHAs, and rdm derives the link from them whenever it reads a review.
-One core helper (`rdm_core::model::Review::commit_refs`) does the
+One helper (`rdm_ext_reviews::model::Review::commit_refs`) does the
 derivation, and every consumer calls it: `review show` JSON, `link check`, and
 `backlinks`.
 

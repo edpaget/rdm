@@ -35,7 +35,7 @@ are left as written, as evidence.
 - Porting the `Done:` commit-directive machinery. It is retired, and the
   `retire-done-lines` roadmap deletes the leftover code
   (`rdm-core/src/hook.rs`, `rdm hook post-merge|post-commit|done-line`, the
-  Emacs offer). `builtin_kinds::is_reserved_roadmap_slug`, which only exists to keep
+  Emacs offer). `vocabulary::is_reserved_roadmap_slug`, which only exists to keep
   `task/<slug>` unambiguous inside a `Done:` line, goes with it.
 
 ## Naming
@@ -513,10 +513,10 @@ independently revertible. The operator has committed to the whole sequence
    keys nested inside a declared value are still dropped, as in step 1; the
    follow-up task `nested-unknown-frontmatter-keys` records the gap.
    *The kind registry has landed* (phase 2): `rdm_core::kind` is generic and
-   names no kind; `rdm_core::builtin_kinds` registers roadmap, phase, task,
-   plan and review (and registered run, until the runs extension declared
-   it), each with an `active` layout and, for roadmaps and
-   phases, an `archive` layout. Locating, enumerating and classifying a
+   names no kind; `rdm_core::builtin_kinds` registered roadmap, phase,
+   task, plan, review and run, until each kind's extension declared it
+   (below; `builtin_kinds` is gone), each with an `active` layout and, for
+   roadmaps and phases, an `archive` layout. Locating, enumerating and classifying a
    document and resolving a phase number go through the registry, and the
    per-kind path code is gone. A project is not a kind but the scope every
    layout binds as `{project}`. A phase's ID is `{roadmap}/{stem}` with the
@@ -541,8 +541,8 @@ independently revertible. The operator has committed to the whole sequence
    (reviews and runs included) and a kind registered after startup is
    linkable on that registry; `link::parse` is `parse_in` over the builtin
    registry. The grammar half of `link.rs` names no kind. A registry can
-   reserve a name with a note, and `builtin_kinds` reserves `change` that
-   way, so `rdm:change/<sha>` is refused with the registry's note and no
+   reserve a name with a note, and the base registry
+   (`rdm_core::vocabulary::base_registry()`) reserves `change` that way, so `rdm:change/<sha>` is refused with the registry's note and no
    kind can take the name. Domain code that matches on the four plan-item
    kinds uses `rdm_core::item_ref::ItemRef`, a typed view narrowed from a
    `DocRef` with `ItemRef::from_doc_ref`. `ReviewTarget` is now
@@ -678,8 +678,8 @@ independently revertible. The operator has committed to the whole sequence
    `rdm-ext-runs`, and `rdm run`/`rdm cost` call only that crate, so they
    exist only with the `ext-runs` feature. Transcript reading and token
    accounting live in `rdm-transcript`, which depends on no rdm crate. The
-   `run` kind's declaration stayed in `rdm_core::builtin_kinds` until an
-   extension could declare a kind (below), and has since moved too.
+   `run` kind's declaration stayed in core until an extension could
+   declare a kind (below), and has since moved too.
    *Extensions declare their kinds, and runs does* (phase 5 of
    `extract-roadmaps-and-tasks`): `Extension::kinds` returns the kinds an
    extension owns, and the host registers them on a copy of the registry it
@@ -692,10 +692,9 @@ independently revertible. The operator has committed to the whole sequence
    (`kind::RUN_KIND`) and its typed view (`model::{Run, RunUnit, RunRound,
    RunDriver, RunStatus, RunTarget}`) live there, and a build without
    `ext-runs` has no `run` kind at all. Core keeps the run's `rdm describe`
-   entry (`describe::run_entity`), which is help text. What core's own
-   functions read without a registry in hand — its typed accessors, `rdm
-   migrate links`, conflict classification — still reads `builtin()`, the
-   five kinds core declares.
+   entry (`describe::run_entity`), which is help text. Every other kind
+   followed (phases 7 to 10): core declares no kind, and each of its
+   functions reads the registry its caller assembled.
    *Agent-config has moved* (phase 2): the emitter, every template it
    embeds and the raw-skills baseline live in `rdm-ext-agent-config`, and
    `rdm agent-config` calls only that crate, so it exists only with the
@@ -836,14 +835,15 @@ independently revertible. The operator has committed to the whole sequence
    anchors), the needs-review queue and restamping, their refusals (its
    own error enum, each with the `reviews.<variant>` code and class it had
    in core), and the review JSON and human output. `rdm review …`,
-   rdm-server and the `review.*` operations call that crate. What stays in
-   `rdm-core` is the `review` kind's declaration and its typed view as
-   data — `builtin_kinds::REVIEW_KIND` with its `Parts`, view check and
-   `commit_refs` hook (now `Review::commit_refs`), `model::Review` and its
-   accessors, `io::{load_review, write_review, list_reviews}` — because
-   core's link parser, edge table, `link check`, search and error naming
-   read it; it moves in phase 7 of `extract-roadmaps-and-tasks`.
-   So does the shared vocabulary around it: the item-reference grammar
+   rdm-server and the `review.*` operations call that crate. The `review`
+   kind's declaration and typed view moved there too, in phase 10 of
+   `extract-roadmaps-and-tasks`: `rdm_ext_reviews::kind::REVIEW_KIND` with
+   its `Parts`, view check and commit-reference hook
+   (`model::Review::commit_refs`), `model::Review` and its accessors, and
+   `io::{load_review, write_review, list_reviews}`. Core's link parser,
+   edge table, `link check`, search and error naming read it through the
+   registry the host assembled. What stays in `rdm-core` is the shared
+   vocabulary around it: the item-reference grammar
    `model::parse_review_target_ref`, the code-annotation types
    (`kind_links::{CommentTarget, TargetLevel, TargetReason,
    PartAnnotation}`), the source-path grammar
@@ -869,15 +869,13 @@ independently revertible. The operator has committed to the whole sequence
    their refusals (its own error enum, each with the `plans.<variant>`
    code and class it had in core), and the plan JSON and human output.
    `rdm plan …` and the `plan.*` operations call that crate; `rdm plan`
-   exists only with the feature. What stays in `rdm-core` is the `plan`
-   kind's declaration and typed view (`builtin_kinds::PLAN`,
-   `model::{Plan, PlanStatus}`, `io::{load_plan, load_plan_at,
-   write_plan}`) and two readers of it with no policy, `io::list_plans`
-   and `io::plans_implementing` (the latter now read only by the
-   repository's measurement tooling). The numeric-phase folding they
+   exists only with the feature. The `plan` kind's declaration and typed
+   view (`kind::PLAN_KIND`, `model::{Plan, PlanStatus}`, `io::{load_plan,
+   load_plan_at, write_plan}`) and two readers of it with no policy,
+   `io::list_plans` and `io::plans_implementing` (the latter read only by
+   the repository's measurement tooling), moved to `rdm-ext-plans` too. The numeric-phase folding they
    share is the phase rule `item_ref::canonical_item_ref`; the `plans`
-   rows of phase and task output stay with those kinds. As with `review`,
-   these move in phase 7 of `extract-roadmaps-and-tasks`. Review-start
+   rows of phase and task output stay with those kinds. Review-start
    `--implements` parsing and single-approved-plan inference are in
    `rdm-ext-reviews`; the approval allowlist is private to
    `rdm-ext-gates`. No extension crate depends on another.
@@ -956,12 +954,12 @@ independently revertible. The operator has committed to the whole sequence
    their refusals (its own error enum, each with the `tasks.<variant>`
    code and class it had in core), and the task JSON and human output.
    `rdm task …` and `rdm promote` call that crate and exist only with the
-   feature; the `task.*` operations call the same functions. What stays
-   in `rdm-core` until phase 7 of the same roadmap is the `task` kind's
-   declaration and typed view (`builtin_kinds::TASK` and its not-found
-   hook, `model::{Task, TaskStatus, Priority}`,
-   `TaskStatus::{is_terminal, note}`, `io::{load_task, load_task_at,
-   write_task, list_tasks}`, `Error::TaskNotFound`), the shared
+   feature; the `task.*` operations call the same functions. The `task`
+   kind's declaration and typed view (`rdm_ext_tasks::kind::TASK_KIND`,
+   `model::{Task, TaskStatus}`, `TaskStatus::{is_terminal, note}`,
+   `io::{load_task, load_task_at, write_task, list_tasks}`,
+   `Error::TaskNotFound`) moved to `rdm-ext-tasks` in phase 7 of the same
+   roadmap. What stays in `rdm-core` is `model::Priority`, the shared
    `ops::update` vocabulary and `PlanRefJson`, which phase output uses
    too; the tree no longer reads tasks (`tree::build_tree` takes its task
    leaves from the caller). Every other extension reaches tasks only
@@ -997,16 +995,17 @@ independently revertible. The operator has committed to the whole sequence
    roadmap and phase JSON and human output. `rdm roadmap …`, `rdm phase
    …`, `rdm list`, `rdm next`, `rdm tree` and `rdm promote` call that
    crate and exist only with the feature; the `roadmap.*`, `phase.*` and
-   `tree.show` operations call the same functions. What stays in
-   `rdm-core` until phase 7 of the same roadmap is the two kinds'
-   declaration and typed view (`builtin_kinds::{ROADMAP, PHASE, ACTIVE,
-   ARCHIVE}` with the reserved roadmap slugs and the phase `stem` alias,
-   `model::{Roadmap, Phase, PhaseStatus}` with `PhaseStatus::{is_terminal,
-   note}`, the `io` readers and writers including `list_roadmaps`,
-   `list_phases`, `resolve_phase_stem` and their archived forms,
-   `Error::{RoadmapNotFound, PhaseNotFound}`), the shared `ops::update`
-   vocabulary, the kind-generic status write `ops::status_write`, and
-   `PlanRefJson`. Archive and unarchive move documents with the kernel's
+   `tree.show` operations call the same functions. The two kinds'
+   declaration and typed view (`rdm_ext_roadmaps::kind`, with the phase
+   `stem` alias, `model::{Roadmap, Phase, PhaseStatus}` with
+   `PhaseStatus::{is_terminal, note}`, the `io` readers and writers
+   including `list_roadmaps`, `list_phases`, `resolve_phase_stem` and their
+   archived forms, `Error::{RoadmapNotFound, PhaseNotFound}`) moved to
+   `rdm-ext-roadmaps` in phase 9 of the same roadmap. What stays in
+   `rdm-core` is the kind and layout names with the reserved roadmap slugs
+   (`rdm_core::vocabulary::{ROADMAP, PHASE, ACTIVE, ARCHIVE}`), the shared
+   `ops::update` vocabulary, the kind-generic status write
+   `ops::status_write`, and `PlanRefJson`. Archive and unarchive move documents with the kernel's
    relocate primitive (`rdm_kernel::relocate`), which the host's
    `relocate` shares: it plans every path of a move between layouts and
    stages them as one changeset, refusing before staging anything. A
@@ -1030,6 +1029,33 @@ independently revertible. The operator has committed to the whole sequence
 
 Steps 1 to 6 deliver the DAG extension. Steps 7 and 8 are the larger restructuring.
 Every step leaves a working system.
+
+### What the shared crates hold, and why
+
+After step 7, `rdm-core` declares no kind. Each kind's declaration,
+document struct and status enum live in the extension that owns it:
+`task` in `rdm-ext-tasks`, `plan` in `rdm-ext-plans`, `roadmap` and
+`phase` in `rdm-ext-roadmaps`, `review` in `rdm-ext-reviews` and `run` in
+`rdm-ext-runs`. Below the extensions, `rdm-core` (over `rdm-kernel`)
+holds what more than one of them must agree on:
+
+- the kind registry and its base, `vocabulary::base_registry()`, which
+  declares no kind and reserves `change`;
+- the lifecycle vocabulary (`Lifecycle`/`StatusValue`);
+- `vocabulary`: the kind, layout and relation names, the reserved roadmap
+  slugs and the phase alias forms;
+- the reference grammar: `ItemRef`, `ReviewTarget`, `ReviewTargetKind`,
+  `parse_review_target_ref`, `item_ref_uri` and `is_full_commit_sha`;
+- `AnchorState`, for `kind_links`;
+- the field types more than one kind uses: `Priority`, `GateOverride`,
+  `Difficulty`, `ModelTier`, `Effort`, `StatusNote` and `ParseError`;
+- the scope: `Project`, `Source`, config and paths;
+- the kind-generic status write (`ops::status_write`).
+
+Each is shared because extension crates never depend on one another
+(outside dev-dependencies), so whatever two of them must agree on lives
+below them. Deciding what else leaves `rdm-core` is
+rdm:roadmap/retire-rdm-core-facade's.
 
 ## Risks
 
