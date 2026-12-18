@@ -8,9 +8,13 @@ use rdm_core::ops::{
 };
 use rdm_extkit::Kit;
 use rdm_extkit::schema::{
-    array_of, boolean, enum_of, integer, object, object_with, project, slug, string, strings,
+    array_of, boolean, described, enum_of, integer, object, object_with, project, slug, string,
+    strings,
 };
-use rdm_host::{AdapterHints, Extension, ExtensionError, Host, HostStore, Manifest, OperationSpec};
+use rdm_host::{
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, Extension, ExtensionError, FlagHint, Host,
+    HostStore, Manifest, OperationSpec, View, ViewRequest,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -51,9 +55,30 @@ const STATUSES: &[&str] = &[
 ];
 const SORTS: &[&str] = &["alphabetical", "priority"];
 
-/// The keys every roadmap (`roadmap show --format json`) carries.
+/// The keys every roadmap (`roadmap show --format json`) carries, and the
+/// ones it may: `body` is the property `roadmap show --numbered` prints.
 fn roadmap_schema() -> Value {
-    object_with(&["kind", "slug", "ref", "project", "title", "phases"])
+    json!({
+        "type": "object",
+        "required": ["kind", "slug", "ref", "project", "title", "phases"],
+        "properties": {
+            "kind": { "const": "roadmap" },
+            "project": string(),
+            "slug": string(),
+            "ref": string(),
+            "review_ref": string(),
+            "title": string(),
+            "total_phases": integer(0),
+            "done_phases": integer(0),
+            "progress": string(),
+            "phases": array_of(phase_summary_schema()),
+            "dependencies": strings(),
+            "priority": enum_of(PRIORITIES),
+            "tags": strings(),
+            "body": string(),
+            "revision": string()
+        }
+    })
 }
 
 /// The keys every roadmap summary (`roadmap list --format json`) carries.
@@ -81,6 +106,8 @@ struct Op {
     hints: AdapterHints,
 }
 
+/// `op`'s spec. An operation that is a command describes its output in the
+/// shared rendering vocabulary ([`RoadmapsExtension::view`]).
 fn spec(op: Op) -> OperationSpec {
     OperationSpec {
         name: op.name.to_string(),
@@ -88,10 +115,44 @@ fn spec(op: Op) -> OperationSpec {
         input: object(op.required, op.properties),
         output: op.output,
         mutates: op.mutates,
+        view: op.hints.command.is_some(),
         hints: op.hints,
         renders: Vec::new(),
-        view: false,
     }
+}
+
+/// The hints of an `rdm roadmap <verb>` command: placed as `roadmap
+/// <verb>`, its `project` resolved as every command resolves one, and
+/// `positional` in order.
+fn command(positional: &[&str]) -> AdapterHints {
+    AdapterHints::default()
+        .positional(positional)
+        .project("project")
+        .command(CommandHint::default())
+}
+
+/// The help of `--no-edit` on a command whose body is never edited.
+const NO_EDIT_HELP: &str = "Suppress interactive editor for body content";
+
+/// The help of a roadmap body flag: the text is verbatim and wins over
+/// stdin.
+const BODY_HELP: &str = "Body content for the roadmap. Accepts any text verbatim (backticks, \
+em-dashes, other Unicode/punctuation included) and always takes precedence over stdin — stdin \
+is never read once this is set";
+
+/// The help of `--numbered` on a show command.
+const NUMBERED_HELP: &str = "Print only the body, each line prefixed with its 1-based number \
+(`cat -n` style: the number right-aligned in 6 columns, a tab, then the line) — the numbering \
+`review comment --line` anchors to. Composes with `--at`; refused with `--format json`/`table`";
+
+/// The `project` property of a roadmap command.
+fn project_property(description: &str) -> Value {
+    described(project(), description)
+}
+
+/// The `slug` property of a roadmap command.
+fn slug_property(description: &str) -> Value {
+    described(slug(), description)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -104,23 +165,38 @@ fn operations() -> Vec<OperationSpec> {
             summary: "Create a roadmap",
             required: &["project", "slug"],
             properties: json!({
-                "project": project(), "slug": slug(), "title": string(),
-                "priority": enum_of(PRIORITIES), "tags": strings(), "body": string()
+                "project": project_property("Project to create the roadmap in"),
+                "slug": slug_property("Roadmap slug"),
+                "title": described(string(), "Human-readable title"),
+                "priority": described(enum_of(PRIORITIES), "Priority level"),
+                "tags": described(strings(), "Comma-separated tags"),
+                "body": described(string(), BODY_HELP)
             }),
             output: roadmap_schema(),
             mutates: true,
-            hints: rdm_extkit::hints(&["slug"], Some("body")),
+            hints: command(&["slug"])
+                .body("body", BodyInput::Editor)
+                .command(CommandHint::default().group_about("Manage roadmaps")),
         },
         Op {
             name: "roadmap.show",
             summary: "Show a roadmap with its phases",
             required: &["project", "slug"],
             properties: json!({
-                "project": project(), "slug": slug(), "no_body": boolean(), "at": slug()
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Roadmap slug"),
+                "no_body": described(boolean(), "Suppress body content in output"),
+                "at": described(slug(), "Read the body as it was at a specific git revision")
             }),
             output: roadmap_schema(),
             mutates: false,
-            hints: h(&["slug"]),
+            hints: command(&["slug"])
+                .adapter_flag(AdapterFlag::numbered(
+                    "numbered",
+                    "body",
+                    Some(NUMBERED_HELP),
+                ))
+                .conflict("numbered", "no_body"),
         },
         Op {
             name: "roadmap.get",
@@ -136,26 +212,58 @@ fn operations() -> Vec<OperationSpec> {
             summary: "Update a roadmap's title, priority, tags or body",
             required: &["project", "slug"],
             properties: json!({
-                "project": project(), "slug": slug(), "title": string(),
-                "priority": enum_of(PRIORITIES), "clear_priority": boolean(),
-                "tags": strings(), "add_tag": strings(), "remove_tag": strings(),
-                "body": string(), "clear_body": boolean()
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Roadmap slug"),
+                "title": described(
+                    string(),
+                    "New title (renames the roadmap in place; the slug is unchanged)"
+                ),
+                "priority": described(enum_of(PRIORITIES), "New priority level"),
+                "clear_priority": described(boolean(), "Remove the priority from this roadmap"),
+                "tags": described(strings(), "New comma-separated tags (replaces existing)"),
+                "add_tag": described(
+                    strings(),
+                    "Add tag(s) to the current list; others are kept. Repeatable and \
+                     comma-separated"
+                ),
+                "remove_tag": described(
+                    strings(),
+                    "Remove tag(s) from the current list; others are kept, and removing the \
+                     last tag leaves none. Repeatable and comma-separated"
+                ),
+                "body": described(string(), BODY_HELP),
+                "clear_body": described(
+                    boolean(),
+                    "Clear an existing body (replace it with an empty string)"
+                )
             }),
             output: roadmap_schema(),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"])
+                .body("body", BodyInput::Flag)
+                .conflict("priority", "clear_priority")
+                .conflict("tags", "add_tag")
+                .conflict("tags", "remove_tag")
+                .conflict("body", "clear_body")
+                .adapter_flag(AdapterFlag::ignored("no-edit", Some(NO_EDIT_HELP))),
         },
         Op {
             name: "roadmap.list",
             summary: "List roadmaps with their phases",
             required: &["project"],
             properties: json!({
-                "project": project(), "archived": boolean(), "sort": enum_of(SORTS),
-                "priority": enum_of(PRIORITIES), "tag": strings()
+                "project": project_property("Project to list roadmaps for"),
+                "archived": described(boolean(), "Show archived roadmaps instead of active ones"),
+                "sort": described(enum_of(SORTS), "Sort order (alphabetical or priority)"),
+                "priority": described(enum_of(PRIORITIES), "Filter by priority level"),
+                "tag": described(
+                    strings(),
+                    "Filter by tag. Repeat to require multiple tags (AND)"
+                )
             }),
             output: array_of(summary_schema()),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[]).flag("tag", FlagHint::default().comma_separated(false)),
         },
         Op {
             name: "roadmap.overview",
@@ -170,69 +278,108 @@ fn operations() -> Vec<OperationSpec> {
             name: "roadmap.depend",
             summary: "Make a roadmap depend on another",
             required: &["project", "slug", "on"],
-            properties: json!({ "project": project(), "slug": slug(), "on": slug() }),
+            properties: json!({
+                "project": project_property("Project the roadmaps belong to"),
+                "slug": slug_property("Roadmap slug that will depend on another"),
+                "on": slug_property("The roadmap to depend on")
+            }),
             output: roadmap_schema(),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"]),
         },
         Op {
             name: "roadmap.undepend",
             summary: "Remove a roadmap's dependency on another",
             required: &["project", "slug", "on"],
-            properties: json!({ "project": project(), "slug": slug(), "on": slug() }),
+            properties: json!({
+                "project": project_property("Project the roadmaps belong to"),
+                "slug": slug_property("Roadmap slug to remove a dependency from"),
+                "on": slug_property("The dependency to remove")
+            }),
             output: roadmap_schema(),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"]),
         },
         Op {
             name: "roadmap.delete",
             summary: "Delete a roadmap and its phases; irreversible, so `force` must be set",
             required: &["project", "slug"],
-            properties: json!({ "project": project(), "slug": slug(), "force": boolean() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Roadmap slug to delete"),
+                "force": described(boolean(), "Confirm deletion (required)")
+            }),
             output: object_with(&["deleted"]),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"]),
         },
         Op {
             name: "roadmap.split",
             summary: "Move phases of a roadmap into a new roadmap",
             required: &["project", "slug", "phases", "into", "title"],
             properties: json!({
-                "project": project(), "slug": slug(),
-                "phases": { "type": "array", "items": slug(), "minItems": 1 },
-                "into": slug(), "title": string(), "depends_on": boolean()
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Source roadmap slug"),
+                "phases": described(
+                    json!({ "type": "array", "items": slug(), "minItems": 1 }),
+                    "Phase stems or numbers to extract"
+                ),
+                "into": slug_property("Slug for the new roadmap"),
+                "title": described(string(), "Title for the new roadmap"),
+                "depends_on": described(
+                    boolean(),
+                    "Add a dependency from the new roadmap on the source"
+                )
             }),
             output: roadmap_schema(),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"])
+                .flag(
+                    "phases",
+                    FlagHint::default().multiple_values().comma_separated(false),
+                )
+                .command(CommandHint::default().about(
+                    "Phases keep their file names; references to the phases that stay behind \
+                     are unaffected, and an extracted phase is then named under the new \
+                     roadmap.",
+                )),
         },
         Op {
             name: "roadmap.archive",
             summary: "Archive a roadmap",
             required: &["project", "slug"],
-            properties: json!({ "project": project(), "slug": slug(), "force": boolean() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Roadmap slug to archive"),
+                "force": described(boolean(), "Archive even if some phases are not done")
+            }),
             output: object_with(&["archived"]),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"]),
         },
         Op {
             name: "roadmap.unarchive",
             summary: "Restore an archived roadmap",
             required: &["project", "slug"],
-            properties: json!({ "project": project(), "slug": slug() }),
+            properties: json!({
+                "project": project_property("Project the roadmap belongs to"),
+                "slug": slug_property("Roadmap slug to restore")
+            }),
             output: object_with(&["unarchived"]),
             mutates: true,
-            hints: h(&["slug"]),
+            hints: command(&["slug"]),
         },
         Op {
             name: "roadmap.deps",
             summary: "The dependency graph of a project's roadmaps: each roadmap that depends \
                       on others, with the roadmaps it depends on",
             required: &["project"],
-            properties: json!({ "project": project() }),
+            properties: json!({
+                "project": project_property("Project to show dependencies for")
+            }),
             output: array_of(object_with(&["slug", "depends_on"])),
             mutates: false,
-            hints: h(&[]),
+            hints: command(&[]),
         },
         Op {
             name: "phase.create",
@@ -1066,6 +1213,33 @@ impl Extension for RoadmapsExtension {
         vec![crate::kind::ROADMAP_KIND, crate::kind::PHASE_KIND]
     }
 
+    fn view(&mut self, request: &ViewRequest<'_>) -> Result<View, ExtensionError> {
+        use crate::display::view;
+        let output = request.output;
+        let built = match request.op {
+            "roadmap.show" => view::show(output),
+            "roadmap.list" => view::list(output),
+            "roadmap.deps" => view::deps(output),
+            "roadmap.create" => view::create(output),
+            "roadmap.update" => view::update(output),
+            "roadmap.depend" | "roadmap.undepend" => view::dependencies(output),
+            "roadmap.split" => view::split(output),
+            "roadmap.delete" => view::moved(output, "deleted", "Deleted"),
+            "roadmap.archive" => view::moved(output, "archived", "Archived"),
+            "roadmap.unarchive" => view::moved(output, "unarchived", "Restored"),
+            other => return Err(KIT.unknown_operation(other)),
+        };
+        built.map_err(|err| {
+            KIT.internal(
+                "unreadable-output",
+                format!(
+                    "`{}` returned output its view cannot read: {err}",
+                    request.op
+                ),
+            )
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn call(&mut self, op: &str, raw: Value, host: &mut dyn Host) -> Result<Value, ExtensionError> {
         let mut store = HostStore::new(host);
@@ -1502,6 +1676,49 @@ mod tests {
                 host.operation(&op.name).map(|(ext, _)| ext),
                 Some("roadmaps")
             );
+        }
+        // The eleven roadmap commands shape as `rdm roadmap <verb>`, each
+        // described through the shared vocabulary; the operations other
+        // extensions or top-level verbs call, and every phase operation
+        // until the phase commands are generated, are no command.
+        let reserved = ["root", "format", "no-index", "help", "body"];
+        for op in [
+            "roadmap.create",
+            "roadmap.show",
+            "roadmap.update",
+            "roadmap.list",
+            "roadmap.depend",
+            "roadmap.undepend",
+            "roadmap.deps",
+            "roadmap.delete",
+            "roadmap.split",
+            "roadmap.archive",
+            "roadmap.unarchive",
+        ] {
+            let (_, spec) = host.operation(op).unwrap();
+            let shape = rdm_host::adapter::CommandShape::new(spec, &reserved)
+                .unwrap_or_else(|err| panic!("{op}: {err}"));
+            assert_eq!(
+                shape.path,
+                ["roadmap", op.strip_prefix("roadmap.").unwrap()]
+            );
+            assert_eq!(shape.project.as_deref(), Some("project"), "{op}");
+            assert!(spec.view, "{op}");
+        }
+        for op in operations().iter().filter(|op| {
+            op.name.starts_with("phase.")
+                || [
+                    "roadmap.get",
+                    "roadmap.records",
+                    "roadmap.overview",
+                    "roadmap.promote",
+                    "tree.show",
+                ]
+                .contains(&op.name.as_str())
+        }) {
+            let (_, spec) = host.operation(&op.name).unwrap();
+            assert!(spec.hints.command.is_none(), "{}", op.name);
+            assert!(!spec.view, "{}", op.name);
         }
     }
 

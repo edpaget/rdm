@@ -49,7 +49,10 @@ fn roadmap_create_human_output_is_exact() {
         ])
         .assert()
         .success()
-        .stdout("Created roadmap 'two-way' in project 'fbm'\n");
+        .stdout(
+            "Created roadmap 'two-way' in project 'fbm'.\n\n\
+             Next: rdm roadmap show two-way --project fbm\n",
+        );
 }
 
 #[test]
@@ -519,7 +522,7 @@ fn roadmap_update_priority() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Updated 'alpha'"));
+        .stdout(predicate::str::contains("Updated roadmap 'alpha'"));
 
     rdm()
         .arg("--root")
@@ -738,7 +741,7 @@ fn roadmap_list_archived_rejects_sort_and_priority() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "--sort and --priority are not supported with --archived",
+            "sort and priority are not supported with archived",
         ));
 }
 
@@ -797,7 +800,9 @@ fn roadmap_depend_and_deps() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Added dependency: beta → alpha"));
+        .stdout(predicate::str::contains(
+            "Roadmap 'beta' now depends on: alpha.",
+        ));
 
     rdm()
         .arg("--root")
@@ -805,7 +810,7 @@ fn roadmap_depend_and_deps() {
         .args(["roadmap", "deps", "--project", "fbm"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("beta → alpha"));
+        .stdout(predicate::str::contains("beta     alpha"));
 }
 
 #[test]
@@ -842,7 +847,9 @@ fn roadmap_undepend() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Removed dependency: beta → alpha"));
+        .stdout(predicate::str::contains(
+            "Roadmap 'beta' now depends on no roadmap.",
+        ));
 
     rdm()
         .arg("--root")
@@ -1028,7 +1035,7 @@ fn roadmap_delete_without_force_fails() {
         .args(["roadmap", "delete", "alpha", "--project", "fbm"])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--force"));
+        .stderr(predicate::str::contains("pass force to confirm deletion"));
 }
 
 #[test]
@@ -1090,7 +1097,7 @@ fn roadmap_show_includes_phase_hint() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "Hint: rdm phase show <stem> --roadmap two-way --project fbm",
+            "Hint: rdm phase show core --roadmap two-way --project fbm",
         ));
 }
 
@@ -1522,7 +1529,9 @@ fn roadmap_update_empty_body_refuses_clobber() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("--clear-body"));
+        .stderr(predicate::str::contains(
+            "refusing to overwrite non-empty body with an empty value",
+        ));
 
     let file = dir.path().join("projects/fbm/roadmaps/two-way/roadmap.md");
     let content = fs::read_to_string(&file).unwrap();
@@ -1686,7 +1695,7 @@ fn roadmap_update_title_renames_in_place() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Updated 'two-way'"));
+        .stdout(predicate::str::contains("Updated roadmap 'two-way'"));
 
     // The new title is reflected via `show`; the slug is unchanged.
     rdm()
@@ -1904,11 +1913,9 @@ fn roadmap_list_shows_tags_suffix_when_tagged() {
         .args(["roadmap", "list", "--project", "fbm"])
         .assert()
         .success()
-        // The default (Human) roadmap list is paragraph-shaped, so tags render
-        // as a per-line suffix, not a column.
-        .stdout(
-            predicate::str::contains("[tags: bug, ui]").and(predicate::str::contains("Tags").not()),
-        );
+        // The roadmap list is a table: a tags column appears once a listed
+        // roadmap is tagged.
+        .stdout(predicate::str::contains("Tags").and(predicate::str::contains("bug, ui")));
 }
 
 #[test]

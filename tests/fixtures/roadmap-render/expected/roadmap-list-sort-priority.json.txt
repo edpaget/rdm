@@ -3,39 +3,39 @@ status: 0
 --- stdout
 [
   {
-    "slug": "alpha",
+    "done_phases": 1,
+    "priority": "high",
+    "progress": "1/4 done",
     "ref": "alpha",
     "review_ref": "roadmap/alpha",
-    "title": "Alpha",
-    "total_phases": 4,
-    "done_phases": 1,
-    "progress": "1/4 done",
-    "priority": "high",
+    "slug": "alpha",
     "tags": [
       "core"
-    ]
+    ],
+    "title": "Alpha",
+    "total_phases": 4
   },
   {
-    "slug": "beta",
+    "done_phases": 0,
+    "priority": "low",
+    "progress": "0/1 done",
     "ref": "beta",
     "review_ref": "roadmap/beta",
+    "slug": "beta",
     "title": "Beta",
-    "total_phases": 1,
-    "done_phases": 0,
-    "progress": "0/1 done",
-    "priority": "low"
+    "total_phases": 1
   },
   {
-    "slug": "gamma",
-    "ref": "gamma",
-    "review_ref": "roadmap/gamma",
-    "title": "Gamma",
-    "total_phases": 2,
     "done_phases": 2,
     "progress": "complete",
+    "ref": "gamma",
+    "review_ref": "roadmap/gamma",
+    "slug": "gamma",
     "tags": [
       "cleanup"
-    ]
+    ],
+    "title": "Gamma",
+    "total_phases": 2
   }
 ]
 --- stderr

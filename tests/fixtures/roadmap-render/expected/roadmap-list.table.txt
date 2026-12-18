@@ -1,11 +1,11 @@
 $ rdm roadmap list --format table --project test
 status: 0
 --- stdout
-╭───────┬───────┬─────────────────┬──────────┬─────────╮
-│ Slug  │ Title │ Progress        │ Priority │ Tags    │
-├───────┼───────┼─────────────────┼──────────┼─────────┤
-│ alpha │ Alpha │ 1/4 phases done │ high     │ core    │
-│ beta  │ Beta  │ 0/1 phases done │ low      │         │
-│ gamma │ Gamma │ 2/2 phases done │          │ cleanup │
-╰───────┴───────┴─────────────────┴──────────┴─────────╯
+╭─────────┬───────┬──────────┬──────────┬─────────╮
+│ Roadmap │ Title │ Progress │ Priority │ Tags    │
+├─────────┼───────┼──────────┼──────────┼─────────┤
+│ alpha   │ Alpha │ 1/4 done │ high     │ core    │
+│ beta    │ Beta  │ 0/1 done │ low      │         │
+│ gamma   │ Gamma │ complete │          │ cleanup │
+╰─────────┴───────┴──────────┴──────────┴─────────╯
 --- stderr

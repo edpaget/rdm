@@ -3,17 +3,17 @@ status: 0
 --- stdout
 [
   {
-    "slug": "alpha",
+    "done_phases": 1,
+    "priority": "high",
+    "progress": "1/4 done",
     "ref": "alpha",
     "review_ref": "roadmap/alpha",
-    "title": "Alpha",
-    "total_phases": 4,
-    "done_phases": 1,
-    "progress": "1/4 done",
-    "priority": "high",
+    "slug": "alpha",
     "tags": [
       "core"
-    ]
+    ],
+    "title": "Alpha",
+    "total_phases": 4
   }
 ]
 --- stderr

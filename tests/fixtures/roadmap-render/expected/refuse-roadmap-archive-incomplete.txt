@@ -2,4 +2,4 @@ $ rdm roadmap archive alpha --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to archive roadmap: roadmap 'alpha' has incomplete phases — pass --force to archive anyway
+error: roadmap 'alpha' has incomplete phases — pass --force to archive anyway

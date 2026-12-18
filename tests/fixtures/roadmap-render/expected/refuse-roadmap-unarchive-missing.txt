@@ -2,4 +2,4 @@ $ rdm roadmap unarchive nope --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to unarchive roadmap: roadmap not found: nope — create it with `rdm roadmap create`
+error: roadmap not found: nope — create it with `rdm roadmap create`

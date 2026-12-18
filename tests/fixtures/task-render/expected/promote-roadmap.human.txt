@@ -9,16 +9,16 @@ status: 0
 --- stdout
 # Other
 
-Project: test  Slug: other-roadmap
+Project: test
+Slug: other-roadmap
 Progress: 0/1 phases done
 
-| # | Phase | Status |
-|---|---|---|
-| 1 | Other | not-started |
+#  Phase  Status
+1  Other  not-started
 
 Promoted from task `other` (priority: low, created: 2026-01-03)
 
-Hint: rdm phase show <stem> --roadmap other-roadmap --project test
+Hint: rdm phase show other --roadmap other-roadmap --project test
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)

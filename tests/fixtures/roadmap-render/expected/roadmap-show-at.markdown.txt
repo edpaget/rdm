@@ -1,7 +1,7 @@
 $ rdm roadmap update alpha --body A rewritten roadmap. --no-edit --project test
 status: 0
 --- stdout
-Updated 'alpha'
+Updated roadmap 'alpha'.
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm roadmap show alpha --at <fixture> --format markdown --project test
@@ -17,7 +17,7 @@ status: 0
 - **Progress:** 1/4 phases done
 
 | # | Phase | Status |
-|---:|---|---|
+| --- | --- | --- |
 | 1 | One | done |
 | 2 | Two | in-progress |
 | 3 | Three | not-started |
@@ -27,7 +27,7 @@ The alpha roadmap.
 
 It has four phases.
 
-> Hint: `rdm phase show <stem> --roadmap alpha --project test`
+> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
 --- stderr
 
   (2 uncommitted change(s) — run `rdm status` for details)
@@ -43,7 +43,7 @@ status: 0
 - **Progress:** 1/4 phases done
 
 | # | Phase | Status |
-|---:|---|---|
+| --- | --- | --- |
 | 1 | One | done |
 | 2 | Two | in-progress |
 | 3 | Three | not-started |
@@ -51,7 +51,7 @@ status: 0
 
 A rewritten roadmap.
 
-> Hint: `rdm phase show <stem> --roadmap alpha --project test`
+> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
 --- stderr
 
   (2 uncommitted change(s) — run `rdm status` for details)

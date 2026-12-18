@@ -3,17 +3,17 @@ status: 0
 --- stdout
 # Alpha
 
-Project: test  Slug: alpha
+Project: test
+Slug: alpha
 Priority: high
 Tags: core
 Progress: 1/4 phases done
 
-| # | Phase | Status |
-|---|---|---|
-| 1 | One | done |
-| 2 | Two | in-progress |
-| 3 | Three | not-started |
-| 4 | Four | blocked |
+#  Phase  Status
+1  One    done
+2  Two    in-progress
+3  Three  not-started
+4  Four   blocked
 
-Hint: rdm phase show <stem> --roadmap alpha --project test
+Hint: rdm phase show phase-2-two --roadmap alpha --project test
 --- stderr

@@ -1,5 +1,24 @@
 $ rdm roadmap show alpha --format table --project test
-status: 1
+status: 0
 --- stdout
+╭──────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Field        │ Value                                                                                                 │
+├──────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ body         │ The alpha roadmap.                                                                                    │
+│              │                                                                                                       │
+│              │ It has four phases.                                                                                   │
+│              │                                                                                                       │
+│ done_phases  │ 1                                                                                                     │
+│ kind         │ roadmap                                                                                               │
+│ phases       │ [{"number":1,"ref":"alpha/phase-1-one","review_ref":"phase/alpha/phase-1-one","status":"done","stem": │
+│ priority     │ high                                                                                                  │
+│ progress     │ 1/4 done                                                                                              │
+│ project      │ test                                                                                                  │
+│ ref          │ alpha                                                                                                 │
+│ review_ref   │ roadmap/alpha                                                                                         │
+│ slug         │ alpha                                                                                                 │
+│ tags         │ core                                                                                                  │
+│ title        │ Alpha                                                                                                 │
+│ total_phases │ 4                                                                                                     │
+╰──────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────╯
 --- stderr
-error: --format table is not supported for 'roadmap show'; use --format human, --format json, --format markdown, or omit --format

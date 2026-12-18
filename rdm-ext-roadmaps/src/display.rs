@@ -455,6 +455,498 @@ pub fn format_dependency_graph(graph: &[(String, Vec<String>)]) -> String {
     d.to_string()
 }
 
+/// The views of the roadmap operations' output (`Extension::view`): each
+/// decodes the operation's JSON output and describes it in the shared
+/// rendering vocabulary, which the adapter renders as text or markdown.
+pub mod view {
+    use rdm_core::display::{has_tags, join_tags};
+    use rdm_host::{NextStep, View};
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    use crate::model::PhaseStatus;
+
+    /// One phase of a roadmap, as the roadmap's output lists it.
+    #[derive(Deserialize)]
+    struct PhaseRow {
+        number: u32,
+        stem: String,
+        title: String,
+        status: PhaseStatus,
+    }
+
+    /// What `roadmap.show` returns — and every operation that returns the
+    /// roadmap it wrote — as far as a view reads it.
+    #[derive(Deserialize)]
+    struct Shown {
+        project: String,
+        slug: String,
+        title: String,
+        #[serde(default)]
+        done_phases: usize,
+        #[serde(default)]
+        phases: Vec<PhaseRow>,
+        #[serde(default)]
+        dependencies: Option<Vec<String>>,
+        #[serde(default)]
+        priority: Option<String>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+        #[serde(default)]
+        body: String,
+        #[serde(default)]
+        revision: Option<String>,
+    }
+
+    /// One row of `roadmap.list`.
+    #[derive(Deserialize)]
+    struct Summary {
+        slug: String,
+        title: String,
+        progress: String,
+        #[serde(default)]
+        priority: Option<String>,
+        #[serde(default)]
+        tags: Option<Vec<String>>,
+    }
+
+    /// One row of `roadmap.deps`.
+    #[derive(Deserialize)]
+    struct Dependent {
+        slug: String,
+        depends_on: Vec<String>,
+    }
+
+    fn roadmap(output: &Value) -> Result<Shown, serde_json::Error> {
+        serde_json::from_value(output.clone())
+    }
+
+    /// `view` with a hint to show roadmap `slug` of `project`.
+    fn show_hint(view: View, project: &str, slug: &str) -> View {
+        view.hint(
+            format!("show it with `rdm roadmap show {slug}`"),
+            Some(NextStep {
+                op: "roadmap.show".to_string(),
+                input: json!({ "project": project, "slug": slug }),
+            }),
+        )
+    }
+
+    /// `roadmap.show`: the title, the metadata fields present, the phase
+    /// table, the body when there is one, and how to show the first phase
+    /// still to finish (else the first).
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap.
+    pub fn show(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmap = roadmap(output)?;
+        let mut fields = vec![
+            ("Project", roadmap.project.clone()),
+            ("Slug", roadmap.slug.clone()),
+        ];
+        if let Some(revision) = roadmap.revision {
+            fields.push(("Revision", revision));
+        }
+        if let Some(priority) = roadmap.priority {
+            fields.push(("Priority", priority));
+        }
+        if has_tags(&roadmap.tags) {
+            fields.push(("Tags", join_tags(roadmap.tags.as_deref())));
+        }
+        if let Some(dependencies) = roadmap.dependencies.filter(|deps| !deps.is_empty()) {
+            fields.push(("Dependencies", dependencies.join(", ")));
+        }
+        if !roadmap.phases.is_empty() {
+            fields.push((
+                "Progress",
+                format!(
+                    "{}/{} phases done",
+                    roadmap.done_phases,
+                    roadmap.phases.len()
+                ),
+            ));
+        }
+        let rows = roadmap
+            .phases
+            .iter()
+            .map(|phase| {
+                vec![
+                    phase.number.to_string(),
+                    phase.title.clone(),
+                    phase.status.to_string(),
+                ]
+            })
+            .collect();
+        let mut view = View::new().heading(1, roadmap.title).fields(fields).table(
+            ["#", "Phase", "Status"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            rows,
+            Some("No phases yet.".to_string()),
+        );
+        if !roadmap.body.is_empty() {
+            view = view.body(roadmap.body);
+        }
+        let next = roadmap
+            .phases
+            .iter()
+            .find(|phase| !phase.status.is_terminal())
+            .or_else(|| roadmap.phases.first());
+        if let Some(phase) = next {
+            view = view.hint(
+                format!(
+                    "rdm phase show {} --roadmap {} --project {}",
+                    phase.stem, roadmap.slug, roadmap.project
+                ),
+                Some(NextStep {
+                    op: "phase.show".to_string(),
+                    input: json!({
+                        "project": roadmap.project,
+                        "roadmap": roadmap.slug,
+                        "stem": phase.stem,
+                    }),
+                }),
+            );
+        }
+        Ok(view)
+    }
+
+    /// `roadmap.list`: a table of slug, title and progress, with a priority
+    /// column only when a listed roadmap has a priority and a tags column
+    /// only when one is tagged.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap list.
+    pub fn list(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmaps: Vec<Summary> = serde_json::from_value(output.clone())?;
+        let prioritized = roadmaps.iter().any(|roadmap| roadmap.priority.is_some());
+        let tagged = roadmaps.iter().any(|roadmap| has_tags(&roadmap.tags));
+        let mut columns = vec!["Roadmap", "Title", "Progress"];
+        if prioritized {
+            columns.push("Priority");
+        }
+        if tagged {
+            columns.push("Tags");
+        }
+        let rows = roadmaps
+            .into_iter()
+            .map(|roadmap| {
+                let mut row = vec![roadmap.slug, roadmap.title, roadmap.progress];
+                if prioritized {
+                    row.push(roadmap.priority.unwrap_or_default());
+                }
+                if tagged {
+                    row.push(join_tags(roadmap.tags.as_deref()));
+                }
+                row
+            })
+            .collect();
+        Ok(View::new().table(
+            columns.into_iter().map(str::to_string).collect(),
+            rows,
+            Some("No roadmaps found.".to_string()),
+        ))
+    }
+
+    /// `roadmap.deps`: one row per roadmap that depends on others.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a dependency graph.
+    pub fn deps(output: &Value) -> Result<View, serde_json::Error> {
+        let graph: Vec<Dependent> = serde_json::from_value(output.clone())?;
+        Ok(View::new().table(
+            vec!["Roadmap".to_string(), "Depends on".to_string()],
+            graph
+                .into_iter()
+                .map(|dependent| vec![dependent.slug, dependent.depends_on.join(", ")])
+                .collect(),
+            Some("No dependencies found.".to_string()),
+        ))
+    }
+
+    /// `roadmap.create`: what was created, and how to show it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap.
+    pub fn create(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmap = roadmap(output)?;
+        let view = View::new().paragraph(format!(
+            "Created roadmap '{}' in project '{}'.",
+            roadmap.slug, roadmap.project
+        ));
+        Ok(show_hint(view, &roadmap.project, &roadmap.slug))
+    }
+
+    /// `roadmap.update`: which roadmap was updated.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap.
+    pub fn update(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmap = roadmap(output)?;
+        Ok(View::new().paragraph(format!("Updated roadmap '{}'.", roadmap.slug)))
+    }
+
+    /// `roadmap.depend` and `roadmap.undepend`: what the roadmap depends on
+    /// after the write.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap.
+    pub fn dependencies(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmap = roadmap(output)?;
+        let on = roadmap.dependencies.unwrap_or_default();
+        Ok(View::new().paragraph(if on.is_empty() {
+            format!("Roadmap '{}' now depends on no roadmap.", roadmap.slug)
+        } else {
+            format!(
+                "Roadmap '{}' now depends on: {}.",
+                roadmap.slug,
+                on.join(", ")
+            )
+        }))
+    }
+
+    /// `roadmap.split`: the new roadmap and how many phases it took, and
+    /// how to show it.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` is not a roadmap.
+    pub fn split(output: &Value) -> Result<View, serde_json::Error> {
+        let roadmap = roadmap(output)?;
+        let view = View::new().paragraph(format!(
+            "Split {} phase(s) into new roadmap '{}'.",
+            roadmap.phases.len(),
+            roadmap.slug
+        ));
+        Ok(show_hint(view, &roadmap.project, &roadmap.slug))
+    }
+
+    /// `roadmap.delete`, `roadmap.archive` and `roadmap.unarchive`: `done`
+    /// (`Deleted`, say) and the roadmap the operation names under `key` —
+    /// `{deleted|archived|unarchived: "roadmap/<slug>"}`.
+    ///
+    /// # Errors
+    ///
+    /// The decode error, when `output` names no document under `key`.
+    pub fn moved(output: &Value, key: &str, done: &str) -> Result<View, serde_json::Error> {
+        let named: String = serde_json::from_value(output[key].clone())?;
+        let slug = named.strip_prefix("roadmap/").unwrap_or(&named);
+        Ok(View::new().paragraph(format!("{done} roadmap '{slug}'.")))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use rdm_host::{Block, NoSpell};
+
+        use super::*;
+
+        fn phase(number: u32, stem: &str, status: &str) -> Value {
+            json!({
+                "number": number, "stem": stem, "ref": format!("r/{stem}"),
+                "review_ref": format!("phase/r/{stem}"), "title": format!("Phase {stem}"),
+                "status": status
+            })
+        }
+
+        /// A roadmap's output, `extra` merged in.
+        fn roadmap(extra: Value) -> Value {
+            let mut out = json!({
+                "kind": "roadmap", "project": "p", "slug": "r", "ref": "r",
+                "review_ref": "roadmap/r", "title": "The roadmap", "total_phases": 0,
+                "done_phases": 0, "progress": "no phases", "phases": [], "body": ""
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                out[key] = value.clone();
+            }
+            out
+        }
+
+        #[test]
+        fn show_lists_the_fields_present_and_the_phases() {
+            let bare = show(&roadmap(json!({}))).unwrap();
+            assert_eq!(
+                bare.text(&NoSpell),
+                "# The roadmap\n\nProject: p\nSlug: r\n\nNo phases yet.\n"
+            );
+            let full = show(&roadmap(json!({
+                "revision": "abc123", "priority": "high", "tags": ["a", "b"],
+                "dependencies": ["base"], "done_phases": 1, "body": "The body.\n",
+                "phases": [phase(1, "one", "done"), phase(2, "two", "in-progress")]
+            })))
+            .unwrap();
+            assert_eq!(
+                full.text(&NoSpell),
+                "# The roadmap\n\n\
+                 Project: p\nSlug: r\nRevision: abc123\nPriority: high\nTags: a, b\n\
+                 Dependencies: base\nProgress: 1/2 phases done\n\n\
+                 #  Phase      Status\n\
+                 1  Phase one  done\n\
+                 2  Phase two  in-progress\n\n\
+                 The body.\n\n\
+                 Hint: rdm phase show two --roadmap r --project p\n"
+            );
+            // Empty tags and dependencies are not fields.
+            let empty = show(&roadmap(json!({ "tags": [], "dependencies": [] }))).unwrap();
+            assert!(!empty.text(&NoSpell).contains("Tags"));
+            assert!(!empty.text(&NoSpell).contains("Dependencies"));
+        }
+
+        #[test]
+        fn show_points_at_the_first_phase_still_to_finish_else_the_first() {
+            let next = |phases: Vec<Value>| {
+                let view = show(&roadmap(json!({ "phases": phases }))).unwrap();
+                match view.blocks.last() {
+                    Some(Block::Hint {
+                        next: Some(step), ..
+                    }) => {
+                        assert_eq!(step.op, "phase.show");
+                        step.input["stem"].as_str().unwrap().to_string()
+                    }
+                    other => panic!("no hint: {other:?}"),
+                }
+            };
+            assert_eq!(
+                next(vec![
+                    phase(1, "a", "done"),
+                    phase(2, "b", "wont-fix"),
+                    phase(3, "c", "not-started")
+                ]),
+                "c"
+            );
+            assert_eq!(
+                next(vec![phase(1, "a", "done"), phase(2, "b", "done")]),
+                "a"
+            );
+            let view = show(&roadmap(json!({ "phases": [phase(1, "a", "done")] }))).unwrap();
+            assert_eq!(
+                view.blocks.last(),
+                Some(&Block::Hint {
+                    text: "rdm phase show a --roadmap r --project p".to_string(),
+                    next: Some(NextStep {
+                        op: "phase.show".to_string(),
+                        input: json!({ "project": "p", "roadmap": "r", "stem": "a" }),
+                    }),
+                    label: None,
+                })
+            );
+        }
+
+        #[test]
+        fn list_shows_priority_and_tags_columns_only_when_present() {
+            let summary = |slug: &str, extra: Value| {
+                let mut out = json!({
+                    "slug": slug, "ref": slug, "review_ref": format!("roadmap/{slug}"),
+                    "title": format!("Title {slug}"), "total_phases": 2, "done_phases": 1,
+                    "progress": "1/2 done"
+                });
+                for (key, value) in extra.as_object().unwrap() {
+                    out[key] = value.clone();
+                }
+                out
+            };
+            let plain = list(&json!([summary("a", json!({}))])).unwrap();
+            assert_eq!(
+                plain.text(&NoSpell),
+                "Roadmap  Title    Progress\na        Title a  1/2 done\n"
+            );
+            let marked = list(&json!([
+                summary("a", json!({ "priority": "high" })),
+                summary("b", json!({ "tags": ["x", "y"] })),
+                summary("c", json!({ "tags": [] }))
+            ]))
+            .unwrap();
+            assert_eq!(
+                marked.text(&NoSpell),
+                "Roadmap  Title    Progress  Priority  Tags\n\
+                 a        Title a  1/2 done  high\n\
+                 b        Title b  1/2 done            x, y\n\
+                 c        Title c  1/2 done\n"
+            );
+            assert_eq!(
+                list(&json!([])).unwrap().text(&NoSpell),
+                "No roadmaps found.\n"
+            );
+        }
+
+        #[test]
+        fn deps_is_a_table_of_each_dependent_roadmap() {
+            assert_eq!(
+                deps(&json!([{ "slug": "c", "depends_on": ["a", "b"] }]))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Roadmap  Depends on\nc        a, b\n"
+            );
+            assert_eq!(
+                deps(&json!([])).unwrap().text(&NoSpell),
+                "No dependencies found.\n"
+            );
+        }
+
+        #[test]
+        fn each_write_says_what_it_wrote() {
+            let created = create(&roadmap(json!({}))).unwrap();
+            assert_eq!(
+                created.blocks.last(),
+                Some(&Block::Hint {
+                    text: "show it with `rdm roadmap show r`".to_string(),
+                    next: Some(NextStep {
+                        op: "roadmap.show".to_string(),
+                        input: json!({ "project": "p", "slug": "r" }),
+                    }),
+                    label: None,
+                })
+            );
+            assert_eq!(
+                created.text(&NoSpell),
+                "Created roadmap 'r' in project 'p'.\n\nHint: show it with `rdm roadmap show r`\n"
+            );
+            assert_eq!(
+                update(&roadmap(json!({}))).unwrap().text(&NoSpell),
+                "Updated roadmap 'r'.\n"
+            );
+            assert_eq!(
+                dependencies(&roadmap(json!({ "dependencies": ["a", "b"] })))
+                    .unwrap()
+                    .text(&NoSpell),
+                "Roadmap 'r' now depends on: a, b.\n"
+            );
+            assert_eq!(
+                dependencies(&roadmap(json!({}))).unwrap().text(&NoSpell),
+                "Roadmap 'r' now depends on no roadmap.\n"
+            );
+            let split = split(&roadmap(json!({
+                "phases": [phase(1, "a", "done"), phase(2, "b", "not-started")]
+            })))
+            .unwrap();
+            assert_eq!(
+                split.text(&NoSpell),
+                "Split 2 phase(s) into new roadmap 'r'.\n\nHint: show it with `rdm roadmap show r`\n"
+            );
+            for (key, done) in [
+                ("deleted", "Deleted"),
+                ("archived", "Archived"),
+                ("unarchived", "Restored"),
+            ] {
+                assert_eq!(
+                    moved(&json!({ key: "roadmap/r" }), key, done)
+                        .unwrap()
+                        .text(&NoSpell),
+                    format!("{done} roadmap 'r'.\n")
+                );
+            }
+            assert!(moved(&json!({}), "deleted", "Deleted").is_err());
+            assert!(show(&json!({ "slug": 1 })).is_err());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

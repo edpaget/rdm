@@ -1,7 +1,9 @@
 $ rdm roadmap split alpha --phases 2 --into delta --title Delta --project test
 status: 0
 --- stdout
-Split 1 phase(s) from 'alpha' into new roadmap 'delta'
+Split 1 phase(s) into new roadmap 'delta'.
+
+Next: rdm roadmap show delta --project test
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm status

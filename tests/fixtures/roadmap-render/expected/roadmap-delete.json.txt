@@ -1,14 +1,17 @@
 $ rdm roadmap delete gamma --force --format json --project test
 status: 0
 --- stdout
-Deleted roadmap 'gamma' from project 'test'
+{
+  "deleted": "roadmap/gamma"
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm roadmap list --project test
 status: 0
 --- stdout
-alpha — Alpha (1/4 done) [high] [tags: core]
-beta — Beta (0/1 done) [low]
+Roadmap  Title  Progress  Priority  Tags
+alpha    Alpha  1/4 done  high      core
+beta     Beta   0/1 done  low
 --- stderr
 
   (4 uncommitted change(s) — run `rdm status` for details)

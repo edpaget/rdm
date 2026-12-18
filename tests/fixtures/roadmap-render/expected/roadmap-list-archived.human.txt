@@ -1,5 +1,6 @@
 $ rdm roadmap list --archived --format human --project test
 status: 0
 --- stdout
-old — Old (2/2 done)
+Roadmap  Title  Progress
+old      Old    complete
 --- stderr

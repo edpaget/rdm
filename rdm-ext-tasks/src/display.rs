@@ -7,7 +7,7 @@
 /// rendering vocabulary, which the adapter renders as text or markdown.
 pub mod view {
     use chrono::{DateTime, Utc};
-    use rdm_core::display::{gate_override_label, plans_label};
+    use rdm_core::display::{gate_override_label, has_tags, join_tags, plans_label};
     use rdm_core::json::PlanRefJson;
     use rdm_core::model::GateOverride;
     use rdm_host::{NextStep, View};
@@ -112,9 +112,7 @@ pub mod view {
     /// The decode error, when `output` is not a task list.
     pub fn list(output: &Value) -> Result<View, serde_json::Error> {
         let tasks: Vec<Summary> = serde_json::from_value(output.clone())?;
-        let tagged = tasks
-            .iter()
-            .any(|task| task.tags.as_ref().is_some_and(|tags| !tags.is_empty()));
+        let tagged = tasks.iter().any(|task| has_tags(&task.tags));
         let mut columns = vec!["Slug", "Title", "Status", "Priority"];
         if tagged {
             columns.push("Tags");
@@ -124,7 +122,7 @@ pub mod view {
             .map(|task| {
                 let mut row = vec![task.slug, task.title, task.status, task.priority];
                 if tagged {
-                    row.push(task.tags.unwrap_or_default().join(", "));
+                    row.push(join_tags(task.tags.as_deref()));
                 }
                 row
             })

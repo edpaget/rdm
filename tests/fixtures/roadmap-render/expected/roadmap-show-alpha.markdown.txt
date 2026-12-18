@@ -10,7 +10,7 @@ status: 0
 - **Progress:** 1/4 phases done
 
 | # | Phase | Status |
-|---:|---|---|
+| --- | --- | --- |
 | 1 | One | done |
 | 2 | Two | in-progress |
 | 3 | Three | not-started |
@@ -20,5 +20,5 @@ The alpha roadmap.
 
 It has four phases.
 
-> Hint: `rdm phase show <stem> --roadmap alpha --project test`
+> **Hint:** rdm phase show phase-2-two --roadmap alpha --project test
 --- stderr

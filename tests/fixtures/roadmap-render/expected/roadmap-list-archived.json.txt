@@ -3,13 +3,13 @@ status: 0
 --- stdout
 [
   {
-    "slug": "old",
+    "done_phases": 2,
+    "progress": "complete",
     "ref": "old",
     "review_ref": "roadmap/old",
+    "slug": "old",
     "title": "Old",
-    "total_phases": 2,
-    "done_phases": 2,
-    "progress": "complete"
+    "total_phases": 2
   }
 ]
 --- stderr

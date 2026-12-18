@@ -261,7 +261,7 @@ fn groom_loop_end_to_end() {
     assert!(
         archived
             .lines()
-            .any(|l| l.starts_with("Archived roadmap 'terminal-rm' from project 'groom-proj'")),
+            .any(|l| l.starts_with("Archived roadmap 'terminal-rm'")),
         "roadmap archive confirms: {archived}"
     );
     let archived_list = plan.json(&[

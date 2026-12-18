@@ -1481,11 +1481,30 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "ext-roadmaps")]
+    #[test]
+    fn every_roadmap_command_is_generated_by_the_roadmaps_extension() {
+        let (_, surface) = first_party();
+        let augmented = surface.augment(Cli::command());
+        let group = augmented.find_subcommand("roadmap").unwrap();
+        let verbs: Vec<&str> = group.get_subcommands().map(Command::get_name).collect();
+        assert!(!verbs.is_empty());
+        for verb in verbs {
+            let command = format!("roadmap {verb}");
+            assert!(
+                surface.commands().any(|(op, words)| words == command
+                    && op.first_party
+                    && op.extension == "roadmaps"),
+                "rdm {command}"
+            );
+        }
+    }
+
     /// What a user can observe of `arg`, as one line: how it is named
     /// (`--<long>`, or `#<index>` for a positional), whether it is required,
     /// how many values it takes, whether it repeats, how its values split,
     /// its default and the values it accepts.
-    #[cfg(feature = "ext-tasks")]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
     fn arg_fact(arg: &Arg) -> String {
         let mut fact = arg
             .get_long()
@@ -1527,7 +1546,7 @@ mod tests {
     /// The interface of the built `verb` command: one [`arg_fact`] line per
     /// argument but the global ones and `--help`, sorted, then one `a × b`
     /// line per conflicting pair.
-    #[cfg(feature = "ext-tasks")]
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
     fn interface_of(verb: &Command) -> Vec<String> {
         let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
         let mut facts: Vec<String> = verb.get_arguments().filter(own).map(arg_fact).collect();
@@ -1632,24 +1651,187 @@ mod tests {
         ),
     ];
 
-    #[cfg(feature = "ext-tasks")]
-    #[test]
-    fn every_task_command_keeps_its_interface() {
+    /// The generated `rdm <group>` commands, built.
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    fn generated_group(group: &str) -> Command {
         let (_, surface) = first_party();
         let mut augmented = surface.augment(Cli::command());
         augmented.build();
-        let group = augmented.find_subcommand("task").unwrap();
+        augmented.find_subcommand(group).unwrap().clone()
+    }
+
+    /// Asserts that the built `rdm <name>` group has exactly the verbs of
+    /// `expected`, each with its interface ([`interface_of`]).
+    #[cfg(any(feature = "ext-tasks", feature = "ext-roadmaps"))]
+    fn assert_interface<V: AsRef<str>, F: AsRef<str>>(
+        name: &str,
+        group: &Command,
+        expected: &[(V, Vec<F>)],
+    ) {
         let verbs: BTreeSet<&str> = group
             .get_subcommands()
             .map(Command::get_name)
             .filter(|name| *name != "help")
             .collect();
-        let pinned: BTreeSet<&str> = TASK_INTERFACE.iter().map(|(verb, _)| *verb).collect();
-        assert_eq!(verbs, pinned);
-        for (verb, expected) in TASK_INTERFACE {
+        let pinned: BTreeSet<&str> = expected.iter().map(|(verb, _)| verb.as_ref()).collect();
+        assert_eq!(verbs, pinned, "rdm {name}");
+        for (verb, facts) in expected {
+            let verb = verb.as_ref();
             let actual = interface_of(group.find_subcommand(verb).unwrap());
-            assert_eq!(actual, *expected, "task {verb}: {actual:#?}");
+            let facts: Vec<&str> = facts.iter().map(AsRef::as_ref).collect();
+            assert_eq!(actual, facts, "{name} {verb}: {actual:#?}");
         }
+    }
+
+    /// What one argv comes to on the `root` command: each argument the
+    /// command line gave, by how a user names it (`--<long>`, or `#<index>`
+    /// for a positional), with how many values it took — or the kind of
+    /// clap error that refuses it.
+    #[cfg(feature = "ext-roadmaps")]
+    type Probed = Result<Vec<(String, usize)>, clap::error::ErrorKind>;
+
+    /// [`Probed`] for each of `argvs` on `root`.
+    #[cfg(feature = "ext-roadmaps")]
+    fn probe(root: &Command, argvs: &[&[&str]]) -> Vec<Probed> {
+        let mut built = root.clone();
+        built.build();
+        argvs
+            .iter()
+            .map(|argv| {
+                let matches = root
+                    .clone()
+                    .try_get_matches_from(std::iter::once("rdm").chain(argv.iter().copied()))
+                    .map_err(|err| err.kind())?;
+                let (mut matches, mut command) = (&matches, &built);
+                while let Some((name, sub)) = matches.subcommand() {
+                    matches = sub;
+                    command = command.find_subcommand(name).unwrap();
+                }
+                let mut given: Vec<(String, usize)> = command
+                    .get_arguments()
+                    .filter(|arg| {
+                        matches.value_source(arg.get_id().as_str())
+                            == Some(clap::parser::ValueSource::CommandLine)
+                    })
+                    .map(|arg| {
+                        let count = matches
+                            .get_raw(arg.get_id().as_str())
+                            .map_or(0, |values| values.count());
+                        let name = arg
+                            .get_long()
+                            .map(|long| format!("--{long}"))
+                            .or_else(|| arg.get_index().map(|index| format!("#{index}")))
+                            .unwrap_or_default();
+                        (name, count)
+                    })
+                    .collect();
+                given.sort();
+                Ok(given)
+            })
+            .collect()
+    }
+
+    /// What `interface_of` cannot see of the roadmap commands: how many
+    /// values a flag's argument splits into.
+    #[cfg(feature = "ext-roadmaps")]
+    const ROADMAP_PROBES: &[&[&str]] = &[
+        &[
+            "roadmap", "split", "a", "--phases", "1", "2", "--into", "b", "--title", "t",
+        ],
+        &["roadmap", "split", "a", "--into", "b", "--title", "t"],
+        &["roadmap", "list", "--tag", "a,b"],
+        &["roadmap", "deps"],
+        &["roadmap", "show", "a", "--numbered", "--no-body"],
+    ];
+
+    #[cfg(feature = "ext-tasks")]
+    #[test]
+    fn every_task_command_keeps_its_interface() {
+        let pinned: Vec<(&str, Vec<&str>)> = TASK_INTERFACE
+            .iter()
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
+            .collect();
+        assert_interface("task", &generated_group("task"), &pinned);
+    }
+
+    /// What each roadmap command needs given to parse at all.
+    #[cfg(feature = "ext-roadmaps")]
+    fn roadmap_baseline(verb: &str) -> Vec<&'static str> {
+        match verb {
+            "list" | "deps" => Vec::new(),
+            "depend" | "undepend" => vec!["a", "--on", "b"],
+            "split" => vec!["a", "--phases", "1", "--into", "b", "--title", "t"],
+            _ => vec!["a"],
+        }
+    }
+
+    /// The derived interface of `rdm roadmap <verb>`, as the generated
+    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--priority`,
+    /// `--sort`) lists no values, so where `ours` lists them the derived
+    /// parser must accept each one and refuse any other, and the fact is
+    /// then the same.
+    #[cfg(feature = "ext-roadmaps")]
+    fn derived_interface(root: &Command, verb: &Command, ours: &Command) -> Vec<String> {
+        let name = verb.get_name();
+        let mut facts = interface_of(verb);
+        for arg in ours.get_arguments() {
+            let listed: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let flag = format!("--{long}");
+            let parses = |value: &str| {
+                let mut argv = vec!["rdm", "roadmap", name];
+                argv.extend(roadmap_baseline(name));
+                argv.extend([flag.as_str(), value]);
+                root.clone().try_get_matches_from(argv).is_ok()
+            };
+            let Some(fact) = facts
+                .iter_mut()
+                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
+            else {
+                continue;
+            };
+            if fact.contains(" one of ") {
+                continue;
+            }
+            for value in &listed {
+                assert!(parses(value), "roadmap {name} {flag} {value}");
+            }
+            assert!(!parses("not-a-value"), "roadmap {name} {flag}");
+            fact.push_str(&format!(" one of {}", listed.join("|")));
+        }
+        facts
+    }
+
+    #[cfg(feature = "ext-roadmaps")]
+    #[test]
+    fn every_roadmap_command_keeps_its_derived_interface() {
+        let mut derived = Cli::command();
+        derived.build();
+        let derived_group = derived.find_subcommand("roadmap").unwrap();
+        let generated = generated_group("roadmap");
+        let expected: Vec<(String, Vec<String>)> = derived_group
+            .get_subcommands()
+            .filter(|verb| verb.get_name() != "help")
+            .map(|verb| {
+                let ours = generated
+                    .find_subcommand(verb.get_name())
+                    .unwrap_or_else(|| panic!("roadmap {}", verb.get_name()));
+                (
+                    verb.get_name().to_string(),
+                    derived_interface(&derived, verb, ours),
+                )
+            })
+            .collect();
+        assert_interface("roadmap", &generated, &expected);
+        let (_, surface) = first_party();
+        let generated = probe(&surface.augment(Cli::command()), ROADMAP_PROBES);
+        assert_eq!(generated, probe(&Cli::command(), ROADMAP_PROBES));
     }
 
     #[test]

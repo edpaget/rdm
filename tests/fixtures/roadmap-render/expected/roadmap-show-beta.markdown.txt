@@ -6,13 +6,14 @@ status: 0
 - **Project:** test
 - **Slug:** beta
 - **Priority:** low
+- **Dependencies:** alpha
 - **Progress:** 0/1 phases done
 
 | # | Phase | Status |
-|---:|---|---|
+| --- | --- | --- |
 | 1 | Start | not-started |
 
 The beta roadmap.
 
-> Hint: `rdm phase show <stem> --roadmap beta --project test`
+> **Hint:** rdm phase show phase-1-start --roadmap beta --project test
 --- stderr

@@ -497,7 +497,7 @@ fn format_table_on_roadmap_list() {
         .success()
         .stdout(predicate::str::contains("Alpha Roadmap"))
         .stdout(predicate::str::contains(
-            "│ Slug  │ Title         │ Progress        │ Priority │",
+            "│ Roadmap │ Title         │ Progress │",
         ))
         .stdout(predicate::str::contains("╭"));
 }
@@ -567,7 +567,7 @@ fn format_table_on_search() {
 }
 
 #[test]
-fn format_table_on_roadmap_show_returns_error() {
+fn format_table_on_roadmap_show_prints_a_field_table() {
     let dir = TempDir::new().unwrap();
     setup_test_data(&dir);
 
@@ -584,8 +584,9 @@ fn format_table_on_roadmap_show_returns_error() {
             "table",
         ])
         .assert()
-        .failure()
-        .stderr(predicate::str::contains("not supported"));
+        .success()
+        .stdout(predicate::str::contains("│ Field"))
+        .stdout(predicate::str::contains("│ Alpha Roadmap"));
 }
 
 #[test]
@@ -632,7 +633,7 @@ fn format_markdown_on_roadmap_list() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("| Slug |"))
+        .stdout(predicate::str::contains("| Roadmap |"))
         .stdout(predicate::str::contains("Alpha Roadmap"));
 }
 

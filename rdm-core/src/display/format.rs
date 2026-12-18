@@ -100,16 +100,16 @@ pub fn plans_label(plans: &[crate::json::PlanRefJson]) -> Option<String> {
 ///
 /// Used to decide whether a list view gains a `Tags` column at all: the column
 /// is omitted entirely when no listed item is tagged, so untagged plan repos
-/// keep their existing output shape. Shared with the task list view in the
-/// tasks extension (`rdm_ext_tasks::display`).
+/// keep their existing output shape. Shared with the task and roadmap list
+/// views (`rdm_ext_tasks::display`, `rdm_ext_roadmaps::display`).
 #[must_use]
 pub fn has_tags(tags: &Option<Vec<String>>) -> bool {
     tags.as_ref().is_some_and(|t| !t.is_empty())
 }
 
 /// Renders a tag list as a comma-space joined cell (`bug, ui`); absent or
-/// empty tags render as the empty string. Shared with the task list view in
-/// the tasks extension (`rdm_ext_tasks::display`).
+/// empty tags render as the empty string. Shared with the task and roadmap
+/// list views (`rdm_ext_tasks::display`, `rdm_ext_roadmaps::display`).
 #[must_use]
 pub fn join_tags(tags: Option<&[String]>) -> String {
     tags.map(|t| t.join(", ")).unwrap_or_default()

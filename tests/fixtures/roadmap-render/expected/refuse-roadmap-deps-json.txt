@@ -1,5 +1,12 @@
 $ rdm roadmap deps --format json --project test
-status: 1
+status: 0
 --- stdout
+[
+  {
+    "depends_on": [
+      "alpha"
+    ],
+    "slug": "beta"
+  }
+]
 --- stderr
-error: --format json is not supported for 'roadmap deps'; use --format human or omit --format

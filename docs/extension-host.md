@@ -775,10 +775,13 @@ whose output equals its `--format json` output (`op_parity`'s read rows),
 and each mutating command has one that stages the same changes (its write
 rows, run on two copies of one seeded repo).
 
-- **Generated commands.** `rdm task …` is generated from its operations
-  (see [The generated CLI](#the-generated-cli)): their adapter hints state
-  the command's interface, and their views its text and markdown output, so
-  for those commands the operation is the command.
+- **Generated commands.** `rdm task …` and `rdm roadmap …` are generated
+  from their operations (see [The generated CLI](#the-generated-cli)): their
+  adapter hints state the command's interface, and their views its text and
+  markdown output, so for those commands the operation is the command. The
+  roadmap group's other operations — `roadmap.get`, `roadmap.records`,
+  `roadmap.overview` (`rdm list`) and `roadmap.promote` (`rdm promote`) —
+  are no `rdm roadmap` command, and the phase commands stay derived.
 - **Inputs** are the command's flags in snake_case, the CLI's string
   values, clap's defaults, `additionalProperties: false`. Conflicts the
   schema cannot express, and the command's own refusals, are checked in the
@@ -1188,15 +1191,17 @@ maps them onto clap.
 **Which operations become commands.** Every operation of a trusted
 executable extension, and each built-in operation that opts in with a
 `command` hint. The tasks extension's six command operations opt in, so
-every `rdm task …` command is generated from them (`rdm task` has no
-derived command any longer); a built-in's generated command runs on the
-built-in host alone, so no executable extension is started for it. A
-built-in group that is generated takes the place of the derived one, and
-an executable's operation in that group is skipped (`first-party group`).
-A built-in operation without a `command` hint (the kernel's `doc.*`,
-`roadmap.overview`, `phase.next`, the four op-only task operations and the
-rest) has no generated command: it keeps its derived command, if it has
-one, and stays reachable through `rdm op call`.
+every `rdm task …` command is generated from them, and the roadmaps
+extension's eleven `roadmap.*` command operations do, so every `rdm roadmap
+…` command is too; a built-in's generated command runs on the built-in host
+alone, so no executable extension is started for it. A built-in group that
+is generated takes the place of the derived one, and an executable's
+operation in that group is skipped (`first-party group`). A built-in
+operation without a `command` hint (the kernel's `doc.*`, the four op-only
+task operations, `roadmap.get`, `roadmap.records`, `roadmap.overview` for
+`rdm list`, `roadmap.promote` for `rdm promote`, every `phase.*` operation,
+`tree.show` and the rest) has no generated command: it keeps its derived
+command, if it has one, and stays reachable through `rdm op call`.
 
 **Naming and collisions.** An operation's command is `rdm <group> <verb>`
 unless its `command` hint places it elsewhere: a one-word `path` is a

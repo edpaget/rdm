@@ -38,9 +38,10 @@ status: 0
 $ rdm roadmap list --project test
 status: 0
 --- stdout
-alpha — Alpha (2/4 done) [high] [tags: core]
-beta — Beta (0/1 done) [low]
-gamma — Gamma (2/2 done) [tags: cleanup]
+Roadmap  Title  Progress  Priority  Tags
+alpha    Alpha  2/4 done  high      core
+beta     Beta   0/1 done  low
+gamma    Gamma  complete            cleanup
 --- stderr
 
   (1 uncommitted change(s) — run `rdm status` for details)

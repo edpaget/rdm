@@ -481,16 +481,18 @@ fn tag_filtered_lists_are_as_before() {
         "slug": "alpha", "ref": "alpha", "review_ref": "roadmap/alpha", "title": "Alpha",
         "total_phases": 2, "done_phases": 0, "progress": "0/2 done", "tags": ["cli", "api"],
     });
-    for args in [
-        &["roadmap", "list", "--tag", "cli"][..],
-        &["list", "--tag", "cli"],
+    for (args, text) in [
+        (
+            &["roadmap", "list", "--tag", "cli"][..],
+            "Roadmap  Title  Progress  Tags\nalpha    Alpha  0/2 done  cli, api\n",
+        ),
+        (
+            &["list", "--tag", "cli"],
+            "alpha — Alpha (0/2 done) [tags: cli, api]\n",
+        ),
     ] {
         assert_eq!(demo_json(p, args), json!([alpha]), "{args:?}");
-        assert_eq!(
-            demo_stdout(p, args),
-            "alpha — Alpha (0/2 done) [tags: cli, api]\n",
-            "{args:?}"
-        );
+        assert_eq!(demo_stdout(p, args), text, "{args:?}");
     }
     let archived = &["roadmap", "list", "--archived", "--tag", "cli"];
     assert_eq!(
@@ -502,7 +504,7 @@ fn tag_filtered_lists_are_as_before() {
     );
     assert_eq!(
         demo_stdout(p, archived),
-        "beta — Beta (no phases) [tags: cli]\n"
+        "Roadmap  Title  Progress   Tags\nbeta     Beta   no phases  cli\n"
     );
 
     let search = &["search", "", "--tag", "cli"];
@@ -615,7 +617,7 @@ fn tag_writes_normalise_as_before() {
             p,
             &["roadmap", "update", "gamma", "--tags", " x ,x", "--no-edit"]
         ),
-        "Updated 'gamma'\n"
+        "Updated roadmap 'gamma'.\n"
     );
     assert_eq!(
         read("projects/demo/roadmaps/gamma/roadmap.md"),

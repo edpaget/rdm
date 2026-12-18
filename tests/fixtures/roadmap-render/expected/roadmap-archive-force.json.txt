@@ -1,7 +1,9 @@
 $ rdm roadmap archive alpha --force --format json --project test
 status: 0
 --- stdout
-Archived roadmap 'alpha' from project 'test'
+{
+  "archived": "roadmap/alpha"
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm status
@@ -26,8 +28,9 @@ Uncommitted changes:
 $ rdm roadmap list --archived --project test
 status: 0
 --- stdout
-alpha — Alpha (1/4 done) [high] [tags: core]
-old — Old (2/2 done)
+Roadmap  Title  Progress  Priority  Tags
+alpha    Alpha  1/4 done  high      core
+old      Old    complete
 --- stderr
 
   (12 uncommitted change(s) — run `rdm status` for details)

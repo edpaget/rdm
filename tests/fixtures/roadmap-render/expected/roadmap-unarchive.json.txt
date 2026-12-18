@@ -1,7 +1,9 @@
 $ rdm roadmap unarchive old --format json --project test
 status: 0
 --- stdout
-Restored roadmap 'old' to project 'test'
+{
+  "unarchived": "roadmap/old"
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm status
@@ -20,10 +22,11 @@ Uncommitted changes:
 $ rdm roadmap list --project test
 status: 0
 --- stdout
-alpha — Alpha (1/4 done) [high] [tags: core]
-beta — Beta (0/1 done) [low]
-gamma — Gamma (2/2 done) [tags: cleanup]
-old — Old (2/2 done)
+Roadmap  Title  Progress  Priority  Tags
+alpha    Alpha  1/4 done  high      core
+beta     Beta   0/1 done  low
+gamma    Gamma  complete            cleanup
+old      Old    complete
 --- stderr
 
   (6 uncommitted change(s) — run `rdm status` for details)

@@ -2,4 +2,4 @@ $ rdm roadmap depend alpha --on beta --project test
 status: 1
 --- stdout
 --- stderr
-error: failed to add dependency: cyclic dependency: adding alpha → beta would create a cycle
+error: cyclic dependency: adding alpha → beta would create a cycle

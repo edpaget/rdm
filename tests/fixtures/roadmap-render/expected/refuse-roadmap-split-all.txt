@@ -2,4 +2,4 @@ $ rdm roadmap split alpha --phases 1 2 3 4 --into delta --title Delta --project 
 status: 1
 --- stdout
 --- stderr
-error: failed to split roadmap: invalid phase selection: cannot extract all phases — source roadmap would be empty
+error: invalid phase selection: cannot extract all phases — source roadmap would be empty

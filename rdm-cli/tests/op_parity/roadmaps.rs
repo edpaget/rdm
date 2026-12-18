@@ -22,6 +22,8 @@ read_rows! {
         => "roadmap.list" { "project": "fbm", "priority": "high" },
     roadmap_list_tags: ["roadmap", "list", "--tag", "core", "--tag", "ui", "--project", "fbm"]
         => "roadmap.list" { "project": "fbm", "tag": ["core", "ui"] },
+    roadmap_deps: ["roadmap", "deps", "--project", "fbm"]
+        => "roadmap.deps" { "project": "fbm" },
     overview_project: ["list", "--project", "fbm"]
         => "roadmap.overview" { "project": "fbm" },
     overview_all: ["list", "--all"]

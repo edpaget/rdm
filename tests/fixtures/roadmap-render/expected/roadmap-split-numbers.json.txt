@@ -1,7 +1,41 @@
 $ rdm roadmap split alpha --phases 3 4 --into delta --title Delta --depends-on --format json --project test
 status: 0
 --- stdout
-Split 2 phase(s) from 'alpha' into new roadmap 'delta'
+{
+  "body": "",
+  "dependencies": [
+    "alpha"
+  ],
+  "done_phases": 0,
+  "kind": "roadmap",
+  "phases": [
+    {
+      "difficulty": "moderate",
+      "model": "large",
+      "number": 1,
+      "ref": "delta/phase-3-three",
+      "review_ref": "phase/delta/phase-3-three",
+      "status": "not-started",
+      "stem": "phase-3-three",
+      "title": "Three"
+    },
+    {
+      "number": 2,
+      "ref": "delta/phase-4-four",
+      "review_ref": "phase/delta/phase-4-four",
+      "status": "blocked",
+      "stem": "phase-4-four",
+      "title": "Four"
+    }
+  ],
+  "progress": "0/2 done",
+  "project": "test",
+  "ref": "delta",
+  "review_ref": "roadmap/delta",
+  "slug": "delta",
+  "title": "Delta",
+  "total_phases": 2
+}
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm phase list --roadmap alpha --project test
@@ -28,39 +62,39 @@ $ rdm roadmap show delta --format json --project test
 status: 0
 --- stdout
 {
-  "kind": "roadmap",
-  "project": "test",
-  "slug": "delta",
-  "ref": "delta",
-  "review_ref": "roadmap/delta",
-  "title": "Delta",
-  "total_phases": 2,
-  "done_phases": 0,
-  "progress": "0/2 done",
-  "phases": [
-    {
-      "number": 1,
-      "stem": "phase-3-three",
-      "ref": "delta/phase-3-three",
-      "review_ref": "phase/delta/phase-3-three",
-      "title": "Three",
-      "status": "not-started",
-      "difficulty": "moderate",
-      "model": "large"
-    },
-    {
-      "number": 2,
-      "stem": "phase-4-four",
-      "ref": "delta/phase-4-four",
-      "review_ref": "phase/delta/phase-4-four",
-      "title": "Four",
-      "status": "blocked"
-    }
-  ],
+  "body": "",
   "dependencies": [
     "alpha"
   ],
-  "body": ""
+  "done_phases": 0,
+  "kind": "roadmap",
+  "phases": [
+    {
+      "difficulty": "moderate",
+      "model": "large",
+      "number": 1,
+      "ref": "delta/phase-3-three",
+      "review_ref": "phase/delta/phase-3-three",
+      "status": "not-started",
+      "stem": "phase-3-three",
+      "title": "Three"
+    },
+    {
+      "number": 2,
+      "ref": "delta/phase-4-four",
+      "review_ref": "phase/delta/phase-4-four",
+      "status": "blocked",
+      "stem": "phase-4-four",
+      "title": "Four"
+    }
+  ],
+  "progress": "0/2 done",
+  "project": "test",
+  "ref": "delta",
+  "review_ref": "roadmap/delta",
+  "slug": "delta",
+  "title": "Delta",
+  "total_phases": 2
 }
 --- stderr
 

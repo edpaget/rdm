@@ -1,7 +1,7 @@
 $ rdm roadmap undepend beta --on alpha --format human --project test
 status: 0
 --- stdout
-Removed dependency: beta → alpha
+Roadmap 'beta' now depends on no roadmap.
 --- stderr
   (staged in this session's changeset — run `rdm commit` to persist)
 $ rdm roadmap deps --project test

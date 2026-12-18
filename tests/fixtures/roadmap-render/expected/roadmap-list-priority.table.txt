@@ -1,9 +1,9 @@
 $ rdm roadmap list --priority high --format table --project test
 status: 0
 --- stdout
-╭───────┬───────┬─────────────────┬──────────┬──────╮
-│ Slug  │ Title │ Progress        │ Priority │ Tags │
-├───────┼───────┼─────────────────┼──────────┼──────┤
-│ alpha │ Alpha │ 1/4 phases done │ high     │ core │
-╰───────┴───────┴─────────────────┴──────────┴──────╯
+╭─────────┬───────┬──────────┬──────────┬──────╮
+│ Roadmap │ Title │ Progress │ Priority │ Tags │
+├─────────┼───────┼──────────┼──────────┼──────┤
+│ alpha   │ Alpha │ 1/4 done │ high     │ core │
+╰─────────┴───────┴──────────┴──────────┴──────╯
 --- stderr

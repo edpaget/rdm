@@ -3,16 +3,16 @@ status: 0
 --- stdout
 # Gamma
 
-Project: test  Slug: gamma
+Project: test
+Slug: gamma
 Tags: cleanup
 Progress: 2/2 phases done
 
-| # | Phase | Status |
-|---|---|---|
-| 1 | First | done |
-| 2 | Second | done |
+#  Phase   Status
+1  First   done
+2  Second  done
 
 The gamma roadmap.
 
-Hint: rdm phase show <stem> --roadmap gamma --project test
+Hint: rdm phase show phase-1-first --roadmap gamma --project test
 --- stderr
