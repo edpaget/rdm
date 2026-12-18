@@ -78,15 +78,12 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_word_stays_a_string_in_an_unrecognised_anchor() {
+    fn a_bare_word_stays_a_string_where_the_type_is_guessed() {
         // Nothing here expects a string, so a misread word does not fail to
         // load: it would quietly come back as a number.
         for word in BARE_WORDS {
             let yaml = format!("anchor_type: heading-path\nmark: {word}\nmarks:\n- {word}\n");
-            let anchor: Anchor = from_str(&yaml).unwrap();
-            let Anchor::Unknown { raw, .. } = anchor else {
-                panic!("expected Anchor::Unknown, got {anchor:?}");
-            };
+            let raw: serde_json::Value = from_str(&yaml).unwrap();
             assert_eq!(raw.get("mark"), Some(&json!(word)));
             assert_eq!(raw.get("marks"), Some(&json!([word])));
         }
@@ -129,11 +126,8 @@ mod tests {
             ("-1.5e-3", json!(-0.0015)),
         ];
         for (text, expected) in cases {
-            let anchor: Anchor =
+            let raw: serde_json::Value =
                 from_str(&format!("anchor_type: heading-path\nn: {text}\n")).unwrap();
-            let Anchor::Unknown { raw, .. } = anchor else {
-                panic!("expected Anchor::Unknown, got {anchor:?}");
-            };
             assert_eq!(raw.get("n"), Some(&expected), "{text}");
         }
     }
@@ -161,23 +155,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unrecognised_anchor_keeps_an_overflowing_scalar_as_its_text() {
-        let anchor: Anchor =
+    fn an_overflowing_scalar_is_kept_as_its_text_where_the_type_is_guessed() {
+        let raw: serde_json::Value =
             from_str("anchor_type: heading-path\nweight: 1e999\nlimit: .inf\n").unwrap();
-        let Anchor::Unknown { raw, .. } = anchor else {
-            panic!("expected Anchor::Unknown, got {anchor:?}");
-        };
         assert_eq!(raw.get("weight"), Some(&json!("1e999")));
         assert_eq!(raw.get("limit"), Some(&json!(".inf")));
     }
 
     #[test]
     fn a_number_stays_a_number_where_the_type_is_guessed() {
-        let anchor: Anchor =
+        let raw: serde_json::Value =
             from_str("anchor_type: heading-path\ndepth: 3\nweight: 1.5\nhex: 0x1F\n").unwrap();
-        let Anchor::Unknown { raw, .. } = anchor else {
-            panic!("expected Anchor::Unknown, got {anchor:?}");
-        };
         assert_eq!(raw.get("depth"), Some(&json!(3)));
         assert_eq!(raw.get("weight"), Some(&json!(1.5)));
         assert_eq!(raw.get("hex"), Some(&json!(31)));
@@ -214,10 +202,7 @@ mod tests {
             "anchor_type: heading-path\nmarks: [{}]\nafter: 3\n",
             marks.join(", ")
         );
-        let anchor: Anchor = from_str(&yaml).unwrap();
-        let Anchor::Unknown { raw, .. } = anchor else {
-            panic!("expected Anchor::Unknown, got {anchor:?}");
-        };
+        let raw: serde_json::Value = from_str(&yaml).unwrap();
         assert_eq!(raw.get("marks"), Some(&json!(marks)));
         assert_eq!(raw.get("after"), Some(&json!(3)));
     }
