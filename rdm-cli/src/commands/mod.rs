@@ -45,8 +45,6 @@ pub mod run;
 pub mod search;
 pub mod session;
 pub mod tag;
-#[cfg(feature = "ext-tasks")]
-pub mod task;
 #[cfg(feature = "ext-roadmaps")]
 pub mod tree;
 
@@ -189,7 +187,7 @@ pub fn resolve_review_body(body_flag: Option<String>, no_edit: bool) -> Result<O
 
 /// Map a [`rdm_core::error::Error::BodyClobberRefused`] into an actionable
 /// CLI error message that points at `--clear-body`.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks", feature = "ext-plans"))]
+#[cfg(any(feature = "ext-roadmaps", feature = "ext-plans"))]
 pub fn map_body_clobber(err: anyhow::Error) -> anyhow::Error {
     let refused = matches!(
         err.downcast_ref::<rdm_core::error::Error>(),
@@ -201,15 +199,6 @@ pub fn map_body_clobber(err: anyhow::Error) -> anyhow::Error {
         || matches!(
             err.downcast_ref::<rdm_ext_plans::Error>(),
             Some(rdm_ext_plans::Error::Core(
-                rdm_core::error::Error::BodyClobberRefused
-            ))
-        );
-    // `task update`'s refusal arrives wrapped by the tasks extension.
-    #[cfg(feature = "ext-tasks")]
-    let refused = refused
-        || matches!(
-            err.downcast_ref::<rdm_ext_tasks::Error>(),
-            Some(rdm_ext_tasks::Error::Core(
                 rdm_core::error::Error::BodyClobberRefused
             ))
         );
@@ -295,7 +284,7 @@ pub fn reject_non_human(format: OutputFormat, command_name: &str) -> Result<()> 
 /// plan repo's store, the workspace the invoking environment selects, and
 /// the extension host the worktree side is called through — built only
 /// when the write asks something of it.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 pub(crate) struct CommandSite<'a> {
     store: &'a mut AppStore,
     workspace: crate::workspace::WorkspaceOwner,
@@ -303,7 +292,7 @@ pub(crate) struct CommandSite<'a> {
     host: Option<rdm_host::ExtensionHost<'static>>,
 }
 
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 impl<'a> CommandSite<'a> {
     /// The site of a write on `project` over the plan repo at `root`, with
     /// the workspace discovered as the commands discover it.
@@ -326,7 +315,7 @@ impl<'a> CommandSite<'a> {
 /// A command's write calls the worktree side as a top-level operation call
 /// of its own, through [`crate::extensions::host`], with the workspace
 /// attached; its invoking checkout is the cwd's.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
     type Store = AppStore;
 
@@ -372,7 +361,7 @@ impl rdm_extkit::status::StatusWriteSite for CommandSite<'_> {
 ///
 /// The worktree side's error, the write's refusal, then the gate setting's
 /// error, each with its own message.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_status_write<E: std::fmt::Display>(
     kit: rdm_extkit::Kit,
@@ -435,7 +424,7 @@ pub(crate) fn prepare_status_write<E: std::fmt::Display>(
 ///
 /// The gate's refusal, as its own error; in a build without `ext-gates`,
 /// a refusal of the override or of the enabled gate.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reviewed_gate_update(
     store: &mut AppStore,
@@ -493,7 +482,6 @@ pub(crate) fn reviewed_gate_update(
 /// The source binding `args` asks for.
 #[cfg(any(
     feature = "ext-roadmaps",
-    feature = "ext-tasks",
     all(feature = "git", feature = "ext-reviews")
 ))]
 pub(crate) fn source_binding(
@@ -518,7 +506,6 @@ pub(crate) fn source_binding(
     feature = "ext-roadmaps",
     feature = "ext-runs",
     feature = "ext-search",
-    feature = "ext-tasks",
     all(feature = "git", feature = "ext-reviews")
 ))]
 pub(crate) fn hosted<'a, S: rdm_core::store::VersionedStore>(
@@ -970,7 +957,7 @@ pub fn resolve_applied_commit(
 /// commit date, status, difficulty and the commit summary. `fields` is the
 /// `(status, difficulty)` of a parsed revision; an unparseable or removing
 /// revision says so instead.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 pub(crate) fn history_line<T>(
     entry: &rdm_core::ops::history::HistoryEntry<T>,
     fields: Option<(String, String)>,

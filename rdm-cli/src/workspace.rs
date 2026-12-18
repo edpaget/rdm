@@ -113,7 +113,7 @@ impl WorkspaceOwner {
 
     /// The environment a status write reads: the invoking checkout, with
     /// git's ancestry check run where the commands run it.
-    #[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+    #[cfg(feature = "ext-roadmaps")]
     pub(crate) fn status_env(&self) -> rdm_core::ops::status_write::StatusWriteEnv<'_> {
         rdm_core::ops::status_write::StatusWriteEnv {
             #[cfg(feature = "git")]

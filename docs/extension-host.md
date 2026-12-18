@@ -765,6 +765,10 @@ whose output equals its `--format json` output (`op_parity`'s read rows),
 and each mutating command has one that stages the same changes (its write
 rows, run on two copies of one seeded repo).
 
+- **Generated commands.** `rdm task …` is generated from its operations
+  (see [The generated CLI](#the-generated-cli)): their adapter hints state
+  the command's interface, and their views its text and markdown output, so
+  for those commands the operation is the command.
 - **Inputs** are the command's flags in snake_case, the CLI's string
   values, clap's defaults, `additionalProperties: false`. Conflicts the
   schema cannot express, and the command's own refusals, are checked in the
@@ -1136,10 +1140,11 @@ already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
-The first-party commands (`rdm task …`, `rdm roadmap …` and the rest) still
-call rdm's library directly rather than through the host, so a trusted
-executable's `pre-write` and `validate` subscribers see writes made through
-`rdm op call`, not writes made by those commands.
+The derived first-party commands (`rdm roadmap …` and the rest) still
+call rdm's library directly rather than through the host, and a generated
+built-in command (`rdm task …`) runs on the built-in host alone, so a
+trusted executable's `pre-write` and `validate` subscribers see writes made
+through `rdm op call`, not writes made by those commands.
 
 ## The `rdm op` entry point
 
@@ -1170,11 +1175,18 @@ group ("Operations of extension `acme`"). The schema-to-command rules are
 the host's (`rdm_host::adapter`: `CommandShape`, `Generic`); the CLI only
 maps them onto clap.
 
-**Which operations become commands.** Only those of extensions that are
-not compiled in. A built-in's operations with no derived command (the
-kernel's `doc.*`, `roadmap.overview`, `phase.next` and the rest) stay
-reachable through `rdm op call`: the derived CLI is rdm's first-party
-surface, and no derived command, its help or its output changes.
+**Which operations become commands.** Every operation of a trusted
+executable extension, and each built-in operation that opts in with a
+`command` hint. The tasks extension's six command operations opt in, so
+every `rdm task …` command is generated from them (`rdm task` has no
+derived command any longer); a built-in's generated command runs on the
+built-in host alone, so no executable extension is started for it. A
+built-in group that is generated takes the place of the derived one, and
+an executable's operation in that group is skipped (`first-party group`).
+A built-in operation without a `command` hint (the kernel's `doc.*`,
+`roadmap.overview`, `phase.next`, the four op-only task operations and the
+rest) has no generated command: it keeps its derived command, if it has
+one, and stays reachable through `rdm op call`.
 
 **Naming and collisions.** An operation's command is `rdm <group> <verb>`
 unless its `command` hint places it elsewhere: a one-word `path` is a

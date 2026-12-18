@@ -896,7 +896,7 @@ mod tests {
                     .chain(sub.get_all_aliases().map(str::to_string))
             })
             .collect();
-        assert!(names.iter().any(|name| name == "task"));
+        assert!(names.iter().any(|name| name == "project"));
         assert!(names.iter().any(|name| name == "op"));
         for name in &names {
             let name = name.as_str();
@@ -1070,7 +1070,7 @@ mod tests {
             ),
             spec("zz.help", object(json!({}), &[]), AdapterHints::default()),
             spec(
-                "task.extra",
+                "project.extra",
                 object(json!({}), &[]),
                 AdapterHints::default(),
             ),
@@ -1120,7 +1120,7 @@ mod tests {
         for op in ["help.me", "ext.me", "op.me"] {
             assert!(matches!(skipped[op], SkipReason::ReservedGroup(_)), "{op}");
         }
-        for op in ["task.extra", "init.me"] {
+        for op in ["project.extra", "init.me"] {
             assert!(matches!(skipped[op], SkipReason::DerivedGroup(_)), "{op}");
         }
         assert!(!skipped.contains_key("zz.fine"));
@@ -1130,12 +1130,12 @@ mod tests {
         let message = surface
             .skipped
             .iter()
-            .find(|skipped| skipped.op == "task.extra")
+            .find(|skipped| skipped.op == "project.extra")
             .unwrap()
             .to_string();
-        assert!(message.contains("rdm task"), "{message}");
+        assert!(message.contains("rdm project"), "{message}");
         assert!(
-            message.contains("rdm op call task.extra --input"),
+            message.contains("rdm op call project.extra --input"),
             "{message}"
         );
 
@@ -1455,86 +1455,6 @@ mod tests {
         surface.augment(Cli::command()).debug_assert();
     }
 
-    /// What a user can observe of one argument of a command.
-    #[cfg(feature = "ext-tasks")]
-    #[derive(Debug, PartialEq, Eq)]
-    struct ArgFacts {
-        required: bool,
-        takes_value: bool,
-        num_args: Option<String>,
-        delimiter: Option<char>,
-        defaults: Vec<String>,
-    }
-
-    /// How a user names `arg` on the command line: `--<long>`, or `#<index>`
-    /// for a positional.
-    #[cfg(feature = "ext-tasks")]
-    fn arg_key(arg: &Arg) -> Option<String> {
-        arg.get_long()
-            .map(|long| format!("--{long}"))
-            .or_else(|| arg.get_index().map(|index| format!("#{index}")))
-    }
-
-    /// Every argument of the built `command`, by [`arg_key`], with its facts.
-    #[cfg(feature = "ext-tasks")]
-    fn interface(command: &Command) -> BTreeMap<String, ArgFacts> {
-        command
-            .get_arguments()
-            .filter_map(|arg| {
-                let facts = ArgFacts {
-                    required: arg.is_required_set(),
-                    takes_value: takes_value(arg),
-                    num_args: arg.get_num_args().map(|range| format!("{range:?}")),
-                    delimiter: arg.get_value_delimiter(),
-                    defaults: arg
-                        .get_default_values()
-                        .iter()
-                        .map(|value| value.to_string_lossy().into_owned())
-                        .collect(),
-                };
-                Some((arg_key(arg)?, facts))
-            })
-            .collect()
-    }
-
-    /// The conflicting pairs of the built `command`, by [`arg_key`], each
-    /// pair ordered.
-    #[cfg(feature = "ext-tasks")]
-    fn conflicts(command: &Command) -> BTreeSet<(String, String)> {
-        command
-            .get_arguments()
-            .flat_map(|arg| {
-                command
-                    .get_arg_conflicts_with(arg)
-                    .into_iter()
-                    .filter_map(move |other| {
-                        let (a, b) = (arg_key(arg)?, arg_key(other)?);
-                        Some(if a < b { (a, b) } else { (b, a) })
-                    })
-            })
-            .collect()
-    }
-
-    /// The verbs of the built `group`, without clap's `help`.
-    #[cfg(feature = "ext-tasks")]
-    fn verbs(group: &Command) -> BTreeSet<String> {
-        group
-            .get_subcommands()
-            .map(|sub| sub.get_name().to_string())
-            .filter(|name| name != "help")
-            .collect()
-    }
-
-    /// What each task command needs given to parse at all.
-    #[cfg(feature = "ext-tasks")]
-    fn baseline(verb: &str) -> Vec<&'static str> {
-        match verb {
-            "list" => Vec::new(),
-            "merge" => vec!["s", "--from", "x"],
-            _ => vec!["s"],
-        }
-    }
-
     #[cfg(feature = "ext-tasks")]
     #[test]
     fn every_task_command_is_generated_by_the_tasks_extension() {
@@ -1554,61 +1474,174 @@ mod tests {
         }
     }
 
+    /// What a user can observe of `arg`, as one line: how it is named
+    /// (`--<long>`, or `#<index>` for a positional), whether it is required,
+    /// how many values it takes, whether it repeats, how its values split,
+    /// its default and the values it accepts.
+    #[cfg(feature = "ext-tasks")]
+    fn arg_fact(arg: &Arg) -> String {
+        let mut fact = arg
+            .get_long()
+            .map(|long| format!("--{long}"))
+            .or_else(|| arg.get_index().map(|index| format!("#{index}")))
+            .unwrap_or_default();
+        if arg.is_required_set() {
+            fact.push_str(" required");
+        }
+        if takes_value(arg) {
+            let range = arg.get_num_args().expect("a built argument's arity");
+            let arity = match (range.min_values(), range.max_values()) {
+                (min, max) if min == max => format!(" takes {min}"),
+                (min, usize::MAX) => format!(" takes {min}.."),
+                (min, max) => format!(" takes {min}..={max}"),
+            };
+            fact.push_str(&arity);
+            if matches!(arg.get_action(), ArgAction::Append) {
+                fact.push_str(" repeatable");
+            }
+            if let Some(delimiter) = arg.get_value_delimiter() {
+                fact.push_str(&format!(" split '{delimiter}'"));
+            }
+            for default in arg.get_default_values() {
+                fact.push_str(&format!(" default {}", default.to_string_lossy()));
+            }
+            let accepted: Vec<String> = arg
+                .get_possible_values()
+                .iter()
+                .map(|value| value.get_name().to_string())
+                .collect();
+            if !accepted.is_empty() {
+                fact.push_str(&format!(" one of {}", accepted.join("|")));
+            }
+        }
+        fact
+    }
+
+    /// The interface of the built `verb` command: one [`arg_fact`] line per
+    /// argument but the global ones and `--help`, sorted, then one `a × b`
+    /// line per conflicting pair.
+    #[cfg(feature = "ext-tasks")]
+    fn interface_of(verb: &Command) -> Vec<String> {
+        let own = |arg: &&Arg| !arg.is_global_set() && arg.get_long() != Some("help");
+        let mut facts: Vec<String> = verb.get_arguments().filter(own).map(arg_fact).collect();
+        facts.sort();
+        let key = |arg: &Arg| {
+            arg_fact(arg)
+                .split(' ')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mut conflicts: BTreeSet<String> = BTreeSet::new();
+        for arg in verb.get_arguments().filter(own) {
+            for other in verb.get_arg_conflicts_with(arg) {
+                let (a, b) = (key(arg), key(other));
+                let (a, b) = if a < b { (a, b) } else { (b, a) };
+                conflicts.insert(format!("{a} × {b}"));
+            }
+        }
+        facts.extend(conflicts);
+        facts
+    }
+
+    /// The interface every `rdm task` command had as a derived command, which
+    /// the generated ones keep: see [`interface_of`].
+    #[cfg(feature = "ext-tasks")]
+    const TASK_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "create",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--no-edit",
+                "--no-plan-review",
+                "--priority takes 1 default medium one of low|medium|high|critical",
+                "--project takes 1",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+            ],
+        ),
+        ("history", &["#1 required takes 1", "--project takes 1"]),
+        (
+            "list",
+            &[
+                "--active",
+                "--priority takes 1 one of low|medium|high|critical",
+                "--project takes 1",
+                "--status takes 1 one of open|in-progress|needs-review|reviewed|done|blocked|wont-fix|all",
+                "--tag takes 1 repeatable",
+                "--active × --status",
+            ],
+        ),
+        (
+            "merge",
+            &[
+                "#1 required takes 1",
+                "--from required takes 1.. repeatable split ','",
+                "--no-edit",
+                "--project takes 1",
+            ],
+        ),
+        (
+            "show",
+            &[
+                "#1 required takes 1",
+                "--at takes 1",
+                "--no-body",
+                "--numbered",
+                "--project takes 1",
+                "--no-body × --numbered",
+            ],
+        ),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--add-tag takes 1 repeatable split ','",
+                "--base takes 1",
+                "--body takes 1",
+                "--clear-body",
+                "--clear-reason",
+                "--commit takes 1",
+                "--expected-branch takes 1",
+                "--expected-head takes 1",
+                "--no-code",
+                "--no-edit",
+                "--override-gate takes 1",
+                "--priority takes 1 one of low|medium|high|critical",
+                "--project takes 1",
+                "--reason takes 1",
+                "--remove-tag takes 1 repeatable split ','",
+                "--source takes 1",
+                "--start-commit takes 1",
+                "--status takes 1 one of open|in-progress|needs-review|reviewed|done|blocked|wont-fix",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+                "--add-tag × --tags",
+                "--body × --clear-body",
+                "--clear-reason × --reason",
+                "--remove-tag × --tags",
+            ],
+        ),
+    ];
+
     #[cfg(feature = "ext-tasks")]
     #[test]
-    fn every_task_command_keeps_its_derived_interface() {
+    fn every_task_command_keeps_its_interface() {
         let (_, surface) = first_party();
-        let mut generated = surface.augment(Cli::command());
-        let mut derived = Cli::command();
-        generated.build();
-        derived.build();
-        let generated_group = generated.find_subcommand("task").unwrap();
-        let derived_group = derived.find_subcommand("task").unwrap();
-        assert_eq!(verbs(generated_group), verbs(derived_group));
-        for verb in verbs(derived_group) {
-            let ours = generated_group.find_subcommand(&verb).unwrap();
-            let theirs = derived_group.find_subcommand(&verb).unwrap();
-            assert_eq!(interface(ours), interface(theirs), "task {verb}");
-            assert_eq!(conflicts(ours), conflicts(theirs), "task {verb}");
-            // Every value the generated command accepts the derived one
-            // accepts, and a value outside the set neither does.
-            let parses = |root: &Command, extra: &[&str]| {
-                let mut args = vec!["rdm", "task", verb.as_str()];
-                args.extend(baseline(&verb));
-                args.extend(extra);
-                root.clone().try_get_matches_from(args).is_ok()
-            };
-            assert!(parses(&generated, &[]), "task {verb}");
-            assert!(parses(&derived, &[]), "task {verb}");
-            for arg in ours.get_arguments().filter(|arg| takes_value(arg)) {
-                let Some(long) = arg.get_long() else {
-                    continue;
-                };
-                let flag = format!("--{long}");
-                let values: Vec<String> = arg
-                    .get_possible_values()
-                    .iter()
-                    .map(|value| value.get_name().to_string())
-                    .collect();
-                for value in &values {
-                    assert!(
-                        parses(&derived, &[&flag, value]),
-                        "task {verb} {flag} {value}"
-                    );
-                    assert!(
-                        parses(&generated, &[&flag, value]),
-                        "task {verb} {flag} {value}"
-                    );
-                }
-                if !values.is_empty() {
-                    for root in [&generated, &derived] {
-                        assert!(
-                            !parses(root, &[&flag, "not-a-value"]),
-                            "task {verb} {flag} not-a-value"
-                        );
-                    }
-                }
-            }
+        let mut augmented = surface.augment(Cli::command());
+        augmented.build();
+        let group = augmented.find_subcommand("task").unwrap();
+        let verbs: BTreeSet<&str> = group
+            .get_subcommands()
+            .map(Command::get_name)
+            .filter(|name| *name != "help")
+            .collect();
+        let pinned: BTreeSet<&str> = TASK_INTERFACE.iter().map(|(verb, _)| *verb).collect();
+        assert_eq!(verbs, pinned);
+        for (verb, expected) in TASK_INTERFACE {
+            let actual = interface_of(group.find_subcommand(verb).unwrap());
+            assert_eq!(actual, *expected, "task {verb}: {actual:#?}");
         }
     }
 }

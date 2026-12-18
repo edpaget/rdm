@@ -1,6 +1,5 @@
 #[cfg(any(
     feature = "ext-roadmaps",
-    feature = "ext-tasks",
     feature = "ext-plans",
     feature = "ext-runs",
     all(feature = "git", feature = "ext-reviews")
@@ -18,8 +17,6 @@ use rdm_ext_roadmaps::model::Phase;
 use rdm_ext_runs::model::Run;
 #[cfg(feature = "ext-search")]
 use rdm_ext_search::search::SearchResult;
-#[cfg(feature = "ext-tasks")]
-use rdm_ext_tasks::model::Task;
 use tabled::builder::Builder;
 use tabled::settings::peaker::Priority;
 use tabled::settings::{Style, Width};
@@ -90,39 +87,6 @@ pub fn format_phase_table(phases: &[(String, Document<Phase>)]) -> String {
         })
         .collect();
     build_table(["#", "Phase", "Status", "Stem"], rows)
-}
-
-/// Renders tasks as a table.
-///
-/// A trailing `Tags` column is appended after `Priority` only when at least
-/// one listed task carries a non-empty tag list; untagged rows render an
-/// empty cell.
-#[cfg(feature = "ext-tasks")]
-pub fn format_task_table(tasks: &[(String, Document<Task>)]) -> String {
-    if tasks.is_empty() {
-        return "No tasks found.\n".to_string();
-    }
-    let show_tags = tasks.iter().any(|(_, doc)| has_tags(&doc.frontmatter.tags));
-    let rows = tasks
-        .iter()
-        .map(|(slug, doc)| {
-            let mut row = vec![
-                slug.clone(),
-                doc.frontmatter.title.clone(),
-                doc.frontmatter.status.to_string(),
-                doc.frontmatter.priority.to_string(),
-            ];
-            if show_tags {
-                row.push(join_tags(doc.frontmatter.tags.as_deref()));
-            }
-            row
-        })
-        .collect();
-    let mut headers = vec!["Slug", "Title", "Status", "Priority"];
-    if show_tags {
-        headers.push("Tags");
-    }
-    build_table_dyn(headers, rows)
 }
 
 /// Renders implementation plans as a table.
@@ -236,14 +200,14 @@ fn capitalized(kind: &str) -> String {
 
 /// Returns whether `tags` holds at least one tag — the gate for emitting a
 /// conditional trailing `Tags` column.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 fn has_tags(tags: &Option<Vec<String>>) -> bool {
     tags.as_ref().is_some_and(|t| !t.is_empty())
 }
 
 /// Renders a tag list as a comma-space joined cell (`bug, ui`); absent or
 /// empty tags render as the empty string.
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 fn join_tags(tags: Option<&[String]>) -> String {
     tags.map(|t| t.join(", ")).unwrap_or_default()
 }
@@ -286,32 +250,6 @@ mod tests {
         Review, ReviewComment, ReviewCommentStatus, ReviewState, Verdict,
     };
 
-    #[cfg(feature = "ext-tasks")]
-    fn task_doc(slug: &str, tags: Option<Vec<String>>) -> (String, Document<Task>) {
-        use rdm_core::model::Priority;
-        use rdm_ext_tasks::model::TaskStatus;
-        let doc = Document {
-            frontmatter: Task {
-                project: "fbm".to_string(),
-                title: slug.to_string(),
-                status: TaskStatus::Open,
-                priority: Priority::Medium,
-                created: chrono::NaiveDate::from_ymd_opt(2026, 3, 15).unwrap(),
-                tags,
-                completed: None,
-                commit: None,
-                review_sha: None,
-                review_branch: None,
-                started_head: None,
-                close_reason: None,
-                gate_override: None,
-            },
-            body: String::new(),
-            unknown: rdm_core::document::UnknownKeys::default(),
-        };
-        (slug.to_string(), doc)
-    }
-
     fn roadmap_entry(slug: &str, tags: Option<Vec<String>>) -> RoadmapWithPhases {
         use rdm_ext_roadmaps::model::Roadmap;
         let doc = Document {
@@ -330,22 +268,6 @@ mod tests {
         (doc, Vec::new())
     }
 
-    #[cfg(feature = "ext-tasks")]
-    #[test]
-    fn task_table_appends_tags_column_only_when_tagged() {
-        let untagged = vec![task_doc("plain", None)];
-        let out = format_task_table(&untagged);
-        assert!(!out.contains("Tags"), "unexpected Tags column in:\n{out}");
-
-        let mixed = vec![
-            task_doc("tagged", Some(vec!["bug".to_string(), "ui".to_string()])),
-            task_doc("plain", None),
-        ];
-        let out = format_task_table(&mixed);
-        assert!(out.contains("Tags"), "missing Tags column in:\n{out}");
-        assert!(out.contains("bug, ui"), "missing joined tags in:\n{out}");
-    }
-
     #[test]
     fn roadmap_table_appends_tags_column_only_when_tagged() {
         let untagged = vec![roadmap_entry("plain-rm", None)];
@@ -359,14 +281,6 @@ mod tests {
         let out = format_roadmap_table(&mixed);
         assert!(out.contains("Tags"), "missing Tags column in:\n{out}");
         assert!(out.contains("bug, ui"), "missing joined tags in:\n{out}");
-    }
-
-    #[cfg(feature = "ext-tasks")]
-    #[test]
-    fn tags_column_omitted_for_empty_tag_lists() {
-        let tasks = vec![task_doc("empty", Some(vec![]))];
-        let out = format_task_table(&tasks);
-        assert!(!out.contains("Tags"), "unexpected Tags column in:\n{out}");
     }
 
     fn review_doc() -> (String, Document<Review>) {

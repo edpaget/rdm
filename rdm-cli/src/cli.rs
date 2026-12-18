@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::AnchorState;
-#[cfg(any(feature = "ext-roadmaps", feature = "ext-tasks"))]
+#[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::Priority;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::{Difficulty, ModelTier};
@@ -28,10 +28,6 @@ use rdm_ext_roadmaps::model::PhaseStatus;
 use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::RunDriver;
-#[cfg(feature = "ext-tasks")]
-use rdm_ext_tasks::model::TaskStatus;
-#[cfg(feature = "ext-tasks")]
-use rdm_ext_tasks::ops::TaskStatusFilter;
 
 #[derive(Parser)]
 #[command(
@@ -130,12 +126,6 @@ pub(crate) enum Command {
     Phase {
         #[command(subcommand)]
         command: PhaseCommand,
-    },
-    /// Manage tasks.
-    #[cfg(feature = "ext-tasks")]
-    Task {
-        #[command(subcommand)]
-        command: TaskCommand,
     },
     /// List and call the operations registered by rdm's extensions
     /// (experimental; the operation surface is not yet stable).
@@ -704,7 +694,7 @@ pub(crate) enum ProjectCommand {
 }
 
 impl Command {
-    /// Whether this is a `roadmap`/`phase`/`task`/`plan show --numbered`,
+    /// Whether this is a `roadmap`/`phase`/`plan show --numbered`,
     /// whose output is always the numbered body and never JSON or a table.
     pub(crate) fn is_numbered_show(&self) -> bool {
         match self {
@@ -714,10 +704,6 @@ impl Command {
             }
             | Command::Phase {
                 command: PhaseCommand::Show { numbered, .. },
-            } => *numbered,
-            #[cfg(feature = "ext-tasks")]
-            Command::Task {
-                command: TaskCommand::Show { numbered, .. },
             } => *numbered,
             #[cfg(feature = "ext-plans")]
             Command::Plan {
@@ -1425,182 +1411,6 @@ impl From<RunEndArg> for rdm_ext_runs::ops::RunEnd {
             RunEndArg::Abandoned => Self::Abandoned,
         }
     }
-}
-
-#[cfg(feature = "ext-tasks")]
-#[derive(Subcommand)]
-pub(crate) enum TaskCommand {
-    /// Create a new task.
-    Create {
-        /// Task slug.
-        slug: String,
-        /// Human-readable title.
-        #[arg(long)]
-        title: Option<String>,
-        /// Project to create the task in.
-        #[arg(long)]
-        project: Option<String>,
-        /// Priority level.
-        #[arg(long, default_value = "medium")]
-        priority: Priority,
-        /// Comma-separated tags.
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Body content for the task. Accepts any text verbatim (backticks,
-        /// em-dashes, other Unicode/punctuation included) and always takes
-        /// precedence over stdin — stdin is never read once this is set.
-        #[arg(long)]
-        body: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-        /// Deprecated: no longer has any effect — creation never stamps a
-        /// tag, so there is nothing to skip.
-        #[arg(long)]
-        no_plan_review: bool,
-    },
-    /// Show a task.
-    Show {
-        /// Task slug.
-        slug: String,
-        /// Project the task belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress body content in output.
-        #[arg(long)]
-        no_body: bool,
-        /// Read the body as it was at a specific git revision.
-        #[arg(long)]
-        at: Option<String>,
-        /// Print only the body, each line prefixed with its 1-based number
-        /// (`cat -n` style: the number right-aligned in 6 columns, a tab,
-        /// then the line) — the numbering `review comment --line` anchors
-        /// to. Composes with `--at`; refused with `--format json`/`table`.
-        #[arg(long, conflicts_with = "no_body")]
-        numbered: bool,
-    },
-    /// List every committed revision of a task, oldest first, with its
-    /// status at that revision (`--format json`: the full frontmatter and
-    /// body of each).
-    History {
-        /// Task slug.
-        slug: String,
-        /// Project the task belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Update a task.
-    Update {
-        /// Task slug.
-        slug: String,
-        /// Project the task belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// New title (renames the task in place; the slug is unchanged).
-        #[arg(long)]
-        title: Option<String>,
-        /// New status.
-        #[arg(long)]
-        status: Option<TaskStatus>,
-        /// New priority.
-        #[arg(long)]
-        priority: Option<Priority>,
-        /// New comma-separated tags (replaces existing).
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Add tag(s) to the current list; others are kept. Repeatable and
-        /// comma-separated.
-        #[arg(long = "add-tag", value_delimiter = ',', conflicts_with = "tags")]
-        add_tag: Vec<String>,
-        /// Remove tag(s) from the current list; others are kept, and removing
-        /// the last tag leaves none. Repeatable and comma-separated.
-        #[arg(long = "remove-tag", value_delimiter = ',', conflicts_with = "tags")]
-        remove_tag: Vec<String>,
-        /// Body content for the task. Accepts any text verbatim (backticks,
-        /// em-dashes, other Unicode/punctuation included) and always takes
-        /// precedence over stdin — stdin is never read once this is set.
-        #[arg(long, conflicts_with = "clear_body")]
-        body: Option<String>,
-        /// Clear an existing body (replace it with an empty string).
-        #[arg(long, conflicts_with = "body")]
-        clear_body: bool,
-        /// Git commit SHA to associate with this task.
-        #[arg(long)]
-        commit: Option<String>,
-        /// Reason to record when parking this task blocked or closing/retiring it
-        /// (e.g. why it is blocked, or why it was marked wont-fix). Preserved
-        /// across later status changes.
-        #[arg(long, conflicts_with = "clear_reason")]
-        reason: Option<String>,
-        /// Remove the recorded close reason from this task.
-        #[arg(long, conflicts_with = "reason")]
-        clear_reason: bool,
-        /// Operator bypass of the `reviewed` gate's record checks, with the
-        /// reason recorded on the task.
-        ///
-        /// Waives the approved-plan and approving-change-review preconditions
-        /// only — a dirty worktree still refuses. Requires
-        /// `--status reviewed`. Operator-only: it is for a human who has
-        /// decided to waive the record checks, and no automated lane passes
-        /// it.
-        #[arg(long, value_name = "REASON")]
-        override_gate: Option<String>,
-        /// Records this task's write-once `started_head` — the full commit
-        /// SHA the task's worktree was at when the task's own work began —
-        /// so `rdm review source`'s default base reviews exactly this
-        /// task's commits.
-        ///
-        /// Independent of `--status`: pass alone, or combined with any
-        /// status transition. Refuses to overwrite an already-recorded
-        /// value. The dispatch skill records this from its pinned head
-        /// immediately before the task's first implementer dispatch.
-        #[arg(long, value_name = "SHA")]
-        start_commit: Option<String>,
-        #[command(flatten)]
-        source: Box<ReviewSourceArgs>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// Merge one or more duplicate tasks into a survivor.
-    ///
-    /// Unions the sources' tags into the survivor, appends each source body to
-    /// the survivor under a `## Merged from task <slug>` heading, and closes
-    /// every source `wont-fix` with a `superseded by task/<survivor>` pointer.
-    /// Idempotent: re-running the same merge is a no-op.
-    Merge {
-        /// Survivor task slug (the task that absorbs the sources).
-        survivor: String,
-        /// Source task slug(s) to fold into the survivor (repeatable,
-        /// comma-separated).
-        #[arg(long = "from", value_delimiter = ',', required = true, num_args = 1..)]
-        from: Vec<String>,
-        /// Project the tasks belong to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// List tasks.
-    List {
-        /// Project to list tasks for.
-        #[arg(long)]
-        project: Option<String>,
-        /// Filter by status (open, in-progress, needs-review, reviewed, done, blocked, wont-fix, or all).
-        #[arg(long)]
-        status: Option<TaskStatusFilter>,
-        /// Show only active work: in-progress, needs-review, and reviewed
-        /// tasks.
-        #[arg(long, conflicts_with = "status")]
-        active: bool,
-        /// Filter by priority.
-        #[arg(long)]
-        priority: Option<Priority>,
-        /// Filter by tag. Repeat to require multiple tags (AND).
-        #[arg(long = "tag")]
-        tags: Vec<String>,
-    },
 }
 
 #[derive(Subcommand)]

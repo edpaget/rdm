@@ -5,15 +5,15 @@
 //! The crate owns tasks' logic: the task operations ([`ops`]: create,
 //! update with its transition stamping, close reasons, merge, the fold of a
 //! consolidated task, and the list filter), their refusals ([`Error`]), and their
-//! JSON ([`json`]) and human output ([`display`]).
+//! JSON ([`json`]) and the views of their output ([`display`]).
 //!
-//! It offers the task commands that print JSON as host operations —
-//! `task.list`, `task.show`, `task.history`, `task.create`, `task.update`,
-//! and `task.merge` ([`TasksExtension`]) — over the same
-//! [`ops`] functions the `rdm task …` commands call
-//! directly. Each operation runs them over a [`rdm_host::HostStore`], so
-//! every read and write goes through the host, and returns the same JSON
-//! value the matching `rdm task … --format json` command prints.
+//! It offers the task commands as host operations — `task.list`,
+//! `task.show`, `task.history`, `task.create`, `task.update`, and
+//! `task.merge` ([`TasksExtension`]) — over its [`ops`] functions. Each
+//! operation runs them over a [`rdm_host::HostStore`], so every read and
+//! write goes through the host, and carries the adapter hints and the view
+//! from which `rdm task …` is generated: its JSON is the operation's
+//! output.
 //!
 //! Four operations have no command; they are how every other extension
 //! reads and writes a task (through `rdm_extkit::items::PlanItems`), never

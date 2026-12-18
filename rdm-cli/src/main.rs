@@ -220,20 +220,6 @@ fn run() -> Result<()> {
             )?;
         }
 
-        #[cfg(feature = "ext-tasks")]
-        Command::Task { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::task::run(
-                command,
-                &mut store,
-                &root,
-                &repo_config,
-                &raw_repo_config,
-                &global_config,
-                format,
-            )?;
-        }
-
         Command::Op { command } => commands::op::run(command, &root, &global_config, format)?,
 
         #[cfg(feature = "ext-plans")]
