@@ -1,6 +1,6 @@
 //! `rdm <group> <verb>`: one generated command — an operation of a trusted
 //! executable extension — run as a repo command, its input refused before
-//! anything opens when it is invalid, and its output printed in the
+//! anything runs when it is invalid, and its output printed in the
 //! requested format.
 
 use std::collections::BTreeMap;
@@ -8,8 +8,8 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use rdm_core::config::GlobalConfig;
-use rdm_host::adapter::{CommandShape, Generic, ParamSource, Raw};
-use rdm_host::{ExtensionHost, RenderFormat, Warning};
+use rdm_host::adapter::{CommandShape, Generic, NO_EDIT_FLAG, ParamSource, Raw};
+use rdm_host::{AdapterAction, BodyInput, ExtensionHost, RenderFormat, Warning};
 use serde_json::Value;
 
 use crate::OutputFormat;
@@ -19,6 +19,9 @@ use crate::generated::GeneratedOp;
 pub(crate) struct Invocation {
     /// Each parameter's raw value, by property.
     pub(crate) raw: BTreeMap<String, Raw>,
+    /// The adapter flags given, by flag: `None` for a switch (the editor
+    /// body's `--no-edit` among them), the value for a context flag.
+    pub(crate) adapter_flags: BTreeMap<String, Option<String>>,
     /// `--root` / `RDM_ROOT`.
     pub(crate) root: Option<PathBuf>,
     /// `--format`.
@@ -28,6 +31,14 @@ pub(crate) struct Invocation {
 /// Runs `op` with `invocation` against the plan repo, opened as every
 /// repo command opens it ([`crate::paths::open_repo`]), and prints its
 /// output.
+///
+/// Before the call it fills in what the adapter resolves: the project, when
+/// the operation hints one and it was not given (`RDM_PROJECT`, else the
+/// repo's `default_project`), the body as the operation's body input says,
+/// and each context flag's call-context entry. A numbered flag prints only
+/// the output property it names, numbered, and is refused with an explicit
+/// `--format json` or `table`. After a read-only operation the uncommitted
+/// hint is printed, as every read command prints it.
 pub(crate) fn run(
     host: &mut ExtensionHost<'_>,
     op: &GeneratedOp,
@@ -36,31 +47,86 @@ pub(crate) fn run(
 ) -> Result<()> {
     let Invocation {
         mut raw,
+        adapter_flags,
         root,
         format,
     } = invocation;
     let repo = crate::paths::open_repo(root, format, global, Some(host))?;
     repo.require_plan_repo()?;
 
-    resolve_body(&op.shape, &mut raw)?;
+    let numbered = op
+        .shape
+        .numbered()
+        .filter(|(flag, _)| adapter_flags.contains_key(&flag.flag));
+    if let Some((flag, _)) = numbered
+        && let Some(explicit @ (OutputFormat::Json | OutputFormat::Table)) = format
+    {
+        bail!(
+            "--{} prints the plain numbered body and cannot be combined with --format {explicit}; \
+             drop --format (or use --format human/markdown)",
+            flag.flag
+        );
+    }
+    if let Some(project) = &op.shape.project
+        && !raw.contains_key(project)
+    {
+        let resolved = crate::paths::resolve_project(None, &repo.config)?;
+        raw.insert(project.clone(), Raw::Values(vec![resolved]));
+    }
+    resolve_body(
+        &op.shape,
+        &mut raw,
+        adapter_flags.contains_key(NO_EDIT_FLAG),
+    )?;
     let input = checked_input(host, &op.shape, &raw)?;
 
-    let context = super::op::call_context(&[])?;
+    let mut context = super::op::call_context(&[])?;
+    for flag in &op.shape.adapter_flags {
+        if let AdapterAction::Context { key, .. } = &flag.action
+            && let Some(Some(value)) = adapter_flags.get(&flag.flag)
+        {
+            context = context
+                .with_entry(key, Value::String(value.clone()))
+                .map_err(|err| anyhow!("--{}: {err}", flag.flag))?;
+        }
+    }
     let outcome = super::op::invoke(host, &repo.root, &op.spec.name, input, &context)?;
-    print_output(host, op, &outcome.output, &outcome.warnings, repo.format)?;
+    if let Some((_, property)) = numbered {
+        super::op::print_warnings(&outcome.warnings);
+        let body = outcome.output.get(property).and_then(Value::as_str);
+        print!(
+            "{}",
+            rdm_core::display::render_numbered_body(body.unwrap_or_default())
+        );
+    } else {
+        print_output(host, op, &outcome.output, &outcome.warnings, repo.format)?;
+    }
+    if !op.spec.mutates {
+        super::maybe_print_uncommitted_hint(&super::make_store(&repo.root)?);
+    }
     super::op::report(&outcome, op.spec.mutates);
     Ok(())
 }
 
-/// Fills in a required body that `--body` did not give from piped stdin —
-/// the create family's rule: `--body` is authoritative, trailing newlines
-/// are trimmed, and no editor opens. An optional body is `--body` only, so
-/// stdin is never read.
-fn resolve_body(shape: &CommandShape, raw: &mut BTreeMap<String, Raw>) -> Result<()> {
+/// Fills in a body that `--body` did not give, as the operation's body input
+/// says: from piped stdin (`piped`), or from piped stdin and else an editor
+/// unless `no_edit` (`editor`) — the create family's rule: `--body` is
+/// authoritative and trailing newlines are trimmed. A `flag` body is
+/// `--body` only, so stdin is never read.
+fn resolve_body(
+    shape: &CommandShape,
+    raw: &mut BTreeMap<String, Raw>,
+    no_edit: bool,
+) -> Result<()> {
+    let no_edit = match shape.body_input {
+        BodyInput::Flag => return Ok(()),
+        BodyInput::Piped => true,
+        BodyInput::Editor => no_edit,
+    };
     let Some(body) = shape
         .params
         .iter()
-        .find(|param| param.source == ParamSource::Body && param.required)
+        .find(|param| param.source == ParamSource::Body)
     else {
         return Ok(());
     };
@@ -68,7 +134,7 @@ fn resolve_body(shape: &CommandShape, raw: &mut BTreeMap<String, Raw>) -> Result
         Some(Raw::Values(values)) => values.into_iter().last(),
         _ => None,
     };
-    if let Some(text) = super::resolve_body(given, true)? {
+    if let Some(text) = super::resolve_body(given, no_edit)? {
         raw.insert(body.property.clone(), Raw::Values(vec![text]));
     }
     Ok(())
@@ -107,8 +173,8 @@ fn checked_input(
         },
     };
     let mut message = format!(
-        "invalid input for `rdm {} {}` — nothing ran:",
-        shape.group, shape.verb
+        "invalid input for `rdm {}` — nothing ran:",
+        shape.path.join(" ")
     );
     for problem in problems {
         message.push_str(&format!("\n  {problem}"));

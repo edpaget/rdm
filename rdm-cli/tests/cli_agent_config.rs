@@ -1412,12 +1412,14 @@ fn agent_config_command_reference_includes_a_trusted_extensions_commands() {
     named.sort();
     assert_eq!(named, registered(&fx));
 
-    // What `rdm acme --help` lists is what the reference gives acme's
-    // operations; the rest, `acme.help` among them, are on the op-call line.
+    // What `rdm acme --help` lists — and the top-level verbs `rdm --help`
+    // lists for acme — is what the reference gives acme's operations; the
+    // rest, `acme.help` among them, are on the op-call line.
     let verbs: BTreeSet<String> = commands_in(&fx.run_ok(&["acme", "--help"]))
         .into_iter()
         .filter(|verb| verb != "help")
         .collect();
+    let roots: BTreeSet<String> = commands_in(&fx.run_ok(&["--help"])).into_iter().collect();
     assert!(!verbs.is_empty());
     let acme: Vec<String> = fx
         .operations()
@@ -1436,6 +1438,8 @@ fn agent_config_command_reference_includes_a_trusted_extensions_commands() {
         if verbs.contains(verb) {
             assert_eq!(command, Some(format!("acme {verb}")), "{operation}");
             generated.insert(verb.to_string());
+        } else if roots.contains(&format!("acme-{verb}")) {
+            assert_eq!(command, Some(format!("acme-{verb}")), "{operation}");
         } else {
             assert_eq!(command, None, "{operation}");
         }

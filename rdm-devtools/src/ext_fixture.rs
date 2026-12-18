@@ -49,12 +49,23 @@
 //! - `<n>.items {count?}` returns `count` (2 by default) objects
 //!   `{id: "item-<i>", title: "Item <i>", done: <i is even>}`, `i` from 1,
 //!   under an output schema of an array of objects;
+//! - `<n>.compose {project, slug, body?, labels?, from?, level?, since?}`
+//!   returns `{input, reason, body}`: its input, the call context's
+//!   `fixture.reason` entry and the body (empty when none) — for the hints
+//!   that state a whole command interface: `slug` positional, `project`
+//!   resolved by the adapter, an editor body, `--label` (respelled, commas
+//!   kept), `--from` (several values), `level` defaulting to `low`, `--since
+//!   <SHA>`, `labels` conflicting with `from`, the adapter flags `--legacy`
+//!   (ignored), `--reason <REASON>` (the context entry) and `--numbered`
+//!   (the body, numbered; conflicting with `since`), and the alias `mk`;
+//! - `<n>.hello {name?}` returns its input, as the top-level command
+//!   `rdm <n>-hello`; `<n>.hidden {}` returns `{}` and is no command at all;
 //! - each name in the scenario's `echo_as` is one more operation that
 //!   behaves as `<n>.echo`, whatever its group — a `help` verb, or a
 //!   built-in's operation name.
 //!
-//! It requires host API `^0.1.2`, the first that carries an executable
-//! extension's warnings.
+//! It requires host API `^0.1.7`, the first that knows every adapter hint
+//! it declares.
 //!
 //! Its event handler records the event, refuses a widget whose title is
 //! `forbidden` (read with [`Host::get`] under
@@ -72,9 +83,9 @@ use rdm_host::protocol::wire::{
 };
 use rdm_host::semver::{Version, VersionReq};
 use rdm_host::{
-    AdapterHints, EdgeQuery, ErrorClass, Event, EventName, Extension, ExtensionError, Host,
-    Manifest, OperationSpec, Reason, RenderFormat, RenderRequest, RepoFacet, RepoRole,
-    Subscription, Verdict, Warning,
+    AdapterFlag, AdapterHints, BodyInput, CommandHint, EdgeQuery, ErrorClass, Event, EventName,
+    Extension, ExtensionError, FlagHint, Host, Manifest, OperationSpec, Reason, RenderFormat,
+    RenderRequest, RepoFacet, RepoRole, Subscription, Verdict, Warning,
 };
 use rdm_kernel::kind::DocRef;
 use rdm_kernel::query::{self, DocQuery};
@@ -229,6 +240,77 @@ impl ScenarioExtension {
     fn error(&self, verb: &str, message: impl Into<String>, class: ErrorClass) -> ExtensionError {
         ExtensionError::new(format!("{}.{verb}", self.scenario.name), message, class)
     }
+}
+
+/// `<n>.compose`'s input: see the [module docs](self).
+fn compose_input() -> Value {
+    json!({
+        "type": "object",
+        "required": ["project", "slug"],
+        "additionalProperties": false,
+        "properties": {
+            "project": { "type": "string", "description": "The project" },
+            "slug": { "type": "string", "minLength": 1, "description": "What to compose" },
+            "body": { "type": "string", "description": "The body" },
+            "labels": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "A label, kept whole"
+            },
+            "from": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Where it comes from"
+            },
+            "level": { "enum": ["low", "high"], "default": "low", "description": "How much" },
+            "since": { "type": "string", "description": "Since when" }
+        }
+    })
+}
+
+/// `<n>.compose`'s output: its input, the reason and the body.
+fn compose_output() -> Value {
+    json!({
+        "type": "object",
+        "required": ["input", "body"],
+        "properties": { "input": {}, "reason": {}, "body": { "type": "string" } }
+    })
+}
+
+/// `<n>.compose`'s hints: see the [module docs](self).
+fn compose_hints() -> AdapterHints {
+    AdapterHints::default()
+        .positional(&["slug"])
+        .project("project")
+        .body("body", BodyInput::Editor)
+        .flag(
+            "labels",
+            FlagHint::default().long("label").comma_separated(false),
+        )
+        .flag("from", FlagHint::default().multiple_values())
+        .flag("since", FlagHint::default().value_name("SHA"))
+        .conflict("labels", "from")
+        .conflict("numbered", "since")
+        .adapter_flag(AdapterFlag::ignored(
+            "legacy",
+            Some("Deprecated: no effect"),
+        ))
+        .adapter_flag(AdapterFlag::context(
+            "reason",
+            "fixture.reason",
+            Some("REASON"),
+            Some("Why"),
+        ))
+        .adapter_flag(AdapterFlag::numbered(
+            "numbered",
+            "body",
+            Some("Number the body"),
+        ))
+        .command(
+            CommandHint::default()
+                .alias("mk")
+                .about("Composes a thing from its parts."),
+        )
 }
 
 /// `value` decoded as `T`, or the fixture's invalid-input error.
@@ -618,7 +700,7 @@ impl Extension for ScenarioExtension {
         Ok(Manifest {
             name: self.scenario.name.clone(),
             version,
-            api: VersionReq::parse("^0.1.2").expect("a valid range"),
+            api: VersionReq::parse("^0.1.7").expect("a valid range"),
             requires: BTreeMap::new(),
             operations: vec![
                 self.op("echo", false, echo_input.clone(), object(&["text"])),
@@ -705,6 +787,29 @@ impl Extension for ScenarioExtension {
                     }),
                     json!({ "type": "array", "items": item }),
                 ),
+                OperationSpec {
+                    hints: compose_hints(),
+                    ..self.op("compose", false, compose_input(), compose_output())
+                },
+                OperationSpec {
+                    hints: AdapterHints::default().command(
+                        CommandHint::default().path(&[&format!("{}-hello", self.scenario.name)]),
+                    ),
+                    ..self.op(
+                        "hello",
+                        false,
+                        json!({
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "name": { "type": "string" } }
+                        }),
+                        json!({ "type": "object" }),
+                    )
+                },
+                OperationSpec {
+                    hints: AdapterHints::default().command(CommandHint::default().path(&[])),
+                    ..self.op("hidden", false, object(&[]), json!({ "type": "object" }))
+                },
             ]
             .into_iter()
             .chain(echoes)
@@ -783,7 +888,13 @@ impl Extension for ScenarioExtension {
             )),
             "bad-output" => Ok(json!("not an object")),
             "note" => Ok(json!({ "id": input["id"], "text": input["text"] })),
-            "amend" | "greet" => Ok(input),
+            "amend" | "greet" | "hello" => Ok(input),
+            "hidden" => Ok(json!({})),
+            "compose" => Ok(json!({
+                "reason": host.context().get("fixture.reason").cloned().unwrap_or(Value::Null),
+                "body": input.get("body").cloned().unwrap_or_else(|| json!("")),
+                "input": input,
+            })),
             "items" => Ok(Value::Array(
                 (1..=input["count"].as_u64().unwrap_or(2))
                     .map(|i| json!({ "id": format!("item-{i}"), "title": format!("Item {i}"), "done": i % 2 == 0 }))

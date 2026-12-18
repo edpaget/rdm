@@ -351,6 +351,243 @@ fn a_failed_rendering_falls_back_to_the_generic_one() {
     assert!(stderr.contains("generic rendering"), "{stderr}");
 }
 
+/// `rdm <args>` with `stdin` piped, asserting success: its stdout.
+fn piped(fx: &Fixture, args: &[&str], stdin: &str) -> String {
+    let out = fx.rdm().args(args).write_stdin(stdin).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn an_operations_hints_state_its_whole_command_line() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    // Respelled flags, kept commas, a schema default, a value name, an
+    // ignored flag and a context flag; then several values to one flag.
+    let out = fx.run_json(&[
+        "acme",
+        "compose",
+        "s1",
+        "--project",
+        "p",
+        "--body",
+        "hi",
+        "--label",
+        "a,b",
+        "--label",
+        "c",
+        "--since",
+        "abc",
+        "--legacy",
+        "--reason",
+        "why",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(
+        out,
+        json!({
+            "input": {
+                "project": "p", "slug": "s1", "body": "hi", "labels": ["a,b", "c"],
+                "level": "low", "since": "abc"
+            },
+            "reason": "why",
+            "body": "hi"
+        })
+    );
+    let out = fx.run_json(&[
+        "acme",
+        "compose",
+        "s1",
+        "--project",
+        "p",
+        "--from",
+        "x",
+        "y",
+        "--from",
+        "z,w",
+        "--level",
+        "high",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(out["input"]["from"], json!(["x", "y", "z", "w"]));
+    assert_eq!(out["input"]["level"], "high");
+
+    // The alias, the project from `RDM_PROJECT`, and the editor body's
+    // `--no-edit`: with no `--body` and nothing piped, there is none.
+    let out = fx
+        .rdm()
+        .env("RDM_PROJECT", "q")
+        .args(["acme", "mk", "s2", "--no-edit", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        out["input"],
+        json!({ "project": "q", "slug": "s2", "level": "low" })
+    );
+    assert_eq!(out["reason"], Value::Null);
+
+    // An editor body is read from piped stdin when `--body` is not given,
+    // and `--body` is authoritative when it is.
+    let out = piped(
+        &fx,
+        &[
+            "acme",
+            "compose",
+            "s3",
+            "--project",
+            "p",
+            "--format",
+            "json",
+        ],
+        "piped text\n",
+    );
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["body"], "piped text");
+    let out = piped(
+        &fx,
+        &[
+            "acme",
+            "compose",
+            "s3",
+            "--project",
+            "p",
+            "--body",
+            "given",
+            "--format",
+            "json",
+        ],
+        "ignored\n",
+    );
+    let out: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(out["body"], "given");
+
+    // A numbered flag prints only the property it names, numbered, and is
+    // refused beside a structured format.
+    let numbered = stdout(
+        &fx,
+        &[
+            "acme",
+            "compose",
+            "s4",
+            "--project",
+            "p",
+            "--body",
+            "one\ntwo",
+            "--numbered",
+        ],
+    );
+    assert_eq!(numbered, "     1\tone\n     2\ttwo\n");
+    for format in ["json", "table"] {
+        let out = output(
+            &fx,
+            &[
+                "acme",
+                "compose",
+                "s4",
+                "--project",
+                "p",
+                "--numbered",
+                "--format",
+                format,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(1), "{format}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains("--numbered prints the plain numbered body"),
+            "{stderr}"
+        );
+    }
+
+    // Conflicting parameters are the command line's error.
+    for args in [
+        &[
+            "acme",
+            "compose",
+            "s5",
+            "--project",
+            "p",
+            "--label",
+            "a",
+            "--from",
+            "b",
+        ][..],
+        &[
+            "acme",
+            "compose",
+            "s5",
+            "--project",
+            "p",
+            "--numbered",
+            "--since",
+            "x",
+        ][..],
+    ] {
+        let out = output(&fx, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .contains("cannot be used with")
+        );
+    }
+
+    let help = stdout(&fx, &["acme", "compose", "--help"]);
+    for expected in [
+        "Composes a thing from its parts.",
+        "<SLUG>",
+        "--label <LABEL>",
+        "--from <FROM>...",
+        "--since <SHA>",
+        "--reason <REASON>",
+        "--legacy",
+        "--no-edit",
+        "--numbered",
+        "[default: low]",
+        "or piped on stdin, else written in an editor",
+    ] {
+        assert!(help.contains(expected), "{expected:?} not in\n{help}");
+    }
+    assert!(stdout(&fx, &["acme", "--help"]).contains("[alias: mk]"));
+}
+
+#[test]
+fn a_command_hint_places_an_operation_at_the_top_or_nowhere() {
+    let fx = Fixture::new();
+    trust(&fx, "acme", Scenario::new("acme"));
+
+    let help = stdout(&fx, &["--help"]);
+    assert!(
+        commands_in(&help).contains(&"acme-hello".to_string()),
+        "{help}"
+    );
+    let out = fx.run_json(&["acme-hello", "--name", "x", "--format", "json"]);
+    assert_eq!(out, json!({ "name": "x" }));
+    // Not a verb of its group as well.
+    assert!(!commands_in(&stdout(&fx, &["acme", "--help"])).contains(&"hello".to_string()));
+
+    // An operation placed nowhere is no command, and callable by name.
+    let out = output(&fx, &["acme", "hidden"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        fx.run_json(&["op", "call", "acme.hidden", "--input", "{}"]),
+        json!({})
+    );
+}
+
 /// An invalid invocation: its arguments, its stdin, the exit code it
 /// fails with, and what its stderr must contain.
 type Case = (
@@ -469,7 +706,10 @@ fn help_is_unchanged_by_a_trusted_extension_but_for_its_groups() {
     assert_ne!(trusted_root, untrusted_root, "acme is listed");
     let without_acme: String = trusted_root
         .lines()
-        .filter(|line| !line.trim_start().starts_with("acme "))
+        .filter(|line| {
+            let line = line.trim_start();
+            !line.starts_with("acme ") && !line.starts_with("acme-hello ")
+        })
         .map(|line| format!("{line}\n"))
         .collect();
     assert_eq!(without_acme, untrusted_root);

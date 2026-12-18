@@ -1120,15 +1120,21 @@ kernel's `doc.*`, `roadmap.overview`, `phase.next` and the rest) stay
 reachable through `rdm op call`: the derived CLI is rdm's first-party
 surface, and no derived command, its help or its output changes.
 
-**Naming and collisions.** A group is not generated, and each of its
-operations is skipped, when its name is a derived command of this build
-(aliases and hidden commands, `op` included) or a reserved name (`help`,
-`ext`, `op`). A verb `help` is skipped too: clap reserves it. Verbs are
-never added to a derived group. Operations of several executables may share
-a group; their verbs merge (operation names are unique registry-wide, and an
-executable can never take a built-in's — it is refused as
-`OperationConflict`). `rdm ext doctor` lists each skipped operation, with
-why, and each skipped one stays callable through `rdm op call`.
+**Naming and collisions.** An operation's command is `rdm <group> <verb>`
+unless its `command` hint places it elsewhere: a one-word `path` is a
+top-level verb (`rdm <word>`), and an empty one is no command at all (the
+operation stays callable through `rdm op call`, and is not reported as
+skipped). A group or top-level verb is not generated, and each of its
+operations is skipped, when its name — or one of a top-level verb's aliases
+— is a derived command of this build (aliases and hidden commands, `op`
+included) or a reserved name (`help`, `ext`, `op`). A verb `help` is skipped
+too: clap reserves it. Verbs are never added to a derived group. Operations
+of several executables may share a group; their verbs merge (operation
+names are unique registry-wide, and an executable can never take a
+built-in's — it is refused as `OperationConflict`), and an operation whose
+command or alias another operation already holds is skipped. `rdm ext
+doctor` lists each skipped operation, with why, and each skipped one stays
+callable through `rdm op call`.
 
 **How a schema and its hints become arguments.**
 
@@ -1136,34 +1142,60 @@ why, and each skipped one stays callable through `rdm op call`.
   so is every name in `required` it does not declare (untyped). An input
   schema that is not an object schema is not a command.
 - **Flags.** A property is `--<property>`, `_` read as `-` (`due_date` is
-  `--due-date`). A property that is not `[a-z][a-z0-9-]*` once mapped, two
-  properties that map to one flag, and a flag rdm reserves (`--format`,
-  `--no-index`, `--help`, and `--body` for any property but the body) make
-  the operation no command.
+  `--due-date`), or the spelling its `flags` hint's `long` gives. A property
+  that is not `[a-z][a-z0-9-]*` once mapped, two properties that map to one
+  flag, and a flag rdm reserves (`--format`, `--no-index`, `--help`, and
+  `--body` for any property but the body) make the operation no command. A
+  `flags` hint's `value_name` names the value in help (`--since <SHA>`).
 - **Positionals.** The hinted `positional` properties, in hint order. An
   optional positional before a required one, or a list positional that is
   not last, makes the operation no command.
 - **Env.** An `env` hint is the variable whose value stands in for an
   absent argument, shown in `--help` as `[env: VAR=]`.
 - **Body.** The hinted `body` property is always `--body <text>`, whatever
-  its name. A required body not given with `--body` is read from piped
-  stdin, as the create commands read one (`--body` is authoritative,
-  trailing newlines are trimmed, no editor opens); the command line never
-  requires it, and the host's validation does once it is resolved. An
-  optional body is `--body` only, and stdin is never read. A body that is
-  also positional makes the operation no command.
+  its name; `--body` is authoritative. Where else it comes from is its
+  `body_input`: `piped` reads it from piped stdin when `--body` is not given
+  (trailing newlines are trimmed, no editor opens), `editor` does too and
+  otherwise opens `$VISUAL`/`$EDITOR` at a terminal, adding `--no-edit` to
+  suppress that, and `flag` reads it from nowhere else — stdin is never
+  read. With no `body_input`, a required body is `piped` and an optional one
+  `flag`. The command line never requires a body, and the host's validation
+  does once it is resolved. A body that is also positional, and a property
+  spelled `--no-edit` beside an `editor` body, make the operation no
+  command.
+- **Project.** The `project` hint's property is an optional `--<flag>`;
+  when it is not given, rdm resolves it as every command resolves
+  `--project`: `RDM_PROJECT`, else the repo's `default_project`, else the
+  command fails naming them.
 - **Required.** A property in `required` is a required argument, which its
-  env variable may supply; the body is the exception above.
+  env variable may supply; the body and the project are the exceptions
+  above, and a property whose schema gives a `default` is not required —
+  the default stands in, shown in `--help` as `[default: …]`.
 - **Values,** from the property's `type` (`null` removed), `enum` and
   `items`: an optional `boolean` flag with no env hint is a switch (present
   is `true`); any other `boolean` takes `true` or `false`; `integer` and
   `number` are parsed as JSON numbers; `string` is taken as given; an
   `enum` lists its possible values; an `array` of a scalar is a list,
-  repeatable and comma-separated as a flag (`--tags a,b`), several
-  arguments as the last positional; anything else is JSON text; a property
-  with no `type` is JSON when it parses and text otherwise.
+  repeatable and comma-separated as a flag (`--tags a,b`; a `flags` hint's
+  `comma_separated: false` keeps `--tag a,b` one value, and its
+  `multiple_values` lets one occurrence take several, `--from a b`),
+  several arguments as the last positional; anything else is JSON text; a
+  property with no `type` is JSON when it parses and text otherwise.
+- **Adapter flags** are rdm's, not the operation's: an `ignored` flag is a
+  switch accepted with no effect; a `context` flag takes a value that
+  becomes the call-context entry its `key` names (`--override-gate
+  <REASON>` is `gate.override`); a `numbered` flag is a switch that prints
+  only the output property it names, each line numbered `cat -n` style, and
+  is refused with an explicit `--format json` or `--format table`. An
+  adapter flag that is not a flag name, or that is already a flag of the
+  command, makes the operation no command.
+- **Conflicts.** Each `conflicts` pair — properties or adapter flags — is
+  refused together by the command line (exit 2).
 - **Help** is the property's `description`; the verb's is the operation's
-  `summary`.
+  `summary`, with the `command` hint's `about` under it in `--help`, its
+  `aliases` listed beside it, and its group's help line the first
+  `group_about` of the group's operations (else "Operations of extension
+  `…`").
 
 **Invalid input is refused, naming the argument, before anything runs.** A
 missing required argument, a value outside an `enum` and an unknown flag
@@ -1179,6 +1211,8 @@ other: refused by a repo too new for this rdm, by unmet required
 extensions and without an `rdm.toml`; it runs as one top-level call with
 the review author as actor, prints the staged notice for a mutating
 operation, and warns of each `post-write` failure, as `rdm op call` does.
+After a read-only operation it prints the uncommitted-changes hint every
+read command prints.
 
 **Output.** `--format json` prints the operation's output, as `rdm op call`
 does, in the same `{"output", "warnings"}` envelope when the operation

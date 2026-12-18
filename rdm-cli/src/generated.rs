@@ -1,14 +1,17 @@
 //! The generated command surface: each operation of a trusted executable
-//! extension as `rdm <group> <verb>`, mapped onto clap from the
-//! adapter-neutral [`CommandShape`] `rdm_host::adapter` builds.
+//! extension as `rdm <group> <verb>` (or wherever its `command` hint places
+//! it), mapped onto clap from the adapter-neutral [`CommandShape`]
+//! `rdm_host::adapter` builds.
 //!
 //! Only this mapping lives here — the schema-to-command rules are the
 //! host's. Built-in operations are never generated (the derived CLI is
-//! rdm's first-party surface), a group named like a derived command or a
-//! reserved name is never generated, and a verb is never added to a
-//! derived group, so no derived command's interface changes. What cannot
-//! be generated is reported by `rdm ext doctor` ([`Surface::skipped`]) and
-//! stays callable through `rdm op call`.
+//! rdm's first-party surface), a group or top-level verb named like a
+//! derived command or a reserved name is never generated, and a verb is
+//! never added to a derived group, so no derived command's interface
+//! changes. What cannot be generated is reported by `rdm ext doctor`
+//! ([`Surface::skipped`]) and stays callable through `rdm op call`; an
+//! operation whose `command` hint gives it no words is no command, by its
+//! extension's choice, and is not reported.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -18,8 +21,11 @@ use std::path::PathBuf;
 use clap::builder::PossibleValuesParser;
 use clap::{Arg, ArgAction, ArgMatches, Command, CommandFactory};
 use rdm_core::config::GlobalConfig;
-use rdm_host::adapter::{BODY_FLAG, CommandShape, Param, ParamKind, ParamSource, Raw, ShapeError};
-use rdm_host::{ExtensionHost, OperationSpec};
+use rdm_host::adapter::{
+    BODY_FLAG, CommandShape, Conflicting, NO_EDIT_FLAG, Param, ParamKind, ParamSource, Raw,
+    ShapeError,
+};
+use rdm_host::{AdapterAction, AdapterFlag, BodyInput, ExtensionHost, OperationSpec};
 
 use crate::{Cli, OutputFormat};
 
@@ -124,6 +130,26 @@ struct Group {
     ops: Vec<GeneratedOp>,
 }
 
+impl Group {
+    /// Its help line: the first of its operations' `group_about` hints,
+    /// else which extensions' operations it holds.
+    fn about(&self) -> String {
+        if let Some(about) = self.ops.iter().find_map(|op| op.shape.group_about.clone()) {
+            return about;
+        }
+        let names: Vec<String> = self
+            .extensions
+            .iter()
+            .map(|name| format!("`{name}`"))
+            .collect();
+        if names.len() == 1 {
+            format!("Operations of extension {}", names[0])
+        } else {
+            format!("Operations of extensions {}", names.join(", "))
+        }
+    }
+}
+
 /// An operation of a trusted extension that is not a command.
 pub(crate) struct Skipped {
     /// The operation.
@@ -142,6 +168,9 @@ pub(crate) enum SkipReason {
     ReservedGroup(String),
     /// Its verb is `help`, which clap reserves.
     ReservedVerb,
+    /// Its command, or one of its aliases, is another generated
+    /// operation's.
+    Taken(String),
     /// Its spec cannot be shaped as a command.
     Shape(ShapeError),
 }
@@ -159,6 +188,9 @@ impl fmt::Display for SkipReason {
             }
             SkipReason::ReservedVerb => {
                 write!(f, "its verb `{RESERVED_VERB}` is a reserved command name")
+            }
+            SkipReason::Taken(command) => {
+                write!(f, "`rdm {command}` is already another operation's command")
             }
             SkipReason::Shape(error) => error.fmt(f),
         }
@@ -179,6 +211,8 @@ impl fmt::Display for Skipped {
 /// operations that could not be generated.
 pub(crate) struct Surface {
     groups: Vec<Group>,
+    /// The top-level verbs: operations whose command is one word.
+    top: Vec<GeneratedOp>,
     /// The operations of non-built-in extensions that are not commands,
     /// in registration order.
     pub(crate) skipped: Vec<Skipped>,
@@ -207,101 +241,139 @@ impl Surface {
     ) -> Surface {
         let reserved = reserved_flags(derived);
         let reserved: Vec<&str> = reserved.iter().map(String::as_str).collect();
-        let mut groups: Vec<Group> = Vec::new();
-        let mut skipped = Vec::new();
+        let mut surface = Surface {
+            groups: Vec::new(),
+            top: Vec::new(),
+            skipped: Vec::new(),
+        };
         for (extension, spec) in host.operations() {
             if builtin.contains(extension) {
                 continue;
             }
-            let (group, verb) = spec
-                .name
-                .split_once('.')
-                .unwrap_or((spec.name.as_str(), ""));
             let skip = |reason| Skipped {
                 op: spec.name.clone(),
                 extension: extension.to_string(),
                 reason,
             };
-            if RESERVED_GROUPS.contains(&group) {
-                skipped.push(skip(SkipReason::ReservedGroup(group.to_string())));
-                continue;
-            }
-            if derived.find_subcommand(group).is_some() {
-                skipped.push(skip(SkipReason::DerivedGroup(group.to_string())));
-                continue;
-            }
-            if verb == RESERVED_VERB {
-                skipped.push(skip(SkipReason::ReservedVerb));
-                continue;
-            }
             let shape = match CommandShape::new(spec, &reserved) {
                 Ok(shape) => shape,
                 Err(error) => {
-                    skipped.push(skip(SkipReason::Shape(error)));
+                    surface.skipped.push(skip(SkipReason::Shape(error)));
                     continue;
                 }
             };
+            if !shape.is_command() {
+                continue;
+            }
             let op = GeneratedOp {
                 extension: extension.to_string(),
                 spec: spec.clone(),
                 shape,
             };
-            match groups.iter_mut().find(|known| known.name == group) {
-                Some(known) => {
-                    known.extensions.insert(extension.to_string());
-                    known.ops.push(op);
-                }
-                None => groups.push(Group {
-                    name: group.to_string(),
-                    extensions: BTreeSet::from([extension.to_string()]),
-                    ops: vec![op],
-                }),
+            if let Err(reason) = surface.place(op, derived) {
+                surface.skipped.push(skip(reason));
             }
         }
-        groups.sort_by(|a, b| a.name.cmp(&b.name));
-        for group in &mut groups {
+        surface.groups.sort_by(|a, b| a.name.cmp(&b.name));
+        for group in &mut surface.groups {
             group.ops.sort_by(|a, b| a.shape.verb.cmp(&b.shape.verb));
         }
-        Surface { groups, skipped }
+        surface.top.sort_by(|a, b| a.shape.verb.cmp(&b.shape.verb));
+        surface
     }
 
-    /// Every generated command, as `(operation, "<group> <verb>")`.
+    /// Whether `name` is a root command already: a derived one, a reserved
+    /// name, a generated group or a generated top-level verb (or an alias
+    /// of one).
+    fn root_reason(&self, name: &str, derived: &Command) -> Option<SkipReason> {
+        if RESERVED_GROUPS.contains(&name) {
+            return Some(SkipReason::ReservedGroup(name.to_string()));
+        }
+        if derived.find_subcommand(name).is_some() {
+            return Some(SkipReason::DerivedGroup(name.to_string()));
+        }
+        let top = self
+            .top
+            .iter()
+            .any(|op| op.shape.verb == name || op.shape.aliases.iter().any(|a| a == name));
+        if top {
+            return Some(SkipReason::Taken(name.to_string()));
+        }
+        None
+    }
+
+    /// Adds `op` where its path puts it, or says why it cannot go there.
+    fn place(&mut self, op: GeneratedOp, derived: &Command) -> Result<(), SkipReason> {
+        let names = || std::iter::once(&op.shape.verb).chain(op.shape.aliases.iter());
+        if op.shape.path.len() == 1 {
+            for name in names() {
+                if let Some(reason) = self.root_reason(name, derived) {
+                    return Err(reason);
+                }
+                if self.groups.iter().any(|group| &group.name == name) {
+                    return Err(SkipReason::Taken(name.clone()));
+                }
+            }
+            self.top.push(op);
+            return Ok(());
+        }
+        let group = op.shape.path[0].clone();
+        if let Some(reason) = self.root_reason(&group, derived) {
+            return Err(reason);
+        }
+        if names().any(|name| name == RESERVED_VERB) {
+            return Err(SkipReason::ReservedVerb);
+        }
+        let known = self.groups.iter_mut().find(|known| known.name == group);
+        if let Some(known) = &known {
+            for name in names() {
+                let taken = known.ops.iter().any(|other| {
+                    &other.shape.verb == name || other.shape.aliases.iter().any(|a| a == name)
+                });
+                if taken {
+                    return Err(SkipReason::Taken(format!("{group} {name}")));
+                }
+            }
+        }
+        match known {
+            Some(known) => {
+                known.extensions.insert(op.extension.clone());
+                known.ops.push(op);
+            }
+            None => self.groups.push(Group {
+                name: group,
+                extensions: BTreeSet::from([op.extension.clone()]),
+                ops: vec![op],
+            }),
+        }
+        Ok(())
+    }
+
+    /// Every generated command, as `(operation, "<its words>")`.
     pub(crate) fn commands(&self) -> impl Iterator<Item = (&GeneratedOp, String)> {
-        self.groups.iter().flat_map(|group| {
-            group
-                .ops
-                .iter()
-                .map(|op| (op, format!("{} {}", op.shape.group, op.shape.verb)))
-        })
+        self.groups
+            .iter()
+            .flat_map(|group| group.ops.iter())
+            .chain(self.top.iter())
+            .map(|op| (op, op.shape.path.join(" ")))
     }
 
-    /// `derived` with one subcommand per generated group, and one per verb
-    /// under it.
+    /// `derived` with one subcommand per generated group, one per verb
+    /// under it, and one per top-level verb.
     pub(crate) fn augment(&self, derived: Command) -> Command {
         let mut command = derived;
         for group in &self.groups {
-            let names: Vec<String> = group
-                .extensions
-                .iter()
-                .map(|name| format!("`{name}`"))
-                .collect();
-            let about = if names.len() == 1 {
-                format!("Operations of extension {}", names[0])
-            } else {
-                format!("Operations of extensions {}", names.join(", "))
-            };
             let mut sub = Command::new(group.name.clone())
-                .about(about)
+                .about(group.about())
                 .subcommand_required(true)
                 .arg_required_else_help(true);
             for op in &group.ops {
-                let mut verb = Command::new(op.shape.verb.clone()).about(op.shape.summary.clone());
-                for param in &op.shape.params {
-                    verb = verb.arg(arg(param));
-                }
-                sub = sub.subcommand(verb);
+                sub = sub.subcommand(verb_command(&op.shape));
             }
             command = command.subcommand(sub);
+        }
+        for op in &self.top {
+            command = command.subcommand(verb_command(&op.shape));
         }
         command
     }
@@ -311,12 +383,78 @@ impl Surface {
         &self,
         matches: &'m ArgMatches,
     ) -> Option<(&GeneratedOp, &'m ArgMatches)> {
-        let (group, group_matches) = matches.subcommand()?;
-        let group = self.groups.iter().find(|known| known.name == group)?;
-        let (verb, verb_matches) = group_matches.subcommand()?;
+        let (name, sub_matches) = matches.subcommand()?;
+        if let Some(op) = self.top.iter().find(|op| op.shape.verb == name) {
+            return Some((op, sub_matches));
+        }
+        let group = self.groups.iter().find(|known| known.name == name)?;
+        let (verb, verb_matches) = sub_matches.subcommand()?;
         let op = group.ops.iter().find(|op| op.shape.verb == verb)?;
         Some((op, verb_matches))
     }
+}
+
+/// The clap command of one generated operation: its last word, its
+/// aliases, help, parameters, adapter flags and conflicts.
+fn verb_command(shape: &CommandShape) -> Command {
+    let mut verb = Command::new(shape.verb.clone())
+        .about(shape.summary.clone())
+        .visible_aliases(shape.aliases.clone());
+    if let Some(about) = &shape.about {
+        verb = verb.long_about(format!("{}\n\n{about}", shape.summary));
+    }
+    let mut args: Vec<Arg> = shape
+        .params
+        .iter()
+        .map(|param| arg(param, shape.body_input))
+        .collect();
+    if shape.body_input == BodyInput::Editor {
+        args.push(
+            Arg::new(flag_id(NO_EDIT_FLAG))
+                .long(NO_EDIT_FLAG)
+                .action(ArgAction::SetTrue)
+                .help("Suppress interactive editor for body content"),
+        );
+    }
+    args.extend(shape.adapter_flags.iter().map(adapter_arg));
+    for [a, b] in &shape.conflicts {
+        let (a, b) = (conflict_id(a), conflict_id(b));
+        if let Some(arg) = args.iter_mut().find(|arg| arg.get_id() == a.as_str()) {
+            *arg = arg.clone().conflicts_with(b);
+        }
+    }
+    verb.args(args)
+}
+
+/// The clap id of adapter flag `flag`.
+fn flag_id(flag: &str) -> String {
+    format!("flag:{flag}")
+}
+
+/// The clap id one side of a conflict names.
+fn conflict_id(side: &Conflicting) -> String {
+    match side {
+        Conflicting::Property(property) => format!("prop:{property}"),
+        Conflicting::AdapterFlag(flag) => flag_id(flag),
+    }
+}
+
+/// An adapter flag as a clap argument: a switch, or a value for a context
+/// flag.
+fn adapter_arg(flag: &AdapterFlag) -> Arg {
+    let mut arg = Arg::new(flag_id(&flag.flag)).long(flag.flag.clone());
+    arg = match &flag.action {
+        AdapterAction::Context { value_name, .. } => arg.action(ArgAction::Set).value_name(
+            value_name
+                .clone()
+                .unwrap_or_else(|| flag.flag.replace('-', "_").to_uppercase()),
+        ),
+        AdapterAction::Ignored | AdapterAction::Numbered { .. } => arg.action(ArgAction::SetTrue),
+    };
+    if let Some(help) = &flag.help {
+        arg = arg.help(help.clone());
+    }
+    arg
 }
 
 /// The clap id of `param`, namespaced so it never clashes with a global
@@ -325,19 +463,25 @@ fn id(param: &Param) -> String {
     format!("prop:{}", param.property)
 }
 
-/// `param` as a clap argument.
-fn arg(param: &Param) -> Arg {
+/// `param` as a clap argument, a body read as `body_input` says.
+fn arg(param: &Param, body_input: BodyInput) -> Arg {
     let mut arg = Arg::new(id(param)).value_name(param.value_name());
     arg = match param.source {
         ParamSource::Flag | ParamSource::Body => arg.long(param.flag.clone()),
         ParamSource::Positional(index) => arg.index(index + 1),
     };
-    arg = match (&param.kind, param.source) {
-        (ParamKind::Switch, _) => arg.action(ArgAction::SetTrue),
-        (ParamKind::List(_), ParamSource::Positional(_)) => {
-            arg.action(ArgAction::Append).num_args(1..)
+    arg = match &param.kind {
+        ParamKind::Switch => arg.action(ArgAction::SetTrue),
+        ParamKind::List(_) => {
+            let mut arg = arg.action(ArgAction::Append);
+            if param.multiple_values {
+                arg = arg.num_args(1..);
+            }
+            if param.comma_separated {
+                arg = arg.value_delimiter(',');
+            }
+            arg
         }
-        (ParamKind::List(_), _) => arg.action(ArgAction::Append).value_delimiter(','),
         _ => arg.action(ArgAction::Set),
     };
     if let Some(values) = &param.possible_values {
@@ -346,18 +490,50 @@ fn arg(param: &Param) -> Arg {
     if let Some(var) = &param.env {
         arg = arg.env(var.clone());
     }
+    if let Some(default) = &param.default {
+        arg = arg.default_value(default.clone());
+    }
     // A required body may come from piped stdin, so clap never requires it;
     // the host's validation does, after the body is resolved.
     arg = arg.required(param.required && param.source != ParamSource::Body);
-    let help = match (param.source, param.required, &param.help) {
-        (ParamSource::Body, true, Some(help)) => Some(format!("{help} (or piped on stdin)")),
-        (ParamSource::Body, true, None) => Some("The body (or piped on stdin)".to_string()),
+    let suffix = match body_input {
+        BodyInput::Flag => None,
+        BodyInput::Piped => Some("or piped on stdin"),
+        BodyInput::Editor => Some("or piped on stdin, else written in an editor"),
+    };
+    let help = match (param.source, suffix, &param.help) {
+        (ParamSource::Body, Some(suffix), Some(help)) => Some(format!("{help} ({suffix})")),
+        (ParamSource::Body, Some(suffix), None) => Some(format!("The body ({suffix})")),
         (_, _, help) => help.clone(),
     };
     if let Some(help) = help {
         arg = arg.help(help);
     }
     arg
+}
+
+/// The adapter flags the command line gave, by flag: `None` for a switch,
+/// the value for a context flag — and the editor body's `--no-edit` under
+/// [`NO_EDIT_FLAG`].
+pub(crate) fn adapter_values(
+    shape: &CommandShape,
+    matches: &ArgMatches,
+) -> BTreeMap<String, Option<String>> {
+    let mut given = BTreeMap::new();
+    if shape.body_input == BodyInput::Editor && matches.get_flag(&flag_id(NO_EDIT_FLAG)) {
+        given.insert(NO_EDIT_FLAG.to_string(), None);
+    }
+    for flag in &shape.adapter_flags {
+        let id = flag_id(&flag.flag);
+        if flag.takes_value() {
+            if let Some(value) = matches.get_one::<String>(&id) {
+                given.insert(flag.flag.clone(), Some(value.clone()));
+            }
+        } else if matches.get_flag(&id) {
+            given.insert(flag.flag.clone(), None);
+        }
+    }
+    given
 }
 
 /// The raw value of each parameter the command line gave, by property.
@@ -422,6 +598,7 @@ impl Invoked {
         crate::paths::warn_no_index(matches.get_flag("no_index"));
         let invocation = crate::commands::generated::Invocation {
             raw: raw_values(&op.shape, verb_matches),
+            adapter_flags: adapter_values(&op.shape, verb_matches),
             root: matches.get_one::<PathBuf>("root").cloned(),
             format: matches.get_one::<OutputFormat>("format").copied(),
         };
@@ -731,6 +908,65 @@ mod tests {
         );
         let beta = augmented.find_subcommand("beta").unwrap();
         assert!(beta.find_subcommand("extra").is_some());
+        // An alias names its verb; a one-word path is a top-level verb, not
+        // one of its group; an empty path is no command.
+        assert_eq!(
+            acme.find_subcommand("mk").map(Command::get_name),
+            Some("compose")
+        );
+        assert!(augmented.find_subcommand("acme-hello").is_some());
+        assert!(acme.find_subcommand("hello").is_none());
+        assert!(acme.find_subcommand("hidden").is_none());
+        assert!(
+            surface
+                .skipped
+                .iter()
+                .all(|skipped| skipped.op != "acme.hidden"),
+            "an operation placed nowhere is no command by choice, not skipped"
+        );
+        let matches = augmented
+            .clone()
+            .try_get_matches_from(["rdm", "acme-hello", "--name", "x"])
+            .unwrap();
+        assert_eq!(surface.matched(&matches).unwrap().0.spec.name, "acme.hello");
+        let matches = augmented
+            .clone()
+            .try_get_matches_from([
+                "rdm",
+                "acme",
+                "mk",
+                "s",
+                "--from",
+                "x",
+                "y",
+                "--reason",
+                "r",
+                "--no-edit",
+            ])
+            .unwrap();
+        let (op, verb) = surface.matched(&matches).unwrap();
+        assert_eq!(op.spec.name, "acme.compose");
+        assert_eq!(
+            op.shape.input(&raw_values(&op.shape, verb)).unwrap(),
+            json!({ "slug": "s", "from": ["x", "y"], "level": "low" })
+        );
+        assert_eq!(
+            adapter_values(&op.shape, verb),
+            BTreeMap::from([
+                ("no-edit".to_string(), None),
+                ("reason".to_string(), Some("r".to_string()))
+            ])
+        );
+        for conflicting in [
+            &["rdm", "acme", "compose", "s", "--label", "a", "--from", "b"][..],
+            &["rdm", "acme", "compose", "s", "--numbered", "--since", "x"][..],
+        ] {
+            let err = augmented
+                .clone()
+                .try_get_matches_from(conflicting)
+                .unwrap_err();
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
         assert!(
             surface
                 .skipped
