@@ -1058,6 +1058,7 @@ pub fn neighbours<'a>(
 /// [`CoreError::Io`].
 #[allow(clippy::too_many_arguments)]
 pub fn phase_detail_json(
+    project: &str,
     stem: &str,
     doc: &Document<Phase>,
     roadmap: &str,
@@ -1067,8 +1068,8 @@ pub fn phase_detail_json(
     plans: &[rdm_core::json::PlanRefJson],
 ) -> Result<serde_json::Value> {
     let (prev, next) = neighbours;
-    let j =
-        crate::json::phase_to_json(stem, doc, roadmap, prev, next, at).with_plans(plans.to_vec());
+    let j = crate::json::phase_to_json(project, stem, doc, roadmap, prev, next, at)
+        .with_plans(plans.to_vec());
     let mut j = serde_json::to_value(j).map_err(|e| CoreError::Io(std::io::Error::other(e)))?;
     if !no_body && at.is_none() {
         j["estimate_snapshot"] = serde_json::Value::String(phase_estimate_snapshot(doc)?);
@@ -1131,6 +1132,7 @@ pub fn phase_view<S: rdm_core::store::VersionedStore + rdm_extkit::items::Calls>
     let phases = list_phases(&*store, project, roadmap)?;
     let plans = phase_plans(store, project, roadmap, &stem)?;
     phase_detail_json(
+        project,
         &stem,
         &doc,
         roadmap,

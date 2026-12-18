@@ -8,6 +8,7 @@ status: 0
   "kind": "phase",
   "phase": 4,
   "prev_phase": "phase-3-three",
+  "project": "test",
   "ref": "alpha/phase-4-four",
   "review_ref": "phase/alpha/phase-4-four",
   "roadmap": "alpha",

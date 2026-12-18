@@ -13,6 +13,7 @@ status: 0
   "estimate_snapshot": "<digest>",
   "kind": "phase",
   "phase": 1,
+  "project": "test",
   "ref": "beta/phase-1-start",
   "review_ref": "phase/beta/phase-1-start",
   "roadmap": "beta",

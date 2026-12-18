@@ -928,7 +928,7 @@ fn promote_op(raw: Value, store: &mut HostStore<'_>) -> Result<Value, ExtensionE
                 json!({ "project": project, "slug": task_slug }),
             )?;
             Ok(json!({
-                "phase": KIT.output(json::phase_to_json(&stem, &phase, &existing, None, None, None))?,
+                "phase": KIT.output(json::phase_to_json(&project, &stem, &phase, &existing, None, None, None))?,
                 "task": task,
             }))
         }
@@ -978,12 +978,13 @@ fn summaries(
 
 /// The phase as `phase update` leaves it.
 fn updated(
+    project: &str,
     stem: &str,
     doc: &rdm_core::document::Document<crate::model::Phase>,
     roadmap: &str,
 ) -> Result<Value, ExtensionError> {
     Ok(json!({
-        "phase": KIT.output(json::phase_to_json(stem, doc, roadmap, None, None, None))?,
+        "phase": KIT.output(json::phase_to_json(project, stem, doc, roadmap, None, None, None))?,
     }))
 }
 
@@ -1106,7 +1107,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
             store, &project, &roadmap, &stem, &snapshot, difficulty, body,
         )
         .map_err(core)?;
-        return updated(&stem, &doc, &roadmap);
+        return updated(&project, &stem, &doc, &roadmap);
     }
     let body = BodyUpdate::from_args(body, clear_body).map_err(core)?;
     let tags = TagsUpdate::from_parts(tags, add_tag, remove_tag).map_err(core)?;
@@ -1201,7 +1202,7 @@ fn phase_update(raw: Value, store: &mut HostStore<'_>) -> Result<Value, Extensio
             .host()
             .warn(KIT.warning("needs-review-unbound", message));
     }
-    updated(&stem, &doc, &roadmap)
+    updated(&project, &stem, &doc, &roadmap)
 }
 
 impl Extension for RoadmapsExtension {
@@ -1473,7 +1474,9 @@ impl Extension for RoadmapsExtension {
                 )
                 .map_err(core)?;
                 let stem = crate::ops::phase::phase_stem(&slug);
-                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+                KIT.output(json::phase_to_json(
+                    &project, &stem, &doc, &roadmap, None, None, None,
+                ))
             }
             "phase.update" => phase_update(raw, &mut store),
             "phase.list" => {
@@ -1522,7 +1525,9 @@ impl Extension for RoadmapsExtension {
                 let stem = crate::io::resolve_phase_stem(&store, &project, &roadmap, &stem)
                     .map_err(core)?;
                 let doc = crate::io::load_phase(&store, &project, &roadmap, &stem).map_err(core)?;
-                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+                KIT.output(json::phase_to_json(
+                    &project, &stem, &doc, &roadmap, None, None, None,
+                ))
             }
             "phase.history" => {
                 let PhaseInput {
@@ -1593,7 +1598,9 @@ impl Extension for RoadmapsExtension {
                 )
                 .map_err(core)?;
                 let stem = crate::ops::phase::phase_stem(&slug);
-                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+                KIT.output(json::phase_to_json(
+                    &project, &stem, &doc, &roadmap, None, None, None,
+                ))
             }
             "phase.next" => {
                 let RoadmapInput { project, roadmap } = KIT.input(raw)?;
@@ -1628,7 +1635,9 @@ impl Extension for RoadmapsExtension {
                     TitleUpdate::Keep,
                 )
                 .map_err(core)?;
-                KIT.output(json::phase_to_json(&stem, &doc, &roadmap, None, None, None))
+                KIT.output(json::phase_to_json(
+                    &project, &stem, &doc, &roadmap, None, None, None,
+                ))
             }
             "roadmap.promote" => promote_op(raw, &mut store),
             "tree.show" => {

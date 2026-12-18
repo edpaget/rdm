@@ -5,6 +5,7 @@
   "kind": "phase",
   "next_phase": "seed-two",
   "phase": 1,
+  "project": "fixture-proj",
   "ref": "sample-roadmap/seed-one",
   "review_ref": "phase/sample-roadmap/seed-one",
   "roadmap": "sample-roadmap",

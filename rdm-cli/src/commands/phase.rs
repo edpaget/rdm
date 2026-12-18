@@ -99,7 +99,7 @@ pub fn run(
             let stem = rdm_ext_roadmaps::ops::phase::phase_stem(&slug);
             match format {
                 OutputFormat::Json => {
-                    let j = json::phase_to_json(&stem, &doc, &roadmap, None, None, None);
+                    let j = json::phase_to_json(&project, &stem, &doc, &roadmap, None, None, None);
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&j).context("failed to serialize phase")?
@@ -241,6 +241,7 @@ pub fn run(
                 }
                 OutputFormat::Json => {
                     let j = rdm_ext_roadmaps::ops::phase::phase_detail_json(
+                        &project,
                         &stem,
                         &doc,
                         &roadmap,
@@ -534,7 +535,7 @@ pub fn run(
             let new = rdm_ext_roadmaps::ops::phase::phase_stem(&slug);
             match format {
                 OutputFormat::Json => {
-                    let j = json::phase_to_json(&new, &doc, &roadmap, None, None, None);
+                    let j = json::phase_to_json(&project, &new, &doc, &roadmap, None, None, None);
                     println!(
                         "{}",
                         serde_json::to_string_pretty(&j).context("failed to serialize phase")?

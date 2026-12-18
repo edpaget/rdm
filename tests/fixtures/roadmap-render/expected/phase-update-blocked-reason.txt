@@ -40,6 +40,7 @@ status: 0
   "next_phase": "phase-4-four",
   "phase": 3,
   "prev_phase": "phase-2-two",
+  "project": "test",
   "ref": "alpha/phase-3-three",
   "review_ref": "phase/alpha/phase-3-three",
   "roadmap": "alpha",

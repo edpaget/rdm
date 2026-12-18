@@ -3,6 +3,7 @@ status: 0
 --- stdout
 {
   "kind": "phase",
+  "project": "test",
   "stem": "five",
   "phase": 5,
   "title": "Five",

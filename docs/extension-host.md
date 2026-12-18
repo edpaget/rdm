@@ -907,8 +907,9 @@ the `roadmaps` extension's `roadmap.get` (input `{project, slug}`; the
 roadmap as `roadmap.show` returns it without `phases`, `total_phases`,
 `done_phases` and `progress`, reading only `roadmap.md`) and `phase.get`
 (input `{project, roadmap, stem}`, `stem` a stem or a number; the phase
-as `phase.show` returns it without `prev_phase`, `next_phase`, `plans`
-and `estimate_snapshot`), and the `tasks` extension's `task.get` (input `{project,
+as `phase.show` returns it — naming its `project`, as every phase's JSON
+does — without `prev_phase`, `next_phase`, `plans` and
+`estimate_snapshot`), and the `tasks` extension's `task.get` (input `{project,
 slug}`; the task without `plans`, with its `review_sha` and
 `review_branch` when set). Each reads the one document — a phase
 number is resolved against its roadmap's phases — so a document elsewhere

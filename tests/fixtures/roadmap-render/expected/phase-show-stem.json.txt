@@ -15,6 +15,7 @@ status: 0
     }
   ],
   "prev_phase": "phase-1-one",
+  "project": "test",
   "ref": "alpha/phase-2-two",
   "review_ref": "phase/alpha/phase-2-two",
   "roadmap": "alpha",

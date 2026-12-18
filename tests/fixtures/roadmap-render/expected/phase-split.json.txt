@@ -41,6 +41,7 @@ status: 0
 --- stdout
 {
   "kind": "phase",
+  "project": "test",
   "stem": "two-b",
   "phase": 3,
   "title": "Two B",

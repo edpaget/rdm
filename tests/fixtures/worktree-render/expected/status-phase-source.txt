@@ -17,6 +17,7 @@ status: 0
   "kind": "phase",
   "next_phase": "phase-2-two",
   "phase": 1,
+  "project": "test",
   "ref": "alpha/phase-1-one",
   "review_ref": "phase/alpha/phase-1-one",
   "roadmap": "alpha",

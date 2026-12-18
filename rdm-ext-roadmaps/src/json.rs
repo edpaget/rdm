@@ -62,6 +62,8 @@ pub struct RoadmapJson {
 pub struct PhaseJson {
     /// The item kind — always [`ItemKind::Phase`] (`"phase"`).
     pub kind: ItemKind,
+    /// Project the phase's roadmap belongs to.
+    pub project: String,
     /// File-stem (e.g. `phase-1-design`).
     pub stem: String,
     /// Phase number.
@@ -274,12 +276,14 @@ pub fn roadmap_to_json(
     }
 }
 
-/// Build a [`PhaseJson`] from a phase document, stem, and parent roadmap slug.
+/// Build a [`PhaseJson`] from a phase's project, stem, document and parent
+/// roadmap slug.
 ///
 /// `prev` and `next` are optional stems of adjacent phases. When `revision`
 /// is `Some`, the resulting JSON surfaces the historical SHA in the
 /// `revision` field.
 pub fn phase_to_json(
+    project: &str,
     stem: &str,
     doc: &Document<Phase>,
     roadmap: &str,
@@ -294,6 +298,7 @@ pub fn phase_to_json(
     }));
     PhaseJson {
         kind: ItemKind::Phase,
+        project: project.to_string(),
         stem: stem.to_string(),
         phase: fm.phase,
         title: fm.title.clone(),
@@ -470,10 +475,18 @@ mod tests {
     fn phase_to_json_carries_started_head() {
         let mut doc = make_phase_doc(1, "Setup", PhaseStatus::InProgress);
         doc.frontmatter.started_head = Some("cafef00d".to_string());
-        let json = phase_to_json("phase-1-setup", &doc, "acme", None, None, None);
+        let json = phase_to_json("acme", "phase-1-setup", &doc, "acme", None, None, None);
         assert_eq!(json.started_head.as_deref(), Some("cafef00d"));
         let serialized = serde_json::to_string(&json).unwrap();
         assert!(serialized.contains("\"started_head\":\"cafef00d\""));
+    }
+
+    #[test]
+    fn phase_to_json_names_its_project() {
+        let doc = make_phase_doc(1, "Setup", PhaseStatus::InProgress);
+        let json = phase_to_json("acme", "phase-1-setup", &doc, "alpha", None, None, None);
+        assert_eq!(json.project, "acme");
+        assert_eq!(serde_json::to_value(&json).unwrap()["project"], "acme");
     }
 
     #[test]
@@ -488,7 +501,7 @@ mod tests {
     #[test]
     fn optional_fields_skipped_when_none() {
         let phase_doc = make_phase_doc(1, "X", PhaseStatus::NotStarted);
-        let pj = phase_to_json("phase-1-x", &phase_doc, "rm", None, None, None);
+        let pj = phase_to_json("acme", "phase-1-x", &phase_doc, "rm", None, None, None);
         let serialized = serde_json::to_string(&pj).unwrap();
         assert!(!serialized.contains("completed"));
         assert!(!serialized.contains("tags"));
@@ -518,7 +531,7 @@ mod tests {
 
         let mut p_doc = make_phase_doc(1, "X", PhaseStatus::NotStarted);
         p_doc.frontmatter.tags = Some(vec!["infra".to_string()]);
-        let pj = phase_to_json("phase-1-x", &p_doc, "rm", None, None, None);
+        let pj = phase_to_json("acme", "phase-1-x", &p_doc, "rm", None, None, None);
         assert_eq!(pj.tags, Some(vec!["infra".to_string()]));
         let psj = phase_summary_to_json("rm", "phase-1-x", &p_doc);
         assert_eq!(psj.tags, Some(vec!["infra".to_string()]));
@@ -540,7 +553,15 @@ mod tests {
             ("alpha", "roadmap/alpha")
         );
 
-        let pj = phase_to_json("phase-1-setup", &phase_doc, "alpha", None, None, None);
+        let pj = phase_to_json(
+            "acme",
+            "phase-1-setup",
+            &phase_doc,
+            "alpha",
+            None,
+            None,
+            None,
+        );
         assert_eq!(pj.item_ref, "alpha/phase-1-setup");
         assert_eq!(pj.review_ref, "phase/alpha/phase-1-setup");
 

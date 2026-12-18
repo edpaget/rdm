@@ -1,5 +1,6 @@
 {
   "kind": "phase",
+  "project": "fixture-proj",
   "stem": "created-phase",
   "phase": 1,
   "title": "Created Phase",

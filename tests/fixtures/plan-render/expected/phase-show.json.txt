@@ -19,6 +19,7 @@ status: 0
       "title": "Old plan"
     }
   ],
+  "project": "test",
   "ref": "alpha/phase-1-one",
   "review_ref": "phase/alpha/phase-1-one",
   "roadmap": "alpha",
