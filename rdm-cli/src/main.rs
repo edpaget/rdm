@@ -201,12 +201,6 @@ fn run() -> Result<()> {
         }
 
         #[cfg(feature = "ext-roadmaps")]
-        Command::Roadmap { command } => {
-            let mut store = commands::make_store(&root)?;
-            commands::roadmap::run(command, &mut store, &repo_config, format)?;
-        }
-
-        #[cfg(feature = "ext-roadmaps")]
         Command::Phase { command } => {
             let mut store = commands::make_store(&root)?;
             commands::phase::run(

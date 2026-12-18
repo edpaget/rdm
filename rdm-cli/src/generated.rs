@@ -1421,7 +1421,7 @@ mod tests {
         assert!(op.first_party);
         let matches = augmented
             .clone()
-            .try_get_matches_from(["rdm", "roadmap", "list", "--project", "p"])
+            .try_get_matches_from(["rdm", "project", "list"])
             .unwrap();
         assert!(surface.matched(&matches).is_none());
         assert!(
@@ -1754,84 +1754,130 @@ mod tests {
         assert_interface("task", &generated_group("task"), &pinned);
     }
 
-    /// What each roadmap command needs given to parse at all.
+    /// The interface every `rdm roadmap` command had as a derived command,
+    /// which the generated ones keep: see [`interface_of`]. The derived
+    /// `--priority` and `--sort` parsed with a `FromStr` accepting exactly
+    /// the values listed here.
     #[cfg(feature = "ext-roadmaps")]
-    fn roadmap_baseline(verb: &str) -> Vec<&'static str> {
-        match verb {
-            "list" | "deps" => Vec::new(),
-            "depend" | "undepend" => vec!["a", "--on", "b"],
-            "split" => vec!["a", "--phases", "1", "--into", "b", "--title", "t"],
-            _ => vec!["a"],
-        }
-    }
-
-    /// The derived interface of `rdm roadmap <verb>`, as the generated
-    /// `ours` lists it: a derived flag parsed by a `FromStr` (`--priority`,
-    /// `--sort`) lists no values, so where `ours` lists them the derived
-    /// parser must accept each one and refuse any other, and the fact is
-    /// then the same.
-    #[cfg(feature = "ext-roadmaps")]
-    fn derived_interface(root: &Command, verb: &Command, ours: &Command) -> Vec<String> {
-        let name = verb.get_name();
-        let mut facts = interface_of(verb);
-        for arg in ours.get_arguments() {
-            let listed: Vec<String> = arg
-                .get_possible_values()
-                .iter()
-                .map(|value| value.get_name().to_string())
-                .collect();
-            let Some(long) = arg.get_long().filter(|_| !listed.is_empty()) else {
-                continue;
-            };
-            let flag = format!("--{long}");
-            let parses = |value: &str| {
-                let mut argv = vec!["rdm", "roadmap", name];
-                argv.extend(roadmap_baseline(name));
-                argv.extend([flag.as_str(), value]);
-                root.clone().try_get_matches_from(argv).is_ok()
-            };
-            let Some(fact) = facts
-                .iter_mut()
-                .find(|fact| fact.split(' ').next() == Some(flag.as_str()))
-            else {
-                continue;
-            };
-            if fact.contains(" one of ") {
-                continue;
-            }
-            for value in &listed {
-                assert!(parses(value), "roadmap {name} {flag} {value}");
-            }
-            assert!(!parses("not-a-value"), "roadmap {name} {flag}");
-            fact.push_str(&format!(" one of {}", listed.join("|")));
-        }
-        facts
-    }
+    const ROADMAP_INTERFACE: &[(&str, &[&str])] = &[
+        (
+            "archive",
+            &["#1 required takes 1", "--force", "--project takes 1"],
+        ),
+        (
+            "create",
+            &[
+                "#1 required takes 1",
+                "--body takes 1",
+                "--no-edit",
+                "--priority takes 1 one of low|medium|high|critical",
+                "--project takes 1",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+            ],
+        ),
+        (
+            "delete",
+            &["#1 required takes 1", "--force", "--project takes 1"],
+        ),
+        (
+            "depend",
+            &[
+                "#1 required takes 1",
+                "--on required takes 1",
+                "--project takes 1",
+            ],
+        ),
+        ("deps", &["--project takes 1"]),
+        (
+            "list",
+            &[
+                "--archived",
+                "--priority takes 1 one of low|medium|high|critical",
+                "--project takes 1",
+                "--sort takes 1 one of alphabetical|priority",
+                "--tag takes 1 repeatable",
+            ],
+        ),
+        (
+            "show",
+            &[
+                "#1 required takes 1",
+                "--at takes 1",
+                "--no-body",
+                "--numbered",
+                "--project takes 1",
+                "--no-body × --numbered",
+            ],
+        ),
+        (
+            "split",
+            &[
+                "#1 required takes 1",
+                "--depends-on",
+                "--into required takes 1",
+                "--phases required takes 1.. repeatable",
+                "--project takes 1",
+                "--title required takes 1",
+            ],
+        ),
+        ("unarchive", &["#1 required takes 1", "--project takes 1"]),
+        (
+            "undepend",
+            &[
+                "#1 required takes 1",
+                "--on required takes 1",
+                "--project takes 1",
+            ],
+        ),
+        (
+            "update",
+            &[
+                "#1 required takes 1",
+                "--add-tag takes 1 repeatable split ','",
+                "--body takes 1",
+                "--clear-body",
+                "--clear-priority",
+                "--no-edit",
+                "--priority takes 1 one of low|medium|high|critical",
+                "--project takes 1",
+                "--remove-tag takes 1 repeatable split ','",
+                "--tags takes 1 repeatable split ','",
+                "--title takes 1",
+                "--add-tag × --tags",
+                "--body × --clear-body",
+                "--clear-priority × --priority",
+                "--remove-tag × --tags",
+            ],
+        ),
+    ];
 
     #[cfg(feature = "ext-roadmaps")]
     #[test]
-    fn every_roadmap_command_keeps_its_derived_interface() {
-        let mut derived = Cli::command();
-        derived.build();
-        let derived_group = derived.find_subcommand("roadmap").unwrap();
-        let generated = generated_group("roadmap");
-        let expected: Vec<(String, Vec<String>)> = derived_group
-            .get_subcommands()
-            .filter(|verb| verb.get_name() != "help")
-            .map(|verb| {
-                let ours = generated
-                    .find_subcommand(verb.get_name())
-                    .unwrap_or_else(|| panic!("roadmap {}", verb.get_name()));
-                (
-                    verb.get_name().to_string(),
-                    derived_interface(&derived, verb, ours),
-                )
-            })
+    fn every_roadmap_command_keeps_its_interface() {
+        let pinned: Vec<(&str, Vec<&str>)> = ROADMAP_INTERFACE
+            .iter()
+            .map(|(verb, facts)| (*verb, facts.to_vec()))
             .collect();
-        assert_interface("roadmap", &generated, &expected);
+        assert_interface("roadmap", &generated_group("roadmap"), &pinned);
+        // What the derived commands made of the probes.
+        let given = |args: &[(&str, usize)]| -> Probed {
+            Ok(args
+                .iter()
+                .map(|(name, count)| ((*name).to_string(), *count))
+                .collect())
+        };
         let (_, surface) = first_party();
-        let generated = probe(&surface.augment(Cli::command()), ROADMAP_PROBES);
-        assert_eq!(generated, probe(&Cli::command(), ROADMAP_PROBES));
+        assert_eq!(
+            probe(&surface.augment(Cli::command()), ROADMAP_PROBES),
+            [
+                given(&[("#1", 1), ("--into", 1), ("--phases", 2), ("--title", 1)]),
+                Err(clap::error::ErrorKind::MissingRequiredArgument),
+                given(&[("--tag", 1)]),
+                given(&[]),
+                Err(clap::error::ErrorKind::ArgumentConflict),
+            ]
+        );
     }
 
     #[test]

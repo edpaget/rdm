@@ -1,7 +1,8 @@
-//! Roadmap and phase rendering: `rdm roadmap show|list`, `rdm phase
-//! show|list` and `rdm roadmap deps` in the terminal and Markdown flavors,
-//! built on [`rdm_core::display`]'s document builder and the metadata
-//! helpers it shares with the other kinds' views.
+//! Roadmap and phase rendering: `rdm list` and `rdm phase show|list` in the
+//! terminal and Markdown flavors, built on [`rdm_core::display`]'s document
+//! builder and the metadata helpers it shares with the other kinds' views;
+//! and [`view`], the views of the roadmap operations' output, through which
+//! every `rdm roadmap` command prints its text and markdown.
 
 use crate::model::{Phase, Roadmap};
 use rdm_core::ast;
@@ -16,132 +17,6 @@ use crate::json::roadmap_progress_label;
 
 /// A roadmap document paired with its phases (stem + phase document).
 pub type RoadmapWithPhases = (Document<Roadmap>, Vec<(String, Document<Phase>)>);
-
-/// Builds a roadmap summary document with a phase table and optional body.
-///
-/// Shared between flavors: the optional-field presence checks, done-count,
-/// table rows, and body append. The metadata style, progress style, and table
-/// alignment branch on `flavor`. When `revision` is `Some`, a revision line is
-/// rendered near the top to signal a historical view.
-fn build_roadmap_summary(
-    doc: &Document<Roadmap>,
-    phases: &[(String, Document<Phase>)],
-    revision: Option<&str>,
-    flavor: RenderFlavor,
-) -> ast::Document {
-    let roadmap = &doc.frontmatter;
-    let done_count = phases
-        .iter()
-        .filter(|(_, pd)| pd.frontmatter.status.is_terminal())
-        .count();
-    let total = phases.len();
-
-    let mut d = ast::Document::new();
-    d.heading(1, &roadmap.title);
-    d.push(ast::Block::BlankLine);
-
-    match flavor {
-        RenderFlavor::Markdown => {
-            let mut items = vec![
-                meta_bullet("Project", &roadmap.project),
-                meta_bullet("Slug", &roadmap.roadmap),
-            ];
-            if let Some(sha) = revision {
-                items.push(meta_bullet("Revision", sha));
-            }
-            if let Some(priority) = roadmap.priority {
-                items.push(meta_bullet("Priority", &priority.to_string()));
-            }
-            if let Some(tags) = &roadmap.tags {
-                items.push(meta_bullet("Tags", &tags.join(", ")));
-            }
-            if !phases.is_empty() {
-                items.push(meta_bullet(
-                    "Progress",
-                    &format!("{done_count}/{total} phases done"),
-                ));
-            }
-            d.push(ast::Block::UnorderedList { items });
-        }
-        RenderFlavor::Terminal => {
-            d.paragraph(&format!(
-                "Project: {}  Slug: {}",
-                roadmap.project, roadmap.roadmap
-            ));
-            if let Some(sha) = revision {
-                d.paragraph(&format!("Revision: {sha}"));
-            }
-            if let Some(priority) = roadmap.priority {
-                d.paragraph(&format!("Priority: {priority}"));
-            }
-            if let Some(tags) = &roadmap.tags {
-                d.paragraph(&format!("Tags: {}", tags.join(", ")));
-            }
-            if !phases.is_empty() {
-                d.paragraph(&format!("Progress: {done_count}/{total} phases done"));
-            }
-        }
-    }
-
-    if phases.is_empty() {
-        d.push(ast::Block::BlankLine);
-        d.paragraph("No phases yet.");
-    } else {
-        d.push(ast::Block::BlankLine);
-        let rows = phases
-            .iter()
-            .map(|(_, pd)| {
-                let fm = &pd.frontmatter;
-                vec![
-                    vec![ast::Inline::Text(fm.phase.to_string())],
-                    vec![ast::Inline::Text(fm.title.clone())],
-                    vec![ast::Inline::Text(fm.status.to_string())],
-                ]
-            })
-            .collect();
-        d.push(ast::Block::Table {
-            headers: header_cells(&["#", "Phase", "Status"]),
-            rows,
-            aligns: first_col_right(flavor),
-        });
-    }
-
-    if !doc.body.is_empty() {
-        d.push(ast::Block::BlankLine);
-        d.raw(&doc.body);
-    }
-
-    d
-}
-
-/// Formats a roadmap summary with a status table of its phases and optional body.
-///
-/// Displays the roadmap title, project/slug metadata, phase progress table,
-/// and any body content from the document. If the document body is non-empty,
-/// it is appended after the phase table (or "No phases yet." message).
-///
-/// When `revision` is `Some`, a `Revision: <sha>` line is rendered near the
-/// top to signal a historical view.
-pub fn format_roadmap_summary(
-    doc: &Document<Roadmap>,
-    phases: &[(String, Document<Phase>)],
-    revision: Option<&str>,
-) -> String {
-    build_roadmap_summary(doc, phases, revision, RenderFlavor::Terminal).to_string()
-}
-
-/// Formats a roadmap summary as Markdown with heading, bullet metadata, phase table, and body.
-///
-/// When `revision` is `Some`, a `- **Revision:** <sha>` bullet is rendered
-/// near the top of the output to signal a historical view.
-#[must_use]
-pub fn format_roadmap_summary_md(
-    doc: &Document<Roadmap>,
-    phases: &[(String, Document<Phase>)],
-    revision: Option<&str>,
-) -> String {
-    build_roadmap_summary(doc, phases, revision, RenderFlavor::Markdown).to_string()
-}
 
 /// Builds a single phase detail document.
 ///
@@ -436,23 +311,6 @@ pub fn format_roadmap_list(entries: &[RoadmapWithPhases]) -> String {
 #[must_use]
 pub fn format_roadmap_list_md(entries: &[RoadmapWithPhases]) -> String {
     build_roadmap_list(entries, RenderFlavor::Markdown).to_string()
-}
-
-/// Formats a dependency graph as a human-readable list.
-///
-/// Each entry shows a roadmap and what it depends on.
-/// If the graph is empty, returns a message indicating no dependencies.
-#[must_use]
-pub fn format_dependency_graph(graph: &[(String, Vec<String>)]) -> String {
-    let mut d = ast::Document::new();
-    if graph.is_empty() {
-        d.paragraph("No dependencies found.");
-    } else {
-        for (slug, deps) in graph {
-            d.paragraph(&format!("{slug} → {}", deps.join(", ")));
-        }
-    }
-    d.to_string()
 }
 
 /// The views of the roadmap operations' output (`Extension::view`): each
@@ -1080,96 +938,6 @@ mod tests {
     }
 
     #[test]
-    fn roadmap_summary_with_phases() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let phases = vec![
-            (
-                "phase-1-core".to_string(),
-                make_phase_doc(1, "Core", PhaseStatus::Done),
-            ),
-            (
-                "phase-2-service".to_string(),
-                make_phase_doc(2, "Service", PhaseStatus::InProgress),
-            ),
-        ];
-        let output = format_roadmap_summary(&doc, &phases, None);
-        assert!(output.contains("# Two-Way Players"));
-        assert!(output.contains("1/2 phases done"));
-        assert!(output.contains("| 1 | Core | done |"));
-        assert!(output.contains("| 2 | Service | in-progress |"));
-    }
-
-    #[test]
-    fn roadmap_summary_counts_wont_fix_as_done() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let phases = vec![
-            (
-                "phase-1-core".to_string(),
-                make_phase_doc(1, "Core", PhaseStatus::Done),
-            ),
-            (
-                "phase-2-service".to_string(),
-                make_phase_doc(2, "Service", PhaseStatus::WontFix),
-            ),
-        ];
-        let output = format_roadmap_summary(&doc, &phases, None);
-        assert!(output.contains("2/2 phases done"));
-    }
-
-    #[test]
-    fn roadmap_summary_no_phases() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let output = format_roadmap_summary(&doc, &[], None);
-        assert!(output.contains("No phases yet."));
-    }
-
-    #[test]
-    fn roadmap_summary_with_body() {
-        let mut doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        doc.body = "## Overview\n\nThis roadmap covers two-way player valuation.\n".to_string();
-        let phases = vec![(
-            "phase-1-core".to_string(),
-            make_phase_doc(1, "Core", PhaseStatus::InProgress),
-        )];
-        let output = format_roadmap_summary(&doc, &phases, None);
-        assert!(output.contains("| 1 | Core | in-progress |"));
-        assert!(output.contains("## Overview"));
-        assert!(output.contains("This roadmap covers two-way player valuation."));
-    }
-
-    #[test]
-    fn roadmap_summary_no_phases_with_body() {
-        let mut doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        doc.body = "Some body text.\n".to_string();
-        let output = format_roadmap_summary(&doc, &[], None);
-        assert!(output.contains("No phases yet."));
-        assert!(output.contains("Some body text."));
-    }
-
-    #[test]
-    fn roadmap_summary_empty_body() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let output = format_roadmap_summary(&doc, &[], None);
-        // Should end with "No phases yet.\n" — no trailing blank line from body
-        assert!(output.ends_with("No phases yet.\n"));
-    }
-
-    #[test]
-    fn roadmap_summary_with_tags() {
-        let mut doc = make_roadmap_doc("fbm", "tagged", "Tagged");
-        doc.frontmatter.tags = Some(vec!["api".to_string(), "cli".to_string()]);
-        let output = format_roadmap_summary(&doc, &[], None);
-        assert!(output.contains("Tags: api, cli"));
-    }
-
-    #[test]
-    fn roadmap_summary_without_tags_omits_line() {
-        let doc = make_roadmap_doc("fbm", "untagged", "Untagged");
-        let output = format_roadmap_summary(&doc, &[], None);
-        assert!(!output.contains("Tags:"));
-    }
-
-    #[test]
     fn phase_detail_with_completed() {
         let doc = make_phase_doc(1, "Core", PhaseStatus::Done);
         let output = format_phase_detail("phase-1-core", &doc, None);
@@ -1299,65 +1067,6 @@ mod tests {
     // -- Markdown format tests --
 
     #[test]
-    fn roadmap_summary_md_with_phases() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let phases = vec![
-            (
-                "phase-1-core".to_string(),
-                make_phase_doc(1, "Core", PhaseStatus::Done),
-            ),
-            (
-                "phase-2-service".to_string(),
-                make_phase_doc(2, "Service", PhaseStatus::InProgress),
-            ),
-        ];
-        let output = format_roadmap_summary_md(&doc, &phases, None);
-        assert!(output.contains("# Two-Way Players"));
-        assert!(output.contains("- **Project:** fbm"));
-        assert!(output.contains("- **Slug:** two-way"));
-        assert!(output.contains("- **Progress:** 1/2 phases done"));
-        assert!(output.contains("|---:"));
-        assert!(output.contains("| 1 | Core | done |"));
-        assert!(output.contains("| 2 | Service | in-progress |"));
-    }
-
-    #[test]
-    fn roadmap_summary_md_no_phases() {
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let output = format_roadmap_summary_md(&doc, &[], None);
-        assert!(output.contains("No phases yet."));
-        assert!(!output.contains("- **Progress:**"));
-    }
-
-    #[test]
-    fn roadmap_summary_md_with_body() {
-        let mut doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        doc.body = "## Overview\n\nDetails here.\n".to_string();
-        let phases = vec![(
-            "phase-1-core".to_string(),
-            make_phase_doc(1, "Core", PhaseStatus::InProgress),
-        )];
-        let output = format_roadmap_summary_md(&doc, &phases, None);
-        assert!(output.contains("## Overview"));
-        assert!(output.contains("Details here."));
-    }
-
-    #[test]
-    fn roadmap_summary_md_with_tags() {
-        let mut doc = make_roadmap_doc("fbm", "tagged", "Tagged");
-        doc.frontmatter.tags = Some(vec!["api".to_string(), "cli".to_string()]);
-        let output = format_roadmap_summary_md(&doc, &[], None);
-        assert!(output.contains("- **Tags:** api, cli"));
-    }
-
-    #[test]
-    fn roadmap_summary_md_without_tags_omits_line() {
-        let doc = make_roadmap_doc("fbm", "untagged", "Untagged");
-        let output = format_roadmap_summary_md(&doc, &[], None);
-        assert!(!output.contains("**Tags:**"));
-    }
-
-    #[test]
     fn roadmap_list_md_with_entries() {
         let entries = vec![
             (
@@ -1461,18 +1170,6 @@ mod tests {
     fn phase_list_md_empty() {
         let output = format_phase_list_md(&[]);
         assert_eq!(output, "No phases yet.\n");
-    }
-
-    #[test]
-    fn roadmap_summary_omits_cli_hint() {
-        // CLI hint vocabulary now lives in the CLI command layer, not core.
-        let doc = make_roadmap_doc("fbm", "two-way", "Two-Way Players");
-        let phases = vec![(
-            "phase-1-core".to_string(),
-            make_phase_doc(1, "Core", PhaseStatus::InProgress),
-        )];
-        assert!(!format_roadmap_summary(&doc, &phases, None).contains("Hint:"));
-        assert!(!format_roadmap_summary_md(&doc, &phases, None).contains("Hint:"));
     }
 
     #[test]

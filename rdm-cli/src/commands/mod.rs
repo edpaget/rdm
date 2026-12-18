@@ -37,8 +37,6 @@ pub mod plan;
 pub mod project;
 #[cfg(feature = "ext-roadmaps")]
 pub mod promote;
-#[cfg(feature = "ext-roadmaps")]
-pub mod roadmap;
 #[cfg(feature = "ext-runs")]
 pub mod run;
 #[cfg(feature = "ext-search")]

@@ -1082,7 +1082,7 @@ Every command that builds the extension host registers the trusted
 executables: `rdm op list` and `rdm op call` reach their operations,
 `rdm commit` delivers `post-commit` to their subscribers, and their
 [generated commands](#the-generated-cli) — and `rdm --help`, which lists
-them — build it too. A derived command (`rdm task …` and the rest) never
+them — build it too. A derived command (`rdm phase …` and the rest) never
 builds it: it reads no manifest and starts no extension.
 
 ### `rdm ext`
@@ -1153,9 +1153,10 @@ already built); the
 first-party commands still call rdm's library directly (above), so what a
 requirement guarantees today is that the extension is present and in range.
 
-The derived first-party commands (`rdm roadmap …` and the rest) still
+The derived first-party commands (`rdm phase …` and the rest) still
 call rdm's library directly rather than through the host, and a generated
-built-in command (`rdm task …`) runs on the built-in host alone, so a
+built-in command (`rdm task …`, `rdm roadmap …`) runs on the built-in host
+alone, so a
 trusted executable's `pre-write` and `validate` subscribers see writes made
 through `rdm op call`, not writes made by those commands.
 

@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use rdm_ext_roadmaps::display;
 use rdm_ext_roadmaps::json;
 
-use crate::OutputFormat;
 use crate::commands;
-use crate::commands::roadmap;
 use crate::paths;
+use crate::table;
+use crate::{AppStore, OutputFormat};
 
 /// Lists roadmaps and their progress, optionally across all projects.
 ///
@@ -40,13 +41,13 @@ pub fn run(
         if all && format != OutputFormat::Json {
             println!("Project: {project}");
         }
-        let entries = roadmap::collect_entries(&store, project, None, None, tags)?;
+        let entries = collect_entries(&store, project, None, None, tags)?;
         if format == OutputFormat::Json {
             for (doc, phases) in &entries {
                 all_summaries.push(json::roadmap_summary_to_json(doc, phases));
             }
         } else {
-            roadmap::print_entries(&entries, format)?;
+            print_entries(&entries, format)?;
         }
     }
     if format == OutputFormat::Json {
@@ -56,5 +57,66 @@ pub fn run(
         );
     }
     commands::maybe_print_uncommitted_hint(&store);
+    Ok(())
+}
+
+/// The active roadmaps `project` holds, filtered by `sort`, `priority` and
+/// `tags`, each with its phases ([`list_entries`] over active roadmaps).
+pub(crate) fn collect_entries(
+    store: &AppStore,
+    project: &str,
+    sort: Option<rdm_ext_roadmaps::ops::roadmap::RoadmapSort>,
+    priority: Option<rdm_core::model::Priority>,
+    tags: &[String],
+) -> Result<Vec<rdm_ext_roadmaps::display::RoadmapWithPhases>> {
+    list_entries(
+        store,
+        project,
+        &rdm_ext_roadmaps::ops::roadmap::RoadmapQuery {
+            archived: false,
+            sort,
+            priority,
+            tags: tags.to_vec(),
+        },
+    )
+}
+
+/// [`rdm_ext_roadmaps::ops::roadmap::roadmaps_with_phases`], with its failure
+/// described by the step it failed at.
+fn list_entries(
+    store: &AppStore,
+    project: &str,
+    query: &rdm_ext_roadmaps::ops::roadmap::RoadmapQuery,
+) -> Result<Vec<rdm_ext_roadmaps::display::RoadmapWithPhases>> {
+    rdm_ext_roadmaps::ops::roadmap::roadmaps_with_phases(store, project, query).map_err(|failure| {
+        let context = match (failure.archived, failure.roadmap.as_deref()) {
+            (true, None) => "failed to list archived roadmaps".to_string(),
+            (true, Some(slug)) => format!("failed to list phases for archived roadmap '{slug}'"),
+            (false, None) => "failed to list roadmaps".to_string(),
+            (false, Some(slug)) => format!("failed to list phases for roadmap '{slug}'"),
+        };
+        anyhow::Error::new(*failure.error).context(context)
+    })
+}
+
+pub(crate) fn print_entries(
+    entries: &[rdm_ext_roadmaps::display::RoadmapWithPhases],
+    format: OutputFormat,
+) -> Result<()> {
+    match format {
+        OutputFormat::Human => print!("{}", display::format_roadmap_list(entries)),
+        OutputFormat::Table => print!("{}", table::format_roadmap_table(entries)),
+        OutputFormat::Markdown => print!("{}", display::format_roadmap_list_md(entries)),
+        OutputFormat::Json => {
+            let summaries: Vec<_> = entries
+                .iter()
+                .map(|(doc, phases)| json::roadmap_summary_to_json(doc, phases))
+                .collect();
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summaries).context("failed to serialize roadmaps")?
+            );
+        }
+    }
     Ok(())
 }

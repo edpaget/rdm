@@ -3,7 +3,7 @@
 //! Holds the top-level [`Cli`] parser, the [`Command`] enum, every subcommand
 //! enum, and the small value-enum helpers ([`ItemKindArg`], [`OutputFormat`]).
 //! `main.rs` re-exports these (`pub(crate) use cli::*`) so command modules keep
-//! referring to `crate::RoadmapCommand`, `crate::OutputFormat`, etc.
+//! referring to `crate::PhaseCommand`, `crate::OutputFormat`, etc.
 
 use std::path::PathBuf;
 
@@ -12,8 +12,6 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rdm_core::item_ref::ItemKind;
 #[cfg(all(feature = "git", feature = "ext-reviews"))]
 use rdm_core::model::AnchorState;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_core::model::Priority;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_core::model::{Difficulty, ModelTier};
 #[cfg(feature = "ext-plans")]
@@ -24,8 +22,6 @@ use rdm_ext_reviews::model::{ReviewCommentStatus, ReviewState, Verdict};
 use rdm_ext_reviews::ops::OnAnchorFailure;
 #[cfg(feature = "ext-roadmaps")]
 use rdm_ext_roadmaps::model::PhaseStatus;
-#[cfg(feature = "ext-roadmaps")]
-use rdm_ext_roadmaps::ops::roadmap::RoadmapSort;
 #[cfg(feature = "ext-runs")]
 use rdm_ext_runs::model::RunDriver;
 
@@ -114,12 +110,6 @@ pub(crate) enum Command {
     Project {
         #[command(subcommand)]
         command: ProjectCommand,
-    },
-    /// Manage roadmaps.
-    #[cfg(feature = "ext-roadmaps")]
-    Roadmap {
-        #[command(subcommand)]
-        command: RoadmapCommand,
     },
     /// Manage phases.
     #[cfg(feature = "ext-roadmaps")]
@@ -694,15 +684,12 @@ pub(crate) enum ProjectCommand {
 }
 
 impl Command {
-    /// Whether this is a `roadmap`/`phase`/`plan show --numbered`,
-    /// whose output is always the numbered body and never JSON or a table.
+    /// Whether this is a `phase`/`plan show --numbered`, whose output is
+    /// always the numbered body and never JSON or a table.
     pub(crate) fn is_numbered_show(&self) -> bool {
         match self {
             #[cfg(feature = "ext-roadmaps")]
-            Command::Roadmap {
-                command: RoadmapCommand::Show { numbered, .. },
-            }
-            | Command::Phase {
+            Command::Phase {
                 command: PhaseCommand::Show { numbered, .. },
             } => *numbered,
             #[cfg(feature = "ext-plans")]
@@ -712,197 +699,6 @@ impl Command {
             _ => false,
         }
     }
-}
-
-#[cfg(feature = "ext-roadmaps")]
-#[derive(Subcommand)]
-pub(crate) enum RoadmapCommand {
-    /// Create a new roadmap.
-    Create {
-        /// Roadmap slug.
-        slug: String,
-        /// Human-readable title.
-        #[arg(long)]
-        title: Option<String>,
-        /// Project to create the roadmap in.
-        #[arg(long)]
-        project: Option<String>,
-        /// Priority level.
-        #[arg(long)]
-        priority: Option<Priority>,
-        /// Comma-separated tags.
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Body content for the roadmap. Accepts any text verbatim
-        /// (backticks, em-dashes, other Unicode/punctuation included) and
-        /// always takes precedence over stdin — stdin is never read once
-        /// this is set.
-        #[arg(long)]
-        body: Option<String>,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// Show a roadmap and its phases.
-    Show {
-        /// Roadmap slug.
-        slug: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Suppress body content in output.
-        #[arg(long)]
-        no_body: bool,
-        /// Read the body as it was at a specific git revision.
-        #[arg(long)]
-        at: Option<String>,
-        /// Print only the body, each line prefixed with its 1-based number
-        /// (`cat -n` style: the number right-aligned in 6 columns, a tab,
-        /// then the line) — the numbering `review comment --line` anchors
-        /// to. Composes with `--at`; refused with `--format json`/`table`.
-        #[arg(long, conflicts_with = "no_body")]
-        numbered: bool,
-    },
-    /// Update a roadmap's title, priority, tags, and/or body.
-    Update {
-        /// Roadmap slug.
-        slug: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// New title (renames the roadmap in place; the slug is unchanged).
-        #[arg(long)]
-        title: Option<String>,
-        /// New priority level.
-        #[arg(long, conflicts_with = "clear_priority")]
-        priority: Option<Priority>,
-        /// Remove the priority from this roadmap.
-        #[arg(long, conflicts_with = "priority")]
-        clear_priority: bool,
-        /// New comma-separated tags (replaces existing).
-        #[arg(long, value_delimiter = ',')]
-        tags: Option<Vec<String>>,
-        /// Add tag(s) to the current list; others are kept. Repeatable and
-        /// comma-separated.
-        #[arg(long = "add-tag", value_delimiter = ',', conflicts_with = "tags")]
-        add_tag: Vec<String>,
-        /// Remove tag(s) from the current list; others are kept, and removing
-        /// the last tag leaves none. Repeatable and comma-separated.
-        #[arg(long = "remove-tag", value_delimiter = ',', conflicts_with = "tags")]
-        remove_tag: Vec<String>,
-        /// Body content for the roadmap. Accepts any text verbatim
-        /// (backticks, em-dashes, other Unicode/punctuation included) and
-        /// always takes precedence over stdin — stdin is never read once
-        /// this is set.
-        #[arg(long, conflicts_with = "clear_body")]
-        body: Option<String>,
-        /// Clear an existing body (replace it with an empty string).
-        #[arg(long, conflicts_with = "body")]
-        clear_body: bool,
-        /// Suppress interactive editor for body content.
-        #[arg(long)]
-        no_edit: bool,
-    },
-    /// List all roadmaps in a project.
-    List {
-        /// Project to list roadmaps for.
-        #[arg(long)]
-        project: Option<String>,
-        /// Show archived roadmaps instead of active ones.
-        #[arg(long)]
-        archived: bool,
-        /// Sort order (alphabetical or priority).
-        #[arg(long)]
-        sort: Option<RoadmapSort>,
-        /// Filter by priority level.
-        #[arg(long)]
-        priority: Option<Priority>,
-        /// Filter by tag. Repeat to require multiple tags (AND).
-        #[arg(long = "tag")]
-        tags: Vec<String>,
-    },
-    /// Add a dependency on another roadmap.
-    Depend {
-        /// Roadmap slug that will depend on another.
-        slug: String,
-        /// The roadmap to depend on.
-        #[arg(long)]
-        on: String,
-        /// Project the roadmaps belong to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Remove a dependency on another roadmap.
-    Undepend {
-        /// Roadmap slug to remove a dependency from.
-        slug: String,
-        /// The dependency to remove.
-        #[arg(long)]
-        on: String,
-        /// Project the roadmaps belong to.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Show the dependency graph for all roadmaps.
-    Deps {
-        /// Project to show dependencies for.
-        #[arg(long)]
-        project: Option<String>,
-    },
-    /// Delete a roadmap and all its phases.
-    Delete {
-        /// Roadmap slug to delete.
-        slug: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Confirm deletion (required).
-        #[arg(long)]
-        force: bool,
-    },
-    /// Split a roadmap by extracting phases into a new roadmap.
-    ///
-    /// Phases keep their file names; references to the phases that stay
-    /// behind are unaffected, and an extracted phase is then named under the
-    /// new roadmap.
-    Split {
-        /// Source roadmap slug.
-        slug: String,
-        /// Phase stems or numbers to extract.
-        #[arg(long, required = true, num_args = 1..)]
-        phases: Vec<String>,
-        /// Slug for the new roadmap.
-        #[arg(long)]
-        into: String,
-        /// Title for the new roadmap.
-        #[arg(long)]
-        title: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Add a dependency from the new roadmap on the source.
-        #[arg(long)]
-        depends_on: bool,
-    },
-    /// Archive a completed roadmap.
-    Archive {
-        /// Roadmap slug to archive.
-        slug: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-        /// Archive even if some phases are not done.
-        #[arg(long)]
-        force: bool,
-    },
-    /// Restore an archived roadmap to active status.
-    Unarchive {
-        /// Roadmap slug to restore.
-        slug: String,
-        /// Project the roadmap belongs to.
-        #[arg(long)]
-        project: Option<String>,
-    },
 }
 
 #[cfg(feature = "ext-roadmaps")]
