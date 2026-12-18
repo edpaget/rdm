@@ -1,5 +1,5 @@
 //! The binary's extension host: the built-in extensions compiled in by
-//! cargo feature, registered on rdm's own kinds, then the executable
+//! cargo feature, registered on the base registry, then the executable
 //! extensions the user's global config trusts.
 //!
 //! An executable extension is registered only from a trust entry,
@@ -25,7 +25,7 @@ use rdm_host::{
     UnmetRequirement,
 };
 
-/// A builder over `rdm_core::builtin_kinds::builtin()` with every built-in
+/// A builder over `rdm_core::vocabulary::base_registry()` with every built-in
 /// extension this build compiled in: the `kernel` extension always, then,
 /// in this order, `roadmaps` under
 /// `ext-roadmaps`, `tasks` under the `ext-tasks` feature, `projects` under
@@ -37,7 +37,7 @@ use rdm_host::{
 /// extensions declaring them are registered: `roadmap`, `phase`, `task`,
 /// `plan`, `review`, `run`.
 fn builtins() -> ExtensionHostBuilder<'static> {
-    let builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
+    let builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
     #[cfg(feature = "ext-roadmaps")]
     let builder = builder.extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()));
     #[cfg(feature = "ext-tasks")]
@@ -65,9 +65,10 @@ fn builtins() -> ExtensionHostBuilder<'static> {
     builder
 }
 
-/// The kinds of document this build reads: core's
-/// (`rdm_core::builtin_kinds::builtin()`), then those its built-in
-/// extensions declare, as the host of [`builtins`] assembles them.
+/// The kinds of document this build reads: those its built-in extensions
+/// declare, over the base registry
+/// (`rdm_core::vocabulary::base_registry()`, which declares none), as the
+/// host of [`builtins`] assembles them.
 ///
 /// The registry every command opens its store with and reads documents
 /// against. An executable extension cannot declare a kind, so it is the
@@ -337,7 +338,7 @@ mod tests {
     /// The kernel alone: what a build without `ext-gates` registers under
     /// the name `gates`.
     fn kernel_only() -> ExtensionHost<'static> {
-        ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build()
+        ExtensionHost::builder(rdm_core::vocabulary::base_registry()).build()
     }
 
     #[test]

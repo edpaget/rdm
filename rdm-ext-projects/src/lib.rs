@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn the_manifest_registers() {
-        let kinds = rdm_core::builtin_kinds::builtin();
+        let kinds = rdm_core::vocabulary::base_registry();
         let host = rdm_host::ExtensionHost::builder(kinds)
             .extension(Box::new(ProjectsExtension::new()))
             .build();
@@ -456,7 +456,7 @@ mod tests {
     /// it is refused as invalid input before anything is staged.
     #[test]
     fn config_set_refuses_global_and_stages_nothing() {
-        let kinds = rdm_core::builtin_kinds::builtin();
+        let kinds = rdm_core::vocabulary::base_registry();
         let mut host = rdm_host::ExtensionHost::builder(kinds)
             .extension(Box::new(ProjectsExtension::new()))
             .build();

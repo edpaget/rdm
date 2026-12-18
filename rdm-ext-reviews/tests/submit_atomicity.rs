@@ -38,7 +38,7 @@ impl Extension for FrozenPlans {
             Vec::new(),
             vec![Subscription {
                 event: EventName::PreWrite,
-                kinds: vec![rdm_core::builtin_kinds::PLAN.to_string()],
+                kinds: vec![rdm_core::vocabulary::PLAN.to_string()],
                 detail: EventDetail::Refs,
             }],
         )
@@ -68,7 +68,7 @@ impl Extension for FrozenPlans {
 /// The plans and reviews extensions, and with `frozen` the subscriber
 /// refusing every plan write.
 fn host(frozen: bool) -> ExtensionHost<'static> {
-    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(ReviewsExtension::new()))
         .extension(Box::new(PlansExtension::new()));
     if frozen {

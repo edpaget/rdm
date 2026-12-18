@@ -57,7 +57,7 @@ fn task_show_lists_a_plan_only_the_host_knows() {
         }],
         Vec::new(),
     );
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -76,7 +76,7 @@ fn task_show_lists_a_plan_only_the_host_knows() {
 fn a_plan_that_cannot_be_read_fails_task_show_with_the_plans_error() {
     let (mut stub, _) = PlanReviewStub::new(Vec::new(), Vec::new());
     stub.unreadable = vec!["plan/broken"];
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .extension(Box::new(stub))
         .build();
@@ -87,7 +87,7 @@ fn a_plan_that_cannot_be_read_fails_task_show_with_the_plans_error() {
 
 #[test]
 fn without_plan_operations_task_show_lists_no_plans() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .build();
     let shown = task_show(&mut host).unwrap();

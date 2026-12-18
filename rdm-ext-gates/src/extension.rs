@@ -98,8 +98,8 @@ impl Extension for GatesExtension {
             vec![Subscription {
                 event: EventName::Validate,
                 kinds: vec![
-                    rdm_core::builtin_kinds::PHASE.to_string(),
-                    rdm_core::builtin_kinds::TASK.to_string(),
+                    rdm_core::vocabulary::PHASE.to_string(),
+                    rdm_core::vocabulary::TASK.to_string(),
                 ],
                 detail: EventDetail::Full,
             }],

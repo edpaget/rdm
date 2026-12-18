@@ -163,8 +163,8 @@ fn seed_corpus(body: &str) -> TempDir {
         rdm_server::host::kinds(),
         &mut store,
         "demo",
-        &rdm_core::kind::DocRef::new(rdm_core::builtin_kinds::ROADMAP, "old"),
-        rdm_core::builtin_kinds::ARCHIVE,
+        &rdm_core::kind::DocRef::new(rdm_core::vocabulary::ROADMAP, "old"),
+        rdm_core::vocabulary::ARCHIVE,
     )
     .unwrap();
     for (number, slug) in [(1, "design"), (2, "build")] {

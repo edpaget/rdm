@@ -46,7 +46,7 @@ fn seed() -> MemoryStore {
 }
 
 fn call(store: &mut MemoryStore, op: &str, input: Value) -> Result<Value, ExtensionError> {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

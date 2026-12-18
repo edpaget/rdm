@@ -78,7 +78,7 @@ impl Extension for GateStub {
 
 /// A host over `TasksExtension`, plus `stub` when given.
 fn host(stub: Option<GateStub>) -> ExtensionHost<'static> {
-    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()));
     if let Some(stub) = stub {
         builder = builder.extension(Box::new(stub));

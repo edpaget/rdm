@@ -439,8 +439,8 @@ mod tests {
     /// through the kind registry: the roadmap operations live in the
     /// roadmaps extension.
     fn archive_roadmap(store: &mut MemoryStore, project: &str, slug: &str) {
-        use rdm_core::builtin_kinds::{ARCHIVE, PHASE, ROADMAP};
         use rdm_core::kind::DocRef;
+        use rdm_core::vocabulary::{ARCHIVE, PHASE, ROADMAP};
         let phases = rdm_ext_roadmaps::io::list_phases(store, project, slug).unwrap();
         for doc in phases
             .iter()

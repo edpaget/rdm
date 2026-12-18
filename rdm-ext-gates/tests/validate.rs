@@ -79,7 +79,7 @@ impl Extension for Writer {
 /// declaring the task kind, and the plans and reviews extensions whose
 /// `plan.list` and `review.records` the gate reads.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(GatesExtension::new()))
         .extension(Box::new(Writer))
         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))

@@ -24,11 +24,11 @@
 //! Created and deleted documents (create, archive, split, relocate) are not
 //! transitions, so they are never gated.
 
-use rdm_core::builtin_kinds::{PHASE, TASK};
 use rdm_core::item_ref::ItemRef;
 use rdm_core::kernel::Doc;
 use rdm_core::model::GateOverride;
 use rdm_core::store::Store;
+use rdm_core::vocabulary::{PHASE, TASK};
 use rdm_extkit::items::Calls;
 use rdm_host::{CallContext, Change, ChangeAction, Event, Reason, Verdict};
 use serde::Deserialize;

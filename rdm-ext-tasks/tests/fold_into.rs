@@ -41,7 +41,7 @@ fn seed() -> MemoryStore {
 }
 
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

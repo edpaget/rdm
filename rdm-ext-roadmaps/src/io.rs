@@ -796,7 +796,7 @@ Details.
 
     /// Writes roadmap `slug` and its phases `(number, stem)` in `layout`.
     fn seed_layout(store: &mut MemoryStore, layout: &str, slug: &str, phases: &[(u32, &str)]) {
-        use crate::kind::registry as builtin;
+        use crate::kind::registry;
         use rdm_core::vocabulary::{PHASE, ROADMAP};
         let roadmap = Document {
             frontmatter: Roadmap {
@@ -812,7 +812,7 @@ Details.
             unknown: rdm_core::document::UnknownKeys::default(),
         };
         let bound = [("project", "test"), ("roadmap", slug)];
-        let path = builtin().path(ROADMAP, layout, &bound).unwrap();
+        let path = registry().path(ROADMAP, layout, &bound).unwrap();
         store.write(&path, roadmap.render().unwrap()).unwrap();
         for (number, stem) in phases {
             let phase = Document {
@@ -834,7 +834,7 @@ Details.
                 body: String::new(),
                 unknown: rdm_core::document::UnknownKeys::default(),
             };
-            let path = builtin()
+            let path = registry()
                 .path(PHASE, layout, &[bound[0], bound[1], ("stem", stem)])
                 .unwrap();
             store.write(&path, phase.render().unwrap()).unwrap();

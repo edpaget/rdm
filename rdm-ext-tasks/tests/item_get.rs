@@ -42,7 +42,7 @@ fn seed() -> MemoryStore {
 
 fn task(store: &mut MemoryStore, op: &str, slug: &str) -> Result<Value, ExtensionError> {
     // With the plans extension, whose `plan.list` `task.show` reads.
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
         .build();

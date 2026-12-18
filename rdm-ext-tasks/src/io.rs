@@ -1,11 +1,11 @@
 //! The task kind's readers and writer: a task file read as, and written
 //! from, its typed view ([`Task`]).
 
-use rdm_core::builtin_kinds::ACTIVE;
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::io::{parse_stored, parse_stored_at};
 use rdm_core::store::{Store, VersionedStore};
+use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::TASK;
 
 use crate::model::Task;

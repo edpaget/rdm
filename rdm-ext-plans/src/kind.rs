@@ -3,12 +3,12 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::builtin_kinds::{ACTIVE, IMPLEMENTS};
 use rdm_core::document::DeclaredKeys;
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{Backlink, KindHooks, KindRegistry, KindSpec, Layout, ReferenceField, Roles};
 use rdm_core::store::RelPath;
 use rdm_core::vocabulary::PLAN;
+use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS};
 
 use crate::model::Plan;
 

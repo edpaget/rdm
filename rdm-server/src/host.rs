@@ -13,20 +13,21 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::kind::KindRegistry;
 use rdm_core::store::VersionedStore;
+use rdm_core::vocabulary::base_registry;
 use rdm_extkit::items::Hosted;
 use rdm_host::{CallContext, ExtensionHost};
 
 /// The one host every handler reads and writes plan items through, over
-/// core's kinds: the tasks, roadmaps, runs, plans and reviews extensions.
+/// the base registry: the tasks, roadmaps, runs, plans and reviews
+/// extensions, which declare every kind the server reads.
 /// Run records are among the documents whose links and backlinks the
 /// server shows; the `reviewed` gate, the review submits and search read
 /// plans and reviews through its `plan.*` and `review.*` operations.
 #[must_use]
 pub fn host() -> ExtensionHost<'static> {
-    ExtensionHost::builder(builtin())
+    ExtensionHost::builder(base_registry())
         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
         .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
         .extension(Box::new(rdm_ext_runs::RunsExtension::new()))

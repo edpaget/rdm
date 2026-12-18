@@ -3,13 +3,13 @@
 
 use std::sync::LazyLock;
 
-use rdm_core::builtin_kinds::ACTIVE;
 use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::document::DeclaredKeys;
 use rdm_core::kernel::error::ViewError;
 use rdm_core::kind::{KindHooks, KindRegistry, KindSpec, Layout, Roles};
 use rdm_core::model::StatusNote;
 use rdm_core::store::RelPath;
+use rdm_core::vocabulary::ACTIVE;
 use rdm_core::vocabulary::TASK;
 
 use crate::model::{TASK_STATUSES, Task, TaskStatus};

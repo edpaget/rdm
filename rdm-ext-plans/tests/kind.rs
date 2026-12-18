@@ -5,7 +5,6 @@
 //! references it holds.
 
 use chrono::NaiveDate;
-use rdm_core::builtin_kinds::{IMPLEMENTS, builtin};
 use rdm_core::doc::Doc;
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::item_ref::ItemRef;
@@ -13,6 +12,7 @@ use rdm_core::kind::{DocRef, KindRegistry};
 use rdm_core::link::Link;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_core::tags;
+use rdm_core::vocabulary::{IMPLEMENTS, base_registry};
 use rdm_ext_plans::PlansExtension;
 use rdm_ext_plans::model::{Plan, PlanStatus};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
@@ -41,9 +41,9 @@ fn with_block(content: &str, block: &str) -> String {
     format!("{}{block}{}", &content[..close], &content[close..])
 }
 
-/// A host over core's kinds and the plans extension.
+/// A host over the base registry and the plans extension.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(builtin())
+    let host = ExtensionHost::builder(base_registry())
         .extension(Box::new(PlansExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -57,7 +57,7 @@ fn kinds() -> KindRegistry {
 
 #[test]
 fn the_plan_kind_is_registered_by_its_extension() {
-    assert!(builtin().kind("plan").is_none());
+    assert!(base_registry().kind("plan").is_none());
 
     let kinds = kinds();
     assert!(kinds.kind("plan").is_some());

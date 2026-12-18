@@ -10,7 +10,6 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 
 use chrono::{TimeZone, Utc};
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::describe::{EntityInfo, FieldInfo, ValueFlagInfo};
 use rdm_core::doc::Doc;
 use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
@@ -20,6 +19,7 @@ use rdm_core::kind::{KindRegistry, Parts};
 use rdm_core::model::{AnchorState, ReviewTarget};
 use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store};
 use rdm_core::tags;
+use rdm_core::vocabulary::base_registry;
 use rdm_core::vocabulary::{ACTIVE, IMPLEMENTS, REVIEW};
 use rdm_ext_reviews::ReviewsExtension;
 use rdm_ext_reviews::kind::{review_entity, review_path};
@@ -31,9 +31,9 @@ use rdm_host::ExtensionHost;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// A host over core's kinds and the reviews extension.
+/// A host over the base registry and the reviews extension.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(builtin())
+    let host = ExtensionHost::builder(base_registry())
         .extension(Box::new(ReviewsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -50,7 +50,7 @@ fn kinds() -> &'static KindRegistry {
 
 #[test]
 fn the_review_kind_is_registered_by_its_extension() {
-    assert!(builtin().kind(REVIEW).is_none());
+    assert!(base_registry().kind(REVIEW).is_none());
 
     let kind = kinds().kind(REVIEW).expect("the review kind");
     let layouts: Vec<&str> = kind.layouts().iter().map(|l| l.name).collect();

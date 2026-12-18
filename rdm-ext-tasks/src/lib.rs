@@ -46,7 +46,7 @@
 //! [`io::load_task`], [`io::load_task_at`], [`io::write_task`] and
 //! [`io::list_tasks`], and the error [`Error::TaskNotFound`] those readers
 //! raise. A registry knows the kind only once this extension is on its
-//! host: `rdm_core::builtin_kinds::builtin()` alone does not. What more
+//! host: `rdm_core::vocabulary::base_registry()` alone does not. What more
 //! than one kind uses stays in `rdm-core`: `rdm_core::model::Priority`, the
 //! shared field-update vocabulary `rdm_core::ops::update::*`, and
 //! `rdm_core::json::PlanRefJson`, which phase output embeds too.

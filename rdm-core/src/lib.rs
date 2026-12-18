@@ -3,9 +3,6 @@
 
 /// Internal Markdown AST types for structured document generation.
 pub mod ast;
-/// The kinds rdm stores — roadmap, phase, task, plan, review and run —
-/// registered on the kind registry.
-pub mod builtin_kinds;
 /// Plan repo configuration (`rdm.toml`).
 pub mod config;
 /// Conflict classification for merge conflict paths.
@@ -32,9 +29,9 @@ pub mod json;
 /// not-found error.
 pub mod kind_links;
 /// The `rdm:` link scheme: the kernel's grammar, re-exported, plus parsing
-/// and extraction over the builtin kind registry.
+/// and extraction over the registry a host assembled.
 pub mod link;
-/// Data model types for roadmaps, phases, and tasks.
+/// The field types and reference grammar more than one kind shares.
 pub mod model;
 /// Model-tier sizing policy: resolves a dispatch step (plus an optional
 /// caller hint) to a concrete model id via the `[models]` config.

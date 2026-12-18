@@ -18,11 +18,11 @@
 
 use chrono::{DateTime, Utc};
 
-use rdm_core::builtin_kinds::ACTIVE;
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::model::Effort;
 use rdm_core::store::{RelPath, Store};
+use rdm_core::vocabulary::ACTIVE;
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_phase_number};
 
 use crate::kind::{RUN, registry};
@@ -154,7 +154,7 @@ pub struct CreateRun<'a> {
 /// // stand-in host that serves it, from rdm-extkit's `test-support`.
 /// # use rdm_extkit::test_support::{Items, ItemsStub, Task};
 /// # let (stub, _) = ItemsStub::new(Items::tasks(vec![Task::new("fix-bug", "open")]));
-/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
 /// #     .extension(Box::new(stub))
 /// #     .build();
 /// let mut store =
@@ -511,7 +511,7 @@ pub struct RecordRound<'a> {
 /// // stand-in host that serves it, from rdm-extkit's `test-support`.
 /// # use rdm_extkit::test_support::{Items, ItemsStub, Task};
 /// # let (stub, _) = ItemsStub::new(Items::tasks(vec![Task::new("fix-bug", "open")]));
-/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+/// # let mut host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
 /// #     .extension(Box::new(stub))
 /// #     .build();
 /// let mut store =

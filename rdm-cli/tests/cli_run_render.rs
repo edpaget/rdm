@@ -286,7 +286,7 @@ fn round_input(step: &str) -> String {
 /// `model.step`, so the host carries both.
 #[test]
 fn run_round_refuses_an_unknown_step_as_invalid_input() {
-    let kinds = rdm_core::builtin_kinds::builtin();
+    let kinds = rdm_core::vocabulary::base_registry();
     let mut host = rdm_host::ExtensionHost::builder(kinds)
         .extension(Box::new(rdm_ext_runs::RunsExtension::new()))
         .extension(Box::new(rdm_ext_models::ModelsExtension::new()))

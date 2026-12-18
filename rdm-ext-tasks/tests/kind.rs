@@ -4,13 +4,13 @@
 //! declare, and tags as the kernel reads and writes them.
 
 use chrono::NaiveDate;
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::doc::Doc;
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::model::{GateOverride, Priority};
 use rdm_core::ops::update::TagsUpdate;
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_core::tags;
+use rdm_core::vocabulary::base_registry;
 use rdm_ext_tasks::TasksExtension;
 use rdm_ext_tasks::model::{Task, TaskStatus};
 use rdm_host::{CallContext, ExtensionError, ExtensionHost, Ports};
@@ -39,9 +39,9 @@ fn with_block(content: &str, block: &str) -> String {
     format!("{}{block}{}", &content[..close], &content[close..])
 }
 
-/// A host over core's kinds and the tasks extension.
+/// A host over the base registry and the tasks extension.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(builtin())
+    let host = ExtensionHost::builder(base_registry())
         .extension(Box::new(TasksExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -50,7 +50,7 @@ fn host() -> ExtensionHost<'static> {
 
 #[test]
 fn the_task_kind_is_registered_by_its_extension() {
-    assert!(builtin().kind("task").is_none());
+    assert!(base_registry().kind("task").is_none());
 
     let kinds = host().into_kinds();
     assert!(kinds.kind("task").is_some());

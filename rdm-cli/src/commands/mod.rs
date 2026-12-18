@@ -695,7 +695,7 @@ mod prepare_status_write_tests {
         reviewed: bool,
     ) -> Result<rdm_extkit::status::PreparedWrite> {
         prepare_with(
-            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build(),
+            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry()).build(),
             request,
             start_commit,
             reviewed,
@@ -806,7 +806,7 @@ mod prepare_status_write_tests {
 
     #[test]
     fn a_worktree_side_failure_keeps_its_cause_chain() {
-        let host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        let host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
             .extension(Box::new(FailingWorktrees))
             .build();
         let binding = SourceBinding {

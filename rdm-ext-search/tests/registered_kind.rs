@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
-            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
@@ -187,7 +187,7 @@ fn query_through_the_host(kinds: &KindRegistry) -> Vec<Value> {
 
 #[test]
 fn the_host_s_registry_brings_the_kind_into_search_query() {
-    let hits = query_through_the_host(&registry_over(rdm_core::builtin_kinds::builtin()));
+    let hits = query_through_the_host(&registry_over(rdm_core::vocabulary::base_registry()));
     let widget = hits
         .iter()
         .find(|h| h["kind"] == "widget")
@@ -195,7 +195,7 @@ fn the_host_s_registry_brings_the_kind_into_search_query() {
     assert_eq!(widget["identifier"], "w1");
     assert_eq!(widget["title"], "Lantern widget");
 
-    let hits = query_through_the_host(rdm_core::builtin_kinds::builtin());
+    let hits = query_through_the_host(rdm_core::vocabulary::base_registry());
     assert!(hits.iter().any(|h| h["kind"] == "task"), "{hits:?}");
     assert!(!hits.iter().any(|h| h["kind"] == "widget"), "{hits:?}");
 }

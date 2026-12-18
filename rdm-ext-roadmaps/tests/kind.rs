@@ -8,7 +8,6 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::LazyLock;
 
 use chrono::NaiveDate;
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::describe::{EntityInfo, FieldInfo};
 use rdm_core::doc::Doc;
 use rdm_core::document::{DeclaredKeys, Document, UnknownKeys};
@@ -18,6 +17,7 @@ use rdm_core::model::{Difficulty, GateOverride, ModelTier, Priority, ReviewTarge
 use rdm_core::ops::update::TagsUpdate;
 use rdm_core::store::{DirEntryKind, MemoryStore, RelPath, Store};
 use rdm_core::tags;
+use rdm_core::vocabulary::base_registry;
 use rdm_core::vocabulary::{ACTIVE, ARCHIVE, PHASE, ROADMAP, phase_stem_alias_form};
 use rdm_ext_roadmaps::RoadmapsExtension;
 use rdm_ext_roadmaps::kind::{
@@ -30,9 +30,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// A host over core's kinds and the roadmaps extension.
+/// A host over the base registry and the roadmaps extension.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(builtin())
+    let host = ExtensionHost::builder(base_registry())
         .extension(Box::new(RoadmapsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());
@@ -49,8 +49,8 @@ fn kinds() -> &'static KindRegistry {
 
 #[test]
 fn the_roadmap_and_phase_kinds_are_registered_by_their_extension() {
-    assert!(builtin().kind(ROADMAP).is_none());
-    assert!(builtin().kind(PHASE).is_none());
+    assert!(base_registry().kind(ROADMAP).is_none());
+    assert!(base_registry().kind(PHASE).is_none());
 
     for name in [ROADMAP, PHASE] {
         let kind = kinds().kind(name).unwrap_or_else(|| panic!("{name}"));

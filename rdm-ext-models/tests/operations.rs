@@ -59,7 +59,7 @@ fn unreadable_global_config() -> GlobalConfigText {
 
 /// A host whose models extension reads the global config through `global`.
 fn host_with(global: fn() -> GlobalConfigText) -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(ModelsExtension::with_global_config(global)))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

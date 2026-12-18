@@ -24,7 +24,7 @@ use rdm_host::ExtensionHost;
 /// reads them through.
 pub fn kinds() -> &'static KindRegistry {
     static KINDS: LazyLock<KindRegistry> = LazyLock::new(|| {
-        ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        ExtensionHost::builder(rdm_core::vocabulary::base_registry())
             .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
             .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
             .extension(Box::new(rdm_ext_plans::PlansExtension::new()))

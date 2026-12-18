@@ -50,9 +50,9 @@ pub enum Error {
     /// `change/<sha>` target, which names commits in the project's source
     /// repository and has no document in the plan repo.
     ChangeTargetHasNoDocument(String),
-    /// A document reference names a kind the builtin kind registry does not
-    /// know, so rdm cannot locate it. Only reachable from a reference parsed
-    /// against another registry.
+    /// A document reference names a kind the registry it was parsed against
+    /// does not know, so rdm cannot locate it. Only reachable from a
+    /// reference parsed against another registry.
     UnregisteredKind(String),
     /// A `--path` named a file that does not exist at the revision it was
     /// looked up in (it was added later, or deleted by the change).

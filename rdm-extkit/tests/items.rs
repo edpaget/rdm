@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
     let (stub, calls) = ItemsStub::new(items);
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(stub))
         .extension(Box::new(Writer))
         .build();
@@ -31,7 +31,7 @@ fn host(items: Items) -> (ExtensionHost<'static>, Arc<Mutex<Vec<String>>>) {
 }
 
 fn bare_host() -> ExtensionHost<'static> {
-    ExtensionHost::builder(rdm_core::builtin_kinds::builtin()).build()
+    ExtensionHost::builder(rdm_core::vocabulary::base_registry()).build()
 }
 
 fn context() -> CallContext {

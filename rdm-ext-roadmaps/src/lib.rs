@@ -43,22 +43,17 @@
 //! (`task.get`, `task.fold-into`), and its refusals are this crate's
 //! [`Error`].
 //!
-//! An extension can declare its own kinds ([`rdm_host::Extension::kinds`]),
-//! but this one does not: `rdm-core` still holds the roadmap and phase
-//! kinds' declaration and typed view:
-//! `rdm_core::builtin_kinds::{ROADMAP, PHASE, ACTIVE, ARCHIVE}` with
-//! the phase `stem` alias, `rdm_core::model::{Roadmap, Phase, PhaseStatus,
-//! GateOverride, Difficulty, ModelTier}` with `PhaseStatus::is_terminal`/
-//! `note`, the readers and writers `rdm_core::io::{load_roadmap*,
-//! load_phase*, load_archived_*, write_roadmap, write_phase, list_roadmaps,
-//! list_phases, list_archived_roadmaps, list_archived_phases,
-//! resolve_phase_stem, resolve_archived_phase_stem}`, the paths, the errors
-//! `RoadmapNotFound` and `PhaseNotFound` (which those readers raise), the
-//! reserved roadmap slugs (part of the roadmap kind's id grammar), the
-//! shared reference grammar, the field-update vocabulary
-//! `rdm_core::ops::update::*`, the kind-generic status write
-//! `rdm_core::ops::status_write`, and `rdm_core::json::PlanRefJson`. The
-//! kernel and the other kinds still read that declaration and view. Archive
+//! The crate declares the roadmap and phase kinds
+//! ([`rdm_host::Extension::kinds`]): their declaration, layouts and path
+//! builders ([`kind`]), their document types and status enum ([`model`]),
+//! and their typed readers and writers ([`io`]), which raise
+//! `RoadmapNotFound` and `PhaseNotFound`. What more than one kind uses
+//! stays in `rdm-core`: the kind and layout names, the phase `stem` alias
+//! forms and the reserved roadmap slugs (`rdm_core::vocabulary`), the
+//! shared reference grammar, the field types `GateOverride`, `Difficulty`
+//! and `ModelTier`, the field-update vocabulary `rdm_core::ops::update::*`,
+//! the kind-generic status write `rdm_core::ops::status_write`, and
+//! `rdm_core::json::PlanRefJson`. Archive
 //! and unarchive move documents with the kernel's relocate primitive
 //! (`rdm_core::kernel::relocate`).
 //!
@@ -86,7 +81,7 @@ pub use extension::RoadmapsExtension;
 pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
-            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(crate::RoadmapsExtension::new()))
                 .build()
                 .into_kinds()

@@ -19,7 +19,7 @@ const UNPARSEABLE: &str = "---\nphase: [unclosed\n---\n";
 /// The roadmaps extension, and the plans extension whose `plan.list`
 /// `phase.show` reads.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(RoadmapsExtension::new()))
         .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
         .build();

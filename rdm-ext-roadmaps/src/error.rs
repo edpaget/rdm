@@ -35,7 +35,7 @@ pub enum Error {
     /// No phase of the roadmap has this stem or number.
     PhaseNotFound(String),
     /// A roadmap slug collided with a reserved prefix (see
-    /// [`rdm_core::builtin_kinds::is_reserved_roadmap_slug`]).
+    /// [`rdm_core::vocabulary::is_reserved_roadmap_slug`]).
     ReservedRoadmapSlug(String),
     /// Adding a dependency would create a cycle.
     CyclicDependency(String),

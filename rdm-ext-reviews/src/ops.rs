@@ -14,13 +14,13 @@ use crate::model::{
     Anchor, CommentDoc, CommentDocKind, CommitRepo, Review, ReviewComment, ReviewCommentStatus,
     ReviewState, Verdict,
 };
-use rdm_core::builtin_kinds::{ACTIVE, REVIEW};
 use rdm_core::document::Document;
 use rdm_core::error::Error as CoreError;
 use rdm_core::item_ref::ItemRef;
 use rdm_core::model::{AnchorState, ParseError, ReviewTarget, ReviewTargetKind};
 use rdm_core::source::SourceRepo;
 use rdm_core::store::{Store, VersionedStore};
+use rdm_core::vocabulary::{ACTIVE, REVIEW};
 use rdm_extkit::items::{Calls, PlanItems, is_absent, is_unoffered};
 
 /// The branch a `change/` review's merge base is computed against.
@@ -1769,7 +1769,7 @@ pub struct ReviewResolution {
 ///     comments: vec![comment],
 /// };
 ///
-/// let reading = resolve_review(rdm_core::builtin_kinds::builtin(), &MemoryStore::new(), "demo", &review, None::<&MemorySourceRepo>);
+/// let reading = resolve_review(rdm_core::vocabulary::base_registry(), &MemoryStore::new(), "demo", &review, None::<&MemorySourceRepo>);
 /// assert_eq!(reading.source_note, None);
 /// assert_eq!(reading.targets[0].level, TargetLevel::File);
 /// assert_eq!(reading.targets[0].link.to_string(), format!("rdm:src/src/lib.rs@{head}"));
@@ -2323,11 +2323,11 @@ pub(crate) mod test_plan {
     use rdm_core::store::Store;
     use rdm_ext_plans::model::{Plan, PlanStatus};
 
-    /// A host with the builtin kinds and the plans extension, whose
+    /// A host over the base registry and the plans extension, whose
     /// `plan.list` and `plan.apply-verdict` answer for the plans a test
     /// writes to its store.
     pub(crate) fn plans_host() -> rdm_host::ExtensionHost<'static> {
-        rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+        rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
             .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
             .build()
     }

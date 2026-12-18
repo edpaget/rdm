@@ -111,7 +111,7 @@ impl WorktreeRepo for DirtyWorktree {
 
 #[test]
 fn the_worktree_probe_reports_a_dirty_worktree_through_the_host() {
-    let mut host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(ProbeExtension))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

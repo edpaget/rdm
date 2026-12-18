@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hal::{HalLink, HalResource};
 use crate::problem::ProblemDetail;
-use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
+use rdm_core::vocabulary::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_ext_search::search::{ItemStatus, SearchFilter, parse_kinds, search};
 
 use crate::content_type::ResponseFormat;

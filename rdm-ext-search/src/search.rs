@@ -9,13 +9,13 @@ use nucleo_matcher::pattern::{AtomKind, CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 use serde::Serialize;
 
-use rdm_core::builtin_kinds::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_core::error::Result;
 use rdm_core::item_ref::{ItemKind, ItemRef};
 use rdm_core::kind::{Kind, KindRegistry};
 use rdm_core::model::ParseError;
 use rdm_core::query::{self, DocQuery};
 use rdm_core::store::Store;
+use rdm_core::vocabulary::{PHASE, REVIEW, ROADMAP, TASK};
 use rdm_extkit::items::{Calls, PlanItems, ReviewRecord, RoadmapRecord, TaskRecord, is_unoffered};
 
 /// Parses a comma-separated list of item kinds (e.g. `roadmap,phase,task`).
@@ -160,7 +160,7 @@ impl ItemStatus {
     ///
     /// // The tasks and roadmaps extensions declare the task, roadmap and
     /// // phase kinds and their statuses.
-    /// let registry = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    /// let registry = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
     ///     .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
     ///     .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
     ///     .build()

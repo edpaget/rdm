@@ -80,7 +80,7 @@ type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 /// A host over `TasksExtension` and the stand-in.
 fn host(worktree: Option<Value>) -> (ExtensionHost<'static>, Calls) {
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let host = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(TasksExtension::new()))
         .extension(Box::new(Stub {
             worktree,

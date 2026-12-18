@@ -25,7 +25,7 @@ use rdm_extkit::test_support::seed::{SeedTask, seed_task};
 fn kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
-            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))

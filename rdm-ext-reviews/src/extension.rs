@@ -1044,7 +1044,7 @@ mod tests {
 
     #[test]
     fn the_manifest_registers() {
-        let kinds = rdm_core::builtin_kinds::builtin();
+        let kinds = rdm_core::vocabulary::base_registry();
         let host = rdm_host::ExtensionHost::builder(kinds)
             .extension(Box::new(ReviewsExtension::new()))
             .build();

@@ -341,7 +341,7 @@ fn kinds() -> &'static rdm_core::kind::KindRegistry {
 }
 
 fn host() -> rdm_host::ExtensionHost<'static> {
-    let host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
         .build();
     assert!(host.refusals().is_empty(), "{:?}", host.refusals());

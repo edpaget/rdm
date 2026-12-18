@@ -14,7 +14,7 @@
 //! and [`io::list_plans`], the back-reference reader
 //! [`io::plans_implementing`], and the error [`Error::PlanNotFound`] those
 //! readers raise. A registry knows the kind only once this extension is on
-//! its host: `rdm_core::builtin_kinds::builtin()` alone does not. Every
+//! its host: `rdm_core::vocabulary::base_registry()` alone does not. Every
 //! other extension reads plans through this crate's `plan.*`
 //! operations (phases and tasks list theirs through `plan.list`), and this
 //! crate reads reviews through the reviews extension's `review.records`. A plan's
@@ -51,7 +51,7 @@ pub use extension::PlansExtension;
 pub(crate) fn test_kinds() -> &'static rdm_core::kind::KindRegistry {
     static KINDS: std::sync::LazyLock<rdm_core::kind::KindRegistry> =
         std::sync::LazyLock::new(|| {
-            rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
                 .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
                 .extension(Box::new(crate::PlansExtension::new()))

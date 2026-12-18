@@ -80,7 +80,7 @@ impl Extension for StepStub {
 
 /// A host over `RunsExtension`, plus a `StepStub` when `stub` is given.
 fn host(stub: Option<StepStub>) -> ExtensionHost<'static> {
-    let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+    let mut builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry())
         .extension(Box::new(RunsExtension::new()));
     if let Some(stub) = stub {
         builder = builder.extension(Box::new(stub));

@@ -5,13 +5,13 @@
 //! reports it (the `review.show` operation's output), never from a review
 //! type, so this crate needs no part of the extension that owns reviews.
 
-use rdm_core::builtin_kinds::REVIEW;
 use rdm_core::display::format_resolved;
 use rdm_core::json::ResolvedLinkJson;
 use rdm_core::kind::KindRegistry;
 use rdm_core::link::Link;
 use rdm_core::ops::links::{Resolved, resolve_item_link};
 use rdm_core::store::Store;
+use rdm_core::vocabulary::REVIEW;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -53,13 +53,13 @@ pub struct ReviewLinkCommentJson {
 /// # Examples
 ///
 /// ```
-/// use rdm_core::builtin_kinds::builtin;
+/// use rdm_core::vocabulary::base_registry;
 /// use rdm_core::store::{MemoryStore, RelPath, Store};
 /// use rdm_ext_links::review_link::named_review;
 ///
 /// // The reviews extension declares the review kind, and the roadmaps
 /// // extension the roadmap kind the last link names.
-/// let kinds = rdm_host::ExtensionHost::builder(builtin())
+/// let kinds = rdm_host::ExtensionHost::builder(base_registry())
 ///     .extension(Box::new(rdm_ext_roadmaps::RoadmapsExtension::new()))
 ///     .extension(Box::new(rdm_ext_reviews::ReviewsExtension::new()))
 ///     .build()

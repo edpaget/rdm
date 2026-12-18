@@ -260,7 +260,7 @@ mod tests {
         if verdict.is_some() {
             // A plan review's verdict is applied through the plans
             // extension, as every surface applies it.
-            let mut host = rdm_host::ExtensionHost::builder(rdm_core::builtin_kinds::builtin())
+            let mut host = rdm_host::ExtensionHost::builder(rdm_core::vocabulary::base_registry())
                 .extension(Box::new(rdm_ext_plans::PlansExtension::new()))
                 .build();
             rdm_ext_reviews::ops::submit_review(

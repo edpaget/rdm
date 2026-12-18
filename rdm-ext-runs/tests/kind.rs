@@ -1,14 +1,14 @@
 //! The run kind as the runs extension declares it: its typed view keeps a
 //! run file's text, and a host the extension is registered on reads run
-//! records as it reads core's own kinds.
+//! records as it reads every other kind.
 
-use rdm_core::builtin_kinds::builtin;
 use rdm_core::doc::Doc;
 use rdm_core::document::{Document, UnknownKeys};
 use rdm_core::kind::DocRef;
 use rdm_core::ops::links::{BacklinkTarget, backlinks};
 use rdm_core::store::{MemoryStore, RelPath, Store};
 use rdm_core::tags;
+use rdm_core::vocabulary::base_registry;
 use rdm_ext_runs::RunsExtension;
 use rdm_ext_runs::kind::RUN;
 use rdm_ext_runs::model::{Run, RunDriver, RunRound, RunStatus, RunTarget, RunUnit};
@@ -164,9 +164,9 @@ fn a_string_that_looks_like_another_yaml_type_stays_a_string() {
     }
 }
 
-/// A host over core's kinds and the tasks and runs extensions.
+/// A host over the base registry and the tasks and runs extensions.
 fn host() -> ExtensionHost<'static> {
-    let host = ExtensionHost::builder(builtin())
+    let host = ExtensionHost::builder(base_registry())
         .extension(Box::new(rdm_ext_tasks::TasksExtension::new()))
         .extension(Box::new(RunsExtension::new()))
         .build();
@@ -205,12 +205,27 @@ fn tag_counts(store: &mut MemoryStore) -> Result<Value, ExtensionError> {
 }
 
 #[test]
+fn the_run_kind_is_registered_by_its_extension() {
+    assert!(base_registry().kind(RUN).is_none());
+
+    let kinds = host().into_kinds();
+    assert!(kinds.kind(RUN).is_some());
+    assert_eq!(kinds.label_path(RUN_PATH), format!("run/{RUN_ID}"));
+    assert_eq!(rdm_ext_runs::ops::run_path("p", RUN_ID).as_str(), RUN_PATH);
+}
+
+#[test]
 fn the_extension_registers_the_run_kind_after_cores() {
     let kinds = host().into_kinds();
     let names: Vec<&str> = kinds.kinds().map(|kind| kind.name()).collect();
     assert_eq!(names.last(), Some(&RUN));
-    // Core's kinds, then the tasks extension's `task`, then `run`.
-    assert_eq!(names.len(), builtin().kinds().count() + 2, "{names:?}");
+    // The base registry's kinds (it declares none), then the tasks
+    // extension's `task`, then `run`.
+    assert_eq!(
+        names.len(),
+        base_registry().kinds().count() + 2,
+        "{names:?}"
+    );
     assert_eq!(kinds.label_path(RUN_PATH), format!("run/{RUN_ID}"));
 
     let store = store_with_run("open");

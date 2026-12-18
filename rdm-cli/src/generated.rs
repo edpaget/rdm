@@ -642,7 +642,7 @@ mod tests {
     }
 
     fn host_of(extensions: Vec<Box<dyn Extension>>) -> ExtensionHost<'static> {
-        let mut builder = ExtensionHost::builder(rdm_core::builtin_kinds::builtin());
+        let mut builder = ExtensionHost::builder(rdm_core::vocabulary::base_registry());
         for extension in extensions {
             builder = builder.extension(extension);
         }

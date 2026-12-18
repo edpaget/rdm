@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "rdm's domain library: roadmaps, phases, tasks, plans, reviews and runs over the rdm-kernel document kernel"
+description = "rdm's shared domain library: the kind registry's base, the reference grammar and the field types kinds share, over the rdm-kernel document kernel"
 
 [dependencies]
 rdm-kernel = { path = "../rdm-kernel" }
